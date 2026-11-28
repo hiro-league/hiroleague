@@ -7,7 +7,9 @@
 The machines (machines.py): ``windows`` (a new Windows Sandbox on the PC), ``ubuntu-24.04`` and ``debian-13`` (a
 throwaway machine on Simone each), ``mac`` (the macOS test VM on Simone, put back to its snapshot), ``linux`` (a new WSL
 distro on the PC, which ``all`` leaves out: the lab tests Linux on Simone's machines). The areas (machines.py,
-``AREAS``): ``install`` today, the default. ``hiro-work lab run`` runs this.
+``AREAS``): ``install`` (the default), ``upgrade`` (the core upgraded from its last release, the household kept)
+and ``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core). ``hiro-work lab run``
+runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
@@ -17,7 +19,10 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
 2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
    checkout's HEAD (``git archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels
    (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the step contract
-   (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``).
+   (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the last release's
+   version (``RELEASE``, the newest ``v*`` tag, which the upgrade area installs from PyPI); with the onboarding area,
+   CodeHiro's wheels, built from the CodeHiro checkout beside this core at its HEAD (``codehiro/``, its commit in
+   ``codehiro/COMMIT``).
 3. **The queue:** machines that can run side by side do (one thread per lease: the two Linux machines on Simone take
    turns); each first holds its machine (machines.py, ``hold``): its lease, so two runs never share one, then its
    host's memory. A machine whose turn doesn't come within ``--wait`` minutes is skipped, with why.
@@ -88,6 +93,7 @@ import machines as m
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+CODEHIRO = REPO.parent / "codehiro"  # the CodeHiro checkout beside this core (the onboarding area pairs it)
 ADMIN_PAGES = Path("hiroserver/hirocli/src/hirocli/admin_svelte/static")
 UBUNTU = "Ubuntu-24.04"
 PERSON = "person"
@@ -383,7 +389,40 @@ def fill_downloads(kept: Path, out: Path, system: str) -> None:
 BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py")
 
 
-def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
+def release_version() -> str:
+    """The core's last release: the newest version tag this commit has (``v0.2.0`` is ``0.2.0``), on PyPI."""
+    tag = run(["git", "-C", str(REPO), "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"],
+              capture_output=True, text=True).stdout.strip()
+    return tag.removeprefix("v")
+
+
+def _writable_then_again(func: Callable, path: str, _exc: BaseException) -> None:
+    """rmtree's retry for a read-only file (npm's, git's), which Windows refuses to delete."""
+    os.chmod(path, 0o700)
+    func(path)
+
+
+def build_codehiro(out: Path) -> str:
+    """CodeHiro's wheels (the app and the kits' it pins) in ``out``, built from its checkout's committed HEAD as its
+    deploy builds them (build-kit/package.py, its UI built by npm). Its tree is a copy beside this core, so its paths to
+    ../../hiroleague find this core's kits. Returns its commit."""
+    commit = run(["git", "-C", str(CODEHIRO), "rev-parse", "--short", "HEAD"], capture_output=True,
+                 text=True).stdout.strip()
+    work = REPO.parent / ".lab-codehiro"
+    if work.exists():
+        shutil.rmtree(work, onexc=_writable_then_again)
+    archive = run(["git", "-C", str(CODEHIRO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(work, filter="data")
+        run([sys.executable, str(REPO / "build-kit" / "package.py"), str(work), "--out", str(out)], cwd=REPO)
+    finally:  # the copy (its node_modules too) isn't kept beside the checkouts
+        shutil.rmtree(work, onexc=_writable_then_again)
+    (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
+    return commit
+
+
+def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] = ("install",)) -> str:
     """The bundle as it ships; returns the commit it holds."""
     commit = run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"], capture_output=True,
@@ -408,6 +447,9 @@ def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
         shutil.copy2(scripts / script, out / script)
     shutil.copytree(scripts / "areas", out / "areas")
     (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
+    (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")  # the upgrade area's
+    if "onboarding" in areas:  # the onboarding area pairs CodeHiro through the core
+        say(f"Bundle: CodeHiro at {build_codehiro(out / 'codehiro')}, from {CODEHIRO}")
     if close:
         (out / "CLOSE").write_text("close the machine when the run ends\n", encoding="utf-8")
     if cache:  # the run scripts point the machine's uv at the cache (--fresh: no file, the internet as a person's)
@@ -933,7 +975,7 @@ def main(argv: list[str]) -> int:
     try:
         if cache:
             start_cache()
-        info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache)
+        info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache, areas=areas)
         if cache:  # the run copies these into the machine's downloads folder before the core installs
             for system in sorted({SYSTEM[x.kind] for x in picked}):
                 fill_downloads(args.root / "downloads", bundle / "downloads" / system, system)

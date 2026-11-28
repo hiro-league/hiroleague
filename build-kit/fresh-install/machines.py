@@ -117,6 +117,8 @@ SIMONE_HOST = Host("Simone", SIMONE_LEASES, reserve_mb=4096, ssh=SIMONE)
 # step contract of steps.sh and steps.ps1. A machine's row names the areas it can run
 AREAS = {
     "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path",
+    "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
+    "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
 }
 # The script an area has for each kind of machine (areas/<area>/<this>)
 AREA_SCRIPT = {"sandbox": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh", "wsl": "linux.sh"}
@@ -131,7 +133,7 @@ class Machine:
     kind: str  # how it is made fresh: sandbox, wsl, simone-vm, mac
     lab: bool = True  # in a run of ``all`` (WSL isn't: the lab tests Linux on Simone's machines only)
     shared_lease: str | None = None  # machines that can't run side by side hold one lease
-    areas: tuple[str, ...] = ("install",)  # the test areas it can run
+    areas: tuple[str, ...] = ("install", "upgrade", "onboarding")  # the test areas it can run
 
     def lease(self, run: str) -> str:
         if self.kind == "wsl":

@@ -1,0 +1,174 @@
+"""The upgrade and onboarding areas' helpers, which run inside a throwaway machine: typing a password at a terminal
+(typed.py), the admin asked as its page asks it (admin.py), the household read before and after an upgrade
+(household.py). On this computer only: the admin is a fake on 127.0.0.1, the questions a small Python program."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+AREAS = Path(__file__).resolve().parent / "areas"
+TYPED = AREAS / "onboarding" / "typed.py"
+
+
+def _load(path: Path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+admin = _load(AREAS / "onboarding" / "admin.py")
+household = _load(AREAS / "upgrade" / "household.py")
+
+# Asks for a password twice, hidden, as `hiro people owner` does (getpass: a terminal only)
+ASKS = """
+import getpass, sys
+if not sys.stdin.isatty():
+    print("not a terminal"); sys.exit(4)
+a = getpass.getpass("Password (at least 8 characters): ")
+b = getpass.getpass("Repeat for confirmation: ")
+print("same" if a == b == "lab-test-pass" else "different")
+sys.exit(0 if a == b == "lab-test-pass" else 3)
+"""
+
+
+def _typed(*args: str, password: str | None = "lab-test-pass") -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "LAB_PASSWORD"}
+    if password is not None:
+        env["LAB_PASSWORD"] = password
+    return subprocess.run([sys.executable, str(TYPED), *args], capture_output=True, text=True, env=env, timeout=120,
+                          check=False)
+
+
+def test_typed_answers_each_hidden_question_at_a_terminal_and_never_prints_the_answer(tmp_path) -> None:
+    asks = tmp_path / "asks.py"  # a file: Windows' cmd carries no line break in a command line
+    asks.write_text(ASKS, encoding="utf-8")
+    done = _typed("--answer", "Password", "LAB_PASSWORD", "--answer", "Repeat", "LAB_PASSWORD", "--",
+                  sys.executable, str(asks))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "same" in done.stdout and "answered 'Repeat'" in done.stdout
+    assert "lab-test-pass" not in done.stdout + done.stderr
+
+
+def test_typed_says_which_question_never_came() -> None:
+    done = _typed("--answer", "Password", "LAB_PASSWORD", "--", sys.executable, "-c", "print('no question')")
+    assert done.returncode == 1 and "'Password' was never asked" in done.stdout
+
+
+def test_typed_takes_an_answer_only_from_a_variable_that_is_set() -> None:
+    done = _typed("--answer", "Password", "LAB_PASSWORD", "--", sys.executable, "-c", "pass", password=None)
+    assert done.returncode != 0 and "LAB_PASSWORD isn't set" in done.stderr
+
+
+class _FakeAdmin(BaseHTTPRequestHandler):
+    """The admin behind the front door: the sign-in, who is signed in, Providers' Scan environment."""
+
+    password = "lab-test-pass"
+    seen: list[tuple[str, str, str]] = []
+    anyone_signs_in = True
+
+    def _answer(self, status: int, body: dict, cookie: str = "") -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if cookie:
+            self.send_header("Set-Cookie", f"{cookie}; HttpOnly; Path=/")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server's name)
+        self.seen.append(("GET", self.path, self.headers.get("Host", "")))
+        signed = self.headers.get("Cookie") == "hiro_admin_1=token"
+        self._answer(200, {"signed_in": signed, "owner": signed, "anyone_signs_in": self.anyone_signs_in})
+
+    def do_POST(self) -> None:  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+        self.seen.append(("POST", self.path, self.headers.get("Host", "")))
+        if self.path == "/api/auth/sign-in":
+            if body == {"sign_in": "owner", "password": self.password}:
+                self._answer(200, {"person": {"name": "Lab Owner"}}, cookie="hiro_admin_1=token")
+            else:
+                self._answer(401, {"detail": "Wrong name or password."})
+        elif self.path == "/api/providers/scan-env" and self.headers.get("Cookie") == "hiro_admin_1=token":
+            self._answer(200, {"data": 1})
+        else:
+            self._answer(401, {"detail": "Sign in to the admin first."})
+
+    def log_message(self, *_args) -> None:
+        return
+
+
+@pytest.fixture
+def front_door(monkeypatch):
+    _FakeAdmin.seen = []
+    _FakeAdmin.anyone_signs_in = True
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeAdmin)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(admin, "FRONT_DOOR", ("127.0.0.1", server.server_address[1]))
+    monkeypatch.setenv("LAB_PASSWORD", "lab-test-pass")
+    yield _FakeAdmin
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_owner_signs_in_at_the_core_s_name_then_presses_scan_environment(front_door, capsys) -> None:
+    assert admin.main(["hirofresh", "scan-env", "owner"]) == 0
+    assert front_door.seen == [("POST", "/api/auth/sign-in", "hirofresh.local"),
+                               ("POST", "/api/providers/scan-env", "hirofresh.local")]
+    said = capsys.readouterr().out
+    assert "lab-test-pass" not in said and "token" not in said  # neither the password nor the session
+
+
+def test_a_wrong_password_fails_the_sign_in(front_door, monkeypatch) -> None:
+    monkeypatch.setenv("LAB_PASSWORD", "wrong-one")
+    with pytest.raises(SystemExit, match="couldn't sign in"):
+        admin.main(["hirofresh", "sign-in", "owner"])
+    assert admin.main(["hirofresh", "nobody"]) == 1  # someone signs in already
+    front_door.anyone_signs_in = False
+    assert admin.main(["hirofresh", "nobody"]) == 0
+
+
+# What the core's commands print, as rich's tables with the run's 160 columns
+SHOW = """             Workspace: default
+  Name          default
+  ID            3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e
+  Path          /home/person/.local/share/hiro/workspaces/default
+  Device ID     dev-8a1b2c3d
+  HTTP port     18080
+"""
+CHARACTERS = "  id          name\n  hiro        Hiro\n  lab-friend  Lab Friend\n"
+PROVIDERS = "┃ id     ┃ display ┃\n│ openai │ OpenAI  │\n"
+
+
+def test_the_household_is_read_from_the_core_s_own_tables(monkeypatch) -> None:
+    said = {("workspaces", "show"): SHOW, ("character", "list"): CHARACTERS, ("provider", "list"): PROVIDERS}
+    monkeypatch.setattr(household, "said", lambda *args: said[args])
+    found = household.household()
+    assert found == {"workspace_id": "3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e", "device_id": "dev-8a1b2c3d",
+                     "character": True, "provider": True}
+    assert household.missing(found) == []
+    said[("provider", "list")] = "No providers configured for this workspace."
+    said[("workspaces", "show")] = SHOW.replace("dev-8a1b2c3d", "—")
+    assert household.missing(household.household()) == ["no device id in `hiro workspaces show`",
+                                                        "openai isn't in `hiro provider list`"]
+
+
+def test_an_upgrade_that_changed_the_workspace_or_the_machine_is_found(monkeypatch, tmp_path) -> None:
+    said = {("workspaces", "show"): SHOW, ("character", "list"): CHARACTERS, ("provider", "list"): PROVIDERS}
+    monkeypatch.setattr(household, "said", lambda *args: said[args])
+    before = tmp_path / "before.json"
+    assert household.main(["record", str(before)]) == 0 and before.is_file()
+    assert household.main(["same", str(before)]) == 0
+    said[("workspaces", "show")] = SHOW.replace("3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e", "a-new-one")
+    assert household.main(["same", str(before)]) == 1

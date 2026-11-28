@@ -313,8 +313,9 @@ def test_areas_are_picked_in_the_order_a_machine_runs_them() -> None:
     import machines as m
 
     assert m.pick_areas(["install"]) == ["install"] and m.pick_areas(["all"]) == list(m.AREAS)
-    with pytest.raises(SystemExit, match="No test area 'onboarding'"):
-        m.pick_areas(["onboarding"])
+    assert m.pick_areas(["onboarding", "install", "upgrade"]) == ["install", "upgrade", "onboarding"]
+    with pytest.raises(SystemExit, match="No test area 'browser'"):
+        m.pick_areas(["browser"])
 
 
 def test_every_area_a_machine_can_run_has_its_script_and_the_bundle_has_every_script() -> None:
