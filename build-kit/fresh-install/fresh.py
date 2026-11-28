@@ -523,6 +523,11 @@ def _run_held(r: Run, machine: m.Machine, machine_dir: Path, results: Path) -> s
 
 
 def main(argv: list[str]) -> int:
+    # Piped (hiro-work lab run into a log file), stdout on Windows is cp1252: the "→" of the run's first line crashed
+    # it. The same as hiro-work's utf8_output
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Install Hiro League fresh on throwaway machines.")
     parser.add_argument("machines", nargs="+", metavar="machine", help=f"{', '.join(m.MACHINES)}, or all")
     parser.add_argument("--root", type=Path, default=m.DEFAULT_ROOT, help=f"where runs go (default {m.DEFAULT_ROOT})")

@@ -513,7 +513,10 @@ def prune(root: Path, *, dry_run: bool = False, hosts: tuple[Host, ...] = (PC, S
         found.append(f"the PC: run {r.name}'s bundle {done} (its results stay)")
         if not dry_run:
             shutil.rmtree(r / "bundle", ignore_errors=True)
-            (r / "bundle.tar").unlink(missing_ok=True)
+            # Two runs started together prune the same bundle: Windows refuses the second delete while the first is
+            # still removing the file (PermissionError), so a file another run is removing is no failure
+            with contextlib.suppress(OSError):
+                (r / "bundle.tar").unlink(missing_ok=True)
     # Simone's copy of a run is its machine's working folder; the PC has its results. Gone after the clean runs' time,
     # unless a lease still names it
     names: list[str] = []
