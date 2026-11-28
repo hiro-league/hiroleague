@@ -253,8 +253,8 @@ def test_a_machine_whose_turn_never_comes_is_skipped(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(m, "POLL_S", 0)
     result = fresh.run_machine(r, machine)
     assert result["outcome"] == fresh.SKIPPED
-    assert result["why"].startswith("linux: wsl-20261128-100000-linux is held by run another-run")
-    assert fresh.cell(result, "install").startswith("skipped: linux: wsl-")
+    assert result["why"].startswith("wsl-20261128-100000-linux is held by run another-run")  # no name twice
+    assert fresh.cell(result, "install").startswith("skipped: wsl-")
 
 
 def test_a_machine_that_runs_none_of_the_areas_picked_is_skipped_without_its_lease(tmp_path, monkeypatch) -> None:

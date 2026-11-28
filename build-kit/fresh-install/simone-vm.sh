@@ -47,6 +47,7 @@ record() {  # area name ok seconds detail
 mstep() {
   local name="$1"; shift
   local start=$SECONDS code=0
+  WHY=""  # a step's own words for its failure, when it has better ones than its exit code
   "$@" || code=$?
   local took=$((SECONDS - start))
   if [ $code -eq 0 ]; then
@@ -54,7 +55,7 @@ mstep() {
     say "PASS $name"
     return 0
   fi
-  local detail="exit $code"
+  local detail="${WHY:-exit $code}"
   [ $code -eq 124 ] && detail="ended at its time limit"
   record machine "$name" no "$took" "$detail"
   say "FAIL $name: $detail (a machine fault: the run stops here)"
@@ -176,6 +177,12 @@ results_out() {
   timeout 600 scp "${SSH_OPTS[@]}" -q -r "person@$IP:results" "$HERE/"
 }
 
+reachable() {  # ssh's exit code of the run inside: 255 is ssh's own, the connection lost, not the run script's
+  [ "$1" -ne 255 ] && return 0
+  WHY="the machine stopped answering during its run (ssh exit 255)"
+  return 1
+}
+
 : >"$STEPS"
 trap cleanup EXIT
 trap 'exit 143' TERM  # fresh.py's time limit for the whole machine: the cleanup above still runs
@@ -189,8 +196,10 @@ mstep "the bundle copied in" bundle_in
 
 say "The run inside (its output below)"
 # Its end is the machine's question: a machine that went away mid-run leaves no `finished`, and fresh.py says so
+inside=0
 timeout -k 60 "$RUN_S" ssh "${SSH_OPTS[@]}" "person@$IP" \
-  "bash hiro-test/run-linux.sh \$HOME/hiro-test \$HOME/results '$AREAS'" </dev/null || true
+  "bash hiro-test/run-linux.sh \$HOME/hiro-test \$HOME/results '$AREAS'" </dev/null || inside=$?
+mstep "stayed reachable through its run" reachable "$inside"
 mstep "the results copied out" results_out
 merge
 

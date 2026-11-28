@@ -769,7 +769,8 @@ def _run_held(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: P
                 tries.append(try_machine(r, machine, areas, machine_dir))
     except m.Skipped as e:
         say(f"Skipped: {e}")
-        return machine_result(machine, areas, tries, skipped=str(e))
+        # The queue's words start with the machine's name, which the report already gives
+        return machine_result(machine, areas, tries, skipped=str(e).removeprefix(f"{machine.name}: "))
     except m.HostAway as e:  # its host stopped answering for its leases: the machine's, never the product's
         say(f"Stopped: {e}")
         step = Step(MACHINE_AREA, "its host answers for its lease", MACHINE_FAULT, 0, str(e), "output.log")
