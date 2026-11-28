@@ -68,9 +68,9 @@ if [ -f "$BUNDLE/CACHE" ]; then
     | sudo tee /etc/uv/uv.toml >/dev/null
 fi
 # The pinned downloads (fresh.py, unless --fresh): Caddy, in the machine's downloads folder, where the core looks first
-if [ -d "$BUNDLE/downloads" ]; then
+if [ -d "$BUNDLE/downloads/linux" ]; then
   sudo mkdir -p /opt/hiroleague/cache/downloads
-  sudo cp "$BUNDLE"/downloads/* /opt/hiroleague/cache/downloads/
+  sudo cp "$BUNDLE"/downloads/linux/* /opt/hiroleague/cache/downloads/
 fi
 run "uv" ok "" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 # The documented Linux install: the processor-only torch (uv's torch backend), never PyPI's with NVIDIA's ~2 GB

@@ -106,9 +106,9 @@ if [ "$PART" = path ]; then
     sudo cp "$RESULTS/uv.toml" /etc/uv/uv.toml
   fi
   # The pinned downloads (fresh.py, unless --fresh): Caddy, in the machine's downloads folder, where the core looks first
-  if [ -d "$BUNDLE/downloads" ]; then
+  if [ -d "$BUNDLE/downloads/mac" ]; then
     sudo mkdir -p "$HOME_DIR/cache/downloads"
-    sudo cp "$BUNDLE"/downloads/* "$HOME_DIR/cache/downloads/"
+    sudo cp "$BUNDLE"/downloads/mac/* "$HOME_DIR/cache/downloads/"
   fi
 
   HELLO="$BUNDLE/hello"

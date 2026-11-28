@@ -30,6 +30,7 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work deploy [repo ...] [--dry-run]  the deploy: push and deploy, when Michel says (deploy.py)
     hiro-work audit latest | RUN | list      the doc audit's runs, and start / report to record one (audit.py)
     hiro-work docs open | publish -m "..." | undo   the docs desk: the standard's documents, with no task (docs.py)
+    hiro-work lab run <machine> ... | status | sweep | release <machine>   the test lab, through its queue (lab.py)
 
 State lives in C:\hiro\tasks (one JSON file per task) and every step is logged to C:\hiro\logs\events.jsonl (with
 its time) for CodeHiro's Work area, where ship.py sends it. Standard library only: it runs on the system Python.
@@ -2361,6 +2362,8 @@ def main(argv: list[str] | None = None) -> int:
     docs.add_parser(sub)
     import lock_refresh
     lock_refresh.add_parser(sub)
+    import lab
+    lab.add_parser(sub)
     a = p.parse_args(argv)
     if a.cmd in LONG_COMMANDS:
         ignore_console_interrupt()

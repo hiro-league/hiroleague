@@ -124,3 +124,48 @@ def test_the_bundle_gets_each_file_under_the_name_the_core_looks_for(tmp_path, m
     assert names == sorted([fetch.shared_name(url, sha) for url, sha in fresh.pinned_downloads("windows")]
                            + [cpp_runtime.INSTALLER])
     assert len(fetched) == 2
+
+
+# One machine's part of a run (fresh.py's run_machine): held through the queue, its outcome in words
+
+
+def _a_run(tmp_path: Path, monkeypatch, machine_run) -> tuple[fresh.Run, object]:
+    import machines as m
+
+    host = m.Host("the test host", str(tmp_path / "leases"), reserve_mb=0)
+    machine = m.Machine("linux", "a test machine", host, 0, kind="wsl")
+    monkeypatch.setattr(fresh, "run_linux", machine_run)
+    run_dir = tmp_path / "runs" / "20261128-100000-linux"
+    run_dir.mkdir(parents=True)
+    return fresh.Run(run_dir.name, run_dir, tmp_path, run_dir / "bundle", None, False, 60, True), machine
+
+
+def test_a_machine_that_passed_failed_or_stopped_says_so_and_gives_its_lease_back(tmp_path, monkeypatch) -> None:
+    import lease
+
+    def passes(root, run_id, machine_dir, bundle, results, *, keep):
+        (results / "result.md").write_text("| PASS | uv |\n", encoding="utf-8")
+        (results / "result.json").write_text(json.dumps({"passed": True}), encoding="utf-8")
+
+    r, machine = _a_run(tmp_path, monkeypatch, passes)
+    assert fresh.run_machine(r, machine) == "passed"
+    assert "| PASS | uv |" in (r.dir / "linux" / "output.log").read_text(encoding="utf-8")  # its lines, in its log
+    assert lease.leases(machine.host.leases)["leases"] == []
+
+    def stops(*args, **kw):
+        raise SystemExit("The run script stopped before its result")
+
+    r, machine = _a_run(tmp_path / "2", monkeypatch, stops)
+    assert fresh.run_machine(r, machine) == "failed: The run script stopped before its result"
+    assert lease.leases(machine.host.leases)["leases"] == []
+
+
+def test_a_machine_whose_turn_never_comes_is_skipped(tmp_path, monkeypatch) -> None:
+    import lease
+    import machines as m
+
+    r, machine = _a_run(tmp_path, monkeypatch, lambda *a, **k: pytest.fail("it started"))
+    lease.take(machine.host.leases, machine.lease(r.id), m.owner("another-run", machine))  # held by a live run: this one
+    monkeypatch.setattr(m, "POLL_S", 0)
+    r = fresh.Run(r.id, r.dir, r.root, r.bundle, None, False, 0, False)
+    assert fresh.run_machine(r, machine).startswith("skipped: linux: wsl-20261128-100000-linux is held by run another-run")

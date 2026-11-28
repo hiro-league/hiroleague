@@ -100,7 +100,7 @@ if (Test-Path $cacheFile) {
 }
 # The pinned downloads (fresh.py, unless --fresh): WinSW, Caddy and Microsoft's C++ runtime installer, in the machine's
 # downloads folder, where the core looks first (each still checked there: the hash it pins, Microsoft's signature)
-$downloads = Join-Path $Bundle 'downloads'
+$downloads = Join-Path $Bundle 'downloads\windows'
 if (Test-Path $downloads) {
     New-Item -ItemType Directory -Force 'C:\ProgramData\HiroLeague\cache\downloads' | Out-Null
     Copy-Item (Join-Path $downloads '*') 'C:\ProgramData\HiroLeague\cache\downloads'

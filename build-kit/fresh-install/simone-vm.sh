@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One throwaway virtual machine on Simone, run by fresh.py (`fresh.py simone`): a distribution's official cloud image,
+# One throwaway virtual machine on Simone, run by fresh.py (`fresh.py ubuntu-24.04`): a distribution's official cloud image,
 # a person with sudo, the bundle copied in, run-linux.sh run inside, its result copied out, the machine deleted.
 #
 #     simone-vm.sh <distro> <run> [--keep]
