@@ -43,8 +43,10 @@ function New-LogPath([string]$StepName) {
 # A command line run by cmd, its output added to the log, ended with its whole tree at the limit: its exit code, or
 # 124 when it was ended. Waits for cmd itself, never Start-Process -Wait: in PowerShell 5.1 -Wait waits for every
 # process the step started, and the service's first install opens the admin in a browser, which stays open (the step
-# hung on it). The handle is read at once so the exit code is kept.
+# hung on it). The handle is read at once so the exit code is kept. The command finds its own log's path in STEP_LOG,
+# to leave files of its own beside it (the tests area's results: suites.py).
 function Invoke-Limited([string]$Line, [string]$Log, [int]$Limit) {
+    $env:STEP_LOG = $Log
     $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Line >> `"$Log`" 2>&1`"" -PassThru -NoNewWindow
     $null = $p.Handle
     if (-not $p.WaitForExit($Limit * 1000)) {

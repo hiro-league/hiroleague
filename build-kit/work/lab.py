@@ -7,9 +7,10 @@ r"""hiro-work lab: the test lab (the plan "Test lab"): test areas on fresh throw
 
 ``run`` runs ``build-kit/fresh-install/fresh.py`` in an environment's hiroleague checkout (env0 by default: what the
 next deploy ships), so it tests that checkout's last commit; the machines are ``windows``, ``ubuntu-24.04``,
-``debian-13``, ``mac``, ``linux`` (WSL), or ``all`` (every machine but WSL), and the areas ``install`` (the default)
-or ``all``. Each machine is held through the queue (``fresh-install/machines.py``: a lease per machine on its host,
-its host's memory), so two runs never share one and a machine that doesn't fit waits. The run ends in one report
+``debian-13``, ``mac``, ``linux`` (WSL), or ``all`` (every machine but WSL), and the areas ``install`` (the default),
+``tests`` (the core's own test suites), or ``all``. Each machine is held through the queue
+(``fresh-install/machines.py``: a lease per machine on its host, its host's memory), so two runs never share one and a
+machine that doesn't fit waits. The run ends in one report
 (``report.md`` in its folder): systems by areas, each failed step a product failure or a machine fault. A run starts
 only when Michel asks for it, or on a schedule he set. ``status``, ``sweep`` and ``release`` run the queue's own code
 (standard library only, as hiro-work).
@@ -71,8 +72,8 @@ def add_parser(sub) -> None:
     r = lab.add_parser("run", help="run test areas on the machines named (windows, ubuntu-24.04, debian-13, mac, "
                                    "linux, or all)")
     r.add_argument("machines", nargs="+", metavar="machine")
-    r.add_argument("--areas", default="install", help="the test areas, comma-separated (install, or all; default "
-                                                      "install)")
+    r.add_argument("--areas", default="install", help="the test areas, comma-separated (install, tests, or all; "
+                                                      "default install)")
     r.add_argument("--env", type=int, default=0, help="the environment whose hiroleague checkout is tested (default 0)")
     r.add_argument("--keep", action="store_true", help="keep each machine after the run (hiro-work lab release)")
     r.add_argument("--fresh", action="store_true", help="everything from the internet, not through the cache on Simone")

@@ -7,7 +7,8 @@
 The machines (machines.py): ``windows`` (a new Windows Sandbox on the PC), ``ubuntu-24.04`` and ``debian-13`` (a
 throwaway machine on Simone each), ``mac`` (the macOS test VM on Simone, put back to its snapshot), ``linux`` (a new WSL
 distro on the PC, which ``all`` leaves out: the lab tests Linux on Simone's machines). The areas (machines.py,
-``AREAS``): ``install`` today, the default. ``hiro-work lab run`` runs this.
+``AREAS``): ``install`` (the default) and ``tests`` (the core's own test suites, as the PC's check runs them:
+suites.py). ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
@@ -184,6 +185,7 @@ class Step:
     seconds: int
     detail: str
     log: str  # relative to the machine's folder
+    tests: dict | None = None  # a test suite's results, when the step ran one (suites.py: ``<its log>.tests.json``)
 
 
 def outcome_of(area: str, ok: str) -> str:
@@ -196,10 +198,21 @@ def outcome_of(area: str, ok: str) -> str:
     return MACHINE_FAULT if area == MACHINE_AREA else PRODUCT_FAILURE
 
 
+def suite_results(log: Path) -> dict | None:
+    """What a step that ran a test suite left beside its log (suites.py: ``<its log>.tests.json``), or None."""
+    path = log.with_name(log.name.removesuffix(".log") + ".tests.json")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:  # said in the step's detail: the suite ran, its results can't be read
+        return {"unreadable": f"{path.name}: {type(e).__name__}: {e}"}
+
+
 def read_steps(path: Path, folder: str) -> list[Step]:
     """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log``), their logs relative to
     the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it wrote) is
-    left out."""
+    left out. A step that ran a test suite carries its results, and says them in its detail."""
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
@@ -210,8 +223,11 @@ def read_steps(path: Path, folder: str) -> list[Step]:
         if len(parts) != 6 or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
             continue
         area, name, ok, seconds, detail, log = parts
+        tests = suite_results(path.parent / log) if log else None
+        if tests is not None:
+            detail = tests.get("summary") or f"{detail}; its tests' results unreadable ({tests.get('unreadable')})"
         steps.append(Step(area, name, outcome_of(area, ok), int(seconds), detail,
-                          f"{folder}/{log}" if log else "output.log"))
+                          f"{folder}/{log}" if log else "output.log", tests))
     return steps
 
 
@@ -379,8 +395,9 @@ def fill_downloads(kept: Path, out: Path, system: str) -> None:
 
 
 # What every machine's run needs from this folder, beside the core and Hello: the step contract, the run scripts, the
-# log reader; and each area's scripts (areas/)
-BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py")
+# log reader, the test suites' runner; and each area's scripts (areas/)
+BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py",
+                  "suites.py")
 
 
 def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
@@ -825,7 +842,56 @@ def machine_md(result: dict, commit: str) -> str:
     if "first_try" in result:
         body += ["", f"## The first try: a machine fault ({result['first_try']['why']}), tried once more", "",
                  *steps_table(result["first_try"]["steps"])]
-    return "\n".join(head + body) + "\n"
+    return "\n".join(head + body + suites_md({result["machine"]: result})) + "\n"
+
+
+def suite_steps(results: dict[str, dict]) -> list[tuple[dict, dict]]:
+    """Each machine's steps that ran a test suite and left its results (suites.py)."""
+    return [(r, s) for r in results.values() for s in r["steps"] if s.get("tests") and "unreadable" not in s["tests"]]
+
+
+def tests_words(steps: list[dict]) -> str:
+    """The tests an area's suites ran, in a few words: what passed, failed and didn't run."""
+    ran = [s["tests"] for s in steps if s.get("tests") and "unreadable" not in s["tests"]]
+    if not ran:
+        return ""
+    failed = sum(len(t["failed"]) for t in ran)
+    not_run = sum(len(t["skipped"]) + len(t["not_run"]) for t in ran)
+    passed = sum(t["total"] - len(t["failed"]) - len(t["skipped"]) for t in ran)
+    return f"; tests: {passed} passed" + (f", {failed} failed" if failed else "") + (
+        f", {not_run} not run" if not_run else "")
+
+
+def suites_md(results: dict[str, dict]) -> list[str]:
+    """The test suites across the machines: each failed test, the systems it failed on and its last lines (a test that
+    fails on one system only stands out), then every test that didn't run, with why: none is hidden."""
+    rows = suite_steps(results)
+    if not rows:
+        return []
+    lines = ["", "## The test suites", ""]
+    failed: dict[str, list[tuple[dict, dict, dict]]] = {}
+    for r, s in rows:
+        for f in s["tests"]["failed"]:
+            failed.setdefault(f["id"], []).append((r, s, f))
+    if failed:
+        lines += ["| Failed test | Suite | Failed on |", "|---|---|---|"]
+        lines += [f"| `{test.replace('|', '/')}` | {where[0][1]['step']} | {', '.join(r['machine'] for r, _, _ in where)} |"
+                  for test, where in failed.items()]
+        for test, where in failed.items():
+            for r, _s, f in where:
+                lines += ["", f"### {r['machine']}: `{test}` ({f['kind']})", "", "```text", *f["lines"], "```"]
+    else:
+        lines.append("No test failed.")
+    not_run: dict[tuple[str, str, str], list[str]] = {}
+    for r, s in rows:
+        for x in s["tests"]["skipped"] + s["tests"]["not_run"]:
+            not_run.setdefault((r["machine"], s["step"], x["why"]), []).append(x["id"])
+    if not_run:
+        lines += ["", "### Not run, and why", ""]
+        for (machine, suite, why), ids in not_run.items():
+            lines.append(f"- **{machine}** · {suite}: {why} ({len(ids)})")
+            lines += [f"  - `{i}`" for i in ids]
+    return lines
 
 
 def cell(result: dict, area: str) -> str:
@@ -843,9 +909,9 @@ def cell(result: dict, area: str) -> str:
     failed = [s["step"] for s in steps if s["outcome"] == PRODUCT_FAILURE]
     skipped = sum(1 for s in steps if s["outcome"] == SKIPPED)
     if not failed and not skipped:
-        return f"passed ({len(steps)} steps){again}"
+        return f"passed ({len(steps)} steps){tests_words(steps)}{again}"
     words = f"product failure: {len(failed)} of {len(steps)} steps ({', '.join(failed)})" if failed else "passed"
-    return words + (f", {skipped} skipped" if skipped else "") + again
+    return words + (f", {skipped} skipped" if skipped else "") + tests_words(steps) + again
 
 
 def report(info: dict, results: dict[str, dict]) -> str:
@@ -876,7 +942,7 @@ def report(info: dict, results: dict[str, dict]) -> str:
     skipped = [r for r in results.values() if r["outcome"] == SKIPPED]
     if skipped:
         lines += ["", "## Skipped", ""] + [f"- **{r['machine']}**: {r['why']}" for r in skipped]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + suites_md(results)) + "\n"
 
 
 def outcome_words(result: dict) -> str:
