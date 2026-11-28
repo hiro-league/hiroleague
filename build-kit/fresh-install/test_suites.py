@@ -98,6 +98,27 @@ def test_a_suite_where_no_test_ran_says_so(tmp_path, monkeypatch) -> None:
     assert result["summary"].startswith("no test ran (exit ")
 
 
+def test_a_relative_log_path_still_gets_the_results_and_unreadable_results_fail_the_step(tmp_path, monkeypatch) -> None:
+    """The Mac's results folder is relative ("hiro-test/results") while pytest runs in hiroserver/: the first Mac
+    run's JUnit files landed there, and its suites passed with nothing read."""
+    core = a_core(tmp_path)
+    listed = tmp_path / "suites.txt"
+    listed.write_text("small|small tests|60|no|pkg/test_a.py::test_ok\n", encoding="utf-8")
+    monkeypatch.setattr(suites, "SUITES_FILE", listed)
+    (tmp_path / "results" / "logs").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STEP_LOG", "results/logs/03-small-tests.log")
+    assert suites.run_suite(core, "mac", "small") == 0
+    result = json.loads((tmp_path / "results" / "logs" / "03-small-tests.tests.json").read_text(encoding="utf-8"))
+    assert result["summary"] == "1 passed"
+
+    def gone(_xml: Path) -> dict:
+        raise OSError("gone")
+
+    monkeypatch.setattr(suites, "read_junit", gone)
+    assert suites.run_suite(core, "mac", "small") == 1  # pytest passed, but nothing says what ran
+
+
 def test_a_suite_outside_a_step_or_unknown_stops_with_words(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("STEP_LOG", raising=False)
     with pytest.raises(SystemExit, match="No suite 'nope'"):
@@ -106,9 +127,16 @@ def test_a_suite_outside_a_step_or_unknown_stops_with_words(tmp_path, monkeypatc
         suites.run_suite(tmp_path, "linux", "hirocli")
 
 
-def lock(path: Path, versions: dict[str, str]) -> Path:
-    path.write_text("".join(f'[[package]]\nname = "{n}"\nversion = "{v}"\n\n' for n, v in versions.items()),
-                    encoding="utf-8")
+def lock(path: Path, versions: dict[str, str], needs: dict[str, list[str]] | None = None) -> Path:
+    """A uv.lock's packages: their versions, and what each needs."""
+    needs = needs or {}
+    text = ""
+    for n, v in versions.items():
+        text += f'[[package]]\nname = "{n}"\nversion = "{v}"\n'
+        if n in needs:
+            text += "dependencies = [" + ", ".join(f'{{ name = "{d}" }}' for d in needs[n]) + "]\n"
+        text += "\n"
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -120,6 +148,25 @@ def test_the_machines_lock_keeps_the_pcs_versions_but_those_allowed(tmp_path, ca
     assert "DIFFERS: torch 2.12.0 → 2.2.2" in capsys.readouterr().out
     assert suites.compare_locks(pc, mac, {"torch"}) == 0
     assert suites.compare_locks(pc, lock(tmp_path / "more.lock", {"torch": "2.12.0"}), set()) == 1  # one gone
+
+
+def test_an_allowed_version_brings_its_own_dependencies_but_nothing_else(tmp_path, capsys) -> None:
+    """The first Intel Mac run: torch 2.2.2 brought NVIDIA's packages (for Linux, in the lock for every system), and
+    onnxruntime 1.23.2 coloredlogs, which needs humanfriendly."""
+    pc = lock(tmp_path / "pc.lock", {"hirocli": "0.3.0", "torch": "2.12.0", "onnxruntime": "1.26.0"},
+              {"hirocli": ["torch", "onnxruntime"]})
+    mac = lock(tmp_path / "mac.lock",
+               {"hirocli": "0.3.0", "torch": "2.2.2", "onnxruntime": "1.23.2", "nvidia-cudnn-cu12": "8.9.2.26",
+                "coloredlogs": "15.0.1", "humanfriendly": "10.0"},
+               {"hirocli": ["torch", "onnxruntime"], "torch": ["nvidia-cudnn-cu12"], "onnxruntime": ["coloredlogs"],
+                "coloredlogs": ["humanfriendly"]})
+    assert suites.compare_locks(pc, mac, {"torch", "onnxruntime"}) == 0
+    assert "needed only by those asked for: humanfriendly (none) → 10.0" in capsys.readouterr().out
+    # a new package something else needs too is a real difference
+    more = lock(tmp_path / "more.lock", {"hirocli": "0.3.0", "torch": "2.2.2", "onnxruntime": "1.26.0",
+                                         "coloredlogs": "15.0.1"},
+                {"hirocli": ["torch", "onnxruntime", "coloredlogs"], "torch": ["coloredlogs"]})
+    assert suites.compare_locks(pc, more, {"torch"}) == 1
 
 
 def suite_step(tmp_path: Path, machine: str, name: str, failed: list[str], skipped: list[tuple[str, str]]) -> None:

@@ -6,7 +6,7 @@
 # with its lines in the report; a test that can't pass here, or that the code skips, is named there with why.
 TESTS="$HOME/hiro-tests"  # never the bundle itself: the install area installs the core from it
 PY="$TESTS/hiroserver/.venv/bin/python"
-export TESTS
+export TESTS BUNDLE  # every step's own bash reads them (run-linux.sh doesn't export BUNDLE)
 
 copy_core() { rm -rf "$TESTS" && cp -R "$BUNDLE/hiroleague" "$TESTS" && du -sh "$TESTS"; }
 export -f copy_core

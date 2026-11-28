@@ -139,7 +139,9 @@ def results_stem() -> Path:
     log = os.environ.get("STEP_LOG")
     if not log:
         raise SystemExit("STEP_LOG isn't set: run a suite as a step of the tests area (steps.sh, steps.ps1)")
-    return Path(log[:-4] if log.endswith(".log") else log)
+    # Made absolute here: pytest runs in hiroserver/, and the Mac's results folder is relative (the first Mac run's
+    # JUnit files landed under hiroserver/ and the report read none)
+    return Path(log[:-4] if log.endswith(".log") else log).resolve()
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -150,7 +152,7 @@ def write_json(path: Path, data: dict) -> None:
 
 def run_suite(core: Path, system: str, key: str) -> int:
     """One suite in the core's copy (``core``): pytest's own output to the step's log, then its results file; its
-    exit code is pytest's."""
+    exit code is pytest's, or 1 when its results can't be read (a suite nobody can read never passes)."""
     known = suites()
     if key not in known:
         raise SystemExit(f"No suite {key!r}: {', '.join(known)}")
@@ -178,24 +180,48 @@ def run_suite(core: Path, system: str, key: str) -> int:
         print(f"  {f['kind'].upper()} {f['id']}: {f['message']}")
     for s in result["skipped"] + not_run:
         print(f"  NOT RUN {s['id']}: {s['why']}")
-    return code
+    return code or (1 if result.get("no_results") else 0)
 
 
 # --- the lock ------------------------------------------------------------------------------------------------------
 
 
-def lock_versions(path: Path) -> dict[str, str]:
+def read_lock(path: Path) -> dict[str, tuple[str, set[str]]]:
+    """Each package of a uv.lock: its version, and the names of the packages it needs (its dependencies, its extras'
+    and a workspace member's groups)."""
     with path.open("rb") as f:
-        return {p["name"]: p.get("version", "") for p in tomllib.load(f).get("package", [])}
+        packages = tomllib.load(f).get("package", [])
+    out: dict[str, tuple[str, set[str]]] = {}
+    for p in packages:
+        deps = [*p.get("dependencies", [])]
+        for table in ("optional-dependencies", "dev-dependencies"):
+            for group in p.get(table, {}).values():
+                deps += group
+        out[p["name"]] = (p.get("version", ""), {d["name"] for d in deps})
+    return out
 
 
 def compare_locks(before: Path, after: Path, allow: set[str]) -> int:
-    """The machine's lock against the bundle's: each package's version the same, but those allowed."""
-    was, now = lock_versions(before), lock_versions(after)
-    differ = sorted(n for n in was.keys() | now.keys() if was.get(n) != now.get(n))
-    bad = [n for n in differ if n not in allow]
-    for n in differ:
-        print(f"{'as asked' if n in allow else 'DIFFERS'}: {n} {was.get(n, '(none)')} → {now.get(n, '(none)')}")
+    """The machine's lock against the bundle's: each package's version the same, but those allowed and the packages
+    only they need. An allowed version brings its own dependencies (the Intel Mac's torch 2.2.2 its NVIDIA packages
+    for Linux, in the lock for every system; onnxruntime 1.23.2 coloredlogs): a package in one lock only is as asked
+    when every package that needs it there is."""
+    was, now = read_lock(before), read_lock(after)
+    differ = {n for n in was.keys() | now.keys() if was.get(n, ("",))[0] != now.get(n, ("",))[0]}
+    asked = set(allow) & differ
+    grew = True
+    while grew:  # the packages only the asked-for ones need, then theirs
+        grew = False
+        for n in sorted(differ - asked):
+            lock = now if n in now and n not in was else was if n in was and n not in now else None
+            needed_by = {p for p, (_v, deps) in (lock or {}).items() if n in deps}
+            if needed_by and needed_by <= asked:
+                asked.add(n)
+                grew = True
+    bad = sorted(differ - asked)
+    for n in sorted(differ):
+        mark = "as asked" if n in allow else "needed only by those asked for" if n in asked else "DIFFERS"
+        print(f"{mark}: {n} {was.get(n, ('(none)',))[0]} → {now.get(n, ('(none)',))[0]}")
     print(f"{len(now)} packages; {len(differ)} differ from the PC's lock ({len(bad)} not asked for)")
     return 1 if bad else 0
 
