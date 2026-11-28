@@ -113,6 +113,15 @@ SIMONE_HOST = Host("Simone", SIMONE_LEASES, reserve_mb=4096, ssh=SIMONE)
 # --- the machines --------------------------------------------------------------------------------------------------
 
 
+# The test areas, in the order a machine runs them: each is one script per system (areas/<area>/<script>), on the
+# step contract of steps.sh and steps.ps1. A machine's row names the areas it can run
+AREAS = {
+    "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path",
+}
+# The script an area has for each kind of machine (areas/<area>/<this>)
+AREA_SCRIPT = {"sandbox": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh", "wsl": "linux.sh"}
+
+
 @dataclass(frozen=True)
 class Machine:
     name: str  # as a run names it
@@ -122,6 +131,7 @@ class Machine:
     kind: str  # how it is made fresh: sandbox, wsl, simone-vm, mac
     lab: bool = True  # in a run of ``all`` (WSL isn't: the lab tests Linux on Simone's machines only)
     shared_lease: str | None = None  # machines that can't run side by side hold one lease
+    areas: tuple[str, ...] = ("install",)  # the test areas it can run
 
     def lease(self, run: str) -> str:
         if self.kind == "wsl":
@@ -160,6 +170,16 @@ def pick(names: list[str]) -> list[Machine]:
         if MACHINES[n] not in picked:
             picked.append(MACHINES[n])
     return picked
+
+
+def pick_areas(names: list[str]) -> list[str]:
+    """The areas a run names, in the order a machine runs them (``AREAS``); ``all`` is every area."""
+    if "all" in names:
+        return list(AREAS)
+    for n in names:
+        if n not in AREAS:
+            raise SystemExit(f"No test area {n!r}: {', '.join(AREAS)} or all")
+    return [a for a in AREAS if a in names]
 
 
 # --- the owner: this process ---------------------------------------------------------------------------------------

@@ -1,0 +1,116 @@
+# The install area on Windows (dot-sourced by run-windows.ps1, on steps.ps1): uv, the core, `hiro service install`,
+# Hello's install, its three upgrades and its removal, WhatsApp's install, upgrade and removal, the phones' channel
+# refused, a standard user's command, the core's LAN name, and the service's own log read for problems. Each step has
+# its time limit; the steps every other one needs (uv, the core, the service) skip the rest of the area when they fail.
+# The Sandbox's account is an administrator, so no prompt is asked (the prompt itself is proven on the PC).
+$Name = 'hirofresh'  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+$hello = 'C:\hiro-test\hello'
+$core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
+$serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
+$channels = 'C:\ProgramData\HiroLeague\channels'
+$profileTool = 'C:\Windows\ServiceProfiles\hiro\AppData\Roaming\uv\tools\hiro-channel-whatsapp'
+
+function Test-Hello([string]$Want) {
+    $json = & hiro extension list --json | Out-String
+    $json
+    $rows = @((ConvertFrom-Json $json).installs | Where-Object { $_.key -eq 'example.hello' })
+    if ($Want -eq 'gone') { return ($rows.Count -eq 0) }
+    return ($rows.Count -eq 1 -and $rows[0].version -eq $Want -and $rows[0].running -eq $true)
+}
+# What the checks read: each runs in a PowerShell of its own (steps.ps1)
+$script:CheckVars['Name'] = $Name
+$script:CheckVars['serviceLogs'] = $serviceLogs
+$script:CheckVars['channels'] = $channels
+$script:CheckVars['profileTool'] = $profileTool
+$script:CheckFunctions += 'Test-Hello'
+
+if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"')) {
+    Skip-Rest "uv didn't install"
+}
+$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
+if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $core")) { Skip-Rest "the core didn't install" }
+if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from $core --name $Name")) {
+    Skip-Rest "the service didn't install"
+}
+if (-not $script:SkipWhy) { Start-Sleep -Seconds 60 }  # a service that fails at start restarts every few seconds in this time
+Test-Check 'service still runs after 60 s' 60 {
+    $state = (Get-Service hiro).Status
+    "state: $state"
+    Get-ChildItem $serviceLogs | Select-Object Name, Length | Out-String
+    $err = Get-Content (Join-Path $serviceLogs 'hiro.err.log') -ErrorAction SilentlyContinue | Out-String
+    $err
+    ($state -eq 'Running') -and -not ($err -match 'Traceback|DLL load failed')
+} | Out-Null
+
+$env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the steps say: the service's data
+Invoke-Step 'Hello 0.1.0 install' ok 'it runs and is paired' 900 "hiro extension install $hello\example_hello-0.1.0-py3-none-any.whl --approve" | Out-Null
+Test-Check 'Hello runs 0.1.0' 120 { Test-Hello '0.1.0' } | Out-Null
+Invoke-Step 'Hello 0.1.3 (goes back)' fails '' 900 "hiro extension upgrade example.hello $hello\example_hello-0.1.3-py3-none-any.whl" | Out-Null
+Test-Check 'Hello back on 0.1.0' 120 { Test-Hello '0.1.0' } | Out-Null
+Invoke-Step 'Hello 0.1.2 (stays)' fails '' 900 "hiro extension upgrade example.hello $hello\example_hello-0.1.2-py3-none-any.whl" | Out-Null
+Test-Check 'Hello still on 0.1.0' 120 { Test-Hello '0.1.0' } | Out-Null
+Invoke-Step 'Hello 0.1.1 (upgrades)' ok '' 900 "hiro extension upgrade example.hello $hello\example_hello-0.1.1-py3-none-any.whl" | Out-Null
+Test-Check 'Hello runs 0.1.1' 120 { Test-Hello '0.1.1' } | Out-Null
+Invoke-Step 'Hello remove --purge' ok 'Removed' 600 'hiro extension remove example.hello --purge --yes' | Out-Null
+Test-Check 'Hello gone' 120 { Test-Hello 'gone' } | Out-Null
+
+Invoke-Step 'WhatsApp install' ok 'Installed' 1800 'hiro extension install whatsapp' | Out-Null
+# The service's channels live in the Hiro home, never in its account's profile (ServiceProfiles), on its own Python
+Test-Check 'WhatsApp is in the Hiro home' 60 {
+    Get-ChildItem (Join-Path $channels 'bin') -ErrorAction SilentlyContinue | Select-Object Name | Out-String
+    $cfg = Get-Content (Join-Path $channels 'tools\hiro-channel-whatsapp\pyvenv.cfg') -ErrorAction SilentlyContinue | Out-String
+    $cfg
+    (Test-Path (Join-Path $channels 'bin\hiro-channel-whatsapp.exe')) -and -not (Test-Path $profileTool) -and
+        ($cfg -match [regex]::Escape('home = C:\ProgramData\HiroLeague\python'))
+} | Out-Null
+Invoke-Step 'WhatsApp upgrade' ok 'Upgraded' 1800 'hiro extension upgrade whatsapp' | Out-Null
+Invoke-Step 'WhatsApp remove' ok 'Removed' 600 'hiro extension remove whatsapp' | Out-Null
+Test-Check 'WhatsApp left the Hiro home' 60 { -not (Test-Path (Join-Path $channels 'tools\hiro-channel-whatsapp')) } | Out-Null
+Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension install devices' | Out-Null
+
+# A standard user's terminal on the service's data: told to run as an administrator (a test account of this
+# throwaway Sandbox, its password made here and never kept)
+Test-Check 'a standard user is told to be an administrator' 300 {
+    $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
+    $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa1!') -AsPlainText -Force
+    # New-LocalUser asks nothing: `net user /add` asks yes or no for a password past 14 characters, the answer
+    # defaulted to no, and the account was never made ("The user name or password is incorrect")
+    New-LocalUser -Name freshperson -Password $password -AccountNeverExpires | Out-Null
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member freshperson  # Users: a standard person, who may sign in
+    $credential = New-Object Management.Automation.PSCredential('freshperson', $password)
+    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list"
+    "> (as freshperson) $userLine"
+    # Its output goes to a folder the standard user may write (not the mapped results folder); the start's own
+    # failure and the exit code go in the log too: a run that said nothing left an empty log
+    $userOut = 'C:\Users\Public\fresh-user.out'
+    $userErr = 'C:\Users\Public\fresh-user.err'
+    try {
+        $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$userLine`"" -Credential $credential -LoadUserProfile `
+            -Wait -PassThru -WorkingDirectory C:\ -RedirectStandardOutput $userOut -RedirectStandardError $userErr -NoNewWindow `
+            -ErrorAction Stop
+        "exit $($p.ExitCode)"
+    } catch {
+        "the start failed: $($_.Exception.Message)"
+    }
+    $text = Get-Content $userOut, $userErr -ErrorAction SilentlyContinue | Out-String
+    $text
+    # Its words wrap at the console's width ("administrator" and "terminal" on two lines): matched with the lines joined
+    (($text -replace '\s+', ' ') -match 'administrator terminal')
+} | Out-Null
+
+Test-Check 'core announces its address' 120 { $out = & hiro logs search 'announcing on' --json | Out-String; $out; $out -match 'announcing on' } | Out-Null
+Test-Check "$Name.local resolves" 60 { $a = Resolve-DnsName "$Name.local" -Type A -ErrorAction Stop; $a | Out-String; [bool]$a } | Out-Null
+Test-Check "front door answers $Name.local" 60 {
+    try {
+        $r = Invoke-WebRequest "http://127.0.0.1/" -Headers @{ Host = "$Name.local" } -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 20
+        $code = [int]$r.StatusCode
+    } catch [System.Net.WebException] {
+        $code = [int]$_.Exception.Response.StatusCode
+    }
+    "HTTP $code"
+    ($code -ge 200 -and $code -lt 400)
+} | Out-Null
+# read_logs.py judges both: anything the run didn't cause on purpose fails (uv's Python, the one the core runs on)
+$readLogs = 'uv run --no-project --python 3.12 python C:\hiro-test\read_logs.py'
+Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since 2h --json | $readLogs problems" | Out-Null
+Invoke-Step 'service log has no error' ok '' 300 "type `"$serviceLogs\hiro.err.log`" | $readLogs service" | Out-Null
