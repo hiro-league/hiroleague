@@ -9,8 +9,9 @@
 # machine removed) are the machine's: each is a line of results/steps.txt with the area `machine` (steps.sh's
 # format), before the steps run-linux.sh wrote inside, and a failed one ends the run here: fresh.py reads it as a
 # machine fault. Runs as Michel's account through libvirt (the libvirt group: no sudo). It only ever makes, stops and
-# deletes what it names hiro-fresh-*: never another machine (Home Assistant's haos) or volume. One machine at a time,
-# 2 CPUs and 4 GB, on libvirt's NAT network (default): the house's LAN never sees it.
+# deletes what it names hiro-fresh-*: never another machine (Home Assistant's haos) or volume. One machine per call,
+# 2 CPUs and 4 GB, on libvirt's NAT network (default): the house's LAN never sees it. Machines run side by side there:
+# each core announces a name of its own (HIRO_FRESH_NAME, its row's in machines.py).
 set -euo pipefail
 DISTRO="$1"
 RUN="$2"
@@ -26,7 +27,7 @@ MEMORY_MB=4096
 CPUS=2
 DISK_GB=40
 RUN_S=$((3 * 3600))  # the run inside: each of its steps has its own limit; past this the machine is the fault
-NAME=hirofresh  # the core's name inside, as the install area gives it
+NAME="${HIRO_FRESH_NAME:?fresh.py names the core: machines.py}"  # the core's name inside, the machine's own
 # A machine that is gone (forced off) is noticed within a minute, never waited on until TCP gives up
 SSH_OPTS=(-i "$HERE/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5
           -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
@@ -129,7 +130,8 @@ users:
     ssh_authorized_keys:
       - $(cat "$HERE/key.pub")
 EOF
-  printf 'instance-id: %s\nlocal-hostname: fresh\n' "$VM" >"$HERE/seed/meta-data"
+  # The machine's own name (avahi announces it too), never the core's: two machines differ in both
+  printf 'instance-id: %s\nlocal-hostname: %s\n' "$VM" "${DISTRO//./-}" >"$HERE/seed/meta-data"
   xorriso -as mkisofs -quiet -o "$HERE/seed.iso" -V cidata -J -r "$HERE/seed/user-data" "$HERE/seed/meta-data" || return 1
   v vol-create-as "$POOL" "$VM-seed.iso" "$(stat -c%s "$HERE/seed.iso")" --format raw >/dev/null || return 1
   v vol-upload "$VM-seed.iso" "$HERE/seed.iso" --pool "$POOL" || return 1
@@ -198,7 +200,7 @@ say "The run inside (its output below)"
 # Its end is the machine's question: a machine that went away mid-run leaves no `finished`, and fresh.py says so
 inside=0
 timeout -k 60 "$RUN_S" ssh "${SSH_OPTS[@]}" "person@$IP" \
-  "bash hiro-test/run-linux.sh \$HOME/hiro-test \$HOME/results '$AREAS'" </dev/null || inside=$?
+  "HIRO_FRESH_NAME='$NAME' bash hiro-test/run-linux.sh \$HOME/hiro-test \$HOME/results '$AREAS'" </dev/null || inside=$?
 mstep "stayed reachable through its run" reachable "$inside"
 mstep "the results copied out" results_out
 merge

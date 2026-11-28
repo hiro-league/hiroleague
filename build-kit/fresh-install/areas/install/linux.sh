@@ -3,7 +3,7 @@
 # Hello's install, its three upgrades and its removal, WhatsApp's install, upgrade and removal, the phones' channel
 # refused, the core's LAN name, and the service's own log read for problems. Each step has its time limit; the steps
 # every other one needs (uv, the core, the service) skip the rest of the area when they fail.
-NAME="hirofresh"  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the core's own name, the machine's: <name>.local
 HELLO="$BUNDLE/hello"
 
 # hello_is <version>: the core's installs list says Hello runs at that version

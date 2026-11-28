@@ -129,14 +129,16 @@ class Machine:
     host: Host
     memory_mb: int  # what it may take of its host
     kind: str  # how it is made fresh: sandbox, wsl, simone-vm, mac
+    # The core's own name inside (``hiro service install --name``): its admin at <core_name>.local. One per machine, so
+    # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
+    core_name: str
     lab: bool = True  # in a run of ``all`` (WSL isn't: the lab tests Linux on Simone's machines only)
-    shared_lease: str | None = None  # machines that can't run side by side hold one lease
     areas: tuple[str, ...] = ("install",)  # the test areas it can run
 
     def lease(self, run: str) -> str:
         if self.kind == "wsl":
             return f"wsl-{run}"  # a new distro per run: WSL machines run side by side
-        return self.shared_lease or self.name
+        return self.name
 
     def domain(self, run: str) -> str | None:
         """Its libvirt name on Simone, when it has one."""
@@ -148,14 +150,14 @@ class Machine:
 
 
 MACHINES = {m.name: m for m in (
-    Machine("windows", "Windows 11, a new Windows Sandbox", PC, 8192, "sandbox"),  # fresh.wsb's MemoryInMB
-    # One at a time on Simone for now: each announces the same name (hirofresh.local) on libvirt's network
+    Machine("windows", "Windows 11, a new Windows Sandbox", PC, 8192, "sandbox", "hirofresh-win11"),  # fresh.wsb's MemoryInMB
     Machine("ubuntu-24.04", "Ubuntu 24.04, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
-            shared_lease="simone-linux"),
+            "hirofresh-ubuntu2404"),
     Machine("debian-13", "Debian 13, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
-            shared_lease="simone-linux"),
-    Machine("mac", "macOS Sequoia (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144, "mac"),
-    Machine("linux", "Ubuntu 24.04, a new WSL distro on the PC", PC, 4096, "wsl", lab=False),
+            "hirofresh-debian13"),
+    Machine("mac", "macOS Sequoia (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144, "mac",
+            "hirofresh-mac15"),
+    Machine("linux", "Ubuntu 24.04, a new WSL distro on the PC", PC, 4096, "wsl", "hirofresh-wsl", lab=False),
 )}  # fmt: skip
 
 

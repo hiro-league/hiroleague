@@ -7,7 +7,7 @@
 #   restart   after fresh.py restarted the Mac: the core is back by itself, at its name
 # Each step has its time limit; the steps every other one needs (uv, the core, the service) skip the rest when they
 # fail. macOS's /usr/bin/python3 asks to install Xcode's tools, so the checks use uv's Python (PY).
-NAME="hirofresh"  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the core's own name, the machine's: <name>.local
 export LABEL="com.hiroleague.hiro"
 SERVICE_LOG="$HOME_DIR/logs/hiro.log"
 export UV_HTTP_TIMEOUT=1800  # the cache answers a first download only once it has it all

@@ -3,6 +3,7 @@
 # unzips it, the package cache, the pinned downloads), then each area picked, in order (areas\<area>\windows.ps1).
 #
 #     run-windows.ps1 -Bundle <bundle folder> -Results <results folder> -Areas <areas, comma-separated>
+#                     -CoreName <the core's name: machines.py's row>
 #
 # The bundle is fresh.py's (hiroleague\, hello\, areas\), copied to C:\hiro-test. Each step's output goes to
 # <results>\logs\NN-<step>.log and its line to <results>\steps.txt (steps.ps1); fresh.py writes the result from them.
@@ -10,8 +11,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$Bundle,
     [Parameter(Mandatory = $true)][string]$Results,
-    [string]$Areas = 'install'
+    [string]$Areas = 'install',
+    [Parameter(Mandatory = $true)][string]$CoreName
 )
+$env:HIRO_FRESH_NAME = $CoreName  # what the areas name the core: one name per machine
 $ErrorActionPreference = 'Continue'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PYTHONUTF8 = '1'

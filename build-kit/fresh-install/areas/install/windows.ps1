@@ -3,7 +3,7 @@
 # refused, a standard user's command, the core's LAN name, and the service's own log read for problems. Each step has
 # its time limit; the steps every other one needs (uv, the core, the service) skip the rest of the area when they fail.
 # The Sandbox's account is an administrator, so no prompt is asked (the prompt itself is proven on the PC).
-$Name = 'hirofresh'  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+$Name = $env:HIRO_FRESH_NAME  # the core's own name, the machine's (machines.py): <name>.local
 $hello = 'C:\hiro-test\hello'
 $core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'

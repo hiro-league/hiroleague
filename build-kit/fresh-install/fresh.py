@@ -18,9 +18,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    checkout's HEAD (``git archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels
    (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the step contract
    (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``).
-3. **The queue:** machines that can run side by side do (one thread per lease: the two Linux machines on Simone take
-   turns); each first holds its machine (machines.py, ``hold``): its lease, so two runs never share one, then its
-   host's memory. A machine whose turn doesn't come within ``--wait`` minutes is skipped, with why.
+3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
+   row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
+   its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within ``--wait`` minutes is skipped, with why.
 4. **A fresh machine, then its run:** the machine's own steps (made or put back, started, reached, the bundle in,
    then inside it the probe: the step runner, the cache, the clock, the internet) and the areas picked that its row
    can run, in order, each step with its time limit (steps.sh, steps.ps1); then the results out and the machine off.
@@ -468,7 +468,8 @@ def sandbox_exe() -> str:
 def wsb(bundle: Path, results: Path, areas: tuple[str, ...] = ("install",)) -> str:
     """The Sandbox's configuration: the bundle read-only, the results writable, the run script at logon."""
     command = (f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File {SANDBOX_BUNDLE}\\run-windows.ps1 "
-               f"-Bundle {SANDBOX_BUNDLE} -Results {SANDBOX_RESULTS} -Areas {','.join(areas)}")
+               f"-Bundle {SANDBOX_BUNDLE} -Results {SANDBOX_RESULTS} -Areas {','.join(areas)} "
+               f"-CoreName {m.MACHINES['windows'].core_name}")
     return f"""<Configuration>
   <Networking>Enable</Networking>
   <MemoryInMB>{m.MACHINES["windows"].memory_mb}</MemoryInMB>
@@ -578,7 +579,8 @@ def run_linux(r: Run, areas: tuple[str, ...], part: Part) -> None:
         part.inside()
         say(f"WSL {name}: the run inside (its output below)")
         with part.life("the run inside ended in time"):
-            stream(["wsl.exe", "-d", name, "-u", PERSON, "--cd", "~", "--", "bash", f"{home_bundle}/run-linux.sh",
+            stream(["wsl.exe", "-d", name, "-u", PERSON, "--cd", "~", "--", "env",
+                    f"HIRO_FRESH_NAME={m.MACHINES['linux'].core_name}", "bash", f"{home_bundle}/run-linux.sh",
                     home_bundle, to_linux(part.results), ",".join(areas)], limit_s=_WAIT_S)
     finally:
         if r.keep:
@@ -605,7 +607,8 @@ def run_simone(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -
     say(f"Simone: {machine.name} in a throwaway machine (its output below)")
     # simone-vm.sh's own limit ends it with its cleanup; this one only if Simone itself stops answering
     with part.life("Simone's part ended in time"):
-        stream(["ssh", *SSH_ALIVE, SIMONE, "timeout", "-k", "60", str(SIMONE_RUN_S), "bash", f"{remote}/simone-vm.sh",
+        stream(["ssh", *SSH_ALIVE, SIMONE, f"HIRO_FRESH_NAME={machine.core_name}", "timeout", "-k", "60",
+                str(SIMONE_RUN_S), "bash", f"{remote}/simone-vm.sh",
                 machine.name, name, ",".join(areas), *(["--keep"] if r.keep else [])], limit_s=SIMONE_RUN_S + 300)
     with part.life("the results copied back from Simone"):
         run(["scp", "-q", "-r", f"{SIMONE}:{remote}/results", str(part.dir)], capture_output=True, timeout=600)
@@ -636,7 +639,8 @@ def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
     """The macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
     area asks for one, then that area's part after it."""
     part.results.mkdir(parents=True, exist_ok=True)
-    script = f"bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results {','.join(areas)}"
+    script = (f"HIRO_FRESH_NAME={m.MACHINES['mac'].core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
+              f"{','.join(areas)}")
     try:
         with part.life("put back to its snapshot"):
             m.stop_mac()

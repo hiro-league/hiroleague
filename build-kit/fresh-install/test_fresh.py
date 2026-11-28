@@ -163,7 +163,7 @@ def _a_run(tmp_path: Path, monkeypatch, *tries, keep: bool = False, wait_s: floa
     import machines as m
 
     host = m.Host("the test host", str(tmp_path / "leases"), reserve_mb=0)
-    machine = m.Machine("linux", "a test machine", host, 0, kind="wsl")
+    machine = m.Machine("linux", "a test machine", host, 0, kind="wsl", core_name="hirofresh-test")
     monkeypatch.setattr(fresh, "run_linux", _machine_run(*tries))
     made_fresh: list[str] = []
     monkeypatch.setattr(m, "make_fresh", lambda machine, run: made_fresh.append(run))
@@ -261,7 +261,7 @@ def test_a_machine_that_runs_none_of_the_areas_picked_is_skipped_without_its_lea
     import machines as m
 
     r, machine, _ = _a_run(tmp_path, monkeypatch, lambda res: pytest.fail("it started"))
-    machine = m.Machine("linux", "a test machine", machine.host, 0, kind="wsl", areas=())
+    machine = m.Machine("linux", "a test machine", machine.host, 0, kind="wsl", core_name="hirofresh-test", areas=())
     monkeypatch.setattr(m, "hold", lambda *a, **k: pytest.fail("it took a lease"))
     result = fresh.run_machine(r, machine)
     assert (result["outcome"], result["why"]) == (fresh.SKIPPED, "it runs none of the areas picked (install)")
@@ -306,7 +306,7 @@ def test_a_sandbox_that_closes_before_its_end_is_noticed(tmp_path) -> None:
 
 def test_the_sandbox_runs_the_areas_picked() -> None:
     root = ET.fromstring(fresh.wsb(PureWindowsPath(r"C:\b"), PureWindowsPath(r"C:\r"), ("install",)))
-    assert root.findtext("LogonCommand/Command").endswith("-Areas install")
+    assert root.findtext("LogonCommand/Command").endswith("-Areas install -CoreName hirofresh-win11")
 
 
 def test_areas_are_picked_in_the_order_a_machine_runs_them() -> None:
