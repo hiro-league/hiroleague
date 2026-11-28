@@ -35,8 +35,9 @@ SUITES_FILE = HERE / "areas" / "tests" / "suites.txt"
 SYSTEMS = ("windows", "linux", "mac")
 LINES = 25  # a failed test's last lines kept for the report; its whole output is in the step's log
 
-# The tests that can't pass on a system, and why, by the test's pytest id (relative to hiroserver/): not run there,
-# and named in the report. A test that fails on one system only is a product failure until it is known why; it comes
+# The tests that can't pass on a system, and why, by the test's pytest id as the report shows it (relative to the
+# suite's own root: hiroserver/, or hirocli/ for hirocli's, whose ids start src/hirocli/): not run there, and named
+# in the report. A test that fails on one system only is a product failure until it is known why; it comes
 # here only when the reason is the machine's, never the product's.
 CANNOT_PASS: dict[str, dict[str, str]] = {
     "windows": {},
