@@ -204,7 +204,7 @@ def test_the_prune_keeps_the_newest_runs_and_a_failed_run_longer_than_a_clean_on
 
 
 def test_all_is_every_machine_of_the_lab_but_wsl() -> None:
-    assert [x.name for x in m.pick(["all"])] == ["windows", "ubuntu-24.04", "debian-13", "mac"]
+    assert [x.name for x in m.pick(["all"])] == ["windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac"]
     assert [x.name for x in m.pick(["mac", "linux", "mac"])] == ["mac", "linux"]
     with pytest.raises(SystemExit, match="No machine 'simone'"):
         m.pick(["simone"])
@@ -221,3 +221,12 @@ def test_each_machine_core_takes_a_name_of_its_own_that_the_core_accepts() -> No
     for name in names:
         assert check_core_name(name) == name  # as `hiro service install --name` keeps it
         assert name != "hiro"  # Simone's own
+
+
+def test_the_windows_machines_are_the_vms_on_simone_and_the_pcs_machines_are_out_of_the_lab() -> None:
+    for name, vm in (("windows-11", m.WIN11), ("windows-10", m.WIN10)):
+        machine = m.MACHINES[name]
+        assert machine.windows is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
+        assert m.AREA_SCRIPT[machine.kind] == "windows.ps1"
+    assert all(x.host is m.SIMONE_HOST for x in m.pick(["all"]))  # the PC keeps its memory: no Sandbox, no WSL
+    assert {"sandbox", "linux"} <= set(m.MACHINES)  # still there, picked only by name

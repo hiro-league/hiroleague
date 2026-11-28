@@ -4,14 +4,13 @@
                                                                           [--keep] [--fresh] [--wait MIN]
     uv run --project hiroserver python build-kit/fresh-install/fresh.py all
 
-The machines (machines.py): ``windows`` (a new Windows Sandbox on the PC), ``ubuntu-24.04`` and ``debian-13`` (a
-throwaway machine on Simone each), ``mac`` (the macOS test VM on Simone, put back to its snapshot), ``linux`` (a new WSL
-distro on the PC, which ``all`` leaves out: the lab tests Linux on Simone's machines). The areas (machines.py,
-``AREAS``): ``install`` today, the default. ``hiro-work lab run`` runs this.
+The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
+snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
+snapshot). The areas (machines.py, ``AREAS``): ``install`` today, the default. ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
-1. **Before the run:** each host it needs answers (Simone over SSH), the Sandbox is switched on, the admin pages are
+1. **Before the run:** each host it needs answers (Simone over SSH) with the machines picked, the admin pages are
    built; then the sweep (machines.py: what earlier runs left, made fresh; old runs pruned), the package cache
    started. A check that fails starts nothing.
 2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
@@ -20,21 +19,20 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``).
 3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
    row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
-   its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within ``--wait`` minutes is skipped, with why.
+   its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within
+   ``--wait`` minutes is skipped, with why.
 4. **A fresh machine, then its run:** the machine's own steps (made or put back, started, reached, the bundle in,
    then inside it the probe: the step runner, the cache, the clock, the internet) and the areas picked that its row
    can run, in order, each step with its time limit (steps.sh, steps.ps1); then the results out and the machine off.
-   - ``windows``: a new Windows Sandbox (``fresh.wsb``: the bundle mapped read-only, the results folder writable,
-     run-windows.ps1 at logon). It closes itself at the end, or is closed (``--keep`` leaves it open). Needs the
-     Sandbox switched on once (an administrator, then a restart).
+   - ``windows-11``, ``windows-10``: the Windows test VMs on Simone (aicam's ``docs/windows-test-vms.md``: Pro, an
+     administrator reached by SSH, PowerShell its shell), put back to their snapshot ``ready`` before the run and
+     after it (``--keep`` leaves the VM running as the run left it); run-windows.ps1 runs over SSH.
    - ``ubuntu-24.04``, ``debian-13``: a new virtual machine on Simone (simone-vm.sh: libvirt, the distribution's
      official cloud image, a person with sudo, 2 CPUs and 4 GB on libvirt's NAT network), deleted after the run.
      Needs Michel's account's libvirt group, no sudo; it touches only machines and volumes named ``hiro-fresh-*``.
    - ``mac``: the macOS test VM on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia, Intel), put back to its
      snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the run left it). An area may
      ask for a restart of the Mac (the install area does: the core comes back by itself).
-   - ``linux``: a new WSL distro of Ubuntu 24.04 with systemd, imported from a pristine image kept in
-     ``ubuntu-24.04.tar`` (downloaded once by ``wsl --install``), a person with sudo, then removed.
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
@@ -108,7 +106,7 @@ CACHE_INDEX = f"http://{CACHE_HOST}:3141/index/"
 CACHE_PYTHONS = f"http://{CACHE_HOST}:3142"
 SIMONE = m.SIMONE
 # What each machine's run script is, by system: the pinned downloads go in the bundle per system
-SYSTEM = {"sandbox": "windows", "mac": "mac", "simone-vm": "linux", "wsl": "linux"}
+SYSTEM = {"sandbox": "windows", "simone-windows": "windows", "mac": "mac", "simone-vm": "linux", "wsl": "linux"}
 
 # A step's outcome (the design's three, and a step that didn't run)
 PASSED = "passed"
@@ -296,6 +294,10 @@ def precheck(picked: list[m.Machine], *, cache: bool) -> list[str]:
             problems.append("Simone doesn't answer SSH (ssh simone): its machines, its leases and the cache are there")
         elif any(x.kind == "mac" for x in picked) and not m.mac_state():
             problems.append(f"Simone has no {m.MAC_VM} machine (aicam's docs/macos-test-vm.md)")
+        else:
+            for x in picked:
+                if x.windows is not None and not m.vm_state(x.windows.domain):
+                    problems.append(f"Simone has no {x.windows.domain} machine (aicam's docs/windows-test-vms.md)")
     if any(x.kind == "sandbox" for x in picked) and not Path(sandbox_exe()).is_file():
         problems.append("Windows Sandbox isn't switched on. In an administrator PowerShell: Enable-WindowsOptionalFeature "
                         "-Online -FeatureName Containers-DisposableClientVM -All, then restart.")
@@ -469,10 +471,10 @@ def wsb(bundle: Path, results: Path, areas: tuple[str, ...] = ("install",)) -> s
     """The Sandbox's configuration: the bundle read-only, the results writable, the run script at logon."""
     command = (f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File {SANDBOX_BUNDLE}\\run-windows.ps1 "
                f"-Bundle {SANDBOX_BUNDLE} -Results {SANDBOX_RESULTS} -Areas {','.join(areas)} "
-               f"-CoreName {m.MACHINES['windows'].core_name}")
+               f"-CoreName {m.MACHINES['sandbox'].core_name}")
     return f"""<Configuration>
   <Networking>Enable</Networking>
-  <MemoryInMB>{m.MACHINES["windows"].memory_mb}</MemoryInMB>
+  <MemoryInMB>{m.MACHINES["sandbox"].memory_mb}</MemoryInMB>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>{bundle}</HostFolder>
@@ -686,6 +688,68 @@ def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
     part.end_check("the Mac")
 
 
+# --- the Windows test VMs on Simone (aicam's docs/windows-test-vms.md) ---------------------------------------------
+
+WIN_HOME = r"C:\fresh"  # the bundle and the results on the Windows VM (the Sandbox's folders' names)
+_WIN_BOOT_S = 300  # it boots in about a minute
+
+
+def windows_answers(vm: m.WindowsVM) -> bool:
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "exit 0"],
+                          capture_output=True, check=False).returncode == 0
+
+
+def run_simone_windows(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
+    """A Windows test VM from its snapshot ``ready``, driven over SSH (its shell is PowerShell): the bundle in,
+    run-windows.ps1 for the areas picked, the results out."""
+    vm = machine.windows
+    assert vm is not None
+    part.results.mkdir(parents=True, exist_ok=True)
+    try:
+        with part.life("put back to its snapshot"):
+            m.stop_windows(vm)
+        with part.life("started"):
+            run(["ssh", SIMONE, f"{m.VIRSH} start {vm.domain}"], capture_output=True, timeout=120)
+        with part.life("answers SSH"):
+            deadline = time.monotonic() + _WIN_BOOT_S
+            while not windows_answers(vm):
+                if time.monotonic() > deadline:
+                    raise SystemExit(f"no SSH after {_WIN_BOOT_S // 60} min: look at its screen (aicam's "
+                                     "docs/windows-test-vms.md)")
+                time.sleep(5)
+        with part.life("the bundle copied in"):
+            run(["ssh", vm.ssh, f"New-Item -ItemType Directory -Force {WIN_HOME}\\bundle, {WIN_HOME}\\results "
+                                "| Out-Null"], timeout=60)
+            run(["scp", "-q", str(r.tar), f"{vm.ssh}:C:/fresh/bundle.tar"], timeout=1800)
+            # CLOSE is the Sandbox's (it shuts itself down at its run's end): this machine is shut down from here,
+            # after its results are out
+            run(["ssh", vm.ssh, f"tar -xf {WIN_HOME}\\bundle.tar -C {WIN_HOME}\\bundle; Remove-Item {WIN_HOME}\\bundle.tar, "
+                                f"{WIN_HOME}\\bundle\\CLOSE -ErrorAction SilentlyContinue; exit 0"], timeout=600)
+        part.inside()
+        say(f"{machine.name}: the run inside (its output below)")
+        with part.life("the run inside ended in time"):
+            code = stream(["ssh", *SSH_ALIVE, vm.ssh,
+                           f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File {WIN_HOME}\\bundle\\run-windows.ps1 "
+                           f"-Bundle {WIN_HOME}\\bundle -Results {WIN_HOME}\\results -Areas {','.join(areas)} "
+                           f"-CoreName {machine.core_name}"], limit_s=_WAIT_S)
+        if code == 255:  # ssh's own: the connection, not the script
+            with part.life("stayed reachable through its run"):
+                if not windows_answers(vm):
+                    raise SystemExit(f"{vm.domain} stopped answering during its run (ssh exit 255)")
+        with part.life("the results copied out"):
+            run(["scp", "-q", "-r", f"{vm.ssh}:C:/fresh/results", str(part.dir)], capture_output=True, timeout=600)
+    finally:
+        if r.keep:
+            say(f"Kept running: ssh {vm.ssh}   (put it back: hiro-work lab release {machine.name})")
+        else:
+            try:
+                m.stop_windows(vm)
+                part.record("shut down and put back to its snapshot", True, 0, "as expected")
+            except SystemExit as e:
+                part.record("shut down and put back to its snapshot", False, 0, str(e.code))
+    part.end_check(vm.domain)
+
+
 # --- one machine's part of the run ---------------------------------------------------------------------------------
 
 
@@ -697,6 +761,8 @@ def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir:
             run_windows(r, areas, part)
         elif machine.kind == "mac":
             run_mac(r, areas, part)
+        elif machine.kind == "simone-windows":
+            run_simone_windows(r, machine, areas, part)
         elif machine.kind == "simone-vm":
             run_simone(r, machine, areas, part)
         else:

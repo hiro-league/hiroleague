@@ -63,6 +63,22 @@ MAC_VM = "macos-test"  # its libvirt name
 MAC_DISK = "/srv/bulk/vms/macos-test/macos.qcow2"
 MAC_READY = "ready"  # its snapshot: macOS signed out, SSH with the PC's key, sudo without a password
 
+
+@dataclass(frozen=True)
+class WindowsVM:
+    """A Windows test VM on Simone (aicam's docs/windows-test-vms.md): one machine, kept, put back to its snapshot
+    ``ready`` (Windows signed out, SSH with the PC's key into an administrator, PowerShell its shell, Windows Update
+    off) before and after each run."""
+
+    domain: str  # its libvirt name
+    ssh: str  # as ssh names it (the PC's ~/.ssh/config: through Simone)
+    disk: str
+    snapshot: str = "ready"
+
+
+WIN10 = WindowsVM("windows10-test", "win10-test", "/srv/bulk/vms/windows-test/win10/disk.qcow2")
+WIN11 = WindowsVM("windows11-test", "win11-test", "/srv/bulk/vms/windows-test/win11/disk.qcow2")
+
 # A run's id (fresh.py): its time on the PC, then what it runs; the machines it makes on Simone and in WSL carry it
 RUN_ID = re.compile(r"^(\d{8}-\d{6})-[A-Za-z0-9.+_-]+$")
 SAY_LOCK = threading.Lock()
@@ -119,7 +135,8 @@ AREAS = {
     "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path",
 }
 # The script an area has for each kind of machine (areas/<area>/<this>)
-AREA_SCRIPT = {"sandbox": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh", "wsl": "linux.sh"}
+AREA_SCRIPT = {"sandbox": "windows.ps1", "simone-windows": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh",
+               "wsl": "linux.sh"}
 
 
 @dataclass(frozen=True)
@@ -128,12 +145,13 @@ class Machine:
     system: str  # what it is, for people
     host: Host
     memory_mb: int  # what it may take of its host
-    kind: str  # how it is made fresh: sandbox, wsl, simone-vm, mac
+    kind: str  # how it is made fresh: sandbox, wsl, simone-vm, simone-windows, mac
     # The core's own name inside (``hiro service install --name``): its admin at <core_name>.local. One per machine, so
     # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
     core_name: str
-    lab: bool = True  # in a run of ``all`` (WSL isn't: the lab tests Linux on Simone's machines only)
+    lab: bool = True  # in a run of ``all`` (the PC's Sandbox and WSL aren't: the lab's machines are on Simone)
     areas: tuple[str, ...] = ("install",)  # the test areas it can run
+    windows: WindowsVM | None = None  # a simone-windows machine's VM
 
     def lease(self, run: str) -> str:
         if self.kind == "wsl":
@@ -144,13 +162,18 @@ class Machine:
         """Its libvirt name on Simone, when it has one."""
         if self.kind == "mac":
             return MAC_VM
+        if self.windows is not None:
+            return self.windows.domain
         if self.kind == "simone-vm":
             return f"hiro-fresh-{run}-{self.name}"
         return None
 
 
 MACHINES = {m.name: m for m in (
-    Machine("windows", "Windows 11, a new Windows Sandbox", PC, 8192, "sandbox", "hirofresh-win11"),  # fresh.wsb's MemoryInMB
+    Machine("windows-11", "Windows 11 Pro, the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
+            "simone-windows", "hirofresh-win11", windows=WIN11),
+    Machine("windows-10", "Windows 10 Pro, the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
+            "simone-windows", "hirofresh-win10", windows=WIN10),
     Machine("ubuntu-24.04", "Ubuntu 24.04, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
             "hirofresh-ubuntu2404"),
     Machine("debian-13", "Debian 13, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
@@ -158,6 +181,8 @@ MACHINES = {m.name: m for m in (
     Machine("mac", "macOS Sequoia (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144, "mac",
             "hirofresh-mac15"),
     Machine("linux", "Ubuntu 24.04, a new WSL distro on the PC", PC, 4096, "wsl", "hirofresh-wsl", lab=False),
+    Machine("sandbox", "Windows 11, a new Windows Sandbox on the PC", PC, 8192, "sandbox", "hirofresh-sandbox",
+            lab=False),  # fresh.wsb's MemoryInMB
 )}  # fmt: skip
 
 
@@ -338,6 +363,29 @@ def stop_mac() -> None:
         raise SystemExit(f"The Mac couldn't be put back to its snapshot {MAC_READY}: {done.stderr.strip()}")
 
 
+def vm_state(domain: str) -> str:
+    """A VM's state on Simone (running, shut off), or nothing when Simone has no such VM."""
+    return simone(f"{VIRSH} domstate {domain}").stdout.strip()
+
+
+def stop_windows(vm: WindowsVM) -> None:
+    """Shut Windows down, then put its disk back to its snapshot."""
+    if vm_state(vm.domain) != "shut off":
+        subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", vm.ssh, "shutdown /s /t 0"],
+                       capture_output=True, check=False)
+        deadline = time.monotonic() + 180
+        while vm_state(vm.domain) != "shut off":
+            if time.monotonic() > deadline:
+                # Its SSH gone mid-run, or Windows stuck shutting down: the disk goes back to the snapshot anyway
+                say(f"{vm.domain} didn't shut down in 3 minutes: forced off")
+                simone(f"{VIRSH} destroy {vm.domain}")
+                break
+            time.sleep(3)
+    done = simone(f"qemu-img snapshot -a {vm.snapshot} {vm.disk}")
+    if done.returncode != 0:
+        raise SystemExit(f"{vm.domain} couldn't be put back to its snapshot {vm.snapshot}: {done.stderr.strip()}")
+
+
 def remove_vm(domain: str) -> None:
     """A throwaway machine on Simone gone: forced off, undefined, its two volumes deleted (as simone-vm.sh's cleanup)."""
     if not domain.startswith("hiro-fresh-") or domain.startswith("hiro-fresh-base-") or not lease.NAME.match(domain):
@@ -378,6 +426,8 @@ def make_fresh(machine: Machine, run: str) -> None:
     """A machine a gone run left, made fresh: off, and thrown away or put back to its snapshot."""
     if machine.kind == "mac":
         stop_mac()
+    elif machine.windows is not None:
+        stop_windows(machine.windows)
     elif machine.kind == "simone-vm" and run:
         remove_vm(machine.domain(run))
     elif machine.kind == "wsl" and run:
@@ -462,6 +512,9 @@ def sweep(*, dry_run: bool = False, hosts: tuple[Host, ...] = (PC, SIMONE_HOST))
                     simone(f"{VIRSH} vol-delete {v} --pool {POOL}")
             if mac.strip() not in ("shut off", "") and MAC_VM not in leased_domains:
                 note("Simone: the Mac runs with no lease (a person may be using it): left as it is")
+            for vm in (WIN10, WIN11):
+                if vm.domain in domains and vm.domain not in leased_domains and vm_state(vm.domain) != "shut off":
+                    note(f"Simone: {vm.domain} runs with no lease (a person may be using it): left as it is")
         else:
             note(f"Simone: its machines couldn't be listed: {listed.stderr.strip()[-200:]}")
     if PC in hosts and os.name == "nt":
@@ -473,7 +526,7 @@ def sweep(*, dry_run: bool = False, hosts: tuple[Host, ...] = (PC, SIMONE_HOST))
                 if not dry_run:
                     subprocess.run(["wsl.exe", "--unregister", d], capture_output=True, check=False)
         open_boxes = sandboxes()
-        if open_boxes and not any(h.get("machine") == "windows" for h in PC.call("leases")["leases"]):
+        if open_boxes and not any(h.get("machine") == "sandbox" for h in PC.call("leases")["leases"]):
             note("the PC: a Windows Sandbox runs with no lease (a person may be using it): left as it is")
     return found
 

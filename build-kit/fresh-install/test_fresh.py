@@ -280,7 +280,7 @@ def test_the_report_names_the_commit_and_shows_each_system_by_area(tmp_path) -> 
         "mac": fresh.machine_result(m.MACHINES["mac"], ("install",), [failed]),
         "ubuntu-24.04": fresh.machine_result(m.MACHINES["ubuntu-24.04"], ("install",), [gone, ok]),
         "debian-13": fresh.machine_result(m.MACHINES["debian-13"], ("install",), [gone, gone]),
-        "windows": fresh.machine_result(m.MACHINES["windows"], ("install",), [], skipped="the PC has 6.0 GB free"),
+        "windows-10": fresh.machine_result(m.MACHINES["windows-10"], ("install",), [], skipped="Simone has 6.0 GB free"),
     }
     info = {"run": "20261128-100000-mac", "dir": str(tmp_path), "areas": ["install"], "commit": "abc1234",
             "started_at": "2026-11-28T18:10:00+02:00", "ended": "2026-11-28T18:52:00+02:00", "cache": True}
@@ -289,10 +289,10 @@ def test_the_report_names_the_commit_and_shows_each_system_by_area(tmp_path) -> 
     assert f"| {m.MACHINES['mac'].system} | product failure: 1 of 2 steps (problems in the logs) |" in text
     assert "| passed (1 steps) (after a machine fault, tried once more) |" in text
     assert "| machine fault: answers SSH: no SSH after 5 min (also on its first try) |" in text
-    assert "| skipped: the PC has 6.0 GB free |" in text
+    assert "| skipped: Simone has 6.0 GB free |" in text
     assert f"- **mac** · install · problems in the logs: see its log ({tmp_path / 'mac' / 'results/logs/03.log'})" in text
     assert "- **ubuntu-24.04** (first try) · answers SSH: no SSH after 5 min" in text
-    assert "- **debian-13** (second try) · answers SSH" in text and "- **windows**: the PC has 6.0 GB free" in text
+    assert "- **debian-13** (second try) · answers SSH" in text and "- **windows-10**: Simone has 6.0 GB free" in text
 
 
 def test_a_sandbox_that_closes_before_its_end_is_noticed(tmp_path) -> None:
@@ -306,7 +306,7 @@ def test_a_sandbox_that_closes_before_its_end_is_noticed(tmp_path) -> None:
 
 def test_the_sandbox_runs_the_areas_picked() -> None:
     root = ET.fromstring(fresh.wsb(PureWindowsPath(r"C:\b"), PureWindowsPath(r"C:\r"), ("install",)))
-    assert root.findtext("LogonCommand/Command").endswith("-Areas install -CoreName hirofresh-win11")
+    assert root.findtext("LogonCommand/Command").endswith("-Areas install -CoreName hirofresh-sandbox")
 
 
 def test_areas_are_picked_in_the_order_a_machine_runs_them() -> None:

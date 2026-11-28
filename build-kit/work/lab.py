@@ -6,9 +6,9 @@ r"""hiro-work lab: the test lab (the plan "Test lab"): test areas on fresh throw
     hiro-work lab release <machine>       a machine kept after a run (--keep) made fresh and given back
 
 ``run`` runs ``build-kit/fresh-install/fresh.py`` in an environment's hiroleague checkout (env0 by default: what the
-next deploy ships), so it tests that checkout's last commit; the machines are ``windows``, ``ubuntu-24.04``,
-``debian-13``, ``mac``, ``linux`` (WSL), or ``all`` (every machine but WSL), and the areas ``install`` (the default)
-or ``all``. Each machine is held through the queue (``fresh-install/machines.py``: a lease per machine on its host,
+next deploy ships), so it tests that checkout's last commit; the machines, all on Simone, are ``windows-11``,
+``windows-10``, ``ubuntu-24.04``, ``debian-13``, ``mac``, or ``all``, and the areas ``install`` (the default) or
+``all``. Each machine is held through the queue (``fresh-install/machines.py``: a lease per machine on its host,
 its host's memory), so two runs never share one and a machine that doesn't fit waits. The run ends in one report
 (``report.md`` in its folder): systems by areas, each failed step a product failure or a machine fault. A run starts
 only when Michel asks for it, or on a schedule he set. ``status``, ``sweep`` and ``release`` run the queue's own code
@@ -68,8 +68,8 @@ def cmd_release(a) -> int:
 def add_parser(sub) -> None:
     p = sub.add_parser("lab", help="the test lab: the fresh-install test on throwaway machines, through its queue")
     lab = p.add_subparsers(dest="lab_cmd", required=True)
-    r = lab.add_parser("run", help="run test areas on the machines named (windows, ubuntu-24.04, debian-13, mac, "
-                                   "linux, or all)")
+    r = lab.add_parser("run", help="run test areas on the machines named (windows-11, windows-10, ubuntu-24.04, "
+                                   "debian-13, mac, or all)")
     r.add_argument("machines", nargs="+", metavar="machine")
     r.add_argument("--areas", default="install", help="the test areas, comma-separated (install, or all; default "
                                                       "install)")
