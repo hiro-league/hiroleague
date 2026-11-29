@@ -1,5 +1,5 @@
 # The core's copy list: what a copy of its workspace holds, and how each piece comes along.
-# hiro-work reads it for every copy: live -> env0 (refresh-data) and env0 -> env1..env5 (start, resume, real, configure).
+# hiro-work reads it for every copy: live -> env0 (refresh-data) and env0 -> env1..env9 (start, resume, real, configure).
 # The format is the build kit's (build-kit/work/copylist.py); hiro-docs standards/workflow.md, "Data and real systems".
 # Paths are inside the workspace (C:\hiro\data\envN\core\default; the live folder on Simone).
 
@@ -76,7 +76,7 @@ kind = "file"
 live = "own"
 envs = "copy"
 # Per place: the core's own name (core_name, its <name>.local) is the place's; live's is Simone's (hiro), and a copy
-# keeps env0's, whose names env1..env5 never announce
+# keeps env0's, whose names env1..env9 never announce
 why = "ports, addresses and the core's own name: hiro-work points each environment's at its own ports, and takes LAN names out"
 
 [[item]]
@@ -98,7 +98,7 @@ path = "credentials/credentials_index.json"
 kind = "file"
 live = "own"
 envs = "copy"
-why = "the AI providers and their keys: env0's own; emptied in env1..env5 unless the task has real AI (below)"
+why = "the AI providers and their keys: env0's own; emptied in env1..env9 unless the task has real AI (below)"
 
 [[item]]
 path = "credentials/master_key.pem"
@@ -193,7 +193,7 @@ live = "own"
 envs = "none"
 why = "the core's own gateway's state (whether the core is connected, its last sign-in error): this run's, not data"
 
-# In env1..env5: what is turned off, unless the task asks for that real system
+# In env1..env9: what is turned off, unless the task asks for that real system
 [[switch]]
 path = "credentials/credentials_index.json"
 key = "providers"
@@ -223,14 +223,14 @@ column = "enabled"
 value = 0
 why = "the WhatsApp channel off in the table extension_records is first copied from, while a copy has none yet"
 
-# The core's server in env1..env5: environment variables
+# The core's server in env1..env9: environment variables
 [[env]]
 match = "(API_KEY|API_TOKEN)$"
 value = ""
 why = "the PC's own provider keys (GEMINI_API_KEY, OPENAI_API_KEY...) blanked: with real AI, the keys come from the PC's store (the secrets below)"
 
 # Secrets the copies need: kept in the PC's dev store (C:\hiro\secrets\dev, hiro-work secret), never copied from env0.
-# An env1..env5 core gets an AI key only while its task has real AI; the PC's own *_API_KEY variables are blanked there.
+# An env1..env9 core gets an AI key only while its task has real AI; the PC's own *_API_KEY variables are blanked there.
 [[secret]]
 name = "openai_api_key"
 what = "OpenAI's API key"

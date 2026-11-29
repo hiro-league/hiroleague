@@ -3,7 +3,7 @@ r"""Each repo's copy list (its data.toml): what a copy of its data holds, and ho
 hiro-work reads them for both copies (hiro-docs standards/workflow.md, "Data and real systems"):
 - **live -> env0** (`hiro-work refresh-data`, data.py): an item with `live = "copy"` is fetched from Simone, scrubbed
   there; `live = "own"` is never fetched, and env0 keeps its own.
-- **env0 -> env1..env5** (`hiro-work start`, `resume`, `real`, `configure`): `envs = "copy"` is copied (a database with
+- **env0 -> env1..env9** (`hiro-work start`, `resume`, `real`, `configure`): `envs = "copy"` is copied (a database with
   SQLite's backup), `"link"` hard-linked (pictures), `"none"` left out.
 
 A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) describes its workspace and holds
@@ -15,17 +15,17 @@ A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) des
     path = "homehiro.db"
     kind = "database"                    # database | file | folder
     live = "copy"                        # live -> env0: copy | own
-    envs = "copy"                        # env0 -> env1..env5: copy | link | none
+    envs = "copy"                        # env0 -> env1..env9: copy | link | none
     place_tables = ["websession"]        # a database's per-place tables: never from live, env0's own rows kept
     optional = false                     # true: skipped, not failed, when it can't be read (a locked file)
     why = "..."                          # always: what it is and why it comes along (or doesn't)
 
     [[setting]]                          # a per-place row of its setting table: never from live, env0's own kept
     key = "ha_token"
-    needs = "reads"                      # optional: in env1..env5 left out unless the task has real reads | writes
+    needs = "reads"                      # optional: in env1..env9 left out unless the task has real reads | writes
     why = "..."
 
-    [[switch]]                           # in env1..env5: turned off unless the task has that real system
+    [[switch]]                           # in env1..env9: turned off unless the task has that real system
     path = "nethiro.db"                  # a database item: table, column, value
     table = "statusitem"                 # (a JSON file item instead: key, value)
     column = "enabled"
@@ -36,12 +36,12 @@ A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) des
     [[secret]]                           # a secret the copies need, kept in the PC's dev store, never copied from env0
     name = "ha_token"                    # its name in the store (hiro-work secret set <name>)
     what = "Home Assistant's token"
-    when = "reads"                       # given to env1..env5 only while the task has that real system; absent: never
+    when = "reads"                       # given to env1..env9 only while the task has that real system; absent: never
     setting = "ha_token"                 # where it goes: a setting row (a per-place one), or env = "<VARIABLE>" (the
                                          # core's server), or folder = "<path>" (never given: named, not copied)
     why = "..."
 
-    [[env]]                              # an .env.dev line in env1..env5 (the core: its server's environment)
+    [[env]]                              # an .env.dev line in env1..env9 (the core: its server's environment)
     name = "TALKER_KEY"                  # or match = "<regex>" for every variable it matches
     drop = true                          # or value = "..."
     unless = "ai"                        # optional
@@ -334,13 +334,13 @@ def changes(old: CopyList | None, new: CopyList) -> list[tuple[str, bool]]:
     for i in new.items:
         was = before.pop(i.path, None)
         if was is None:
-            out.append((f"+ {i.path}: from live {i.live}, to env1-env5 {i.envs}", i.live == "copy"))
+            out.append((f"+ {i.path}: from live {i.live}, to env1-env9 {i.envs}", i.live == "copy"))
         elif (was.live, was.envs, was.place_tables) != (i.live, i.envs, i.place_tables):
             moves = []
             if was.live != i.live:
                 moves.append(f"from live {was.live} -> {i.live}")
             if was.envs != i.envs:
-                moves.append(f"to env1-env5 {was.envs} -> {i.envs}")
+                moves.append(f"to env1-env9 {was.envs} -> {i.envs}")
             if was.place_tables != i.place_tables:
                 moves.append(f"per-place tables {', '.join(was.place_tables) or 'none'} -> "
                              f"{', '.join(i.place_tables) or 'none'}")

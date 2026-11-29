@@ -1,4 +1,4 @@
-"""data.py and copylist.py: each repo's copy list says what a copy holds; env1..env5 read the real systems but write to
+"""data.py and copylist.py: each repo's copy list says what a copy holds; env1..env9 read the real systems but write to
 none and call no AI unless asked; a live copy is scrubbed before it leaves Simone; env0 keeps its own settings when a
 live copy takes its place."""
 
@@ -272,7 +272,7 @@ def test_what_a_folder_holds_that_its_list_doesnt_name_is_found(lists):
     assert copylist.unlisted(lists["homehiro"], names) == ["tts-cache"]
 
 
-# ----------------------------------------------------------------------------------------- env1..env5: safe
+# ----------------------------------------------------------------------------------------- env1..env9: safe
 
 
 def env_copy(tmp_path):
@@ -595,8 +595,8 @@ def test_a_lists_changes_are_said_and_what_widens_what_live_gives_is_marked():
                          '[[setting]]\nkey = "memo_state"\nwhy = "w"\n', copylist.CORE)
     assert copylist.changes(old, new) == [
         ("~ a.db: per-place tables websession -> none", True),  # sessions would now come from live
-        ("~ sounds: from live own -> copy; to env1-env5 none -> link", True),
-        ("+ memos: from live copy, to env1-env5 link", True),
+        ("~ sounds: from live own -> copy; to env1-env9 none -> link", True),
+        ("+ memos: from live copy, to env1-env9 link", True),
         ("- old", False),
         ("+ setting memo_state: per place", False),
         ("- setting tv_cast: no longer per place", True),

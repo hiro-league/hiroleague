@@ -8,7 +8,7 @@ way, once at start (a change restarts the servers: hiro-work writes the file and
            Talker are logged, not sent. A caller with no stand-in is refused as off
     off    not reached
 
-Where the file is: the environment variable HIRO_SWITCHBOARD (a path), set by hiro-work for env1 to env5. Not set
+Where the file is: the environment variable HIRO_SWITCHBOARD (a path), set by hiro-work for env1 to env9. Not set
 (live, env0): every system is real, and nothing here changes anything. Set but unreadable: every system is off, so a
 broken file never opens a real system.
 
