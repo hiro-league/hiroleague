@@ -82,8 +82,10 @@ class Manifest(BaseModel):
     key: str
     kind: Literal["app", "channel"]
     title: str
-    version: str
-    core: str  # the core versions it works with, e.g. ">=0.2,<0.4"
+    version: str  # as the version rule carries it: 0.2.14+b31 for a release, 0.2.15.dev3+g1a2b3c4d5 for a dev build
+    core: str  # the core versions it works with: from the release it is built with and newer, e.g. ">=0.3.14"
+    build: int = 0  # a release's build (31); 0 for a dev build
+    built_with: str = ""  # the Hiro League release whose kits and SDK it took, e.g. "0.3.14+b87"
     command: str  # the program its service runs (a console script of its package)
     port: int | None = None
     predeploy: str = ""  # the command an upgrade runs for its copy and trial, e.g. "python -m homehiro.predeploy"
@@ -114,6 +116,13 @@ class Manifest(BaseModel):
     def _version(cls, value: str) -> str:
         if not _VERSION.fullmatch(value):
             raise ValueError(f"{value!r} isn't a version such as 0.1.0")
+        return value
+
+    @field_validator("built_with")
+    @classmethod
+    def _built_with(cls, value: str) -> str:
+        if value and not _VERSION.fullmatch(value):
+            raise ValueError(f"{value!r} isn't a version such as 0.3.14+b87")
         return value
 
     @field_validator("core")

@@ -377,16 +377,26 @@ def test_a_packaged_app_has_no_hook_and_says_what_runs_in_its_version():
     assert tr.runs_commit(tr.PACKAGE, "none") is None
 
 
-def test_each_deploy_of_a_packaged_app_is_newer_and_names_its_commit():
-    assert tr.package_version("0.1.0", 523, "1a2b3c4d5e6f") == "0.1.523+g1a2b3c4d5"
-    assert tr.package_version("2.7.4", 9, "abcdef0123") == "2.7.9+gabcdef012"
-    with pytest.raises(hw.Stop):
-        tr.package_version("", 1, "abc")
-    text = '[project]\nname = "codehiro"\nversion = "0.1.0"\n\n[tool.ruff]\ntarget-version = "py312"\n'
-    assert 'version = "0.1.7+gabc"' in tr.stamped(text, "0.1.7+gabc")
-    assert 'target-version = "py312"' in tr.stamped(text, "0.1.7+gabc")  # only the project's version line
-    with pytest.raises(hw.Stop):
-        tr.stamped("[project]\nname = 'x'\n", "1.0.1")
+def test_each_deploy_of_a_packaged_app_takes_the_version_rules_version_of_its_commit(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True,
+                               check=True).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "backend").mkdir()
+    pyproject = '[project]\nname = "codehiro"\nversion = "0.2.0"\n'
+    (tmp_path / "backend" / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+    head = git("rev-parse", "HEAD")
+    (tmp_path / "backend" / "pyproject.toml").write_text("edited, never built", encoding="utf-8")
+    # The commit alone, its uncommitted edits left out: a dev build that names it, which runs_commit reads back
+    version = tr.release_of(tmp_path, "app", head)
+    assert version == f"0.2.0.dev1+g{head[:9]}" and tr.runs_commit(tr.PACKAGE, version) == head[:9]
+    git("tag", "v0.2.0")
+    assert tr.release_of(tmp_path, "app", head) == "0.2.0+b1"  # a release: phase 3's tag
 
 
 def test_a_packaged_deploy_counts_only_when_the_core_says_the_new_version_runs():

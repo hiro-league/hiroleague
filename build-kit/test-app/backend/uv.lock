@@ -614,7 +614,7 @@ wheels = [
 
 [[package]]
 name = "hiro-channel-sdk"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "../../../hiroserver/hiro-channel-sdk" }
 dependencies = [
     { name = "hiro-commons" },
@@ -638,7 +638,7 @@ dev = [
 
 [[package]]
 name = "hiro-commons"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "../../../hiroserver/hiro-commons" }
 dependencies = [
     { name = "colorama" },
@@ -659,7 +659,7 @@ requires-dist = [
 
 [[package]]
 name = "hiro-extension-kit"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "../../../hiroserver/hiro-extension-kit" }
 dependencies = [
     { name = "alembic" },

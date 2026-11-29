@@ -5,9 +5,12 @@
 #
 # Follows the build standard (hiro-docs standards/building-and-releasing.md):
 #   1. checks first: ./scripts/check.sh; a failure stops here with nothing changed;
-#   2. builds the admin UI and installs this commit with uv into a new release folder
-#      $HIRO_HOME/releases/<time>-<commit>; the service runs $HIRO_HOME/current/bin/hiro, a link;
-#      then installs the WhatsApp plugin's own uv tool again, when it is installed from this checkout;
+#   2. installs the core's packages for this commit with uv into a new release folder
+#      $HIRO_HOME/releases/<time>-<version>-<commit>, never this checkout: the PC builds them (`hiro-work deploy`,
+#      build-kit/package.py --core: the admin pages inside, every wheel stamped with the release) and hands them to
+#      ~/.cache/hiro-deploy/hiroleague/<commit> before its push; they move into the release's packages/ folder, where
+#      the core finds its channels' wheels. The service runs $HIRO_HOME/current/bin/hiro, a link;
+#      then installs the WhatsApp plugin's own uv tool again from the same packages, when it is installed;
 #   3. stops the service, copies the workspace databases (hiro-db-snapshot, as root: SQLite through
 #      its backup, the Kuzu graph as files, which only works while the server is stopped);
 #   4. points `current` at the new release, starts the service, polls its /status;
@@ -22,6 +25,8 @@
 #   HIRO_PYTHON         [3.12] Python version uv installs into
 #   HIRO_TORCH_BACKEND  [cpu] torch's build (uv's --torch-backend): cpu, or a GPU one (auto, cu130...)
 #   HIRO_KEEP_RELEASES  [3] releases kept on disk (the current one included)
+#
+# Run by hand (~/hiroleague/deploy/deploy.sh), it needs this commit's packages handed over again: deploy from the PC.
 #
 # Needs: uv, node + npm, curl; the sudoers line and the root helper from the deploy guide
 #   (hiro-docs mintdocs/build/local-build/server-deploy.mdx).
@@ -58,7 +63,13 @@ cd "$REPO_ROOT"
 [ -d "$REPO_ROOT/.git" ] \
   || die "$REPO_ROOT is not a git repo: push to the server again (its post-receive hook makes it one); see the deploy guide (hiro-docs mintdocs/build/local-build/server-deploy.mdx)."
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-RELEASE_ID="$(date -u +%Y%m%dT%H%M%SZ)-${COMMIT}"
+# The core's packages the PC built for this commit (hiro-work deploy hands them over before its push)
+HANDED="${HOME}/.cache/hiro-deploy/hiroleague/$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+[ -r "${HANDED}/VERSION" ] \
+  || die "the core's packages for ${COMMIT} weren't handed over (${HANDED}): deploy from the PC (hiro-work deploy), which builds them. Nothing was changed."
+VERSION="$(tr -d '[:space:]' < "${HANDED}/VERSION")"
+# The release folder says its version, and its commit last (hiro-work deploy reads the commit from the link's end)
+RELEASE_ID="$(date -u +%Y%m%dT%H%M%SZ)-${VERSION}-${COMMIT}"
 RELEASE_DIR="${HIRO_HOME}/releases/${RELEASE_ID}"
 say "deploying ${COMMIT} as release ${RELEASE_ID}"
 
@@ -74,33 +85,20 @@ say "installing the UI kit's packages (npm ci)"
 say "running the checks (scripts/check.sh)"
 ./scripts/check.sh || die "checks failed: nothing was changed."
 
-# --- 2. Build and install the new release (the running service is untouched) ------------------
-say "building the admin UI"
-(cd admin_frontend && npm run package:python) || die "admin UI build failed: nothing was changed."
-
+# --- 2. Install the new release from its packages (the running service is untouched) ----------
 cleanup_release() { rm -rf "$RELEASE_DIR"; }
 
-say "installing into ${RELEASE_DIR}"
+say "installing ${VERSION} into ${RELEASE_DIR}"
 mkdir -p "${RELEASE_DIR}"
-CONSTRAINTS="${RELEASE_DIR}/constraints.txt"
-# uv tool install resolves afresh; pin it to uv.lock, the versions check.sh just tested.
-if ! (cd hiroserver && uv export --frozen --no-emit-workspace --no-dev --no-hashes \
-        --package hiroleague -o "$CONSTRAINTS" >/dev/null); then
-  cleanup_release; die "could not export uv.lock: nothing was changed."
-fi
-# A pin names a version, never its build (torch==2.12.0+cpu → 2.12.0): the build is HIRO_TORCH_BACKEND's, so a GPU one
-# isn't refused by the lock's processor-only build.
-sed -i -E 's/^([^ ;=]+==[^ ;+]+)\+[A-Za-z0-9.]+/\1/' "$CONSTRAINTS"
-# Rebuild HiroLeague's own packages from this checkout every time. uv caches a build of a local
-# package by its version and pyproject.toml, so without this a release whose code changed but whose
-# version didn't (0.2.0) would install the OLD cached code, and checks pass on the checkout regardless
-# (seen 2026-11-06: Phase 3's extension socket missing from the release). Other packages stay cached.
-REFRESH=()
-for member in hiroserver/hiroleague hiroserver/hirocli hiroserver/gateway hiroserver/hiro-channel-sdk \
-              hiroserver/hiro-commons hiroserver/hiro-memory hiroserver/channels/*; do
-  name=$(sed -n 's/^name = "\(.*\)"/\1/p' "$member/pyproject.toml" 2>/dev/null | head -n 1)
-  [ -n "$name" ] && REFRESH+=(--refresh-package "$name")
-done
+# The packages stay with the release: the core installs its channels from them (services/channel_install.py)
+PACKAGES="${RELEASE_DIR}/packages"
+mv "$HANDED" "$PACKAGES" || { cleanup_release; die "could not move the handed packages into the release: nothing was changed."; }
+# Every wheel is named by its release (0.3.14+b87, or a dev build that names its commit), so uv's cache never hands
+# back other code under the same name, and the constraints pin uv.lock's versions (the ones the PC's check tested)
+# and the core's own packages at this release.
+CONSTRAINTS="${PACKAGES}/hiro-constraints.txt"
+CORE_WHEEL="$(ls "${PACKAGES}"/hiroleague-"${VERSION}"-*.whl 2>/dev/null | head -n 1)"
+[ -n "$CORE_WHEEL" ] || { cleanup_release; die "the handed packages have no hiroleague wheel of ${VERSION}: nothing was changed."; }
 # Each release gets its own tool and command folders, so the previous one stays installed and
 # going back is moving a link. Python goes in a folder under HIRO_HOME too: anything uv puts in
 # the deploy user's home would not be readable by a dedicated service user. torch is the processor-only build unless
@@ -108,7 +106,7 @@ done
 if ! UV_TOOL_DIR="${RELEASE_DIR}/tools" UV_TOOL_BIN_DIR="${RELEASE_DIR}/bin" \
      UV_PYTHON_INSTALL_DIR="${HIRO_HOME}/python" \
      uv tool install --python "$HIRO_PYTHON" --torch-backend "$HIRO_TORCH_BACKEND" --constraints "$CONSTRAINTS" \
-       "${REFRESH[@]}" ./hiroserver/hiroleague; then
+       --find-links "$PACKAGES" "$CORE_WHEEL"; then
   cleanup_release; die "install failed: nothing was changed."
 fi
 "${RELEASE_DIR}/bin/hiro" --help >/dev/null 2>&1 \
@@ -117,10 +115,10 @@ chmod -R a+rX "$RELEASE_DIR" "${HIRO_HOME}/python" 2>/dev/null || true
 
 # --- 2b. The WhatsApp plugin's own tool (the running service is still untouched) --------------
 # The WhatsApp plugin runs from a uv tool of its own, outside the release (neonize needs packages the core's
-# environment can't hold), installed editable from this checkout: its code follows the checkout, its packages
-# don't. A package the SDK or the commons gains then stops the plugin at import while the core stays healthy
-# (2026-11-20: opentelemetry; WhatsApp was down for three days, unnoticed). So every deploy installs the tool
-# again and proves it starts. Only a tool installed from this checkout; skipped where there is none.
+# environment can't hold). It is part of the core's release (one number), so every deploy installs it again from the
+# release's own wheel and proves it starts: a package the SDK or the commons gains would otherwise stop the plugin at
+# import while the core stays healthy (2026-11-20: opentelemetry; WhatsApp was down for three days, unnoticed). Only a
+# tool that is installed (in the home, or still editable from this checkout); skipped where there is none.
 # The tool lives in the Hiro home's channels, where the core installs, upgrades and removes a channel
 # (services/channel_install.py). One still in this account's own uv tools moves there once (Michel, Nov 28, 2026):
 # installed in the home here, its row pointed at it while the service is stopped (3, after the databases are
@@ -135,10 +133,13 @@ from_checkout "$(uv tool dir 2>/dev/null || true)/hiro-channel-whatsapp/uv-recei
 # The core finds uv in the Hiro home: the service's PATH holds the release's bin, not this account's uv
 mkdir -p "${HIRO_HOME}/bin" "$CHANNELS"
 install -m 0755 "$(command -v uv)" "${HIRO_HOME}/bin/uv"
-if [ -n "$WA_MOVE" ] || from_checkout "${CHANNELS}/tools/hiro-channel-whatsapp/uv-receipt.toml"; then
-  say "installing the WhatsApp plugin's tool again in ${CHANNELS} (its packages follow this commit)"
+WA_WHEEL="$(ls "${PACKAGES}"/hiro_channel_whatsapp-"${VERSION}"-*.whl 2>/dev/null | head -n 1)"
+if [ -n "$WA_MOVE" ] || [ -f "${CHANNELS}/tools/hiro-channel-whatsapp/uv-receipt.toml" ]; then
+  [ -n "$WA_WHEEL" ] || { cleanup_release; die "the handed packages have no WhatsApp wheel of ${VERSION}: the core is untouched (the running release goes on)."; }
+  say "installing the WhatsApp plugin's tool again in ${CHANNELS}, from ${VERSION}'s wheel"
   if ! UV_TOOL_DIR="${CHANNELS}/tools" UV_TOOL_BIN_DIR="${CHANNELS}/bin" UV_PYTHON_INSTALL_DIR="${HIRO_HOME}/python" \
-       uv tool install --python "$HIRO_PYTHON" --reinstall "${REFRESH[@]}" --editable "$WA_SRC"; then
+       uv tool install --python "$HIRO_PYTHON" --reinstall --constraints "$CONSTRAINTS" --find-links "$PACKAGES" \
+         "$WA_WHEEL"; then
     cleanup_release
     die "the WhatsApp plugin's tool could not be installed: the core is untouched (the running release goes on). The tool may be half installed in ${CHANNELS}: deploy again."
   fi
@@ -147,7 +148,7 @@ if [ -n "$WA_MOVE" ] || from_checkout "${CHANNELS}/tools/hiro-channel-whatsapp/u
     die "the WhatsApp plugin does not start after its install ('${WA_BIN} --help' fails): the core is untouched (the running release goes on). Run that command to see why, then deploy again."
   fi
 else
-  say "the WhatsApp plugin's tool isn't installed from this checkout: nothing to install again"
+  say "the WhatsApp plugin's tool isn't installed: nothing to install again"
 fi
 
 switch_current() {  # $1 = release folder; atomic: a new link renamed over the old one

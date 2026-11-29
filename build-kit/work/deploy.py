@@ -55,6 +55,7 @@ from pathlib import Path
 
 import apps as appfile
 import hiro_work as hw
+import version_rule
 from stages import Stages
 
 # How each repo goes live (the standard's table). hiro-docs goes to Simone's ~/hiro-docs.git (its dev as that repo's
@@ -75,9 +76,11 @@ REVISION_LABEL = "org.opencontainers.image.revision"
 BUILT = (CORE, APP, PACKAGE)
 APP_PORT = {a.repo: a.live_port for a in appfile.APPS}  # apps.toml
 APP_KEY = {a.repo: a.name for a in appfile.APPS}  # its key in the core
-# A packaged app: its version says its commit (package_version), and the core's install row says its version
+# A packaged app: its version is the version rule's (a dev build names its commit), and the core's install row says it
 CORE_HIRO = f"{CORE_CURRENT}/bin/hiro"
 HANDED = "~/.cache/hiro-deploy"  # where its wheels wait on Simone for the core's upgrade, removed after it
+# Where the core's packages wait on Simone for its deploy (deploy/deploy.sh takes them into the release by commit)
+CORE_HANDED = f"{HANDED}/hiroleague"
 SERVER = "simone"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", SERVER]
 # Log lines that count as an error after a deploy
@@ -194,22 +197,13 @@ def runs_commit(kind: str, raw: str) -> str | None:
     return raw if re.fullmatch(r"[0-9a-f]{7,40}", raw) else None
 
 
-def package_version(declared: str, count: int, commit: str) -> str:
-    """A packaged app's version for one deploy: its pyproject's major.minor, then how many commits its main has (so
-    each deploy is newer, which the core's upgrade needs), then its commit (so what runs says it): 0.1.523+g1a2b3c4d5.
-    pyproject.toml itself keeps its version."""
-    m = re.match(r"(\d+)\.(\d+)", declared)
-    if not m:
-        raise hw.Stop(f"its version {declared!r} isn't major.minor.patch")
-    return f"{m.group(1)}.{m.group(2)}.{count}+g{commit[:9]}"
-
-
-def stamped(pyproject: str, version: str) -> str:
-    """pyproject.toml's text with its [project] version set to ``version``."""
-    out, n = re.subn(r'(?m)^version\s*=\s*"[^"]*"', f'version = "{version}"', pyproject, count=1)
-    if not n:
-        raise hw.Stop("its pyproject.toml has no version line")
-    return out
+def release_of(d: Path, piece: str, commit: str) -> str:
+    """The version the deploy builds ``commit`` with (the version rule, the commit alone): a release when it carries
+    its tag, else a dev build of the next patch that names the commit."""
+    try:
+        return version_rule.of(d, piece, commit, edits=False).carried
+    except version_rule.VersionError as exc:
+        raise hw.Stop(str(exc)) from exc
 
 
 def handed_over(output: str, version: str) -> bool:
@@ -615,9 +609,7 @@ def build_package(out: Out, f: Facts, log: Path) -> tuple[list[Path], str]:
         tar.extractall(work, filter="data")
     pyproject = work / "backend" / "pyproject.toml"
     project = pyproject.read_text(encoding="utf-8")
-    declared = re.search(r'(?m)^version\s*=\s*"([^"]*)"', project)
-    count = int(hw.git(d, "rev-list", "--count", f.head))
-    version = package_version(declared.group(1) if declared else "", count, f.head)
+    version = release_of(d, version_rule.APP, f.head)
     dist = work / "dist"
 
     def run(what: str, args: list[str], cwd: Path | None) -> None:
@@ -629,12 +621,38 @@ def build_package(out: Out, f: Facts, log: Path) -> tuple[list[Path], str]:
     # The commit as it is: its tests pin the version pyproject.toml says, so they run before the stamp
     run("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], work / "backend")
     run("the tests", ["uv", "run", "--frozen", "python", "-m", "unittest", "discover", "-s", "tests"], work / "backend")
-    pyproject.write_text(stamped(project, version), encoding="utf-8", newline="")
+    pyproject.write_text(version_rule.stamp(project, version), encoding="utf-8", newline="")
     run("the package", [str(core_python()), str(hw.repo_dir(0, "hiroleague") / "build-kit" / "package.py"),
                         str(work), "--out", str(dist)], None)
     run("the dashboard's check", [shutil.which("npm") or "npm", "run", "check"], work / "frontend")  # after npm ci
     wheels = sorted(dist.glob("*.whl"), key=lambda w: not w.name.startswith(f"{f.repo}-"))
     return wheels, version
+
+
+def hand_core(out: Out, f: Facts, log: Path) -> str:
+    """The core's packages, built on the PC from the commit the deploy ships (build-kit/package.py --core: its admin
+    pages, every wheel stamped with its release), copied to Simone where its deploy (deploy/deploy.sh) installs them
+    and keeps them in the release. Returns the release they carry."""
+    d = hw.repo_dir(0, f.repo)
+    dist = hw.env_dir(0) / ".deploy-hiroleague"
+    if dist.exists():
+        shutil.rmtree(dist, onexc=_writable_then_again)
+    out(f"  {f.repo:10} | the core's packages")
+    code, said = stream(out, [str(core_python()), str(d / "build-kit" / "package.py"), "--core", "--rev", f.head,
+                              "--out", str(dist)], d, f.repo, log.with_name(f"{log.stem}-packages.log"))
+    if code != 0:
+        raise hw.Stop(f"the core's packages couldn't be built: nothing was sent to Simone ({said[-300:]})")
+    release = (dist / "VERSION").read_text(encoding="utf-8").strip()
+    there = f"{CORE_HANDED}/{f.head}"
+    code, text = stream(out, [*SSH, f"rm -rf {there} && mkdir -p {there}"], None, f.repo, log)
+    if code == 0:
+        code, text = stream(out, ["scp", "-q", "-o", "BatchMode=yes", *map(str, sorted(dist.iterdir())),
+                                  f"{SERVER}:{there[2:]}/"], None, f.repo, log)
+    shutil.rmtree(dist, onexc=_writable_then_again)
+    if code != 0:
+        raise hw.Stop(f"the core's packages couldn't be copied to Simone: {text[-300:]}")
+    out(f"  {f.repo:10} | handed over the core's packages: {release}")
+    return release
 
 
 def hand_over(out: Out, task: str, f: Facts, log: Path) -> str:
@@ -680,6 +698,8 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
             else:
                 went = False
                 try:
+                    if DEPLOY[f.repo] == CORE:  # its hook installs the packages built here, never its checkout
+                        hand_core(out, f, log)
                     if again:
                         out(f"{f.repo} | Simone's repo has {f.server[:8]} already: running its hook again")
                     cmd = [*SSH, again_script(f)] if again else ["git", "-C", str(d), "push", "server", f"{main}:main"]

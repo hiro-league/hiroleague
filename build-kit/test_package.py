@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from package import PackageError, command_of, constraints, core_range, local_packages  # noqa: E402
+from package import PackageError, command_of, constraints, core_floor, local_packages  # noqa: E402
 
 LOCK = """
 version = 1
@@ -48,11 +48,11 @@ def test_the_local_packages_are_the_kits_not_the_app_nor_pypis() -> None:
     }
 
 
-def test_the_core_versions_follow_the_kits_release_line() -> None:
-    assert core_range("0.2.0") == ">=0.2,<0.3"
-    assert core_range("1.9.4") == ">=1.9,<1.10"
+def test_an_app_needs_the_core_release_it_is_built_with_or_a_newer_one() -> None:
+    assert core_floor("0.3.14+b87") == ">=0.3.14"
+    assert core_floor("0.3.15.dev4+g1a2b3c4d5.dirty") == ">=0.3.15"  # a dev build counts as the patch it leads to
     with pytest.raises(PackageError, match="major.minor"):
-        core_range("dev")
+        core_floor("dev")
 
 
 def test_the_command_is_the_apps_one_console_script() -> None:
@@ -72,6 +72,7 @@ def test_the_test_app_has_what_the_build_needs() -> None:
 
 def test_the_constraints_pin_pypis_versions_and_the_kits_never_the_app() -> None:
     exported = "# a comment\npydantic==2.13.0\ncolorama==0.4.6 ; sys_platform == 'win32'\n    # via click\n"
-    pinned = constraints(LOCK, exported).splitlines()
-    assert pinned == ["pydantic==2.13.0", "colorama==0.4.6 ; sys_platform == 'win32'", "hiro-commons==0.2.0",
-                      "hiro-extension-kit==0.2.0"]
+    pinned = constraints(LOCK, exported, "0.3.2.dev4+g1a2b3c4d5").splitlines()
+    # the kits at the release their wheels are stamped with, never the lock's version-file number
+    assert pinned == ["pydantic==2.13.0", "colorama==0.4.6 ; sys_platform == 'win32'",
+                      "hiro-commons==0.3.2.dev4+g1a2b3c4d5", "hiro-extension-kit==0.3.2.dev4+g1a2b3c4d5"]

@@ -75,8 +75,15 @@ export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 # The image says which commit it is built from (the Dockerfile's last label): what the post-receive hook checked out
 # here, the main of this folder's bare repo (~/<app>.git). `hiro-work deploy` reads it from the running container.
 REVISION=$(git --git-dir="$HOME/$(basename "$PWD").git" rev-parse -q --verify refs/heads/main || echo unknown)
+# Its version and the Hiro League release its kits come from (the build kit's version rule, the same numbers the PC
+# works out for those commits): the app's from its bare repo's main, the kits' from the core's checkout beside it,
+# which the core's deploy refreshes first. The image carries both (its labels, HIRO_VERSION and HIRO_BUILT_WITH).
+RULE=../hiroleague/build-kit/work/version_rule.py
+VERSION=$(python3 "$RULE" "$PWD" --git-dir "$HOME/$(basename "$PWD").git" --rev refs/heads/main --piece app)   || not_deployed "its version couldn't be worked out (above)"
+BUILT_WITH=$(python3 "$RULE" ../hiroleague --release --piece core)   || not_deployed "the release its kits come from couldn't be worked out (above)"
+echo "$APP: building $VERSION, built with Hiro League $BUILT_WITH"
 for attempt in 1 2 3 4; do
-  docker compose build --build-arg REVISION="$REVISION" && break
+  docker compose build --build-arg REVISION="$REVISION" --build-arg HIRO_VERSION="$VERSION"     --build-arg HIRO_BUILT_WITH="$BUILT_WITH" && break
   [ "$attempt" = 4 ] && not_deployed "the build failed"
   echo "$APP: build failed (attempt $attempt), retrying in 10 s"; sleep 10
 done
