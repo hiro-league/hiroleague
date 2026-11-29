@@ -29,8 +29,11 @@ def create_memory_service(
     isolated per ``(user, character)`` group. Gated by ``memory.enabled``; the engine is
     configured by the shared graph preferences (extraction model + embedder), NOT the
     knowledge-graph *retrieval* backend toggle — so memory builds even when graph retrieval
-    is off (``require_backend=False``). Returns ``None`` (with a log) when memory is off or
-    the engine can't be built (no extraction model / embedder configured).
+    is off (``require_backend=False``). Returns ``None`` (with one WARNING that says why) when
+    memory is off or the engine can't be built yet: no model to extract with, or no embedding
+    profile picked. Neither is a failure: memory is on as shipped, before any AI key is added, and
+    a key gives a chat model before an embedding model is picked. The server starts, Hiro answers
+    without remembering, and a later settings change builds memory (``AgentManager``'s reactors).
     """
     memory_prefs = getattr(prefs, "memory", None)
     if not getattr(memory_prefs, "enabled", False):
@@ -38,8 +41,15 @@ def create_memory_service(
         return None
 
     try:
-        from hirocli.services.knowledge.graph_factory import build_graph_service
+        from hirocli.services.knowledge.graph_factory import NoGraphEmbedder, build_graph_service
+    except ImportError as exc:
+        log.warning(
+            "Memory service unavailable - graphiti-core / kuzu not installed",
+            error=str(exc),
+        )
+        return None
 
+    try:
         graph_service = build_graph_service(
             prefs,
             workspace_path,
@@ -50,17 +60,23 @@ def create_memory_service(
             # priced on the per-operation Graph-Runs sub-rows nested under ``memory_out``
             # (not lumped onto the parent row — avoids double-counting in the turn total).
         )
-    except ImportError as exc:
+    except NoGraphEmbedder:
+        # Fix: this raised out of AgentManager.serve() at start (only ImportError was caught), so a workspace with
+        # a chat model and no embedding profile came up with no agent at all: Hiro never answered. Memory is on
+        # as shipped, so that is every fresh install between its AI key and its memory model.
         log.warning(
-            "Memory service unavailable - graphiti-core / kuzu not installed",
-            error=str(exc),
+            "⚠️ Memory is off — no embedding profile is picked for it: Hiro answers, and remembers nothing "
+            "until one is picked (Providers/Models → Profiles → Uses)",
+            reason="no_embedding_profile",
         )
         return None
 
     if graph_service is None:
-        log.error(
-            "Memory service disabled - Graphiti engine unavailable "
-            "(configure the graph extraction model + embedder)",
+        # Expected on a fresh install (memory is on before any AI key is added): a warning, not an error.
+        log.warning(
+            "⚠️ Memory is off — no AI model can run it yet: add an AI key, or pick Hiro's chat profile "
+            "(Providers/Models → Profiles → Uses)",
+            reason="no_extraction_model",
         )
         return None
 

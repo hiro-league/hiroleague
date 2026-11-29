@@ -111,7 +111,7 @@ def test_a_core_the_house_named_serves_its_own_names_and_its_apps_under_it() -> 
     assert gateway_name("ws://localhost:8765", "testpc.local") == "gate.testpc.local"  # the gateway's default name
     assert gateway_name("ws://hub.testpc.local", "testpc.local") == "hub.testpc.local"  # the owner's own
 
-    config = Config(core_name="testpc")  # a new workspace's defaults: the gateway at ws://localhost:8765
+    config = Config(core_name="testpc")  # a new workspace's defaults: the gateway at its LAN name
     assert config.site_domain() == "testpc.local"
     assert core_names_of(config) == [SiteName("testpc.local", CORE_ID, config.admin_port),
                                      SiteName("gate.testpc.local", CORE_ID, config.gateway_port)]

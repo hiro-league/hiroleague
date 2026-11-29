@@ -17,7 +17,8 @@ def default_input_modalities() -> ModalityFlags:
 
 
 def default_output_modalities() -> ModalityFlags:
-    # Voice output on by default so a fresh workspace can speak replies without extra setup.
+    # Voice output is allowed as shipped, and nothing speaks until Hiro has a voice: spoken replies wait for the
+    # person to pick one (voice.hiro_profile; a key never picks it, domain/onboarding_defaults.py).
     return ModalityFlags(voice=True)
 
 

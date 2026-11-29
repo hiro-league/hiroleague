@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
 
 
@@ -20,14 +22,72 @@ def test_create_memory_service_none_when_memory_disabled(tmp_path) -> None:
     assert create_memory_service(tmp_path, prefs) is None
 
 
-def test_create_memory_service_none_when_engine_unavailable(tmp_path) -> None:
-    """Memory enabled but no graph engine configured (no extraction model / embedder) →
-    None, gracefully (``build_graph_service`` returns None, never raises)."""
-    from hirocli.domain.preferences import MemoryPreferences, WorkspacePreferences
+def _warnings(caplog) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "SVC.MEMORY" and r.levelno >= logging.WARNING]
+
+
+def test_a_fresh_install_starts_with_memory_off_and_says_why(tmp_path, caplog) -> None:
+    """As shipped: memory on, no AI key yet, so nothing can run it. Memory is off with one warning, never an
+    error: a fresh install's first start logs no problem of its own making."""
+    from hirocli.domain.preferences import WorkspacePreferences
     from hirocli.services.memory import create_memory_service
 
-    prefs = WorkspacePreferences(memory=MemoryPreferences(enabled=True))
-    assert create_memory_service(tmp_path, prefs) is None
+    prefs = WorkspacePreferences()
+    assert prefs.memory.enabled is True  # memory is on from the first install
+    with caplog.at_level(logging.INFO, logger="SVC.MEMORY"):
+        assert create_memory_service(tmp_path, prefs) is None
+    (line,) = _warnings(caplog)
+    assert line.levelno == logging.WARNING
+    assert "Memory is off" in line.getMessage() and "add an AI key" in line.getMessage()
+
+
+def _with_a_chat_model_and_no_memory_model(tmp_path):
+    """A workspace after its AI key: Hiro's chat profile picked from it, no embedding profile picked."""
+    from hirocli.domain.credential_store import CredentialStore
+    from hirocli.domain.model_catalog import get_model_catalog
+    from hirocli.domain.preferences import WorkspacePreferences
+    from hirocli.domain.preferences.jobs import preset_profile
+
+    chat_model = get_model_catalog().suggested_defaults("openai")["chat"]
+    prefs = WorkspacePreferences()
+    prefs.ai.profiles["hiro-chat"] = preset_profile("chat", chat_model)
+    prefs.llm.chat_profile = "hiro-chat"
+    prefs = WorkspacePreferences.model_validate(prefs.model_dump())
+    store = CredentialStore(tmp_path, "wid", _test_secrets={("hiroleague:wid:openai", "api_key"): "k"})
+    store.set_api_key("openai", "not-a-real-key")
+    return prefs, store
+
+
+def test_a_chat_model_with_no_memory_model_starts_with_memory_off_and_says_why(tmp_path, caplog) -> None:
+    """The server's start builds memory with no catch around it (``AgentManager.serve``). With a chat model and
+    no embedding profile, building the graph raises: the factory leaves memory off and says why, so the agent
+    starts and Hiro answers. On the code before the fix this raised ``ValueError`` out of the start."""
+    from hirocli.domain.preferences import resolve_graphiti_extraction_model
+    from hirocli.services.memory import create_memory_service
+
+    prefs, store = _with_a_chat_model_and_no_memory_model(tmp_path)
+    # The case is real: a model to extract with resolves, and no embedding profile is picked
+    assert resolve_graphiti_extraction_model(prefs, tmp_path, credential_store=store) is not None
+    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None
+
+    with caplog.at_level(logging.INFO, logger="SVC.MEMORY"):
+        assert create_memory_service(tmp_path, prefs, credential_store=store) is None
+    (line,) = _warnings(caplog)
+    assert line.levelno == logging.WARNING
+    assert "Memory is off" in line.getMessage() and "no embedding profile is picked" in line.getMessage()
+
+
+def test_building_the_graph_with_no_memory_model_still_fails_in_words(tmp_path) -> None:
+    """The knowledge graph's own actions show a build's words to a person: the same case still raises a
+    ``ValueError`` there, with words that say what to pick."""
+    import pytest
+
+    from hirocli.services.knowledge.graph_factory import NoGraphEmbedder, build_graph_service
+
+    prefs, store = _with_a_chat_model_and_no_memory_model(tmp_path)
+    with pytest.raises(ValueError, match="No embedding profile picked") as raised:
+        build_graph_service(prefs, tmp_path, credential_store=store, require_backend=False)
+    assert isinstance(raised.value, NoGraphEmbedder)
 
 
 def test_create_memory_service_builds_graphiti_conversation(tmp_path, monkeypatch) -> None:
