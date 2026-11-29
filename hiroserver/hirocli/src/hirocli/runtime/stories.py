@@ -30,9 +30,11 @@ EXTENSION_APPROVED = Declared("core.extension_approved", "action", "Approve an a
 EXTENSION_INSTALL = Declared("core.extension_install", "job", "Install an app")
 EXTENSION_REMOVE = Declared("core.extension_remove", "action", "Remove an app")
 EXTENSION_UPGRADE = Declared("core.extension_upgrade", "job", "Upgrade an app")
+# Onboarding, phase 2: the core's own install, step by step (install_steps.py), told by the `hiro service install` run
+CORE_INSTALL = Declared("core.install", "job", "Install the core")
 
 STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
-           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE)
+           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL)
 story.declare(*STORIES)
 
 

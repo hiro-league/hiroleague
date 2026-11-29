@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -31,17 +32,124 @@ _REPORT_HELP = "Where an elevated run writes its outcome (used by the command it
 
 
 def _announce_service_admin(console: Console, port: int, lan: str | None, *, open_browser: bool) -> None:
-    """The "Hiro is running" panel once the service's admin answers; the first install also opens it in a browser
-    (once: a start at boot never does)."""
+    """The "Hiro is running" panel (the install's last step saw the admin answer); the first install also opens it in
+    a browser (once: a start at boot never does)."""
     from ..admin_address import local_url, open_admin, print_ready_panel
-    from ..tools.server_control import wait_for_admin_ui
 
-    if not wait_for_admin_ui(port, timeout=60.0):
-        console.print(f"[yellow]The admin didn't answer on port {port} yet: open {local_url(port)} in a moment.[/yellow]")
-        return
     print_ready_panel(console, port, lan)
     if open_browser:
         open_admin(local_url(port))
+
+
+_MARKS = {"done": "[green]✅[/green]", "failed": "[red]❌[/red]", "not_run": "[dim]·[/dim] ", "skipped": "[dim]–[/dim] "}
+
+
+class _StepPrinter:
+    """Each install step's line as it ends (install_steps.StepState, as a dict), and a spinner while one waits. In
+    the elevated run on Windows it also writes each step to ``<report>.steps``, which the terminal that asked prints
+    as it comes: the elevated window closes when it ends."""
+
+    def __init__(self, console: Console, report: str | None = None) -> None:
+        self.console = console
+        self._steps_file = Path(f"{report}.steps") if report else None
+        self._status: Any = None
+
+    def wait(self, step: Any) -> None:
+        if self._status is None:
+            self._status = self.console.status(f"Waiting for {step.title.lower()}…")
+            self._status.start()
+
+    def step(self, state: Any) -> None:
+        item = asdict(state) if not isinstance(state, dict) else state
+        if self._steps_file is not None:
+            try:
+                with self._steps_file.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(item) + "\n")
+            except OSError:
+                log.warning("⚠️ Could not pass an install step to the terminal that asked — HiroServer · service",
+                            path=str(self._steps_file), exc_info=True)
+        self.show(item)
+
+    def show(self, item: dict[str, Any]) -> None:
+        if self._status is not None:
+            self._status.stop()
+            self._status = None
+        head = f"  {_MARKS.get(item['state'], '?')} {item['number']}. {item['title']}"
+        if item["state"] == "not_run":
+            self.console.print(f"{head}  [dim]· not run[/dim]")
+            return
+        if item.get("already"):
+            self.console.print(f"{head}  [dim]· done already[/dim]")
+            return
+        took = f"  [dim]({item['elapsed_ms'] / 1000:.1f} s)[/dim]" if item.get("elapsed_ms") is not None else ""
+        colour = "red" if item["state"] == "failed" else "dim"
+        self.console.print(f"{head}  [{colour}]· {item['detail']}[/{colour}]{took}")
+        if item["state"] == "failed" and item.get("fix"):
+            self.console.print(f"       [bold]What to do:[/bold] {item['fix']}")
+
+
+def _print_installed(console: Console, result: dict[str, Any], core_name: str | None) -> None:
+    """What the service step registered, and the person's next steps."""
+    console.print(
+        f"\n[green]✅ HiroLeague service installed and started:[/green] [bold]{result['service']}[/bold] "
+        f"(runs as [bold]{result['user']}[/bold], starts at boot, restarts if it fails)."
+    )
+    console.print(f"  Runs:    {result['exec_start']}")
+    console.print(f"  Service: {result['definition_path']}")
+    if result.get("data_dir"):
+        console.print(f"  Data:    {result['data_dir']}")
+    if core_name:
+        console.print(f"  Name:    {core_name.strip().lower()} [dim](a new workspace's: its admin at "
+                      f"{core_name.strip().lower()}.local; a workspace that exists keeps its own)[/dim]")
+    if result["secrets_file_created"]:
+        console.print(f"  Secrets: {result['secrets_file']} [dim](new; only the service and administrators can read it)[/dim]")
+    else:
+        console.print(f"  Secrets: {result['secrets_file']} [dim](kept as it was)[/dim]")
+    if result.get("front_door"):
+        console.print(f"  Front door: {result['front_door']} [dim](Caddy on port 80, runs as "
+                      f"{result['front_door_account']}; the core loads every name into it)[/dim]")
+    if result.get("cpp_runtime"):
+        console.print(f"  C++ runtime: {result['cpp_runtime']}")
+    if result.get("front_door_names"):
+        console.print(f"  Names:      {result['front_door_names']}")
+    for rule in result.get("firewall") or []:
+        console.print(f"  Firewall:   {rule}")
+    port = result.get("admin_port")
+    lan = lan_url(result.get("site_domain") or "", front_door=bool(result.get("front_door")))
+    console.print("\n[bold]Next steps[/bold]")
+    console.print(f"  1. Add your provider API keys:  [cyan]{result['edit_secrets']}[/cyan]  (e.g. OPENAI_API_KEY=...)")
+    console.print(f"  2. Load them:                   [cyan]{result['restart_command']}[/cyan]")
+    if result["manager"] == "systemd" and not lan and port is not None:
+        console.print(
+            f"  3. Open the admin UI. It listens on this machine only (port {port}); from another computer: "
+            f"[cyan]ssh -L {port}:localhost:{port} <this-server>[/cyan], then http://localhost:{port}"
+        )
+    else:
+        console.print("  3. Open the admin UI (below).")
+    console.print(
+        "     In Providers/Models → Providers, click [bold]Scan environment[/bold] once to turn on the providers "
+        "whose keys you added."
+    )
+    console.print(f"  Logs: [cyan]{result['logs']}[/cyan]")
+
+
+def _follow_steps(path: Path, printer: _StepPrinter, done: threading.Event) -> None:
+    """The terminal that asked prints the elevated run's steps as they come, until that run ends."""
+    seen = 0
+    while True:
+        finished = done.wait(0.3)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        except OSError:
+            lines = []
+        for line in lines[seen:]:
+            try:
+                printer.show(json.loads(line))
+            except (ValueError, KeyError):
+                log.warning("⚠️ An install step from the elevated run couldn't be read — HiroServer · service", line=line)
+        seen = len(lines)
+        if finished:
+            return
 
 
 def _print_needs_root(console: Console, exc: NeedsRootError) -> None:
@@ -59,7 +167,8 @@ def _write_report(path: str | None, payload: dict[str, Any]) -> None:
         log.warning("⚠️ Could not write the elevated run's outcome — HiroServer · service", path=path, exc_info=True)
 
 
-def _run(console: Console, action: str, report: str | None, call, argv: list[str]) -> Any:
+def _run(console: Console, action: str, report: str | None, call, argv: list[str],
+         printer: _StepPrinter | None = None) -> Any:
     """Run one service operation; on Windows without an administrator, run it again elevated (one UAC prompt).
 
     Returns the operation's result as a dict (the elevated run's comes back through its report file).
@@ -73,7 +182,7 @@ def _run(console: Console, action: str, report: str | None, call, argv: list[str
         from hiro_commons.winsw_service import NeedsAdminError
 
         if isinstance(exc, NeedsAdminError) and report is None:
-            return _elevate(console, exc, argv)
+            return _elevate(console, exc, argv, printer)
         _write_report(report, {"ok": False, "error": str(exc)})
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1) from exc
@@ -88,7 +197,7 @@ def _run(console: Console, action: str, report: str | None, call, argv: list[str
     return result
 
 
-def _elevate(console: Console, exc, argv: list[str]) -> dict[str, Any]:
+def _elevate(console: Console, exc, argv: list[str], printer: _StepPrinter | None = None) -> dict[str, Any]:
     from hiro_commons.winsw_service import ElevationRefused, run_elevated
 
     from ..linux_service import hiro_executable
@@ -96,8 +205,20 @@ def _elevate(console: Console, exc, argv: list[str]) -> dict[str, Any]:
     console.print(f"[yellow]{exc.action} needs an administrator:[/yellow] Windows will ask (one prompt).")
     fd, report_path = tempfile.mkstemp(prefix="hiro-service-", suffix=".json")
     os.close(fd)
+    steps = Path(f"{report_path}.steps")
+    ended = threading.Event()
+    follower = None
+    if printer is not None:  # the elevated run's steps, printed here as they come
+        follower = threading.Thread(target=_follow_steps, args=(steps, printer, ended), name="install-steps",
+                                    daemon=True)
+        follower.start()
     try:
-        code = run_elevated([hiro_executable(), "service", *argv, "--report", report_path])
+        try:
+            code = run_elevated([hiro_executable(), "service", *argv, "--report", report_path])
+        finally:
+            ended.set()
+            if follower is not None:
+                follower.join(timeout=5)
         try:
             payload = json.loads(Path(report_path).read_text(encoding="utf-8") or "{}")
         except (OSError, ValueError):
@@ -111,6 +232,7 @@ def _elevate(console: Console, exc, argv: list[str]) -> dict[str, Any]:
         raise typer.Exit(1) from failed
     finally:
         Path(report_path).unlink(missing_ok=True)
+        steps.unlink(missing_ok=True)
     if payload.get("ok"):
         return payload["result"]
     console.print(f"[red]{payload.get('error') or f'The elevated run ended with exit code {code} and said nothing.'}[/red]")
@@ -161,7 +283,7 @@ def register(service_app: typer.Typer, console: Console) -> None:
         log.info("hiro service install", user=user, workspace=workspace, home=home, data_dir=data_dir, source=source,
                  core_name=core_name)
         from ..domain.site_names import SiteNameError, check_core_name
-        from ..tools.service import ServiceInstallTool, install_and_find_admin
+        from ..tools.service import ServiceInstallTool, install_walk
 
         if core_name:
             try:
@@ -175,61 +297,53 @@ def register(service_app: typer.Typer, console: Console) -> None:
             if cpp_runtime.missing():  # said before anything runs, and before Windows asks for an administrator
                 console.print("[yellow]Microsoft's Visual C++ runtime isn't on this PC, and the core's graph database "
                               "needs it:[/yellow] the install brings it from Microsoft (its signed installer, no window).")
-        result = _run(
+        console.print("[bold]Installing Hiro League[/bold], step by step:")
+        printer = _StepPrinter(console, report)
+        outcome = _run(
             console, "install", report,
-            lambda: install_and_find_admin(
-                ServiceInstallTool(), workspace,
+            lambda: install_walk(
+                ServiceInstallTool(), workspace, on_step=printer.step, on_wait=printer.wait,
                 user=user, home=home, data_dir=data_dir, source=source, core_name=core_name,
             ),
             _argv("install", user=user, home=home, data_dir=data_dir, **{"from": source}, workspace=workspace,
                   name=core_name),
+            printer,
         )
-        console.print(
-            f"[green]✅ HiroLeague service installed and started:[/green] [bold]{result['service']}[/bold] "
-            f"(runs as [bold]{result['user']}[/bold], starts at boot, restarts if it fails)."
-        )
-        console.print(f"  Runs:    {result['exec_start']}")
-        console.print(f"  Service: {result['definition_path']}")
-        if result.get("data_dir"):
-            console.print(f"  Data:    {result['data_dir']}")
-        if core_name:
-            console.print(f"  Name:    {core_name.strip().lower()} [dim](a new workspace's: its admin at "
-                          f"{core_name.strip().lower()}.local; a workspace that exists keeps its own)[/dim]")
-        if result["secrets_file_created"]:
-            console.print(f"  Secrets: {result['secrets_file']} [dim](new; only the service and administrators can read it)[/dim]")
-        else:
-            console.print(f"  Secrets: {result['secrets_file']} [dim](kept as it was)[/dim]")
-        if result.get("front_door"):
-            console.print(f"  Front door: {result['front_door']} [dim](Caddy on port 80, runs as "
-                          f"{result['front_door_account']}; the core loads every name into it)[/dim]")
-        if result.get("cpp_runtime"):
-            console.print(f"  C++ runtime: {result['cpp_runtime']}")
-        if result.get("front_door_names"):
-            console.print(f"  Names:      {result['front_door_names']}")
-        for rule in result.get("firewall") or []:
-            console.print(f"  Firewall:   {rule}")
-        port = result.get("admin_port")
-        lan = lan_url(result.get("site_domain") or "", front_door=bool(result.get("front_door")))
-        console.print("\n[bold]Next steps[/bold]")
-        console.print(f"  1. Add your provider API keys:  [cyan]{result['edit_secrets']}[/cyan]  (e.g. OPENAI_API_KEY=...)")
-        console.print(f"  2. Load them:                   [cyan]{result['restart_command']}[/cyan]")
-        if port is None:
-            console.print("  3. Open the admin UI on this computer, at the port its workspace's config.json names "
-                          "(admin_port): the service's first start hasn't made it yet")
-        elif result["manager"] == "systemd" and not lan:
-            console.print(
-                f"  3. Open the admin UI. It listens on this machine only (port {port}); from another computer: "
-                f"[cyan]ssh -L {port}:localhost:{port} <this-server>[/cyan], then http://localhost:{port}"
-            )
-        else:
-            console.print("  3. Open the admin UI (below).")
-        console.print(
-            "     In Providers/Models → Providers, click [bold]Scan environment[/bold] once to turn on the providers "
-            "whose keys you added."
-        )
-        console.print(f"\n  State: [cyan]hiro service status[/cyan] · Logs: [cyan]{result['logs']}[/cyan]")
+        if not outcome["finished"]:
+            stopped = next(s for s in outcome["steps"] if s["state"] == "failed")
+            console.print(f"\n[red]The install stopped at step {stopped['number']}, {stopped['title'].lower()}.[/red] "
+                          "Do what it says, then run the same command again: the steps done stay done, and it goes "
+                          "on from this one.")
+            raise typer.Exit(1)
+        result = outcome["installed"]
+        if result is not None:
+            _print_installed(console, result, core_name)
+        port = outcome.get("admin_port")
+        lan = lan_url(outcome.get("site_domain") or "", front_door=not workspace)
+        console.print("\n  State: [cyan]hiro service status[/cyan] · Steps: [cyan]hiro service steps[/cyan]")
         if port is not None:
-            _announce_service_admin(console, port, lan, open_browser=result.get("first_install") and report is None)
+            _announce_service_admin(console, port, lan,
+                                    open_browser=bool(result and result.get("first_install")) and report is None)
+
+    @service_app.command("steps")
+    def steps(
+        workspace: Optional[str] = typer.Option(
+            None, "--workspace", "-W", help="Workspace whose service to check (default: the default service).",
+        ),
+    ) -> None:
+        """Show each of the install's steps, done or not, with what to do."""
+        from ..tools.service import InstallStepsTool
+
+        try:
+            result = InstallStepsTool().execute(workspace=workspace)
+        except ServiceError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
+        printer = _StepPrinter(console)
+        for state in result.steps:
+            printer.show(asdict(state))
+        if any(s.state == "failed" for s in result.steps):
+            raise typer.Exit(1)
 
     @service_app.command("uninstall")
     def uninstall(

@@ -8,19 +8,25 @@ unprivileged server) can do it.
 
 from __future__ import annotations
 
-import json
 import sys
-import time
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
-from hiro_commons.constants.storage import CONFIG_FILENAME, REGISTRY_FILENAME
 from hiro_commons.log import Logger
 from hiro_commons.systemd_service import ServiceError
 
-from ..domain.site_names import DEFAULT_CORE_NAME, check_core_name, domain_of
+from .. import install_steps
+from ..domain.site_names import check_core_name
 from .base import Tool, ToolParam
-from .service_models import ServiceControlResult, ServiceInstallResult, ServiceStatusResult, ServiceUninstallResult
+from .service_models import (
+    InstallStepsResult,
+    ServiceControlResult,
+    ServiceInstallResult,
+    ServiceStatusResult,
+    ServiceUninstallResult,
+)
 
 _SYSTEMS = {"linux": "service_linux", "win32": "service_windows", "darwin": "service_mac"}
 
@@ -42,53 +48,6 @@ def system_module() -> ModuleType:
 
 
 log = Logger.get("TOOLS.SERVICE")
-
-_WORKSPACE_WAIT_S = 30.0
-
-
-def service_data_dir(result: ServiceInstallResult) -> Path | None:
-    """Where the service's own workspace registry lives: Windows names it (HIRO_DATA_DIR); Linux and Mac use the
-    service account's own data folder."""
-    if result.data_dir:
-        return Path(result.data_dir)
-    try:
-        import pwd
-
-        home = Path(pwd.getpwnam(result.user).pw_dir)
-    except (ImportError, KeyError):
-        return None
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "hiro"
-    return home / ".local" / "share" / "hiro"
-
-
-def _admin_of(data_dir: Path, workspace: str | None) -> tuple[int, str] | None:
-    """The admin port and the core's LAN name of the service's workspace (by name or id, else its default), from its
-    config.json."""
-    try:
-        reg = json.loads((data_dir / REGISTRY_FILENAME).read_text(encoding="utf-8"))
-        entries = reg.get("workspaces") or {}
-        key = workspace or reg.get("default_workspace")
-        entry = entries.get(key) or next((e for e in entries.values() if e.get("name") == key), None)
-        if entry is None:
-            return None
-        cfg = json.loads((Path(entry["path"]) / CONFIG_FILENAME).read_text(encoding="utf-8"))
-        return int(cfg["admin_port"]), domain_of(cfg.get("core_name") or DEFAULT_CORE_NAME)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None  # not made yet, or not readable from here: the caller waits, then says so
-
-
-def wait_for_admin(result: ServiceInstallResult, workspace: str | None) -> tuple[int, str] | None:
-    """Wait (up to half a minute) for the service's first start to make its workspace, and read where its admin is."""
-    data_dir = service_data_dir(result)
-    if data_dir is None or not result.started:
-        return None
-    deadline = time.monotonic() + _WORKSPACE_WAIT_S
-    while True:
-        admin = _admin_of(data_dir, workspace)
-        if admin is not None or time.monotonic() > deadline:
-            return admin
-        time.sleep(0.5)
 
 
 _WORKSPACE = ToolParam(str, "Workspace the service runs (default: the service's default workspace)", required=False)
@@ -136,24 +95,90 @@ class ServiceInstallTool(Tool):
                                        core_name=name)
 
 
-def install_and_find_admin(tool: ServiceInstallTool, workspace: str | None, **options: str | None) -> ServiceInstallResult:
-    """`hiro service install`'s step: install, then say whether it was the first install and where the admin is. Run
-    where the install runs (an elevated run on Windows): the service's data folder is its own and an
-    administrator's."""
+def install_walk(
+    tool: ServiceInstallTool,
+    workspace: str | None,
+    *,
+    on_step: Callable[[install_steps.StepState], None] = lambda _s: None,
+    on_wait: Callable[[install_steps.Step], None] = lambda _s: None,
+    **options: str | None,
+) -> install_steps.WalkOutcome:
+    """`hiro service install`'s steps (install_steps.py): register the service when it is the step to do, start it
+    when it is registered but stopped, then wait for each milestone; it stops at the first that fails. Run where the
+    install runs (an elevated run on Windows): the service's data folder is its own and an administrator's."""
     system = system_module()
+    # Before any step: the walk runs where the install's rights are (it reads the service's own workspace)
+    system.require_install_rights(workspace=workspace, **options)
+    facts = install_steps.facts_for_install(
+        workspace, lambda: system.status(workspace=workspace), service=_service_name(workspace),
+    )
+    was_there = _installed(system, workspace)
+    from ..domain.hiro_home import hiro_home
+
+    home = Path(options["home"]) if options.get("home") else hiro_home()
+    outcome = install_steps.walk(
+        facts,
+        {
+            install_steps.SERVICE: lambda: tool.execute(workspace=workspace, **options),
+            install_steps.STARTED: lambda: _start_if_stopped(system, workspace),
+        },
+        on_step=on_step,
+        on_wait=on_wait,
+        marker=install_steps.marker_path(home, _service_name(workspace)),
+    )
+    if isinstance(outcome.installed, ServiceInstallResult):
+        outcome.installed.first_install = not was_there
+        outcome.installed.admin_port, outcome.installed.site_domain = outcome.admin_port, outcome.site_domain
+    return outcome
+
+
+def _service_name(workspace: str | None) -> str:
+    from .. import linux_service as ls
+
+    return ls.service_name(workspace)
+
+
+def _installed(system: ModuleType, workspace: str | None) -> bool:
     try:
-        was_there = system.status(workspace=workspace).installed
-    except ServiceError as exc:  # the install below says what is wrong with this system
+        return system.status(workspace=workspace).installed
+    except ServiceError as exc:  # the walk's first step says what is wrong with this system
         log.debug("Could not tell whether the service was installed before", error=str(exc))
-        was_there = False
-    result = tool.execute(workspace=workspace, **options)
-    result.first_install = not was_there
-    admin = wait_for_admin(result, workspace)
-    if admin is not None:
-        result.admin_port, result.site_domain = admin
-    else:
-        log.warning("⚠️ The service's admin port couldn't be read: the install doesn't name it", service=result.service)
-    return result
+        return False
+
+
+def _start_if_stopped(system: ModuleType, workspace: str | None) -> None:
+    """Hiro started's action: the service registered but stopped is started (a running one is left alone)."""
+    if not system.status(workspace=workspace).running:
+        system.start(workspace=workspace)
+
+
+class InstallStepsTool(Tool):
+    """The core's install steps, each done or not with what to do (install_steps.py): the terminal's
+    `hiro service steps` and the admin's Setup steps panel. The admin hands it the running server (``server``); the
+    terminal reads the service as the install does."""
+
+    surfaces = frozenset({"cli", "http"})
+    agent_default = False
+    name = "install_steps"
+    description = (
+        "List the core's install steps (service registered, Hiro started, front door up, name announced, gateway "
+        "started, admin answers), each done or not, with what to do"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def __init__(self, server: Any = None) -> None:
+        self._server = server  # the running server's ServerContext, when the admin asks
+
+    def execute(self, workspace: str | None = None) -> InstallStepsResult:
+        if self._server is not None:
+            ctx = self._server
+            facts = install_steps.facts_in_server(ctx.workspace_path, ctx.workspace_name, ctx.config)
+        else:
+            system = system_module()
+            facts = install_steps.facts_for_install(
+                workspace, lambda: system.status(workspace=workspace), service=_service_name(workspace),
+            )
+        return InstallStepsResult(steps=install_steps.check_all(facts))
 
 
 class ServiceUninstallTool(Tool):
