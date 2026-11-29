@@ -69,30 +69,45 @@ Test-Check 'WhatsApp left the Hiro home' 60 { -not (Test-Path (Join-Path $channe
 Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension install devices' | Out-Null
 
 # A standard user's terminal on the service's data: told to run as an administrator (a test account of this
-# throwaway Sandbox, its password made here and never kept)
+# throwaway machine, its password made here and never kept)
 Test-Check 'a standard user is told to be an administrator' 300 {
     $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
-    $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa1!') -AsPlainText -Force
+    $plain = [Guid]::NewGuid().ToString('N') + 'Aa1!'
     # New-LocalUser asks nothing: `net user /add` asks yes or no for a password past 14 characters, the answer
     # defaulted to no, and the account was never made ("The user name or password is incorrect")
-    New-LocalUser -Name freshperson -Password $password -AccountNeverExpires | Out-Null
+    New-LocalUser -Name freshperson -Password (ConvertTo-SecureString $plain -AsPlainText -Force) -AccountNeverExpires | Out-Null
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member freshperson  # Users: a standard person, who may sign in
-    $credential = New-Object Management.Automation.PSCredential('freshperson', $password)
-    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list"
-    "> (as freshperson) $userLine"
-    # Its output goes to a folder the standard user may write (not the mapped results folder); the start's own
-    # failure and the exit code go in the log too: a run that said nothing left an empty log
+    # Its output goes to a folder the standard user may write (not the results folder)
     $userOut = 'C:\Users\Public\fresh-user.out'
-    $userErr = 'C:\Users\Public\fresh-user.err'
-    try {
-        $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$userLine`"" -Credential $credential -LoadUserProfile `
-            -Wait -PassThru -WorkingDirectory C:\ -RedirectStandardOutput $userOut -RedirectStandardError $userErr -NoNewWindow `
-            -ErrorAction Stop
-        "exit $($p.ExitCode)"
-    } catch {
-        "the start failed: $($_.Exception.Message)"
+    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list > $userOut 2>&1"
+    "> (as freshperson) $userLine"
+    # Started by the Task Scheduler as that user: Start-Process -Credential from an SSH session dies before it
+    # starts (0xC0000142, no desktop of its own). A task logs on as a batch job, a right a standard user lacks:
+    # given to this account alone; it is no administrator's right
+    $sid = (Get-LocalUser freshperson).SID.Value
+    $inf = Join-Path $env:TEMP 'fresh-batch.inf'
+    secedit.exe /export /cfg $inf /areas USER_RIGHTS | Out-Null
+    $rights = Get-Content $inf
+    if ($rights -match '^SeBatchLogonRight = ') {
+        $rights = $rights -replace '^SeBatchLogonRight = (.*)$', "SeBatchLogonRight = `$1,*$sid"
+    } else {
+        $rights = $rights -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`nSeBatchLogonRight = *$sid"
     }
-    $text = Get-Content $userOut, $userErr -ErrorAction SilentlyContinue | Out-String
+    Set-Content $inf $rights -Encoding Unicode
+    secedit.exe /configure /db (Join-Path $env:TEMP 'fresh-batch.sdb') /cfg $inf /areas USER_RIGHTS /quiet | Out-Null
+    $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/d /s /c `"$userLine`"" -WorkingDirectory C:\
+    Register-ScheduledTask -TaskName fresh-user -Action $action -User freshperson -Password $plain -RunLevel Limited | Out-Null
+    Start-ScheduledTask -TaskName fresh-user
+    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log
+    $deadline = (Get-Date).AddSeconds(120)
+    do {
+        Start-Sleep 1
+        $info = Get-ScheduledTaskInfo -TaskName fresh-user
+    } while (($info.LastTaskResult -eq 267011 -or (Get-ScheduledTask -TaskName fresh-user).State -ne 'Ready') -and
+        (Get-Date) -lt $deadline)
+    "exit $($info.LastTaskResult)"
+    Unregister-ScheduledTask -TaskName fresh-user -Confirm:$false
+    $text = Get-Content $userOut -ErrorAction SilentlyContinue | Out-String
     $text
     # Its words wrap at the console's width ("administrator" and "terminal" on two lines): matched with the lines joined
     (($text -replace '\s+', ' ') -match 'administrator terminal')
