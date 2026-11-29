@@ -125,6 +125,7 @@ def install_walk(
         on_step=on_step,
         on_wait=on_wait,
         marker=install_steps.marker_path(home, _service_name(workspace)),
+        logs=install_steps.ServiceLogs(facts),
     )
     if isinstance(outcome.installed, ServiceInstallResult):
         outcome.installed.first_install = not was_there
@@ -178,7 +179,9 @@ class InstallStepsTool(Tool):
             facts = install_steps.facts_for_install(
                 workspace, lambda: system.status(workspace=workspace), service=_service_name(workspace),
             )
-        return InstallStepsResult(steps=install_steps.check_all(facts))
+        steps = install_steps.check_all(facts)
+        unchecked = any(s.state == install_steps.NOT_RUN for s in steps)
+        return InstallStepsResult(steps=steps, needs_rights=install_steps.NEEDS_RIGHTS if unchecked else "")
 
 
 class ServiceUninstallTool(Tool):

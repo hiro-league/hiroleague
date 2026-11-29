@@ -39,7 +39,10 @@
             >
           </div>
           {#if step.state === 'failed' && step.fix}
-            <p class="mt-1 text-sm"><span class="font-medium">What to do:</span> {step.fix}</p>
+            <p class="mt-1 text-sm">
+              <span class="font-medium">What to do:</span>
+              {step.fix} Then check again.
+            </p>
           {/if}
         </div>
       </li>

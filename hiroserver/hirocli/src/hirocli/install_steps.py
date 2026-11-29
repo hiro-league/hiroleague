@@ -64,6 +64,7 @@ class WorkspaceFacts:
     site_domain: str  # the core's name on the LAN (hiro.local)
     gateway_port: int
     gateway_wanted: bool  # the core runs its own gateway (Devices on, gateway_builtin)
+    path: Path | None = None  # the workspace's folder (its logs take the install's own lines)
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,7 @@ class Seen:
     detail: str  # what was seen, in words
     fix: str = ""  # what to do when not done
     skipped: bool = False  # not part of this install (a named workspace has no front door; Devices off: no gateway)
+    unchecked: bool = False  # this process may not read the service's workspace: not known, rather than failed
 
 
 def _status(facts: Facts) -> ServiceStatusResult | Seen:
@@ -170,7 +172,7 @@ def _ws(facts: Facts) -> WorkspaceFacts | Seen:
     try:
         ws = facts.workspace()
     except Unreadable as exc:
-        return Seen(False, str(exc), "Run it from an administrator terminal (sudo on Linux and macOS).")
+        return Seen(False, str(exc), NEEDS_RIGHTS, unchecked=True)
     if ws is None:
         return Seen(False, "Hiro's workspace isn't made yet.", "The step before says what to do.")
     return ws
@@ -348,9 +350,18 @@ def _state(number: int, step: Step, seen: Seen, **extra: Any) -> StepState:
 
 
 def check_all(facts: Facts, probes: Probes | None = None) -> list[StepState]:
-    """Every step's state now, each checked on its own (the admin's panel: what is wrong now, wherever it is)."""
+    """Every step's state now, each checked on its own (the admin's panel: what is wrong now, wherever it is). A step
+    this process can't read (the service's own workspace, from a terminal without the rights) is not run, not failed:
+    `hiro service steps` says once what to do, instead of a false failure on every step."""
     probes = probes or Probes()
-    return [_state(n, step, _safe_check(step, facts, probes)) for n, step in enumerate(STEPS, 1)]
+    states = []
+    for n, step in enumerate(STEPS, 1):
+        seen = _safe_check(step, facts, probes)
+        if seen.unchecked:
+            states.append(StepState(id=step.id, number=n, title=step.title, state=NOT_RUN, detail=NOT_CHECKED))
+        else:
+            states.append(_state(n, step, seen))
+    return states
 
 
 def _safe_check(step: Step, facts: Facts, probes: Probes) -> Seen:
@@ -382,12 +393,18 @@ def walk(
     waits: Mapping[str, float] | None = None,
     poll_s: float = _POLL_S,
     marker: Path | None = None,
+    logs: Callable[[], bool] | None = None,
 ) -> WalkOutcome:
     """The install, step by step: from the first step not done, each one's action (when it has one) and then its check,
     waited for; it stops at the first that fails. ``actions`` maps a step's id to what does it (the service step: the
     system's install; Hiro started: the service's start). An action's ServiceError fails its step with its words; any
     other error is a bug, logged with its traceback, the step failed. NeedsRootError and NeedsAdminError go up: the
-    command asks for the rights and runs again."""
+    command asks for the rights and runs again.
+
+    ``logs`` moves this run's lines into the service's own logs once its workspace is there (ServiceLogs), True once
+    they go there: the story is named from then, so the admin's Stories tab lists it. A fresh machine's first steps
+    come before the workspace: their lines stay where the command logs (nowhere yet, on a machine with no workspace),
+    and a run that stops before Hiro made its workspace is named there too."""
     probes = probes or Probes()
     first_look = [_safe_check(step, facts, probes) for step in STEPS]
     broken = next((i for i, seen in enumerate(first_look) if not seen.done), None)
@@ -396,8 +413,11 @@ def walk(
     start = min(i for i in (broken, stopped, 0 if again else None) if i is not None)
     outcome = WalkOutcome(steps=[], finished=False)
     title = "Install"
+    moved = bool(logs and logs())
+    named = moved
     with story.begin("install.run", area="CLI.INSTALL") as run:
-        story.named("core.install", title)  # declared in runtime/stories.py (CORE_INSTALL)
+        if named:
+            story.named("core.install", title)  # declared in runtime/stories.py (CORE_INSTALL)
         if again:
             log.info("Install — every step was done already: installing again, as asked")
         elif start:
@@ -416,9 +436,14 @@ def walk(
                            poll_s)
                 elapsed = round((time.perf_counter() - started) * 1000, 1)
                 state = _state(number, step, seen, elapsed_ms=elapsed)
+                if not moved and logs:  # once Hiro has made its workspace, the step's own line goes there too
+                    moved = logs()
                 _say(state, step)
             outcome.steps.append(state)
             on_step(state)
+            if moved and not named:  # named on the run's step, not this step's: the story goes on in Hiro's logs
+                named = True
+                story.named("core.install", title)
             if state.state == FAILED:
                 outcome.stopped_at = step.id
                 _write_marker(marker, step.id)
@@ -435,6 +460,8 @@ def walk(
             if isinstance(ws, WorkspaceFacts):
                 outcome.admin_port, outcome.site_domain = ws.admin_port, ws.site_domain
             _write_marker(marker, None)
+        if not named:  # it never reached the service's logs (stopped before Hiro made them): named where it logs
+            story.named("core.install", title)
         story.retitle(title)
         run.set(finished=outcome.finished, stopped_at=outcome.stopped_at or "")
     return outcome
@@ -535,6 +562,7 @@ def workspace_facts(workspace_path: Path) -> WorkspaceFacts | None:
             site_domain=domain_of(cfg.get("core_name") or DEFAULT_CORE_NAME),
             gateway_port=int(cfg.get("gateway_port") or _default_gateway_port()),
             gateway_wanted=feature_active("devices") and bool(cfg.get("gateway_builtin", True)),
+            path=workspace_path,
         )
     except PermissionError as exc:
         raise Unreadable(_UNREADABLE) from exc
@@ -563,6 +591,8 @@ def service_workspace_path(data_dir: Path, workspace: str | None) -> Path | None
 
 
 _UNREADABLE = "Hiro's workspace can't be read from this terminal: it is the service's own."
+NEEDS_RIGHTS = "Run it from an administrator terminal (sudo on Linux and macOS)."
+NOT_CHECKED = "not checked from this terminal"
 
 
 def data_dir_of(status: ServiceStatusResult | ServiceInstallResult) -> Path | None:
@@ -595,6 +625,46 @@ class _Cached:
             self.last = self.ask()
             self.at = time.monotonic()
         return self.last
+
+
+INSTALL_LOG = "install"  # the install's own daily file in the service's logs: install-<day>.jsonl
+
+
+@dataclass
+class ServiceLogs:
+    """The walk's ``logs``: moves this process's lines into the service's own logs once its workspace is there, so the
+    install's story is kept where the admin reads it. Its own file, not the CLI's: on Linux and macOS the install runs
+    as root, and a root-owned cli-<day>.jsonl in the service user's folder would refuse that user's own commands."""
+
+    facts: Facts
+    start: Callable[..., Any] | None = None  # Logger.start (a test hands in its own: the foundation is process-wide)
+    moved: bool = False
+    gave_up: bool = False
+
+    def __call__(self) -> bool:
+        if self.moved or self.gave_up:
+            return self.moved
+        try:
+            ws = self.facts.workspace()
+        except Unreadable:
+            return False
+        if ws is None or ws.path is None:
+            return False  # not made yet: asked again after the next step
+        from hiro_commons.log import Logger
+
+        from .domain.config import load_config, resolve_log_dir
+
+        try:
+            (self.start or Logger.start)(resolve_log_dir(ws.path, load_config(ws.path)), name=INSTALL_LOG,
+                                         service="cli")
+        except (OSError, ValueError):
+            # The install goes on, its lines where the command logs; asked once, not after every step
+            self.gave_up = True
+            log.warning("⚠️ Install — its lines can't go into Hiro's own logs: they stay in this command's",
+                        path=str(ws.path), exc_info=True)
+            return False
+        self.moved = True
+        return True
 
 
 def facts_for_install(workspace: str | None, status: Callable[[], ServiceStatusResult], service: str) -> Facts:

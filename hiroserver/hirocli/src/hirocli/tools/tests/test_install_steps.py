@@ -147,6 +147,25 @@ def test_an_unreadable_workspace_says_to_run_as_an_administrator() -> None:
     assert not seen.done and "can't be read" in seen.detail and "administrator" in seen.fix
 
 
+def _unreadable() -> steps.WorkspaceFacts:
+    raise steps.Unreadable("Hiro's workspace can't be read from this terminal: it is the service's own.")
+
+
+def test_steps_a_terminal_cant_read_are_not_checked_rather_than_failed() -> None:
+    m = Machine()
+    states = steps.check_all(replace(m.facts(), workspace=_unreadable), FakeProbes(m))
+    assert states[0].state == "done"  # the service manager answers anyone
+    assert [s.state for s in states[1:]] == ["not_run"] * 5
+    assert all(s.detail == steps.NOT_CHECKED and s.fix == "" for s in states[1:])
+
+
+def test_the_install_never_goes_past_a_step_it_cant_read() -> None:
+    m = Machine()
+    outcome = steps.walk(replace(m.facts(), workspace=_unreadable), Actions(m).map(), probes=FakeProbes(m),
+                         waits={s.id: 0.0 for s in steps.STEPS}, poll_s=0.0)
+    assert outcome.stopped_at == steps.STARTED and outcome.steps[1].state == "failed"
+
+
 def test_another_program_on_port_80_is_named() -> None:
     seen = _check(steps.FRONT_DOOR, Machine(door=(200, "Microsoft-IIS/10.0", "<html>")))
     assert not seen.done and "Microsoft-IIS/10.0" in seen.detail
@@ -370,6 +389,82 @@ def test_the_install_is_the_core_install_story_titled_by_its_outcome(caplog) -> 
     assert ends[-1]["story.title"] == "Install stopped at the front door"
 
 
+def _namings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """The story's first line (naming it), not its end line."""
+    return [r for r in caplog.records
+            if (getattr(r, ATTRIBUTES, {}) or {}).get("story.name") == "core.install" and r.msg != "%s took %s"
+            and "step" not in (getattr(r, ATTRIBUTES, {}) or {})]
+
+
+def test_the_story_is_named_once_its_lines_reach_hiros_own_logs(caplog) -> None:
+    """A fresh install: the workspace comes with Hiro's first start, so the lines move during step 2 and the story is
+    named from there, its step 2 line already in Hiro's logs."""
+    caplog.set_level(logging.DEBUG)
+    machine = Machine()
+    events: list[str] = []
+    answers = iter([False, False, True])  # before the walk, after step 1, after step 2
+
+    def logs() -> bool:
+        moved = next(answers)
+        events.append("moved" if moved else "not yet")
+        return moved
+
+    class Lines(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if record.getMessage().startswith("✅ Install step done — 2."):
+                events.append("step 2 said")
+
+    handler = Lines()
+    logging.getLogger("CLI.INSTALL").addHandler(handler)
+    try:
+        outcome = steps.walk(machine.facts(), Actions(machine).map(), probes=FakeProbes(machine),
+                             waits={s.id: 0.0 for s in steps.STEPS}, poll_s=0.0, logs=logs)
+    finally:
+        logging.getLogger("CLI.INSTALL").removeHandler(handler)
+    assert outcome.finished
+    assert events == ["not yet", "not yet", "moved", "step 2 said"]  # asked no more once moved
+    assert len(_namings(caplog)) == 1
+
+
+def test_a_story_that_never_reaches_hiros_logs_is_still_named_once(caplog) -> None:
+    caplog.set_level(logging.DEBUG)
+    machine = _broken(steps.SERVICE)
+    outcome = steps.walk(machine.facts(), Actions(machine, install_error=ServiceError("no")).map(),
+                         probes=FakeProbes(machine), waits={s.id: 0.0 for s in steps.STEPS}, poll_s=0.0,
+                         logs=lambda: False)
+    assert outcome.stopped_at == steps.SERVICE
+    assert len(_namings(caplog)) == 1
+
+
+def test_the_install_moves_its_lines_into_the_services_own_logs_once(tmp_path: Path) -> None:
+    data = _service_data(tmp_path, admin_port=18087)
+    ws = steps.workspace_facts(data / "workspaces" / "home")
+    there: dict[str, Any] = {"ws": None}
+    started: list[tuple[Path, str]] = []
+    facts = replace(Machine().facts(), workspace=lambda: there["ws"])
+    to_logs = steps.ServiceLogs(facts, start=lambda folder, *, name, service: started.append((folder, name)))
+    assert to_logs() is False and started == []  # Hiro hasn't made its workspace yet
+    there["ws"] = ws
+    assert to_logs() is True and to_logs() is True
+    assert started == [(data / "workspaces" / "home" / "logs", "install")]  # its own file, moved once
+
+
+def test_logs_that_cant_be_opened_are_said_once_and_the_install_goes_on(tmp_path: Path, lines) -> None:
+    data = _service_data(tmp_path, admin_port=18087)
+    ws = steps.workspace_facts(data / "workspaces" / "home")
+    tries: list[int] = []
+
+    def refuses(folder: Path, **_: Any) -> None:
+        tries.append(1)
+        raise PermissionError("denied")
+
+    to_logs = steps.ServiceLogs(replace(Machine().facts(), workspace=lambda: ws), start=refuses)
+    assert to_logs() is False and to_logs() is False
+    assert tries == [1]
+    warned = [r for r in _records(lines) if r.levelno == logging.WARNING and "Hiro's own logs" in r.getMessage()]
+    assert len(warned) == 1
+
+
 def test_a_named_workspaces_install_counts_only_its_steps(caplog) -> None:
     caplog.set_level(logging.DEBUG)
     outcome = _walk(Machine(), front_door=False)
@@ -498,6 +593,24 @@ def test_the_install_command_prints_the_failed_steps_fix_and_exits_1(monkeypatch
     assert "5. Gateway started  · not run" in out
     assert "The install stopped at step 4, name announced." in out and "goes on from this one" in out
     assert json.loads(steps.marker_path(tmp_path, "hiro").read_text(encoding="utf-8")) == {"step": "name"}
+
+
+def test_steps_from_a_terminal_without_the_rights_say_so_once(monkeypatch) -> None:
+    from hirocli.commands import app as app_module
+    from hirocli.tools import service as service_tools
+
+    machine = Machine()
+    monkeypatch.setattr(service_tools, "system_module", lambda: object())
+    monkeypatch.setattr(steps, "Probes", lambda: FakeProbes(machine))
+    monkeypatch.setattr(steps, "facts_for_install",
+                        lambda workspace, status, service: replace(machine.facts(), workspace=_unreadable))
+
+    result = CliRunner().invoke(app_module.app, ["service", "steps"])
+    assert result.exit_code == 1, result.output
+    out = result.output
+    assert "1. Service registered" in out and "❌" not in out
+    assert out.count("not checked from this terminal") == 5
+    assert out.count("administrator terminal") == 1
 
 
 def test_the_elevated_runs_steps_reach_the_terminal_that_asked(monkeypatch) -> None:

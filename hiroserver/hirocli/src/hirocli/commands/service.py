@@ -76,7 +76,7 @@ class _StepPrinter:
             self._status = None
         head = f"  {_MARKS.get(item['state'], '?')} {item['number']}. {item['title']}"
         if item["state"] == "not_run":
-            self.console.print(f"{head}  [dim]· not run[/dim]")
+            self.console.print(f"{head}  [dim]· {item.get('detail') or 'not run'}[/dim]")
             return
         if item.get("already"):
             self.console.print(f"{head}  [dim]· done already[/dim]")
@@ -342,6 +342,10 @@ def register(service_app: typer.Typer, console: Console) -> None:
         printer = _StepPrinter(console)
         for state in result.steps:
             printer.show(asdict(state))
+        if result.needs_rights:  # said once, rather than a false failure on every step it couldn't read
+            console.print(f"\n[yellow]The rest can't be checked from here: the service's workspace is its own.[/yellow] "
+                          f"{result.needs_rights}")
+            raise typer.Exit(1)
         if any(s.state == "failed" for s in result.steps):
             raise typer.Exit(1)
 
