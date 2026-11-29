@@ -15,7 +15,8 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
                     [--own-branch] [--on-main] [--env N]
     hiro-work describe <task> [--about ...] [--part-of ...]   what it does / what it is part of, changed
     hiro-work sync <task>                    bring the latest dev/main into the task's branch, without merging the task
-    hiro-work merge <task>                   bring the latest in, check, update env0, release the environment
+    hiro-work merge <task> [--note ...]      bring the latest in, check, update env0, release the environment; --note:
+                                             its release note, when better than its about line (release.py)
     hiro-work pause <task> / resume <task>   save the work on its branch and release the environment / take one back
     hiro-work up <env> [server ...] / down <env> [server ...]   servers, in Windows Terminal outside Claude
     hiro-work init <env>                     make (or repair) an environment: worktrees, installs, settings
@@ -27,7 +28,7 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work data <env> <source>            env1..9: its data from env0, vanilla or a live copy (data.py)
     hiro-work secret list | fill | set <name>  the PC's dev secrets, by name; set asks for the value (data.py)
     hiro-work copy-list [--check]   every repo's copy list (data.toml): what a copy holds, and how (data.py)
-    hiro-work deploy [repo ...] [--dry-run]  the deploy: push and deploy, when Michel says (deploy.py)
+    hiro-work deploy [repo ...] [--dry-run]  the deploy: release, push and deploy, when Michel says (deploy.py)
     hiro-work audit latest | RUN | list      the doc audit's runs, and start / report to record one (audit.py)
     hiro-work docs open | publish -m "..." | undo   the docs desk: the standard's documents, with no task (docs.py)
 
@@ -73,8 +74,7 @@ REPOS = ["hiroleague", *(a.repo for a in appfile.APPS), "aicam", "hiro-docs"]
 MAIN = {"hiroleague": "dev", "hiro-docs": "dev"}  # every other repo's main branch is main
 # The apps that read the core's kits, SDK and build kit (../hiroleague): a change there reserves them too.
 KIT_READERS = [a.repo for a in appfile.APPS]
-KIT_PATHS = ["hiroserver/hiro-extension-kit", "hiroserver/hiro-channel-sdk", "hiroserver/hiro-commons",
-             "ui-kit", "build-kit"]
+KIT_PATHS = list(version_rule.KIT_PATHS)  # one list: the version rule says where the kits last changed
 # What each repo installs, and the lock file that says when to install again
 PYTHON = {"hiroleague": ["hiroserver"], **{a.repo: [a.backend] for a in appfile.APPS}}
 NODE = {"hiroleague": ["admin_frontend", "ui-kit"], **{a.repo: [a.frontend] for a in appfile.APPS}}
@@ -235,15 +235,17 @@ def step(task: str | None, env: int | None, name: str, repo: str | None = None, 
 COMMITS_MAX = 2000  # one event's commits, at most
 
 
-def record_commits(task: str, env: int | None, repo: str, frm: str | None, to: str | None, how: str) -> None:
+def record_commits(task: str, env: int | None, repo: str, frm: str | None, to: str | None, how: str,
+                   note: str = "") -> None:
     """The commits a task (or a deploy) added to a repo, from..to in env0, as a Work event: CodeHiro's Deploys
-    shows the tasks whose work each deploy shipped. ``how``: merge, deploy, push."""
+    shows the tasks whose work each deploy shipped. ``how``: merge, deploy, push. ``note``: a merged task's release
+    note (its merge --note, else its about line)."""
     if not frm or not to or frm == to:
         return
     shas = git(repo_dir(0, repo), "rev-list", f"{frm}..{to}", check=False).split()[:COMMITS_MAX]
     if shas:
         event(task=task, env=env, repo=repo, step="commits", phase="end", ok=True, how=how,
-              **{"from": frm, "to": to}, commits=shas)
+              **{"from": frm, "to": to}, commits=shas, **({"note": note} if note else {}))
 
 
 class Stop(Exception):
@@ -345,6 +347,8 @@ class Task:
     part_of: str = ""
     # What it does, in a sentence: the Work area shows it under its name
     about: str = ""
+    # Its release note, given at its merge (merge --note) when better than its about line, which is the note otherwise
+    note: str = ""
     # Where its environment's data comes from (data.SOURCES): env0's copy, vanilla, live or live:<stamp>
     data: str = "env0"
     # Where its work goes when it merges: "" for dev/main, or its plan's branch (plan/<name>) when its plan ships
@@ -1384,6 +1388,11 @@ def cmd_data(a) -> None:
     refresh_data(a.env, held.id if held else None, a.source)
 
 
+def note_of(task: Task) -> str:
+    """A task's release note: the one its merge gave, else its about line, else its title."""
+    return task.note or task.about or task.title
+
+
 def kit_changed(env: int, task: Task) -> bool:
     if "hiroleague" not in task.repos:
         return False
@@ -1400,6 +1409,10 @@ def cmd_merge(a) -> None:
     for repo in task.repos:
         if dirty(repo_dir(env, repo)):
             raise Stop(f"env{env}'s {repo} has uncommitted files: commit them on {task.branch} first.")
+    if getattr(a, "note", None):  # kept at once: a merge stopped by a check keeps it for the next try
+        task.note = " ".join(a.note.split())
+        with locked():
+            save(task)
     for repo, at in task.landed.items():
         # A landing whose conflict was resolved by hand: its branch must hold what plan land took
         if not is_ancestor(repo_dir(env, repo), at, task.branch):
@@ -1539,7 +1552,7 @@ def merge_steps(task: Task, env: int) -> dict[str, list[str]]:
                 task.merged_at[repo] = after
             # A landing's commits are recorded as landed: CodeHiro keeps them the work of the phases that brought them
             record_commits(task.id, env, repo, before, git(repo_dir(0, repo), "rev-parse", "HEAD"),
-                           "land" if task.lands else "merge")
+                           "land" if task.lands else "merge", note_of(task))
             # A fix: env0's servers are Michel's and merge never stops them, and npm ci under a running Vite fails
             # with EPERM after env0 has already moved. So that install waits (hiro-work install 0 <repo>).
             if held := install(0, repo, task.id, spare_servers=True):
@@ -1588,7 +1601,7 @@ def into_plan(task: Task, env: int) -> None:
                 continue  # nothing main lacks: a plan's branch exists only while it holds work
             with step(task.id, env, "into plan", repo):
                 move_plan_branch(repo, task.target, new, old)
-                record_commits(task.id, env, repo, old or main, new, "plan")
+                record_commits(task.id, env, repo, old or main, new, "plan", note_of(task))
                 task.merged_at[repo] = new
             with step(task.id, env, "copy off", repo) as outcome:
                 if note := copy_off(repo, task.target):
@@ -2310,7 +2323,10 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(verb).add_argument("task")
     sub.add_parser("sync", help="bring the latest dev/main into the task's branches, without merging the task").add_argument(
         "task")
-    sub.add_parser("merge", help="bring the latest in, check, fast-forward env0, release the environment").add_argument("task")
+    mg = sub.add_parser("merge", help="bring the latest in, check, fast-forward env0, release the environment")
+    mg.add_argument("task")
+    mg.add_argument("--note", help="its release note, when a better one than its --about line (what it changed for "
+                                   "people, in a sentence)")
     cl = sub.add_parser("reserve", help="add repos to an open task (free in its environment)")
     cl.add_argument("task")
     cl.add_argument("repos", help="comma-separated")

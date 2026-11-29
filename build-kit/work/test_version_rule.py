@@ -118,6 +118,54 @@ def test_the_device_app_counts_its_own_tags_and_its_own_commits(core: Path):
     assert vr.of(core).release == "0.3.0"  # the device app's tags are no core release
 
 
+def test_the_kits_last_changed_in_the_newest_release_that_touched_them(core: Path):
+    assert vr.kits_of(core) is None  # no release yet
+    commit(core, "hiroserver/hiro-extension-kit/k.py", "k")
+    git(core, "tag", "v0.3.0")
+    assert vr.kits_of(core) == "0.3.0"  # a first release brings everything
+    commit(core, "hiroserver/hirocli/c.py", "c")
+    commit(core, "build-kit/work/deploy.py", "d")  # hiro-work's own: built into no app
+    commit(core, "build-kit/fresh-install/fresh.py", "f")  # the PC's test, built into no app either
+    git(core, "tag", "v0.3.1")
+    assert vr.kits_of(core) == "0.3.0"
+    commit(core, "ui-kit/src/x.ts", "x")
+    assert vr.kits_of(core) == "0.3.2"  # untagged: the release it leads to
+    git(core, "tag", "v0.3.2")
+    commit(core, "hiroserver/hirocli/d.py", "d")
+    git(core, "tag", "v0.3.3")
+    assert vr.kits_of(core) == "0.3.2" and vr.kits_of(core, "v0.3.1") == "0.3.0"
+
+
+def test_a_kit_file_is_one_an_app_is_built_with():
+    assert vr.is_kit_file("ui-kit/src/x.ts") and vr.is_kit_file("build-kit/Dockerfile")
+    assert not vr.is_kit_file("build-kit/work/deploy.py") and not vr.is_kit_file("build-kit/fresh-install/f.py")
+    assert not vr.is_kit_file("hiroserver/hirocli/x.py") and not vr.is_kit_file("ui-kitchen/x")
+
+
+def test_a_new_line_moves_every_version_file_of_the_core_and_its_pins(core: Path):
+    commit(core, "hiroserver/hirocli/pyproject.toml",
+           '[project]\nname = "hirocli"\nversion = "0.3.0"\ndependencies = ["hiro-commons~=0.3.0", "httpx>=0.28"]\n')
+    commit(core, "ui-kit/package.json", '{\n\t"name": "@hiroleague/ui",\n\t"version": "0.3.0",\n\t"dependencies": '
+           '{\n\t\t"x": {"version": "1.0.0"}\n\t}\n}\n')
+    changed = vr.new_line(core, (0, 4))
+    assert sorted(f.relative_to(core).as_posix() for f in changed) == [
+        "hiroserver/hirocli/pyproject.toml", "hiroserver/hiroleague/pyproject.toml", "ui-kit/package.json"]
+    cli = (core / "hiroserver/hirocli/pyproject.toml").read_text(encoding="utf-8")
+    assert 'version = "0.4.0"' in cli and '"hiro-commons~=0.4.0"' in cli and '"httpx>=0.28"' in cli
+    ui = (core / "ui-kit/package.json").read_text(encoding="utf-8")
+    assert '\t"version": "0.4.0"' in ui and '"version": "1.0.0"' in ui
+    assert vr.of(core).release == "0.4.0"  # the next release is the new line's patch zero
+
+
+def test_an_apps_new_line_is_its_backends_pyproject(tmp_path: Path):
+    repo = tmp_path / "app"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    commit(repo, "backend/pyproject.toml", '[project]\nname = "homehiro"\nversion = "0.1.0"\n')
+    assert [f.name for f in vr.new_line(repo, (0, 2))] == ["pyproject.toml"]
+    assert vr.of(repo).release == "0.2.0"
+
+
 def test_an_app_repo_is_an_app(tmp_path: Path):
     repo = tmp_path / "app"
     repo.mkdir()

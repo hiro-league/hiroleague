@@ -12,8 +12,14 @@ One run, started when Michel says, ships everything committed since the last one
    hiro-docs is its bare repo (its push is its deploy). A repo whose GitHub or server has commits this PC lacks stops
    the whole deploy here: nothing is ever forced.
 2. No question: the go is Michel's word in the session that starts it (building-and-releasing.md).
-3. Push: every repo with new commits to GitHub, side by side (a plain push, which git refuses unless it fast-forwards).
-4. Deploy: the core first when live lacks something (its own hook: `git push server dev:main`), then the apps and aicam
+   The releases, shown with it (release.py): each repo it will put live gets its next patch (or is the release its
+   commit carries already), with its notes; it stops when a release isn't newer than what runs, or an app would be
+   built with a newer Hiro League than the core that will run, and it names the apps behind the kits.
+3. Release: one release commit per repo released (its CHANGELOG.md lines) on env0's dev/main, tagged; the plan is read
+   again from them. Every tag is made before anything is built, and pushed with its code.
+4. Push: every repo with new commits to GitHub, side by side (a plain push, which git refuses unless it fast-forwards),
+   its release tag with it.
+5. Deploy: the core first when live lacks something (its own hook: `git push server dev:main`), then the apps and aicam
    side by side (`git push server main`; aicam: then `git -C ~/aicam pull --ff-only` on Simone, and which service may
    need a restart: the deploy never restarts one). A repo whose bare repo already has the commit but doesn't run it
    (its last deploy failed) is deployed again by running its post-receive hook on Simone, as the push would have. A
@@ -23,8 +29,9 @@ One run, started when Michel says, ships everything committed since the last one
    deploy stops the apps. A packaged app (apps.toml's deploy = "package": CodeHiro) has no hook: the deploy builds its
    wheel on the PC from the commit, runs its checks there, and hands it to Simone's core (`hiro extension upgrade`),
    whose upgrade copies its data, tries it on a copy, checks its health and goes back by itself.
-5. Verify each (it answers; no new errors in its log since its deploy started), then one report.
-6. Each plan phase Merged whose every merged task's work now runs live moves to Live in CodeHiro (plan.went_live).
+6. Verify each (it answers; no new errors in its log since its deploy started), then one report, and one release
+   event per release (CodeHiro's Releases), marked failed unless it went live.
+7. Each plan phase Merged whose every merged task's work now runs live moves to Live in CodeHiro (plan.went_live).
 
 Without --dry-run, it runs in a tab of the one Windows Terminal window "hiro-deploy", which Michel watches; the call
 that opens it waits until the deploy has started, or says why it didn't (another deploy runs). A deploy that went live
@@ -55,6 +62,7 @@ from pathlib import Path
 
 import apps as appfile
 import hiro_work as hw
+import release
 import version_rule
 from stages import Stages
 
@@ -76,6 +84,9 @@ REVISION_LABEL = "org.opencontainers.image.revision"
 BUILT = (CORE, APP, PACKAGE)
 APP_PORT = {a.repo: a.live_port for a in appfile.APPS}  # apps.toml
 APP_KEY = {a.repo: a.name for a in appfile.APPS}  # its key in the core
+# What people call each released piece, and its kind for the version rule
+NAME = {"hiroleague": "Hiro League", **{a.repo: a.title for a in appfile.APPS}}
+PIECE = {CORE: version_rule.CORE, APP: version_rule.APP, PACKAGE: version_rule.APP}
 # A packaged app: its version is the version rule's (a dev build names its commit), and the core's install row says it
 CORE_HIRO = f"{CORE_CURRENT}/bin/hiro"
 HANDED = "~/.cache/hiro-deploy"  # where its wheels wait on Simone for the core's upgrade, removed after it
@@ -124,6 +135,7 @@ class Facts:
     uninstalled: bool = False                   # a packaged app Simone's core hasn't installed: its first install is
                                                 # by hand (it moves its data in), never a deploy
     error: str = ""                             # couldn't be read
+    tag: str = ""                               # the release tag head carries, pushed with it
 
 
 def problems(f: Facts) -> list[str]:
@@ -315,6 +327,11 @@ def read_server(repos: list[str]) -> dict[str, str]:
         elif name and DEPLOY[repo] == APP:
             lines.append(f'echo "{repo}-runs $(docker inspect -f \'{{{{index .Config.Labels "{REVISION_LABEL}"}}}}\' '
                          f'{repo} 2>/dev/null || echo none)"')
+    if any(DEPLOY.get(r) in (APP, PACKAGE) for r in repos):
+        # The core an app will run beside, and the checkout its image takes the kits from (build-kit/deploy.sh)
+        if "hiroleague" not in repos:
+            lines.append(f'echo "hiroleague-runs $(readlink {CORE_CURRENT} || echo none)"')
+        lines.append('echo "hiroleague-checkout $(git -C "$HOME/hiroleague" rev-parse -q --verify HEAD || echo none)"')
     if "aicam" in repos:
         lines += ['echo "aicam-live $(git -C "$HOME/aicam" rev-parse HEAD)"',
                   'echo "aicam-dirty $(git -C "$HOME/aicam" status --porcelain | wc -l)"']
@@ -424,17 +441,162 @@ def last_failed(repos: list[str]) -> set[str]:
     return {repo for repo, task in last.items() if (task, repo) in bad}
 
 
-def gather(repos: list[str]) -> list[Facts]:
+def gather(repos: list[str]) -> tuple[list[Facts], dict[str, str]]:
+    """Each repo's facts, and what Simone said (the releases read the core's there)."""
     server = read_server(repos)
     failed = last_failed(repos)
     with ThreadPoolExecutor(max_workers=len(repos)) as pool:
-        return list(pool.map(lambda r: read_facts(r, server, r in failed), repos))
+        return list(pool.map(lambda r: read_facts(r, server, r in failed), repos)), server
+
+
+# ------------------------------------------------------------------------------------------------ the releases
+
+
+@dataclass
+class Releasing:
+    """What a deploy releases (release.py): each repo's release, why it would stop, the Hiro League release that runs
+    once it ends and where its kits last changed, and the apps built with older kits."""
+    releases: dict[str, release.Release] = field(default_factory=dict)
+    stops: dict[str, list[str]] = field(default_factory=dict)
+    core: str | None = None    # None: the core that will run is no release (one deployed before versioning)
+    kits: str | None = None
+    behind: list[tuple[str, str | None]] = field(default_factory=list)  # (app, the release it is built with)
+
+    def stop(self, repo: str, why: str) -> None:
+        self.stops.setdefault(repo, []).append(why)
+
+
+def tagged(d: Path, piece: str, commit: str | None) -> str | None:
+    """The release a commit is (the tag it carries), or None: no commit, or one no release tag names."""
+    if not commit:
+        return None
+    v = version_rule.of(d, piece, commit, edits=False)
+    return v.release if v.build is not None else None
+
+
+def last_built_with(events: list[dict], repo: str) -> str | None:
+    """What an app runs built with: the Hiro League release its last good release event says (None: none yet)."""
+    said = [e for e in events if e.get("step") == "release" and e.get("repo") == repo and not e.get("failed")]
+    return said[-1].get("built_with") if said else None
+
+
+def core_live(facts: list[Facts], server: dict[str, str]) -> str | None:
+    """The commit of the core that runs now, from its facts or, when the deploy doesn't cover it, from Simone."""
+    f = next((f for f in facts if f.repo == "hiroleague"), None)
+    if f:
+        return f.live
+    short = runs_commit(CORE, server.get("hiroleague-runs", "none"))
+    return hw.git(hw.repo_dir(0, "hiroleague"), "rev-parse", "-q", "--verify", f"{short}^{{commit}}",
+                  check=False) or None if short else None
+
+
+def app_built_with(rels: Releasing, repo: str, server: dict[str, str]) -> str | None:
+    """The Hiro League release an app released now will be built with (its numbers; a dev build counts as the patch
+    it leads to): the core released with it, else what its build takes the kits from: Simone's ~/hiroleague for an
+    image, env0's hiroleague for a package. Stops the deploy when it can't be told."""
+    core_dir = hw.repo_dir(0, "hiroleague")
+    if DEPLOY[repo] == PACKAGE and hw.dirty(core_dir):
+        rels.stop(repo, "env0's hiroleague has uncommitted edits, and its package takes the kits from there: commit "
+                        "them or set them aside first")
+        return None
+    if "hiroleague" in rels.releases:
+        return rels.releases["hiroleague"].version.release
+    rev = "HEAD" if DEPLOY[repo] == PACKAGE else server.get("hiroleague-checkout", "none").strip()
+    try:
+        return version_rule.of(core_dir, version_rule.CORE, rev, edits=False).release
+    except version_rule.VersionError:
+        rels.stop(repo, f"the Hiro League it would be built with can't be told (Simone's ~/hiroleague: {rev[:12]})")
+        return None
+
+
+def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Releasing:
+    """Each repo the deploy puts live, released: its version and notes (release.prepare), and the stops: a release
+    not newer than what runs, an app built with a newer Hiro League than the core that will run."""
+    rels = Releasing()
+    events, tasks = release.read_events(hw.EVENTS), release.read_tasks(hw.TASKS)
+    core_dir = hw.repo_dir(0, "hiroleague")
+    for f in facts:
+        kind = DEPLOY.get(f.repo)
+        if f.repo not in plan.deploys or kind not in BUILT:
+            continue
+        d = hw.repo_dir(0, f.repo)
+        try:
+            rel = release.prepare(d, f.repo, PIECE[kind], NAME[f.repo], f.head, f.live, events, tasks)
+            runs = tagged(d, PIECE[kind], f.live)
+        except (release.ReleaseError, version_rule.VersionError) as e:
+            rels.stop(f.repo, f"its release can't be worked out: {e}")
+            continue
+        if not rel.again and not release.newer(rel.version.release, runs):
+            rels.stop(f.repo, f"its release {rel.version.release} isn't newer than the {runs} that runs: is the line "
+                              "in its version file right?")
+        rels.releases[f.repo] = rel
+    try:
+        if core := rels.releases.get("hiroleague"):
+            rels.core = core.version.release
+            # Its first release: everything is new, the kits too
+            rels.kits = core.kits = version_rule.kits_of(core_dir, core.commit or next(
+                f.head for f in facts if f.repo == "hiroleague")) or core.version.release
+        elif live := core_live(facts, server):
+            rels.core, rels.kits = tagged(core_dir, version_rule.CORE, live), version_rule.kits_of(core_dir, live)
+    except version_rule.VersionError as e:
+        rels.stop("hiroleague", f"where its kits last changed can't be told: {e}")
+    for repo, rel in rels.releases.items():
+        if rel.piece != version_rule.APP:
+            continue
+        rel.built_with = app_built_with(rels, repo, server)
+        if release.newer(rel.built_with, rels.core):
+            rels.stop(repo, f"it would be built with Hiro League {rel.built_with}, newer than the core that will run "
+                            f"({rels.core or 'one from before versioning'}): deploy the core with it")
+    for app in hw.KIT_READERS:
+        was = last_built_with(events, app)
+        if app not in rels.releases and rels.kits and (was is None or release.newer(rels.kits, was)):
+            rels.behind.append((app, was))
+    return rels
+
+
+def make_releases(out: Out, task: str, facts: list[Facts], rels: Releasing) -> None:
+    """Every release of the deploy made before anything is built: its release commit (CHANGELOG.md) on env0's
+    dev/main and its tag (release.cut), and the repo's facts moved to it, so the plan read again pushes and deploys
+    it. A release whose commit carries its tag already (the same commit deployed again) only goes with its tag."""
+    events = release.read_events(hw.EVENTS)
+    by = {f.repo: f for f in facts}
+    for repo, rel in rels.releases.items():
+        f = by[repo]
+        f.tag = rel.tag
+        if rel.again:
+            out(f"{repo}  release {rel.said}: the same commit again ({rel.tag})")
+            continue
+        with timed(out, task, "release commit", repo):
+            try:
+                commit = release.cut(hw.repo_dir(0, repo), hw.main_of(repo), rel, f.head,
+                                     release.failed_versions(events, repo))
+            except release.ReleaseError as e:
+                raise hw.Stop(f"{repo}: {e}") from e
+        made = f"{commit[:9]} " + release.SUBJECT.format(name=rel.name, version=rel.version.release,
+                                                         build=rel.version.build)
+        f.github_lacks.insert(0, made)
+        f.live_lacks.insert(0, made)
+        f.head = commit
+        out(f"{repo}  released {rel.said}: {rel.tag} on {commit[:9]}")
+
+
+def record_releases(out: Out, task: str, facts: list[Facts], plan: Plan, rels: Releasing,
+                    results: list[Result]) -> None:
+    """One release event per release (CodeHiro's Releases), failed unless its repo now runs it: a deploy that failed,
+    went back, or never came to it."""
+    good = runs_head(facts, plan, results)
+    for repo, rel in rels.releases.items():
+        failed = repo not in good
+        hw.event(task=task, env=0, repo=repo, step="release", phase="end", ok=not failed,
+                 **release.event_fields(rel, failed))
+        out(f"  {repo:11} {rel.said}" + (" FAILED: it keeps its tag; a fix takes the next patch" if failed else ""))
 
 
 # --------------------------------------------------------------------------------------------- showing the plan
 
 
-def show(out: Out, facts: list[Facts], plan: Plan) -> None:
+def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None) -> None:
+    rels = rels or Releasing()
     for f in facts:
         where = "GitHub only" if f.repo not in DEPLOY else ("live: " + (
             f.live[:8] if f.live else "unknown" if f.live_unknown else "nothing yet"))
@@ -463,6 +625,14 @@ def show(out: Out, facts: list[Facts], plan: Plan) -> None:
                 "then deploys upgrade it")
         if not (f.github_lacks or f.live_lacks or f.live_unknown or f.last_failed or plan.stops.get(f.repo)):
             out("  up to date")
+        if rel := rels.releases.get(f.repo):
+            mark = {"major": ", a new major", "minor": ", a new minor"}.get(rel.moved, "")
+            out(f"  release: {rel.said}{mark}" + (" again (the same commit)" if rel.again else "")
+                + (f"; built with Hiro League {rel.built_with}" if rel.built_with else "")
+                + (f"; its kits last changed in {rel.kits}" if rel.kits else ""))
+            out("\n".join(f"    {line}" for line in release.lines(rel)))
+        for why in rels.stops.get(f.repo, []):
+            out(f"  x {why}")
         for line in copy_list_changes(f):
             out(line)
     out("")
@@ -474,11 +644,14 @@ def show(out: Out, facts: list[Facts], plan: Plan) -> None:
     out("  2. deploy first: " + (named(plan.first) or "(the core has nothing new)"))
     out("  3. then deploy side by side: " + (named(plan.then) or "nothing"))
     out("  4. verify each deploy, then one report")
-    left = [r for r in hw.KIT_READERS if r not in plan.deploys]
-    kit = core_kit_changes(facts) if left else 0
-    if kit:
-        out(f"  note: the core's kits changed ({kit} file(s)); {', '.join(left)} get them at their next deploy, "
-            "or now with `ssh simone 'cd ~/<app> && ./deploy.sh'`")
+    if rels.releases:
+        out("  releases (tagged before anything is built): " + ", ".join(r.said for r in rels.releases.values()))
+    if rels.kits:
+        out(f"  Hiro League that runs after it: {rels.core or 'one from before versioning'}, its kits last changed in "
+            f"{rels.kits}")
+    if rels.behind:
+        out("  behind (built with older kits; each takes them at its next deploy): " + ", ".join(
+            f"{app} ({f'built with {was}' if was else 'built before versioning'})" for app, was in rels.behind))
 
 
 def copy_list_changes(f: Facts) -> list[str]:
@@ -513,14 +686,6 @@ def copy_list_changes(f: Facts) -> list[str]:
     if len(shown) > 20:
         lines.append("    ...")
     return lines
-
-
-def core_kit_changes(facts: list[Facts]) -> int:
-    core = next((f for f in facts if f.repo == "hiroleague" and f.live_lacks), None)
-    if not core:
-        return 0
-    rng = core.head if core.live is None else f"{core.live}..{core.head}"
-    return len(hw.git(hw.repo_dir(0, "hiroleague"), "diff", "--name-only", rng, "--", *hw.KIT_PATHS).splitlines())
 
 
 # ---------------------------------------------------------------------------------------------- moving things
@@ -563,12 +728,17 @@ def push_github(out: Out, task: str, f: Facts, r: Result) -> None:
     main = hw.main_of(f.repo)
     log = hw.LOGS / "deploy" / f"{task}-{f.repo}-github.log"
     with timed(out, task, "push github", f.repo, log):
-        code, text = stream(out, ["git", "-C", str(hw.repo_dir(0, f.repo)), "push", "origin", f"{main}:{main}"],
-                            None, f.repo, log)
+        code, text = stream(out, ["git", "-C", str(hw.repo_dir(0, f.repo)), "push", "origin", f"{main}:{main}",
+                                  *tag_ref(f)], None, f.repo, log)
         if code != 0:
             raise hw.Stop(f"git refused the push to GitHub (never forced): {text[-300:]}")
     r.pushed = len(f.github_lacks)
     hw.record_commits(task, 0, f.repo, f.github, f.head, "push")
+
+
+def tag_ref(f: Facts) -> list[str]:
+    """The release tag a push carries with the code (none: the repo isn't released by this deploy)."""
+    return [f"refs/tags/{f.tag}"] if f.tag else []
 
 
 def again_script(f: Facts) -> str:
@@ -702,7 +872,13 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
                         hand_core(out, f, log)
                     if again:
                         out(f"{f.repo} | Simone's repo has {f.server[:8]} already: running its hook again")
-                    cmd = [*SSH, again_script(f)] if again else ["git", "-C", str(d), "push", "server", f"{main}:main"]
+                        if f.tag:  # the build there reads its version from the tag: it goes first, alone
+                            code, text = stream(out, ["git", "-C", str(d), "push", "server", *tag_ref(f)], None,
+                                                f.repo, log)
+                            if code != 0:
+                                raise hw.Stop(f"git refused the release tag's push to Simone: {text[-300:]}")
+                    cmd = ([*SSH, again_script(f)] if again
+                           else ["git", "-C", str(d), "push", "server", f"{main}:main", *tag_ref(f)])
                     code, text = stream(out, cmd, None, f.repo, log, stages.line)
                     went = code == 0 and (DEPLOY[f.repo] in NO_HOOK or deployed(f.repo, text))
                 finally:
@@ -1000,6 +1176,14 @@ def show_open(out: Out, plan) -> None:
         out("\nPlans not landed, not in this deploy: " + "; ".join(held))
 
 
+def all_stops(plan: Plan, rels: Releasing) -> dict[str, list[str]]:
+    """Why the deploy can't go: the plan's (what lacks what) and the releases'."""
+    out = {r: list(w) for r, w in plan.stops.items()}
+    for repo, why in rels.stops.items():
+        out.setdefault(repo, []).extend(why)
+    return out
+
+
 def runs_head(facts: list[Facts], plan: Plan, results: list[Result]) -> set[str]:
     """The repos that run what the deploy read as env0's dev/main once it ends: each it deployed, that answers with no
     new error line; each it only pushed, pushed; each it had nothing to do for. A repo whose turn never came (the core
@@ -1040,13 +1224,14 @@ def cmd_deploy(a) -> None:
     started = time.monotonic()
     if a.dry_run:
         out(f"Deploy (dry run: nothing moves): {', '.join(repos)}")
-        facts = gather(repos)
+        facts, server = gather(repos)
         plan = make_plan(facts)
+        rels = plan_releases(facts, plan, server)
         out("")
-        show(out, facts, plan)
+        show(out, facts, plan, rels)
         show_open(out, plan)
-        if plan.stops:
-            out("\nThe deploy would stop here: " + "; ".join(plan.stops))
+        if stops := all_stops(plan, rels):
+            out("\nThe deploy would stop here: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
         return
     # No question here: the go is Michel's word in the session that starts the deploy (workflow.md, "The deploy")
     ok = False
@@ -1056,20 +1241,30 @@ def cmd_deploy(a) -> None:
             try:
                 out(f"{STARTED}{task}: {', '.join(repos)}")
                 with timed(out, task, "plan"):
-                    facts = gather(repos)
+                    facts, server = gather(repos)
                     plan = make_plan(facts)
+                    rels = plan_releases(facts, plan, server)
                 out("")
-                show(out, facts, plan)
+                show(out, facts, plan, rels)
                 show_open(out, plan)
-                if plan.stops:
-                    raise hw.Stop("nothing moved: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in plan.stops.items()))
+                if stops := all_stops(plan, rels):
+                    raise hw.Stop("nothing moved: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
                 if plan.empty:
                     out("\nNothing to ship: GitHub has every commit, and each repo runs its latest.")
                     ok = True
                     phases_live(out, facts, plan, [])
                     return
                 out("")
-                results = run_deploy(out, task, facts, plan)
+                # Every tag before anything is built; the plan read again pushes and deploys the release commits
+                make_releases(out, task, facts, rels)
+                plan = make_plan(facts)
+                results: list[Result] = []
+                try:
+                    results = run_deploy(out, task, facts, plan)
+                finally:
+                    if rels.releases:
+                        out("\nReleases:")
+                        record_releases(out, task, facts, plan, rels, results)
                 ok = report(out, task, results, started)
                 phases_live(out, facts, plan, results)
                 live_drift(out)
