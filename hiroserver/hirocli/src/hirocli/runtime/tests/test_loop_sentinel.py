@@ -1,0 +1,82 @@
+"""The loop-stall sentinel names where a held loop spent its time."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+import traceback
+from pathlib import Path
+
+import pytest
+
+from hirocli.runtime import loop_sentinel
+from hirocli.runtime.loop_sentinel import place, places, said
+
+
+def _frame(filename: str, lineno: int, name: str) -> traceback.FrameSummary:
+    return traceback.FrameSummary(filename, lineno, name, lookup_line=False)
+
+
+def test_a_place_names_the_cores_frames_then_what_they_are_inside_of(tmp_path: Path) -> None:
+    core = tmp_path / "hirocli"
+    stack = traceback.StackSummary.from_list([
+        _frame(str(tmp_path / "asyncio" / "events.py"), 88, "_run"),
+        _frame(str(core / "runtime" / "site_names.py"), 188, "_apply"),
+        _frame(str(core / "runtime" / "site_names.py"), 111, "_publisher_for_ip"),
+        _frame(str(core / "runtime" / "name_publisher.py"), 121, "__init__"),
+        _frame("<frozen importlib._bootstrap>", 1360, "_find_and_load"),
+        _frame(str(tmp_path / "zeroconf" / "__init__.py"), 25, "<module>"),
+        _frame("<frozen importlib._bootstrap>", 1360, "_find_and_load"),
+        _frame(str(tmp_path / "zeroconf" / "_core.py"), 40, "<module>"),
+    ])
+    assert place(stack, [core]) == (
+        "runtime/name_publisher.py:121 __init__ ← runtime/site_names.py:111 _publisher_for_ip ← "
+        "runtime/site_names.py:188 _apply · in zeroconf/__init__.py:25 <module> … zeroconf/_core.py:40 <module>"
+    )
+
+
+def test_a_place_with_none_of_the_cores_frames_is_where_the_stack_ends(tmp_path: Path) -> None:
+    stack = traceback.StackSummary.from_list([_frame(str(tmp_path / "asyncio" / "events.py"), 88, "_run")])
+    assert place(stack, [tmp_path / "hirocli"]) == "asyncio/events.py:88 _run"
+
+
+def test_samples_at_one_place_one_after_the_other_are_one() -> None:
+    found = places(["a", "a", "a", "b", "a"], 0.5)
+    assert found == [("a", 1.5), ("b", 0.5), ("a", 0.5)]
+    assert said(found) == "a (1.5 s), then b (0.5 s), then a (0.5 s)"
+
+
+def _hold_the_loop(seconds: float) -> None:
+    time.sleep(seconds)  # the blocking call the sentinel must name
+
+
+@pytest.mark.asyncio
+async def test_a_held_loop_is_one_warning_naming_the_call_that_held_it(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="RUNTIME.LOOP")
+    sentinel = asyncio.create_task(loop_sentinel.run_loop_stall_sentinel(warn_s=0.2, every_s=0.05, sample_s=0.1))
+    await asyncio.sleep(0.2)
+    _hold_the_loop(0.8)
+    for _ in range(40):  # the line is written once the loop answers again
+        await asyncio.sleep(0.05)
+        stalls = [r for r in caplog.records if r.name == "RUNTIME.LOOP" and r.levelno == logging.WARNING]
+        if stalls:
+            break
+    sentinel.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sentinel
+    assert len(stalls) == 1
+    assert "event loop stalled" in stalls[0].getMessage()
+    assert "_hold_the_loop" in stalls[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_that_answers_is_never_reported(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="RUNTIME.LOOP")
+    sentinel = asyncio.create_task(loop_sentinel.run_loop_stall_sentinel(warn_s=0.3, every_s=0.05, sample_s=0.1))
+    await asyncio.sleep(0.5)
+    sentinel.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sentinel
+    assert not [r for r in caplog.records if r.name == "RUNTIME.LOOP" and r.levelno == logging.WARNING]
