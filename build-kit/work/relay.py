@@ -8,7 +8,7 @@ every few seconds for what is waiting (GET /api/work/asks/next, with the Work ke
     refresh                hiro-work refresh-data --now          (env0: a new live copy, applied)
     fetch                  hiro-work refresh-data                (a new live copy, env0 unchanged)
     apply <stamp>          hiro-work refresh-data --apply <stamp>
-    data <env> <source>    hiro-work data <env> <source>         (env1..env5: env0, vanilla, live, live:<stamp>)
+    data <env> <source>    hiro-work data <env> <source>         (env1..env9: env0, vanilla, live, live:<stamp>)
     switch <env> ...       hiro-work switch <env> --preset <name> [--set system=mode ...] --restart
     preset-save <name>     hiro-work preset save <name> --preset <name> [--set ...]
     preset-remove <name>   hiro-work preset remove <name>
@@ -109,8 +109,8 @@ def check_data(ask: dict) -> tuple[str, int, list[str]]:
         except sw.SwitchError as exc:
             raise Refused(str(exc)) from None
         env = ask.get("env")
-        if not isinstance(env, int) or not 1 <= env <= 5:
-            raise Refused(f"no environment {env!r} to switch (env1 to env5)")
+        if not isinstance(env, int) or not env or env not in hw.ENVS:
+            raise Refused(f"no environment {env!r} to switch (env1 to env9)")
         # Its sign-in, when the ask says one: on, off, or as a person of its family list (their id; hiro-work finds them)
         who: list[str] = []
         mode, person = ask.get("sign_in"), str(ask.get("person") or "")
@@ -123,8 +123,8 @@ def check_data(ask: dict) -> tuple[str, int, list[str]]:
         return verb, env, ["switch", str(env), "--preset", base, *[x for s in sets for x in ("--set", s)], *who,
                            "--restart"]
     env, source = ask.get("env"), str(ask.get("source") or "")
-    if not isinstance(env, int) or not 1 <= env <= 5:
-        raise Refused(f"no environment {env!r} for data (env1 to env5)")
+    if not isinstance(env, int) or not env or env not in hw.ENVS:
+        raise Refused(f"no environment {env!r} for data (env1 to env9)")
     try:
         hw.data.parse_source(source)
     except ValueError as exc:
@@ -140,7 +140,7 @@ def check(ask: dict) -> tuple[str, int, list[str]]:
     verb, env, names = ask.get("verb"), ask.get("env"), ask.get("servers") or []
     if verb not in ("up", "down"):
         raise Refused(f"not up or down: {verb!r}")
-    if not isinstance(env, int) or not 0 <= env <= 5:
+    if not isinstance(env, int) or env not in hw.ENVS:
         raise Refused(f"no environment {env!r}")
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
         raise Refused(f"servers aren't names: {names!r}")

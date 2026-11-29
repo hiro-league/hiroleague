@@ -5,7 +5,7 @@
     python build-kit/git-hooks/install.py --remove  # back to each repo's own .git/hooks
 
 The hooks path is env0's core, `C:/hiro/env0/hiroleague/build-kit/git-hooks`, the one core folder every repo reads
-the build kit from (hiro-docs standards/README.md, "Checkouts"). env1 to env5 are git worktrees of env0's repos and
+the build kit from (hiro-docs standards/README.md, "Checkouts"). env1 to env9 are git worktrees of env0's repos and
 share their config, so one setting per repo covers every environment; the loop below still looks at each folder, so
 a repo that isn't a worktree of env0 gets its own.
 
@@ -44,7 +44,7 @@ def main(argv: list[str]) -> int:
         print(f"{HOOKS} isn't there yet (env0's core is behind): merge the change that adds it first.")
         return 1
     seen: set[str] = set()
-    for env in range(6):
+    for env in range(10):  # env0 to env9 (build-kit/work/apps.py, ENVS)
         for repo in REPOS:
             d = ROOT / f"env{env}" / repo
             if not (d / ".git").exists():

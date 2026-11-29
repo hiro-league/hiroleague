@@ -475,7 +475,7 @@ def test_a_new_core_announces_its_names_on_the_machines_address_and_follows_it(
 
 
 def test_a_set_address_wins_and_a_core_without_the_front_door_never_looks(tmp_path: Path, caddy, monkeypatch) -> None:
-    # A dev core (env1..env5: hiro-work leaves its address empty) or a second workspace must stay quiet: two cores
+    # A dev core (env1..env9: hiro-work leaves its address empty) or a second workspace must stay quiet: two cores
     # would announce the same name.
     def looked() -> str:
         raise AssertionError("the machine's address was looked up")

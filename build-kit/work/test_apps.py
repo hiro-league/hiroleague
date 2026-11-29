@@ -22,7 +22,8 @@ def test_the_ports_stay_where_they_were():
 
 def test_a_port_belongs_to_its_environment_up_to_7N49():
     assert apps.env_of_port(7049) == 0 and apps.env_of_port(7215) == 2
-    assert apps.env_of_port(7050) is None and apps.env_of_port(6999) is None and apps.env_of_port(7600) is None
+    assert apps.env_of_port(7050) is None and apps.env_of_port(6999) is None and apps.env_of_port(7950) is None
+    assert apps.env_of_port(7949) == 9 and apps.env_of_port(8000) is None  # env9 is the last
 
 
 ROW = """[[app]]
