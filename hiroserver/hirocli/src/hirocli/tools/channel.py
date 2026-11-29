@@ -236,7 +236,7 @@ class ChannelInstallTool(Tool):
         if packages:  # its wheel among the core's packages: the others beside it, at their release
             from ..domain.core_packages import install_args
 
-            cmd += install_args(Path(packages))
+            cmd += install_args(Path(packages), core=False)
         cmd.append(pkg)
 
         proc = run_uv(cmd)

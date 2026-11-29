@@ -93,6 +93,7 @@ mkdir -p "${RELEASE_DIR}"
 # The packages stay with the release: the core installs its channels from them (services/channel_install.py)
 PACKAGES="${RELEASE_DIR}/packages"
 mv "$HANDED" "$PACKAGES" || { cleanup_release; die "could not move the handed packages into the release: nothing was changed."; }
+# (A channel's own tool takes hiro-release.txt alone: the core's packages at the release, its other versions its own.)
 # Every wheel is named by its release (0.3.14+b87, or a dev build that names its commit), so uv's cache never hands
 # back other code under the same name, and the constraints pin uv.lock's versions (the ones the PC's check tested)
 # and the core's own packages at this release.
@@ -138,8 +139,8 @@ if [ -n "$WA_MOVE" ] || [ -f "${CHANNELS}/tools/hiro-channel-whatsapp/uv-receipt
   [ -n "$WA_WHEEL" ] || { cleanup_release; die "the handed packages have no WhatsApp wheel of ${VERSION}: the core is untouched (the running release goes on)."; }
   say "installing the WhatsApp plugin's tool again in ${CHANNELS}, from ${VERSION}'s wheel"
   if ! UV_TOOL_DIR="${CHANNELS}/tools" UV_TOOL_BIN_DIR="${CHANNELS}/bin" UV_PYTHON_INSTALL_DIR="${HIRO_HOME}/python" \
-       uv tool install --python "$HIRO_PYTHON" --reinstall --constraints "$CONSTRAINTS" --find-links "$PACKAGES" \
-         "$WA_WHEEL"; then
+       uv tool install --python "$HIRO_PYTHON" --reinstall --constraints "${PACKAGES}/hiro-release.txt" \
+         --find-links "$PACKAGES" "$WA_WHEEL"; then
     cleanup_release
     die "the WhatsApp plugin's tool could not be installed: the core is untouched (the running release goes on). The tool may be half installed in ${CHANNELS}: deploy again."
   fi

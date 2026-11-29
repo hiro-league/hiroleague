@@ -30,6 +30,7 @@ with that commit's release and pinned on the others at it, built into `--out`:
     hiroleague-<release>-py3-none-any.whl   the package to install (`uv tool install <it> --find-links <out>`), and
     hirocli-, hirogate-, hiro_*-....whl      the core's other packages, the channels' and the kits' wheels beside it
     hiro-constraints.txt                    every version the core's uv.lock pins, and its own packages at the release
+    hiro-release.txt                        its own packages at the release alone, for a channel's own tool
     VERSION                                 the release they carry (0.3.14+b87, or a dev build's version)
 
 The admin pages are built into hirocli's wheel from that commit (npm), or taken from `--admin-pages` (built already).
@@ -60,6 +61,7 @@ import version_rule  # noqa: E402  (build-kit/work: the one version rule)
 
 CONSTRAINTS_FILE = "hiro-constraints.txt"  # the core's domain/packages.py reads it by this name
 VERSION_FILE = "VERSION"  # beside the core's packages: the release they carry
+RELEASE_FILE = "hiro-release.txt"  # beside them: the core's own packages at that release, and nothing else
 # Where the admin pages go inside the core's tree: hirocli's wheel takes them (its pyproject's artifacts)
 ADMIN_PAGES = Path("hiroserver/hirocli/src/hirocli/admin_svelte/static")
 # What a copy of a package's folder leaves out
@@ -311,8 +313,11 @@ def build_core(repo: Path, out: Path, *, rev: str = "HEAD", admin_pages: Path | 
             if line.strip() and not line.lstrip().startswith(("#", "-"))]
     # The core's own packages at this release: uv takes a dev build's version (a pre-release to it) only where a
     # requirement or a constraint names it, never through one package's pin on another
-    pins += [f"{name}=={release.carried}" for name in own]
-    (out / CONSTRAINTS_FILE).write_text("\n".join(pins) + "\n", encoding="utf-8", newline="\n")
+    mine = [f"{name}=={release.carried}" for name in own]
+    (out / CONSTRAINTS_FILE).write_text("\n".join(pins + mine) + "\n", encoding="utf-8", newline="\n")
+    # A channel installs with these alone: its own tool may need other versions than the core's lock (WhatsApp's
+    # neonize needs a newer protobuf than the core's)
+    (out / RELEASE_FILE).write_text("\n".join(mine) + "\n", encoding="utf-8", newline="\n")
     (out / VERSION_FILE).write_text(release.carried + "\n", encoding="utf-8", newline="\n")
     wheel = next(out.glob(f"hiroleague-{release.carried}-*.whl"), None)
     if wheel is None:

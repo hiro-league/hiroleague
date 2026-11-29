@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 CONSTRAINTS = "hiro-constraints.txt"  # build-kit/package.py writes them by these names
+RELEASE = "hiro-release.txt"
 VERSION = "VERSION"
 
 
@@ -54,8 +55,10 @@ def wheel(folder: Path, package: str) -> Path | None:
     return next(iter(sorted(folder.glob(f"{package.replace('-', '_')}-*.whl"))), None)
 
 
-def install_args(folder: Path) -> list[str]:
-    """What ``uv tool install`` of one of those wheels needs: the others beside it, and the versions they were built
-    to install with. Their constraints name the core's packages at the release: a dev build's version is a
-    pre-release to uv, which takes one only where a requirement or a constraint names it."""
-    return ["--find-links", str(folder), "--constraints", str(folder / CONSTRAINTS)]
+def install_args(folder: Path, *, core: bool = True) -> list[str]:
+    """What ``uv tool install`` of one of those wheels needs: the others beside it, and the versions to install with.
+    The core takes every version its lock tested; a channel's own tool (``core=False``) only the core's packages at
+    the release, since it may need other versions (WhatsApp's neonize, a newer protobuf than the core's). Both name
+    the core's packages: a dev build's version is a pre-release to uv, which takes one only where a requirement or a
+    constraint names it."""
+    return ["--find-links", str(folder), "--constraints", str(folder / (CONSTRAINTS if core else RELEASE))]
