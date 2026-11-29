@@ -43,7 +43,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    second try, the machine is kept to look inside).
 6. **The result:** per machine ``runs/<run>/<machine>/result.md`` and ``result.json`` (every step: its area, its
    outcome, its time, its log), its whole output in ``output.log``, a first try's steps in ``try-1/``; for the run
-   ``runs/<run>/report.md``, one table of systems by areas naming the commit, and ``run.json``. Then the sweep again.
+   ``runs/<run>/report.md``, one table of systems by areas naming the commit and what the run downloaded, and
+   ``run.json`` (with ``downloaded_mb``, what the package cache grew by, and ``machines_at``, when the bundle was
+   ready: the next runs' lists read them, runs.py). Then the sweep again.
 
 ``--keep`` keeps each machine after its run, to look inside, with its lease: no other run takes it until it is
 released (``hiro-work lab release <machine>``), which makes it fresh.
@@ -86,6 +88,7 @@ from pathlib import Path
 from typing import IO
 
 import machines as m
+from runs import when
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -354,6 +357,22 @@ def start_cache() -> None:
     run(["ssh", SIMONE, "mkdir -p hiro-fresh"], timeout=60)
     run(["scp", "-q", str(HERE / "cache-start.sh"), str(HERE / "python_mirror.py"), f"{SIMONE}:hiro-fresh/"], timeout=120)
     run(["ssh", SIMONE, "bash hiro-fresh/cache-start.sh"], timeout=600)
+
+
+def cache_mb() -> float | None:
+    """The package cache's size on Simone, in MB; None when it can't be read. What a run downloaded from the internet
+    is what it grew by (with another run through the cache at the same time, both runs' downloads)."""
+    try:
+        done = subprocess.run(["ssh", "-o", "BatchMode=yes", SIMONE, "du -sm hiro-fresh/cache"], capture_output=True,
+                              text=True, timeout=300, check=False)
+        return float(done.stdout.split()[0])
+    except (subprocess.TimeoutExpired, OSError, IndexError, ValueError):
+        return None  # no measure for this run: its list's download size then reads the runs before it
+
+
+def folder_mb(folder: Path) -> float:
+    """What the files under a folder hold, in MB (the pinned downloads kept on the PC)."""
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) / 2**20 if folder.is_dir() else 0.0
 
 
 def pinned_downloads(system: str) -> list[tuple[str, str]]:
@@ -820,12 +839,6 @@ def again(machine: m.Machine, run_id: str, machine_dir: Path, tries: list[list[S
 MARK = {PASSED: "PASS", PRODUCT_FAILURE: "**FAIL**", MACHINE_FAULT: "**FAULT**", SKIPPED: "SKIP"}
 
 
-def when(iso: str) -> str:
-    """A time people read: the day and 12-hour time."""
-    t = datetime.fromisoformat(iso)
-    return t.strftime("%a, %b %#d, %#I:%M %p" if os.name == "nt" else "%a, %b %-d, %-I:%M %p")
-
-
 def steps_table(steps: list[dict]) -> list[str]:
     lines = ["| | Area | Step | Took | Detail | Log |", "|---|---|---|---|---|---|"]
     for s in steps:
@@ -921,7 +934,8 @@ def report(info: dict, results: dict[str, dict]) -> str:
     ended = f" to {when(info['ended'])}" if info.get("ended") else ""
     lines = [f"# Test lab run {info['run']}", "",
              f"The core at **{info.get('commit', '?')}** · {when(info['started_at'])}{ended} · the package cache "
-             f"{'on' if info.get('cache') else 'off'}", "",
+             f"{'on' if info.get('cache') else 'off'}"
+             + (f" · {info['downloaded_mb']:g} MB downloaded" if "downloaded_mb" in info else ""), "",
              "| System | " + " | ".join(areas) + " |", "|---|" + "---|" * len(areas)]
     for r in results.values():
         lines.append(f"| {r['system']} | " + " | ".join(cell(r, a) for a in areas) + " |")
@@ -996,9 +1010,12 @@ def main(argv: list[str]) -> int:
             "started_at": datetime.now().astimezone().isoformat(), "cache": cache}
     write_json(run_dir / "run.json", info)
     say(f"Run {run_dir.name}: {', '.join(x.name for x in picked)} × {', '.join(areas)} → {run_dir}")
+    cache_before: float | None = None
     try:
         if cache:
             start_cache()
+            cache_before = cache_mb()
+        kept_before = folder_mb(args.root / "downloads")
         info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache)
         if cache:  # the run copies these into the machine's downloads folder before the core installs
             for system in sorted({SYSTEM[x.kind] for x in picked}):
@@ -1010,6 +1027,7 @@ def main(argv: list[str]) -> int:
         write_json(run_dir / "run.json", info)
         say(f"Nothing started: the check before the run failed ({why})")
         return 1
+    info["machines_at"] = datetime.now().astimezone().isoformat()  # the bundle's time, for the next runs' lists
     write_json(run_dir / "run.json", info)
     r = Run(run_dir.name, run_dir, args.root, bundle, tar, args.keep, args.wait * 60, len(picked) > 1, areas,
             info["commit"])
@@ -1030,6 +1048,10 @@ def main(argv: list[str]) -> int:
     for t in threads:
         t.join()
     results = {x.name: results[x.name] for x in picked if x.name in results}  # the order the run named them
+    cache_after = cache_mb() if cache_before is not None else None
+    if cache_before is not None and cache_after is not None:  # what came from the internet: the cache, the pinned
+        info["downloaded_mb"] = round(max(0.0, cache_after - cache_before)
+                                      + max(0.0, folder_mb(args.root / "downloads") - kept_before), 1)
     info.update(ended=datetime.now().astimezone().isoformat(),
                 outcomes={n: outcome_words(res) for n, res in results.items()},
                 results={n: {k: res[k] for k in ("outcome", "why", "passed", "tries")} for n, res in results.items()})
