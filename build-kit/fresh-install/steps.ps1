@@ -80,7 +80,9 @@ function Test-Check([string]$StepName, [int]$Limit, [scriptblock]$Check) {
     if ($script:SkipWhy) { Add-Result $StepName 'skip' 0 $script:SkipWhy ''; return $false }
     $log = New-LogPath $StepName
     $script = Join-Path $script:CheckDir ([IO.Path]::GetFileNameWithoutExtension($log) + '.ps1')
-    $lines = @("`$ErrorActionPreference = 'Continue'")
+    # No progress bar: PowerShell 5.1 draws one while Invoke-WebRequest reads a body, and with no console under SSH
+    # drawing it fails ("Win32 internal error 'Access is denied' 0x5 ... reading the console output buffer")
+    $lines = @("`$ErrorActionPreference = 'Continue'", "`$ProgressPreference = 'SilentlyContinue'")
     foreach ($k in $script:CheckVars.Keys) {
         $lines += "`$$k = '" + ([string]$script:CheckVars[$k] -replace "'", "''") + "'"
     }
