@@ -3,7 +3,9 @@
 import pytest
 from pydantic import ValidationError
 
-from hiro_channel_sdk import ExtensionInfo, MethodEntry, PageLink, SiteEntry, TellsEntry
+from hiro_channel_sdk import (ExtensionInfo, MethodEntry, PageLink, SetupChoice, SetupField, SetupItem, SiteEntry,
+                              TellsEntry)
+from hiro_channel_sdk.offers import check_values
 
 # Each entry as the apps on the build kit write it today (HomeHiro's extension.py, the kit's site entry).
 HOME_KNOWS = {"method": "home.devices", "name": "Home's devices", "says": "The home's devices"}
@@ -54,3 +56,46 @@ def test_a_link_names_an_app_or_the_admin_and_a_page() -> None:
 def test_a_link_never_leaves_its_site(path: str) -> None:
     with pytest.raises(ValidationError):
         PageLink(app="home", path=path)
+
+
+# --- setup items (Onboarding, phase 3) ------------------------------------------------------------------------------
+
+HA_FIELDS = [
+    SetupField(key="url", label="Home Assistant's address", kind="address"),
+    SetupField(key="token", label="Its token", kind="secret"),
+    SetupField(key="area", label="Area", kind="choice", required=False,
+               options=[SetupChoice(value="home", label="Home")]),
+]
+
+
+def test_an_item_from_before_its_fields_reads_as_a_needed_item_set_on_its_page() -> None:
+    item = SetupItem.model_validate({"id": "ha", "title": "HA", "done": False, "link": {"app": "home", "path": "/"}})
+    assert (item.level, item.group, item.fields, item.next) == ("needed", "", [], None)
+
+
+def test_a_secrets_value_is_never_sent() -> None:
+    with pytest.raises(ValidationError, match="never sent"):
+        SetupField(key="token", label="Token", kind="secret", value="abc")
+    assert SetupField(key="url", label="Address", kind="address", value="http://ha.local").value == "http://ha.local"
+
+
+def test_values_that_follow_the_rules_pass() -> None:
+    assert check_values(HA_FIELDS, {"url": "http://homeassistant.local", "token": "t"}) is None
+    assert check_values(HA_FIELDS, {"url": "http://homeassistant.local", "token": "t", "area": "home"}) is None
+
+
+@pytest.mark.parametrize(
+    ("values", "field", "fix"),
+    [
+        ({"token": "t"}, "url", "is needed"),  # a required value missing
+        ({"url": "  ", "token": "t"}, "url", "is needed"),  # blank is missing
+        ({"url": "homeassistant.local", "token": "t"}, "url", "starts with http://"),
+        ({"url": "http://ha", "token": "t", "area": "garden"}, "area", "Pick one of the options"),
+        ({"url": "http://ha", "token": "t", "colour": "red"}, "colour", "takes no value"),
+    ],
+)
+def test_values_that_break_a_rule_name_the_field_and_the_fix(values: dict, field: str, fix: str) -> None:
+    answer = check_values(HA_FIELDS, values)
+    assert answer is not None and not answer.saved
+    assert answer.field == field and fix in answer.fix
+    assert "t" not in answer.model_dump().values()  # no value comes back

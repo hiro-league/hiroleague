@@ -41,7 +41,8 @@ from .extension import (
     ExtensionVoiceUse,
     ExtensionRequestError,
 )
-from .offers import ExtensionOffers, MethodEntry, PageLink, SetupItem, SiteEntry, TellsEntry
+from .offers import (ExtensionOffers, MethodEntry, PageLink, SetupChoice, SetupField, SetupItem, SetupNext, SetupSaved,
+                     SiteEntry, TellsEntry)
 from .models import ChannelInfo, ContentItem, EventPayload, MessageRouting, UnifiedMessage
 from .runner import PluginRunner
 
@@ -86,5 +87,9 @@ __all__ = [
     "SiteEntry",
     "PageLink",
     "SetupItem",
+    "SetupField",
+    "SetupChoice",
+    "SetupNext",
+    "SetupSaved",
     "ExtensionRequestError",
 ]

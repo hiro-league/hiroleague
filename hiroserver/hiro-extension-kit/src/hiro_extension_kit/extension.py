@@ -11,6 +11,7 @@ from typing import Any
 
 from hiro_channel_sdk import ExtensionFeature, ExtensionSearchUse, ExtensionUse, ExtensionVoiceUse
 from hiro_channel_sdk.approvals import AppAsk
+from hiro_channel_sdk.offers import FIELD_KINDS, FIELD_TEXT, SETUP_LEVELS, SETUP_NEEDED
 from hiro_commons.logging_foundation.story import Declared
 from hiro_commons.rules import Rule
 
@@ -46,15 +47,68 @@ class UsersScope:
 
 
 @dataclass(frozen=True)
+class SetupInput:
+    """One value a setup step takes (the SDK's `SetupField` without its value now): its key, what it is in words, its
+    kind (offers.FIELD_KINDS: text, address, secret, choice, folder, ai), whether it must be given, and a choice's or an
+    AI pick's options, as (value, words) pairs or a function that lists them when asked (an AI pick's profiles)."""
+
+    key: str
+    label: str
+    kind: str = FIELD_TEXT
+    required: bool = True
+    options: Sequence[tuple[str, str]] | Callable[[], Sequence[tuple[str, str]]] = ()
+
+
+class SetupProblem(Exception):
+    """A step's check found a value at fault (`SetupStep.check`): the field's key and what to fix, in words for the
+    owner. Nothing is saved."""
+
+    def __init__(self, field: str, fix: str) -> None:
+        super().__init__(fix)
+        self.field = field
+        self.fix = fix
+
+
+@dataclass(frozen=True)
 class SetupStep:
-    """One thing the owner still has to set in the app after it is installed (`Extension.setup`), which the core's
-    Extensions page shows (`extension.setup`): its id, what it is in words, the app's page that sets it (`/settings`),
-    and `done()`, the check that says whether it is set. `done` runs in a worker thread: it may read the database."""
+    """One thing the owner sets in the app (`Extension.setup`), which the core shows in its admin and `hiro setup`
+    (`extension.setup`) and fills (`extension.setup_save`).
+
+    `id`, `title`: the step and what it is in words. `path`: the app's page that sets it in full (`/settings`).
+    `done()`: whether what it needs is stored, read from the app's own store (never a call to its system). `level`:
+    needed or optional (offers.SETUP_LEVELS). `group`: what the owner gets from it, in words ("Reach Home Assistant").
+
+    `fields`: the values it takes, so the core can draw it; none: it is set on its page only. `values()`: their values
+    now, by key (a secret's is never read out: the kit drops it). `check(values)`: raises `SetupProblem` for a value at
+    fault, and may read the app's system (Home Assistant answers its token). `save(values)`: keeps them, called only
+    after every check passed. `next_words`, `next_path`: what to try once it is done ("Open your rooms", "/rooms").
+
+    Every function runs in a worker thread: it may read the database or the app's system."""
 
     id: str
     title: str
     path: str
     done: Callable[[], bool]
+    level: str = SETUP_NEEDED
+    group: str = ""
+    fields: Sequence[SetupInput] = ()
+    values: Callable[[], Mapping[str, str]] | None = None
+    check: Callable[[dict[str, str]], None] | None = None
+    save: Callable[[dict[str, str]], None] | None = None
+    next_words: str = ""
+    next_path: str = ""
+
+    def __post_init__(self) -> None:
+        # A declaration's mistakes, caught when the app starts (and in its contract's test), not when the owner saves.
+        if self.level not in SETUP_LEVELS:
+            raise ValueError(f"setup step {self.id!r}: level is one of {SETUP_LEVELS}, not {self.level!r}")
+        for f in self.fields:
+            if f.kind not in FIELD_KINDS:
+                raise ValueError(f"setup step {self.id!r}: field {f.key!r} is one of {FIELD_KINDS}, not {f.kind!r}")
+        if self.fields and self.save is None:
+            raise ValueError(f"setup step {self.id!r} takes values but has no save")
+        if bool(self.next_words) != bool(self.next_path):
+            raise ValueError(f"setup step {self.id!r}: its next step needs both its words and its page")
 
 
 def ask(permission: str, why: str, *, required: bool = True, to: str | None = None) -> AppAsk:
@@ -123,8 +177,9 @@ class Extension:
     # it declares (hiroleague.py `info_for`). None: not updated yet, so the core changes nothing for it; () asks
     # nothing beyond those.
     asks: Sequence[AppAsk] | None = None
-    # Installing apps, phase 5: what the owner still has to set once it is installed (its HA address, a token), each
-    # with the check that says whether it is set; the core's Extensions page asks (`extension.setup`). () = nothing.
+    # Installing apps, phase 5; Onboarding, phase 3: what the owner sets once it is installed (its HA address, a token),
+    # each with whether it is done, the values it takes and their check; the core asks (`extension.setup`) and fills
+    # (`extension.setup_save`). () = nothing.
     setup: Sequence[SetupStep] = ()
     by_id: dict[str, ExtensionFeature] = field(init=False, repr=False)
 

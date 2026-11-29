@@ -1,19 +1,20 @@
 """An app the core installed (Installing apps, phase 5): it pairs from its install's environment, claims its name under
 the core's own domain with its key's dashed form on the port it really listens on, derives the admin's address from
-that domain, and answers `extension.setup` (hiroleague.py)."""
+that domain, and answers `extension.setup` and `extension.setup_save` (hiroleague.py)."""
 
 import asyncio
 import dataclasses
 import logging
 
 import pytest
-from hiro_channel_sdk import ExtensionClient, ExtensionCredentials
-from hiro_channel_sdk.constants import ENV_CORE_URL, ENV_PAIRING_CODE, SITES_DOMAIN
+from hiro_channel_sdk import ExtensionClient, ExtensionCredentials, ExtensionRequestError
+from hiro_channel_sdk.constants import (ENV_CORE_URL, ENV_PAIRING_CODE, SETUP_ERROR_FAILED, SETUP_ERROR_INVALID,
+                                        SETUP_ERROR_ON_A_PAGE, SETUP_ERROR_UNKNOWN_ITEM, SITES_DOMAIN)
 from sqlmodel import Session
 
 from hiro_extension_kit import hiroleague, identity, settings
 from hiro_extension_kit.db import engine
-from hiro_extension_kit.extension import SetupStep, ext
+from hiro_extension_kit.extension import SetupInput, SetupProblem, SetupStep, ext
 from hiro_extension_kit.testing import FakeCore
 
 
@@ -135,16 +136,126 @@ def test_setup_answers_each_step_with_its_check(monkeypatch, caplog):
         raise RuntimeError("the database is away")
 
     steps = (SetupStep("ha", "Home Assistant's address", "/settings/ha", lambda: True),
-             SetupStep("token", "Home Assistant's token", "/settings/ha", broken))
-    keyed = dataclasses.replace(ext(), setup=steps)
-    monkeypatch.setattr(hiroleague, "ext", lambda: keyed)
+             SetupStep("token", "Home Assistant's token", "/settings/ha", broken, level="optional"))
+    with_steps(monkeypatch, *steps)
     answer = asyncio.run(hiroleague.link._setup({}))
+    page = {"app": "test", "path": "/settings/ha"}
     assert answer == {"items": [
-        {"id": "ha", "title": "Home Assistant's address", "done": True, "link": {"app": "test", "path": "/settings/ha"}},
-        {"id": "token", "title": "Home Assistant's token", "done": False, "link": {"app": "test", "path": "/settings/ha"}},
+        {"id": "ha", "title": "Home Assistant's address", "level": "needed", "group": "", "done": True, "fields": [],
+         "link": page, "next": None},
+        {"id": "token", "title": "Home Assistant's token", "level": "optional", "group": "", "done": False,
+         "fields": [], "link": page, "next": None},
     ]}
     assert "checking whether \"Home Assistant's token\" is set" in caplog.text
 
 
 def test_an_app_with_nothing_to_set_answers_no_items() -> None:
     assert asyncio.run(hiroleague.link._setup({})) == {"items": []}
+
+
+# --- extension.setup_save --------------------------------------------------------------------------------------------
+
+GOOD_TOKEN = "good-token"
+SECRET_TYPO = "typo-in-a-token"
+
+
+def with_steps(monkeypatch, *steps: SetupStep) -> None:
+    keyed = dataclasses.replace(ext(), setup=steps)
+    monkeypatch.setattr(hiroleague, "ext", lambda: keyed)
+
+
+@pytest.fixture
+def ha_step(monkeypatch):
+    """A step that takes Home Assistant's address and token, its check a fake HA that knows one token, and what it
+    saved."""
+    stored: dict[str, str] = {}
+
+    def check(values: dict[str, str]) -> None:
+        if values["token"] != GOOD_TOKEN:
+            raise SetupProblem("token", "Home Assistant refused this token: make a new one in your HA profile.")
+
+    step = SetupStep(
+        "ha", "Home Assistant", "/settings/ha", lambda: bool(stored), group="Reach Home Assistant",
+        fields=(SetupInput("url", "Its address", "address"), SetupInput("token", "Its token", "secret"),
+                SetupInput("area", "Area", "choice", required=False, options=lambda: [("home", "Home")])),
+        values=lambda: {"url": stored.get("url", ""), "token": stored.get("token", "")},
+        check=check, save=stored.update, next_words="Open your rooms", next_path="/rooms")
+    with_steps(monkeypatch, step)
+    return stored
+
+
+def save(id_: str, values: dict) -> dict:
+    return asyncio.run(hiroleague.link._setup_save({"id": id_, "values": values}))
+
+
+def test_a_good_value_is_checked_then_saved_and_the_item_is_done(ha_step):
+    answer = save("ha", {"url": " http://homeassistant.local ", "token": GOOD_TOKEN})
+    assert answer == {"saved": True, "done": True, "field": "", "fix": ""}
+    assert ha_step == {"url": "http://homeassistant.local", "token": GOOD_TOKEN}
+    item = asyncio.run(hiroleague.link._setup({}))["items"][0]
+    assert item["done"] and item["next"] == {"words": "Open your rooms", "link": {"app": "test", "path": "/rooms"}}
+    by_key = {f["key"]: f for f in item["fields"]}
+    assert by_key["url"]["value"] == "http://homeassistant.local"
+    assert by_key["token"]["value"] is None  # a secret's value is never sent back
+    assert by_key["area"]["options"] == [{"value": "home", "label": "Home"}]
+
+
+@pytest.mark.parametrize(
+    ("values", "field"),
+    [
+        ({"url": "http://homeassistant.local", "token": SECRET_TYPO}, "token"),  # the app's own check says no
+        ({"url": "homeassistant.local", "token": GOOD_TOKEN}, "url"),  # the SDK's rule: an address
+        ({"token": GOOD_TOKEN}, "url"),  # a needed value missing
+        ({"url": "http://ha", "token": GOOD_TOKEN, "area": "garden"}, "area"),  # not one of its options
+    ],
+)
+def test_a_bad_value_is_refused_naming_its_field_and_nothing_is_saved(ha_step, values, field, caplog):
+    caplog.set_level(logging.INFO, logger=hiroleague.log.name)
+    answer = save("ha", values)
+    assert answer["saved"] is False and answer["done"] is False
+    assert answer["field"] == field and answer["fix"]
+    assert ha_step == {}  # nothing saved
+    assert SECRET_TYPO not in str(answer) and SECRET_TYPO not in caplog.text  # never echoed, never logged
+
+
+def test_a_check_that_breaks_is_the_apps_failure_and_saves_nothing(ha_step, monkeypatch, caplog):
+    step = hiroleague.ext().setup[0]
+
+    def away(_values: dict[str, str]) -> None:
+        raise ConnectionError("Home Assistant is away")
+
+    with_steps(monkeypatch, dataclasses.replace(step, check=away))
+    with pytest.raises(ExtensionRequestError) as refused:
+        save("ha", {"url": "http://homeassistant.local", "token": GOOD_TOKEN})
+    assert refused.value.code == SETUP_ERROR_FAILED and "its log says why" in refused.value.message
+    assert ha_step == {} and "checking 'Home Assistant'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("params", "code"),
+    [
+        ({"id": "nope", "values": {}}, SETUP_ERROR_UNKNOWN_ITEM),
+        ({"id": "page", "values": {}}, SETUP_ERROR_ON_A_PAGE),
+        ({"id": "ha", "values": {"token": 5}}, SETUP_ERROR_INVALID),
+        ({"values": {}}, SETUP_ERROR_INVALID),
+    ],
+)
+def test_a_save_the_app_cant_take_is_refused(ha_step, monkeypatch, params, code):
+    with_steps(monkeypatch, *hiroleague.ext().setup, SetupStep("page", "Its rooms", "/rooms", lambda: False))
+    with pytest.raises(ExtensionRequestError) as refused:
+        asyncio.run(hiroleague.link._setup_save(params))
+    assert refused.value.code == code
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"level": "urgent"},
+        {"fields": (SetupInput("x", "X", "colour"),), "save": print},
+        {"fields": (SetupInput("x", "X"),)},  # values but no save
+        {"next_words": "Try it"},  # words without a page
+    ],
+)
+def test_a_declarations_mistake_is_caught_when_the_app_starts(bad):
+    with pytest.raises(ValueError):
+        SetupStep("s", "S", "/", lambda: False, **bad)

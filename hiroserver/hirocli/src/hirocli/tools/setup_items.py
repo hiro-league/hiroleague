@@ -1,0 +1,173 @@
+"""The setup tools (Onboarding, phase 3): every setup item of the core and its connected apps, and filling one — one
+operation for ``hiro setup`` and the admin (cli and http; never the agent: a key or a password is no chat's).
+
+Their names aren't ``setup``: that is the workspace's own setup (``SetupTool``, ``hiro workspaces setup``).
+
+The apps are live connections in the running server, so their items come only through it (``execute_async``, the
+server's ``/invoke``). Without the server the core's items still list and fill (``execute``), and the answer says
+the apps weren't asked. A value is never sent back: an item's secret fields carry no value.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from hiro_channel_sdk.offers import SETUP_NEEDED, SetupItem, SetupSaved
+from hiro_commons.logging_foundation import story
+
+from ..domain.workspace import resolve_workspace
+from ..runtime import stories
+from ..services.setup.apps import ask_apps, find_app, save_app_item
+from ..services.setup.core_items import Context, SetupError, fill, read_items
+from .base import Tool, ToolParam
+
+CORE = "hiroleague"  # the core's own items, as a source
+CORE_TITLE = "HiroLeague"
+NOT_RUNNING = "Hiro isn't running here, so its apps weren't asked (start it: hiro start)."
+
+_WORKSPACE = ToolParam(str, "Workspace name or id (default: the registry's default)", required=False)
+
+
+def _context(workspace: str | None) -> Context:
+    entry, _ = resolve_workspace(workspace)
+    return Context(workspace_id=entry.id, path=Path(entry.path))
+
+
+def _source(name: str, title: str, items: list[SetupItem], error: str = "") -> dict[str, Any]:
+    return {"name": name, "title": title, "items": [i.model_dump() for i in items], "error": error}
+
+
+@dataclass
+class SetupListResult:
+    # One entry per owner of items, the core first: {name, title, items: [SetupItem], error}
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    needed_left: int = 0  # needed items not done yet, across every source
+    note: str = ""
+
+
+def _listed(sources: list[dict[str, Any]], note: str = "") -> SetupListResult:
+    left = sum(1 for s in sources for i in s["items"] if i["level"] == SETUP_NEEDED and not i["done"])
+    return SetupListResult(sources=sources, needed_left=left, note=note)
+
+
+def _manager_for(runtime: Any, ctx: Context) -> Any:
+    """The running ExtensionManager when it serves this workspace, else None."""
+    comm = getattr(runtime, "comm_manager", None)
+    server = getattr(comm, "ctx", None)
+    manager = getattr(server, "extension_manager", None)
+    if manager is None:
+        return None
+    try:
+        same = Path(server.workspace_path).resolve() == ctx.path.resolve()
+    except (OSError, TypeError):
+        same = False
+    return manager if same else None
+
+
+class SetupListTool(Tool):
+    runtime = True
+    surfaces = frozenset({"cli", "http"})
+    name = "setup_list"
+    description = (
+        "List every setup item of the core and its connected apps, each needed or optional, with whether it is done "
+        "(read from what is stored), the values it takes (never a secret's) and its page"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def attach_runtime(self, ctx: Any) -> None:
+        # Reason: the apps are live connections in the running server (ExtensionManager).
+        self._runtime = ctx
+
+    def execute(self, workspace: str | None = None) -> SetupListResult:
+        """Without the server: the core's items only."""
+        ctx = _context(workspace)
+        return _listed([_source(CORE, CORE_TITLE, read_items(ctx))], NOT_RUNNING)
+
+    async def execute_async(self, workspace: str | None = None) -> SetupListResult:
+        ctx = await asyncio.to_thread(_context, workspace)
+        core = _source(CORE, CORE_TITLE, await asyncio.to_thread(read_items, ctx))
+        manager = _manager_for(getattr(self, "_runtime", None), ctx)
+        if manager is None:
+            return _listed([core], NOT_RUNNING)
+        apps = [_source(a.name, a.name, a.items, a.error) for a in await ask_apps(manager)]
+        return _listed([core, *apps])
+
+
+@dataclass
+class SetupFillResult:
+    source: str  # hiroleague, or the app's name
+    item: str
+    title: str
+    saved: bool
+    done: bool
+    field: str = ""  # the field at fault when not saved
+    fix: str = ""  # what to fix, in words
+    next: dict[str, Any] | None = None  # what to try once it is done: {words, link}
+
+
+def _check_values(values: Any) -> dict[str, str]:
+    if not isinstance(values, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+        raise SetupError("The values are given as text, by their keys (setup_list shows each item's keys).")
+    return values
+
+
+def _outcome_title(title: str, saved: SetupSaved) -> str:
+    if saved.saved:
+        return f"{title}: saved" + ("" if saved.done else ", not done yet")
+    return f"{title}: not saved, {saved.field or 'its values'}"
+
+
+class SetupFillTool(Tool):
+    runtime = True
+    surfaces = frozenset({"cli", "http"})
+    name = "setup_fill"
+    description = (
+        "Fill one setup item of the core or of a connected app with its values: each is checked, and saved only when "
+        "every check passes; else the field at fault and what to fix. Never answers a value back"
+    )
+    params = {
+        "item": ToolParam(str, "The item's id (setup_list)"),
+        "values": ToolParam(dict, "The item's values by key, as text"),
+        "app": ToolParam(str, "The app the item is in (its name, e.g. home); empty = the core's", required=False),
+        "workspace": _WORKSPACE,
+    }
+
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
+
+    def execute(self, item: str, values: dict, app: str | None = None,
+                workspace: str | None = None) -> SetupFillResult:
+        """Without the server: the core's items only."""
+        if (app or "").strip() and app.strip().lower() != CORE:
+            raise SetupError(f"Hiro isn't running here, so {app}'s items can't be set: start it (hiro start).")
+        return self._fill_core(_context(workspace), item, _check_values(values))
+
+    async def execute_async(self, item: str, values: dict, app: str | None = None,
+                            workspace: str | None = None) -> SetupFillResult:
+        values = _check_values(values)
+        ctx = await asyncio.to_thread(_context, workspace)
+        if not (app or "").strip() or app.strip().lower() == CORE:
+            return await asyncio.to_thread(self._fill_core, ctx, item, values)
+        manager = _manager_for(getattr(self, "_runtime", None), ctx)
+        found = find_app(manager, app) if manager is not None else None
+        if found is None:
+            raise SetupError(f"{app} isn't connected to Hiro now, so its items can't be set (hiro extension list).")
+        extension_id, name = found
+        with stories.started(stories.SETUP, "setup.fill", title=f"{name}: {item}", area="SETUP", item=item,
+                             source=name):
+            saved = await save_app_item(manager, extension_id, name, item, values)
+            story.retitle(_outcome_title(f"{name} {item}", saved))
+        return SetupFillResult(source=name, item=item, title=item, saved=saved.saved, done=saved.done,
+                               field=saved.field, fix=saved.fix)
+
+    @staticmethod
+    def _fill_core(ctx: Context, item: str, values: dict[str, str]) -> SetupFillResult:
+        with stories.started(stories.SETUP, "setup.fill", title=item, area="SETUP", item=item, source=CORE):
+            read, saved = fill(ctx, item, values)
+            story.retitle(_outcome_title(read.title, saved))
+        nxt = read.next.model_dump() if read.next is not None and saved.done else None
+        return SetupFillResult(source=CORE, item=item, title=read.title, saved=saved.saved, done=saved.done,
+                               field=saved.field, fix=saved.fix, next=nxt)
