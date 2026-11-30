@@ -9,8 +9,7 @@ The lab tests the core on fresh machines (`hiro-work lab`, the core's `build-kit
 `build-kit/fresh-install/fresh.py`). **A run starts only on Michel's OK to its list, or on a schedule he set; the
 schedule's list is the go.**
 
-**The command** is `C:\hiro\bin\hiro-work.cmd lab ...`. When it says `lab` is no command (env0 doesn't have the lab
-yet), run the checkout's own: `python <this hiroleague checkout>\build-kit\work\hiro_work.py lab ...`.
+**The command** is `C:\hiro\bin\hiro-work.cmd lab ...`.
 
 ## A run now
 
@@ -39,10 +38,10 @@ yet), run the checkout's own: `python <this hiroleague checkout>\build-kit\work\
    - `hiro-work lab schedule add <name> <machines> --areas <areas> --env <N>` keeps the list (`all` written out as
      today's machines, so none joins later);
    - then the Claude app's scheduled task, `create_scheduled_task`: `taskId` `hiro-lab-<name>`, the time as
-     `cronExpression` (or `fireAt` for once), and this prompt, with the command that works today:
+     `cronExpression` (or `fireAt` for once), and this prompt:
 
      > Run the test lab's schedule `<name>`. Michel set it: its list is the go, run exactly it and nothing added.
-     > 1. In a background Bash: `mkdir -p C:/hiro/logs/lab && <command> lab run --schedule <name> > C:/hiro/logs/lab/<name>-<today>.log 2>&1`.
+     > 1. In a background Bash: `mkdir -p C:/hiro/logs/lab && C:/hiro/bin/hiro-work.cmd lab run --schedule <name> > C:/hiro/logs/lab/<name>-<today>.log 2>&1`.
      >    Don't poll: the Bash says when it ends.
      > 2. When it ends, follow "The report" in the hiro-lab skill (`C:\hiro\env0\hiroleague\.claude\skills\hiro-lab\SKILL.md`).
      > Start no other run, add no machine or area, and never merge, deploy or delete anything.

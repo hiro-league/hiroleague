@@ -47,12 +47,13 @@ persists on Save.
   and the `qdrant/` vector store. Content blobs (`data/media`, `data/channel_photos`) and
   `knowledge/fastembed_cache` stay outside `db/`.
 - **The Kuzu graph DB** (`<workspace>/db/graphiti_kuzu.db`) is exclusively locked while the server runs: it can't be
-  opened or even copied. To query it: `hiro stop`, inspect, then `hiro start` (admin flag).
-- **Readable while the server runs** (no lock): the Graph Runs ledger `<workspace>/logs/graph.log` (CSV), and
-  per-stage retrieval and ingest traces `<workspace>/logs/retrieval_trace/*.jsonl`. Live settings are in
-  `<workspace>/preferences.json`.
+  opened or even copied. To query it: `hiro stop`, inspect, then `hiro start`.
+- **Readable while the server runs** (no lock): the Graph Runs ledger `<workspace>/logs/graph.log` (CSV), the
+  per-stage retrieval traces `<workspace>/logs/retrieval_trace/*.jsonl` (the recall agent's in `retrieval_trace/agent/`)
+  and the ingest traces `<workspace>/logs/ingest_trace/*.jsonl`. Live settings are in `<workspace>/preferences.json`.
 - **The memory eval** (its corpora, runs and results) is EvalHiro's (`../evalhiro`). The core serves it `ai.embed`,
-  `ai.rerank` and `memory.settings`, and shares the memory library (`hiroserver/hiro-memory`) with it.
+  `ai.rerank`, `memory.settings` and `knowledge.settings`, and shares the memory library (`hiroserver/hiro-memory`)
+  with it.
 
 ## Architecture
 
