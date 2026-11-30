@@ -16,7 +16,7 @@ const PICKED = new Set(['choice', 'ai']);
 
 /**
  * What an item sends when the settings are saved, or null when it sends nothing: one set on its own page, or an
- * optional one nobody touched that holds nothing new. A pick sends what is shown (its recommended one when untouched);
+ * optional or done one nobody touched that holds nothing new. A pick sends what is shown (its recommended one when untouched);
  * a field left empty sends nothing. `picked` is the fields' rule for what a pick shows (`setup/fields.valueOf`).
  */
 export function toSend(
@@ -31,7 +31,8 @@ export function toSend(
     if (v) out[f.key] = v;
   }
   const changed = item.fields.some((f) => (out[f.key] ?? '') !== (f.value ?? '') && (out[f.key] || typed[f.key] !== undefined));
-  if (item.level === 'optional' && !changed) return null;
+  // Nothing new for an optional item, or one already done (CodeHiro's first repository, added before): nothing to send
+  if ((item.level === 'optional' || item.done) && !changed) return null;
   return out;
 }
 

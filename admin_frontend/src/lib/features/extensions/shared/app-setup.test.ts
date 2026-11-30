@@ -54,4 +54,10 @@ describe('toSend', () => {
     expect(toSend(item('optional', [{ ...ai, value: 'cc' }]), {}, picked)).toBeNull();
     expect(toSend(item('optional', [{ ...ai, options: [] }]), {}, picked)).toBeNull();
   });
+
+  it('skips a needed item already done when nothing new was typed, and sends what is', () => {
+    const done = { ...item('needed', [field({})]), done: true };
+    expect(toSend(done, {}, picked)).toBeNull();
+    expect(toSend(done, { url: 'https://github.com/a/c' }, picked)).toEqual({ url: 'https://github.com/a/c' });
+  });
 });

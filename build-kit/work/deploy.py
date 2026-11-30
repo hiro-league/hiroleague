@@ -816,7 +816,7 @@ def build_package(out: Out, f: Facts, log: Path) -> tuple[list[Path], str]:
 
     # The commit as it is: its tests pin the version pyproject.toml says, so they run before the stamp
     run("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], work / "backend")
-    run("the tests", ["uv", "run", "--frozen", "python", "-m", "unittest", "discover", "-s", "tests"], work / "backend")
+    run("the tests", ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"], work / "backend")
     pyproject.write_text(version_rule.stamp(project, version), encoding="utf-8", newline="")
     run("the package", [str(core_python()), str(hw.repo_dir(0, "hiroleague") / "build-kit" / "package.py"),
                         str(work), "--out", str(dist)], None)
