@@ -12,7 +12,8 @@
 #     check <name> <limit s> <command...>                                      a check, not a step of the person's
 #     gate  <why>       the area's remaining steps are skipped, with why (a step they all need failed)
 #
-# A command may be a shell function, exported (`export -f`): each step runs in its own bash under the limit.
+# A command may be a shell function, exported (`export -f`): each step runs in its own bash under the limit. It finds
+# its own log's path in STEP_LOG, to leave files of its own beside it (the tests area's results: suites.py).
 # Needs RESULTS set before it is sourced; nothing waits on a question: a step that asks fails.
 
 STEPS_FILE="$RESULTS/steps.txt"
@@ -70,6 +71,7 @@ step() {
   new_log "$name"
   local log="$LOG"
   local start=$SECONDS
+  export STEP_LOG="$log"
   { echo "\$ $*"; limited "$limit" "$@"; } </dev/null >"$log" 2>&1
   local code=$?
   local took=$((SECONDS - start)) ok=yes detail="exit $code"
@@ -88,6 +90,7 @@ check() {
   new_log "$name"
   local log="$LOG"
   local start=$SECONDS
+  export STEP_LOG="$log"
   limited "$limit" "$@" </dev/null >"$log" 2>&1
   local code=$?
   local took=$((SECONDS - start)) ok=yes detail="as expected"

@@ -6,7 +6,8 @@
 
 The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
 snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
-snapshot). The areas (machines.py, ``AREAS``): ``install`` today, the default. ``hiro-work lab run`` runs this.
+snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default) and ``tests`` (the core's own test suites, as
+the PC's check runs them: suites.py). ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
@@ -40,7 +41,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    second try, the machine is kept to look inside).
 6. **The result:** per machine ``runs/<run>/<machine>/result.md`` and ``result.json`` (every step: its area, its
    outcome, its time, its log), its whole output in ``output.log``, a first try's steps in ``try-1/``; for the run
-   ``runs/<run>/report.md``, one table of systems by areas naming the commit, and ``run.json``. Then the sweep again.
+   ``runs/<run>/report.md``, one table of systems by areas naming the commit and what the run downloaded, and
+   ``run.json`` (with ``downloaded_mb``, what the package cache grew by, and ``machines_at``, when the bundle was
+   ready: the next runs' lists read them, runs.py). Then the sweep again.
 
 ``--keep`` keeps each machine after its run, to look inside, with its lease: no other run takes it until it is
 released (``hiro-work lab release <machine>``), which makes it fresh.
@@ -83,6 +86,7 @@ from pathlib import Path
 from typing import IO
 
 import machines as m
+from runs import when
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -182,6 +186,7 @@ class Step:
     seconds: int
     detail: str
     log: str  # relative to the machine's folder
+    tests: dict | None = None  # a test suite's results, when the step ran one (suites.py: ``<its log>.tests.json``)
 
 
 def outcome_of(area: str, ok: str) -> str:
@@ -194,10 +199,21 @@ def outcome_of(area: str, ok: str) -> str:
     return MACHINE_FAULT if area == MACHINE_AREA else PRODUCT_FAILURE
 
 
+def suite_results(log: Path) -> dict | None:
+    """What a step that ran a test suite left beside its log (suites.py: ``<its log>.tests.json``), or None."""
+    path = log.with_name(log.name.removesuffix(".log") + ".tests.json")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:  # said in the step's detail: the suite ran, its results can't be read
+        return {"unreadable": f"{path.name}: {type(e).__name__}: {e}"}
+
+
 def read_steps(path: Path, folder: str) -> list[Step]:
     """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log``), their logs relative to
     the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it wrote) is
-    left out."""
+    left out. A step that ran a test suite carries its results, and says them in its detail."""
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
@@ -208,8 +224,11 @@ def read_steps(path: Path, folder: str) -> list[Step]:
         if len(parts) != 6 or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
             continue
         area, name, ok, seconds, detail, log = parts
+        tests = suite_results(path.parent / log) if log else None
+        if tests is not None:
+            detail = tests.get("summary") or f"{detail}; its tests' results unreadable ({tests.get('unreadable')})"
         steps.append(Step(area, name, outcome_of(area, ok), int(seconds), detail,
-                          f"{folder}/{log}" if log else "output.log"))
+                          f"{folder}/{log}" if log else "output.log", tests))
     return steps
 
 
@@ -342,6 +361,22 @@ def start_cache() -> None:
     run(["ssh", SIMONE, "bash hiro-fresh/cache-start.sh"], timeout=600)
 
 
+def cache_mb() -> float | None:
+    """The package cache's size on Simone, in MB; None when it can't be read. What a run downloaded from the internet
+    is what it grew by (with another run through the cache at the same time, both runs' downloads)."""
+    try:
+        done = subprocess.run(["ssh", "-o", "BatchMode=yes", SIMONE, "du -sm hiro-fresh/cache"], capture_output=True,
+                              text=True, timeout=300, check=False)
+        return float(done.stdout.split()[0])
+    except (subprocess.TimeoutExpired, OSError, IndexError, ValueError):
+        return None  # no measure for this run: its list's download size then reads the runs before it
+
+
+def folder_mb(folder: Path) -> float:
+    """What the files under a folder hold, in MB (the pinned downloads kept on the PC)."""
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) / 2**20 if folder.is_dir() else 0.0
+
+
 def pinned_downloads(system: str) -> list[tuple[str, str]]:
     """What the core downloads on a fresh machine of that system, as (address, SHA-256): what the run preloads."""
     from hiro_commons.winsw_service import WINSW_SHA256, WINSW_URL
@@ -381,8 +416,9 @@ def fill_downloads(kept: Path, out: Path, system: str) -> None:
 
 
 # What every machine's run needs from this folder, beside the core and Hello: the step contract, the run scripts, the
-# log reader; and each area's scripts (areas/)
-BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py")
+# log reader, the test suites' runner; and each area's scripts (areas/)
+BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py",
+                  "suites.py")
 
 
 def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
@@ -873,12 +909,6 @@ def again(machine: m.Machine, run_id: str, machine_dir: Path, tries: list[list[S
 MARK = {PASSED: "PASS", PRODUCT_FAILURE: "**FAIL**", MACHINE_FAULT: "**FAULT**", SKIPPED: "SKIP"}
 
 
-def when(iso: str) -> str:
-    """A time people read: the day and 12-hour time."""
-    t = datetime.fromisoformat(iso)
-    return t.strftime("%a, %b %#d, %#I:%M %p" if os.name == "nt" else "%a, %b %-d, %-I:%M %p")
-
-
 def steps_table(steps: list[dict]) -> list[str]:
     lines = ["| | Area | Step | Took | Detail | Log |", "|---|---|---|---|---|---|"]
     for s in steps:
@@ -895,7 +925,56 @@ def machine_md(result: dict, commit: str) -> str:
     if "first_try" in result:
         body += ["", f"## The first try: a machine fault ({result['first_try']['why']}), tried once more", "",
                  *steps_table(result["first_try"]["steps"])]
-    return "\n".join(head + body) + "\n"
+    return "\n".join(head + body + suites_md({result["machine"]: result})) + "\n"
+
+
+def suite_steps(results: dict[str, dict]) -> list[tuple[dict, dict]]:
+    """Each machine's steps that ran a test suite and left its results (suites.py)."""
+    return [(r, s) for r in results.values() for s in r["steps"] if s.get("tests") and "unreadable" not in s["tests"]]
+
+
+def tests_words(steps: list[dict]) -> str:
+    """The tests an area's suites ran, in a few words: what passed, failed and didn't run."""
+    ran = [s["tests"] for s in steps if s.get("tests") and "unreadable" not in s["tests"]]
+    if not ran:
+        return ""
+    failed = sum(len(t["failed"]) for t in ran)
+    not_run = sum(len(t["skipped"]) + len(t["not_run"]) for t in ran)
+    passed = sum(t["total"] - len(t["failed"]) - len(t["skipped"]) for t in ran)
+    return f"; tests: {passed} passed" + (f", {failed} failed" if failed else "") + (
+        f", {not_run} not run" if not_run else "")
+
+
+def suites_md(results: dict[str, dict]) -> list[str]:
+    """The test suites across the machines: each failed test, the systems it failed on and its last lines (a test that
+    fails on one system only stands out), then every test that didn't run, with why: none is hidden."""
+    rows = suite_steps(results)
+    if not rows:
+        return []
+    lines = ["", "## The test suites", ""]
+    failed: dict[str, list[tuple[dict, dict, dict]]] = {}
+    for r, s in rows:
+        for f in s["tests"]["failed"]:
+            failed.setdefault(f["id"], []).append((r, s, f))
+    if failed:
+        lines += ["| Failed test | Suite | Failed on |", "|---|---|---|"]
+        lines += [f"| `{test.replace('|', '/')}` | {where[0][1]['step']} | {', '.join(r['machine'] for r, _, _ in where)} |"
+                  for test, where in failed.items()]
+        for test, where in failed.items():
+            for r, _s, f in where:
+                lines += ["", f"### {r['machine']}: `{test}` ({f['kind']})", "", "```text", *f["lines"], "```"]
+    else:
+        lines.append("No test failed.")
+    not_run: dict[tuple[str, str, str], list[str]] = {}
+    for r, s in rows:
+        for x in s["tests"]["skipped"] + s["tests"]["not_run"]:
+            not_run.setdefault((r["machine"], s["step"], x["why"]), []).append(x["id"])
+    if not_run:
+        lines += ["", "### Not run, and why", ""]
+        for (machine, suite, why), ids in not_run.items():
+            lines.append(f"- **{machine}** · {suite}: {why} ({len(ids)})")
+            lines += [f"  - `{i}`" for i in ids]
+    return lines
 
 
 def cell(result: dict, area: str) -> str:
@@ -913,9 +992,9 @@ def cell(result: dict, area: str) -> str:
     failed = [s["step"] for s in steps if s["outcome"] == PRODUCT_FAILURE]
     skipped = sum(1 for s in steps if s["outcome"] == SKIPPED)
     if not failed and not skipped:
-        return f"passed ({len(steps)} steps){again}"
+        return f"passed ({len(steps)} steps){tests_words(steps)}{again}"
     words = f"product failure: {len(failed)} of {len(steps)} steps ({', '.join(failed)})" if failed else "passed"
-    return words + (f", {skipped} skipped" if skipped else "") + again
+    return words + (f", {skipped} skipped" if skipped else "") + tests_words(steps) + again
 
 
 def report(info: dict, results: dict[str, dict]) -> str:
@@ -925,7 +1004,8 @@ def report(info: dict, results: dict[str, dict]) -> str:
     ended = f" to {when(info['ended'])}" if info.get("ended") else ""
     lines = [f"# Test lab run {info['run']}", "",
              f"The core at **{info.get('commit', '?')}** · {when(info['started_at'])}{ended} · the package cache "
-             f"{'on' if info.get('cache') else 'off'}", "",
+             f"{'on' if info.get('cache') else 'off'}"
+             + (f" · {info['downloaded_mb']:g} MB downloaded" if "downloaded_mb" in info else ""), "",
              "| System | " + " | ".join(areas) + " |", "|---|" + "---|" * len(areas)]
     for r in results.values():
         lines.append(f"| {r['system']} | " + " | ".join(cell(r, a) for a in areas) + " |")
@@ -946,7 +1026,7 @@ def report(info: dict, results: dict[str, dict]) -> str:
     skipped = [r for r in results.values() if r["outcome"] == SKIPPED]
     if skipped:
         lines += ["", "## Skipped", ""] + [f"- **{r['machine']}**: {r['why']}" for r in skipped]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + suites_md(results)) + "\n"
 
 
 def outcome_words(result: dict) -> str:
@@ -1000,9 +1080,12 @@ def main(argv: list[str]) -> int:
             "started_at": datetime.now().astimezone().isoformat(), "cache": cache}
     write_json(run_dir / "run.json", info)
     say(f"Run {run_dir.name}: {', '.join(x.name for x in picked)} × {', '.join(areas)} → {run_dir}")
+    cache_before: float | None = None
     try:
         if cache:
             start_cache()
+            cache_before = cache_mb()
+        kept_before = folder_mb(args.root / "downloads")
         info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache)
         if cache:  # the run copies these into the machine's downloads folder before the core installs
             for system in sorted({SYSTEM[x.kind] for x in picked}):
@@ -1014,6 +1097,7 @@ def main(argv: list[str]) -> int:
         write_json(run_dir / "run.json", info)
         say(f"Nothing started: the check before the run failed ({why})")
         return 1
+    info["machines_at"] = datetime.now().astimezone().isoformat()  # the bundle's time, for the next runs' lists
     write_json(run_dir / "run.json", info)
     r = Run(run_dir.name, run_dir, args.root, bundle, tar, args.keep, args.wait * 60, len(picked) > 1, areas,
             info["commit"])
@@ -1034,6 +1118,10 @@ def main(argv: list[str]) -> int:
     for t in threads:
         t.join()
     results = {x.name: results[x.name] for x in picked if x.name in results}  # the order the run named them
+    cache_after = cache_mb() if cache_before is not None else None
+    if cache_before is not None and cache_after is not None:  # what came from the internet: the cache, the pinned
+        info["downloaded_mb"] = round(max(0.0, cache_after - cache_before)
+                                      + max(0.0, folder_mb(args.root / "downloads") - kept_before), 1)
     info.update(ended=datetime.now().astimezone().isoformat(),
                 outcomes={n: outcome_words(res) for n, res in results.items()},
                 results={n: {k: res[k] for k in ("outcome", "why", "passed", "tries")} for n, res in results.items()})
