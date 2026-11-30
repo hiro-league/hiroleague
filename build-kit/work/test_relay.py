@@ -1,4 +1,4 @@
-"""The PC's helper for CodeHiro's asks: up and down (an environment 0 to 5, known server names), and the doc audit."""
+"""The PC's helper for CodeHiro's asks: up and down (an environment 0 to 9, known server names), and the doc audit."""
 
 import pytest
 
@@ -11,13 +11,14 @@ import relay
     ({"verb": "up", "env": 2, "servers": ["homehiro-api", "core"]}, ("up", 2, ["homehiro-api", "core"])),
     ({"verb": "up", "env": 3, "servers": ["codehiro"]}, ("up", 3, ["codehiro"])),
     ({"verb": "down", "env": 5, "servers": ["core-admin"]}, ("down", 5, ["core-admin"])),
+    ({"verb": "down", "env": 9, "servers": ["core-admin"]}, ("down", 9, ["core-admin"])),
 ])
 def test_a_known_ask_passes(ask, want):
     assert relay.check(ask) == want
 
 
 @pytest.mark.parametrize("ask", [
-    {"verb": "deploy", "env": 0}, {"verb": "up", "env": 6}, {"verb": "up", "env": "1"},
+    {"verb": "deploy", "env": 0}, {"verb": "up", "env": 10}, {"verb": "up", "env": "1"},
     {"verb": "up", "env": 1, "servers": ["nope"]}, {"verb": "up", "env": 1, "servers": ["core&calc"]},
     {"verb": "up", "env": 1, "servers": "core"}, {},
 ])
@@ -40,7 +41,7 @@ def test_a_refused_ask_runs_nothing_and_is_logged(tmp_path, monkeypatch):
 def test_changes_are_said_for_made_environments_only_when_they_differ(tmp_path, monkeypatch):
     monkeypatch.setattr(relay.hw, "ROOT", tmp_path)
     monkeypatch.setattr(relay.hw, "TASKS", tmp_path / "tasks")
-    (tmp_path / "env2" / "hiroleague" / ".git").mkdir(parents=True)  # env2 is made; env1, env3 to env5 aren't
+    (tmp_path / "env2" / "hiroleague" / ".git").mkdir(parents=True)  # env2 is made; env1, env3 to env9 aren't
     found = {0: ["codehiro"], 2: []}
     left = {0: [], 2: []}
     monkeypatch.setattr(relay.hw, "changed_repos", lambda env, tasks: found[env])

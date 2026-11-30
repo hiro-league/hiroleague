@@ -1,7 +1,7 @@
 r"""hiro-work: the environments every Hiro League task works in (hiro-docs standards/workflow.md).
 
 env0 (C:\hiro\env0) is main: the main checkouts on dev/main, what the next deploy ships, and Michel's dev
-servers on it. No task works there. Every task reserves the repos it changes and works in one of env1..env5: the same
+servers on it. No task works there. Every task reserves the repos it changes and works in one of env1..env9: the same
 repos as git worktrees, kept warm between tasks, each with its own data (C:\hiro\data\envN) and its own block of ports
 (7N00-7N49), its reserved repos on the branch task/<task>. A task merges when it should ship: its branches merge into
 dev/main and env0 is brought up to them. Until then its commits stay on its branch.
@@ -21,10 +21,10 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work init <env>                     make (or repair) an environment: worktrees, installs, settings
     hiro-work sweep                          what is left behind (report only)
     hiro-work review <task>                  the task waits for Michel's review (until its next step)
-    hiro-work switch <env> [--preset NAME] [--set ai=real]   env1..5: what it reaches of each system (switches.py)
+    hiro-work switch <env> [--preset NAME] [--set ai=real]   env1..9: what it reaches of each system (switches.py)
     hiro-work preset list | save <name> --from <env> | remove <name>   the switchboard's presets
     hiro-work refresh-data [--apply STAMP] [--files]   live -> env0: a scrubbed live copy, then env0 (data.py)
-    hiro-work data <env> <source>            env1..5: its data from env0, vanilla or a live copy (data.py)
+    hiro-work data <env> <source>            env1..9: its data from env0, vanilla or a live copy (data.py)
     hiro-work secret list | fill | set <name>  the PC's dev secrets, by name; set asks for the value (data.py)
     hiro-work copy-list [--check]   every repo's copy list (data.toml): what a copy holds, and how (data.py)
     hiro-work deploy [repo ...] [--dry-run]  the deploy: push and deploy, when Michel says (deploy.py)
@@ -65,7 +65,7 @@ ROOT = Path(os.environ.get("HIRO_ROOT", r"C:\hiro"))
 TASKS = ROOT / "tasks"
 LOGS = ROOT / "logs"
 EVENTS = LOGS / "events.jsonl"
-ENVS = range(0, 6)
+ENVS = appfile.ENVS
 
 # The repos every environment holds, the core first (it merges first), the apps as apps.toml lists them.
 # hiroleague-website lives in env0 only.
@@ -297,7 +297,7 @@ def changed_repos(env: int, tasks: list[Task]) -> list[str]:
 
 def leftovers(env: int, tasks: list[Task]) -> list[dict[str, str]]:
     """What an environment holds that no task there owns, for the foot of CodeHiro's environment card (relay.py posts
-    it): a repo its task doesn't reserve with uncommitted files, and in env1..env5 with no task, any repo that isn't as a
+    it): a repo its task doesn't reserve with uncommitted files, and in env1..env9 with no task, any repo that isn't as a
     free environment's should be: on a branch of its own (not detached), or with commits main lacks. Being behind
     main isn't one: a free environment stays where its last task left it, and the next start brings it up.
     One row per repo: ``{"repo", "what"}``, what is wrong in words."""
@@ -333,7 +333,7 @@ class Task:
     repos: list[str]
     state: str = "working"  # working | paused | done (merged) | cancelled (ended unmerged: hiro-work reopen)
     base: dict[str, str] = field(default_factory=dict)
-    # In env1..env5: its switchboard (switches.py): a preset, and the systems changed from it ({"ai": "real"})
+    # In env1..env9: its switchboard (switches.py): a preset, and the systems changed from it ({"ai": "real"})
     preset: str = switches.DEFAULT
     switches: dict[str, str] = field(default_factory=dict)
     # Its sign-in there, for interactive use: "on" (as live), "off" (everyone is the owner) or "as" one person of the
@@ -457,10 +457,10 @@ def reserved_in(env: int, tasks: list[Task]) -> dict[str, str]:
 
 
 def pick_env(tasks: list[Task], wanted: int | None) -> int:
-    """The first free env1..env5, or the one asked for. env0 is main: no task works there (workflow.md)."""
+    """The first free env1..env9, or the one asked for. env0 is main: no task works there (workflow.md)."""
     busy = {t.env for t in tasks if t.state == "working" and t.env is not None}
     if wanted == 0:
-        raise Stop("env0 is main: no task works there. Leave out --env, or name a free env1 to env5.")
+        raise Stop("env0 is main: no task works there. Leave out --env, or name a free env1 to env9.")
     if wanted is not None:
         if wanted in busy:
             raise Stop(f"env{wanted} is busy.")
@@ -701,7 +701,7 @@ def configure_apps(env: int, apps: list[appfile.App]) -> None:
 
 def configure(env: int, task: str | None = None) -> None:
     """Point an environment's copies at its own ports: the core's listeners (its workspace's config.json), each
-    app's link to the core. In env1..env5 also: the copied WhatsApp channel off (two clients on one account break
+    app's link to the core. In env1..env9 also: the copied WhatsApp channel off (two clients on one account break
     it), LAN names off, and the core's workspace registered under its own name. Every environment: each repo's
     .claude/launch.json (write_launch)."""
     p = ports(env)
@@ -715,7 +715,7 @@ def configure(env: int, task: str | None = None) -> None:
         # device web app on this PC; a phone reaches only live's, by its LAN name)
         cfg.update(gateway_builtin=True, gateway_port=p["core-gateway"], gateway_url=f"ws://127.0.0.1:{p['core-gateway']}")
         # Left out rather than null: the core's config takes these as text when present (extension_host absent =
-        # loopback; no LAN names in env1..env5)
+        # loopback; no LAN names in env1..env9)
         for key in ("extension_host", *(("site_names_ip",) if env else ())):
             if cfg.get(key) is None or env:
                 cfg.pop(key, None)
@@ -1258,7 +1258,7 @@ def card(task: Task) -> None:
 
 
 def cmd_configure(a) -> None:
-    """Point an environment at its ports; with --data, a free env1..env5 gets env0's data again first (its switches
+    """Point an environment at its ports; with --data, a free env1..env9 gets env0's data again first (its switches
     as it has them), as a task's start would copy it."""
     if not a.data:
         configure(a.env)
@@ -2012,6 +2012,11 @@ def pair_apps(env: int, apps: list[appfile.App]) -> None:
         say(f"  pairing didn't finish: {(out.stderr or '').strip().splitlines()[-1:] or 'see above'}")
 
 
+# Servers start only while the PC has this much memory free: with nine environments, servers left up in several of
+# them can fill the PC, and a server that starts short of memory pages everything else (Michel's rule, Nov 29, 2026).
+UP_MIN_FREE_GB = 3
+
+
 def cmd_up(a) -> None:
     env = a.env
     if env and not (env_dir(env) / "hiroleague" / ".git").exists():
@@ -2020,6 +2025,11 @@ def cmd_up(a) -> None:
     if not chosen:
         say("Already running.")
         return
+    if (free := free_gb()) < UP_MIN_FREE_GB:
+        up_now = [f"env{e}" for e in ENVS if any(listening(s.port) for s in servers(e).values())]
+        raise Stop(f"Only {free:.1f} GB of memory is free; servers start with {UP_MIN_FREE_GB} GB free or more. "
+                   f"Servers are up in {', '.join(up_now) or 'no environment'}: stop the ones not in use "
+                   f"(hiro-work down <env>), then try again.")
     starting = {s.name for s in chosen}
     configure_apps(env, [x for x in appfile.APPS if f"{x.repo}-api" in starting])
     # An app with no database yet (a vanilla environment, its first start) can't be pointed at the core before it
@@ -2145,7 +2155,7 @@ def cmd_status(a) -> None:
 def merged_left(listing: str, main: str, keep: tuple[str, ...] = ()) -> list[str]:
     """The merged branches left behind, from `git branch --merged`: not the main branch, not an open plan's branch
     (``keep``: it may hold nothing yet), and not one checked out here ("*") or in another worktree ("+", an open task's
-    branch in env1..env5: it is in use, not left)."""
+    branch in env1..env9: it is in use, not left)."""
     out = []
     for line in listing.splitlines():
         if line[:1] in ("*", "+"):
@@ -2264,12 +2274,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="a piece of a plan that ships whole that must ship now: it goes to main, not the plan's branch")
     s.add_argument("--about", help="what it does, in a sentence (the Work area shows it under its name)")
     s.add_argument("--preset", default=switches.DEFAULT,
-                   help="env1..5: its switchboard's preset (hiro-work preset list); Safe when not said")
+                   help="env1..9: its switchboard's preset (hiro-work preset list); Safe when not said")
     s.add_argument("--set", action="append", metavar="SYSTEM=MODE", help="one system changed from the preset: ai=real")
     s.add_argument("--quick-sign-in", action="store_true",
-                   help="env1..5, for interactive use: no sign-in screen, everyone is the owner")
+                   help="env1..9, for interactive use: no sign-in screen, everyone is the owner")
     s.add_argument("--as", dest="as_person", metavar="PERSON",
-                   help="env1..5, for interactive use: no sign-in screen, everyone is this person of the family list")
+                   help="env1..9, for interactive use: no sign-in screen, everyone is this person of the family list")
     s.add_argument("--data", default="env0", metavar="SOURCE",
                    help="where its data comes from: env0 (default), vanilla (a fresh install), live or live:<stamp>")
     for verb in ("pause", "review"):
@@ -2308,13 +2318,13 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("configure", help="point an environment's core and apps at its own ports")
     c.add_argument("env", type=int, choices=list(ENVS))
     c.add_argument("--data", action="store_true",
-                   help="env1..5 with no task: copy env0's data again first (servers down)")
+                   help="env1..9 with no task: copy env0's data again first (servers down)")
     ins = sub.add_parser("install", help="install packages where a lock file changed (none named: every repo)")
     ins.add_argument("env", type=int, choices=list(ENVS))
     ins.add_argument("repos", nargs="*")
     sub.add_parser("status")
     sub.add_parser("sweep")
-    sw = sub.add_parser("switch", help="env1..5: what it reaches of each outside system (its servers down to change)")
+    sw = sub.add_parser("switch", help="env1..9: what it reaches of each outside system (its servers down to change)")
     sw.add_argument("env", type=int, choices=list(ENVS))
     sw.add_argument("--preset", help="a preset's name (hiro-work preset list)")
     sw.add_argument("--set", action="append", metavar="SYSTEM=MODE", help="one system's mode, like ai=real (repeat)")
@@ -2341,7 +2351,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("what", choices=["list", "fill", "set"])
     sc.add_argument("name", nargs="?", default="")
     sc.set_defaults(func=lambda a: data.cmd_secret(a, sys.modules[__name__]))
-    dt = sub.add_parser("data", help="env1..5: its data again from env0, vanilla or a live copy (servers down)")
+    dt = sub.add_parser("data", help="env1..9: its data again from env0, vanilla or a live copy (servers down)")
     dt.add_argument("env", type=int, choices=list(ENVS))
     dt.add_argument("source", help="env0, vanilla, live (the latest copy, fetched again when an hour old) or live:<stamp>")
     dt.set_defaults(func=cmd_data)
