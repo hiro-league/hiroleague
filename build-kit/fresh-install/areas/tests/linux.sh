@@ -11,6 +11,7 @@ export TESTS BUNDLE  # every step's own bash reads them (run-linux.sh doesn't ex
 copy_core() { rm -rf "$TESTS" && cp -R "$BUNDLE/hiroleague" "$TESTS" && du -sh "$TESTS"; }
 export -f copy_core
 
+group "The test environment"
 step "uv" ok "" 600 sh -c 'command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
 check "the core's tree copied out" 300 copy_core || gate "the core's tree wasn't copied"
 # As the PC's check: `uv sync` in hiroserver, the workspace with its dev tools (pytest, pytest-xdist). Linux takes
@@ -18,6 +19,7 @@ check "the core's tree copied out" 300 copy_core || gate "the core's tree wasn't
 step "test environment (uv sync)" ok "" 3600 sh -c 'cd "$TESTS/hiroserver" && uv sync --python 3.12' \
   || gate "the test environment didn't install"
 check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$BUNDLE/hiroleague/hiroserver/uv.lock" "$TESTS/hiroserver/uv.lock"
+group "The suites"
 while IFS='|' read -r key name limit _ _; do
   step "$name" ok "" "$limit" "$PY" "$BUNDLE/suites.py" run "$TESTS" linux "$key"
 done < <(grep -v '^#' "$BUNDLE/areas/tests/suites.txt")

@@ -25,7 +25,8 @@ yet), run the checkout's own: `python <this hiroleague checkout>\build-kit\work\
 3. **Wait for his OK.** It covers that list only: a machine, an area or an environment changed means the list again.
 4. **Start it** in a background Bash, its output in a log:
    `mkdir -p C:/hiro/logs/lab && hiro-work lab run <the same list> > C:/hiro/logs/lab/<run's time>.log 2>&1`. Read the log's first lines once to
-   see it started (the run's id), say so in a line, and don't poll: the Bash says when it ends.
+   see it started (the run's id), say so in a line with where Michel watches it live (CodeHiro, Work › Lab, the
+   run's own page), and don't poll: the Bash says when it ends.
 5. **When it ends:** "The report", below.
 
 ## A schedule

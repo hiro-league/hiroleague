@@ -7,7 +7,8 @@
 #
 # Its own steps (the image, the machine made, its address, SSH, cloud-init, the bundle in, the results out, the
 # machine removed) are the machine's: each is a line of results/steps.txt with the area `machine` (steps.sh's
-# format), before the steps run-linux.sh wrote inside, and a failed one ends the run here: fresh.py reads it as a
+# format), in the order they ran around the steps run-linux.sh wrote inside (those before it first, those after it
+# last: fresh.py tells the set-up from the end by that), and a failed one ends the run here: fresh.py reads it as a
 # machine fault. Runs as Michel's account through libvirt (the libvirt group: no sudo). It only ever makes, stops and
 # deletes what it names hiro-fresh-*: never another machine (Home Assistant's haos) or volume. One machine per call,
 # 2 CPUs and 4 GB, on libvirt's NAT network (default): the house's LAN never sees it. Machines run side by side there:
@@ -32,6 +33,8 @@ NAME="${HIRO_FRESH_NAME:?fresh.py names the core: machines.py}"  # the core's na
 SSH_OPTS=(-i "$HERE/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5
           -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 STEPS="$HERE/machine-steps.txt"  # until the results are out; then results/steps.txt, the machine's steps first
+END_STEPS="$HERE/machine-end.txt"  # its own steps after the run inside, until the results are out: they go last
+MSTAGE=setup  # where its own steps sit in the machine's flow: before the run inside (setup), then after it (end)
 IP=""
 
 say() { printf '[simone] %s\n' "$*"; }
@@ -40,7 +43,11 @@ v() { virsh -q -c "$CONN" "$@"; }
 [[ "$VM" == hiro-fresh-* ]] || { echo "refusing a machine not named hiro-fresh-*: $VM" >&2; exit 2; }
 
 record() {  # area name ok seconds detail
-  printf '%s|%s|%s|%s|%s|\n' "$1" "$2" "$3" "$4" "${5//|//}" >>"$STEPS"
+  local to="$STEPS"
+  [ "$MSTAGE" = end ] && [ "$STEPS" = "$HERE/machine-steps.txt" ] && to="$END_STEPS"
+  printf '%s|%s|%s|%s|%s|\n' "$1" "$2" "$3" "$4" "${5//|//}" >>"$to"
+  # Its end for the lab's live events (steps.sh's line), saying where it sits: before the run inside, or after
+  printf '##lab|end|%s||%s|%s|%s|%s\n' "$MSTAGE" "${2//|//}" "$3" "$4" "${5//|//}"
 }
 
 # mstep <name> <command...>: one of the machine's own steps, timed (each command bounds its own time); its failure
@@ -48,6 +55,7 @@ record() {  # area name ok seconds detail
 mstep() {
   local name="$1"; shift
   local start=$SECONDS code=0
+  printf '##lab|start|%s||%s\n' "$MSTAGE" "${name//|//}"
   WHY=""  # a step's own words for its failure, when it has better ones than its exit code
   "$@" || code=$?
   local took=$((SECONDS - start))
@@ -63,11 +71,13 @@ mstep() {
   exit 1
 }
 
-# The run's steps in order, in results/steps.txt: the machine's own so far, then those run-linux.sh wrote inside
+# The run's steps in order, in results/steps.txt: the machine's own before the run inside, those run-linux.sh wrote
+# inside, then its own after it
 merge() {
   [ "$STEPS" = "$HERE/machine-steps.txt" ] || return 0
   mkdir -p "$HERE/results"
-  { cat "$STEPS"; cat "$HERE/results/steps.txt" 2>/dev/null || true; } >"$HERE/steps.tmp"
+  { cat "$STEPS"; cat "$HERE/results/steps.txt" 2>/dev/null || true; cat "$END_STEPS" 2>/dev/null || true; } \
+    >"$HERE/steps.tmp"
   mv "$HERE/steps.tmp" "$HERE/results/steps.txt"
   STEPS="$HERE/results/steps.txt"
 }
@@ -81,6 +91,7 @@ image_url() {
 }
 
 cleanup() {
+  MSTAGE=end  # the machine removed is its end, even after a set-up step failed
   merge
   if [ "$KEEP" = --keep ]; then
     say "Kept: $VM at ${IP:-?} (ssh ${SSH_OPTS[*]} person@${IP:-?}); remove it: virsh destroy $VM; virsh undefine $VM --nvram; virsh vol-delete $VM.qcow2 --pool $POOL; virsh vol-delete $VM-seed.iso --pool $POOL"
@@ -186,6 +197,7 @@ reachable() {  # ssh's exit code of the run inside: 255 is ssh's own, the connec
 }
 
 : >"$STEPS"
+: >"$END_STEPS"
 trap cleanup EXIT
 trap 'exit 143' TERM  # fresh.py's time limit for the whole machine: the cleanup above still runs
 
@@ -201,6 +213,7 @@ say "The run inside (its output below)"
 inside=0
 timeout -k 60 "$RUN_S" ssh "${SSH_OPTS[@]}" "person@$IP" \
   "HIRO_FRESH_NAME='$NAME' bash hiro-test/run-linux.sh \$HOME/hiro-test \$HOME/results '$AREAS'" </dev/null || inside=$?
+MSTAGE=end
 mstep "stayed reachable through its run" reachable "$inside"
 mstep "the results copied out" results_out
 merge

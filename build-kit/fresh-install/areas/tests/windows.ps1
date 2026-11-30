@@ -12,6 +12,7 @@ $script:CheckVars['suitesPy'] = $suitesPy
 
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # where uv's installer puts it; every step's process takes it
 $uv = 'where uv || powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+Set-Group 'The test environment'
 if (-not (Invoke-Step 'uv' ok '' 600 $uv)) { Skip-Rest "uv didn't install" }
 $copied = Test-Check "the core's tree copied out" 300 {
     robocopy C:\hiro-test\hiroleague $tests /E /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -27,6 +28,7 @@ Test-Check "the lock's versions" 120 {
     & $testsPy $suitesPy lock C:\hiro-test\hiroleague\hiroserver\uv.lock "$tests\hiroserver\uv.lock"
     ($LASTEXITCODE -eq 0)
 } | Out-Null
+Set-Group 'The suites'
 foreach ($line in (Get-Content 'C:\hiro-test\areas\tests\suites.txt')) {
     if (-not $line -or $line.StartsWith('#')) { continue }
     $key, $name, $limit = $line -split '\|'

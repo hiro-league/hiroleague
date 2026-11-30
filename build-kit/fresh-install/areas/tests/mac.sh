@@ -18,6 +18,7 @@ intel_overrides() {
 }
 export -f copy_core intel_overrides
 
+group "The test environment"
 step "uv" ok "" 600 sh -c 'command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
 check "the core's tree copied out" 300 copy_core || gate "the core's tree wasn't copied"
 ALLOW=()
@@ -29,6 +30,7 @@ step "test environment (uv sync)" ok "" 3600 sh -c 'cd "$TESTS/hiroserver" && uv
   || gate "the test environment didn't install"
 check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$BUNDLE/hiroleague/hiroserver/uv.lock" \
   "$TESTS/hiroserver/uv.lock" ${ALLOW[@]+"${ALLOW[@]}"}  # an empty array under set -u: macOS's bash is 3.2
+group "The suites"
 while IFS='|' read -r key name limit _ _; do
   step "$name" ok "" "$limit" "$PY" "$BUNDLE/suites.py" run "$TESTS" mac "$key"
 done < <(grep -v '^#' "$BUNDLE/areas/tests/suites.txt")

@@ -44,6 +44,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    ``runs/<run>/report.md``, one table of systems by areas naming the commit and what the run downloaded, and
    ``run.json`` (with ``downloaded_mb``, what the package cache grew by, and ``machines_at``, when the bundle was
    ready: the next runs' lists read them, runs.py). Then the sweep again.
+7. **Live, on CodeHiro's Lab page:** the run, each machine's wait and part, and each step with its stage and its
+   group are sent as they happen, on hiro-work's events (lab_events.py); a machine's end carries every step, a failed
+   one with its last log lines, secrets taken out.
 
 ``--keep`` keeps each machine after its run, to look inside, with its lease: no other run takes it until it is
 released (``hiro-work lab release <machine>``), which makes it fresh.
@@ -80,11 +83,12 @@ import time
 import traceback
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import IO
 
+import lab_events as ev
 import machines as m
 from runs import when
 
@@ -163,9 +167,14 @@ def stream(cmd: list[str], *, limit_s: float | None = None, **kw) -> int:
         if timer:
             timer.daemon = True
             timer.start()
+        part = _part.get()
         try:
             for line in proc.stdout:
-                say(line.rstrip("\n"))
+                said = ev.parse_marker(line)
+                if said is None:
+                    say(line.rstrip("\n"))
+                elif part is not None:  # a step's start or end inside the machine: the lab's live event, not a line
+                    part.said(said)
             code = proc.wait()
         finally:
             if timer:
@@ -187,6 +196,8 @@ class Step:
     detail: str
     log: str  # relative to the machine's folder
     tests: dict | None = None  # a test suite's results, when the step ran one (suites.py: ``<its log>.tests.json``)
+    group: str = ""  # its group inside its area, for people (steps.sh's ``group``); '' for the machine's own
+    stage: str = ""  # where it sits in the machine's flow (lab_events.py): setup, probe, an area, end
 
 
 def outcome_of(area: str, ok: str) -> str:
@@ -211,24 +222,26 @@ def suite_results(log: Path) -> dict | None:
 
 
 def read_steps(path: Path, folder: str) -> list[Step]:
-    """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log``), their logs relative to
-    the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it wrote) is
-    left out. A step that ran a test suite carries its results, and says them in its detail."""
+    """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log|group``), their logs
+    relative to the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it
+    wrote) is left out; a line with no group (a bundle from before groups) has none. A step that ran a test suite
+    carries its results, and says them in its detail."""
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
         return []
     steps: list[Step] = []
     for line in text.splitlines():
-        parts = line.rstrip("\r").split("|", 5)
-        if len(parts) != 6 or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
+        parts = line.rstrip("\r").split("|", 6)
+        if len(parts) not in (6, 7) or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
             continue
-        area, name, ok, seconds, detail, log = parts
+        area, name, ok, seconds, detail, log = parts[:6]
+        group = parts[6] if len(parts) == 7 else ""
         tests = suite_results(path.parent / log) if log else None
         if tests is not None:
             detail = tests.get("summary") or f"{detail}; its tests' results unreadable ({tests.get('unreadable')})"
         steps.append(Step(area, name, outcome_of(area, ok), int(seconds), detail,
-                          f"{folder}/{log}" if log else "output.log", tests))
+                          f"{folder}/{log}" if log else "output.log", tests, group))
     return steps
 
 
@@ -244,16 +257,35 @@ class Part:
     dir: Path  # the machine's folder
     results: Path  # where the machine's results land
     steps: list[Step | None] = field(default_factory=list)  # None: where the machine's own file goes
+    machine: str = ""  # its name and which try this is, for the lab's events
+    attempt: int = 1
+
+    def stage(self) -> str:
+        """Where a runner's step sits: before the machine ran (setup), or after (end)."""
+        return ev.END if None in self.steps else ev.SETUP
 
     def record(self, name: str, ok: bool, seconds: float, detail: str) -> None:
         self.steps.append(Step(MACHINE_AREA, name, PASSED if ok else MACHINE_FAULT, int(seconds), detail,
-                               "output.log"))
+                               "output.log", stage=self.stage()))
+        ev.send(ev.STEP, "end", machine=self.machine, attempt=self.attempt, stage=self.stage(), group="", name=name,
+                outcome=PASSED if ok else MACHINE_FAULT, seconds=int(seconds), detail=detail)
         say(f"{'PASS' if ok else 'FAIL'} {name}: {detail}" + ("" if ok else " (a machine fault)"))
+
+    def said(self, line: dict) -> None:
+        """A step's start or end the machine said on its output (steps.sh, steps.ps1): the lab's live event."""
+        where = {"machine": self.machine, "attempt": self.attempt, "stage": ev.inside_stage(line["area"]),
+                 "group": line["group"], "name": line["name"]}
+        if line["phase"] == "start":
+            ev.send(ev.STEP, "start", **where)
+        else:
+            ev.send(ev.STEP, "end", **where, outcome=ev.outcome_of(line["area"], line["ok"]), seconds=line["seconds"],
+                    detail=line["detail"])
 
     @contextlib.contextmanager
     def life(self, name: str) -> Iterator[None]:
         """One of the machine's own steps on the runner's side: timed, and its failure a machine fault."""
         start = time.monotonic()
+        ev.send(ev.STEP, "start", machine=self.machine, attempt=self.attempt, stage=self.stage(), group="", name=name)
         try:
             yield
         except subprocess.TimeoutExpired as e:
@@ -288,13 +320,31 @@ class Part:
                 raise SystemExit("it stopped before its end: the machine went away, or its run script stopped (see "
                                  "output.log)")
 
+    def inside_steps(self) -> list[Step]:
+        """The steps the machine's results hold, each in its stage. A machine step with no log of its own is a host's
+        (simone-vm.sh's: the machine made, the results out): before the first step with a log it is the set-up, after
+        it the end; the probe's steps and the areas' have logs."""
+        out: list[Step] = []
+        began = False
+        for s in self.machine_steps():
+            if s.area == MACHINE_AREA and s.log == "output.log":
+                out.append(replace(s, stage=ev.END if began else ev.SETUP))
+                continue
+            began = True
+            out.append(replace(s, stage=ev.inside_stage(s.area)))
+        return out
+
     def all_steps(self) -> list[Step]:
         out: list[Step] = []
         for s in self.steps:
-            out.extend(self.machine_steps() if s is None else [s])
+            out.extend(self.inside_steps() if s is None else [s])
         if None not in self.steps:
-            out.extend(self.machine_steps())
+            out.extend(self.inside_steps())
         return out
+
+
+# The part of the run this thread is in, so the machine's start and end lines (``stream``) go to its events
+_part: contextvars.ContextVar[Part | None] = contextvars.ContextVar("part", default=None)
 
 
 # --- before the run ------------------------------------------------------------------------------------------------
@@ -639,7 +689,8 @@ def run_simone(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -
     assert r.tar is not None
     with part.life("the bundle copied to Simone"):
         # A second try starts clean: the first's results are in try-1 on the PC
-        run(["ssh", SIMONE, f"rm -rf {remote}/results {remote}/machine-steps.txt; mkdir -p {remote}"], timeout=60)
+        run(["ssh", SIMONE, f"rm -rf {remote}/results {remote}/machine-steps.txt {remote}/machine-end.txt; "
+                            f"mkdir -p {remote}"], timeout=60)
         run(["scp", "-q", str(r.tar), str(HERE / "simone-vm.sh"), f"{SIMONE}:{remote}/"], timeout=1800)
     part.inside()
     say(f"Simone: {machine.name} in a throwaway machine (its output below)")
@@ -789,9 +840,10 @@ def run_simone_windows(r: Run, machine: m.Machine, areas: tuple[str, ...], part:
 # --- one machine's part of the run ---------------------------------------------------------------------------------
 
 
-def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: Path) -> list[Step]:
+def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: Path, attempt: int = 1) -> list[Step]:
     """One try of the machine's part of the run: every step, in order (a machine fault among them ended it)."""
-    part = Part(machine_dir, machine_dir / "results")
+    part = Part(machine_dir, machine_dir / "results", machine=machine.name, attempt=attempt)
+    token = _part.set(part)
     try:
         if machine.kind == "sandbox":
             run_windows(r, areas, part)
@@ -810,6 +862,8 @@ def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir:
     except Exception:  # noqa: BLE001 - the lab's own bug is no product failure; its traceback is in the output
         say(traceback.format_exc())
         part.record("the lab's runner", False, 0, "an unexpected error (its traceback is in output.log)")
+    finally:
+        _part.reset(token)
     return part.all_steps()
 
 
@@ -842,6 +896,38 @@ def machine_result(machine: m.Machine, areas: tuple[str, ...], tries: list[list[
     return result
 
 
+def event_steps(steps: list[dict], machine_dir: Path) -> list[dict]:
+    """A machine's steps as its end event carries them: a failed step with its last log lines, secrets taken out."""
+    return [{"stage": s.get("stage", ""), "group": s.get("group", ""), "step": s["step"], "outcome": s["outcome"],
+             "seconds": s["seconds"], "detail": s["detail"],
+             "tail": ev.tail(machine_dir / s["log"]) if s["outcome"] in (PRODUCT_FAILURE, MACHINE_FAULT) else ""}
+            for s in steps]
+
+
+def machine_end(result: dict, machine_dir: Path, *, kept: bool) -> dict:
+    """A machine's end event (lab_events.py): its outcome and every step of each try, the truth its live steps are
+    replaced by on the Lab page."""
+    first = result.get("first_try")
+    return ev.fit({"machine": result["machine"], "outcome": result["outcome"], "why": result["why"],
+                   "kept": kept and result["outcome"] != SKIPPED, "steps": event_steps(result["steps"], machine_dir),
+                   "first_try": event_steps(first["steps"], machine_dir) if first else None})
+
+
+def waiting(machine: m.Machine, wait: str, why: str, memory: dict | None = None) -> None:
+    """The queue's word that a machine waits, or that its host has the memory: the lab's event (machines.waits)."""
+    host = ({"host_free_mb": memory["available_mb"] - memory.get("promised_mb", 0),
+             "host_keeps_mb": memory["reserve_mb"]} if memory else {})
+    if wait == "ready":
+        if host:
+            ev.send(ev.MACHINE, "progress", machine=machine.name, state="memory", **host)
+        return
+    ev.send(ev.MACHINE, "progress", machine=machine.name, state="waiting", wait=wait,
+            why=why.removeprefix(f"{machine.name}: "), **host)
+
+
+m.waits = waiting
+
+
 def run_machine(r: Run, machine: m.Machine) -> dict:
     """One machine's part of the run, held through the queue, tried once more after a machine fault: its result."""
     machine_dir = r.dir / machine.name
@@ -854,6 +940,7 @@ def run_machine(r: Run, machine: m.Machine) -> dict:
             result = _run_held(r, machine, areas, machine_dir)
             write_json(machine_dir / "result.json", result)
             write_text(machine_dir / "result.md", machine_md(result, r.commit))
+            ev.send(ev.MACHINE, "end", **machine_end(result, machine_dir, kept=r.keep))
             return result
         finally:
             _out.reset(token)
@@ -865,21 +952,25 @@ def _run_held(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: P
         say(f"Skipped: {why}")
         return machine_result(machine, areas, [], skipped=why)
     tries: list[list[Step]] = []
+    asked = time.monotonic()
     try:
         with m.hold(machine, r.id, wait_s=r.wait_s, keep=r.keep):
+            ev.send(ev.MACHINE, "progress", machine=machine.name, state="running",
+                    waited_s=int(time.monotonic() - asked))
             say(f"{machine.name}: {machine.system}; areas: {', '.join(areas)}")
             tries.append(try_machine(r, machine, areas, machine_dir))
             if faulted(tries[0]) and r.keep:
                 say("A machine fault, and --keep: no second try, the machine is kept as it is to look inside")
             elif faulted(tries[0]) and again(machine, r.id, machine_dir, tries):
-                tries.append(try_machine(r, machine, areas, machine_dir))
+                tries.append(try_machine(r, machine, areas, machine_dir, attempt=2))
     except m.Skipped as e:
         say(f"Skipped: {e}")
         # The queue's words start with the machine's name, which the report already gives
         return machine_result(machine, areas, tries, skipped=str(e).removeprefix(f"{machine.name}: "))
     except m.HostAway as e:  # its host stopped answering for its leases: the machine's, never the product's
         say(f"Stopped: {e}")
-        step = Step(MACHINE_AREA, "its host answers for its lease", MACHINE_FAULT, 0, str(e), "output.log")
+        step = Step(MACHINE_AREA, "its host answers for its lease", MACHINE_FAULT, 0, str(e), "output.log",
+                    stage=ev.END if tries else ev.SETUP)
         if tries:
             tries[-1].append(step)
         else:
@@ -894,8 +985,7 @@ def again(machine: m.Machine, run_id: str, machine_dir: Path, tries: list[list[S
     try:
         if (machine_dir / "results").exists():
             (machine_dir / "results").rename(machine_dir / "try-1")
-        tries[0] = [Step(s.area, s.step, s.outcome, s.seconds, s.detail,
-                         "try-1/" + s.log.removeprefix("results/") if s.log.startswith("results/") else s.log)
+        tries[0] = [replace(s, log="try-1/" + s.log.removeprefix("results/") if s.log.startswith("results/") else s.log)
                     for s in tries[0]]
         m.make_fresh(machine, run_id)
     except (OSError, SystemExit, ValueError) as e:  # a results folder still in use, a machine that won't go back
@@ -1039,6 +1129,14 @@ def outcome_words(result: dict) -> str:
     return f"{PRODUCT_FAILURE}: {', '.join(failed)}" if failed else "skipped steps"
 
 
+def prepared_words(hosts: tuple[m.Host, ...], *, cache: bool) -> str:
+    """What the run did before any machine, for the Lab page."""
+    answered = [h.name for h in hosts if h.ssh]
+    words = ", ".join([*([f"{' and '.join(answered)} answered"] if answered else []), "swept", "the bundle built",
+                       *(["the package cache up"] if cache else ["no package cache (--fresh)"])])
+    return words[0].upper() + words[1:]
+
+
 def main(argv: list[str]) -> int:
     # Piped (hiro-work lab run into a log file), stdout on Windows is cp1252: the "→" of the run's first line crashed
     # it. The same as hiro-work's utf8_output
@@ -1057,6 +1155,8 @@ def main(argv: list[str]) -> int:
                              "the package cache on Simone, which downloads each file once)")
     parser.add_argument("--wait", type=float, default=m.WAIT_S / 60,
                         help=f"minutes a machine waits for its turn before it is skipped (default {m.WAIT_S // 60})")
+    parser.add_argument("--schedule", default="", help="the schedule that started it (hiro-work lab run --schedule): "
+                        "said on the Lab page; nothing else changes")
     args = parser.parse_args(argv)
     picked = m.pick(args.machines)
     areas = tuple(m.pick_areas([a.strip() for a in args.areas.split(",") if a.strip()]))
@@ -1080,6 +1180,13 @@ def main(argv: list[str]) -> int:
             "started_at": datetime.now().astimezone().isoformat(), "cache": cache}
     write_json(run_dir / "run.json", info)
     say(f"Run {run_dir.name}: {', '.join(x.name for x in picked)} × {', '.join(areas)} → {run_dir}")
+    # The Lab page's view of the run (lab_events.py): from here on, every step is sent as it happens
+    ev.current = ev.Events(run_dir.name)
+    prepared_from = time.monotonic()
+    ev.send(ev.RUN, "start", areas=list(areas), by="schedule" if args.schedule else "request",
+            schedule=args.schedule or None,
+            machines=[{"machine": x.name, "system": x.system, "host": x.host.name, "kind": x.kind,
+                       "memory_mb": x.memory_mb, "areas": [a for a in areas if a in x.areas]} for x in picked])
     cache_before: float | None = None
     try:
         if cache:
@@ -1096,9 +1203,12 @@ def main(argv: list[str]) -> int:
         info.update(ended=datetime.now().astimezone().isoformat(), stopped=f"before any machine: {why}")
         write_json(run_dir / "run.json", info)
         say(f"Nothing started: the check before the run failed ({why})")
+        ev.send(ev.RUN, "end", ok=False, stopped=f"Before any machine: {why}")
         return 1
     info["machines_at"] = datetime.now().astimezone().isoformat()  # the bundle's time, for the next runs' lists
     write_json(run_dir / "run.json", info)
+    ev.send(ev.RUN, "progress", prepared={"commit": info["commit"], "seconds": int(time.monotonic() - prepared_from),
+                                          "words": prepared_words(hosts, cache=cache)})
     r = Run(run_dir.name, run_dir, args.root, bundle, tar, args.keep, args.wait * 60, len(picked) > 1, areas,
             info["commit"])
     # One thread per lease: machines that hold different leases run side by side; those that share one take turns
@@ -1137,7 +1247,9 @@ def main(argv: list[str]) -> int:
     say("")
     say(text)
     say(f"Report: {run_dir / 'report.md'}")
-    return 0 if results and all(res["passed"] for res in results.values()) else 1
+    passed_all = bool(results) and all(res["passed"] for res in results.values())
+    ev.send(ev.RUN, "end", ok=passed_all, report="report.md")
+    return 0 if passed_all else 1
 
 
 if __name__ == "__main__":

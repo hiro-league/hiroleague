@@ -279,6 +279,12 @@ class Skipped(Exception):
     """A machine that never got its turn: its words say why."""
 
 
+def waits(machine: Machine, wait: str, why: str, memory: dict | None = None) -> None:
+    """Told when a machine starts waiting (``wait``: ``turn`` or ``memory``, ``why`` in words) and when its host's
+    memory is enough (``ready``); ``memory`` is the host's reading with its reserve (``reserve_mb``). fresh.py makes it
+    the lab's event for the Lab page (lab_events.py); nothing by default."""
+
+
 @contextlib.contextmanager
 def hold(machine: Machine, run: str, *, wait_s: float = WAIT_S, keep: bool = False,
          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> Iterator[None]:
@@ -303,6 +309,7 @@ def hold(machine: Machine, run: str, *, wait_s: float = WAIT_S, keep: bool = Fal
             raise Skipped(f"{why}; still not free after {waited(wait_s)}")
         if why != told:
             say(f"{why}: waiting for its turn")
+            waits(machine, "turn", why)
             told = why
         sleep(POLL_S)
     try:
@@ -315,6 +322,7 @@ def hold(machine: Machine, run: str, *, wait_s: float = WAIT_S, keep: bool = Fal
             m = host.call("memory", lease=name)
             free = m["available_mb"] - m["promised_mb"] - host.reserve_mb
             if free >= machine.memory_mb:
+                waits(machine, "ready", "", {**m, "reserve_mb": host.reserve_mb})
                 break
             why = (f"{machine.name}: {host.name} has {m['available_mb'] / 1024:.1f} GB free, "
                    + (f"{m['promised_mb'] / 1024:.1f} GB of it promised to machines starting before it, "
@@ -325,6 +333,7 @@ def hold(machine: Machine, run: str, *, wait_s: float = WAIT_S, keep: bool = Fal
                 raise Skipped(f"{why}; still short after {waited(wait_s)}")
             if told is None:
                 say(f"{why}: waiting for memory")
+                waits(machine, "memory", why, {**m, "reserve_mb": host.reserve_mb})
                 told = why
             sleep(POLL_S)
         yield

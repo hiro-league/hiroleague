@@ -27,6 +27,7 @@ $script:CheckFunctions += 'Test-Hello'
 # No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH it fails
 # ("Access is denied"); the installer then tries its second address, which hung past the limit once. A person's
 # terminal has a console, so this is the lab's own setting
+Set-Group 'The core'
 if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "$ProgressPreference=''SilentlyContinue''; irm https://astral.sh/uv/install.ps1 | iex"')) {
     Skip-Rest "uv didn't install"
 }
@@ -46,6 +47,7 @@ Test-Check 'service still runs after 60 s' 60 {
 } | Out-Null
 
 $env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the steps say: the service's data
+Set-Group 'Hello'
 Invoke-Step 'Hello 0.1.0 install' ok 'it runs and is paired' 900 "hiro extension install $hello\example_hello-0.1.0-py3-none-any.whl --approve" | Out-Null
 Test-Check 'Hello runs 0.1.0' 120 { Test-Hello '0.1.0' } | Out-Null
 Invoke-Step 'Hello 0.1.3 (goes back)' fails '' 900 "hiro extension upgrade example.hello $hello\example_hello-0.1.3-py3-none-any.whl" | Out-Null
@@ -57,6 +59,7 @@ Test-Check 'Hello runs 0.1.1' 120 { Test-Hello '0.1.1' } | Out-Null
 Invoke-Step 'Hello remove --purge' ok 'Removed' 600 'hiro extension remove example.hello --purge --yes' | Out-Null
 Test-Check 'Hello gone' 120 { Test-Hello 'gone' } | Out-Null
 
+Set-Group 'The channels'
 Invoke-Step 'WhatsApp install' ok 'Installed' 1800 'hiro extension install whatsapp' | Out-Null
 # The service's channels live in the Hiro home, never in its account's profile (ServiceProfiles), on its own Python
 Test-Check 'WhatsApp is in the Hiro home' 60 {
@@ -73,6 +76,7 @@ Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension in
 
 # A standard user's terminal on the service's data: told to run as an administrator (a test account of this
 # throwaway machine, its password made here and never kept)
+Set-Group 'A standard user'
 Test-Check 'a standard user is told to be an administrator' 300 {
     $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
     $plain = [Guid]::NewGuid().ToString('N') + 'Aa1!'
@@ -116,6 +120,7 @@ Test-Check 'a standard user is told to be an administrator' 300 {
     (($text -replace '\s+', ' ') -match 'administrator terminal')
 } | Out-Null
 
+Set-Group 'The LAN name'
 Test-Check 'core announces its address' 120 { $out = & hiro logs search 'announcing on' --json | Out-String; $out; $out -match 'announcing on' } | Out-Null
 Test-Check "$Name.local resolves" 60 { $a = Resolve-DnsName "$Name.local" -Type A -ErrorAction Stop; $a | Out-String; [bool]$a } | Out-Null
 Test-Check "front door answers $Name.local" 60 {
@@ -128,6 +133,7 @@ Test-Check "front door answers $Name.local" 60 {
     "HTTP $code"
     ($code -ge 200 -and $code -lt 400)
 } | Out-Null
+Set-Group 'The logs'
 # read_logs.py judges both: anything the run didn't cause on purpose fails (uv's Python, the one the core runs on)
 $readLogs = 'uv run --no-project --python 3.12 python C:\hiro-test\read_logs.py'
 Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since 2h --json | $readLogs problems" | Out-Null

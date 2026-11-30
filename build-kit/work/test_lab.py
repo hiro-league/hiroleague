@@ -41,7 +41,7 @@ def test_a_scheduled_run_runs_its_list_and_nothing_added(tmp_path, monkeypatch) 
     a = parse("run", "--schedule", "night")
     picked, areas = lab.the_list(a)
     assert [x.name for x in picked] == ["mac"] and areas == ["install"] and a.env == 2
-    assert lab.run_command(a)[6:] == ["mac", "--areas", "install", "--wait", "60"]
+    assert lab.run_command(a)[6:] == ["mac", "--areas", "install", "--wait", "60", "--schedule", "night"]
     for more in (["debian-13"], ["--areas", "tests"], ["--keep"], ["--env", "0"], ["--fresh"], ["--wait", "5"]):
         with pytest.raises(lab.hw.Stop, match="nothing added"):
             lab.the_list(parse("run", *more, "--schedule", "night"))

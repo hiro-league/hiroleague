@@ -126,7 +126,9 @@ def run_command(a) -> list[str]:
     """What ``lab run`` runs, in the environment's hiroleague checkout."""
     return ["uv", "run", "--project", "hiroserver", "python", "build-kit/fresh-install/fresh.py", *a.machines,
             "--areas", a.areas or "install", *(["--keep"] if a.keep else []), *(["--fresh"] if a.fresh else []),
-            *(["--wait", str(a.wait)] if a.wait is not None else [])]
+            *(["--wait", str(a.wait)] if a.wait is not None else []),
+            # Who started it, for the Lab page: a schedule by its name (a request names none)
+            *(["--schedule", a.schedule] if getattr(a, "schedule", None) else [])]
 
 
 def cmd_run(a) -> int:
@@ -214,7 +216,10 @@ def cmd_sweep(a) -> int:
 
 
 def cmd_release(a) -> int:
-    return queue().main(["release", a.machine])
+    code = queue().main(["release", a.machine])
+    if code == 0:  # the Lab page shows the machine free again (fresh-install/lab_events.py)
+        hw.event(step="lab-release", phase="end", machine=a.machine)
+    return code
 
 
 def add_parser(sub) -> None:

@@ -49,6 +49,7 @@ lan_name_checks() {
 
 if [ "$PART" = path ]; then
   HELLO="$BUNDLE/hello"
+  group "The core"
   step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
   if [ "$INTEL" = yes ]; then
     # torch and onnxruntime no longer ship for an Intel Mac either: the test takes their last Intel builds (local AI
@@ -66,6 +67,7 @@ if [ "$PART" = path ]; then
   [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
   check "service still runs after 60 s" 60 service_runs_once
 
+  group "Hello"
   step "Hello 0.1.0 install" ok "it runs and is paired" 900 hiro extension install "$HELLO/example_hello-0.1.0-py3-none-any.whl" --approve
   check "Hello runs 0.1.0" 120 hello_is 0.1.0
   step "Hello 0.1.3 (goes back)" fails "" 900 hiro extension upgrade example.hello "$HELLO/example_hello-0.1.3-py3-none-any.whl"
@@ -77,13 +79,16 @@ if [ "$PART" = path ]; then
   step "Hello remove --purge" ok "Removed" 600 hiro extension remove example.hello --purge --yes
   check "Hello gone" 120 hello_is gone
 
+  group "The channels"
   step "WhatsApp install" ok "Installed" 1800 hiro extension install whatsapp
   step "WhatsApp upgrade" ok "Upgraded" 1800 hiro extension upgrade whatsapp
   step "WhatsApp remove" ok "Removed" 600 hiro extension remove whatsapp
   step "devices refused" fails "comes with the core" 300 hiro extension install devices
 
+  group "The LAN name"
   check "core announces its address" 120 sh -c 'hiro logs search "announcing on" --json | grep -m1 "announcing on"'
   lan_name_checks ""
+  group "The logs"
   check "problems in the logs" 300 sh -c "hiro logs problems --since 2h --json | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' problems"
   check "service log has no error" 300 sh -c "sudo cat '$SERVICE_LOG' | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' service"
   if [ -z "$SKIP_WHY" ]; then
@@ -93,6 +98,7 @@ if [ "$PART" = path ]; then
 else
   # --- after the restart: launchd started the core by itself (RunAtLoad), as a new process, and it serves its name
   sleep 45  # SSH answers before the core has announced its name
+  group "After the restart"
   check "core back after the restart" 120 core_is_back
   lan_name_checks " after the restart"
   # From the boot exactly (an ISO time): the first part's problems stay its own step's
