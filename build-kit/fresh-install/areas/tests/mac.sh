@@ -9,7 +9,7 @@ PY="$TESTS/hiroserver/.venv/bin/python"
 export TESTS
 export UV_HTTP_TIMEOUT=1800  # the cache answers a first download only once it has it all
 
-copy_core() { rm -rf "$TESTS" && cp -R "$BUNDLE/hiroleague" "$TESTS" && du -sh "$TESTS"; }
+copy_core() { rm -rf "$TESTS" && cp -R "$CORE_CODE" "$TESTS" && du -sh "$TESTS"; }
 # torch and onnxruntime no longer ship for an Intel Mac (run-mac.sh, INTEL): the test environment takes their last
 # Intel builds, as the install area's core does, so the lock's check allows those two
 intel_overrides() {
@@ -28,7 +28,7 @@ if [ "$INTEL" = yes ]; then
 fi
 step "test environment (uv sync)" ok "" 3600 sh -c 'cd "$TESTS/hiroserver" && uv sync --python 3.12' \
   || gate "the test environment didn't install"
-check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$BUNDLE/hiroleague/hiroserver/uv.lock" \
+check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$CORE_CODE/hiroserver/uv.lock" \
   "$TESTS/hiroserver/uv.lock" ${ALLOW[@]+"${ALLOW[@]}"}  # an empty array under set -u: macOS's bash is 3.2
 group "The suites"
 while IFS='|' read -r key name limit _ _; do

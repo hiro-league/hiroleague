@@ -5,7 +5,6 @@
 # The Sandbox's account is an administrator, so no prompt is asked (the prompt itself is proven on the PC).
 $Name = $env:HIRO_FRESH_NAME  # the core's own name, the machine's (machines.py): <name>.local
 $hello = 'C:\hiro-test\hello'
-$core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
 $channels = 'C:\ProgramData\HiroLeague\channels'
 $profileTool = 'C:\Windows\ServiceProfiles\hiro\AppData\Roaming\uv\tools\hiro-channel-whatsapp'
@@ -32,8 +31,13 @@ if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "$Pr
     Skip-Rest "uv didn't install"
 }
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
-if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $core")) { Skip-Rest "the core didn't install" }
-if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from $core --name $Name")) {
+if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $CoreInstall")) { Skip-Rest "the core didn't install" }
+$script:CheckVars['coreVersion'] = $CoreVersion
+Test-Check "the core says its packages' version" 60 {
+    $tools = (& uv tool dir).Trim()
+    (& (Join-Path $tools 'hiroleague\Scripts\python.exe') -c 'import hirocli; print(hirocli.__version__)').Trim() -eq $coreVersion
+} | Out-Null
+if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name")) {
     Skip-Rest "the service didn't install"
 }
 if (-not $script:SkipWhy) { Start-Sleep -Seconds 60 }  # a service that fails at start restarts every few seconds in this time

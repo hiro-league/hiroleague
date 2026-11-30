@@ -126,6 +126,7 @@ from .extension_starter import ExtensionStarter
 from .request_handler import CALLER_CHANNEL, CALLER_EXTENSION, RequestHandler
 
 if TYPE_CHECKING:
+    from ..domain.channel_config import ChannelConfig
     from .server_context import ServerContext
 
 log = Logger.get("EXTENSIONS")
@@ -218,6 +219,9 @@ class ExtensionManager:
         self._listen_error: str | None = None
         connect_host = DEFAULT_LOCALHOST if self._host in ("", "0.0.0.0", "::") else self._host  # noqa: S104 — compared, not bound
         self._starter = ExtensionStarter(ctx, f"ws://{connect_host}:{self._port}")
+        # One start at a time: a start runs in a thread, so an activate during the first start can't start a second
+        # process of the same plugin.
+        self._starting = asyncio.Lock()
 
     def set_chat_handler(self, handler: ChatHandler) -> None:
         """Where relayed chat goes (CommunicationManager.receive); set once both exist."""
@@ -474,13 +478,19 @@ class ExtensionManager:
 
     async def activate(self, channel_name: str) -> None:
         """Start a configured channel plugin live. No-op if it already runs."""
-        if self._starter.running(channel_name):
-            log.info(f"Extension already running — {channel_name}")
-            return
-        cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, channel_name)
-        if cfg is None:
-            raise ValueError(f"Channel '{channel_name}' is not configured.")
-        self._starter.start(cfg, self._new_start_code(channel_name))
+        async with self._starting:
+            if self._starter.running(channel_name):
+                log.info(f"Extension already running — {channel_name}")
+                return
+            cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, channel_name)
+            if cfg is None:
+                raise ValueError(f"Channel '{channel_name}' is not configured.")
+            await self._start(cfg)
+
+    async def _start(self, cfg: ChannelConfig) -> None:
+        """Start one plugin's process, in a thread: on a fresh Windows, starting a never-run .exe waits for Defender's
+        scan inside CreateProcess, which held the loop 10 s at the core's first start (the lab, Nov 30, 2026)."""
+        await asyncio.to_thread(self._starter.start, cfg, self._new_start_code(cfg.name))
 
     async def deactivate(self, channel_name: str) -> None:
         """Stop a running channel plugin live: ``extension.stop``, then close its connection so nothing more it sends
@@ -500,8 +510,9 @@ class ExtensionManager:
         if not channels:
             log.warning("No enabled channel plugins configured")
             return
-        for cfg in channels:
-            self._starter.start(cfg, self._new_start_code(cfg.name))
+        async with self._starting:
+            for cfg in channels:
+                await self._start(cfg)
 
     async def _stop_started(self) -> None:
         for conn in [c for c in self._connections.values() if c.started_by_core]:
@@ -628,7 +639,7 @@ class ExtensionManager:
         if extension.started_by_core and (info.config_schema is not None or info.capabilities is not None):
             await asyncio.to_thread(self._save_descriptor, extension.name, info)
 
-        from .. import __version__
+        from ..domain import core_version
 
         await ws.send(
             json.dumps(
@@ -637,7 +648,9 @@ class ExtensionManager:
                     "extension_id": extension.extension_id,
                     "core": {
                         "name": "HiroLeague",
-                        "version": __version__,
+                        # Versioning: its version and build, and the release in which the kits last changed: an
+                        # app says from it whether it is behind (as core.info answers)
+                        **core_version.said(),
                         "workspace": self._ctx.workspace_name,
                         # Phase 7b: the admin's web port, for an extension's links into the core's admin.
                         "admin_port": self._ctx.config.admin_port,

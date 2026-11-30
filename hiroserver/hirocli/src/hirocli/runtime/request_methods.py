@@ -338,11 +338,11 @@ async def handle_files_get(params: dict[str, Any], ctx: RequestContext) -> None:
 async def handle_core_info(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     """The core's name and version — an extension's first call (Phase 3's test call)."""
     del params
-    from .. import __version__
+    from ..domain import core_version
 
     return {
         "name": "HiroLeague",
-        "version": __version__,
+        **core_version.said(),  # its version and build, and the release in which the kits last changed
         "workspace": ctx.server_ctx.workspace_name,
         # Phase 7b: the admin's web port, so an extension can link to the core's admin (its Edit links).
         "admin_port": ctx.server_ctx.config.admin_port,

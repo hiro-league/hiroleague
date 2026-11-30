@@ -259,9 +259,10 @@ def deploy_files(tmp_path, monkeypatch):
     monkeypatch.setattr(hw, "LOGS", tmp_path)
     monkeypatch.setattr(hw, "EVENTS", tmp_path / "events.jsonl")
     monkeypatch.setattr(tr, "LOCK", tmp_path / "run" / "deploy.lock")
-    monkeypatch.setattr(tr, "gather", lambda repos: [])
+    monkeypatch.setattr(tr, "gather", lambda repos: ([], {}))
     monkeypatch.setattr(tr, "make_plan", lambda facts: tr.Plan(push=["codehiro"], first=[], then=["codehiro"], stops={}))
-    monkeypatch.setattr(tr, "show", lambda out, facts, plan: None)
+    monkeypatch.setattr(tr, "plan_releases", lambda facts, plan, server: tr.Releasing())
+    monkeypatch.setattr(tr, "show", lambda out, facts, plan, rels=None: None)
 
     def deploy(out, task, facts, plan):
         clock["now"] += 30
@@ -356,7 +357,7 @@ def test_the_deploy_moves_plan_phases_live_with_what_it_read_and_what_runs_it(de
     calls = []
     monkeypatch.setattr(plan, "went_live", lambda heads, live: calls.append((heads, live)) or ["Plan X: moved"])
     monkeypatch.setattr(tr, "task_id", lambda now: "deploy-live")
-    monkeypatch.setattr(tr, "gather", lambda repos: [facts("codehiro")])
+    monkeypatch.setattr(tr, "gather", lambda repos: ([facts("codehiro")], {}))
     monkeypatch.setattr(tr, "run_deploy", lambda out, task, facts, plan: [tr.Result("codehiro", deployed=True)])
     run_here()
     assert calls == [({"codehiro": "h"}, {"codehiro"})]
@@ -373,20 +374,33 @@ def test_the_deploy_moves_plan_phases_live_with_what_it_read_and_what_runs_it(de
 def test_a_packaged_app_has_no_hook_and_says_what_runs_in_its_version():
     assert tr.DEPLOY["codehiro"] == tr.PACKAGE and tr.DEPLOY["homehiro"] == tr.APP
     assert tr.runs_commit(tr.PACKAGE, "0.1.523+g1a2b3c4d5") == "1a2b3c4d5"
+    assert tr.runs_commit(tr.PACKAGE, "0.2.0+b1") == "v0.2.0"  # a release: its tag names the commit
     assert tr.runs_commit(tr.PACKAGE, "0.1.0") is None  # installed by hand from a build that names no commit
     assert tr.runs_commit(tr.PACKAGE, "none") is None
 
 
-def test_each_deploy_of_a_packaged_app_is_newer_and_names_its_commit():
-    assert tr.package_version("0.1.0", 523, "1a2b3c4d5e6f") == "0.1.523+g1a2b3c4d5"
-    assert tr.package_version("2.7.4", 9, "abcdef0123") == "2.7.9+gabcdef012"
-    with pytest.raises(hw.Stop):
-        tr.package_version("", 1, "abc")
-    text = '[project]\nname = "codehiro"\nversion = "0.1.0"\n\n[tool.ruff]\ntarget-version = "py312"\n'
-    assert 'version = "0.1.7+gabc"' in tr.stamped(text, "0.1.7+gabc")
-    assert 'target-version = "py312"' in tr.stamped(text, "0.1.7+gabc")  # only the project's version line
-    with pytest.raises(hw.Stop):
-        tr.stamped("[project]\nname = 'x'\n", "1.0.1")
+def test_each_deploy_of_a_packaged_app_takes_the_version_rules_version_of_its_commit(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True,
+                               check=True).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "backend").mkdir()
+    pyproject = '[project]\nname = "codehiro"\nversion = "0.2.0"\n'
+    (tmp_path / "backend" / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+    head = git("rev-parse", "HEAD")
+    (tmp_path / "backend" / "pyproject.toml").write_text("edited, never built", encoding="utf-8")
+    # The commit alone, its uncommitted edits left out: a dev build that names it, which runs_commit reads back
+    version = tr.release_of(tmp_path, "app", head)
+    assert version == f"0.2.0.dev1+g{head[:9]}" and tr.runs_commit(tr.PACKAGE, version) == head[:9]
+    git("tag", "v0.2.0")
+    assert tr.release_of(tmp_path, "app", head) == "0.2.0+b1"  # a release: phase 3's tag
+    # ...which runs_commit reads back as the tag, and the deploy's rev-parse as the commit
+    assert git("rev-parse", f"{tr.runs_commit(tr.PACKAGE, '0.2.0+b1')}^{{commit}}") == head
 
 
 def test_a_packaged_deploy_counts_only_when_the_core_says_the_new_version_runs():
@@ -409,3 +423,96 @@ def test_a_packaged_app_simones_core_hasnt_installed_is_left_out_of_the_deploy(t
     f = tr.read_facts("codehiro", {"codehiro-runs": "none"})
     assert f.uninstalled and not f.live_lacks
     assert tr.make_plan([f]).deploys == []
+
+
+# ------------------------------------------------------------------------------------------- the releases
+
+
+def _git(d, *a):
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t", *a], capture_output=True,
+                          text=True, encoding="utf-8", check=True).stdout.strip()
+
+
+def _repo(d, path, text):
+    d.mkdir(parents=True)
+    _git(d, "init", "-q", "-b", "main")
+    (d / path).parent.mkdir(parents=True, exist_ok=True)
+    (d / path).write_text(text, encoding="utf-8")
+    _git(d, "add", "-A")
+    _git(d, "commit", "-q", "-m", "first")
+    return _git(d, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def two_repos(tmp_path, monkeypatch):
+    """env0's hiroleague released as 0.3.0 (and running it), a newer untagged commit, and homehiro with one commit."""
+    monkeypatch.setattr(hw, "ROOT", tmp_path)
+    monkeypatch.setattr(hw, "EVENTS", tmp_path / "logs" / "events.jsonl")
+    monkeypatch.setattr(hw, "TASKS", tmp_path / "tasks")
+    monkeypatch.setattr(tr, "NOTES", tmp_path / "releases")
+    core = tmp_path / "env0" / "hiroleague"
+    live = _repo(core, "hiroserver/hiroleague/pyproject.toml", '[project]\nname = "hiroleague"\nversion = "0.3.0"\n')
+    _git(core, "tag", "v0.3.0")
+    (core / "ui-kit").mkdir()
+    (core / "ui-kit" / "a.ts").write_text("a", encoding="utf-8")
+    _git(core, "add", "-A")
+    _git(core, "commit", "-q", "-m", "a kit change")
+    app = _repo(tmp_path / "env0" / "homehiro", "backend/pyproject.toml", '[project]\nname = "h"\nversion = "0.1.0"\n')
+    return {"live": live, "newer": _git(core, "rev-parse", "HEAD"), "app": app}
+
+
+def written(repo: str, version: str, head: str, text: str = "No user-facing changes.") -> None:
+    """The notes the deploy's session wrote for a release."""
+    tr.NOTES.mkdir(parents=True, exist_ok=True)
+    (tr.NOTES / f"{repo}-{version}-{head[:9]}.md").write_text(text, encoding="utf-8")
+
+
+def test_a_release_whose_notes_arent_written_or_dont_read_stops_the_deploy_and_its_material_is_there(two_repos):
+    f = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
+    server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.0-{two_repos['live']}",
+              "hiroleague-checkout": two_repos["live"]}
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert "its release notes aren't written" in rels.stops["homehiro"][0]
+    assert tr.release.STANDARD in rels.stops["homehiro"][0]  # the stop names the standard's page on releases
+    assert (tr.NOTES / f"homehiro-0.1.0-{two_repos['app'][:9]}.material.md").exists()
+    written("homehiro", "0.1.0", two_repos["app"], "### New\n- x\n")
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert "line 1: 'New' is no kind of change" in rels.stops["homehiro"][0]
+    written("homehiro", "0.1.0", two_repos["app"], "### Added\n- **Rooms:** Each room shows who is home.\n")
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert not rels.stops and rels.releases["homehiro"].notes[0].kind == "Added"
+
+
+def test_an_app_built_with_a_newer_core_than_will_run_stops_the_deploy(two_repos):
+    written("homehiro", "0.1.0", two_repos["app"])
+    f = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
+    server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.0-{two_repos['live']}",
+              "hiroleague-checkout": two_repos["newer"]}  # Simone's checkout is past the core that runs
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert rels.releases["homehiro"].version.carried == "0.1.0+b1"
+    assert rels.releases["homehiro"].built_with == "0.3.1" and rels.core == "0.3.0"
+    assert "newer than the core that will run (0.3.0)" in rels.stops["homehiro"][0]
+    server["hiroleague-checkout"] = two_repos["live"]
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert not rels.stops and rels.releases["homehiro"].built_with == "0.3.0"
+
+
+def test_a_core_released_with_the_apps_is_what_they_are_built_with_and_the_others_are_behind(two_repos):
+    written("hiroleague", "0.3.1", two_repos["newer"])
+    written("homehiro", "0.1.0", two_repos["app"])
+    core = tr.Facts(repo="hiroleague", head=two_repos["newer"], live=two_repos["live"], live_lacks=["a kit change"])
+    app = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
+    rels = tr.plan_releases([core, app], tr.make_plan([core, app]), {})
+    assert (rels.core, rels.kits) == ("0.3.1", "0.3.1") and not rels.stops
+    assert rels.releases["homehiro"].built_with == "0.3.1"
+    assert ("nethiro", None) in rels.behind and all(a != "homehiro" for a, _ in rels.behind)
+
+
+def test_a_release_not_newer_than_what_runs_stops_the_deploy(two_repos):
+    core = tr.hw.repo_dir(0, "hiroleague")
+    _git(core, "tag", "v0.4.0", two_repos["live"])  # what runs is 0.4.0, the line says 0.3: a wrong line
+    f = tr.Facts(repo="hiroleague", head=two_repos["newer"], live=two_repos["live"], live_lacks=["a kit change"])
+    rels = tr.plan_releases([f], tr.make_plan([f]), {})
+    assert "release 0.3.1 isn't newer than the 0.4.0 that runs" in " ".join(rels.stops["hiroleague"])

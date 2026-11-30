@@ -21,8 +21,10 @@ export -f hello_is
 group "The core"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
 # The documented Linux install: the processor-only torch (uv's torch backend), never PyPI's with NVIDIA's ~2 GB
-step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --torch-backend cpu "$BUNDLE/hiroleague/hiroserver/hiroleague" \
+step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --torch-backend cpu \
+  --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
   || gate "the core didn't install"
+check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hiroleague/bin/python" -c "import hirocli; print(hirocli.__version__)")" = "$CORE_VERSION" ]'
 check "torch is the processor-only build" 120 sh -c '"$(uv tool dir)/hiroleague/bin/python" -c "import torch, sys; sys.exit(not torch.__version__.endswith(\"+cpu\"))" && ! ls -d "$(uv tool dir)"/hiroleague/lib/python3.12/site-packages/nvidia* >/dev/null 2>&1'
 # As a person does: `hiro service install` says to run it again through sudo, with its full path
 step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"

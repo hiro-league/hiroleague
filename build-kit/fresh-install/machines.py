@@ -98,9 +98,14 @@ class Host:
     def call(self, op: str, **kw) -> dict:
         if self.ssh is None:
             return lease.call(op, dir=self.leases, **kw)
-        out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.ssh, "python3", "-"],
-                             input=lease.remote_program(op, dir=self.leases, **kw), capture_output=True, text=True,
-                             encoding="utf-8", check=False, timeout=120)
+        try:
+            out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.ssh, "python3", "-"],
+                                 input=lease.remote_program(op, dir=self.leases, **kw), capture_output=True, text=True,
+                                 encoding="utf-8", check=False, timeout=120)
+        except subprocess.TimeoutExpired:
+            # A host too busy to answer is a host away: uncaught, it ended the machine's thread, which left no
+            # result in the report and kept its lease (Windows 10, with Simone's swap full)
+            raise HostAway(f"{self.name} didn't answer for its leases in 120 s (ssh {self.ssh})") from None
         try:
             answer = json.loads(out.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -130,6 +135,8 @@ SIMONE_HOST = Host("Simone", SIMONE_LEASES, reserve_mb=4096, ssh=SIMONE)
 AREAS = {
     "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path",
     "tests": "The core's own test suites, as the PC's check runs them, in a test environment of their own",
+    "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
+    "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
 }
 # The script an area has for each kind of machine (areas/<area>/<this>)
 AREA_SCRIPT = {"sandbox": "windows.ps1", "simone-windows": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh",
@@ -147,7 +154,7 @@ class Machine:
     # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
     core_name: str
     lab: bool = True  # in a run of ``all`` (the PC's Sandbox and WSL aren't: the lab's machines are on Simone)
-    areas: tuple[str, ...] = ("install", "tests")  # the test areas it can run
+    areas: tuple[str, ...] = ("install", "tests", "upgrade", "onboarding")  # the test areas it can run
     vm: KeptVM | None = None  # a simone-windows or mac machine's VM
 
     def lease(self, run: str) -> str:

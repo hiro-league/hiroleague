@@ -11,14 +11,16 @@
   import TableShell from '$kit/ui/table-shell.svelte';
   import { TABLE_GRID_ROW } from '$kit/ui/table-grid';
   import { dateTime } from '$kit/format/time';
-  import { hasSettings, statusTime } from '../shared/extension-rows';
+  import { numbersOf } from '$kit/components/version';
+  import { hasSettings, statusTime, versionWords } from '../shared/extension-rows';
   import type { ExtensionsController } from '../state/extensions-controller.svelte';
   import type { Installs } from '../state/installs.svelte';
 
   let { ctrl, inst }: { ctrl: ExtensionsController; inst: Installs } = $props();
 
-  // Installing apps: a To set column, and an installed app's state, start and stop, upgrade
-  const GRID = '1.6fr 90px 80px 1.3fr 100px 230px';
+  // Installing apps: a To set column, and an installed app's state, start and stop, upgrade. Versioning phase 2:
+  // the Version column also says what an app is built with, and whether it is behind or needs a newer core.
+  const GRID = '1.6fr 90px 150px 1.3fr 100px 230px';
   // ResourceView's shape: nothing to show yet reads as loading / failed; rows already held stay up while it reloads.
   const view = $derived({
     data: ctrl.rows.length || !(ctrl.loading || ctrl.error) ? ctrl.rows : null,
@@ -40,7 +42,7 @@
     quiet
   >
     {#snippet children()}
-      <TableShell layout="grid" minWidth={820} gridColumns={GRID} stickyHead>
+      <TableShell layout="grid" minWidth={890} gridColumns={GRID} stickyHead>
         {#snippet headRow()}
           <span>Name</span>
           <span>Kind</span>
@@ -66,7 +68,21 @@
                   {row.kind === 'channel' ? 'Channel' : 'App'}
                 </Badge>
               </span>
-              <span class="truncate font-mono text-xs text-muted-foreground">{installed?.version || row.version || '—'}</span>
+              <!-- Versioning: its version and build; an app's built-with release, and whether it is behind or needs a
+                   newer core (the core works them out) -->
+              <span class="grid min-w-0 gap-1">
+                <span class="truncate text-xs tabular-nums" title={row.version}>{versionWords(row)}</span>
+                {#if row.built_with}
+                  <span class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span class="truncate tabular-nums" title="Built with Hiro League {numbersOf(row.built_with)}">with {numbersOf(row.built_with)}</span>
+                    {#if row.needs_core}
+                      <Badge variant="outline" class="border-destructive/50 text-destructive" title="Built with Hiro League {row.needs_core}, newer than this core">Needs {row.needs_core}</Badge>
+                    {:else if row.behind}
+                      <Badge variant="outline" class="border-warning/50 text-warning" title="Hiro League's kits changed after {numbersOf(row.built_with)}: it takes them at its next deploy">Behind</Badge>
+                    {/if}
+                  </span>
+                {/if}
+              </span>
               <span class="grid min-w-0 gap-0.5">
                 <span class="flex items-center gap-2 text-sm">
                   <StatusDot tone={status.tone} />

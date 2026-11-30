@@ -6,18 +6,25 @@
 
 The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
 snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` and ``mac-26`` (the macOS Sequoia
-and Tahoe test VMs, put back to their snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default) and
-``tests`` (the core's own test suites, as the PC's check runs them: suites.py). ``hiro-work lab run`` runs this.
+and Tahoe test VMs, put back to their snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default),
+``tests`` (the core's own test suites, as the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its
+last release, the household kept) and ``onboarding`` (today's first setup in the terminal, CodeHiro paired through the
+core). ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
 1. **Before the run:** each host it needs answers (Simone over SSH) with the machines picked, the admin pages are
    built; then the sweep (machines.py: what earlier runs left, made fresh; old runs pruned), the package cache
    started. A check that fails starts nothing.
-2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
-   checkout's HEAD (``git archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels
-   (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the step contract
-   (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``).
+2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's packages at this
+   checkout's HEAD (``hiroleague/``: ``build-kit/package.py --core``, its committed code, nothing uncommitted, with
+   the admin pages this checkout built, every wheel stamped with HEAD's release, as the deploy installs them on
+   Simone), the same commit's code (``hiroleague-code/``: ``git archive``, for the tests area, which tests the code),
+   Hello's test wheels (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the
+   step contract (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the
+   last release's version for the upgrade area (``RELEASE``, the newest ``v*`` tag that PyPI holds, which it installs
+   from there); with the onboarding area, CodeHiro's wheels, built from the CodeHiro checkout beside this core at its
+   HEAD (``codehiro/``, its commit in ``codehiro/COMMIT``).
 3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
    row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
    its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within
@@ -90,10 +97,12 @@ from typing import IO
 
 import lab_events as ev
 import machines as m
+import suites
 from runs import when
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+CODEHIRO = REPO.parent / "codehiro"  # the CodeHiro checkout beside this core (the onboarding area pairs it)
 ADMIN_PAGES = Path("hiroserver/hirocli/src/hirocli/admin_svelte/static")
 UBUNTU = "Ubuntu-24.04"
 PERSON = "person"
@@ -245,6 +254,18 @@ def read_steps(path: Path, folder: str) -> list[Step]:
     return steps
 
 
+def suites_left_out(steps: list[Step]) -> list[Step]:
+    """A failed step for each suite of the tests area that has no step at all, when the area ran: its run script
+    stopped short of it, or passed over it. Skipped suites have their own line; without this, a script that errored
+    on every suite left only the area's set-up steps, which passed, and the area read as passed."""
+    if not any(s.area == "tests" for s in steps):
+        return []
+    have = {s.step for s in steps if s.area == "tests"}
+    return [Step("tests", x.step, PRODUCT_FAILURE, 0, "never ran: the area's script left it out (see output.log)",
+                 "output.log", stage=ev.inside_stage("tests"))
+            for x in suites.suites().values() if x.step not in have]
+
+
 class MachineFault(Exception):
     """One of the machine's own steps failed: its part of the run ends here, and is tried once more."""
 
@@ -332,7 +353,7 @@ class Part:
                 continue
             began = True
             out.append(replace(s, stage=ev.inside_stage(s.area)))
-        return out
+        return out + suites_left_out(out)
 
     def all_steps(self) -> list[Step]:
         out: list[Step] = []
@@ -470,7 +491,56 @@ BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "r
                   "suites.py")
 
 
-def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
+PYPI_CORE = "https://pypi.org/pypi/hiroleague/json"
+
+
+def newest_on_pypi(tags: list[str], on_pypi: set[str]) -> str | None:
+    """The newest of a commit's version tags (newest first) that PyPI holds, without its ``v``."""
+    return next((t.removeprefix("v") for t in tags if t.removeprefix("v") in on_pypi), None)
+
+
+def release_version() -> str:
+    """The core's last release on PyPI, which the upgrade area installs: the newest version tag this commit has that
+    PyPI holds (``v0.2.0`` is ``0.2.0``). A deploy tags its release (build-kit/work/release.py), and only some
+    releases are published to PyPI, so the newest tag alone may not be there."""
+    tags = run(["git", "-C", str(REPO), "tag", "--merged", "HEAD", "--list", "v[0-9]*", "--sort=-v:refname"],
+               capture_output=True, text=True).stdout.split()
+    with urllib.request.urlopen(PYPI_CORE, timeout=30) as answer:
+        on_pypi = set(json.load(answer)["releases"])
+    release = newest_on_pypi(tags, on_pypi)
+    if release is None:
+        raise SystemExit(f"None of this commit's releases ({', '.join(tags) or 'no v* tag'}) is on PyPI: the upgrade "
+                         "area installs the last one from there")
+    return release
+
+
+def _writable_then_again(func: Callable, path: str, _exc: BaseException) -> None:
+    """rmtree's retry for a read-only file (npm's, git's), which Windows refuses to delete."""
+    os.chmod(path, 0o700)
+    func(path)
+
+
+def build_codehiro(out: Path) -> str:
+    """CodeHiro's wheels (the app and the kits' it pins) in ``out``, built from its checkout's committed HEAD as its
+    deploy builds them (build-kit/package.py, its UI built by npm). Its tree is a copy beside this core, so its paths to
+    ../../hiroleague find this core's kits. Returns its commit."""
+    commit = run(["git", "-C", str(CODEHIRO), "rev-parse", "--short", "HEAD"], capture_output=True,
+                 text=True).stdout.strip()
+    work = REPO.parent / ".lab-codehiro"
+    if work.exists():
+        shutil.rmtree(work, onexc=_writable_then_again)
+    archive = run(["git", "-C", str(CODEHIRO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(work, filter="data")
+        run([sys.executable, str(REPO / "build-kit" / "package.py"), str(work), "--out", str(out)], cwd=REPO)
+    finally:  # the copy (its node_modules too) isn't kept beside the checkouts
+        shutil.rmtree(work, onexc=_writable_then_again)
+    (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
+    return commit
+
+
+def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] = ("install",)) -> str:
     """The bundle as it ships; returns the commit it holds."""
     commit = run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     dirty = run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"], capture_output=True,
@@ -478,14 +548,19 @@ def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
     if dirty:
         say(f"Note: this checkout has uncommitted changes; the bundle holds the commit {commit} only.")
     pages = REPO / ADMIN_PAGES
-    say(f"Bundle: the core at {commit}, its admin pages, Hello's wheels → {out}")
+    say(f"Bundle: the core's packages at {commit}, with its admin pages, its code, Hello's wheels → {out}")
+    python = sys.executable
+    run([python, str(REPO / "build-kit" / "package.py"), "--core", "--rev", "HEAD", "--admin-pages", str(pages),
+         "--out", str(out / "hiroleague")], cwd=REPO)
+    say(f"The core's packages carry {(out / 'hiroleague' / 'VERSION').read_text(encoding='utf-8').strip()}")
+    # The same commit's code: the tests area tests it (never the packages, which ship no tests), and the run's scripts
+    # come from it
     archive = run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
-    core = out / "hiroleague"
+    core = out / "hiroleague-code"
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(core, filter="data")
     shutil.copytree(pages, core / ADMIN_PAGES, dirs_exist_ok=True)
     hello = out / "hello"
-    python = sys.executable
     run([python, str(REPO / "build-kit" / "package.py"), str(REPO / "build-kit" / "test-app"), "--out", str(hello),
          "--ui-built"], cwd=REPO)
     run([python, str(REPO / "build-kit" / "test-app" / "variants.py"), "--out", str(hello)], cwd=REPO)
@@ -495,6 +570,10 @@ def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
         shutil.copy2(scripts / script, out / script)
     shutil.copytree(scripts / "areas", out / "areas")
     (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
+    if "upgrade" in areas:  # the release the upgrade area starts from
+        (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")
+    if "onboarding" in areas:  # the onboarding area pairs CodeHiro through the core
+        say(f"Bundle: CodeHiro at {build_codehiro(out / 'codehiro')}, from {CODEHIRO}")
     if close:
         (out / "CLOSE").write_text("close the machine when the run ends\n", encoding="utf-8")
     if cache:  # the run scripts point the machine's uv at the cache (--fresh: no file, the internet as a person's)
@@ -1194,7 +1273,7 @@ def main(argv: list[str]) -> int:
             start_cache()
             cache_before = cache_mb()
         kept_before = folder_mb(args.root / "downloads")
-        info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache)
+        info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache, areas=areas)
         if cache:  # the run copies these into the machine's downloads folder before the core installs
             for system in sorted({SYSTEM[x.kind] for x in picked}):
                 fill_downloads(args.root / "downloads", bundle / "downloads" / system, system)

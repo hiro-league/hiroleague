@@ -1,6 +1,8 @@
 abstract final class AppConstants {
   static const String appName = 'Hiro';
-  static const String appVersion = '0.1.0';
+  // The build's version, as the build kit's version rule works it out (dev.sh and `hiro-work up` pass it):
+  // 0.1.2+b3 for a release, 0.1.3.dev4+g1a2b3c4d5 for a dev build. "dev" when nothing passed it (a bare flutter run).
+  static const String appVersion = String.fromEnvironment('HIRO_VERSION', defaultValue: 'dev');
 
   // Layout
   static const double wideLayoutBreakpoint = 720.0;

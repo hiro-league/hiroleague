@@ -5,8 +5,9 @@
 #     run-windows.ps1 -Bundle <bundle folder> -Results <results folder> -Areas <areas, comma-separated>
 #                     -CoreName <the core's name: machines.py's row>
 #
-# The bundle is fresh.py's (hiroleague\, hello\, areas\), copied to C:\hiro-test. Each step's output goes to
-# <results>\logs\NN-<step>.log and its line to <results>\steps.txt (steps.ps1); fresh.py writes the result from them.
+# The bundle is fresh.py's (hiroleague\, hiroleague-code\, hello\, areas\), copied to C:\hiro-test. Each step's
+# output goes to <results>\logs\NN-<step>.log and its line to <results>\steps.txt (steps.ps1); fresh.py writes the
+# result from them.
 # <results>\started says the run began, <results>\finished that it reached its end.
 param(
     [Parameter(Mandatory = $true)][string]$Bundle,
@@ -56,6 +57,14 @@ if (Invoke-Probe $Bundle) {
         }
     }
     if ($ready) {
+        # The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release: what the
+        # areas install, as a person does ($CoreInstall: uv tool install's arguments). Its code is beside them, for the
+        # tests area (hiroleague-code\).
+        $script:Core = 'C:\hiro-test\hiroleague'
+        $script:CoreVersion = (Get-Content (Join-Path $Core 'VERSION') -TotalCount 1).Trim()
+        $script:CoreWheel = (Get-ChildItem (Join-Path $Core "hiroleague-$CoreVersion-*.whl") | Select-Object -First 1).FullName
+        $script:CoreInstall = "--find-links $Core --constraints $Core\hiro-constraints.txt `"$CoreWheel`""
+        $script:CoreCode = 'C:\hiro-test\hiroleague-code'
         foreach ($a in ($Areas -split ',')) {
             Set-Area $a
             . (Join-Path $Bundle "areas\$a\windows.ps1")

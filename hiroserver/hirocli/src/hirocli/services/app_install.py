@@ -31,6 +31,7 @@ from pathlib import Path
 from hiro_channel_sdk.constants import ENV_CORE_URL, ENV_PAIRING_CODE
 from hiro_channel_sdk.manifest import KIND_APP, MANIFEST_FILE, Manifest, render_manifest
 from hiro_commons.log import Logger
+from hiro_commons.versions import without_handed
 from hiro_commons.ports import port_free
 
 from .. import __version__
@@ -307,7 +308,7 @@ def release_env(folder: AppFolder, release: Path, workspace_path: Path) -> dict[
     """Where ``uv tool install`` puts a release, as the core's own deploy does: the tool's environment in
     ``<release>/tools``, its command in ``<release>/bin``, the app's own Python in its folder."""
     env = {
-        **os.environ,
+        **without_handed(dict(os.environ)),  # the app is another piece: it reads its own version, never the core's
         "UV_TOOL_DIR": str(release / "tools"),
         "UV_TOOL_BIN_DIR": str(release / "bin"),
         "UV_PYTHON_INSTALL_DIR": str(folder.root / "python"),  # the app's own Python, readable by its account

@@ -56,11 +56,14 @@ if [ "$PART" = path ]; then
     # isn't tested here). A Mac with Apple's chips installs the lock as is.
     printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
     step "core (uv tool install, Intel overrides)" ok "" 3600 uv tool install --python 3.12 \
-      --overrides "$BUNDLE/intel-mac-overrides.txt" "$BUNDLE/hiroleague/hiroserver/hiroleague" || gate "the core didn't install"
+      --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
+      || gate "the core didn't install"
   else
-    step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 "$BUNDLE/hiroleague/hiroserver/hiroleague" \
+    step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
+      --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
       || gate "the core didn't install"
   fi
+  check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hiroleague/bin/python" -c "import hirocli; print(hirocli.__version__)")" = "$CORE_VERSION" ]'
   # As a person does: `hiro service install` says to run it again through sudo, with its full path
   step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"
   step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" || gate "the service didn't install"
