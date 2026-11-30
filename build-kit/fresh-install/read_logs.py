@@ -21,6 +21,8 @@ EXPECTED = {
     "Memory service disabled": "a fresh machine has no AI keys yet",
     "no extraction model available": "a fresh machine has no AI keys yet",
     "No STT providers": "a fresh machine has no AI keys yet",
+    "`cryptography` because building from source is disabled": "an Intel Mac: CodeHiro's cryptography has no build for it (no Mac Hiro "
+                                              "League supports; the onboarding area expects it)",
     "macOS refused to delete it": "a Mac keeps a removed app's account unless the terminal has Full Disk Access (the "
                                   "removal says how to delete it)",
 }

@@ -139,6 +139,8 @@ SIMONE_HOST = Host("Simone", SIMONE_LEASES, reserve_mb=4096, ssh=SIMONE)
 AREAS = {
     "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path",
     "tests": "The core's own test suites, as the PC's check runs them, in a test environment of their own",
+    "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
+    "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
 }
 # The script an area has for each kind of machine (areas/<area>/<this>)
 AREA_SCRIPT = {"sandbox": "windows.ps1", "simone-windows": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh",
@@ -156,7 +158,7 @@ class Machine:
     # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
     core_name: str
     lab: bool = True  # in a run of ``all`` (the PC's Sandbox and WSL aren't: the lab's machines are on Simone)
-    areas: tuple[str, ...] = ("install", "tests")  # the test areas it can run
+    areas: tuple[str, ...] = ("install", "tests", "upgrade", "onboarding")  # the test areas it can run
     windows: WindowsVM | None = None  # a simone-windows machine's VM
 
     def lease(self, run: str) -> str:

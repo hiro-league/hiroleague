@@ -99,28 +99,33 @@ class AvahiPublisher:
 _SERVICE_TYPE = "_http._tcp.local."
 
 
+def _import_zeroconf() -> Any:
+    """python-zeroconf with its asyncio part, imported (raises ImportError where it isn't installed). Called in a
+    thread, never on the loop: a fresh install has no bytecode, so the first import compiles its 33 modules and
+    Windows Defender scans each; on a fresh Windows 11 it held the core's loop 6.7 s at its first start."""
+    import zeroconf
+    import zeroconf.asyncio  # noqa: F401 — imported here, off the loop, for sync()
+
+    return zeroconf
+
+
 class ZeroconfPublisher:
     """Windows and Mac: python-zeroconf inside the core, on the LAN address only."""
 
     def __init__(self, ip: str) -> None:
         self.ip = ip
         self.note = ""
+        self._zeroconf: Any = None  # the module, imported by the first sync()
         self._zc: Any = None
         self._infos: dict[str, Any] = {}
-        try:
-            import zeroconf  # noqa: F401 — present on Windows and Mac (the core's dependencies)
-        except ImportError:
-            self.note = "python-zeroconf isn't installed here, so names aren't announced on the LAN."
 
     @property
     def announced(self) -> set[str]:
         return set(self._infos)
 
     def _info(self, name: str) -> Any:
-        from zeroconf import ServiceInfo
-
         # One HTTP service per name, whose host is the name: announcing it announces the name's address.
-        return ServiceInfo(
+        return self._zeroconf.ServiceInfo(
             _SERVICE_TYPE,
             f"{name.replace('.', '-')}.{_SERVICE_TYPE}",
             port=80,
@@ -133,12 +138,17 @@ class ZeroconfPublisher:
         if self.note:
             log.warning(f"⚠️ Site names — {self.note}")
             return
-        if self._zc is None:
-            from zeroconf import IPVersion
-            from zeroconf.asyncio import AsyncZeroconf
-
+        if self._zeroconf is None:
             try:
-                self._zc = AsyncZeroconf(interfaces=[self.ip], ip_version=IPVersion.V4Only)
+                self._zeroconf = await asyncio.to_thread(_import_zeroconf)
+            except ImportError:
+                self.note = "python-zeroconf isn't installed here, so names aren't announced on the LAN."
+                log.warning(f"⚠️ Site names — {self.note}")
+                return
+        zeroconf = self._zeroconf
+        if self._zc is None:
+            try:
+                self._zc = zeroconf.asyncio.AsyncZeroconf(interfaces=[self.ip], ip_version=zeroconf.IPVersion.V4Only)
             except OSError as exc:
                 # The address isn't this machine's (the network changed), or port 5353 can't be opened.
                 self.note = f"Names can't be announced on {self.ip}: {exc.strerror or exc}."
@@ -151,14 +161,12 @@ class ZeroconfPublisher:
                 log.info(f"Site name no longer announced — {name}")
             except Exception as exc:  # noqa: BLE001 — one name's failure must not stop the rest; logged
                 log.warning(f"⚠️ Site name couldn't be withdrawn — {name}", error=str(exc), error_type=type(exc).__name__)
-        from zeroconf import NonUniqueNameException
-
         for name in sorted(names - set(self._infos)):
             info = self._info(name)
             try:
                 # Probing for the name takes a few seconds: on the loop, never blocking it.
                 await (await self._zc.async_register_service(info))
-            except NonUniqueNameException:
+            except zeroconf.NonUniqueNameException:
                 log.warning(f"⚠️ Site name not announced — {name}: another device on the LAN already answers to it")
                 continue
             except Exception:  # noqa: BLE001 — one name's failure must not stop the rest; logged with its traceback
