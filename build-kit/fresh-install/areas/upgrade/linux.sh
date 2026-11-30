@@ -13,20 +13,35 @@ COMMIT="$(tr -d '\r\n' <"$BUNDLE/COMMIT")"
 BEFORE="$RESULTS/household-on-$RELEASE.json"
 HOUSEHOLD="$BUNDLE/areas/upgrade/household.py"
 
+# 0.2.0 stores a key in the system's keyring; where none answers (a Linux server, the Mac's keychain over SSH) its error
+# message itself crashed (a TypeError, fixed since): a known issue of the release, after which the key is only in the
+# environment, as it was for a person there. The household then has no key to keep, and household.py asks for none
+release_key() {
+  out="$(env OPENAI_API_KEY=sk-lab-not-a-real-key hiro provider scan-env --import-keys 2>&1)"
+  printf '%s\n' "$out"
+  case "$out" in *"Imported 1"*) return 0 ;; esac
+  case "$out" in *"unexpected keyword argument 'provider_id'"*)
+    echo "a known issue of the release: no keyring answers here, and its error crashed; the key stays in the environment"
+    return 0 ;;
+  esac
+  return 1
+}
+export -f release_key
+
 check "no core left from an earlier area" 900 clear_core || gate "an earlier area's core couldn't be taken away"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
 # The documented Linux install: the processor-only torch, never PyPI's with NVIDIA's ~2 GB
 step "release $RELEASE (uv tool install)" ok "" 3600 uv tool install --python 3.12 --torch-backend cpu "hiroleague==$RELEASE" \
   || gate "the release didn't install"
-step "release: workspace setup" ok "" 600 hiro workspaces setup --non-interactive --skip-autostart \
+step "workspace setup (release)" ok "" 600 hiro workspaces setup --non-interactive --skip-autostart \
   || gate "the release's setup failed"
-step "release: start" ok "" 300 hiro start || gate "the release didn't start"
-step "release: a character" ok "lab-friend" 120 hiro character create lab-friend "Lab Friend" --description "made on the release"
-step "release: an AI key" ok "Imported 1" 120 env OPENAI_API_KEY=sk-lab-not-a-real-key hiro provider scan-env --import-keys
-check "release: its household read" 120 a_python "$HOUSEHOLD" record "$BEFORE" || gate "the household on the release couldn't be read"
-step "release: stop" ok "" 300 hiro stop
+step "start (release)" ok "" 300 hiro start || gate "the release didn't start"
+step "a character (release)" ok "lab-friend" 120 hiro character create lab-friend "Lab Friend" --description "made on the release"
+step "an AI key (release)" ok "" 120 release_key
+check "its household read (release)" 120 a_python "$HOUSEHOLD" record "$BEFORE" || gate "the household on the release couldn't be read"
+step "stop (release)" ok "" 300 hiro stop
 
-[ -n "$SKIP_WHY" ] || UPGRADED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+UPGRADED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"  # set even when skipped: `set -u` ends the run on an unset one
 # `hiro upgrade`'s own command for a Linux install (tools/server.py): the commit isn't on PyPI, so it comes from the
 # bundle, as the core does
 step "upgrade to $COMMIT" ok "" 3600 uv tool install --upgrade --reinstall --python 3.12 --torch-backend cpu \

@@ -49,7 +49,8 @@ def household() -> dict:
     }
 
 
-def missing(found: dict) -> list[str]:
+def missing(found: dict, *, provider: bool) -> list[str]:
+    """What the household lacks; the provider only when the release stored one (0.2.0 can't without a keyring)."""
     out = []
     if not found["workspace_id"]:
         out.append("no workspace id in `hiro workspaces show`")
@@ -57,7 +58,7 @@ def missing(found: dict) -> list[str]:
         out.append("no device id in `hiro workspaces show`")
     if not found["character"]:
         out.append(f"the character {CHARACTER} isn't in `hiro character list`")
-    if not found["provider"]:
+    if provider and not found["provider"]:
         out.append(f"{PROVIDER} isn't in `hiro provider list`")
     return out
 
@@ -69,13 +70,16 @@ def main(argv: list[str]) -> int:
     what, file = argv[0], Path(argv[1])
     now = household()
     print(f"now: {json.dumps(now)}")
-    bad = missing(now)
     if what == "record":
+        bad = missing(now, provider=False)
+        if not now["provider"]:
+            print(f"  no {PROVIDER} key: the release couldn't store one here (no keyring), so none is kept")
         if not bad:
             file.write_text(json.dumps(now, indent=2), encoding="utf-8")
     else:
         before = json.loads(file.read_text(encoding="utf-8"))
         print(f"before the upgrade: {json.dumps(before)}")
+        bad = missing(now, provider=before["provider"])
         bad += [f"{k} was {before[k]!r}, now {now[k]!r}" for k in ("workspace_id", "device_id") if now[k] != before[k]]
     for line in bad:
         print(f"  {line}")

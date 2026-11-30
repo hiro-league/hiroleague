@@ -157,11 +157,13 @@ def test_the_household_is_read_from_the_core_s_own_tables(monkeypatch) -> None:
     found = household.household()
     assert found == {"workspace_id": "3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e", "device_id": "dev-8a1b2c3d",
                      "character": True, "provider": True}
-    assert household.missing(found) == []
+    assert household.missing(found, provider=True) == []
     said[("provider", "list")] = "No providers configured for this workspace."
     said[("workspaces", "show")] = SHOW.replace("dev-8a1b2c3d", "—")
-    assert household.missing(household.household()) == ["no device id in `hiro workspaces show`",
-                                                        "openai isn't in `hiro provider list`"]
+    assert household.missing(household.household(), provider=True) == ["no device id in `hiro workspaces show`",
+                                                                       "openai isn't in `hiro provider list`"]
+    # 0.2.0 stores no key where no keyring answers: the household is then kept without one
+    assert household.missing(household.household(), provider=False) == ["no device id in `hiro workspaces show`"]
 
 
 def test_an_upgrade_that_changed_the_workspace_or_the_machine_is_found(monkeypatch, tmp_path) -> None:
@@ -170,5 +172,8 @@ def test_an_upgrade_that_changed_the_workspace_or_the_machine_is_found(monkeypat
     before = tmp_path / "before.json"
     assert household.main(["record", str(before)]) == 0 and before.is_file()
     assert household.main(["same", str(before)]) == 0
+    said[("provider", "list")] = "No providers configured for this workspace."
+    assert household.main(["same", str(before)]) == 1  # the release stored a key: it must be kept
+    said[("provider", "list")] = PROVIDERS
     said[("workspaces", "show")] = SHOW.replace("3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e", "a-new-one")
     assert household.main(["same", str(before)]) == 1
