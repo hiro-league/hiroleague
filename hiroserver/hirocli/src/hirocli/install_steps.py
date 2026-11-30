@@ -681,7 +681,8 @@ class ServiceLogs:
             folder = resolve_log_dir(ws.path, load_config(ws.path))
             folder.mkdir(parents=True, exist_ok=True)
             _give_to_owner(folder, ws.path)  # before the first line: the service is starting and opens its own file
-            (self.start or Logger.start)(folder, name=INSTALL_LOG, service="cli")
+            # Off the terminal from here. Fix: each step was said twice there, as its log line and as its step line.
+            (self.start or Logger.start)(folder, name=INSTALL_LOG, service="cli", console=False)
             _give_to_owner(folder, ws.path)  # what starting made there (crash.log)
         except (OSError, ValueError):
             # The install goes on, its lines where the command logs; asked once, not after every step

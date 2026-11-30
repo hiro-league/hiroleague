@@ -29,9 +29,9 @@ def create_memory_service(
     isolated per ``(user, character)`` group. Gated by ``memory.enabled``; the engine is
     configured by the shared graph preferences (extraction model + embedder), NOT the
     knowledge-graph *retrieval* backend toggle — so memory builds even when graph retrieval
-    is off (``require_backend=False``). Returns ``None`` (with one WARNING that says why) when
-    memory is off or the engine can't be built yet: no model to extract with, or no embedding
-    profile picked. Neither is a failure: memory is on as shipped, before any AI key is added, and
+    is off (``require_backend=False``). Returns ``None`` (with one line that says why) when
+    memory is off or the engine can't be built yet: no model to extract with (INFO: a new install
+    before its AI key), or no embedding profile picked (WARNING). Neither is a failure: memory is on as shipped, before any AI key is added, and
     a key gives a chat model before an embedding model is picked. The server starts, Hiro answers
     without remembering, and a later settings change builds memory (``AgentManager``'s reactors).
     """
@@ -72,9 +72,10 @@ def create_memory_service(
         return None
 
     if graph_service is None:
-        # Expected on a fresh install (memory is on before any AI key is added): a warning, not an error.
-        log.warning(
-            "⚠️ Memory is off — no AI model can run it yet: add an AI key, or pick Hiro's chat profile "
+        # Every fresh install is here until its AI key is added (memory is on as shipped): nothing went wrong, so it
+        # is said at INFO. Fix: as a warning it was a problem in the logs of every new install (`hiro logs problems`).
+        log.info(
+            "Memory is off — no AI model can run it yet: add an AI key, or pick Hiro's chat profile "
             "(Providers/Models → Profiles → Uses)",
             reason="no_extraction_model",
         )

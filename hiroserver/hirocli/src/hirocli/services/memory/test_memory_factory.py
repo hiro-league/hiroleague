@@ -27,8 +27,10 @@ def _warnings(caplog) -> list[logging.LogRecord]:
 
 
 def test_a_fresh_install_starts_with_memory_off_and_says_why(tmp_path, caplog) -> None:
-    """As shipped: memory on, no AI key yet, so nothing can run it. Memory is off with one warning, never an
-    error: a fresh install's first start logs no problem of its own making."""
+    """As shipped: memory on, no AI key yet, so nothing can run it. Memory is off and says why in one line, at INFO:
+    a fresh install's first start logs no problem of its own making.
+
+    Fixed: the line was a warning, so every new install had a problem in its logs (a fresh Ubuntu, Nov 30)."""
     from hirocli.domain.preferences import WorkspacePreferences
     from hirocli.services.memory import create_memory_service
 
@@ -36,9 +38,10 @@ def test_a_fresh_install_starts_with_memory_off_and_says_why(tmp_path, caplog) -
     assert prefs.memory.enabled is True  # memory is on from the first install
     with caplog.at_level(logging.INFO, logger="SVC.MEMORY"):
         assert create_memory_service(tmp_path, prefs) is None
-    (line,) = _warnings(caplog)
-    assert line.levelno == logging.WARNING
-    assert "Memory is off" in line.getMessage() and "add an AI key" in line.getMessage()
+    assert _warnings(caplog) == []
+    (line,) = [r for r in caplog.records if r.name == "SVC.MEMORY" and "Memory is off" in r.getMessage()]
+    assert line.levelno == logging.INFO
+    assert "add an AI key" in line.getMessage()
 
 
 def _with_a_chat_model_and_no_memory_model(tmp_path):

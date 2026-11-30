@@ -442,11 +442,13 @@ def test_the_install_moves_its_lines_into_the_services_own_logs_once(tmp_path: P
     there: dict[str, Any] = {"ws": None}
     started: list[tuple[Path, str]] = []
     facts = replace(Machine().facts(), workspace=lambda: there["ws"])
-    to_logs = steps.ServiceLogs(facts, start=lambda folder, *, name, service: started.append((folder, name)))
+    to_logs = steps.ServiceLogs(
+        facts, start=lambda folder, *, name, service, console: started.append((folder, name, console)))
     assert to_logs() is False and started == []  # Hiro hasn't made its workspace yet
     there["ws"] = ws
     assert to_logs() is True and to_logs() is True
-    assert started == [(data / "workspaces" / "home" / "logs", "install")]  # its own file, moved once
+    # Its own file, moved once, and off the terminal: the step lines are what a person reads there
+    assert started == [(data / "workspaces" / "home" / "logs", "install", False)]
 
 
 def test_as_root_the_services_logs_stay_its_own_accounts(tmp_path: Path, monkeypatch) -> None:
