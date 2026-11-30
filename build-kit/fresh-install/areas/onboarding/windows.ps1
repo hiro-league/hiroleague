@@ -88,7 +88,16 @@ Test-Check 'an AI key in the secrets file' 60 {
     [IO.File]::AppendAllText($file, "`r`n$secretsLine`r`n", (New-Object Text.UTF8Encoding($false)))
     $true
 } | Out-Null
-if (-not (Invoke-Step 'the service restarted' ok '' 300 'hiro service stop && hiro service start')) {
+# What a person reads in the install's output: its next step 2, the restart that loads the keys
+$installLog = Get-ChildItem (Join-Path $Results 'logs') -Filter '*service-install*' | Sort-Object LastWriteTime |
+    Select-Object -Last 1
+$said = if ($installLog) {
+    Select-String -Path $installLog.FullName -Pattern '^\s*2\.\s*Load them:\s*(.+?)(\s+\(in an administrator PowerShell\))?\s*$' |
+        Select-Object -Last 1
+}
+$restart = if ($said) { 'powershell -NoProfile -NonInteractive -Command "' + $said.Matches[0].Groups[1].Value + '"' }
+           else { 'echo no "Load them:" line in the install''s output& exit /b 1' }
+if (-not (Invoke-Step 'the service restarted, as its next steps say' ok '' 300 $restart)) {
     Skip-Rest "the service didn't start again"
 }
 Test-Check 'the admin answers after the restart' 120 { Test-Admin } | Out-Null

@@ -32,8 +32,10 @@ add_key() {  # as a person edits the secrets file (`sudoedit`): one line added
   [ -n "$file" ] && echo "OPENAI_API_KEY=sk-lab-not-a-real-key" | sudo tee -a "$file" >/dev/null
 }
 
-restart_service() {  # the restart the install's next steps name
-  sudo "$(command -v hiro)" service stop && sudo "$(command -v hiro)" service start
+restart_service() {  # the install's own next step 2 ("Load them:"), run as it was printed
+  echo "the install's next step: ${1:-none}"
+  [ -n "$1" ] || { echo "no \"Load them:\" line in the install's output"; return 1; }
+  sh -c "$1"
 }
 
 codehiro_runs() {
@@ -72,7 +74,11 @@ step "the owner's sign-in (hiro people owner)" ok "signs in to the admin as" 300
 check "the owner signs in to the admin" 60 python3 "$HERE/admin.py" "$NAME" sign-in "$OWNER"
 
 step "an AI key in the secrets file" ok "" 60 add_key
-step "the service restarted" ok "" 300 restart_service || gate "the service didn't start again"
+# What a person reads in the install's output: its next step 2, the restart that loads the keys (never `hiro service
+# stop` then `start`: on the Mac the stop returns before the server has ended, and the start then finds it running)
+RESTART="$(sed -n 's/^ *2\. *Load them: *//p' "$(ls -t "$RESULTS"/logs/*service-install* 2>/dev/null | head -1)" | tail -1)"
+step "the service restarted, as its next steps say" ok "" 300 restart_service "$RESTART" \
+  || gate "the service didn't start again"
 check "the admin answers after the restart" 120 admin_answers
 step "Scan environment (the admin's button)" ok "" 120 python3 "$HERE/admin.py" "$NAME" scan-env "$OWNER"
 check "the AI key is stored" 60 sh -c 'hiro provider list | tee /dev/stderr | grep -q openai'
