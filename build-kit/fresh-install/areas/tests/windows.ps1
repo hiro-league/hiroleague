@@ -16,6 +16,20 @@ $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # where uv's installer puts
 $uv = 'where uv || powershell -ExecutionPolicy ByPass -c "$ProgressPreference=''SilentlyContinue''; irm https://astral.sh/uv/install.ps1 | iex"'
 Set-Group 'The test environment'
 if (-not (Invoke-Step 'uv' ok '' 600 $uv)) { Skip-Rest "uv didn't install" }
+# Microsoft's C++ runtime, as `hiro service install` brings it (hirocli's cpp_runtime.py): Kuzu and onnxruntime load
+# MSVCP140.dll, which a fresh Windows lacks, and the PC's check runs where it is installed. Without it every test that
+# loads either failed ("DLL load failed"). The installer is the pinned one run-windows.ps1 put in the downloads folder
+$cpp = Test-Check "Microsoft's C++ runtime" 600 {
+    $dll = Join-Path $env:SystemRoot 'System32\msvcp140.dll'
+    if (Test-Path $dll) { 'already installed'; $true; return }
+    $exe = 'C:\ProgramData\HiroLeague\cache\downloads\vc_redist.x64.exe'
+    if (-not (Test-Path $exe)) { "no installer at $exe (a --fresh run brings no pinned downloads)"; $false; return }
+    # A GUI program: Start-Process waits for it, & would not. 3010: a restart finishes it; 1638: installed already
+    $p = Start-Process -FilePath $exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+    "exit $($p.ExitCode)"
+    (@(0, 3010, 1638) -contains $p.ExitCode) -and (Test-Path $dll)
+}
+if (-not $cpp) { Skip-Rest "Microsoft's C++ runtime didn't install" }
 $copied = Test-Check "the core's tree copied out" 300 {
     robocopy C:\hiro-test\hiroleague $tests /E /NFL /NDL /NJH /NJS /NP | Out-Null
     "robocopy: exit $LASTEXITCODE"
