@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import shutil
 import socket
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -277,5 +279,50 @@ def test_a_chat_channel_is_handed_who_may_talk_and_not_its_own_list(tmp_path: Pa
             await asyncio.wait_for(running, 5)
             manager._ctx.stop_event.set()
             await asyncio.wait_for(server, 5)
+
+    asyncio.run(scenario())
+
+
+class _Starter:
+    """Stands in for the starter's processes: records the thread each start ran on."""
+
+    def __init__(self, takes_s: float = 0.0) -> None:
+        self.takes_s = takes_s
+        self.started: list[tuple[str, int]] = []
+
+    def end_leftovers(self) -> None: ...
+
+    def running(self, name: str) -> bool:
+        return any(started == name for started, _ in self.started)
+
+    def start(self, cfg: ChannelConfig, pairing_code: str) -> None:
+        time.sleep(self.takes_s)  # CreateProcess waiting for a scan of a never-run .exe
+        self.started.append((cfg.name, threading.get_ident()))
+
+
+def test_a_plugin_starts_off_the_loop_and_two_activates_start_it_once(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        workspace = tmp_path / "ws"
+        save_channel_config(workspace, ChannelConfig(name="echo", enabled=True))
+        manager, _ = _core(workspace, _free_port())
+        starter = _Starter(takes_s=0.3)
+        manager._starter = starter  # type: ignore[assignment]
+        ticks = 0
+
+        async def tick() -> None:
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.02)
+                ticks += 1
+
+        ticking = asyncio.create_task(tick())
+        await manager._start_enabled()
+        assert [name for name, _ in starter.started] == ["echo"]
+        assert starter.started[0][1] != threading.get_ident()
+        assert ticks >= 5  # the loop went on while the plugin started
+        starter.started.clear()
+        await asyncio.gather(manager.activate("echo"), manager.activate("echo"))
+        assert [name for name, _ in starter.started] == ["echo"]
+        ticking.cancel()
 
     asyncio.run(scenario())
