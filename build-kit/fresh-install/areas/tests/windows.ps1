@@ -11,7 +11,9 @@ $script:CheckVars['testsPy'] = $testsPy
 $script:CheckVars['suitesPy'] = $suitesPy
 
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # where uv's installer puts it; every step's process takes it
-$uv = 'where uv || powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+# No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH (the
+# Windows VMs on Simone) it fails ("Access is denied"), as the install area's uv step found
+$uv = 'where uv || powershell -ExecutionPolicy ByPass -c "$ProgressPreference=''SilentlyContinue''; irm https://astral.sh/uv/install.ps1 | iex"'
 Set-Group 'The test environment'
 if (-not (Invoke-Step 'uv' ok '' 600 $uv)) { Skip-Rest "uv didn't install" }
 $copied = Test-Check "the core's tree copied out" 300 {
