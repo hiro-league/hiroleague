@@ -16,13 +16,15 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
 1. **Before the run:** each host it needs answers (Simone over SSH) with the machines picked, the admin pages are
    built; then the sweep (machines.py: what earlier runs left, made fresh; old runs pruned), the package cache
    started. A check that fails starts nothing.
-2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
-   checkout's HEAD (``git archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels
-   (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the step contract
-   (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the last release's
-   version (``RELEASE``, the newest ``v*`` tag, which the upgrade area installs from PyPI); with the onboarding area,
-   CodeHiro's wheels, built from the CodeHiro checkout beside this core at its HEAD (``codehiro/``, its commit in
-   ``codehiro/COMMIT``).
+2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's packages at this
+   checkout's HEAD (``hiroleague/``: ``build-kit/package.py --core``, its committed code, nothing uncommitted, with
+   the admin pages this checkout built, every wheel stamped with HEAD's release, as the deploy installs them on
+   Simone), the same commit's code (``hiroleague-code/``: ``git archive``, for the tests area, which tests the code),
+   Hello's test wheels (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the
+   step contract (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the
+   last release's version for the upgrade area (``RELEASE``, the newest ``v*`` tag that PyPI holds, which it installs
+   from there); with the onboarding area, CodeHiro's wheels, built from the CodeHiro checkout beside this core at its
+   HEAD (``codehiro/``, its commit in ``codehiro/COMMIT``).
 3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
    row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
    its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within
@@ -490,11 +492,27 @@ BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "r
                   "suites.py")
 
 
+PYPI_CORE = "https://pypi.org/pypi/hiroleague/json"
+
+
+def newest_on_pypi(tags: list[str], on_pypi: set[str]) -> str | None:
+    """The newest of a commit's version tags (newest first) that PyPI holds, without its ``v``."""
+    return next((t.removeprefix("v") for t in tags if t.removeprefix("v") in on_pypi), None)
+
+
 def release_version() -> str:
-    """The core's last release: the newest version tag this commit has (``v0.2.0`` is ``0.2.0``), on PyPI."""
-    tag = run(["git", "-C", str(REPO), "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"],
-              capture_output=True, text=True).stdout.strip()
-    return tag.removeprefix("v")
+    """The core's last release on PyPI, which the upgrade area installs: the newest version tag this commit has that
+    PyPI holds (``v0.2.0`` is ``0.2.0``). A deploy tags its release (build-kit/work/release.py), and only some
+    releases are published to PyPI, so the newest tag alone may not be there."""
+    tags = run(["git", "-C", str(REPO), "tag", "--merged", "HEAD", "--list", "v[0-9]*", "--sort=-v:refname"],
+               capture_output=True, text=True).stdout.split()
+    with urllib.request.urlopen(PYPI_CORE, timeout=30) as answer:
+        on_pypi = set(json.load(answer)["releases"])
+    release = newest_on_pypi(tags, on_pypi)
+    if release is None:
+        raise SystemExit(f"None of this commit's releases ({', '.join(tags) or 'no v* tag'}) is on PyPI: the upgrade "
+                         "area installs the last one from there")
+    return release
 
 
 def _writable_then_again(func: Callable, path: str, _exc: BaseException) -> None:
@@ -531,14 +549,19 @@ def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] 
     if dirty:
         say(f"Note: this checkout has uncommitted changes; the bundle holds the commit {commit} only.")
     pages = REPO / ADMIN_PAGES
-    say(f"Bundle: the core at {commit}, its admin pages, Hello's wheels → {out}")
+    say(f"Bundle: the core's packages at {commit}, with its admin pages, its code, Hello's wheels → {out}")
+    python = sys.executable
+    run([python, str(REPO / "build-kit" / "package.py"), "--core", "--rev", "HEAD", "--admin-pages", str(pages),
+         "--out", str(out / "hiroleague")], cwd=REPO)
+    say(f"The core's packages carry {(out / 'hiroleague' / 'VERSION').read_text(encoding='utf-8').strip()}")
+    # The same commit's code: the tests area tests it (never the packages, which ship no tests), and the run's scripts
+    # come from it
     archive = run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
-    core = out / "hiroleague"
+    core = out / "hiroleague-code"
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(core, filter="data")
     shutil.copytree(pages, core / ADMIN_PAGES, dirs_exist_ok=True)
     hello = out / "hello"
-    python = sys.executable
     run([python, str(REPO / "build-kit" / "package.py"), str(REPO / "build-kit" / "test-app"), "--out", str(hello),
          "--ui-built"], cwd=REPO)
     run([python, str(REPO / "build-kit" / "test-app" / "variants.py"), "--out", str(hello)], cwd=REPO)
@@ -548,7 +571,8 @@ def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] 
         shutil.copy2(scripts / script, out / script)
     shutil.copytree(scripts / "areas", out / "areas")
     (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
-    (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")  # the upgrade area's
+    if "upgrade" in areas:  # the release the upgrade area starts from
+        (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")
     if "onboarding" in areas:  # the onboarding area pairs CodeHiro through the core
         say(f"Bundle: CodeHiro at {build_codehiro(out / 'codehiro')}, from {CODEHIRO}")
     if close:

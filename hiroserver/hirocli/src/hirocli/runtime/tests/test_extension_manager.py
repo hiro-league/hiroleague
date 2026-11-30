@@ -322,6 +322,60 @@ def test_the_welcome_says_the_cores_own_domain(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_the_welcome_says_the_cores_version_and_the_core_keeps_the_apps(tmp_path: Path, monkeypatch) -> None:
+    """Versioning: the welcome and core.info carry the core's version, build and where the kits last changed; the core
+    keeps the version, build and built-with an app says, and its row says whether it is behind or needs a newer core."""
+    from hirocli.domain import core_version
+    from hirocli.tools.extension import extension_row
+
+    monkeypatch.setattr(core_version, "__version__", "0.3.16+b90")
+    monkeypatch.setenv("HIRO_KITS", "0.3.15")
+
+    async def scenario() -> None:
+        workspace = tmp_path / "ws"
+        port = _free_port()
+        manager, ctx = _core(workspace, port)
+        server = asyncio.create_task(manager.run())
+        await _wait_for(lambda: manager.listen_state()["listening"])
+        client = ExtensionClient(
+            f"ws://127.0.0.1:{port}",
+            ExtensionInfo(name="home", version="0.1.7+b12", build=12, built_with="0.3.14+b88"),
+            ExtensionCredentials(tmp_path / "home"),
+        )
+        runner = asyncio.create_task(client.run())
+        await _wait_for(lambda: client.status == STATUS_NOT_PAIRED)
+        client.pair(start_extension_pairing(workspace, code_length=6, ttl_seconds=60).code)
+        await _wait_for(lambda: client.status == STATUS_CONNECTED)
+        said = client.status_detail["core"]
+        assert (said["version"], said["build"], said["kits"]) == ("0.3.16+b90", 90, "0.3.15")
+        core = await client.request("core.info")
+        assert (core["version"], core["build"], core["kits"]) == ("0.3.16+b90", 90, "0.3.15")
+
+        [paired] = list_paired_extensions(workspace)
+        row = extension_row(paired, workspace, {})
+        assert {k: row[k] for k in ("version", "build", "built_with", "behind", "needs_core")} == {
+            "version": "0.1.7+b12", "build": 12, "built_with": "0.3.14+b88", "behind": True, "needs_core": None}
+
+        await client.stop()
+        await runner
+        ctx.stop_event.set()
+        await asyncio.wait_for(server, 5)
+
+    asyncio.run(scenario())
+
+
+def test_an_extensions_version_says_behind_and_the_core_it_needs(monkeypatch) -> None:
+    from hirocli.domain import core_version
+
+    monkeypatch.setattr(core_version, "__version__", "0.3.16.dev4+gabc.dirty")
+    monkeypatch.delenv("HIRO_KITS", raising=False)
+    # No kits release handed: nobody is said to be behind. Built with a newer core: the release it needs.
+    assert core_version.of_extension({"version": "0.1.1+b2", "built_with": "0.3.17+b91"}) == {
+        "version": "0.1.1+b2", "build": 2, "built_with": "0.3.17+b91", "behind": None, "needs_core": "0.3.17"}
+    # A channel says no built-with: it carries the core's version
+    assert core_version.of_extension({"version": "0.3.16.dev4+gabc"})["behind"] is None
+
+
 def test_an_installed_app_pairs_with_its_install_code_approved_for_what_the_person_approved(
     tmp_path: Path, monkeypatch
 ) -> None:

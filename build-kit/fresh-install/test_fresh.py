@@ -401,3 +401,11 @@ Test-Check 'after it' 20 {{ $true }} | Out-Null
     assert [(r[1], r[2]) for r in rows] == [("too slow", "no"), ("its variables and functions", "yes"),
                                             ("a slow check", "no"), ("needed", "no"), ("after it", "skip")]
     assert rows[0][4] == rows[2][4] == "ended at its time limit (3 s)"
+
+
+def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_tag() -> None:
+    # A deploy tags its release (v0.3.0) without publishing it to PyPI: the upgrade area installs from PyPI
+    tags = ["v0.3.0", "v0.2.0", "v0.1.3"]
+    assert fresh.newest_on_pypi(tags, {"0.1.3", "0.2.0"}) == "0.2.0"
+    assert fresh.newest_on_pypi(tags, {"0.3.0", "0.2.0"}) == "0.3.0"
+    assert fresh.newest_on_pypi(tags, set()) is None

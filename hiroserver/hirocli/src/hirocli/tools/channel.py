@@ -214,6 +214,7 @@ class ChannelInstallTool(Tool):
         "package": ToolParam(str, "Package name override (default: hiro-channel-<name>)", required=False),
         "editable": ToolParam(bool, "Install in editable/development mode", required=False),
         "reinstall": ToolParam(bool, "Install it again over the installed one (an upgrade)", required=False),
+        "packages": ToolParam(str, "The folder of the core's packages the channel's wheel is among", required=False),
     }
 
     def execute(
@@ -222,6 +223,7 @@ class ChannelInstallTool(Tool):
         package: str | None = None,
         editable: bool = False,
         reinstall: bool = False,
+        packages: str = "",
     ) -> ChannelInstallResult:
         from ..services.channel_install import python_args, run_uv
 
@@ -231,6 +233,10 @@ class ChannelInstallTool(Tool):
             cmd.append("--reinstall")
         if editable:
             cmd.append("--editable")
+        if packages:  # its wheel among the core's packages: the others beside it, at their release
+            from ..domain.core_packages import install_args
+
+            cmd += install_args(Path(packages), core=False)
         cmd.append(pkg)
 
         proc = run_uv(cmd)

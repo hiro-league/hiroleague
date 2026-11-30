@@ -3,12 +3,13 @@
 # install area ran), the copy, its environment from the lock (`uv sync`, through the package cache), the lock's
 # versions kept, then each suite of areas\tests\suites.txt a step (suites.py). A failed test is a product failure,
 # with its lines in the report; a test that can't pass here, or that the code skips, is named there with why.
-$tests = 'C:\hiro-tests'  # never the bundle's copy itself: the install area installs the core from it
+$tests = 'C:\hiro-tests'  # a copy of the core's code (run-windows.ps1: $CoreCode), never the bundle's
 $testsPy = "$tests\hiroserver\.venv\Scripts\python.exe"
 $suitesPy = 'C:\hiro-test\suites.py'
 $script:CheckVars['tests'] = $tests
 $script:CheckVars['testsPy'] = $testsPy
 $script:CheckVars['suitesPy'] = $suitesPy
+$script:CheckVars['coreCode'] = $CoreCode
 
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # where uv's installer puts it; every step's process takes it
 # No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH (the
@@ -31,7 +32,7 @@ $cpp = Test-Check "Microsoft's C++ runtime" 600 {
 }
 if (-not $cpp) { Skip-Rest "Microsoft's C++ runtime didn't install" }
 $copied = Test-Check "the core's tree copied out" 300 {
-    robocopy C:\hiro-test\hiroleague $tests /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $CoreCode $tests /E /NFL /NDL /NJH /NJS /NP | Out-Null
     "robocopy: exit $LASTEXITCODE"
     ($LASTEXITCODE -lt 8)
 }
@@ -41,7 +42,7 @@ if (-not (Invoke-Step 'test environment (uv sync)' ok '' 3600 "cd /d $tests\hiro
     Skip-Rest "the test environment didn't install"
 }
 Test-Check "the lock's versions" 120 {
-    & $testsPy $suitesPy lock C:\hiro-test\hiroleague\hiroserver\uv.lock "$tests\hiroserver\uv.lock"
+    & $testsPy $suitesPy lock $CoreCode\hiroserver\uv.lock "$tests\hiroserver\uv.lock"
     ($LASTEXITCODE -eq 0)
 } | Out-Null
 Set-Group 'The suites'

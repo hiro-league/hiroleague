@@ -8,8 +8,8 @@
 #                                                   <results>/restart
 #   run-mac.sh <bundle> <results> <areas> restart   after fresh.py restarted the Mac: each area's part after it
 #
-# The bundle is fresh.py's (hiroleague/, hello/, areas/). Each step's output goes to <results>/logs/NN-<step>.log and
-# its line to <results>/steps.txt (steps.sh), kept across the restart; fresh.py writes the result from them.
+# The bundle is fresh.py's (hiroleague/, hiroleague-code/, hello/, areas/). Each step's output goes to
+# <results>/logs/NN-<step>.log and its line to <results>/steps.txt (steps.sh), kept across the restart; fresh.py writes the result from them.
 # <results>/finished says the run reached its end. The person has sudo without a password (the only shortcut).
 set -u
 BUNDLE="$1"
@@ -22,6 +22,14 @@ export PYTHONIOENCODING=utf-8 COLUMNS=160 NO_COLOR=1
 export BUNDLE RESULTS
 # shellcheck source=steps.sh
 . "$BUNDLE/steps.sh"
+# The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release: what the areas
+# install, as a person does (its wheel, with --find-links "$CORE" and its constraints). Its code is beside them, for
+# the tests area (hiroleague-code/).
+CORE="$BUNDLE/hiroleague"
+CORE_VERSION="$(tr -d '[:space:]' <"$CORE/VERSION")"
+CORE_WHEEL="$(ls "$CORE"/hiroleague-"$CORE_VERSION"-*.whl)"
+CORE_CODE="$BUNDLE/hiroleague-code"
+export CORE CORE_VERSION CORE_WHEEL CORE_CODE
 
 # An Intel Mac (the test VM) isn't a Mac Hiro League supports: torch, onnxruntime and cryptography no longer ship for
 # it. The test works around them there, and a Mac with Apple's chips installs everything as a person's does.

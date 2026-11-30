@@ -39,6 +39,7 @@ from hiro_channel_sdk.models import (
 )
 from hiro_commons.log import Logger
 
+from . import __version__
 from .audio import TranscodeError, ensure_ffmpeg_on_path, transcode_to_ogg_opus
 from .config import WhatsAppChannelConfig
 from .wa_client import WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
@@ -82,7 +83,7 @@ class WhatsAppChannel(ChannelPlugin):
     def info(self) -> ChannelInfo:
         return ChannelInfo(
             name="whatsapp",
-            version="0.1.0",
+            version=__version__,
             description="WhatsApp channel (neonize / whatsmeow multi-device).",
             # §5.1 — ship the config schema so the server validates writes and the
             # admin UI renders the settings form without importing this package.

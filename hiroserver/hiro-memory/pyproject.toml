@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hiro-memory"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hiro's memory engine: the Graphiti graph, conversation memory and recall, the knowledge base, and the run ledger, shared by the core and EvalHiro"
 readme = "README.md"
 # Same window as hirocli: kuzu==0.11.3 has no Windows/macOS wheel for 3.14.
@@ -24,7 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "hiro-commons~=0.2.0",
+    "hiro-commons~=0.3.0",
     # The graph viewer's and memories table's routes (hiro_memory.routes), mounted by their owner.
     "fastapi>=0.115",
     "pydantic>=2",

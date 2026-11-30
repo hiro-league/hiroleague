@@ -108,8 +108,13 @@ COPY --from=ui-check /ui-checked /ui-checked
 FROM backend
 COPY --from=ui /ui/build /app/static
 # The commit this image is built from (deploy.sh passes it): `hiro-work deploy` reads it from the running container to
-# know what runs, so a deploy whose build failed leaves the older commit there and the next deploy tries again. Last,
-# so a new commit changes no cached layer.
+# know what runs, so a deploy whose build failed leaves the older commit there and the next deploy tries again. Beside
+# it, the app's version and the Hiro League release its kits come from (the version rule's, deploy.sh passes them),
+# which the app reads at start (hiro_commons.versions: HIRO_VERSION, HIRO_BUILT_WITH). Last, so a new commit changes no
+# cached layer.
 ARG REVISION=unknown
-LABEL org.opencontainers.image.revision=$REVISION
+ARG HIRO_VERSION=""
+ARG HIRO_BUILT_WITH=""
+LABEL org.opencontainers.image.revision=$REVISION org.opencontainers.image.version=$HIRO_VERSION       org.hiroleague.built-with=$HIRO_BUILT_WITH
+ENV HIRO_VERSION=$HIRO_VERSION HIRO_BUILT_WITH=$HIRO_BUILT_WITH
 CMD ["sh", "-c", "exec uvicorn \"$APP.main:app\" --host 127.0.0.1 --port \"$APP_PORT\""]

@@ -18,7 +18,9 @@ while read -r _old _new ref; do
   # No remote is set, so the checkout has no origin/* refs: the check never takes its files as "already pushed".
   mkdir -p "$CHECKOUT"
   [ -d "$CHECKOUT/.git" ] || git -C "$CHECKOUT" -c init.defaultBranch=main init -q
-  git -C "$CHECKOUT" fetch -q "$HOME/hiroleague.git" "refs/heads/$DEPLOY_BRANCH"
+  # --tags: the release tags too, so the version rule works out the same numbers here as on the PC (an app's image
+  # takes the release its kits come from from this checkout: build-kit/deploy.sh)
+  git -C "$CHECKOUT" fetch -q --tags "$HOME/hiroleague.git" "refs/heads/$DEPLOY_BRANCH"
   git -C "$CHECKOUT" checkout -q -f --detach FETCH_HEAD
   # Files deleted from the repo must not linger in the work tree (check.sh and the build see it).
   # Ignored files (node_modules, .venv, the built admin UI) stay: no -x.

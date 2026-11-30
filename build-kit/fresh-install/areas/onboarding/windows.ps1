@@ -11,7 +11,6 @@
 $Name = $env:HIRO_FRESH_NAME  # the machine's core (machines.py): <name>.local
 $owner = 'owner'
 $here = 'C:\hiro-test\areas\onboarding'
-$core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
 $codehiro = Get-ChildItem 'C:\hiro-test\codehiro\codehiro-*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
 $readLogs = "$script:Py C:\hiro-test\read_logs.py"
@@ -65,8 +64,8 @@ if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "irm
     Skip-Rest "uv didn't install"
 }
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
-if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $core")) { Skip-Rest "the core didn't install" }
-if (-not (Invoke-Step "service install, named $Name" ok '' 900 "hiro service install --from $core --name $Name")) {
+if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $CoreInstall")) { Skip-Rest "the core didn't install" }
+if (-not (Invoke-Step "service install, named $Name" ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name")) {
     Skip-Rest "the service didn't install"
 }
 $env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the install's words say: the service's data

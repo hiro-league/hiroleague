@@ -4,8 +4,9 @@
 # then the core upgraded to the commit under test with the command `hiro upgrade` runs, and the household back with
 # its data on the new core. No restart of the Mac: this area has one part.
 #
-# The release is the newest version tag (fresh.py writes it in RELEASE). It starts from a machine with no core
-# (areas/core.sh): an earlier area's core is taken away first. The key is no real one: stored unchecked, never used.
+# The release is the newest version tag that PyPI holds (fresh.py writes it in RELEASE). It starts from a machine with
+# no core (areas/core.sh): an earlier area's core is taken away first. The key is no real one: stored unchecked, never
+# used.
 # An Intel Mac takes the install area's two workarounds (torch and onnxruntime's last Intel builds).
 [ "$PART" = path ] || return 0  # one part: nothing after a restart
 # shellcheck source=../core.sh
@@ -52,7 +53,7 @@ UPGRADED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"  # set even when skipped: `set -u` e
 # `hiro upgrade`'s own command for a uv install (tools/server.py): the commit isn't on PyPI, so it comes from the
 # bundle, as the core does
 step "upgrade to $COMMIT" ok "" 3600 uv tool install --upgrade --reinstall --python 3.12 ${OVERRIDES[@]+"${OVERRIDES[@]}"} \
-  "$BUNDLE/hiroleague/hiroserver/hiroleague" || gate "the upgrade didn't install"
+  --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" || gate "the upgrade didn't install"
 check "the commit's core is the one on the PATH" 60 hiro people --help  # the release has no people
 step "start after the upgrade" ok "" 300 hiro start || gate "the core didn't start after the upgrade"
 check "the household is back with its data" 120 a_python "$HOUSEHOLD" same "$BEFORE"

@@ -24,6 +24,8 @@
 	import SidebarResize from './sidebar-resize.svelte';
 	import AppSwitcher from './app-switcher.svelte';
 	import EnvBadge from './env-badge.svelte';
+	import VersionLine from './version-line.svelte';
+	import type { PieceVersion } from './version';
 
 	interface Props {
 		width: number; // the menu's width in pixels
@@ -32,8 +34,10 @@
 		 * names, else after the last group. Kit pieces (Sidebar.Group and its menu), so it looks like the rest. */
 		extra?: Snippet;
 		extraAfter?: string;
+		/** What the footer's version line and About say (version.ts); null: not known yet, no line. */
+		version: PieceVersion | null;
 	}
-	let { width, onwidth, extra, extraAfter }: Props = $props();
+	let { width, onwidth, extra, extraAfter, version }: Props = $props();
 
 	const sidebar = Sidebar.useSidebar();
 
@@ -123,6 +127,8 @@
 					<span>{dark ? 'Light mode' : 'Dark mode'}</span>
 				</Sidebar.MenuButton>
 			</Sidebar.MenuItem>
+			<!-- The app's version, build and what it is built with; it opens About (version-line.svelte) -->
+			{#if version}<VersionLine {version} />{/if}
 		</Sidebar.Menu>
 	</Sidebar.Footer>
 	<SidebarResize {width} {onwidth} />

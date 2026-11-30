@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtensionRow } from '$lib/api/extensions';
-import { countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime } from './extension-rows';
+import { countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
 
 function row(over: Partial<ExtensionRow>): ExtensionRow {
   return {
@@ -9,6 +9,10 @@ function row(over: Partial<ExtensionRow>): ExtensionRow {
     label: 'X',
     kind: 'app',
     version: '0.1.0',
+    build: null,
+    built_with: '',
+    behind: null,
+    needs_core: null,
     description: '',
     paired_at: null,
     last_seen: null,
@@ -98,5 +102,13 @@ describe('hasSettings', () => {
   it('is false for a channel with neither, and for an app', () => {
     expect(hasSettings(devices)).toBe(false);
     expect(hasSettings({ ...home, has_settings: true })).toBe(false);
+  });
+});
+
+describe('versionWords', () => {
+  it('says a release with its build, a dev build, and an older version by its numbers', () => {
+    expect(versionWords(row({ version: '0.1.7+b12', build: 12 }))).toBe('0.1.7 · build 12');
+    expect(versionWords(row({ version: '0.3.16.dev4+gabc.dirty' }))).toBe('0.3.16 dev');
+    expect(versionWords(row({ version: '0.1.523+g1a2b3c4' }))).toBe('0.1.523');
   });
 });

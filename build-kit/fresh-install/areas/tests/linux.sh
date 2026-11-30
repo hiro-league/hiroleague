@@ -8,7 +8,7 @@ TESTS="$HOME/hiro-tests"  # never the bundle itself: the install area installs t
 PY="$TESTS/hiroserver/.venv/bin/python"
 export TESTS BUNDLE  # every step's own bash reads them (run-linux.sh doesn't export BUNDLE)
 
-copy_core() { rm -rf "$TESTS" && cp -R "$BUNDLE/hiroleague" "$TESTS" && du -sh "$TESTS"; }
+copy_core() { rm -rf "$TESTS" && cp -R "$CORE_CODE" "$TESTS" && du -sh "$TESTS"; }
 export -f copy_core
 
 group "The test environment"
@@ -18,7 +18,7 @@ check "the core's tree copied out" 300 copy_core || gate "the core's tree wasn't
 # the processor-only torch, as the lock says (hirocli's sources)
 step "test environment (uv sync)" ok "" 3600 sh -c 'cd "$TESTS/hiroserver" && uv sync --python 3.12' \
   || gate "the test environment didn't install"
-check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$BUNDLE/hiroleague/hiroserver/uv.lock" "$TESTS/hiroserver/uv.lock"
+check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$CORE_CODE/hiroserver/uv.lock" "$TESTS/hiroserver/uv.lock"
 group "The suites"
 while IFS='|' read -r key name limit _ _; do
   step "$name" ok "" "$limit" "$PY" "$BUNDLE/suites.py" run "$TESTS" linux "$key"
