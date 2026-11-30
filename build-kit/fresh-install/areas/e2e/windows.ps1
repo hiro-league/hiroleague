@@ -17,6 +17,9 @@ function Invoke-Walk([string]$StepName, [string]$Pattern, [int]$Limit, [string]$
     Invoke-Step $StepName ok $Pattern $Limit "`"$e2ePy`" `"$e2e\browser.py`" $Name $Walk"
 }
 
+# A skipped step keeps the reason the first Skip-Rest gave
+function Skip-First([string]$Why) { if (-not $script:SkipWhy) { Skip-Rest $Why } }
+
 if (-not $env:LAB_PASSWORD -or -not $Name) {
     Skip-Rest "it walks the household the onboarding area sets up, and that area didn't run before it"
 }
@@ -24,17 +27,17 @@ if (-not $env:LAB_PASSWORD -or -not $Name) {
 Set-Group 'The browser'
 if (-not (Invoke-Step 'Playwright (uv pip install)' ok '' 900 `
         "uv venv --allow-existing --python 3.12 `"$e2eHome\venv`" && uv pip install --python `"$e2eHome\venv`" -r `"$e2e\requirements.txt`"")) {
-    Skip-Rest "Playwright didn't install"
+    Skip-First "Playwright didn't install"
 }
 if (-not (Invoke-Step 'Chromium (playwright install)' ok '' 1800 "`"$e2ePy`" -m playwright install --only-shell chromium")) {
-    Skip-Rest 'no headless browser on this machine'
+    Skip-First 'no headless browser on this machine'
 }
 
 Set-Group 'The admin, in the browser'
-if (-not (Test-Check "the admin answers at $Name.local" 120 { Test-Admin })) { Skip-Rest "the admin doesn't answer" }
+if (-not (Test-Check "the admin answers at $Name.local" 120 { Test-Admin })) { Skip-First "the admin doesn't answer" }
 Invoke-Walk "the admin opens at $Name.local" 'the sign-in form shows' 120 'opens' | Out-Null
 if (-not (Invoke-Walk 'the owner signs in' 'the dashboard shows' 120 "sign-in $owner")) {
-    Skip-Rest "the owner couldn't sign in"
+    Skip-First "the owner couldn't sign in"
 }
 Invoke-Walk 'Providers shows the AI key (Scan environment)' '' 120 'providers' | Out-Null
 $gated = $script:SkipWhy  # steps.ps1's Skip-Rest: only the app's step is skipped when CodeHiro doesn't run

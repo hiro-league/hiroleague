@@ -18,13 +18,16 @@ browser_install() {  # Playwright, in its own environment
 }
 
 chromium_install() {  # the headless Chromium alone, and the libraries it needs (Playwright asks apt, through sudo)
-  "$E2E_HOME/venv/bin/python" -m playwright install --with-deps --only-shell chromium
+  # Playwright's own Node needs libatomic before it can install anything, and Ubuntu's minimal image lacks it
+  sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libatomic1 &&
+    "$E2E_HOME/venv/bin/python" -m playwright install --with-deps --only-shell chromium
 }
 
 walk() {  # one step of the walk (browser.py)
   "$E2E_HOME/venv/bin/python" "$E2E/browser.py" "$NAME" "$@"
 }
 export -f browser_install chromium_install walk
+gate_first() { [ -n "$SKIP_WHY" ] || gate "$1"; }  # a skipped step keeps the reason the first gate gave
 
 SINCE_E2E="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 SINCE_E2E_LOCAL="$(date '+%Y-%m-%d %H:%M:%S')"
@@ -33,13 +36,13 @@ if [ -z "${LAB_PASSWORD:-}" ] || [ -z "${NAME:-}" ]; then
 fi
 
 group "The browser"
-step "Playwright (uv pip install)" ok "" 900 browser_install || gate "Playwright didn't install"
-step "Chromium (playwright install)" ok "" 1800 chromium_install || gate "no headless browser on this machine"
+step "Playwright (uv pip install)" ok "" 900 browser_install || gate_first "Playwright didn't install"
+step "Chromium (playwright install)" ok "" 1800 chromium_install || gate_first "no headless browser on this machine"
 
 group "The admin, in the browser"
-check "the admin answers at $NAME.local" 120 admin_answers || gate "the admin doesn't answer"
+check "the admin answers at $NAME.local" 120 admin_answers || gate_first "the admin doesn't answer"
 step "the admin opens at $NAME.local" ok "the sign-in form shows" 120 walk opens
-step "the owner signs in" ok "the dashboard shows" 120 walk sign-in "$OWNER" || gate "the owner couldn't sign in"
+step "the owner signs in" ok "the dashboard shows" 120 walk sign-in "$OWNER" || gate_first "the owner couldn't sign in"
 step "Providers shows the AI key (Scan environment)" ok "" 120 walk providers
 GATED="$SKIP_WHY"  # steps.sh's gate: only the app's step is skipped when CodeHiro doesn't run
 if [ -z "$GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
