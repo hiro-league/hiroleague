@@ -102,9 +102,14 @@ class Host:
     def call(self, op: str, **kw) -> dict:
         if self.ssh is None:
             return lease.call(op, dir=self.leases, **kw)
-        out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.ssh, "python3", "-"],
-                             input=lease.remote_program(op, dir=self.leases, **kw), capture_output=True, text=True,
-                             encoding="utf-8", check=False, timeout=120)
+        try:
+            out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", self.ssh, "python3", "-"],
+                                 input=lease.remote_program(op, dir=self.leases, **kw), capture_output=True, text=True,
+                                 encoding="utf-8", check=False, timeout=120)
+        except subprocess.TimeoutExpired:
+            # A host too busy to answer is a host away: uncaught, it ended the machine's thread, which left no
+            # result in the report and kept its lease (Windows 10, with Simone's swap full)
+            raise HostAway(f"{self.name} didn't answer for its leases in 120 s (ssh {self.ssh})") from None
         try:
             answer = json.loads(out.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):

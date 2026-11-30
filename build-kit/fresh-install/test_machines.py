@@ -160,6 +160,16 @@ def test_another_host_runs_the_lease_file_as_a_program_and_answers_in_json(tmp_p
     assert json.loads(out.stdout)["ok"] is False  # a name a file system would read as a path is refused
 
 
+def test_a_host_too_busy_to_answer_for_its_leases_is_a_host_away(monkeypatch) -> None:
+    def too_slow(cmd, **kw):  # a failure injected: Simone with its swap full took past the call's limit
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+
+    monkeypatch.setattr(m.subprocess, "run", too_slow)
+    host = m.Host("Simone", "~/leases", reserve_mb=0, ssh="simone")
+    with pytest.raises(m.HostAway, match="didn't answer for its leases in 120 s"):
+        host.call("memory", lease="windows-10")
+
+
 def test_the_sweep_removes_only_old_machines_a_run_made_that_nobody_leases() -> None:
     now = time.mktime((2026, 11, 28, 12, 0, 0, 0, 0, -1))
     domains = ["haos", "macos-test", "hiro-fresh-20261128-010000-ubuntu-24.04-ubuntu-24.04",  # old, nobody's
