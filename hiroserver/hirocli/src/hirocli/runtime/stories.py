@@ -32,9 +32,12 @@ EXTENSION_REMOVE = Declared("core.extension_remove", "action", "Remove an app")
 EXTENSION_UPGRADE = Declared("core.extension_upgrade", "job", "Upgrade an app")
 # Onboarding, phase 2: the core's own install, step by step (install_steps.py), told by the `hiro service install` run
 CORE_INSTALL = Declared("core.install", "job", "Install the core")
+# Onboarding, phase 3: one setup item filled, the core's or an app's (the app's check and save are a step of it),
+# titled by its outcome ("AI key: saved", "Home Assistant: not saved, the token")
+SETUP = Declared("core.setup", "action", "Set something up")
 
 STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
-           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL)
+           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP)
 story.declare(*STORIES)
 
 

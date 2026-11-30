@@ -24,6 +24,7 @@ from .catalog import register as register_catalog_commands
 from .provider import register as register_provider_commands
 from .provider import register_models_command
 from .service import register as register_service_commands
+from .setup import register as register_setup_commands
 from .sites import register as register_sites_commands
 from .message import register as register_message_commands
 from .workspace import register as register_workspace_commands
@@ -152,6 +153,11 @@ service_app = typer.Typer(
     help="Run the Hiro server as a system service: systemd, a Windows service or a Mac LaunchDaemon (starts at boot, restarts on failure).",
     add_completion=False,
 )
+setup_app = typer.Typer(
+    name="setup",
+    help="What the core and its apps need set, and whether each is done: list them, or fill one (fill).",
+    add_completion=False,
+)
 message_app = typer.Typer(
     name="message",
     help="Send chat messages as the workspace owner (live server tools).",
@@ -182,6 +188,7 @@ app.add_typer(provider_app, name="provider")
 app.add_typer(message_app, name="message")
 app.add_typer(service_app, name="service")
 app.add_typer(sites_app, name="sites")
+app.add_typer(setup_app, name="setup")
 
 register_root_commands(app, console)
 register_models_command(app, console)
@@ -204,3 +211,4 @@ register_provider_commands(provider_app, console)
 register_message_commands(message_app, console)
 register_service_commands(service_app, console)
 register_sites_commands(sites_app, console)
+register_setup_commands(setup_app, console)

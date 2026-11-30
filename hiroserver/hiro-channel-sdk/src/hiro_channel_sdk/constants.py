@@ -119,13 +119,25 @@ WHATSAPP_ERROR_FAILED: str = "whatsapp_failed"                # WhatsApp refused
 #                    an app tells people only through notify, so it also takes a picture (image_b64) or a voice
 #                    note (voice_b64, voice_seconds, waveform_b64, transcript), with or without text.
 METHOD_EXTENSION_STATE: str = "extension.state"
-# Installing apps, phase 5:
-#   extension.setup  core → app, {} → {"items": [{id, title, done, link}]} (offers.SetupItem): what the owner still has
-#                    to set in the app (its own settings: an address, a token), each with whether it is done and the
-#                    page that sets it (link, a PageLink). Asked live when the core's Extensions page opens, never
-#                    kept. An app with nothing to set answers no items; one from before it answers method_not_found,
-#                    and the core shows nothing left.
+# Installing apps, phase 5; Onboarding, phase 3:
+#   extension.setup       core → app, {} → {"items": [SetupItem]} (offers.py: id, title, level, group, done, fields,
+#                         link, next): what the owner sets in the app (its own settings: an address, a token), each
+#                         with whether it is done (read from what the app stores, never by calling out), the values it
+#                         takes (never a secret's value) and the page that sets it. Asked live, never kept by the core.
+#                         An app with nothing to set answers no items; one from before it answers method_not_found, and
+#                         the core shows nothing left.
+#   extension.setup_save  core → app, {id, values: {key: value}} → SetupSaved {saved, done, field, fix}: the app checks
+#                         the values (offers.check_values, then its own check, which may read its system) and saves
+#                         them only when every check passes; else saved false with the field at fault and what to fix
+#                         in words. Never sends a value back. Errors: unknown_item (no item with that id), on_a_page
+#                         (an item with no fields: set on its page), invalid (params that aren't an id and values),
+#                         failed (the app couldn't check or save: its log says why).
 METHOD_EXTENSION_SETUP: str = "extension.setup"
+METHOD_EXTENSION_SETUP_SAVE: str = "extension.setup_save"
+SETUP_ERROR_UNKNOWN_ITEM: str = "unknown_item"
+SETUP_ERROR_ON_A_PAGE: str = "on_a_page"
+SETUP_ERROR_INVALID: str = "invalid"
+SETUP_ERROR_FAILED: str = "failed"
 METHOD_NOTIFY: str = "notify"
 NOTIFY_MEDIUM_WHATSAPP: str = "whatsapp"
 NOTIFY_STYLE_EXACT: str = "exact"
