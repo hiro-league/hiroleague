@@ -27,7 +27,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _setup(**kw: object) -> object:
-    return SetupTool().execute(gateway_url="ws://localhost:8765", skip_env_import=True, **kw)
+    return SetupTool().execute(skip_env_import=True, **kw)
 
 
 def _config() -> Config:
@@ -86,3 +86,38 @@ def test_a_service_given_another_name_keeps_the_workspaces_own_and_says_so(
     assert StartTool().execute().provisioned is False
     assert _config().core_name == "hiro"
     assert any("keeps its own" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+
+
+# --- The address devices are given for the gateway (Onboarding, phase 1: defaults for one person) ---
+
+
+def test_a_new_workspace_gives_devices_the_gateways_lan_name_never_localhost(data_dir: Path) -> None:
+    """A phone can't reach a localhost address: a new workspace's devices are given the gateway's LAN name under
+    the core's own name, which the core claims and its front door serves."""
+    assert Config().gateway_url == "ws://gate.hiro.local"
+    assert Config(core_name="testpc").gateway_url == "ws://gate.testpc.local"
+    assert Config.model_validate_json('{"core_name": "testpc"}').gateway_url == "ws://gate.testpc.local"
+
+    result = _setup(core_name="testpc")
+    assert result.gateway_url == "ws://gate.testpc.local"
+    assert _config().gateway_url == "ws://gate.testpc.local"
+    assert _setup().gateway_url == "ws://gate.testpc.local"  # set up again: kept
+
+
+def test_a_workspace_keeps_the_gateway_address_it_was_given(data_dir: Path) -> None:
+    """An address asked is the workspace's own (a developer's environment: its own port on this PC, written by
+    hiro-work; a gateway run elsewhere), and a later setup with none asked keeps it."""
+    own = "ws://127.0.0.1:7517"
+    assert SetupTool().execute(gateway_url=own, skip_env_import=True).gateway_url == own
+    assert _setup().gateway_url == own
+    assert _setup(gateway_url="ws://hub.example.com").gateway_url == "ws://hub.example.com"
+    assert Config(gateway_url=own).gateway_url == own
+
+
+def test_a_services_first_start_gives_devices_the_gateways_lan_name(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start_without_a_server(monkeypatch)
+    monkeypatch.setenv(ENV_CORE_NAME, "testpc")
+    assert StartTool().execute().provisioned is True
+    assert _config().gateway_url == "ws://gate.testpc.local"

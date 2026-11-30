@@ -7,6 +7,7 @@ import { isFeatureActive } from '$lib/shell/features';
 // default (Workspaces) tab.
 const ALLOWED: readonly ServerTabPreference[] = [
   'workspaces',
+  'setup',
   ...(isFeatureActive('gateway') ? (['gateways'] as const) : []),
   ...(isFeatureActive('metrics') ? (['metrics'] as const) : [])
 ];

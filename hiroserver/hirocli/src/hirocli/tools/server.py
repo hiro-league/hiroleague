@@ -99,7 +99,12 @@ class SetupTool(Tool):
         "and optionally start the server"
     )
     params = {
-        "gateway_url": ToolParam(str, "WebSocket gateway URL, e.g. ws://myhost:8765"),
+        "gateway_url": ToolParam(
+            str,
+            "The address devices are given for the gateway (default: its LAN name, ws://gate.<core name>.local, "
+            "for a new workspace; a workspace keeps its own)",
+            required=False,
+        ),
         "workspace": ToolParam(str, "Workspace name or id to configure", required=False),
         "http_port": ToolParam(int, "Local HTTP server port override", required=False),
         "start_server": ToolParam(
@@ -123,7 +128,7 @@ class SetupTool(Tool):
 
     def execute(
         self,
-        gateway_url: str,
+        gateway_url: str | None = None,
         workspace: str | None = None,
         http_port: int | None = None,
         start_server: bool = False,
@@ -140,11 +145,12 @@ class SetupTool(Tool):
         # A new workspace's own gateway takes its slot's port, so two workspaces with Devices on don't collide; a
         # workspace made before keeps its own (a phone paired by address and port reaches it there).
         gateway_port = gateway_port_for(registry, entry.port_slot) if is_new else existing.gateway_port
-        if is_new and gateway_url == Config.model_fields["gateway_url"].default:
-            gateway_url = f"ws://localhost:{gateway_port}"
+        # The address devices are given: the one asked; else a workspace keeps its own, and a new one takes the
+        # gateway's LAN name under its core's name (Config). Never a localhost address: no phone reaches one.
+        asked_gateway = (gateway_url or "").strip()
         config = Config(
             device_id=existing.device_id,
-            gateway_url=gateway_url,
+            gateway_url=asked_gateway or ("" if is_new else existing.gateway_url),
             gateway_builtin=existing.gateway_builtin,
             gateway_port=gateway_port,
             http_host=existing.http_host,
@@ -266,7 +272,6 @@ class StartTool(Tool):
         asked_name = os.environ.get(ENV_CORE_NAME, "").strip() or None
         if not (workspace_path / "config.json").exists():
             SetupTool().execute(
-                gateway_url=Config.model_fields["gateway_url"].default,
                 workspace=entry.name,
                 skip_env_import=True,
                 core_name=asked_name,

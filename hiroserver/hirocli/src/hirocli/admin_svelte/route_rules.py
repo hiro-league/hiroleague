@@ -48,6 +48,10 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/workspaces/open-folder", "owner"),
     Rule("/api/open-path", "owner"),
     R("/api/workspaces", "server"),
+    R("/api/install-steps", "server"),
+    # Onboarding, phase 4: the welcome wizard's and the dashboard's setup (the AI providers, the models, every setup
+    # item): the owner's, as setting Hiro up is
+    Rule("/api/setup", "owner"),
     R("/api/gateways", "server"),
     R("/api/metrics", "server"),
     # Extensions and the channel plugins

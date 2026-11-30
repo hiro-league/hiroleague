@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -124,3 +128,288 @@ def test_the_bundle_gets_each_file_under_the_name_the_core_looks_for(tmp_path, m
     assert names == sorted([fetch.shared_name(url, sha) for url, sha in fresh.pinned_downloads("windows")]
                            + [cpp_runtime.INSTALLER])
     assert len(fetched) == 2
+
+
+# One run, picked: a machine's part of a run (fresh.py's run_machine), its three outcomes, its second try, the report
+
+PROBE = "machine|the clock is right|yes|1|as expected|logs/01-the-clock-is-right.log"
+INSTALL = ["install|uv|yes|3|exit 0|logs/02-uv.log", "install|core (uv tool install)|yes|40|exit 0|logs/03-core.log",
+           "install|Hello 0.1.0 install|yes|9|exit 0|logs/04-hello.log"]
+
+
+def _write(results: Path, *lines: str, finished: bool = True) -> None:
+    """What a machine's run script leaves in its results folder (steps.sh, steps.ps1)."""
+    (results / "logs").mkdir(parents=True, exist_ok=True)
+    (results / "steps.txt").write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    if finished:
+        (results / "finished").write_text("done\n", encoding="utf-8")
+
+
+def _machine_run(*tries):
+    """A stand-in for a machine's run (fresh.run_linux): each try writes what its machine would, then the runner's own
+    end check, as the real ones do."""
+    left = iter(tries)
+
+    def machine_run(r, areas, part):
+        part.results.mkdir(parents=True, exist_ok=True)
+        part.inside()
+        next(left)(part.results)
+        part.end_check("the machine")
+
+    return machine_run
+
+
+def _a_run(tmp_path: Path, monkeypatch, *tries, keep: bool = False, wait_s: float = 60, areas=("install",)):
+    import machines as m
+
+    host = m.Host("the test host", str(tmp_path / "leases"), reserve_mb=0)
+    machine = m.Machine("linux", "a test machine", host, 0, kind="wsl", core_name="hirofresh-test")
+    monkeypatch.setattr(fresh, "run_linux", _machine_run(*tries))
+    made_fresh: list[str] = []
+    monkeypatch.setattr(m, "make_fresh", lambda machine, run: made_fresh.append(run))
+    run_dir = tmp_path / "runs" / "20261128-100000-linux"
+    run_dir.mkdir(parents=True)
+    r = fresh.Run(run_dir.name, run_dir, tmp_path, run_dir / "bundle", None, keep, wait_s, True, areas, "abc1234")
+    return r, machine, made_fresh
+
+
+def test_a_failed_step_is_a_machine_fault_or_a_product_failure_by_where_it_sits(tmp_path) -> None:
+    _write(tmp_path, "machine|the package cache answers|no|30|see its log|logs/01-cache.log",
+           "install|uv|no|600|ended at its time limit (600 s)|logs/02-uv.log",
+           "install|core (uv tool install)|skip|0|uv didn't install|", "install|cut off|n")
+    steps = fresh.read_steps(tmp_path / "steps.txt", "results")
+    assert [(s.step, s.outcome) for s in steps] == [("the package cache answers", fresh.MACHINE_FAULT),
+                                                    ("uv", fresh.PRODUCT_FAILURE),
+                                                    ("core (uv tool install)", fresh.SKIPPED)]  # the cut line left out
+    assert steps[1].log == "results/logs/02-uv.log" and steps[2].log == "output.log"
+
+
+def test_a_suite_the_tests_area_never_reached_is_a_failure_not_a_pass() -> None:
+    import suites
+
+    names = [x.step for x in suites.suites().values()]
+    ran = [fresh.Step("tests", "test environment (uv sync)", fresh.PASSED, 9, "exit 0", "results/logs/10.log"),
+           fresh.Step("tests", names[0], fresh.PASSED, 60, "exit 0", "results/logs/11.log")]
+    left = fresh.suites_left_out(ran)
+    assert [s.step for s in left] == names[1:]
+    assert all(s.outcome == fresh.PRODUCT_FAILURE and s.detail.startswith("never ran") for s in left)
+    # Only when the tests area ran: an install-only run names no suite
+    assert fresh.suites_left_out([fresh.Step("install", "uv", fresh.PASSED, 9, "exit 0", "x.log")]) == []
+
+
+def test_a_machine_that_passed_says_so_in_its_result_and_gives_its_lease_back(tmp_path, monkeypatch) -> None:
+    import lease
+
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, lambda res: _write(res, PROBE, *INSTALL))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["passed"], result["tries"]) == ("ran", True, 1)
+    assert [s["step"] for s in result["steps"]] == ["the clock is right", "uv", "core (uv tool install)",
+                                                    "Hello 0.1.0 install", "the run reached its end in the machine"]
+    assert json.loads((r.dir / "linux" / "result.json").read_text(encoding="utf-8"))["passed"] is True
+    assert "The core at abc1234" in (r.dir / "linux" / "result.md").read_text(encoding="utf-8")
+    assert lease.leases(machine.host.leases)["leases"] == [] and made_fresh == []
+
+
+def test_a_product_failure_is_reported_as_one_and_never_tried_again(tmp_path, monkeypatch) -> None:
+    failed = "install|Hello 0.1.1 (upgrades)|no|12|exit 1|logs/05-hello.log"
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, lambda res: _write(res, PROBE, *INSTALL, failed))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["passed"], result["tries"]) == ("ran", False, 1)
+    assert made_fresh == []
+    assert fresh.cell(result, "install") == "product failure: 1 of 4 steps (Hello 0.1.1 (upgrades))"
+
+
+def test_a_machine_forced_off_mid_run_is_a_machine_fault_and_its_part_is_tried_once_more(tmp_path, monkeypatch) -> None:
+    import lease
+
+    forced_off = lambda res: _write(res, PROBE, INSTALL[0], finished=False)  # noqa: E731 - gone before its end
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, forced_off, lambda res: _write(res, PROBE, *INSTALL))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["passed"], result["tries"]) == ("ran", True, 2)
+    assert result["first_try"]["why"].startswith("the run reached its end in the machine: it stopped before its end")
+    first = {s["step"]: s for s in result["first_try"]["steps"]}
+    assert first["uv"]["outcome"] == fresh.PASSED and first["uv"]["log"] == "try-1/logs/02-uv.log"
+    assert (r.dir / "linux" / "try-1" / "steps.txt").is_file()  # the first try's logs kept where its steps say
+    assert made_fresh == [r.id]  # made fresh between the two tries
+    assert fresh.cell(result, "install") == "passed (3 steps) (after a machine fault, tried once more)"
+    assert lease.leases(machine.host.leases)["leases"] == []
+
+
+def test_a_machine_that_faults_twice_is_a_machine_fault_never_a_product_failure(tmp_path, monkeypatch) -> None:
+    probe_fails = "machine|reaches the internet|no|60|see its log|logs/02-internet.log"
+    r, machine, _ = _a_run(tmp_path, monkeypatch, lambda res: _write(res, PROBE, probe_fails),
+                           lambda res: _write(res, PROBE, probe_fails))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["why"], result["tries"]) == (fresh.MACHINE_FAULT,
+                                                                   "reaches the internet: see its log", 2)
+    # the probe said which step failed: no second fault for the same try
+    assert [s["step"] for s in result["steps"] if s["outcome"] == fresh.MACHINE_FAULT] == ["reaches the internet"]
+    assert fresh.cell(result, "install") == "machine fault: reaches the internet: see its log (also on its first try)"
+    assert not any(s["outcome"] == fresh.PRODUCT_FAILURE for s in result["steps"] + result["first_try"]["steps"])
+
+
+def test_a_kept_machine_that_faults_is_not_tried_again(tmp_path, monkeypatch) -> None:
+    import lease
+
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, lambda res: _write(res, PROBE, finished=False), keep=True)
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["tries"], made_fresh) == (fresh.MACHINE_FAULT, 1, [])
+    assert [h["machine"] for h in lease.leases(machine.host.leases)["leases"]] == ["linux"]  # kept, to look inside
+
+
+def test_a_machine_whose_turn_never_comes_is_skipped(tmp_path, monkeypatch) -> None:
+    import lease
+    import machines as m
+
+    r, machine, _ = _a_run(tmp_path, monkeypatch, lambda res: pytest.fail("it started"), wait_s=0)
+    lease.take(machine.host.leases, machine.lease(r.id), m.owner("another-run", machine))  # held by a live run
+    monkeypatch.setattr(m, "POLL_S", 0)
+    result = fresh.run_machine(r, machine)
+    assert result["outcome"] == fresh.SKIPPED
+    assert result["why"].startswith("wsl-20261128-100000-linux is held by run another-run")  # no name twice
+    assert fresh.cell(result, "install").startswith("skipped: wsl-")
+
+
+def test_a_machine_that_runs_none_of_the_areas_picked_is_skipped_without_its_lease(tmp_path, monkeypatch) -> None:
+    import machines as m
+
+    r, machine, _ = _a_run(tmp_path, monkeypatch, lambda res: pytest.fail("it started"))
+    machine = m.Machine("linux", "a test machine", machine.host, 0, kind="wsl", core_name="hirofresh-test", areas=())
+    monkeypatch.setattr(m, "hold", lambda *a, **k: pytest.fail("it took a lease"))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["why"]) == (fresh.SKIPPED, "it runs none of the areas picked (install)")
+
+
+def test_the_report_names_the_commit_and_shows_each_system_by_area(tmp_path) -> None:
+    import machines as m
+
+    step = fresh.Step
+    ok = [step("machine", "the clock is right", fresh.PASSED, 1, "as expected", "results/logs/01.log"),
+          step("install", "uv", fresh.PASSED, 3, "exit 0", "results/logs/02.log")]
+    failed = [*ok, step("install", "problems in the logs", fresh.PRODUCT_FAILURE, 2, "see its log",
+                        "results/logs/03.log")]
+    gone = [step("machine", "answers SSH", fresh.MACHINE_FAULT, 300, "no SSH after 5 min", "output.log")]
+    results = {
+        "mac": fresh.machine_result(m.MACHINES["mac"], ("install",), [failed]),
+        "ubuntu-24.04": fresh.machine_result(m.MACHINES["ubuntu-24.04"], ("install",), [gone, ok]),
+        "debian-13": fresh.machine_result(m.MACHINES["debian-13"], ("install",), [gone, gone]),
+        "windows-10": fresh.machine_result(m.MACHINES["windows-10"], ("install",), [], skipped="Simone has 6.0 GB free"),
+    }
+    info = {"run": "20261128-100000-mac", "dir": str(tmp_path), "areas": ["install"], "commit": "abc1234",
+            "started_at": "2026-11-28T18:10:00+02:00", "ended": "2026-11-28T18:52:00+02:00", "cache": True}
+    text = fresh.report(info, results)
+    assert "The core at **abc1234** · Sat, Nov 28, 6:10 PM to Sat, Nov 28, 6:52 PM · the package cache on" in text
+    assert f"| {m.MACHINES['mac'].system} | product failure: 1 of 2 steps (problems in the logs) |" in text
+    assert "| passed (1 steps) (after a machine fault, tried once more) |" in text
+    assert "| machine fault: answers SSH: no SSH after 5 min (also on its first try) |" in text
+    assert "| skipped: Simone has 6.0 GB free |" in text
+    assert f"- **mac** · install · problems in the logs: see its log ({tmp_path / 'mac' / 'results/logs/03.log'})" in text
+    assert "- **ubuntu-24.04** (first try) · answers SSH: no SSH after 5 min" in text
+    assert "- **debian-13** (second try) · answers SSH" in text and "- **windows-10**: Simone has 6.0 GB free" in text
+
+
+def test_a_sandbox_that_closes_before_its_end_is_noticed(tmp_path) -> None:
+    with pytest.raises(SystemExit, match="it closed before its run ended"):
+        fresh.wait_for_end(tmp_path, 3600, alive=lambda: False, sleep=lambda _s: None)
+    (tmp_path / "finished").write_text("done")  # written just before it closes itself: no fault
+    fresh.wait_for_end(tmp_path, 3600, alive=lambda: False, sleep=lambda _s: None)
+    with pytest.raises(SystemExit, match="didn't end within"):
+        fresh.wait_for_end(tmp_path / "never", 0, sleep=lambda _s: None)
+
+
+def test_the_sandbox_runs_the_areas_picked() -> None:
+    root = ET.fromstring(fresh.wsb(PureWindowsPath(r"C:\b"), PureWindowsPath(r"C:\r"), ("install",)))
+    assert root.findtext("LogonCommand/Command").endswith("-Areas install -CoreName hirofresh-sandbox")
+
+
+def test_areas_are_picked_in_the_order_a_machine_runs_them() -> None:
+    import machines as m
+
+    assert m.pick_areas(["install"]) == ["install"] and m.pick_areas(["all"]) == list(m.AREAS)
+    assert m.pick_areas(["onboarding", "install", "upgrade"]) == ["install", "upgrade", "onboarding"]
+    with pytest.raises(SystemExit, match="No test area 'browser'"):
+        m.pick_areas(["browser"])
+    # the browser walks onboarding's household: one is never picked without the other
+    assert m.pick_areas(["e2e", "onboarding"]) == ["onboarding", "e2e"]
+    with pytest.raises(SystemExit, match="pick both"):
+        m.pick_areas(["install", "e2e"])
+
+
+def test_every_area_a_machine_can_run_has_its_script_and_the_bundle_has_every_script() -> None:
+    import machines as m
+
+    for machine in m.MACHINES.values():
+        for area in machine.areas:
+            assert area in m.AREAS
+            assert (fresh.HERE / "areas" / area / m.AREA_SCRIPT[machine.kind]).is_file(), (machine.name, area)
+    for script in fresh.BUNDLE_SCRIPTS:
+        assert (fresh.HERE / script).is_file(), script
+
+
+# The step contract inside a machine (steps.sh, steps.ps1): a time limit per step, a gate, a step that asks
+
+
+def _steps_txt(results: Path) -> list[list[str]]:
+    return [line.split("|") for line in (results / "steps.txt").read_text(encoding="utf-8-sig").splitlines()]
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("perl")), reason="needs bash and perl")
+def test_a_bash_step_past_its_limit_is_ended_and_one_that_asks_fails(tmp_path) -> None:
+    script = tmp_path / "t.sh"
+    script.write_text(f"""RESULTS="$1"
+. '{(fresh.HERE / "steps.sh").as_posix()}'
+: >"$STEPS_FILE"
+area install
+said_hi() {{ echo hi; }}
+export -f said_hi
+step "too slow" ok "" 2 sh -c 'sleep 60'
+step "asks" ok "" 30 sh -c 'read answer && echo "$answer"'
+check "a function" 10 said_hi
+step "needed" ok "" 10 false || gate "needed failed"
+check "after it" 10 true
+""", encoding="utf-8", newline="\n")
+    results = tmp_path / "results"
+    started = time.monotonic()
+    # The bash found on the PATH: Windows looks in System32 first, where bash.exe is WSL's. Its last check is
+    # skipped, so the script ends with 1
+    subprocess.run([shutil.which("bash"), script.as_posix(), results.as_posix()], check=False, capture_output=True,
+                   timeout=60)
+    assert time.monotonic() - started < 30  # the sleep was ended, not waited out
+    rows = _steps_txt(results)
+    assert [(r[1], r[2]) for r in rows] == [("too slow", "no"), ("asks", "no"), ("a function", "yes"),
+                                            ("needed", "no"), ("after it", "skip")]
+    assert rows[0][4] == "ended at its time limit (2 s)" and rows[4][4] == "needed failed"
+    assert [r[5] for r in rows[:4]] == ["logs/01-too-slow.log", "logs/02-asks.log", "logs/03-a-function.log",
+                                        "logs/04-needed.log"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_a_windows_step_or_check_past_its_limit_is_ended_with_its_tree(tmp_path) -> None:
+    script = tmp_path / "t.ps1"
+    script.write_text(f"""param([string]$Results)
+. '{fresh.HERE / "steps.ps1"}'
+function Test-Word([string]$Want) {{ "the word is $word"; $word -eq $Want }}
+$script:CheckVars['word'] = "it's here"
+$script:CheckFunctions += 'Test-Word'
+Set-Area 'install'
+Invoke-Step 'too slow' ok '' 3 'ping -n 60 127.0.0.1' | Out-Null
+Test-Check 'its variables and functions' 60 {{ Test-Word "it's here" }} | Out-Null
+Test-Check 'a slow check' 3 {{ Start-Sleep 60; $true }} | Out-Null
+if (-not (Invoke-Step 'needed' ok '' 20 'exit /b 1')) {{ Skip-Rest 'needed failed' }}
+Test-Check 'after it' 20 {{ $true }} | Out-Null
+""", encoding="utf-8-sig")
+    results = tmp_path / "results"
+    subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Results",
+                    str(results)], check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+    rows = _steps_txt(results)
+    assert [(r[1], r[2]) for r in rows] == [("too slow", "no"), ("its variables and functions", "yes"),
+                                            ("a slow check", "no"), ("needed", "no"), ("after it", "skip")]
+    assert rows[0][4] == rows[2][4] == "ended at its time limit (3 s)"
+
+
+def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_tag() -> None:
+    # A deploy tags its release (v0.3.0) without publishing it to PyPI: the upgrade area installs from PyPI
+    tags = ["v0.3.0", "v0.2.0", "v0.1.3"]
+    assert fresh.newest_on_pypi(tags, {"0.1.3", "0.2.0"}) == "0.2.0"
+    assert fresh.newest_on_pypi(tags, {"0.3.0", "0.2.0"}) == "0.3.0"
+    assert fresh.newest_on_pypi(tags, set()) is None

@@ -19,13 +19,15 @@ from hirocli.admin_svelte.routes import installs as routes
 from hirocli.domain.packages import PackageRefused, stored_package
 
 
-def _package(folder: Path, version: str, key: str = "example.hello") -> Path:
+def _package(folder: Path, version: str, key: str = "example.hello", changelog: str = "") -> Path:
     m = Manifest(key=key, kind="app", title="Hello", version=version, core=">=0.0", command="example-hello",
                  port=8190)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as zf:
         zf.writestr("hello/hiro-extension.toml", render_manifest(m))
         zf.writestr("hello/hiro-constraints.txt", "hiro-commons==0.2.0\n")
+        if changelog:
+            zf.writestr("hello/hiro-changelog.md", changelog)
     path = folder / f"{key.replace('.', '_')}-{version}-py3-none-any.whl"
     path.write_bytes(buffer.getvalue())
     return path
@@ -51,6 +53,38 @@ def test_each_package_offers_an_install_an_upgrade_or_nothing(tmp_path: Path) ->
     assert "acme_notes-0.2.0-py3-none-any.whl" in next(p.command for p in found.packages if p.key == "acme.notes")
     assert list(found.refused) == ["broken-0.1.0-py3-none-any.whl"]
     assert routes.read_packages(tmp_path / "none", {}).packages == []
+
+
+CHANGELOG = """# Changelog
+
+## Hello 0.3.0 · build 1 - Mon, Dec 14, 2026, 7:30 PM
+
+### Added
+
+- **Nightly:** a report each morning.
+
+## Hello 0.2.0 · build 1 - Mon, Nov 30, 2026, 7:30 PM
+
+### Fixed
+
+- Already running.
+"""
+
+
+def test_an_upgrade_offers_the_notes_of_the_releases_since_the_installed_one(tmp_path: Path) -> None:
+    _package(tmp_path, "0.3.0+b1", changelog=CHANGELOG)
+    _package(tmp_path, "0.1.0", key="acme.notes", changelog=CHANGELOG)  # an install: nothing is new to it
+    found = {p.key: p for p in routes.read_packages(tmp_path, {"example.hello": "0.2.0+b1"}).packages}
+    notes = found["example.hello"].notes
+    assert [(n.version, n.when) for n in notes] == [("0.3.0+b1", "Mon, Dec 14, 2026, 7:30 PM")]
+    assert [(c.kind, c.items) for c in notes[0].changes] == [("Added", ["Nightly: a report each morning."])]
+    assert found["acme.notes"].notes == []
+
+
+def test_a_package_without_notes_offers_its_upgrade_alone(tmp_path: Path) -> None:
+    _package(tmp_path, "0.3.0")
+    (offer,) = routes.read_packages(tmp_path, {"example.hello": "0.2.0"}).packages
+    assert (offer.offer, offer.notes) == ("upgrade", [])
 
 
 def test_an_upgrade_takes_only_a_package_of_that_folder(tmp_path: Path) -> None:

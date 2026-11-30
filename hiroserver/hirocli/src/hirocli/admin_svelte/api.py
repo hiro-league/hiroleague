@@ -15,6 +15,7 @@ from hirocli.admin_svelte.routes.ai import ai_router
 from hirocli.admin_svelte.routes.search import search_router
 from hirocli.admin_svelte.routes.voice import voice_router
 from hirocli.admin_svelte.routes.auth import auth_router
+from hirocli.admin_svelte.routes.setup import setup_router
 from hirocli.admin_svelte.routes.catalog import catalog_router
 from hirocli.admin_svelte.routes.channels import channels_router
 from hirocli.admin_svelte.routes.characters import characters_router
@@ -24,6 +25,7 @@ from hirocli.admin_svelte.routes.devices import devices_router
 from hirocli.admin_svelte.routes.events import events_router
 from hirocli.admin_svelte.routes.extensions import extensions_router
 from hirocli.admin_svelte.routes.installs import installs_router
+from hirocli.admin_svelte.routes.install_steps import install_steps_router
 from hirocli.admin_svelte.routes.gateways import gateways_router
 from hirocli.admin_svelte.routes.graph_runs import graph_runs_router
 from hirocli.admin_svelte.routes.image_lab import image_lab_router
@@ -44,6 +46,8 @@ api_router = APIRouter(prefix="/api", tags=["hiro-admin"], dependencies=[Depends
 # The admin's own sign-in (Phase 6); every other route needs it (middleware in admin/run.py).
 api_router.include_router(auth_router)
 api_router.include_router(workspaces_router)
+api_router.include_router(install_steps_router)
+api_router.include_router(setup_router)  # Onboarding, phase 4: the welcome wizard and Getting started
 # Feature-gated: the gateway (Hiro Gate relay) is remote-device connectivity only.
 # Hidden for first public builds, its admin API is unmounted (Server "Gateways" tab
 # + dashboard cards are hidden in the UI to match). gateways_router is exclusive to

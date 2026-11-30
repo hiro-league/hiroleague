@@ -192,7 +192,18 @@ _LAZY_EXPORTS: dict[str, str] = {
     "TeardownTool": ".server",
     "UninstallTool": ".server",
     "UpgradeTool": ".server",
+    # setup items (Onboarding, phase 3)
+    "SetupFillTool": ".setup_items",
+    "SetupFoundTool": ".setup_items",
+    "SetupLinkTool": ".setup_items",
+    "SetupListTool": ".setup_items",
+    "SetupModelsSaveTool": ".setup_items",
+    "SetupWhatsNewTool": ".setup_items",
+    "SetupWhatsNewSeenTool": ".setup_items",
+    "SetupModelsTool": ".setup_items",
+    "SetupProvidersTool": ".setup_items",
     # service (Linux systemd; CLI-only)
+    "InstallStepsTool": ".service",
     "ServiceInstallTool": ".service",
     "ServiceStartTool": ".service",
     "ServiceStatusTool": ".service",
@@ -392,7 +403,16 @@ def all_tools() -> list[Tool]:
         UninstallTool,
         UpgradeTool,
     )
-    from .service import ServiceInstallTool, ServiceStartTool, ServiceStatusTool, ServiceStopTool, ServiceUninstallTool
+    from .service import (
+        InstallStepsTool,
+        ServiceInstallTool,
+        ServiceStartTool,
+        ServiceStatusTool,
+        ServiceStopTool,
+        ServiceUninstallTool,
+    )
+    from .setup_items import (SetupFillTool, SetupLinkTool, SetupListTool, SetupModelsSaveTool, SetupModelsTool,
+                              SetupProvidersTool, SetupFoundTool, SetupWhatsNewSeenTool, SetupWhatsNewTool)
     from .workspace import (
         WorkspaceCreateTool,
         WorkspaceListTool,
@@ -508,6 +528,16 @@ def all_tools() -> list[Tool]:
         TeardownTool(),
         UninstallTool(),
         UpgradeTool(),
+        InstallStepsTool(),
+        SetupListTool(),
+        SetupFillTool(),
+        SetupLinkTool(),
+        SetupFoundTool(),
+        SetupProvidersTool(),
+        SetupModelsTool(),
+        SetupModelsSaveTool(),
+        SetupWhatsNewTool(),
+        SetupWhatsNewSeenTool(),
         ServiceInstallTool(),
         ServiceUninstallTool(),
         ServiceStatusTool(),
@@ -695,11 +725,23 @@ if TYPE_CHECKING:  # pragma: no cover
         UpgradeTool,
     )
     from .service import (  # noqa: F401
+        InstallStepsTool,
         ServiceInstallTool,
         ServiceStartTool,
         ServiceStatusTool,
         ServiceStopTool,
         ServiceUninstallTool,
+    )
+    from .setup_items import (  # noqa: F401
+        SetupFillTool,
+        SetupLinkTool,
+        SetupListTool,
+        SetupModelsSaveTool,
+        SetupModelsTool,
+        SetupProvidersTool,
+        SetupFoundTool,
+        SetupWhatsNewSeenTool,
+        SetupWhatsNewTool,
     )
     from .workspace import (  # noqa: F401
         WorkspaceCreateTool,

@@ -30,6 +30,7 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work deploy [repo ...] [--dry-run]  the deploy: release, push and deploy, when Michel says (deploy.py)
     hiro-work audit latest | RUN | list      the doc audit's runs, and start / report to record one (audit.py)
     hiro-work docs open | publish -m "..." | undo   the docs desk: the standard's documents, with no task (docs.py)
+    hiro-work lab run <machine> ... | status | sweep | release <machine>   the test lab, through its queue (lab.py)
 
 State lives in C:\hiro\tasks (one JSON file per task) and every step is logged to C:\hiro\logs\events.jsonl (with
 its time) for CodeHiro's Work area, where ship.py sends it. Standard library only: it runs on the system Python.
@@ -1890,11 +1891,14 @@ def servers(env: int) -> dict[str, Server]:
     for a in appfile.APPS:  # each app as apps.toml says
         api, ui, repo = p[f"{a.repo}-api"], p[f"{a.repo}-ui"], here / a.repo
         fill = {"port": str(api), "data": str(app_data(env, a)), "repo": "{repo}"}  # {repo} stays for the app
+        # The environment's switchboard (its sign-in and what it reaches) for every app, also one with no .env.dev
+        # (CodeHiro, on the kit's sign-in): in env0 none, as live
+        board = {switches.ENV: str(data_dir(env) / switches.FILE)} if env else {}
         out[f"{a.repo}-api"] = Server(
             f"{a.repo}-api", repo / a.backend, a.api.format(**fill), api,
             # PORT: the kit claims the app's name on the port it really runs on here (hiroleague.listen_port), not its
             # live one, which made an environment's name answer 502
-            {"PYTHONUTF8": "1", "PORT": str(api), **{k: v.format(**fill) for k, v in a.api_env.items()}},
+            {"PYTHONUTF8": "1", "PORT": str(api), **board, **{k: v.format(**fill) for k, v in a.api_env.items()}},
             repo / ".env.dev")
         # --host: 127.0.0.1 only, as every app (Vite's default "localhost" is IPv6-only on this PC)
         out[f"{a.repo}-ui"] = Server(f"{a.repo}-ui", repo / a.frontend,
@@ -2399,6 +2403,8 @@ def main(argv: list[str] | None = None) -> int:
     docs.add_parser(sub)
     import lock_refresh
     lock_refresh.add_parser(sub)
+    import lab
+    lab.add_parser(sub)
     a = p.parse_args(argv)
     if a.cmd in LONG_COMMANDS:
         ignore_console_interrupt()

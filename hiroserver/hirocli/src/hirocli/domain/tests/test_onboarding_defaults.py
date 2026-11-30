@@ -164,3 +164,24 @@ def test_apply_onboarding_defaults_to_preferences_persists(
     prefs2 = load_preferences(ws)
     assert prefs2.llm.chat_profile == "hiro-chat"
     assert prefs2.ai.profiles["hiro-chat"].model == "a:chat1"
+
+
+@pytest.mark.parametrize("provider", ["google", "openai"])
+def test_a_key_never_picks_hiros_voice(tmp_path: Path, provider: str) -> None:
+    """Spoken replies wait until the person sets them up: with the catalog as shipped, a key of a provider that
+    recommends a speech model picks Hiro's chat and listening, and no voice."""
+    from hirocli.domain.model_catalog import get_model_catalog
+
+    cat = get_model_catalog()
+    assert "tts" in cat.suggested_defaults(provider)  # the provider does recommend a speech model
+    store = CredentialStore(tmp_path / "ws", "wid", _test_secrets={(f"hiroleague:wid:{provider}", "api_key"): "k"})
+    store.set_api_key(provider, "not-a-real-key")
+    prefs = WorkspacePreferences()
+
+    suggestions = compute_suggested_defaults([provider], cat, AvailableModelsService(cat, store), prefs)
+    applied = apply_suggested_defaults(prefs, suggestions)
+
+    assert "chat" in {s.catalog_kind for s in applied}
+    assert "tts" not in {s.catalog_kind for s in suggestions}
+    assert prefs.llm.chat_profile == "hiro-chat"
+    assert prefs.voice.hiro_profile is None and prefs.voice.profiles == {}

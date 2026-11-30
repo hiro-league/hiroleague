@@ -9,5 +9,6 @@ build-kit/git-hooks/** text eol=lf
 # the generators write.
 admin_frontend/schemas/** text eol=lf
 admin_frontend/src/lib/api/generated/** text eol=lf
-# The fresh-install test's Linux script runs in a fresh WSL Ubuntu: LF, or bash can't parse it.
-build-kit/fresh-install/*.sh text eol=lf
+# The test lab's shell scripts (the run scripts, the step contract, each area's) run in a Linux machine or the Mac:
+# LF, or bash can't parse them.
+build-kit/fresh-install/**/*.sh text eol=lf
