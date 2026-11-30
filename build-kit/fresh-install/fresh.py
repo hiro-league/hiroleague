@@ -7,10 +7,11 @@
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
-1. **The bundle, as it ships** (``runs/<time>/bundle``): the core's committed code at this checkout's HEAD (``git
-   archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels (0.1.0, and 0.1.1 to
-   0.1.3 for the three upgrade paths) with the kits' wheels beside them, and the two run scripts. The same bundle a
-   person unzips (the clean laptop's hiro-clean-pc.zip).
+1. **The bundle, as it ships** (``runs/<time>/bundle``): the core's packages at this checkout's HEAD
+   (``build-kit/package.py --core``: its committed code, nothing uncommitted, with the admin pages this checkout
+   built, every wheel stamped with HEAD's release, as the deploy installs them on Simone), Hello's test wheels (0.1.0,
+   and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, and the run scripts. The same
+   bundle a person unzips (the clean laptop's hiro-clean-pc.zip).
 2. **A fresh machine:**
    - ``linux``: a new WSL distro of Ubuntu 24.04 (Simone's release) with systemd, imported from a pristine image kept
      in ``ubuntu-24.04.tar`` (downloaded once by ``wsl --install``), a person with sudo, then removed (``--keep``
@@ -145,14 +146,12 @@ def build_bundle(out: Path, *, close: bool, cache: bool) -> str:
     pages = REPO / ADMIN_PAGES
     if not (pages / "index.html").is_file():
         raise SystemExit(f"The admin pages aren't built here ({pages}): npm --prefix admin_frontend run package:python")
-    say(f"Bundle: the core at {commit}, its admin pages, Hello's wheels → {out}")
-    archive = run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
-    core = out / "hiroleague"
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(core, filter="data")
-    shutil.copytree(pages, core / ADMIN_PAGES, dirs_exist_ok=True)
-    hello = out / "hello"
+    say(f"Bundle: the core's packages at {commit}, with its admin pages, Hello's wheels → {out}")
     python = sys.executable
+    run([python, str(REPO / "build-kit" / "package.py"), "--core", "--rev", "HEAD", "--admin-pages", str(pages),
+         "--out", str(out / "hiroleague")], cwd=REPO)
+    say(f"The core's packages carry {(out / 'hiroleague' / 'VERSION').read_text(encoding='utf-8').strip()}")
+    hello = out / "hello"
     run([python, str(REPO / "build-kit" / "package.py"), str(REPO / "build-kit" / "test-app"), "--out", str(hello),
          "--ui-built"], cwd=REPO)
     run([python, str(REPO / "build-kit" / "test-app" / "variants.py"), "--out", str(hello)], cwd=REPO)

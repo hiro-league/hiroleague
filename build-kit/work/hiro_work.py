@@ -27,7 +27,7 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work data <env> <source>            env1..9: its data from env0, vanilla or a live copy (data.py)
     hiro-work secret list | fill | set <name>  the PC's dev secrets, by name; set asks for the value (data.py)
     hiro-work copy-list [--check]   every repo's copy list (data.toml): what a copy holds, and how (data.py)
-    hiro-work deploy [repo ...] [--dry-run]  the deploy: push and deploy, when Michel says (deploy.py)
+    hiro-work deploy [repo ...] [--dry-run]  the deploy: release, push and deploy, when Michel says (deploy.py)
     hiro-work audit latest | RUN | list      the doc audit's runs, and start / report to record one (audit.py)
     hiro-work docs open | publish -m "..." | undo   the docs desk: the standard's documents, with no task (docs.py)
 
@@ -59,6 +59,7 @@ import apps as appfile
 import data
 import ship
 import switches
+import version_rule
 
 ROOT = Path(os.environ.get("HIRO_ROOT", r"C:\hiro"))
 TASKS = ROOT / "tasks"
@@ -72,8 +73,7 @@ REPOS = ["hiroleague", *(a.repo for a in appfile.APPS), "aicam", "hiro-docs"]
 MAIN = {"hiroleague": "dev", "hiro-docs": "dev"}  # every other repo's main branch is main
 # The apps that read the core's kits, SDK and build kit (../hiroleague): a change there reserves them too.
 KIT_READERS = [a.repo for a in appfile.APPS]
-KIT_PATHS = ["hiroserver/hiro-extension-kit", "hiroserver/hiro-channel-sdk", "hiroserver/hiro-commons",
-             "ui-kit", "build-kit"]
+KIT_PATHS = list(version_rule.KIT_PATHS)  # one list: the version rule says where the kits last changed
 # What each repo installs, and the lock file that says when to install again
 PYTHON = {"hiroleague": ["hiroserver"], **{a.repo: [a.backend] for a in appfile.APPS}}
 NODE = {"hiroleague": ["admin_frontend", "ui-kit"], **{a.repo: [a.frontend] for a in appfile.APPS}}
@@ -1924,9 +1924,33 @@ def pick_servers(env: int, names: list[str]) -> list[Server]:
     return chosen
 
 
+def handed_versions(env: int, s: Server) -> dict[str, str]:
+    """The versions a server is handed at start (hiro_commons.versions; the version rule, read now: a dev build of
+    the next patch, .dirty with uncommitted edits): the core its own and where its kits last changed (HIRO_KITS), an
+    app its own and the release its kits come from, this environment's core checkout. None for the others (the UIs
+    ask their backend)."""
+    core = repo_dir(env, "hiroleague")
+    repo = s.name.removesuffix("-api")
+    try:
+        if s.name == "core":
+            handed = {"HIRO_VERSION": version_rule.of(core, version_rule.CORE).carried}
+            if kits := version_rule.kits_of(core):  # none before the first release
+                handed["HIRO_KITS"] = kits
+            return handed
+        if s.name.endswith("-api") and repo in SERVED:
+            return {"HIRO_VERSION": version_rule.of(repo_dir(env, repo), version_rule.APP).carried,
+                    "HIRO_BUILT_WITH": version_rule.of(core, version_rule.CORE).carried}
+        if s.name == "device-web":
+            return {"HIRO_VERSION": version_rule.of(core, version_rule.DEVICE).carried}
+    except version_rule.VersionError as exc:
+        say(f"  {s.name}: its version can't be told ({exc}): it starts with its package's")
+    return {}
+
+
 def runner(env: int, s: Server) -> Path:
     """A small PowerShell script per server: its folder, its settings (the app's .env.dev read at start, as
-    dev.ps1 does, so no setting is copied here), its PID, and its output both on screen and in its log."""
+    dev.ps1 does, so no setting is copied here), its versions (handed_versions), its PID, and its output both on screen
+    and in its log."""
     log = LOGS / f"env{env}" / f"{s.name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     pid = RUN / f"env{env}" / f"{s.name}.pid"
@@ -1941,11 +1965,15 @@ def runner(env: int, s: Server) -> Path:
             f"if (Test-Path {q(s.env_file)}) {{ foreach ($l in Get-Content {q(s.env_file)}) {{",
             "  if ($l -match '^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*?)\\s*$') { Set-Item \"env:$($Matches[1])\" $Matches[2] } } }",
         ]
-    lines += [f"$env:{k} = {q(v)}" for k, v in s.env.items()]
+    versions = handed_versions(env, s)
+    lines += [f"$env:{k} = {q(v)}" for k, v in {**s.env, **versions}.items()]
+    # The device app's web build takes its version as a define (lib/core/constants/app_constants.dart)
+    command = s.command + (f" --dart-define=HIRO_VERSION={versions['HIRO_VERSION']}"
+                           if s.name == "device-web" and versions else "")
     lines += [
         f"Set-Content -Path {q(pid)} -Value $PID",
         f"\"== env{env} {s.name} on port {s.port}, started $(Get-Date)\" | Out-File -FilePath {q(log)} -Encoding utf8",
-        f"cmd /c {q(s.command + ' 2>&1')} | ForEach-Object {{ $_; $_ | Out-File -FilePath {q(log)} -Append "
+        f"cmd /c {q(command + ' 2>&1')} | ForEach-Object {{ $_; $_ | Out-File -FilePath {q(log)} -Append "
         "-Encoding utf8 }",
         f"\"== stopped $(Get-Date)\" | Out-File -FilePath {q(log)} -Append -Encoding utf8",
     ]

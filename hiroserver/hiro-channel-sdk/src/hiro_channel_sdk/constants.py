@@ -53,7 +53,8 @@ WS_CLOSE_EXTENSION_REMOVED: int = 4013   # the extension was removed in the core
 #                         {"type": "auth", "extension_id", "signature", "info"}          after that
 #      ``signature`` = the nonce signed with the extension's own Ed25519 key.
 #   3. core → extension   {"type": "welcome", "extension_id", "core": {...}}
-#      ``core`` holds what core.info answers, and ``domain``: the core's own domain, "hiro.local" or "<name>.local"
+#      ``core`` holds what core.info answers (its ``version`` and ``build``, and ``kits``: the release in which the
+#      kits last changed, null when nothing says it), and ``domain``: the core's own domain, "hiro.local" or "<name>.local"
 #      when the house named the core at setup; an app's site name is "<label>.<domain>" (sites.claim, below).
 #                      or {"type": "denied", "reason", "message"} and the socket closes
 # After the welcome both sides exchange UnifiedMessage frames: requests, responses

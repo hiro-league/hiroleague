@@ -33,6 +33,7 @@ from hiro_commons.systemd_service import NULL_KEYRING_BACKEND, ServiceError, ren
 from hiro_commons.winsw_service import WinswSpec
 
 from .constants import ENV_DATA_DIR, ENV_SECRETS_FILE, ENV_SERVICE_MANAGER
+from .domain import core_packages
 from .domain.hiro_home import ENV_HIRO_HOME, channels_folder
 from .linux_service import SERVICE_DESCRIPTION, provider_env_sections, service_name
 
@@ -93,12 +94,17 @@ def installed_package_spec() -> str:
     """What to install for the service when the install names nothing: this same Hiro League.
 
     Run from a checkout, that is the checkout itself: its version number (0.2.0) also names an older release on PyPI,
-    which knows nothing of the service's data folder or secrets file.
+    which knows nothing of the service's data folder or secrets file. Installed from the core's packages, it is their
+    hiroleague wheel (its version is on no index).
     """
     from importlib.metadata import PackageNotFoundError, version
 
     from hiro_commons.process import find_workspace_root
 
+    packages = core_packages.installed_from()
+    found = core_packages.wheel(packages, "hiroleague") if packages else None
+    if found is not None:
+        return str(found)
     root = find_workspace_root(Path(__file__))
     if root is not None and (root / "hiroleague" / "pyproject.toml").is_file():
         return str(root / "hiroleague")
@@ -209,6 +215,8 @@ def install_release(lay: Layout, source: str) -> Path:
         args = [uv, "tool", "install", "--python", PYTHON_VERSION, "--managed-python"]
         if Path(source).is_dir():
             args += _checkout_args(uv, Path(source), release)
+        elif (packages := core_packages.folder_of_wheel(Path(source))) is not None:
+            args += core_packages.install_args(packages)
         # Its output goes to this terminal: a first install takes minutes, and the person watches it.
         result = subprocess.run(  # noqa: S603 — uv by its full path, fixed arguments
             [*args, source], env=env, timeout=_INSTALL_TIMEOUT_S, check=False,

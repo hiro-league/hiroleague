@@ -31,6 +31,8 @@ from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.constants.network import DEFAULT_GATEWAY_PORT
 from hiro_commons.constants.timing import DEFAULT_PING_INTERVAL_SECONDS
 
+from . import __version__
+
 log = Logger.get("DEVICES")
 
 BACKOFF_BASE = RECONNECT_BACKOFF_BASE
@@ -47,7 +49,7 @@ class DevicesChannel(ChannelPlugin):
     def info(self) -> ChannelInfo:
         return ChannelInfo(
             name=MANDATORY_CHANNEL_NAME,
-            version="0.1.0",
+            version=__version__,
             description="Bridges gateway-connected devices to UnifiedMessage.",
         )
 
