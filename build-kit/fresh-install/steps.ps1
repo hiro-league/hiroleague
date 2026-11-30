@@ -2,18 +2,23 @@
 # every area's script (areas\<area>\windows.ps1). The same contract as steps.sh on Linux and the Mac.
 #
 # Every step has a name, the result it expects and a time limit, and writes one line to <results>\steps.txt:
-#     area|step|ok|seconds|detail|log        ok: yes, no or skip
+#     area|step|ok|seconds|detail|log|group        ok: yes, no or skip
 # The area is the one being run (Set-Area install), or 'machine' for the machine's own steps (the probe): fresh.py
 # reads a failed machine step as a machine fault and a failed area step as a product failure, by where it sits,
-# never by its words. A step past its time limit is ended (its whole process tree) and fails the same way.
+# never by its words. A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
+# area the steps come in groups, for people (Set-Group 'Hello': the steps after it, until the next group or area).
+# Each step also says its start and its end on the output, one line each, for the lab's live events (fresh.py reads
+# and drops them): ##lab|start|area|group|step and ##lab|end|area|group|step|ok|seconds|detail
 #
 #     Invoke-Step <name> <expect: ok|fails> <pattern or ''> <limit s> <command line, run by cmd>
 #     Test-Check  <name> <limit s> { script block whose last output is $true when it passes }
 #     Skip-Rest   <why>       the area's remaining steps are skipped, with why (a step they all need failed)
+#     Set-Group   <name>      the steps after it are in this group (for people; no effect on the outcome)
 #
 # A check runs in a PowerShell of its own, so its time limit can end it: the variables it reads are in
 # $script:CheckVars (strings) and the functions it calls in $script:CheckFunctions, both set by the area.
 $script:Area = 'machine'
+$script:Group = ''
 $script:SkipWhy = ''
 $script:StepsFile = Join-Path $Results 'steps.txt'
 $script:Logs = Join-Path $Results 'logs'
@@ -24,12 +29,21 @@ $script:CheckDir = Join-Path $env:TEMP 'fresh-checks'
 New-Item -ItemType Directory -Force $script:Logs, $script:CheckDir | Out-Null
 $script:Utf8 = New-Object Text.UTF8Encoding($false)
 
-function Set-Area([string]$Name) { $script:Area = $Name; $script:SkipWhy = '' }
+function Set-Area([string]$Name) { $script:Area = $Name; $script:Group = ''; $script:SkipWhy = '' }
+function Set-Group([string]$Name) { $script:Group = $Name -replace '\|', '/' }
 function Skip-Rest([string]$Why) { $script:SkipWhy = $Why }
 
+# The step's start, for the lab's live events
+function Write-Started([string]$StepName) {
+    Write-Host ('##lab|start|{0}|{1}|{2}' -f $script:Area, $script:Group, ($StepName -replace '\|', '/'))
+}
+
 function Add-Result([string]$StepName, [string]$Ok, [int]$Seconds, [string]$Detail, [string]$Log) {
-    $line = '{0}|{1}|{2}|{3}|{4}|{5}' -f $script:Area, $StepName, $Ok, $Seconds, ($Detail -replace '\|', '/'), $Log
+    $detail = $Detail -replace '\|', '/'
+    $line = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $script:Area, $StepName, $Ok, $Seconds, $detail, $Log, $script:Group
     [IO.File]::AppendAllText($script:StepsFile, $line + "`n", $script:Utf8)
+    Write-Host ('##lab|end|{0}|{1}|{2}|{3}|{4}|{5}' -f $script:Area, $script:Group, ($StepName -replace '\|', '/'), $Ok,
+        $Seconds, $detail)
     $mark = @{ yes = 'PASS'; no = 'FAIL'; skip = 'SKIP' }[$Ok]
     Write-Host ('{0} {1,-34} {2}' -f $mark, $StepName, $Detail)
 }
@@ -43,8 +57,10 @@ function New-LogPath([string]$StepName) {
 # A command line run by cmd, its output added to the log, ended with its whole tree at the limit: its exit code, or
 # 124 when it was ended. Waits for cmd itself, never Start-Process -Wait: in PowerShell 5.1 -Wait waits for every
 # process the step started, and the service's first install opens the admin in a browser, which stays open (the step
-# hung on it). The handle is read at once so the exit code is kept.
+# hung on it). The handle is read at once so the exit code is kept. The command finds its own log's path in STEP_LOG,
+# to leave files of its own beside it (the tests area's results: suites.py).
 function Invoke-Limited([string]$Line, [string]$Log, [int]$Limit) {
+    $env:STEP_LOG = $Log
     $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Line >> `"$Log`" 2>&1`"" -PassThru -NoNewWindow
     $null = $p.Handle
     if (-not $p.WaitForExit($Limit * 1000)) {
@@ -59,6 +75,7 @@ function Invoke-Limited([string]$Line, [string]$Log, [int]$Limit) {
 function Invoke-Step([string]$StepName, [string]$Expect, [string]$Pattern, [int]$Limit, [string]$Line) {
     if ($script:SkipWhy) { Add-Result $StepName 'skip' 0 $script:SkipWhy ''; return $false }
     $log = New-LogPath $StepName
+    Write-Started $StepName
     [IO.File]::WriteAllText($log, "> $Line`r`n")
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $code = Invoke-Limited $Line $log $Limit
@@ -80,7 +97,9 @@ function Test-Check([string]$StepName, [int]$Limit, [scriptblock]$Check) {
     if ($script:SkipWhy) { Add-Result $StepName 'skip' 0 $script:SkipWhy ''; return $false }
     $log = New-LogPath $StepName
     $script = Join-Path $script:CheckDir ([IO.Path]::GetFileNameWithoutExtension($log) + '.ps1')
-    $lines = @("`$ErrorActionPreference = 'Continue'")
+    # No progress bar: PowerShell 5.1 draws one while Invoke-WebRequest reads a body, and with no console under SSH
+    # drawing it fails ("Win32 internal error 'Access is denied' 0x5 ... reading the console output buffer")
+    $lines = @("`$ErrorActionPreference = 'Continue'", "`$ProgressPreference = 'SilentlyContinue'")
     foreach ($k in $script:CheckVars.Keys) {
         $lines += "`$$k = '" + ([string]$script:CheckVars[$k] -replace "'", "''") + "'"
     }
@@ -90,6 +109,7 @@ function Test-Check([string]$StepName, [int]$Limit, [scriptblock]$Check) {
     $lines += 'if ([bool]($out | Select-Object -Last 1)) { exit 0 } else { exit 1 }'
     [IO.File]::WriteAllText($script, ($lines -join "`r`n"), $script:Utf8)
     [IO.File]::WriteAllText($log, '')
+    Write-Started $StepName
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $code = Invoke-Limited "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`"" $log $Limit
     $took = [int]$clock.Elapsed.TotalSeconds

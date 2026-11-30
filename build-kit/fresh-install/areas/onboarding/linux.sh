@@ -9,7 +9,7 @@
 # is made here and typed at the terminal (typed.py), never kept; the key is no real one: stored, never used.
 # shellcheck source=../core.sh
 . "$BUNDLE/areas/core.sh"
-NAME="hirofresh"  # the household's core: hirofresh.local (never hiro: Simone owns it)
+NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the machine's core: <name>.local
 OWNER="owner"
 HERE="$BUNDLE/areas/onboarding"
 CODEHIRO="$(ls "$BUNDLE"/codehiro/codehiro-*.whl 2>/dev/null | head -1)"

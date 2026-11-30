@@ -4,16 +4,16 @@
                                                                           [--keep] [--fresh] [--wait MIN]
     uv run --project hiroserver python build-kit/fresh-install/fresh.py all
 
-The machines (machines.py): ``windows`` (a new Windows Sandbox on the PC), ``ubuntu-24.04`` and ``debian-13`` (a
-throwaway machine on Simone each), ``mac`` (the macOS test VM on Simone, put back to its snapshot), ``linux`` (a new WSL
-distro on the PC, which ``all`` leaves out: the lab tests Linux on Simone's machines). The areas (machines.py,
-``AREAS``): ``install`` (the default), ``upgrade`` (the core upgraded from its last release, the household kept)
-and ``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core). ``hiro-work lab run``
-runs this.
+The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
+snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
+snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default), ``tests`` (the core's own test suites, as
+the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its last release, the household kept) and
+``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core). ``hiro-work lab run`` runs
+this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
-1. **Before the run:** each host it needs answers (Simone over SSH), the Sandbox is switched on, the admin pages are
+1. **Before the run:** each host it needs answers (Simone over SSH) with the machines picked, the admin pages are
    built; then the sweep (machines.py: what earlier runs left, made fresh; old runs pruned), the package cache
    started. A check that fails starts nothing.
 2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
@@ -23,23 +23,22 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    version (``RELEASE``, the newest ``v*`` tag, which the upgrade area installs from PyPI); with the onboarding area,
    CodeHiro's wheels, built from the CodeHiro checkout beside this core at its HEAD (``codehiro/``, its commit in
    ``codehiro/COMMIT``).
-3. **The queue:** machines that can run side by side do (one thread per lease: the two Linux machines on Simone take
-   turns); each first holds its machine (machines.py, ``hold``): its lease, so two runs never share one, then its
-   host's memory. A machine whose turn doesn't come within ``--wait`` minutes is skipped, with why.
+3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
+   row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
+   its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within
+   ``--wait`` minutes is skipped, with why.
 4. **A fresh machine, then its run:** the machine's own steps (made or put back, started, reached, the bundle in,
    then inside it the probe: the step runner, the cache, the clock, the internet) and the areas picked that its row
    can run, in order, each step with its time limit (steps.sh, steps.ps1); then the results out and the machine off.
-   - ``windows``: a new Windows Sandbox (``fresh.wsb``: the bundle mapped read-only, the results folder writable,
-     run-windows.ps1 at logon). It closes itself at the end, or is closed (``--keep`` leaves it open). Needs the
-     Sandbox switched on once (an administrator, then a restart).
+   - ``windows-11``, ``windows-10``: the Windows test VMs on Simone (aicam's ``docs/windows-test-vms.md``: Pro, an
+     administrator reached by SSH, PowerShell its shell), put back to their snapshot ``ready`` before the run and
+     after it (``--keep`` leaves the VM running as the run left it); run-windows.ps1 runs over SSH.
    - ``ubuntu-24.04``, ``debian-13``: a new virtual machine on Simone (simone-vm.sh: libvirt, the distribution's
      official cloud image, a person with sudo, 2 CPUs and 4 GB on libvirt's NAT network), deleted after the run.
      Needs Michel's account's libvirt group, no sudo; it touches only machines and volumes named ``hiro-fresh-*``.
    - ``mac``: the macOS test VM on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia, Intel), put back to its
      snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the run left it). An area may
      ask for a restart of the Mac (the install area does: the core comes back by itself).
-   - ``linux``: a new WSL distro of Ubuntu 24.04 with systemd, imported from a pristine image kept in
-     ``ubuntu-24.04.tar`` (downloaded once by ``wsl --install``), a person with sudo, then removed.
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
@@ -47,7 +46,12 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    second try, the machine is kept to look inside).
 6. **The result:** per machine ``runs/<run>/<machine>/result.md`` and ``result.json`` (every step: its area, its
    outcome, its time, its log), its whole output in ``output.log``, a first try's steps in ``try-1/``; for the run
-   ``runs/<run>/report.md``, one table of systems by areas naming the commit, and ``run.json``. Then the sweep again.
+   ``runs/<run>/report.md``, one table of systems by areas naming the commit and what the run downloaded, and
+   ``run.json`` (with ``downloaded_mb``, what the package cache grew by, and ``machines_at``, when the bundle was
+   ready: the next runs' lists read them, runs.py). Then the sweep again.
+7. **Live, on CodeHiro's Lab page:** the run, each machine's wait and part, and each step with its stage and its
+   group are sent as they happen, on hiro-work's events (lab_events.py); a machine's end carries every step, a failed
+   one with its last log lines, secrets taken out.
 
 ``--keep`` keeps each machine after its run, to look inside, with its lease: no other run takes it until it is
 released (``hiro-work lab release <machine>``), which makes it fresh.
@@ -84,12 +88,14 @@ import time
 import traceback
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import IO
 
+import lab_events as ev
 import machines as m
+from runs import when
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -114,7 +120,7 @@ CACHE_INDEX = f"http://{CACHE_HOST}:3141/index/"
 CACHE_PYTHONS = f"http://{CACHE_HOST}:3142"
 SIMONE = m.SIMONE
 # What each machine's run script is, by system: the pinned downloads go in the bundle per system
-SYSTEM = {"sandbox": "windows", "mac": "mac", "simone-vm": "linux", "wsl": "linux"}
+SYSTEM = {"sandbox": "windows", "simone-windows": "windows", "mac": "mac", "simone-vm": "linux", "wsl": "linux"}
 
 # A step's outcome (the design's three, and a step that didn't run)
 PASSED = "passed"
@@ -167,9 +173,14 @@ def stream(cmd: list[str], *, limit_s: float | None = None, **kw) -> int:
         if timer:
             timer.daemon = True
             timer.start()
+        part = _part.get()
         try:
             for line in proc.stdout:
-                say(line.rstrip("\n"))
+                said = ev.parse_marker(line)
+                if said is None:
+                    say(line.rstrip("\n"))
+                elif part is not None:  # a step's start or end inside the machine: the lab's live event, not a line
+                    part.said(said)
             code = proc.wait()
         finally:
             if timer:
@@ -190,6 +201,9 @@ class Step:
     seconds: int
     detail: str
     log: str  # relative to the machine's folder
+    tests: dict | None = None  # a test suite's results, when the step ran one (suites.py: ``<its log>.tests.json``)
+    group: str = ""  # its group inside its area, for people (steps.sh's ``group``); '' for the machine's own
+    stage: str = ""  # where it sits in the machine's flow (lab_events.py): setup, probe, an area, end
 
 
 def outcome_of(area: str, ok: str) -> str:
@@ -202,22 +216,38 @@ def outcome_of(area: str, ok: str) -> str:
     return MACHINE_FAULT if area == MACHINE_AREA else PRODUCT_FAILURE
 
 
+def suite_results(log: Path) -> dict | None:
+    """What a step that ran a test suite left beside its log (suites.py: ``<its log>.tests.json``), or None."""
+    path = log.with_name(log.name.removesuffix(".log") + ".tests.json")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:  # said in the step's detail: the suite ran, its results can't be read
+        return {"unreadable": f"{path.name}: {type(e).__name__}: {e}"}
+
+
 def read_steps(path: Path, folder: str) -> list[Step]:
-    """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log``), their logs relative to
-    the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it wrote) is
-    left out."""
+    """The steps a machine wrote (steps.sh, steps.ps1: ``area|step|ok|seconds|detail|log|group``), their logs
+    relative to the machine's folder (``folder``: where its results are). A line cut off (the machine stopped as it
+    wrote) is left out; a line with no group (a bundle from before groups) has none. A step that ran a test suite
+    carries its results, and says them in its detail."""
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except FileNotFoundError:
         return []
     steps: list[Step] = []
     for line in text.splitlines():
-        parts = line.rstrip("\r").split("|", 5)
-        if len(parts) != 6 or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
+        parts = line.rstrip("\r").split("|", 6)
+        if len(parts) not in (6, 7) or parts[2] not in ("yes", "no", "skip") or not parts[3].isdigit():
             continue
-        area, name, ok, seconds, detail, log = parts
+        area, name, ok, seconds, detail, log = parts[:6]
+        group = parts[6] if len(parts) == 7 else ""
+        tests = suite_results(path.parent / log) if log else None
+        if tests is not None:
+            detail = tests.get("summary") or f"{detail}; its tests' results unreadable ({tests.get('unreadable')})"
         steps.append(Step(area, name, outcome_of(area, ok), int(seconds), detail,
-                          f"{folder}/{log}" if log else "output.log"))
+                          f"{folder}/{log}" if log else "output.log", tests, group))
     return steps
 
 
@@ -233,16 +263,35 @@ class Part:
     dir: Path  # the machine's folder
     results: Path  # where the machine's results land
     steps: list[Step | None] = field(default_factory=list)  # None: where the machine's own file goes
+    machine: str = ""  # its name and which try this is, for the lab's events
+    attempt: int = 1
+
+    def stage(self) -> str:
+        """Where a runner's step sits: before the machine ran (setup), or after (end)."""
+        return ev.END if None in self.steps else ev.SETUP
 
     def record(self, name: str, ok: bool, seconds: float, detail: str) -> None:
         self.steps.append(Step(MACHINE_AREA, name, PASSED if ok else MACHINE_FAULT, int(seconds), detail,
-                               "output.log"))
+                               "output.log", stage=self.stage()))
+        ev.send(ev.STEP, "end", machine=self.machine, attempt=self.attempt, stage=self.stage(), group="", name=name,
+                outcome=PASSED if ok else MACHINE_FAULT, seconds=int(seconds), detail=detail)
         say(f"{'PASS' if ok else 'FAIL'} {name}: {detail}" + ("" if ok else " (a machine fault)"))
+
+    def said(self, line: dict) -> None:
+        """A step's start or end the machine said on its output (steps.sh, steps.ps1): the lab's live event."""
+        where = {"machine": self.machine, "attempt": self.attempt, "stage": ev.inside_stage(line["area"]),
+                 "group": line["group"], "name": line["name"]}
+        if line["phase"] == "start":
+            ev.send(ev.STEP, "start", **where)
+        else:
+            ev.send(ev.STEP, "end", **where, outcome=ev.outcome_of(line["area"], line["ok"]), seconds=line["seconds"],
+                    detail=line["detail"])
 
     @contextlib.contextmanager
     def life(self, name: str) -> Iterator[None]:
         """One of the machine's own steps on the runner's side: timed, and its failure a machine fault."""
         start = time.monotonic()
+        ev.send(ev.STEP, "start", machine=self.machine, attempt=self.attempt, stage=self.stage(), group="", name=name)
         try:
             yield
         except subprocess.TimeoutExpired as e:
@@ -277,13 +326,31 @@ class Part:
                 raise SystemExit("it stopped before its end: the machine went away, or its run script stopped (see "
                                  "output.log)")
 
+    def inside_steps(self) -> list[Step]:
+        """The steps the machine's results hold, each in its stage. A machine step with no log of its own is a host's
+        (simone-vm.sh's: the machine made, the results out): before the first step with a log it is the set-up, after
+        it the end; the probe's steps and the areas' have logs."""
+        out: list[Step] = []
+        began = False
+        for s in self.machine_steps():
+            if s.area == MACHINE_AREA and s.log == "output.log":
+                out.append(replace(s, stage=ev.END if began else ev.SETUP))
+                continue
+            began = True
+            out.append(replace(s, stage=ev.inside_stage(s.area)))
+        return out
+
     def all_steps(self) -> list[Step]:
         out: list[Step] = []
         for s in self.steps:
-            out.extend(self.machine_steps() if s is None else [s])
+            out.extend(self.inside_steps() if s is None else [s])
         if None not in self.steps:
-            out.extend(self.machine_steps())
+            out.extend(self.inside_steps())
         return out
+
+
+# The part of the run this thread is in, so the machine's start and end lines (``stream``) go to its events
+_part: contextvars.ContextVar[Part | None] = contextvars.ContextVar("part", default=None)
 
 
 # --- before the run ------------------------------------------------------------------------------------------------
@@ -302,6 +369,10 @@ def precheck(picked: list[m.Machine], *, cache: bool) -> list[str]:
             problems.append("Simone doesn't answer SSH (ssh simone): its machines, its leases and the cache are there")
         elif any(x.kind == "mac" for x in picked) and not m.mac_state():
             problems.append(f"Simone has no {m.MAC_VM} machine (aicam's docs/macos-test-vm.md)")
+        else:
+            for x in picked:
+                if x.windows is not None and not m.vm_state(x.windows.domain):
+                    problems.append(f"Simone has no {x.windows.domain} machine (aicam's docs/windows-test-vms.md)")
     if any(x.kind == "sandbox" for x in picked) and not Path(sandbox_exe()).is_file():
         problems.append("Windows Sandbox isn't switched on. In an administrator PowerShell: Enable-WindowsOptionalFeature "
                         "-Online -FeatureName Containers-DisposableClientVM -All, then restart.")
@@ -346,6 +417,22 @@ def start_cache() -> None:
     run(["ssh", SIMONE, "bash hiro-fresh/cache-start.sh"], timeout=600)
 
 
+def cache_mb() -> float | None:
+    """The package cache's size on Simone, in MB; None when it can't be read. What a run downloaded from the internet
+    is what it grew by (with another run through the cache at the same time, both runs' downloads)."""
+    try:
+        done = subprocess.run(["ssh", "-o", "BatchMode=yes", SIMONE, "du -sm hiro-fresh/cache"], capture_output=True,
+                              text=True, timeout=300, check=False)
+        return float(done.stdout.split()[0])
+    except (subprocess.TimeoutExpired, OSError, IndexError, ValueError):
+        return None  # no measure for this run: its list's download size then reads the runs before it
+
+
+def folder_mb(folder: Path) -> float:
+    """What the files under a folder hold, in MB (the pinned downloads kept on the PC)."""
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) / 2**20 if folder.is_dir() else 0.0
+
+
 def pinned_downloads(system: str) -> list[tuple[str, str]]:
     """What the core downloads on a fresh machine of that system, as (address, SHA-256): what the run preloads."""
     from hiro_commons.winsw_service import WINSW_SHA256, WINSW_URL
@@ -385,8 +472,9 @@ def fill_downloads(kept: Path, out: Path, system: str) -> None:
 
 
 # What every machine's run needs from this folder, beside the core and Hello: the step contract, the run scripts, the
-# log reader; and each area's scripts (areas/)
-BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py")
+# log reader, the test suites' runner; and each area's scripts (areas/)
+BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "run-mac.sh", "read_logs.py",
+                  "suites.py")
 
 
 def release_version() -> str:
@@ -510,10 +598,11 @@ def sandbox_exe() -> str:
 def wsb(bundle: Path, results: Path, areas: tuple[str, ...] = ("install",)) -> str:
     """The Sandbox's configuration: the bundle read-only, the results writable, the run script at logon."""
     command = (f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File {SANDBOX_BUNDLE}\\run-windows.ps1 "
-               f"-Bundle {SANDBOX_BUNDLE} -Results {SANDBOX_RESULTS} -Areas {','.join(areas)}")
+               f"-Bundle {SANDBOX_BUNDLE} -Results {SANDBOX_RESULTS} -Areas {','.join(areas)} "
+               f"-CoreName {m.MACHINES['sandbox'].core_name}")
     return f"""<Configuration>
   <Networking>Enable</Networking>
-  <MemoryInMB>{m.MACHINES["windows"].memory_mb}</MemoryInMB>
+  <MemoryInMB>{m.MACHINES["sandbox"].memory_mb}</MemoryInMB>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>{bundle}</HostFolder>
@@ -620,7 +709,8 @@ def run_linux(r: Run, areas: tuple[str, ...], part: Part) -> None:
         part.inside()
         say(f"WSL {name}: the run inside (its output below)")
         with part.life("the run inside ended in time"):
-            stream(["wsl.exe", "-d", name, "-u", PERSON, "--cd", "~", "--", "bash", f"{home_bundle}/run-linux.sh",
+            stream(["wsl.exe", "-d", name, "-u", PERSON, "--cd", "~", "--", "env",
+                    f"HIRO_FRESH_NAME={m.MACHINES['linux'].core_name}", "bash", f"{home_bundle}/run-linux.sh",
                     home_bundle, to_linux(part.results), ",".join(areas)], limit_s=_WAIT_S)
     finally:
         if r.keep:
@@ -641,13 +731,15 @@ def run_simone(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -
     assert r.tar is not None
     with part.life("the bundle copied to Simone"):
         # A second try starts clean: the first's results are in try-1 on the PC
-        run(["ssh", SIMONE, f"rm -rf {remote}/results {remote}/machine-steps.txt; mkdir -p {remote}"], timeout=60)
+        run(["ssh", SIMONE, f"rm -rf {remote}/results {remote}/machine-steps.txt {remote}/machine-end.txt; "
+                            f"mkdir -p {remote}"], timeout=60)
         run(["scp", "-q", str(r.tar), str(HERE / "simone-vm.sh"), f"{SIMONE}:{remote}/"], timeout=1800)
     part.inside()
     say(f"Simone: {machine.name} in a throwaway machine (its output below)")
     # simone-vm.sh's own limit ends it with its cleanup; this one only if Simone itself stops answering
     with part.life("Simone's part ended in time"):
-        stream(["ssh", *SSH_ALIVE, SIMONE, "timeout", "-k", "60", str(SIMONE_RUN_S), "bash", f"{remote}/simone-vm.sh",
+        stream(["ssh", *SSH_ALIVE, SIMONE, f"HIRO_FRESH_NAME={machine.core_name}", "timeout", "-k", "60",
+                str(SIMONE_RUN_S), "bash", f"{remote}/simone-vm.sh",
                 machine.name, name, ",".join(areas), *(["--keep"] if r.keep else [])], limit_s=SIMONE_RUN_S + 300)
     with part.life("the results copied back from Simone"):
         run(["scp", "-q", "-r", f"{SIMONE}:{remote}/results", str(part.dir)], capture_output=True, timeout=600)
@@ -678,7 +770,8 @@ def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
     """The macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
     area asks for one, then that area's part after it."""
     part.results.mkdir(parents=True, exist_ok=True)
-    script = f"bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results {','.join(areas)}"
+    script = (f"HIRO_FRESH_NAME={m.MACHINES['mac'].core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
+              f"{','.join(areas)}")
     try:
         with part.life("put back to its snapshot"):
             m.stop_mac()
@@ -724,17 +817,82 @@ def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
     part.end_check("the Mac")
 
 
+# --- the Windows test VMs on Simone (aicam's docs/windows-test-vms.md) ---------------------------------------------
+
+WIN_HOME = r"C:\fresh"  # the bundle and the results on the Windows VM (the Sandbox's folders' names)
+_WIN_BOOT_S = 300  # it boots in about a minute
+
+
+def windows_answers(vm: m.WindowsVM) -> bool:
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "exit 0"],
+                          capture_output=True, check=False).returncode == 0
+
+
+def run_simone_windows(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
+    """A Windows test VM from its snapshot ``ready``, driven over SSH (its shell is PowerShell): the bundle in,
+    run-windows.ps1 for the areas picked, the results out."""
+    vm = machine.windows
+    assert vm is not None
+    part.results.mkdir(parents=True, exist_ok=True)
+    try:
+        with part.life("put back to its snapshot"):
+            m.stop_windows(vm)
+        with part.life("started"):
+            run(["ssh", SIMONE, f"{m.VIRSH} start {vm.domain}"], capture_output=True, timeout=120)
+        with part.life("answers SSH"):
+            deadline = time.monotonic() + _WIN_BOOT_S
+            while not windows_answers(vm):
+                if time.monotonic() > deadline:
+                    raise SystemExit(f"no SSH after {_WIN_BOOT_S // 60} min: look at its screen (aicam's "
+                                     "docs/windows-test-vms.md)")
+                time.sleep(5)
+        with part.life("the bundle copied in"):
+            run(["ssh", vm.ssh, f"New-Item -ItemType Directory -Force {WIN_HOME}\\bundle, {WIN_HOME}\\results "
+                                "| Out-Null"], timeout=60)
+            run(["scp", "-q", str(r.tar), f"{vm.ssh}:C:/fresh/bundle.tar"], timeout=1800)
+            # CLOSE is the Sandbox's (it shuts itself down at its run's end): this machine is shut down from here,
+            # after its results are out
+            run(["ssh", vm.ssh, f"tar -xf {WIN_HOME}\\bundle.tar -C {WIN_HOME}\\bundle; Remove-Item {WIN_HOME}\\bundle.tar, "
+                                f"{WIN_HOME}\\bundle\\CLOSE -ErrorAction SilentlyContinue; exit 0"], timeout=600)
+        part.inside()
+        say(f"{machine.name}: the run inside (its output below)")
+        with part.life("the run inside ended in time"):
+            code = stream(["ssh", *SSH_ALIVE, vm.ssh,
+                           f"powershell.exe -NoProfile -ExecutionPolicy Bypass -File {WIN_HOME}\\bundle\\run-windows.ps1 "
+                           f"-Bundle {WIN_HOME}\\bundle -Results {WIN_HOME}\\results -Areas {','.join(areas)} "
+                           f"-CoreName {machine.core_name}"], limit_s=_WAIT_S)
+        if code == 255:  # ssh's own: the connection, not the script
+            with part.life("stayed reachable through its run"):
+                if not windows_answers(vm):
+                    raise SystemExit(f"{vm.domain} stopped answering during its run (ssh exit 255)")
+        with part.life("the results copied out"):
+            run(["scp", "-q", "-r", f"{vm.ssh}:C:/fresh/results", str(part.dir)], capture_output=True, timeout=600)
+    finally:
+        if r.keep:
+            say(f"Kept running: ssh {vm.ssh}   (put it back: hiro-work lab release {machine.name})")
+        else:
+            try:
+                m.stop_windows(vm)
+                part.record("shut down and put back to its snapshot", True, 0, "as expected")
+            except SystemExit as e:
+                part.record("shut down and put back to its snapshot", False, 0, str(e.code))
+    part.end_check(vm.domain)
+
+
 # --- one machine's part of the run ---------------------------------------------------------------------------------
 
 
-def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: Path) -> list[Step]:
+def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: Path, attempt: int = 1) -> list[Step]:
     """One try of the machine's part of the run: every step, in order (a machine fault among them ended it)."""
-    part = Part(machine_dir, machine_dir / "results")
+    part = Part(machine_dir, machine_dir / "results", machine=machine.name, attempt=attempt)
+    token = _part.set(part)
     try:
         if machine.kind == "sandbox":
             run_windows(r, areas, part)
         elif machine.kind == "mac":
             run_mac(r, areas, part)
+        elif machine.kind == "simone-windows":
+            run_simone_windows(r, machine, areas, part)
         elif machine.kind == "simone-vm":
             run_simone(r, machine, areas, part)
         else:
@@ -746,6 +904,8 @@ def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir:
     except Exception:  # noqa: BLE001 - the lab's own bug is no product failure; its traceback is in the output
         say(traceback.format_exc())
         part.record("the lab's runner", False, 0, "an unexpected error (its traceback is in output.log)")
+    finally:
+        _part.reset(token)
     return part.all_steps()
 
 
@@ -778,6 +938,38 @@ def machine_result(machine: m.Machine, areas: tuple[str, ...], tries: list[list[
     return result
 
 
+def event_steps(steps: list[dict], machine_dir: Path) -> list[dict]:
+    """A machine's steps as its end event carries them: a failed step with its last log lines, secrets taken out."""
+    return [{"stage": s.get("stage", ""), "group": s.get("group", ""), "step": s["step"], "outcome": s["outcome"],
+             "seconds": s["seconds"], "detail": s["detail"],
+             "tail": ev.tail(machine_dir / s["log"]) if s["outcome"] in (PRODUCT_FAILURE, MACHINE_FAULT) else ""}
+            for s in steps]
+
+
+def machine_end(result: dict, machine_dir: Path, *, kept: bool) -> dict:
+    """A machine's end event (lab_events.py): its outcome and every step of each try, the truth its live steps are
+    replaced by on the Lab page."""
+    first = result.get("first_try")
+    return ev.fit({"machine": result["machine"], "outcome": result["outcome"], "why": result["why"],
+                   "kept": kept and result["outcome"] != SKIPPED, "steps": event_steps(result["steps"], machine_dir),
+                   "first_try": event_steps(first["steps"], machine_dir) if first else None})
+
+
+def waiting(machine: m.Machine, wait: str, why: str, memory: dict | None = None) -> None:
+    """The queue's word that a machine waits, or that its host has the memory: the lab's event (machines.waits)."""
+    host = ({"host_free_mb": memory["available_mb"] - memory.get("promised_mb", 0),
+             "host_keeps_mb": memory["reserve_mb"]} if memory else {})
+    if wait == "ready":
+        if host:
+            ev.send(ev.MACHINE, "progress", machine=machine.name, state="memory", **host)
+        return
+    ev.send(ev.MACHINE, "progress", machine=machine.name, state="waiting", wait=wait,
+            why=why.removeprefix(f"{machine.name}: "), **host)
+
+
+m.waits = waiting
+
+
 def run_machine(r: Run, machine: m.Machine) -> dict:
     """One machine's part of the run, held through the queue, tried once more after a machine fault: its result."""
     machine_dir = r.dir / machine.name
@@ -790,6 +982,7 @@ def run_machine(r: Run, machine: m.Machine) -> dict:
             result = _run_held(r, machine, areas, machine_dir)
             write_json(machine_dir / "result.json", result)
             write_text(machine_dir / "result.md", machine_md(result, r.commit))
+            ev.send(ev.MACHINE, "end", **machine_end(result, machine_dir, kept=r.keep))
             return result
         finally:
             _out.reset(token)
@@ -801,21 +994,25 @@ def _run_held(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir: P
         say(f"Skipped: {why}")
         return machine_result(machine, areas, [], skipped=why)
     tries: list[list[Step]] = []
+    asked = time.monotonic()
     try:
         with m.hold(machine, r.id, wait_s=r.wait_s, keep=r.keep):
+            ev.send(ev.MACHINE, "progress", machine=machine.name, state="running",
+                    waited_s=int(time.monotonic() - asked))
             say(f"{machine.name}: {machine.system}; areas: {', '.join(areas)}")
             tries.append(try_machine(r, machine, areas, machine_dir))
             if faulted(tries[0]) and r.keep:
                 say("A machine fault, and --keep: no second try, the machine is kept as it is to look inside")
             elif faulted(tries[0]) and again(machine, r.id, machine_dir, tries):
-                tries.append(try_machine(r, machine, areas, machine_dir))
+                tries.append(try_machine(r, machine, areas, machine_dir, attempt=2))
     except m.Skipped as e:
         say(f"Skipped: {e}")
         # The queue's words start with the machine's name, which the report already gives
         return machine_result(machine, areas, tries, skipped=str(e).removeprefix(f"{machine.name}: "))
     except m.HostAway as e:  # its host stopped answering for its leases: the machine's, never the product's
         say(f"Stopped: {e}")
-        step = Step(MACHINE_AREA, "its host answers for its lease", MACHINE_FAULT, 0, str(e), "output.log")
+        step = Step(MACHINE_AREA, "its host answers for its lease", MACHINE_FAULT, 0, str(e), "output.log",
+                    stage=ev.END if tries else ev.SETUP)
         if tries:
             tries[-1].append(step)
         else:
@@ -830,8 +1027,7 @@ def again(machine: m.Machine, run_id: str, machine_dir: Path, tries: list[list[S
     try:
         if (machine_dir / "results").exists():
             (machine_dir / "results").rename(machine_dir / "try-1")
-        tries[0] = [Step(s.area, s.step, s.outcome, s.seconds, s.detail,
-                         "try-1/" + s.log.removeprefix("results/") if s.log.startswith("results/") else s.log)
+        tries[0] = [replace(s, log="try-1/" + s.log.removeprefix("results/") if s.log.startswith("results/") else s.log)
                     for s in tries[0]]
         m.make_fresh(machine, run_id)
     except (OSError, SystemExit, ValueError) as e:  # a results folder still in use, a machine that won't go back
@@ -843,12 +1039,6 @@ def again(machine: m.Machine, run_id: str, machine_dir: Path, tries: list[list[S
 # --- the result and the report -------------------------------------------------------------------------------------
 
 MARK = {PASSED: "PASS", PRODUCT_FAILURE: "**FAIL**", MACHINE_FAULT: "**FAULT**", SKIPPED: "SKIP"}
-
-
-def when(iso: str) -> str:
-    """A time people read: the day and 12-hour time."""
-    t = datetime.fromisoformat(iso)
-    return t.strftime("%a, %b %#d, %#I:%M %p" if os.name == "nt" else "%a, %b %-d, %-I:%M %p")
 
 
 def steps_table(steps: list[dict]) -> list[str]:
@@ -867,7 +1057,56 @@ def machine_md(result: dict, commit: str) -> str:
     if "first_try" in result:
         body += ["", f"## The first try: a machine fault ({result['first_try']['why']}), tried once more", "",
                  *steps_table(result["first_try"]["steps"])]
-    return "\n".join(head + body) + "\n"
+    return "\n".join(head + body + suites_md({result["machine"]: result})) + "\n"
+
+
+def suite_steps(results: dict[str, dict]) -> list[tuple[dict, dict]]:
+    """Each machine's steps that ran a test suite and left its results (suites.py)."""
+    return [(r, s) for r in results.values() for s in r["steps"] if s.get("tests") and "unreadable" not in s["tests"]]
+
+
+def tests_words(steps: list[dict]) -> str:
+    """The tests an area's suites ran, in a few words: what passed, failed and didn't run."""
+    ran = [s["tests"] for s in steps if s.get("tests") and "unreadable" not in s["tests"]]
+    if not ran:
+        return ""
+    failed = sum(len(t["failed"]) for t in ran)
+    not_run = sum(len(t["skipped"]) + len(t["not_run"]) for t in ran)
+    passed = sum(t["total"] - len(t["failed"]) - len(t["skipped"]) for t in ran)
+    return f"; tests: {passed} passed" + (f", {failed} failed" if failed else "") + (
+        f", {not_run} not run" if not_run else "")
+
+
+def suites_md(results: dict[str, dict]) -> list[str]:
+    """The test suites across the machines: each failed test, the systems it failed on and its last lines (a test that
+    fails on one system only stands out), then every test that didn't run, with why: none is hidden."""
+    rows = suite_steps(results)
+    if not rows:
+        return []
+    lines = ["", "## The test suites", ""]
+    failed: dict[str, list[tuple[dict, dict, dict]]] = {}
+    for r, s in rows:
+        for f in s["tests"]["failed"]:
+            failed.setdefault(f["id"], []).append((r, s, f))
+    if failed:
+        lines += ["| Failed test | Suite | Failed on |", "|---|---|---|"]
+        lines += [f"| `{test.replace('|', '/')}` | {where[0][1]['step']} | {', '.join(r['machine'] for r, _, _ in where)} |"
+                  for test, where in failed.items()]
+        for test, where in failed.items():
+            for r, _s, f in where:
+                lines += ["", f"### {r['machine']}: `{test}` ({f['kind']})", "", "```text", *f["lines"], "```"]
+    else:
+        lines.append("No test failed.")
+    not_run: dict[tuple[str, str, str], list[str]] = {}
+    for r, s in rows:
+        for x in s["tests"]["skipped"] + s["tests"]["not_run"]:
+            not_run.setdefault((r["machine"], s["step"], x["why"]), []).append(x["id"])
+    if not_run:
+        lines += ["", "### Not run, and why", ""]
+        for (machine, suite, why), ids in not_run.items():
+            lines.append(f"- **{machine}** · {suite}: {why} ({len(ids)})")
+            lines += [f"  - `{i}`" for i in ids]
+    return lines
 
 
 def cell(result: dict, area: str) -> str:
@@ -885,9 +1124,9 @@ def cell(result: dict, area: str) -> str:
     failed = [s["step"] for s in steps if s["outcome"] == PRODUCT_FAILURE]
     skipped = sum(1 for s in steps if s["outcome"] == SKIPPED)
     if not failed and not skipped:
-        return f"passed ({len(steps)} steps){again}"
+        return f"passed ({len(steps)} steps){tests_words(steps)}{again}"
     words = f"product failure: {len(failed)} of {len(steps)} steps ({', '.join(failed)})" if failed else "passed"
-    return words + (f", {skipped} skipped" if skipped else "") + again
+    return words + (f", {skipped} skipped" if skipped else "") + tests_words(steps) + again
 
 
 def report(info: dict, results: dict[str, dict]) -> str:
@@ -897,7 +1136,8 @@ def report(info: dict, results: dict[str, dict]) -> str:
     ended = f" to {when(info['ended'])}" if info.get("ended") else ""
     lines = [f"# Test lab run {info['run']}", "",
              f"The core at **{info.get('commit', '?')}** · {when(info['started_at'])}{ended} · the package cache "
-             f"{'on' if info.get('cache') else 'off'}", "",
+             f"{'on' if info.get('cache') else 'off'}"
+             + (f" · {info['downloaded_mb']:g} MB downloaded" if "downloaded_mb" in info else ""), "",
              "| System | " + " | ".join(areas) + " |", "|---|" + "---|" * len(areas)]
     for r in results.values():
         lines.append(f"| {r['system']} | " + " | ".join(cell(r, a) for a in areas) + " |")
@@ -918,7 +1158,7 @@ def report(info: dict, results: dict[str, dict]) -> str:
     skipped = [r for r in results.values() if r["outcome"] == SKIPPED]
     if skipped:
         lines += ["", "## Skipped", ""] + [f"- **{r['machine']}**: {r['why']}" for r in skipped]
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + suites_md(results)) + "\n"
 
 
 def outcome_words(result: dict) -> str:
@@ -929,6 +1169,14 @@ def outcome_words(result: dict) -> str:
         return PASSED + (" (on its second try)" if result["tries"] > 1 else "")
     failed = [s["step"] for s in result["steps"] if s["outcome"] == PRODUCT_FAILURE]
     return f"{PRODUCT_FAILURE}: {', '.join(failed)}" if failed else "skipped steps"
+
+
+def prepared_words(hosts: tuple[m.Host, ...], *, cache: bool) -> str:
+    """What the run did before any machine, for the Lab page."""
+    answered = [h.name for h in hosts if h.ssh]
+    words = ", ".join([*([f"{' and '.join(answered)} answered"] if answered else []), "swept", "the bundle built",
+                       *(["the package cache up"] if cache else ["no package cache (--fresh)"])])
+    return words[0].upper() + words[1:]
 
 
 def main(argv: list[str]) -> int:
@@ -949,6 +1197,8 @@ def main(argv: list[str]) -> int:
                              "the package cache on Simone, which downloads each file once)")
     parser.add_argument("--wait", type=float, default=m.WAIT_S / 60,
                         help=f"minutes a machine waits for its turn before it is skipped (default {m.WAIT_S // 60})")
+    parser.add_argument("--schedule", default="", help="the schedule that started it (hiro-work lab run --schedule): "
+                        "said on the Lab page; nothing else changes")
     args = parser.parse_args(argv)
     picked = m.pick(args.machines)
     areas = tuple(m.pick_areas([a.strip() for a in args.areas.split(",") if a.strip()]))
@@ -972,9 +1222,19 @@ def main(argv: list[str]) -> int:
             "started_at": datetime.now().astimezone().isoformat(), "cache": cache}
     write_json(run_dir / "run.json", info)
     say(f"Run {run_dir.name}: {', '.join(x.name for x in picked)} × {', '.join(areas)} → {run_dir}")
+    # The Lab page's view of the run (lab_events.py): from here on, every step is sent as it happens
+    ev.current = ev.Events(run_dir.name)
+    prepared_from = time.monotonic()
+    ev.send(ev.RUN, "start", areas=list(areas), by="schedule" if args.schedule else "request",
+            schedule=args.schedule or None,
+            machines=[{"machine": x.name, "system": x.system, "host": x.host.name, "kind": x.kind,
+                       "memory_mb": x.memory_mb, "areas": [a for a in areas if a in x.areas]} for x in picked])
+    cache_before: float | None = None
     try:
         if cache:
             start_cache()
+            cache_before = cache_mb()
+        kept_before = folder_mb(args.root / "downloads")
         info["commit"] = build_bundle(bundle, close=not args.keep, cache=cache, areas=areas)
         if cache:  # the run copies these into the machine's downloads folder before the core installs
             for system in sorted({SYSTEM[x.kind] for x in picked}):
@@ -985,8 +1245,12 @@ def main(argv: list[str]) -> int:
         info.update(ended=datetime.now().astimezone().isoformat(), stopped=f"before any machine: {why}")
         write_json(run_dir / "run.json", info)
         say(f"Nothing started: the check before the run failed ({why})")
+        ev.send(ev.RUN, "end", ok=False, stopped=f"Before any machine: {why}")
         return 1
+    info["machines_at"] = datetime.now().astimezone().isoformat()  # the bundle's time, for the next runs' lists
     write_json(run_dir / "run.json", info)
+    ev.send(ev.RUN, "progress", prepared={"commit": info["commit"], "seconds": int(time.monotonic() - prepared_from),
+                                          "words": prepared_words(hosts, cache=cache)})
     r = Run(run_dir.name, run_dir, args.root, bundle, tar, args.keep, args.wait * 60, len(picked) > 1, areas,
             info["commit"])
     # One thread per lease: machines that hold different leases run side by side; those that share one take turns
@@ -1006,6 +1270,10 @@ def main(argv: list[str]) -> int:
     for t in threads:
         t.join()
     results = {x.name: results[x.name] for x in picked if x.name in results}  # the order the run named them
+    cache_after = cache_mb() if cache_before is not None else None
+    if cache_before is not None and cache_after is not None:  # what came from the internet: the cache, the pinned
+        info["downloaded_mb"] = round(max(0.0, cache_after - cache_before)
+                                      + max(0.0, folder_mb(args.root / "downloads") - kept_before), 1)
     info.update(ended=datetime.now().astimezone().isoformat(),
                 outcomes={n: outcome_words(res) for n, res in results.items()},
                 results={n: {k: res[k] for k in ("outcome", "why", "passed", "tries")} for n, res in results.items()})
@@ -1021,7 +1289,9 @@ def main(argv: list[str]) -> int:
     say("")
     say(text)
     say(f"Report: {run_dir / 'report.md'}")
-    return 0 if results and all(res["passed"] for res in results.values()) else 1
+    passed_all = bool(results) and all(res["passed"] for res in results.values())
+    ev.send(ev.RUN, "end", ok=passed_all, report="report.md")
+    return 0 if passed_all else 1
 
 
 if __name__ == "__main__":

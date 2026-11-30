@@ -3,7 +3,7 @@
 # Hello's install, its three upgrades and its removal, WhatsApp's install, upgrade and removal, the phones' channel
 # refused, the core's LAN name, and the service's own log read for problems. Each step has its time limit; the steps
 # every other one needs (uv, the core, the service) skip the rest of the area when they fail.
-NAME="hirofresh"  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the core's own name, the machine's: <name>.local
 HELLO="$BUNDLE/hello"
 
 # hello_is <version>: the core's installs list says Hello runs at that version
@@ -18,6 +18,7 @@ sys.exit(0 if ok else 1)' "$1"
 }
 export -f hello_is
 
+group "The core"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
 # The documented Linux install: the processor-only torch (uv's torch backend), never PyPI's with NVIDIA's ~2 GB
 step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --torch-backend cpu "$BUNDLE/hiroleague/hiroserver/hiroleague" \
@@ -29,6 +30,7 @@ step "service install" ok "" 900 sudo "$(command -v hiro)" service install --nam
 [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
 check "service still runs after 60 s" 60 sh -c 'systemctl is-active hiro && [ "$(systemctl show hiro -p NRestarts --value)" = 0 ]'
 
+group "Hello"
 step "Hello 0.1.0 install" ok "it runs and is paired" 900 hiro extension install "$HELLO/example_hello-0.1.0-py3-none-any.whl" --approve
 check "Hello runs 0.1.0" 120 hello_is 0.1.0
 step "Hello 0.1.3 (goes back)" fails "" 900 hiro extension upgrade example.hello "$HELLO/example_hello-0.1.3-py3-none-any.whl"
@@ -40,6 +42,7 @@ check "Hello runs 0.1.1" 120 hello_is 0.1.1
 step "Hello remove --purge" ok "Removed" 600 hiro extension remove example.hello --purge --yes
 check "Hello gone" 120 hello_is gone
 
+group "The channels"
 step "WhatsApp install" ok "Installed" 1800 hiro extension install whatsapp
 # The service's channels live in the Hiro home, never as the service account's own uv tools
 check "WhatsApp is in the Hiro home" 60 sh -c 'test -x /opt/hiroleague/channels/bin/hiro-channel-whatsapp && ! test -e "$(uv tool dir)/hiro-channel-whatsapp"'
@@ -48,9 +51,11 @@ step "WhatsApp remove" ok "Removed" 600 hiro extension remove whatsapp
 check "WhatsApp left the Hiro home" 60 sh -c '! test -e /opt/hiroleague/channels/tools/hiro-channel-whatsapp'
 step "devices refused" fails "comes with the core" 300 hiro extension install devices
 
+group "The LAN name"
 check "core announces its address" 120 sh -c 'hiro logs search "announcing on" --json | grep -m1 "announcing on"'
 # avahi's own resolver asks the LAN as any other machine would (getent would need nss-mdns, which the core never uses)
 check "$NAME.local resolves" 60 sh -c "command -v avahi-resolve >/dev/null || { echo 'avahi isn'\''t installed: nothing announces the name'; exit 1; }; avahi-resolve -4 -n $NAME.local | grep ."
 check "front door answers $NAME.local" 60 sh -c "curl -s -o /dev/null -w '%{http_code}' --resolve $NAME.local:80:127.0.0.1 http://$NAME.local/ | grep -E '^[23]'"
+group "The logs"
 check "problems in the logs" 300 sh -c "hiro logs problems --since 2h --json | python3 '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo journalctl -u hiro --no-pager | python3 '$BUNDLE/read_logs.py' service"

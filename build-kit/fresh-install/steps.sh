@@ -3,22 +3,29 @@
 # used by every area's script (areas/<area>/linux.sh, mac.sh). The same contract as steps.ps1 on Windows.
 #
 # Every step has a name, the result it expects and a time limit, and writes one line to $RESULTS/steps.txt:
-#     area|step|ok|seconds|detail|log        ok: yes, no or skip
+#     area|step|ok|seconds|detail|log|group        ok: yes, no or skip
 # The area is the one being run (`area install`), or `machine` for the machine's own steps (the probe): fresh.py
 # reads a failed machine step as a machine fault and a failed area step as a product failure, by where it sits,
-# never by its words. A step past its time limit is ended (its whole process group) and fails the same way.
+# never by its words. A step past its time limit is ended (its whole process group) and fails the same way. Inside an
+# area the steps come in groups, for people (`group "Hello"`: the steps after it, until the next group or area).
+# Each step also says its start and its end on the output, one line each, for the lab's live events (fresh.py reads
+# and drops them):
+#     ##lab|start|area|group|step        ##lab|end|area|group|step|ok|seconds|detail
 #
 #     step  <name> <expect: ok|fails> <pattern or ""> <limit s> <command...>   a step of the person's
 #     check <name> <limit s> <command...>                                      a check, not a step of the person's
 #     gate  <why>       the area's remaining steps are skipped, with why (a step they all need failed)
+#     group <name>      the steps after it are in this group (for people; no effect on the outcome)
 #
-# A command may be a shell function, exported (`export -f`): each step runs in its own bash under the limit.
+# A command may be a shell function, exported (`export -f`): each step runs in its own bash under the limit. It finds
+# its own log's path in STEP_LOG, to leave files of its own beside it (the tests area's results: suites.py).
 # Needs RESULTS set before it is sourced; nothing waits on a question: a step that asks fails.
 
 STEPS_FILE="$RESULTS/steps.txt"
 mkdir -p "$RESULTS/logs"
 N=$(ls "$RESULTS/logs" | wc -l | tr -d ' ')  # the Mac's second part (after its restart) numbers on
 AREA=machine
+GROUP=""
 SKIP_WHY=""
 
 # The time limit: the command in a process group of its own, ended (TERM, then KILL 10 s later) at the limit, with
@@ -45,11 +52,17 @@ limited() {  # limit command...
   perl -e "$LIMITER" "$limit" bash -c '"$@"' bash "$@"
 }
 
-area() { AREA="$1"; SKIP_WHY=""; }
+area() { AREA="$1"; GROUP=""; SKIP_WHY=""; }
+group() { GROUP="${1//|//}"; }
 gate() { SKIP_WHY="$1"; }
 
+started() {  # name: the step's start, for the lab's live events
+  printf '##lab|start|%s|%s|%s\n' "$AREA" "$GROUP" "${1//|//}"
+}
+
 record() {  # name ok seconds detail log
-  printf '%s|%s|%s|%s|%s|%s\n' "$AREA" "$1" "$2" "$3" "${4//|//}" "$5" >>"$STEPS_FILE"
+  printf '%s|%s|%s|%s|%s|%s|%s\n' "$AREA" "$1" "$2" "$3" "${4//|//}" "$5" "$GROUP" >>"$STEPS_FILE"
+  printf '##lab|end|%s|%s|%s|%s|%s|%s\n' "$AREA" "$GROUP" "${1//|//}" "$2" "$3" "${4//|//}"
   local mark=PASS
   [ "$2" = no ] && mark=FAIL
   [ "$2" = skip ] && mark=SKIP
@@ -70,6 +83,8 @@ step() {
   new_log "$name"
   local log="$LOG"
   local start=$SECONDS
+  export STEP_LOG="$log"
+  started "$name"
   { echo "\$ $*"; limited "$limit" "$@"; } </dev/null >"$log" 2>&1
   local code=$?
   local took=$((SECONDS - start)) ok=yes detail="exit $code"
@@ -88,6 +103,8 @@ check() {
   new_log "$name"
   local log="$LOG"
   local start=$SECONDS
+  export STEP_LOG="$log"
+  started "$name"
   limited "$limit" "$@" </dev/null >"$log" 2>&1
   local code=$?
   local took=$((SECONDS - start)) ok=yes detail="as expected"

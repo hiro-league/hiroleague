@@ -3,7 +3,7 @@
 # refused, a standard user's command, the core's LAN name, and the service's own log read for problems. Each step has
 # its time limit; the steps every other one needs (uv, the core, the service) skip the rest of the area when they fail.
 # The Sandbox's account is an administrator, so no prompt is asked (the prompt itself is proven on the PC).
-$Name = 'hirofresh'  # the core's own name: hirofresh.local (never hiro: Simone owns it)
+$Name = $env:HIRO_FRESH_NAME  # the core's own name, the machine's (machines.py): <name>.local
 $hello = 'C:\hiro-test\hello'
 $core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
@@ -24,7 +24,11 @@ $script:CheckVars['channels'] = $channels
 $script:CheckVars['profileTool'] = $profileTool
 $script:CheckFunctions += 'Test-Hello'
 
-if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"')) {
+# No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH it fails
+# ("Access is denied"); the installer then tries its second address, which hung past the limit once. A person's
+# terminal has a console, so this is the lab's own setting
+Set-Group 'The core'
+if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "$ProgressPreference=''SilentlyContinue''; irm https://astral.sh/uv/install.ps1 | iex"')) {
     Skip-Rest "uv didn't install"
 }
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
@@ -43,6 +47,7 @@ Test-Check 'service still runs after 60 s' 60 {
 } | Out-Null
 
 $env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the steps say: the service's data
+Set-Group 'Hello'
 Invoke-Step 'Hello 0.1.0 install' ok 'it runs and is paired' 900 "hiro extension install $hello\example_hello-0.1.0-py3-none-any.whl --approve" | Out-Null
 Test-Check 'Hello runs 0.1.0' 120 { Test-Hello '0.1.0' } | Out-Null
 Invoke-Step 'Hello 0.1.3 (goes back)' fails '' 900 "hiro extension upgrade example.hello $hello\example_hello-0.1.3-py3-none-any.whl" | Out-Null
@@ -54,6 +59,7 @@ Test-Check 'Hello runs 0.1.1' 120 { Test-Hello '0.1.1' } | Out-Null
 Invoke-Step 'Hello remove --purge' ok 'Removed' 600 'hiro extension remove example.hello --purge --yes' | Out-Null
 Test-Check 'Hello gone' 120 { Test-Hello 'gone' } | Out-Null
 
+Set-Group 'The channels'
 Invoke-Step 'WhatsApp install' ok 'Installed' 1800 'hiro extension install whatsapp' | Out-Null
 # The service's channels live in the Hiro home, never in its account's profile (ServiceProfiles), on its own Python
 Test-Check 'WhatsApp is in the Hiro home' 60 {
@@ -69,35 +75,52 @@ Test-Check 'WhatsApp left the Hiro home' 60 { -not (Test-Path (Join-Path $channe
 Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension install devices' | Out-Null
 
 # A standard user's terminal on the service's data: told to run as an administrator (a test account of this
-# throwaway Sandbox, its password made here and never kept)
+# throwaway machine, its password made here and never kept)
+Set-Group 'A standard user'
 Test-Check 'a standard user is told to be an administrator' 300 {
     $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
-    $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa1!') -AsPlainText -Force
+    $plain = [Guid]::NewGuid().ToString('N') + 'Aa1!'
     # New-LocalUser asks nothing: `net user /add` asks yes or no for a password past 14 characters, the answer
     # defaulted to no, and the account was never made ("The user name or password is incorrect")
-    New-LocalUser -Name freshperson -Password $password -AccountNeverExpires | Out-Null
+    New-LocalUser -Name freshperson -Password (ConvertTo-SecureString $plain -AsPlainText -Force) -AccountNeverExpires | Out-Null
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member freshperson  # Users: a standard person, who may sign in
-    $credential = New-Object Management.Automation.PSCredential('freshperson', $password)
-    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list"
-    "> (as freshperson) $userLine"
-    # Its output goes to a folder the standard user may write (not the mapped results folder); the start's own
-    # failure and the exit code go in the log too: a run that said nothing left an empty log
+    # Its output goes to a folder the standard user may write (not the results folder)
     $userOut = 'C:\Users\Public\fresh-user.out'
-    $userErr = 'C:\Users\Public\fresh-user.err'
-    try {
-        $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$userLine`"" -Credential $credential -LoadUserProfile `
-            -Wait -PassThru -WorkingDirectory C:\ -RedirectStandardOutput $userOut -RedirectStandardError $userErr -NoNewWindow `
-            -ErrorAction Stop
-        "exit $($p.ExitCode)"
-    } catch {
-        "the start failed: $($_.Exception.Message)"
+    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list > $userOut 2>&1"
+    "> (as freshperson) $userLine"
+    # Started by the Task Scheduler as that user: Start-Process -Credential from an SSH session dies before it
+    # starts (0xC0000142, no desktop of its own). A task logs on as a batch job, a right a standard user lacks:
+    # given to this account alone; it is no administrator's right
+    $sid = (Get-LocalUser freshperson).SID.Value
+    $inf = Join-Path $env:TEMP 'fresh-batch.inf'
+    secedit.exe /export /cfg $inf /areas USER_RIGHTS | Out-Null
+    $rights = Get-Content $inf
+    if ($rights -match '^SeBatchLogonRight = ') {
+        $rights = $rights -replace '^SeBatchLogonRight = (.*)$', "SeBatchLogonRight = `$1,*$sid"
+    } else {
+        $rights = $rights -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`nSeBatchLogonRight = *$sid"
     }
-    $text = Get-Content $userOut, $userErr -ErrorAction SilentlyContinue | Out-String
+    Set-Content $inf $rights -Encoding Unicode
+    secedit.exe /configure /db (Join-Path $env:TEMP 'fresh-batch.sdb') /cfg $inf /areas USER_RIGHTS /quiet | Out-Null
+    $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/d /s /c `"$userLine`"" -WorkingDirectory C:\
+    Register-ScheduledTask -TaskName fresh-user -Action $action -User freshperson -Password $plain -RunLevel Limited | Out-Null
+    Start-ScheduledTask -TaskName fresh-user
+    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log
+    $deadline = (Get-Date).AddSeconds(120)
+    do {
+        Start-Sleep 1
+        $info = Get-ScheduledTaskInfo -TaskName fresh-user
+    } while (($info.LastTaskResult -eq 267011 -or (Get-ScheduledTask -TaskName fresh-user).State -ne 'Ready') -and
+        (Get-Date) -lt $deadline)
+    "exit $($info.LastTaskResult)"
+    Unregister-ScheduledTask -TaskName fresh-user -Confirm:$false
+    $text = Get-Content $userOut -ErrorAction SilentlyContinue | Out-String
     $text
     # Its words wrap at the console's width ("administrator" and "terminal" on two lines): matched with the lines joined
     (($text -replace '\s+', ' ') -match 'administrator terminal')
 } | Out-Null
 
+Set-Group 'The LAN name'
 Test-Check 'core announces its address' 120 { $out = & hiro logs search 'announcing on' --json | Out-String; $out; $out -match 'announcing on' } | Out-Null
 Test-Check "$Name.local resolves" 60 { $a = Resolve-DnsName "$Name.local" -Type A -ErrorAction Stop; $a | Out-String; [bool]$a } | Out-Null
 Test-Check "front door answers $Name.local" 60 {
@@ -110,6 +133,7 @@ Test-Check "front door answers $Name.local" 60 {
     "HTTP $code"
     ($code -ge 200 -and $code -lt 400)
 } | Out-Null
+Set-Group 'The logs'
 # read_logs.py judges both: anything the run didn't cause on purpose fails (uv's Python, the one the core runs on)
 $readLogs = 'uv run --no-project --python 3.12 python C:\hiro-test\read_logs.py'
 Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since 2h --json | $readLogs problems" | Out-Null

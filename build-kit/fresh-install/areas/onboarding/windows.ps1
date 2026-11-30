@@ -8,7 +8,7 @@
 # is made here and typed at a console of its own (typed.py), never kept; the key is no real one: stored, never used.
 # The Sandbox's account is an administrator, so no prompt is asked.
 . (Join-Path $Bundle 'areas\core.ps1')
-$Name = 'hirofresh'  # the household's core: hirofresh.local (never hiro: Simone owns it)
+$Name = $env:HIRO_FRESH_NAME  # the machine's core (machines.py): <name>.local
 $owner = 'owner'
 $here = 'C:\hiro-test\areas\onboarding'
 $core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'

@@ -34,7 +34,7 @@ class FakeHost(m.Host):
 
 def machine(tmp_path: Path, *, free: list[int] | None = None, memory_mb: int = 1000, reserve_mb: int = 0) -> m.Machine:
     host = FakeHost("the test host", str(tmp_path / "leases"), reserve_mb=reserve_mb, free=free)
-    return m.Machine("mac", "a test machine", host, memory_mb, kind="test")
+    return m.Machine("mac", "a test machine", host, memory_mb, kind="test", core_name="hirofresh-test")
 
 
 def no_wait(_s: float) -> None:
@@ -144,11 +144,11 @@ def test_a_lease_is_replaced_only_when_it_still_holds_what_was_read(tmp_path) ->
 def test_only_leases_taken_before_count_against_a_machines_memory(tmp_path, monkeypatch) -> None:
     d = str(tmp_path)
     monkeypatch.setattr(lease, "available_mb", lambda: 10_000)
-    lease.take(d, "simone-linux", {"run": "a", "memory_mb": 4096})
+    lease.take(d, "debian-13", {"run": "a", "memory_mb": 4096})
     time.sleep(0.01)
     lease.take(d, "mac", {"run": "b", "memory_mb": 6144})
     assert lease.memory(d, "mac") == {"available_mb": 10_000, "promised_mb": 4096}
-    assert lease.memory(d, "simone-linux")["promised_mb"] == 0  # the Mac came later: never two machines waiting on each other
+    assert lease.memory(d, "debian-13")["promised_mb"] == 0  # the Mac came later: never two machines waiting on each other
 
 
 def test_another_host_runs_the_lease_file_as_a_program_and_answers_in_json(tmp_path) -> None:
@@ -204,10 +204,29 @@ def test_the_prune_keeps_the_newest_runs_and_a_failed_run_longer_than_a_clean_on
 
 
 def test_all_is_every_machine_of_the_lab_but_wsl() -> None:
-    assert [x.name for x in m.pick(["all"])] == ["windows", "ubuntu-24.04", "debian-13", "mac"]
+    assert [x.name for x in m.pick(["all"])] == ["windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac"]
     assert [x.name for x in m.pick(["mac", "linux", "mac"])] == ["mac", "linux"]
     with pytest.raises(SystemExit, match="No machine 'simone'"):
         m.pick(["simone"])
     linux = {x.lease("r") for x in m.pick(["ubuntu-24.04", "debian-13"])}
-    assert linux == {"simone-linux"}  # they take turns: each announces the same name on libvirt's network
+    assert linux == {"ubuntu-24.04", "debian-13"}  # side by side: each announces a name of its own
     assert m.MACHINES["linux"].lease("r1") != m.MACHINES["linux"].lease("r2")  # a WSL distro per run
+
+
+def test_each_machine_core_takes_a_name_of_its_own_that_the_core_accepts() -> None:
+    from hirocli.domain.site_names import check_core_name
+
+    names = [x.core_name for x in m.MACHINES.values()]
+    assert len(set(names)) == len(names)  # two machines on one network never announce the same name
+    for name in names:
+        assert check_core_name(name) == name  # as `hiro service install --name` keeps it
+        assert name != "hiro"  # Simone's own
+
+
+def test_the_windows_machines_are_the_vms_on_simone_and_the_pcs_machines_are_out_of_the_lab() -> None:
+    for name, vm in (("windows-11", m.WIN11), ("windows-10", m.WIN10)):
+        machine = m.MACHINES[name]
+        assert machine.windows is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
+        assert m.AREA_SCRIPT[machine.kind] == "windows.ps1"
+    assert all(x.host is m.SIMONE_HOST for x in m.pick(["all"]))  # the PC keeps its memory: no Sandbox, no WSL
+    assert {"sandbox", "linux"} <= set(m.MACHINES)  # still there, picked only by name

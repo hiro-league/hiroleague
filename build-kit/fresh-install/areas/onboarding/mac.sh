@@ -13,7 +13,7 @@
 # shellcheck source=../core.sh
 . "$BUNDLE/areas/core.sh"
 export UV_HTTP_TIMEOUT=1800  # the cache answers a first download only once it has it all
-NAME="hirofresh"  # the household's core: hirofresh.local (never hiro: Simone owns it)
+NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the machine's core: <name>.local
 OWNER="owner"
 HERE="$BUNDLE/areas/onboarding"
 CODEHIRO="$(ls "$BUNDLE"/codehiro/codehiro-*.whl 2>/dev/null | head -1)"
