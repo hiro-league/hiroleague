@@ -636,3 +636,10 @@ def test_k3_the_pcs_own_tooling_is_no_kit(world):
     kit_file(world, hw.get("tooling").env, "build-kit/fresh-install/x.py")
     assert hw.main(["merge", "tooling"]) == 0
     assert checked(world, "tooling") == []
+
+
+def test_k4_the_memory_library_checks_the_apps_evalhiro_reads_it(world):
+    assert start("memory", "hiroleague", part_of="") == 0
+    kit_file(world, hw.get("memory").env, "hiroserver/hiro-memory/src/hiro_memory/x.py")
+    assert hw.main(["merge", "memory"]) == 0
+    assert checked(world, "memory") == ["codehiro", "nethiro"]

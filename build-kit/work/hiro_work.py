@@ -74,9 +74,10 @@ REPOS = ["hiroleague", *(a.repo for a in appfile.APPS), "aicam", "hiro-docs"]
 MAIN = {"hiroleague": "dev", "hiro-docs": "dev"}  # every other repo's main branch is main
 # The apps that read the core's kits, SDK and build kit (../hiroleague): a change there reserves them too.
 KIT_READERS = [a.repo for a in appfile.APPS]
-# One list: the version rule's, the kits less the PC's own tooling (hiro-work, the test lab, the git hooks), which no
-# app is built or checked with
-KIT_SPEC = list(version_rule.KIT_SPEC)
+# What a merge counts as a change the apps read: the version rule's kits, less the PC's own tooling (hiro-work, the test
+# lab, the git hooks), which no app is built or checked with; and the memory library, which EvalHiro builds on and its
+# check reads (no kit, so the version rule leaves it out). A fix: a memory-only change didn't check EvalHiro.
+KIT_SPEC = [*version_rule.KIT_SPEC, "hiroserver/hiro-memory"]
 # What each repo installs, and the lock file that says when to install again
 PYTHON = {"hiroleague": ["hiroserver"], **{a.repo: [a.backend] for a in appfile.APPS}}
 NODE = {"hiroleague": ["admin_frontend", "ui-kit"], **{a.repo: [a.frontend] for a in appfile.APPS}}
