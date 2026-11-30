@@ -448,6 +448,7 @@ def two_repos(tmp_path, monkeypatch):
     monkeypatch.setattr(hw, "ROOT", tmp_path)
     monkeypatch.setattr(hw, "EVENTS", tmp_path / "logs" / "events.jsonl")
     monkeypatch.setattr(hw, "TASKS", tmp_path / "tasks")
+    monkeypatch.setattr(tr, "NOTES", tmp_path / "releases")
     core = tmp_path / "env0" / "hiroleague"
     live = _repo(core, "hiroserver/hiroleague/pyproject.toml", '[project]\nname = "hiroleague"\nversion = "0.3.0"\n')
     _git(core, "tag", "v0.3.0")
@@ -459,7 +460,29 @@ def two_repos(tmp_path, monkeypatch):
     return {"live": live, "newer": _git(core, "rev-parse", "HEAD"), "app": app}
 
 
+def written(repo: str, version: str, head: str, text: str = "No user-facing changes.") -> None:
+    """The notes the deploy's session wrote for a release."""
+    tr.NOTES.mkdir(parents=True, exist_ok=True)
+    (tr.NOTES / f"{repo}-{version}-{head[:9]}.md").write_text(text, encoding="utf-8")
+
+
+def test_a_release_whose_notes_arent_written_or_dont_read_stops_the_deploy_and_its_material_is_there(two_repos):
+    f = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
+    server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.0-{two_repos['live']}",
+              "hiroleague-checkout": two_repos["live"]}
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert "its release notes aren't written" in rels.stops["homehiro"][0]
+    assert (tr.NOTES / f"homehiro-0.1.0-{two_repos['app'][:9]}.material.md").exists()
+    written("homehiro", "0.1.0", two_repos["app"], "### New\n- x\n")
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert "line 1: 'New' is no kind of change" in rels.stops["homehiro"][0]
+    written("homehiro", "0.1.0", two_repos["app"], "### Added\n- **Rooms:** Each room shows who is home.\n")
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert not rels.stops and rels.releases["homehiro"].notes[0].kind == "Added"
+
+
 def test_an_app_built_with_a_newer_core_than_will_run_stops_the_deploy(two_repos):
+    written("homehiro", "0.1.0", two_repos["app"])
     f = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
     server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.0-{two_repos['live']}",
               "hiroleague-checkout": two_repos["newer"]}  # Simone's checkout is past the core that runs
@@ -473,6 +496,8 @@ def test_an_app_built_with_a_newer_core_than_will_run_stops_the_deploy(two_repos
 
 
 def test_a_core_released_with_the_apps_is_what_they_are_built_with_and_the_others_are_behind(two_repos):
+    written("hiroleague", "0.3.1", two_repos["newer"])
+    written("homehiro", "0.1.0", two_repos["app"])
     core = tr.Facts(repo="hiroleague", head=two_repos["newer"], live=two_repos["live"], live_lacks=["a kit change"])
     app = tr.Facts(repo="homehiro", head=two_repos["app"], live_lacks=["x"])
     rels = tr.plan_releases([core, app], tr.make_plan([core, app]), {})

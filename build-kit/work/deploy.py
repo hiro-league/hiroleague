@@ -13,10 +13,12 @@ One run, started when Michel says, ships everything committed since the last one
    the whole deploy here: nothing is ever forced.
 2. No question: the go is Michel's word in the session that starts it (building-and-releasing.md).
    The releases, shown with it (release.py): each repo it will put live gets its next patch (or is the release its
-   commit carries already), with its notes; it stops when a release isn't newer than what runs, or an app would be
-   built with a newer Hiro League than the core that will run, and it names the apps behind the kits.
-3. Release: one release commit per repo released (its CHANGELOG.md lines) on env0's dev/main, tagged; the plan is read
-   again from them. Every tag is made before anything is built, and pushed with its code.
+   commit carries already), with its notes; it stops when a release isn't newer than what runs, an app would be
+   built with a newer Hiro League than the core that will run, or a release's notes aren't written (the session that
+   runs the deploy writes them, from the material the dry run puts beside them: release.py, changelog-guide.md), and
+   it names the apps behind the kits.
+3. Release: one release commit per repo released (its notes, at the top of its CHANGELOG.md) on env0's dev/main,
+   tagged; the plan is read again from them. Every tag is made before anything is built, and pushed with its code.
 4. Push: every repo with new commits to GitHub, side by side (a plain push, which git refuses unless it fast-forwards),
    its release tag with it.
 5. Deploy: the core first when live lacks something (its own hook: `git push server dev:main`), then the apps and aicam
@@ -451,6 +453,9 @@ def gather(repos: list[str]) -> tuple[list[Facts], dict[str, str]]:
 
 # ------------------------------------------------------------------------------------------------ the releases
 
+# Where each release's material (what its notes are written from) and its notes (what the session wrote) are kept
+NOTES = hw.LOGS / "releases"
+
 
 @dataclass
 class Releasing:
@@ -510,8 +515,9 @@ def app_built_with(rels: Releasing, repo: str, server: dict[str, str]) -> str | 
 
 
 def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Releasing:
-    """Each repo the deploy puts live, released: its version and notes (release.prepare), and the stops: a release
-    not newer than what runs, an app built with a newer Hiro League than the core that will run."""
+    """Each repo the deploy puts live, released: its version and work (release.prepare), its material written and its
+    notes read (NOTES), and the stops: a release not newer than what runs, notes not written or malformed, an app
+    built with a newer Hiro League than the core that will run."""
     rels = Releasing()
     events, tasks = release.read_events(hw.EVENTS), release.read_tasks(hw.TASKS)
     core_dir = hw.repo_dir(0, "hiroleague")
@@ -530,6 +536,18 @@ def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Rel
             rels.stop(f.repo, f"its release {rel.version.release} isn't newer than the {runs} that runs: is the line "
                               "in its version file right?")
         rels.releases[f.repo] = rel
+        if rel.again:  # its notes are the ones its first deploy recorded
+            rel.notes = release.said_before(events, f.repo, rel.version.release)
+            continue
+        try:
+            release.write_material(rel, d, NOTES)
+            rel.notes = release.read_notes(rel, NOTES)
+        except (release.ReleaseError, OSError) as e:
+            rels.stop(f.repo, str(e))
+            continue
+        if rel.notes is None:
+            rels.stop(f.repo, f"its release notes aren't written: the session writes {rel.notes_file(NOTES).name} "
+                              f"from {rel.material_file(NOTES).name} ({NOTES}), as {release.GUIDE.name} says")
     try:
         if core := rels.releases.get("hiroleague"):
             rels.core = core.version.release
@@ -630,7 +648,8 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
             out(f"  release: {rel.said}{mark}" + (" again (the same commit)" if rel.again else "")
                 + (f"; built with Hiro League {rel.built_with}" if rel.built_with else "")
                 + (f"; its kits last changed in {rel.kits}" if rel.kits else ""))
-            out("\n".join(f"    {line}" for line in release.lines(rel)))
+            if rel.notes is not None or not rel.again:
+                out("\n".join(f"    {line}" for line in release.lines(rel)))
         for why in rels.stops.get(f.repo, []):
             out(f"  x {why}")
         for line in copy_list_changes(f):
