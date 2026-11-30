@@ -90,6 +90,7 @@ from typing import IO
 
 import lab_events as ev
 import machines as m
+import suites
 from runs import when
 
 HERE = Path(__file__).resolve().parent
@@ -245,6 +246,18 @@ def read_steps(path: Path, folder: str) -> list[Step]:
     return steps
 
 
+def suites_left_out(steps: list[Step]) -> list[Step]:
+    """A failed step for each suite of the tests area that has no step at all, when the area ran: its run script
+    stopped short of it, or passed over it. Skipped suites have their own line; without this, a script that errored
+    on every suite left only the area's set-up steps, which passed, and the area read as passed."""
+    if not any(s.area == "tests" for s in steps):
+        return []
+    have = {s.step for s in steps if s.area == "tests"}
+    return [Step("tests", x.step, PRODUCT_FAILURE, 0, "never ran: the area's script left it out (see output.log)",
+                 "output.log", stage=ev.inside_stage("tests"))
+            for x in suites.suites().values() if x.step not in have]
+
+
 class MachineFault(Exception):
     """One of the machine's own steps failed: its part of the run ends here, and is tried once more."""
 
@@ -332,7 +345,7 @@ class Part:
                 continue
             began = True
             out.append(replace(s, stage=ev.inside_stage(s.area)))
-        return out
+        return out + suites_left_out(out)
 
     def all_steps(self) -> list[Step]:
         out: list[Step] = []

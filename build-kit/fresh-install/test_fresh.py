@@ -184,6 +184,19 @@ def test_a_failed_step_is_a_machine_fault_or_a_product_failure_by_where_it_sits(
     assert steps[1].log == "results/logs/02-uv.log" and steps[2].log == "output.log"
 
 
+def test_a_suite_the_tests_area_never_reached_is_a_failure_not_a_pass() -> None:
+    import suites
+
+    names = [x.step for x in suites.suites().values()]
+    ran = [fresh.Step("tests", "test environment (uv sync)", fresh.PASSED, 9, "exit 0", "results/logs/10.log"),
+           fresh.Step("tests", names[0], fresh.PASSED, 60, "exit 0", "results/logs/11.log")]
+    left = fresh.suites_left_out(ran)
+    assert [s.step for s in left] == names[1:]
+    assert all(s.outcome == fresh.PRODUCT_FAILURE and s.detail.startswith("never ran") for s in left)
+    # Only when the tests area ran: an install-only run names no suite
+    assert fresh.suites_left_out([fresh.Step("install", "uv", fresh.PASSED, 9, "exit 0", "x.log")]) == []
+
+
 def test_a_machine_that_passed_says_so_in_its_result_and_gives_its_lease_back(tmp_path, monkeypatch) -> None:
     import lease
 
