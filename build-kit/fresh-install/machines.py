@@ -73,6 +73,7 @@ class KeptVM:
 WIN10 = KeptVM("windows10-test", "win10-test", "/srv/bulk/vms/windows-test/win10/disk.qcow2")
 WIN11 = KeptVM("windows11-test", "win11-test", "/srv/bulk/vms/windows-test/win11/disk.qcow2")
 MAC15 = KeptVM("macos-test", "mac-test", "/srv/bulk/vms/macos-test/macos.qcow2")
+MAC26 = KeptVM("macos26-test", "mac26-test", "/srv/bulk/vms/macos26-test/macos.qcow2")
 
 # A run's id (fresh.py): its time on the PC, then what it runs; the machines it makes on Simone and in WSL carry it
 RUN_ID = re.compile(r"^(\d{8}-\d{6})-[A-Za-z0-9.+_-]+$")
@@ -174,6 +175,8 @@ MACHINES = {m.name: m for m in (
             "hirofresh-debian13"),
     Machine("mac", "macOS Sequoia (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144, "mac",
             "hirofresh-mac15", vm=MAC15),
+    Machine("mac-26", "macOS Tahoe 26 (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
+            "mac", "hirofresh-mac26", vm=MAC26),
     Machine("linux", "Ubuntu 24.04, a new WSL distro on the PC", PC, 4096, "wsl", "hirofresh-wsl", lab=False),
     Machine("sandbox", "Windows 11, a new Windows Sandbox on the PC", PC, 8192, "sandbox", "hirofresh-sandbox",
             lab=False),  # fresh.wsb's MemoryInMB

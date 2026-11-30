@@ -204,7 +204,8 @@ def test_the_prune_keeps_the_newest_runs_and_a_failed_run_longer_than_a_clean_on
 
 
 def test_all_is_every_machine_of_the_lab_but_wsl() -> None:
-    assert [x.name for x in m.pick(["all"])] == ["windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac"]
+    assert [x.name for x in m.pick(["all"])] == [
+        "windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac", "mac-26"]
     assert [x.name for x in m.pick(["mac", "linux", "mac"])] == ["mac", "linux"]
     with pytest.raises(SystemExit, match="No machine 'simone'"):
         m.pick(["simone"])

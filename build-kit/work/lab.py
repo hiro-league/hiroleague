@@ -11,8 +11,8 @@ r"""hiro-work lab: the test lab (the plan "Test lab"): test areas on fresh throw
 
 ``run`` runs ``build-kit/fresh-install/fresh.py`` in an environment's hiroleague checkout (env0 by default: what the
 next deploy ships), so it tests that checkout's last commit; the machines, all on Simone, are ``windows-11``,
-``windows-10``, ``ubuntu-24.04``, ``debian-13``, ``mac``, or ``all``, and the areas ``install`` (the default),
-``tests`` (the core's own test suites), or ``all``. Each machine is held through the queue
+``windows-10``, ``ubuntu-24.04``, ``debian-13``, ``mac`` (Sequoia), ``mac-26`` (Tahoe), or ``all``, and the areas
+``install`` (the default), ``tests`` (the core's own test suites), or ``all``. Each machine is held through the queue
 (``fresh-install/machines.py``: a lease per machine on its host, its host's memory), so two runs never share one and a
 machine that doesn't fit waits. The run ends in one report
 (``report.md`` in its folder): systems by areas, each failed step a product failure or a machine fault. A run starts
@@ -226,7 +226,7 @@ def add_parser(sub) -> None:
     p = sub.add_parser("lab", help="the test lab: the fresh-install test on throwaway machines, through its queue")
     lab = p.add_subparsers(dest="lab_cmd", required=True)
     r = lab.add_parser("run", help="run test areas on the machines named (windows-11, windows-10, ubuntu-24.04, "
-                                   "debian-13, mac, or all)")
+                                   "debian-13, mac, mac-26, or all)")
     r.add_argument("machines", nargs="*", metavar="machine")
     r.add_argument("--schedule", help="run exactly the list this schedule holds (hiro-work lab schedule list)")
     r.add_argument("--dry-run", action="store_true", help="print the run's list (systems, areas, commit, time, "

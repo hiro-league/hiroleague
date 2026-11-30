@@ -5,9 +5,9 @@
     uv run --project hiroserver python build-kit/fresh-install/fresh.py all
 
 The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
-snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
-snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default) and ``tests`` (the core's own test suites, as
-the PC's check runs them: suites.py). ``hiro-work lab run`` runs this.
+snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` and ``mac-26`` (the macOS Sequoia
+and Tahoe test VMs, put back to their snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default) and
+``tests`` (the core's own test suites, as the PC's check runs them: suites.py). ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
@@ -31,9 +31,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    - ``ubuntu-24.04``, ``debian-13``: a new virtual machine on Simone (simone-vm.sh: libvirt, the distribution's
      official cloud image, a person with sudo, 2 CPUs and 4 GB on libvirt's NAT network), deleted after the run.
      Needs Michel's account's libvirt group, no sudo; it touches only machines and volumes named ``hiro-fresh-*``.
-   - ``mac``: the macOS test VM on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia, Intel), put back to its
-     snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the run left it). An area may
-     ask for a restart of the Mac (the install area does: the core comes back by itself).
+   - ``mac``, ``mac-26``: the macOS test VMs on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia and Tahoe,
+     Intel), each put back to its snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the
+     run left it). An area may ask for a restart of the Mac (the install area does: the core comes back by itself).
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
