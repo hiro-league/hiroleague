@@ -76,3 +76,16 @@ def test_the_constraints_pin_pypis_versions_and_the_kits_never_the_app() -> None
     # the kits at the release their wheels are stamped with, never the lock's version-file number
     assert pinned == ["pydantic==2.13.0", "colorama==0.4.6 ; sys_platform == 'win32'",
                       "hiro-commons==0.3.2.dev4+g1a2b3c4d5", "hiro-extension-kit==0.3.2.dev4+g1a2b3c4d5"]
+
+
+def test_the_cores_packages_carry_where_the_kits_last_changed(tmp_path: Path) -> None:
+    import package
+
+    module = tmp_path / package.KITS_MODULE
+    module.parent.mkdir(parents=True)
+    package.stamp_kits(tmp_path, None)
+    assert not module.exists()  # no release yet: nothing to say
+    package.stamp_kits(tmp_path, "0.3.12")
+    namespace: dict = {}
+    exec(module.read_text(encoding="utf-8"), namespace)  # noqa: S102 - the stamped module, as Python reads it
+    assert namespace["KITS"] == "0.3.12"

@@ -1940,13 +1940,17 @@ def pick_servers(env: int, names: list[str]) -> list[Server]:
 
 def handed_versions(env: int, s: Server) -> dict[str, str]:
     """The versions a server is handed at start (hiro_commons.versions; the version rule, read now: a dev build of
-    the next patch, .dirty with uncommitted edits): the core its own, an app its own and the release its kits come
-    from, this environment's core checkout. None for the others (the UIs ask their backend)."""
+    the next patch, .dirty with uncommitted edits): the core its own and where its kits last changed (HIRO_KITS), an
+    app its own and the release its kits come from, this environment's core checkout. None for the others (the UIs
+    ask their backend)."""
     core = repo_dir(env, "hiroleague")
     repo = s.name.removesuffix("-api")
     try:
         if s.name == "core":
-            return {"HIRO_VERSION": version_rule.of(core, version_rule.CORE).carried}
+            handed = {"HIRO_VERSION": version_rule.of(core, version_rule.CORE).carried}
+            if kits := version_rule.kits_of(core):  # none before the first release
+                handed["HIRO_KITS"] = kits
+            return handed
         if s.name.endswith("-api") and repo in SERVED:
             return {"HIRO_VERSION": version_rule.of(repo_dir(env, repo), version_rule.APP).carried,
                     "HIRO_BUILT_WITH": version_rule.of(core, version_rule.CORE).carried}

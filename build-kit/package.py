@@ -277,6 +277,19 @@ def _build_admin(tree: Path) -> None:
         raise PackageError(f"The admin pages weren't built: {tree / ADMIN_PAGES} has no index.html.")
 
 
+# Where the core's packages carry ``kits``, the release in which the kits last changed (hiro_commons.versions reads it
+# when no HIRO_KITS is handed): a module the build copy alone holds, so the checkout never carries a release's value
+KITS_MODULE = "hiro-commons/src/hiro_commons/_kits.py"
+
+
+def stamp_kits(server: Path, kits: str | None) -> None:
+    """Write ``kits`` into a build copy of hiroserver/ (none: no release yet, nothing written)."""
+    if kits:
+        text = ('"""Stamped by the core\'s build (build-kit/package.py): the Hiro League release in which the kits last '
+                f'changed."""\n\nKITS = "{kits}"\n')
+        (server / KITS_MODULE).write_text(text, encoding="utf-8", newline="\n")
+
+
 def build_core(repo: Path, out: Path, *, rev: str = "HEAD", admin_pages: Path | None = None) -> Path:
     """The core's packages at ``rev`` into ``out``, stamped with its release; returns the hiroleague wheel. Raises
     PackageError with words."""
@@ -301,6 +314,7 @@ def build_core(repo: Path, out: Path, *, rev: str = "HEAD", admin_pages: Path | 
         exported = _run(["uv", "export", "--frozen", "--no-emit-workspace", "--no-dev", "--no-hashes", "--package",
                          "hiroleague", "--format", "requirements.txt", "--no-header"], server)
         stamp_tree(server, release.carried)
+        stamp_kits(server, version_rule.kits_of(repo, rev))
         built = Path(tmp) / "wheels"
         _run(["uv", "build", "--all-packages", "--wheel", "--out-dir", str(built)], server)
         out.mkdir(parents=True, exist_ok=True)
