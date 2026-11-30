@@ -48,3 +48,34 @@ def test_a_package_not_installed_is_unknown_and_said(monkeypatch: pytest.MonkeyP
 def test_another_pieces_environment_loses_the_handed_versions():
     env = {"PATH": "x", versions.HANDED_VERSION: "0.3.0+b1", versions.HANDED_BUILT_WITH: "0.3.0+b1"}
     assert versions.without_handed(env) == {"PATH": "x"}
+
+
+def test_an_app_built_before_the_kits_last_changed_is_behind():
+    assert versions.behind("0.3.14+b87", "0.3.15") is True
+    assert versions.behind("0.3.15.dev2+gabc", "0.3.15") is False  # a dev build counts as the patch it leads to
+    assert versions.behind("0.3.16+b90", "0.3.15") is False
+
+
+def test_behind_is_unknown_without_both_releases():
+    assert versions.behind("0.3.14+b87", None) is None
+    assert versions.behind("", "0.3.15") is None
+    assert versions.behind("next", "0.3.15") is None
+
+
+def test_an_app_built_with_a_newer_core_names_the_release_it_needs():
+    assert versions.needs_newer_core("0.3.17+b91", "0.3.16.dev4+gabc.dirty") == "0.3.17"
+    assert versions.needs_newer_core("0.3.16+b90", "0.3.16.dev4+gabc") is None
+    assert versions.needs_newer_core("0.3.17+b91", "") is None
+
+
+def test_the_kits_release_is_handed_else_stamped_else_unknown(monkeypatch: pytest.MonkeyPatch):
+    import sys
+    import types
+
+    monkeypatch.delenv(versions.HANDED_KITS, raising=False)
+    monkeypatch.setitem(sys.modules, "hiro_commons._kits", None)  # a checkout: no stamped module
+    assert versions.kits() is None
+    monkeypatch.setitem(sys.modules, "hiro_commons._kits", types.SimpleNamespace(KITS="0.3.11"))
+    assert versions.kits().release == "0.3.11"
+    monkeypatch.setenv(versions.HANDED_KITS, "0.3.12")
+    assert versions.kits().release == "0.3.12"

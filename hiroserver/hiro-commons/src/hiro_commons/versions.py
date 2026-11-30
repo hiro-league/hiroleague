@@ -8,6 +8,10 @@ a release, ``0.3.15.dev4+g1a2b3c4d5`` for a dev build (``.dirty`` with uncommitt
 2. **Else stamped in its package:** the version a real package was built with (the core's packages, a packaged app's
    wheel, the kits' wheels beside it). An app's ``built_with`` is then its backend kit's version.
 
+The core also reads where the kits last changed (the version rule's ``kits_of``): ``HIRO_KITS``, handed by
+``hiro-work up``, else stamped in the core's packages (``_kits.py``). An app built with an older release is **behind**
+(``behind``); with neither, nobody is said to be behind.
+
 The reader never runs git: the version rule does, at build. A process the core starts for a channel inherits the
 core's ``HIRO_VERSION``, which is the channel's too (one number for the core repo); the core takes both out of the
 environment of anything it installs or starts for an app (``without_handed``).
@@ -24,7 +28,8 @@ from importlib.metadata import version as _metadata_version
 
 HANDED_VERSION = "HIRO_VERSION"
 HANDED_BUILT_WITH = "HIRO_BUILT_WITH"
-HANDED = (HANDED_VERSION, HANDED_BUILT_WITH)
+HANDED_KITS = "HIRO_KITS"  # the core's: the release in which the kits last changed
+HANDED = (HANDED_VERSION, HANDED_BUILT_WITH, HANDED_KITS)
 KIT = "hiro-extension-kit"  # its stamped version is the Hiro League release an app is built with
 
 log = logging.getLogger(__name__)
@@ -112,3 +117,40 @@ def without_handed(env: dict[str, str]) -> dict[str, str]:
     """An environment for a process that is another piece (an app the core installs or upgrades): the core's own
     versions taken out, so that piece reads its own."""
     return {k: v for k, v in env.items() if k not in HANDED}
+
+
+def kits() -> Version | None:
+    """The release in which the kits last changed: handed to the core (``hiro-work up``), else stamped in the core's
+    packages (``hiro_commons/_kits.py``, written by the packager into its build copy only: a checkout has none);
+    None when nothing says it."""
+    handed = os.environ.get(HANDED_KITS, "").strip()
+    if handed:
+        return parse(handed)
+    try:
+        from hiro_commons._kits import KITS  # type: ignore[import-not-found]  # only in a release's packages
+    except ImportError:  # a checkout, or a build before the first release: nobody is said to be behind
+        return None
+    return parse(KITS) if str(KITS).strip() else None
+
+
+def _known(carried: str | None) -> Version | None:
+    found = parse(carried) if carried else None
+    return None if found is None or found is UNKNOWN else found
+
+
+def behind(built_with: str | None, kits_release: str | None) -> bool | None:
+    """Whether an app built with ``built_with`` is behind: the kits changed in a later release (``kits_release``).
+    None when either isn't known. Compares the three numbers only. Pure."""
+    built, changed = _known(built_with), _known(kits_release)
+    if built is None or changed is None:
+        return None
+    return built.numbers < changed.numbers
+
+
+def needs_newer_core(built_with: str | None, core: str | None) -> str | None:
+    """The release an app needs when it is built with a newer Hiro League than ``core``, else None (also when either
+    isn't known). A dev build counts as the patch it leads to. Pure."""
+    built, running = _known(built_with), _known(core)
+    if built is None or running is None or built.numbers <= running.numbers:
+        return None
+    return built.release
