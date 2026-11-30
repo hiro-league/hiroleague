@@ -20,7 +20,8 @@ card. Work › Hiro-Audit's Run audit is the one other ask:
 
 an interactive Claude session that audits what changed since the last run and records its report (audit.py); Michel
 answers it there. Only these pass, with an environment 0 to 5 and the server names hiro-work knows; anything else is
-refused and logged. One helper at a time (C:\hiro\run\relay.pid). Its log is C:\hiro\logs\relay.log. Standard library only.
+refused and logged. One helper at a time (C:\hiro\run\relay.pid; a number another program took after a reboot doesn't
+count, other_helper). Its log is C:\hiro\logs\relay.log, which says why a helper didn't start. Standard library only.
 
 Every minute it also says which repos each environment has changed (hiro_work.changed_repos): a "changes" event for
 each environment whose list differs from the last one said (all of them when it starts), so the card can dim a reserved repo
@@ -240,14 +241,55 @@ def drift(said: list[dict] | None, said_at: float) -> tuple[list[dict], float]:
     return now, said_at
 
 
-def serve() -> int:
+def started_at(pid: int) -> float | None:
+    """When a process started, in seconds since the epoch (Windows' GetProcessTimes); None when that can't be read."""
+    if os.name != "nt":
+        return None  # the relay runs on the PC; elsewhere only alive() is asked
+    import ctypes
+
+    k32 = ctypes.windll.kernel32
+    handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created, ended, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+        if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in (created, ended, kernel, user))):
+            return None
+        return (created.value - 116444736000000000) / 1e7  # a FILETIME: 100 ns steps since 1601
+    finally:
+        k32.CloseHandle(handle)
+
+
+def other_helper() -> int | None:
+    """The process of another helper that runs now, else None. Each outcome but "no record" is said in the log.
+
+    The record (relay.pid) outlives a reboot, and Windows gives its number to another process soon after: a number
+    that is alive is the helper's only when that process started before the record was written, so a helper started
+    at logon never takes that stranger for a helper and stops."""
     import deploy  # the lock's process check (alive), shared with the deploy
 
+    try:
+        text, written = PID.read_text(encoding="utf-8").strip(), PID.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    if not text.isdigit() or int(text) == os.getpid():
+        return None
+    pid = int(text)
+    if not deploy.alive(pid):
+        log(f"the last helper (process {pid}) no longer runs")
+        return None
+    began = started_at(pid)
+    if began is not None and began > written + 1:  # a second's slack: the times come from two clocks' roundings
+        log(f"process {pid} of the last helper's record runs, but started after the record: another program's")
+        return None
+    log(f"not started: another helper runs (process {pid})")
+    return pid
+
+
+def serve() -> int:
     PID.parent.mkdir(parents=True, exist_ok=True)
-    if PID.exists():
-        with_pid = PID.read_text(encoding="utf-8").strip()
-        if with_pid.isdigit() and int(with_pid) != os.getpid() and deploy.alive(int(with_pid)):
-            return 0  # one helper at a time
+    if other_helper() is not None:
+        return 0  # one helper at a time
     PID.write_text(str(os.getpid()), encoding="utf-8")
     log(f"started (process {os.getpid()}), asking {URL}")
     down = False

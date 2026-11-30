@@ -139,3 +139,55 @@ def test_the_audit_ask_opens_claude_on_the_skill_in_env0s_hiro_docs(tmp_path, mo
     assert cmd[cmd.index("-w") + 1] == "hiro-audit"
     assert cmd[cmd.index("-d") + 1] == str(relay.AUDIT_DIR) and relay.AUDIT_DIR.name == "hiro-docs"
     assert cmd[-3:] == ["/k", relay.claude(), "/hiro-doc-audit"]
+
+
+@pytest.fixture
+def record(tmp_path, monkeypatch):
+    """The helper's record and log in the test's folder; returns a writer of the record."""
+    monkeypatch.setattr(relay, "PID", tmp_path / "relay.pid")
+    monkeypatch.setattr(relay, "LOG", tmp_path / "relay.log")
+
+    def write(pid: int) -> float:
+        relay.PID.write_text(str(pid), encoding="utf-8")
+        return relay.PID.stat().st_mtime
+    return write
+
+
+def said() -> str:
+    return relay.LOG.read_text(encoding="utf-8") if relay.LOG.exists() else ""
+
+
+def test_no_record_means_no_other_helper(record):
+    assert relay.other_helper() is None and said() == ""
+
+
+def test_a_record_of_a_process_that_ended_is_said_and_passed(record, monkeypatch):
+    import deploy
+    record(4242)
+    monkeypatch.setattr(deploy, "alive", lambda pid: False)
+    assert relay.other_helper() is None
+    assert "process 4242) no longer runs" in said()
+
+
+def test_a_number_another_program_took_after_a_reboot_isnt_a_helper(record, monkeypatch):
+    import deploy
+    written = record(4242)
+    monkeypatch.setattr(deploy, "alive", lambda pid: True)
+    monkeypatch.setattr(relay, "started_at", lambda pid: written + 60)  # started after the record: not the helper
+    assert relay.other_helper() is None
+    assert "started after the record" in said()
+
+
+def test_a_helper_that_runs_keeps_a_second_from_starting_and_says_so(record, monkeypatch):
+    import deploy
+    written = record(4242)
+    monkeypatch.setattr(deploy, "alive", lambda pid: True)
+    monkeypatch.setattr(relay, "started_at", lambda pid: written - 5)
+    assert relay.other_helper() == 4242
+    assert "not started: another helper runs (process 4242)" in said()
+
+
+@pytest.mark.skipif(relay.os.name != "nt", reason="GetProcessTimes is Windows'")
+def test_started_at_reads_this_process_start():
+    began = relay.started_at(relay.os.getpid())
+    assert began is not None and relay.time.time() - 86400 < began <= relay.time.time()
