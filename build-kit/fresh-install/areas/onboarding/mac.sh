@@ -7,8 +7,8 @@
 #
 # It starts from a machine with no core (areas/core.sh): an earlier area's core is taken away first. The password
 # is made here and typed at the terminal (typed.py), never kept; the key is no real one: stored, never used. One part:
-# no restart of the Mac. An Intel Mac takes the install area's two workarounds (torch and onnxruntime's last Intel
-# builds); macOS's /usr/bin/python3 asks to install Xcode's tools, so the helpers run on uv's Python (a_python).
+# no restart of the Mac. macOS's /usr/bin/python3 asks to install Xcode's tools, so the helpers run on uv's Python
+# (a_python).
 [ "$PART" = path ] || return 0  # one part: nothing after a restart
 # shellcheck source=../core.sh
 . "$BUNDLE/areas/core.sh"
@@ -64,16 +64,9 @@ export -f admin_answers add_key restart_service codehiro_runs codehiro_answers
 SINCE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 check "no core left from an earlier area" 900 clear_core || gate "an earlier area's core couldn't be taken away"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
-if [ "$INTEL" = yes ]; then
-  printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
-  step "core (uv tool install, Intel overrides)" ok "" 3600 uv tool install --python 3.12 \
-    --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-    || gate "the core didn't install"
-else
-  step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
-    --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-    || gate "the core didn't install"
-fi
+step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
+  --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
+  || gate "the core didn't install"
 step "service install, named $NAME" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \
   || gate "the service didn't install"
 check "the admin answers at $NAME.local" 120 admin_answers || gate "the admin doesn't answer"

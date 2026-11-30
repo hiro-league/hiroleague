@@ -76,7 +76,9 @@ dependencies = [
     # sentence-transformers' torch, named here so the lock takes the processor-only build on Linux (its source
     # below): PyPI's Linux torch brings NVIDIA's ~2 GB, which the local reranker doesn't need (Michel, Nov 27, 2026).
     # An install chooses the build with uv's torch backend (`--torch-backend cpu`, or a GPU one).
-    "torch>=2.12",
+    # An Intel Mac takes torch 2.2, the last with a wheel for it (the workspace's constraints, hiroserver/pyproject.toml).
+    "torch>=2.12 ; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "torch>=2.2 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     # Knowledge reranker — cloud providers (catalog) + local FlashRank starter loader.
     # Cohere/Voyage are LangChain BaseDocumentCompressor impls; flashrank is a small ONNX
     # cross-encoder loader (no torch). sentence-transformers (above) covers the bge/gte lanes.

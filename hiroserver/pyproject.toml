@@ -3,6 +3,17 @@ members = ["hiroleague", "hirocli", "gateway", "hiro-channel-sdk", "hiro-commons
 
 # PyTorch's processor-only builds, for torch alone on Linux (hirocli's [tool.uv.sources]); explicit: nothing else is
 # taken from it.
+# An Intel Mac: torch 2.2, onnxruntime 1.23 and cryptography 48 are the last with an Intel Mac wheel, and torch 2.2 is
+# built for NumPy 1 (and for Python 3.12 at most, the Python the core installs with). The lock forks there and keeps today's versions on every other system; a person's install takes
+# the right ones from the pins' markers (scripts/tested_versions.py).
+[tool.uv]
+constraint-dependencies = [
+  "torch<2.3 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "onnxruntime<1.24 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "cryptography<49 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "numpy<2 ; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.13'",
+]
+
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
