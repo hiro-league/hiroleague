@@ -3,7 +3,7 @@
 # them ($PART):
 #   path      uv, the core, `hiro service install` (a LaunchDaemon), Hello's install, its three upgrades and its
 #             removal, WhatsApp's install, upgrade and removal, the phones' channel refused, the core's LAN name, the
-#             logs read for problems (an Intel Mac takes two workarounds: INTEL below); then it asks for the restart
+#             logs read for problems; then it asks for the restart
 #   restart   after fresh.py restarted the Mac: the core is back by itself, at its name
 # Each step has its time limit; the steps every other one needs (uv, the core, the service) skip the rest when they
 # fail. macOS's /usr/bin/python3 asks to install Xcode's tools, so the checks use uv's Python (PY).
@@ -51,18 +51,9 @@ if [ "$PART" = path ]; then
   HELLO="$BUNDLE/hello"
   group "The core"
   step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
-  if [ "$INTEL" = yes ]; then
-    # torch and onnxruntime no longer ship for an Intel Mac either: the test takes their last Intel builds (local AI
-    # isn't tested here). A Mac with Apple's chips installs the lock as is.
-    printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
-    step "core (uv tool install, Intel overrides)" ok "" 3600 uv tool install --python 3.12 \
-      --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-      || gate "the core didn't install"
-  else
-    step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
-      --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-      || gate "the core didn't install"
-  fi
+  step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
+    --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
+    || gate "the core didn't install"
   check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hiroleague/bin/python" -c "import hirocli; print(hirocli.__version__)")" = "$CORE_VERSION" ]'
   # As a person does: `hiro service install` says to run it again through sudo, with its full path
   step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"

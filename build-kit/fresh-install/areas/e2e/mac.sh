@@ -6,8 +6,7 @@
 #
 # It runs right after the onboarding area, in the same run (machines.pick_areas holds them together), on its core:
 # NAME, OWNER and LAB_PASSWORD are onboarding's. The browser is Playwright's (areas/e2e/requirements.txt) in a
-# folder of its own, its Chromium from Playwright's own downloads (a Mac needs no other library). On an Intel Mac
-# CodeHiro doesn't install (onboarding says why), so its step is skipped there.
+# folder of its own, its Chromium from Playwright's own downloads (a Mac needs no other library).
 [ "$PART" = path ] || return 0  # one part: nothing after a restart
 E2E="$BUNDLE/areas/e2e"
 E2E_HOME="$HOME/hiro-e2e"
@@ -45,11 +44,7 @@ step "the owner signs in" ok "the dashboard shows" 120 walk sign-in "$OWNER" || 
 step "Providers shows the AI key (Scan environment)" ok "" 120 walk providers
 GATED="$SKIP_WHY"  # steps.sh's gate: only the app's step is skipped when CodeHiro doesn't run
 if [ -z "$GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
-  if [ "$INTEL" = yes ]; then
-    gate "an Intel Mac: CodeHiro has no build for it (onboarding's CodeHiro steps)"
-  else
-    gate "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
-  fi
+  gate "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
 fi
 step "the Apps tile opens CodeHiro, signed in" ok "signed in" 300 walk app CodeHiro
 gate "$GATED"
