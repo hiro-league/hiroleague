@@ -10,6 +10,8 @@
   import PageTabs, { type PageTab } from '$kit/ui/page-tabs.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
   import { dateTime } from '$kit/format/time';
+  import Notice from '$kit/ui/notice.svelte';
+  import { numbersOf } from '$kit/components/version';
   import type { ExtensionRow } from '$lib/api/extensions';
   import { statusTime } from '../shared/extension-rows';
   import ExtensionApproval from './ExtensionApproval.svelte';
@@ -52,10 +54,25 @@
   // One row of the Details list: its name, then its value
   const ROW = 'grid grid-cols-[160px_1fr] items-start gap-3 px-3 py-2 text-sm';
 
+  // Versioning: what the extension says of its version; an app's built-with release and behind (the core works it
+  // out: null when it doesn't know where the kits last changed)
+  function versionFacts(r: ExtensionRow): [string, string][] {
+    const out: [string, string][] = [
+      ['Version', inst.installOf(r)?.version || r.version || '—'], // an installed app's own, after an upgrade
+      ['Build', r.build === null ? '—' : String(r.build)]
+    ];
+    if (r.built_with) {
+      out.push(['Built with', `Hiro League ${numbersOf(r.built_with)}`]);
+      if (r.behind !== null)
+        out.push(['Behind', r.behind ? `Yes: the kits changed after ${numbersOf(r.built_with)}. It takes them at its next deploy` : 'No']);
+    }
+    return out;
+  }
+
   function facts(r: ExtensionRow): [string, string][] {
     const out: [string, string][] = [
       ['Name', r.name],
-      ['Version', inst.installOf(r)?.version || r.version || '—'], // an installed app's own, after an upgrade
+      ...versionFacts(r),
       ['Paired', r.paired_at ? dateTime(r.paired_at) : 'Not yet'],
       ['Started by', r.started_by_core ? 'The core' : 'Itself'],
       ['Relays chat', r.relays_chat ? "Yes: other people's messages" : 'No'],
@@ -90,6 +107,11 @@
       <ExtensionApproval {sheet} label={row.label} titleOf={ctrl.titleOf} />
     {:else}
       <!-- The app's details as one list; what other apps and Hiro may ask it, and its AI tasks, after it. -->
+      {#if row.needs_core}
+        <Notice tone="warning" title="Needs a newer core">
+          {row.label} is built with Hiro League {row.needs_core}, newer than this core.
+        </Notice>
+      {/if}
       <section class="grid gap-2">
         <h3 class="text-sm font-semibold">Details</h3>
         <dl class="divide-y rounded-md border">
