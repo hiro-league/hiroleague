@@ -19,7 +19,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FLUTTER="$SCRIPT_DIR/flutter_build.sh"
 HIRO_ENV="${HIRO_ENV:-dev}"
-DART_DEFINES=("--dart-define=HIRO_ENV=$HIRO_ENV")
+# The build's version and build number, from the build kit's version rule (the device app's own tags, device/v0.1.0;
+# its line in pubspec.yaml): Flutter's build name and number, and the version the app shows (AppConstants.appVersion)
+RULE="$SCRIPT_DIR/../build-kit/work/version_rule.py"
+PYTHON="$(command -v python3 || command -v python)"
+HIRO_VERSION="$("$PYTHON" "$RULE" "$SCRIPT_DIR/.." --piece device)" || { echo "❌ Could not work out the version"; exit 1; }
+read -r -a BUILD_NUMBERS <<<"$("$PYTHON" "$RULE" "$SCRIPT_DIR/.." --piece device --flutter)"
+DART_DEFINES=("--dart-define=HIRO_ENV=$HIRO_ENV" "--dart-define=HIRO_VERSION=$HIRO_VERSION" "${BUILD_NUMBERS[@]}")
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -61,6 +67,7 @@ done
 
 step "Verifying Flutter version"
 "$FLUTTER" --version
+echo "Building the device app $HIRO_VERSION"
 
 # ── tasks ────────────────────────────────────────────────────────────────────
 

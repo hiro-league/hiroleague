@@ -61,6 +61,11 @@ export function installAsRow(info: InstallRow): ExtensionRow {
     label: info.title,
     kind: 'app',
     version: info.version,
+    // nothing said yet: it hasn't signed in
+    build: null,
+    built_with: '',
+    behind: null,
+    needs_core: null,
     description: '',
     paired_at: null,
     last_seen: null,

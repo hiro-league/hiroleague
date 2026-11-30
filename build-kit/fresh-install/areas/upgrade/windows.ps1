@@ -3,12 +3,12 @@
 # key), then the core upgraded to the commit under test with the command `hiro upgrade` runs, and the household back
 # with its data on the new core.
 #
-# The release is the newest version tag (fresh.py writes it in RELEASE). It starts from a machine with no core
-# (areas\core.ps1): an earlier area's core is taken away first. The key is no real one: stored unchecked, never used.
+# The release is the newest version tag that PyPI holds (fresh.py writes it in RELEASE). It starts from a machine with
+# no core (areas\core.ps1): an earlier area's core is taken away first. The key is no real one: stored unchecked, never
+# used.
 . (Join-Path $Bundle 'areas\core.ps1')
 $release = (Get-Content (Join-Path $Bundle 'RELEASE') -TotalCount 1).Trim()
 $commit = (Get-Content (Join-Path $Bundle 'COMMIT') -TotalCount 1).Trim()
-$core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
 $household = 'C:\hiro-test\areas\upgrade\household.py'
 $before = Join-Path $Results "household-on-$release.json"
 $readLogs = "$script:Py C:\hiro-test\read_logs.py"
@@ -50,7 +50,7 @@ Invoke-Step 'stop (release)' ok '' 300 'hiro stop' | Out-Null
 $upgraded = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
 # `hiro upgrade`'s own command for a uv install (tools/server.py): the commit isn't on PyPI, so it comes from the
 # bundle, as the core does
-if (-not (Invoke-Step "upgrade to $commit" ok '' 3600 "uv tool install --upgrade --reinstall --python 3.12 $core")) {
+if (-not (Invoke-Step "upgrade to $commit" ok '' 3600 "uv tool install --upgrade --reinstall --python 3.12 $CoreInstall")) {
     Skip-Rest "the upgrade didn't install"
 }
 Invoke-Step "the commit's core is the one on the PATH" ok '' 60 'hiro people --help' | Out-Null  # the release has no people

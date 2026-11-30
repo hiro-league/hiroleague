@@ -38,6 +38,8 @@ import httpx
 from hiro_channel_sdk.manifest import MANIFEST_FILE, Manifest, ManifestError, parse_manifest
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
+from hiro_commons.versions import order as version_order
+from hiro_commons.versions import without_handed
 
 from .. import __version__
 from ..domain import approvals, installs
@@ -53,7 +55,6 @@ from ..domain.packages import (
     open_package,
     stored_package,
     version_in,
-    version_numbers,
 )
 from . import app_install
 
@@ -97,7 +98,9 @@ class Outcome:
 
 
 def newer(version: str, than: str) -> bool:
-    return version_numbers(version) > version_numbers(than)
+    """Whether ``version`` is a later build than ``than``: by the version reader's order, so a dev build of the next
+    patch (0.2.0.dev605) is newer than the one before it (0.2.0.dev600), as each deploy of a packaged app is."""
+    return version_order(version) > version_order(than)
 
 
 def stamp(now: datetime | None = None) -> str:
@@ -132,7 +135,7 @@ def summary(output: str) -> str:
 
 def releases_to_prune(versions: list[str], keep: set[str], newest: int = KEEP_RELEASES) -> list[str]:
     """The releases to delete: all but the newest ``newest`` by version, never one in ``keep`` (current, previous)."""
-    ordered = sorted(versions, key=version_numbers, reverse=True)
+    ordered = sorted(versions, key=version_order, reverse=True)
     return [v for v in ordered[newest:] if v not in keep]
 
 
@@ -176,7 +179,8 @@ def run_predeploy(release: Path, manifest: Manifest, folder: AppFolder, step: st
     module = predeploy_module(manifest)
     if module is None:
         return "migrations-seconds=0"
-    env = {**os.environ, "DATA_DIR": str(folder.data), "ALLOW_ROW_LOSS": ",".join(allowed or [])}
+    # The app is another piece: it reads its own version, never the core's
+    env = {**without_handed(dict(os.environ)), "DATA_DIR": str(folder.data), "ALLOW_ROW_LOSS": ",".join(allowed or [])}
     env.pop("VIRTUAL_ENV", None)
     try:
         python = app_install.release_python(release)

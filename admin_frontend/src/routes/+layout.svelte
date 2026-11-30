@@ -10,6 +10,8 @@
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import AppShell from '$kit/components/app-shell.svelte';
+  import { Resource } from '$kit/state/resource.svelte';
+  import { getAdminConfig } from '$lib/api/config';
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
@@ -25,6 +27,8 @@
   import '../styles/app.css';
 
   let { children }: { children?: Snippet } = $props();
+  // Versioning: the core's own version for the menu footer and About, read once someone is signed in
+  const coreVersion = new Resource(async () => (who.state === 'ok' ? ((await getAdminConfig()).version ?? null) : null));
   const activePath = $derived(page.url.pathname.split('/').filter(Boolean)[0] ?? 'dashboard');
   // The pages keep the padding their sticky headers were written for; only chats keeps the fixed-height,
   // internally-scrolling page.
@@ -58,7 +62,7 @@
   {/if}
 {/snippet}
 
-<AppShell {mainClass}>
+<AppShell {mainClass} version={coreVersion.data ?? null}>
   {#snippet signedOut()}<SignInPage />{/snippet}
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}

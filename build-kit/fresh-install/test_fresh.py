@@ -184,6 +184,19 @@ def test_a_failed_step_is_a_machine_fault_or_a_product_failure_by_where_it_sits(
     assert steps[1].log == "results/logs/02-uv.log" and steps[2].log == "output.log"
 
 
+def test_a_suite_the_tests_area_never_reached_is_a_failure_not_a_pass() -> None:
+    import suites
+
+    names = [x.step for x in suites.suites().values()]
+    ran = [fresh.Step("tests", "test environment (uv sync)", fresh.PASSED, 9, "exit 0", "results/logs/10.log"),
+           fresh.Step("tests", names[0], fresh.PASSED, 60, "exit 0", "results/logs/11.log")]
+    left = fresh.suites_left_out(ran)
+    assert [s.step for s in left] == names[1:]
+    assert all(s.outcome == fresh.PRODUCT_FAILURE and s.detail.startswith("never ran") for s in left)
+    # Only when the tests area ran: an install-only run names no suite
+    assert fresh.suites_left_out([fresh.Step("install", "uv", fresh.PASSED, 9, "exit 0", "x.log")]) == []
+
+
 def test_a_machine_that_passed_says_so_in_its_result_and_gives_its_lease_back(tmp_path, monkeypatch) -> None:
     import lease
 
@@ -392,3 +405,11 @@ Test-Check 'after it' 20 {{ $true }} | Out-Null
     assert [(r[1], r[2]) for r in rows] == [("too slow", "no"), ("its variables and functions", "yes"),
                                             ("a slow check", "no"), ("needed", "no"), ("after it", "skip")]
     assert rows[0][4] == rows[2][4] == "ended at its time limit (3 s)"
+
+
+def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_tag() -> None:
+    # A deploy tags its release (v0.3.0) without publishing it to PyPI: the upgrade area installs from PyPI
+    tags = ["v0.3.0", "v0.2.0", "v0.1.3"]
+    assert fresh.newest_on_pypi(tags, {"0.1.3", "0.2.0"}) == "0.2.0"
+    assert fresh.newest_on_pypi(tags, {"0.3.0", "0.2.0"}) == "0.3.0"
+    assert fresh.newest_on_pypi(tags, set()) is None

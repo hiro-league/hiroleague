@@ -67,9 +67,11 @@ step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || g
 if [ "$INTEL" = yes ]; then
   printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
   step "core (uv tool install, Intel overrides)" ok "" 3600 uv tool install --python 3.12 \
-    --overrides "$BUNDLE/intel-mac-overrides.txt" "$BUNDLE/hiroleague/hiroserver/hiroleague" || gate "the core didn't install"
+    --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
+    || gate "the core didn't install"
 else
-  step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 "$BUNDLE/hiroleague/hiroserver/hiroleague" \
+  step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
+    --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
     || gate "the core didn't install"
 fi
 step "service install, named $NAME" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \

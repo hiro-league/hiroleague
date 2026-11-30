@@ -37,7 +37,7 @@ from ..domain.extensions import (
     start_extension_pairing,
 )
 from ..domain.people import drop_source_rights
-from ..domain import approvals, person_tokens
+from ..domain import approvals, core_version, person_tokens
 from ..domain.site_names import list_claims, release
 from ..runtime import stories
 from ..domain.workspace import resolve_workspace
@@ -241,7 +241,8 @@ def extension_row(ext: PairedExtension, workspace_path: Path, enabled: dict[str,
         "name": ext.name,
         "label": _label(ext),
         "kind": ext.kind,
-        "version": str(ext.info.get("version") or ""),
+        # Versioning: its version and build, what it is built with, behind, the core it needs (core_version.py)
+        **core_version.of_extension(ext.info),
         "description": str(ext.info.get("description") or (catalog.description if catalog else "")),
         "paired_at": _iso(ext.paired_at),
         "last_seen": _iso(ext.last_seen),

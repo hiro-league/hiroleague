@@ -639,7 +639,7 @@ class ExtensionManager:
         if extension.started_by_core and (info.config_schema is not None or info.capabilities is not None):
             await asyncio.to_thread(self._save_descriptor, extension.name, info)
 
-        from .. import __version__
+        from ..domain import core_version
 
         await ws.send(
             json.dumps(
@@ -648,7 +648,9 @@ class ExtensionManager:
                     "extension_id": extension.extension_id,
                     "core": {
                         "name": "HiroLeague",
-                        "version": __version__,
+                        # Versioning: its version and build, and the release in which the kits last changed: an
+                        # app says from it whether it is behind (as core.info answers)
+                        **core_version.said(),
                         "workspace": self._ctx.workspace_name,
                         # Phase 7b: the admin's web port, for an extension's links into the core's admin.
                         "admin_port": self._ctx.config.admin_port,

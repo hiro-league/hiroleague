@@ -160,6 +160,16 @@ def test_another_host_runs_the_lease_file_as_a_program_and_answers_in_json(tmp_p
     assert json.loads(out.stdout)["ok"] is False  # a name a file system would read as a path is refused
 
 
+def test_a_host_too_busy_to_answer_for_its_leases_is_a_host_away(monkeypatch) -> None:
+    def too_slow(cmd, **kw):  # a failure injected: Simone with its swap full took past the call's limit
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+
+    monkeypatch.setattr(m.subprocess, "run", too_slow)
+    host = m.Host("Simone", "~/leases", reserve_mb=0, ssh="simone")
+    with pytest.raises(m.HostAway, match="didn't answer for its leases in 120 s"):
+        host.call("memory", lease="windows-10")
+
+
 def test_the_sweep_removes_only_old_machines_a_run_made_that_nobody_leases() -> None:
     now = time.mktime((2026, 11, 28, 12, 0, 0, 0, 0, -1))
     domains = ["haos", "macos-test", "hiro-fresh-20261128-010000-ubuntu-24.04-ubuntu-24.04",  # old, nobody's
@@ -204,7 +214,8 @@ def test_the_prune_keeps_the_newest_runs_and_a_failed_run_longer_than_a_clean_on
 
 
 def test_all_is_every_machine_of_the_lab_but_wsl() -> None:
-    assert [x.name for x in m.pick(["all"])] == ["windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac"]
+    assert [x.name for x in m.pick(["all"])] == [
+        "windows-11", "windows-10", "ubuntu-24.04", "debian-13", "mac", "mac-26"]
     assert [x.name for x in m.pick(["mac", "linux", "mac"])] == ["mac", "linux"]
     with pytest.raises(SystemExit, match="No machine 'simone'"):
         m.pick(["simone"])
@@ -226,7 +237,11 @@ def test_each_machine_core_takes_a_name_of_its_own_that_the_core_accepts() -> No
 def test_the_windows_machines_are_the_vms_on_simone_and_the_pcs_machines_are_out_of_the_lab() -> None:
     for name, vm in (("windows-11", m.WIN11), ("windows-10", m.WIN10)):
         machine = m.MACHINES[name]
-        assert machine.windows is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
+        assert machine.vm is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
         assert m.AREA_SCRIPT[machine.kind] == "windows.ps1"
+    # Each Mac carries its own VM too, so another macOS version is one more row
+    macs = [x for x in m.MACHINES.values() if x.kind == "mac"]
+    assert macs and all(x.vm is not None and x.domain("r") == x.vm.domain for x in macs)
+    assert len({x.vm.domain for x in macs}) == len(macs) and len({x.core_name for x in macs}) == len(macs)
     assert all(x.host is m.SIMONE_HOST for x in m.pick(["all"]))  # the PC keeps its memory: no Sandbox, no WSL
     assert {"sandbox", "linux"} <= set(m.MACHINES)  # still there, picked only by name

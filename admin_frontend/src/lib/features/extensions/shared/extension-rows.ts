@@ -1,5 +1,6 @@
 // The one list's rules: the order of its rows, the kind filter, what the Status column says, and which rows have
 // a Settings panel. Pure, so the page and its tests share them.
+import { numbersOf, releaseWords } from '$kit/components/version';
 import type { ExtensionRow } from '$lib/api/extensions';
 
 export type ExtensionKind = ExtensionRow['kind'];
@@ -43,4 +44,11 @@ export function statusTime(row: ExtensionRow): { words: string; at: string } | n
 /** A row has a Settings panel when the core keeps its settings or it links an account; an app keeps its own. */
 export function hasSettings(row: ExtensionRow): boolean {
   return row.started_by_core && (row.has_settings || row.pairing !== '');
+}
+
+/** Versioning: an extension's version as its row reads it: "0.1.7 · build 12" for a release, "0.3.16 dev" for a dev
+ * build, the three numbers alone for a version the version rule didn't make ("0.1.0"). */
+export function versionWords(row: Pick<ExtensionRow, 'version' | 'build'>): string {
+  if (row.build !== null) return releaseWords(row);
+  return /\.dev\d/.test(row.version) ? `${numbersOf(row.version)} dev` : numbersOf(row.version) || '—';
 }

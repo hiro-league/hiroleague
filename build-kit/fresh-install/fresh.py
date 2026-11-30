@@ -5,24 +5,27 @@
     uv run --project hiroserver python build-kit/fresh-install/fresh.py all
 
 The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (the Windows test VMs, put back to their
-snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
-snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default), ``tests`` (the core's own test suites, as
-the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its last release, the household kept) and
-``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core) and ``e2e`` (that household
-walked in a headless browser, picked with onboarding: areas/e2e/browser.py). ``hiro-work lab run`` runs this.
+snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` and ``mac-26`` (the macOS Sequoia
+and Tahoe test VMs, put back to their snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default),
+``tests`` (the core's own test suites, as the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its
+last release, the household kept), ``onboarding`` (today's first setup in the terminal, CodeHiro paired through the
+core) and ``e2e`` (that household walked in a headless browser, picked with onboarding: areas/e2e/browser.py).
+``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 
 1. **Before the run:** each host it needs answers (Simone over SSH) with the machines picked, the admin pages are
    built; then the sweep (machines.py: what earlier runs left, made fresh; old runs pruned), the package cache
    started. A check that fails starts nothing.
-2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's committed code at this
-   checkout's HEAD (``git archive``, nothing uncommitted) with the admin pages this checkout built, Hello's test wheels
-   (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the step contract
-   (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the last release's
-   version (``RELEASE``, the newest ``v*`` tag, which the upgrade area installs from PyPI); with the onboarding area,
-   CodeHiro's wheels, built from the CodeHiro checkout beside this core at its HEAD (``codehiro/``, its commit in
-   ``codehiro/COMMIT``).
+2. **The bundle, as it ships** (``runs/<run>/bundle``), once for every machine: the core's packages at this
+   checkout's HEAD (``hiroleague/``: ``build-kit/package.py --core``, its committed code, nothing uncommitted, with
+   the admin pages this checkout built, every wheel stamped with HEAD's release, as the deploy installs them on
+   Simone), the same commit's code (``hiroleague-code/``: ``git archive``, for the tests area, which tests the code),
+   Hello's test wheels (0.1.0, and 0.1.1 to 0.1.3 for the three upgrade paths) with the kits' wheels beside them, the
+   step contract (steps.sh, steps.ps1), each machine's run script and each area's scripts (``areas/<area>/``); the
+   last release's version for the upgrade area (``RELEASE``, the newest ``v*`` tag that PyPI holds, which it installs
+   from there); with the onboarding area, CodeHiro's wheels, built from the CodeHiro checkout beside this core at its
+   HEAD (``codehiro/``, its commit in ``codehiro/COMMIT``).
 3. **The queue:** the machines run side by side, one thread each (each machine's core takes a name of its own, its
    row's, so two never announce the same name on one network); each first holds its machine (machines.py, ``hold``):
    its lease, so two runs never share one, then its host's memory. A machine whose turn doesn't come within
@@ -36,9 +39,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
    - ``ubuntu-24.04``, ``debian-13``: a new virtual machine on Simone (simone-vm.sh: libvirt, the distribution's
      official cloud image, a person with sudo, 2 CPUs and 4 GB on libvirt's NAT network), deleted after the run.
      Needs Michel's account's libvirt group, no sudo; it touches only machines and volumes named ``hiro-fresh-*``.
-   - ``mac``: the macOS test VM on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia, Intel), put back to its
-     snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the run left it). An area may
-     ask for a restart of the Mac (the install area does: the core comes back by itself).
+   - ``mac``, ``mac-26``: the macOS test VMs on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia and Tahoe,
+     Intel), each put back to its snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the
+     run left it). An area may ask for a restart of the Mac (the install area does: the core comes back by itself).
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
@@ -95,6 +98,7 @@ from typing import IO
 
 import lab_events as ev
 import machines as m
+import suites
 from runs import when
 
 HERE = Path(__file__).resolve().parent
@@ -251,6 +255,18 @@ def read_steps(path: Path, folder: str) -> list[Step]:
     return steps
 
 
+def suites_left_out(steps: list[Step]) -> list[Step]:
+    """A failed step for each suite of the tests area that has no step at all, when the area ran: its run script
+    stopped short of it, or passed over it. Skipped suites have their own line; without this, a script that errored
+    on every suite left only the area's set-up steps, which passed, and the area read as passed."""
+    if not any(s.area == "tests" for s in steps):
+        return []
+    have = {s.step for s in steps if s.area == "tests"}
+    return [Step("tests", x.step, PRODUCT_FAILURE, 0, "never ran: the area's script left it out (see output.log)",
+                 "output.log", stage=ev.inside_stage("tests"))
+            for x in suites.suites().values() if x.step not in have]
+
+
 class MachineFault(Exception):
     """One of the machine's own steps failed: its part of the run ends here, and is tried once more."""
 
@@ -338,7 +354,7 @@ class Part:
                 continue
             began = True
             out.append(replace(s, stage=ev.inside_stage(s.area)))
-        return out
+        return out + suites_left_out(out)
 
     def all_steps(self) -> list[Step]:
         out: list[Step] = []
@@ -367,12 +383,11 @@ def precheck(picked: list[m.Machine], *, cache: bool) -> list[str]:
                             capture_output=True, check=False).returncode == 0
         if not ok:
             problems.append("Simone doesn't answer SSH (ssh simone): its machines, its leases and the cache are there")
-        elif any(x.kind == "mac" for x in picked) and not m.mac_state():
-            problems.append(f"Simone has no {m.MAC_VM} machine (aicam's docs/macos-test-vm.md)")
         else:
             for x in picked:
-                if x.windows is not None and not m.vm_state(x.windows.domain):
-                    problems.append(f"Simone has no {x.windows.domain} machine (aicam's docs/windows-test-vms.md)")
+                if x.vm is not None and not m.vm_state(x.vm.domain):
+                    doc = "macos-test-vm.md" if x.kind == "mac" else "windows-test-vms.md"
+                    problems.append(f"Simone has no {x.vm.domain} machine (aicam's docs/{doc})")
     if any(x.kind == "sandbox" for x in picked) and not Path(sandbox_exe()).is_file():
         problems.append("Windows Sandbox isn't switched on. In an administrator PowerShell: Enable-WindowsOptionalFeature "
                         "-Online -FeatureName Containers-DisposableClientVM -All, then restart.")
@@ -477,11 +492,27 @@ BUNDLE_SCRIPTS = ("steps.sh", "steps.ps1", "run-linux.sh", "run-windows.ps1", "r
                   "suites.py")
 
 
+PYPI_CORE = "https://pypi.org/pypi/hiroleague/json"
+
+
+def newest_on_pypi(tags: list[str], on_pypi: set[str]) -> str | None:
+    """The newest of a commit's version tags (newest first) that PyPI holds, without its ``v``."""
+    return next((t.removeprefix("v") for t in tags if t.removeprefix("v") in on_pypi), None)
+
+
 def release_version() -> str:
-    """The core's last release: the newest version tag this commit has (``v0.2.0`` is ``0.2.0``), on PyPI."""
-    tag = run(["git", "-C", str(REPO), "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"],
-              capture_output=True, text=True).stdout.strip()
-    return tag.removeprefix("v")
+    """The core's last release on PyPI, which the upgrade area installs: the newest version tag this commit has that
+    PyPI holds (``v0.2.0`` is ``0.2.0``). A deploy tags its release (build-kit/work/release.py), and only some
+    releases are published to PyPI, so the newest tag alone may not be there."""
+    tags = run(["git", "-C", str(REPO), "tag", "--merged", "HEAD", "--list", "v[0-9]*", "--sort=-v:refname"],
+               capture_output=True, text=True).stdout.split()
+    with urllib.request.urlopen(PYPI_CORE, timeout=30) as answer:
+        on_pypi = set(json.load(answer)["releases"])
+    release = newest_on_pypi(tags, on_pypi)
+    if release is None:
+        raise SystemExit(f"None of this commit's releases ({', '.join(tags) or 'no v* tag'}) is on PyPI: the upgrade "
+                         "area installs the last one from there")
+    return release
 
 
 def _writable_then_again(func: Callable, path: str, _exc: BaseException) -> None:
@@ -518,14 +549,19 @@ def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] 
     if dirty:
         say(f"Note: this checkout has uncommitted changes; the bundle holds the commit {commit} only.")
     pages = REPO / ADMIN_PAGES
-    say(f"Bundle: the core at {commit}, its admin pages, Hello's wheels → {out}")
+    say(f"Bundle: the core's packages at {commit}, with its admin pages, its code, Hello's wheels → {out}")
+    python = sys.executable
+    run([python, str(REPO / "build-kit" / "package.py"), "--core", "--rev", "HEAD", "--admin-pages", str(pages),
+         "--out", str(out / "hiroleague")], cwd=REPO)
+    say(f"The core's packages carry {(out / 'hiroleague' / 'VERSION').read_text(encoding='utf-8').strip()}")
+    # The same commit's code: the tests area tests it (never the packages, which ship no tests), and the run's scripts
+    # come from it
     archive = run(["git", "-C", str(REPO), "archive", "--format=tar", "HEAD"], capture_output=True).stdout
-    core = out / "hiroleague"
+    core = out / "hiroleague-code"
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(core, filter="data")
     shutil.copytree(pages, core / ADMIN_PAGES, dirs_exist_ok=True)
     hello = out / "hello"
-    python = sys.executable
     run([python, str(REPO / "build-kit" / "package.py"), str(REPO / "build-kit" / "test-app"), "--out", str(hello),
          "--ui-built"], cwd=REPO)
     run([python, str(REPO / "build-kit" / "test-app" / "variants.py"), "--out", str(hello)], cwd=REPO)
@@ -535,7 +571,8 @@ def build_bundle(out: Path, *, close: bool, cache: bool, areas: tuple[str, ...] 
         shutil.copy2(scripts / script, out / script)
     shutil.copytree(scripts / "areas", out / "areas")
     (out / "COMMIT").write_text(commit + "\n", encoding="utf-8")
-    (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")  # the upgrade area's
+    if "upgrade" in areas:  # the release the upgrade area starts from
+        (out / "RELEASE").write_text(release_version() + "\n", encoding="utf-8", newline="\n")
     if "onboarding" in areas:  # the onboarding area pairs CodeHiro through the core
         say(f"Bundle: CodeHiro at {build_codehiro(out / 'codehiro')}, from {CODEHIRO}")
     if close:
@@ -752,65 +789,67 @@ MAC_HOME = "hiro-test"  # the bundle and the results, in the person's home on th
 _MAC_BOOT_S = 300  # it boots in about 20 s
 
 
-def mac_answers() -> bool:
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", m.MAC, "true"],
+def mac_answers(vm: m.KeptVM) -> bool:
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "true"],
                           capture_output=True, check=False).returncode == 0
 
 
-def wait_mac_up() -> None:
+def wait_mac_up(vm: m.KeptVM) -> None:
     deadline = time.monotonic() + _MAC_BOOT_S
-    while not mac_answers():
+    while not mac_answers(vm):
         if time.monotonic() > deadline:
-            raise SystemExit(f"The Mac VM has no SSH after {_MAC_BOOT_S // 60} min: look at its screen (aicam's "
+            raise SystemExit(f"{vm.domain} has no SSH after {_MAC_BOOT_S // 60} min: look at its screen (aicam's "
                              "tools/macos-test/macos-test.sh shot)")
         time.sleep(5)
 
 
-def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
-    """The macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
+def run_mac(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
+    """A macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
     area asks for one, then that area's part after it."""
+    vm = machine.vm
+    assert vm is not None
     part.results.mkdir(parents=True, exist_ok=True)
-    script = (f"HIRO_FRESH_NAME={m.MACHINES['mac'].core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
+    script = (f"HIRO_FRESH_NAME={machine.core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
               f"{','.join(areas)}")
     try:
         with part.life("put back to its snapshot"):
-            m.stop_mac()
+            m.stop_mac(vm)
         with part.life("started"):
-            run(["ssh", SIMONE, f"{m.VIRSH} start {m.MAC_VM}"], capture_output=True, timeout=120)
+            run(["ssh", SIMONE, f"{m.VIRSH} start {vm.domain}"], capture_output=True, timeout=120)
         with part.life("answers SSH"):
-            wait_mac_up()
+            wait_mac_up(vm)
         with part.life("the bundle copied in"):
-            run(["scp", "-q", str(r.tar), f"{m.MAC}:bundle.tar"], timeout=1800)
-            run(["ssh", m.MAC, f"mkdir {MAC_HOME} && tar -xf bundle.tar -C {MAC_HOME}"], timeout=300)
+            run(["scp", "-q", str(r.tar), f"{vm.ssh}:bundle.tar"], timeout=1800)
+            run(["ssh", vm.ssh, f"mkdir {MAC_HOME} && tar -xf bundle.tar -C {MAC_HOME}"], timeout=300)
         part.inside()
         say("Mac: the run inside (its output below)")
         with part.life("the run inside ended in time"):
-            code = stream(["ssh", *SSH_ALIVE, m.MAC, script], limit_s=_WAIT_S)
+            code = stream(["ssh", *SSH_ALIVE, vm.ssh, script], limit_s=_WAIT_S)
         if code == 255:  # ssh's own: the connection, not the script
             with part.life("stayed reachable through its run"):
-                if not mac_answers():
+                if not mac_answers(vm):
                     raise SystemExit("the Mac stopped answering during its run (ssh exit 255)")
-        wanted = subprocess.run(["ssh", m.MAC, f"test -s {MAC_HOME}/results/restart"], capture_output=True,
+        wanted = subprocess.run(["ssh", vm.ssh, f"test -s {MAC_HOME}/results/restart"], capture_output=True,
                                 check=False, timeout=60).returncode == 0
         if wanted:
             with part.life("restarted, answers SSH again"):
                 say("Mac: restarting it (an area asked)")
                 # ssh ends with the connection the restart drops
-                subprocess.run(["ssh", m.MAC, "sudo shutdown -r now"], capture_output=True, check=False, timeout=60)
+                subprocess.run(["ssh", vm.ssh, "sudo shutdown -r now"], capture_output=True, check=False, timeout=60)
                 time.sleep(20)  # it still answers SSH as it goes down
-                wait_mac_up()
+                wait_mac_up(vm)
             with part.life("the run after the restart ended in time"):
-                stream(["ssh", *SSH_ALIVE, m.MAC, f"{script} restart"], limit_s=_WAIT_S)
+                stream(["ssh", *SSH_ALIVE, vm.ssh, f"{script} restart"], limit_s=_WAIT_S)
         with part.life("the results copied out"):
-            archive = run(["ssh", m.MAC, f"tar -cf - -C {MAC_HOME}/results ."], capture_output=True, timeout=600)
+            archive = run(["ssh", vm.ssh, f"tar -cf - -C {MAC_HOME}/results ."], capture_output=True, timeout=600)
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar_file:
                 tar_file.extractall(part.results, filter="data")
     finally:
         if r.keep:
-            say(f"Kept running: ssh {m.MAC}   (put it back: hiro-work lab release mac)")
+            say(f"Kept running: ssh {vm.ssh}   (put it back: hiro-work lab release {machine.name})")
         else:
             try:
-                m.stop_mac()
+                m.stop_mac(vm)
                 part.record("shut down and put back to its snapshot", True, 0, "as expected")
             except SystemExit as e:
                 part.record("shut down and put back to its snapshot", False, 0, str(e.code))
@@ -823,7 +862,7 @@ WIN_HOME = r"C:\fresh"  # the bundle and the results on the Windows VM (the Sand
 _WIN_BOOT_S = 300  # it boots in about a minute
 
 
-def windows_answers(vm: m.WindowsVM) -> bool:
+def windows_answers(vm: m.KeptVM) -> bool:
     return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "exit 0"],
                           capture_output=True, check=False).returncode == 0
 
@@ -831,7 +870,7 @@ def windows_answers(vm: m.WindowsVM) -> bool:
 def run_simone_windows(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
     """A Windows test VM from its snapshot ``ready``, driven over SSH (its shell is PowerShell): the bundle in,
     run-windows.ps1 for the areas picked, the results out."""
-    vm = machine.windows
+    vm = machine.vm
     assert vm is not None
     part.results.mkdir(parents=True, exist_ok=True)
     try:
@@ -890,7 +929,7 @@ def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir:
         if machine.kind == "sandbox":
             run_windows(r, areas, part)
         elif machine.kind == "mac":
-            run_mac(r, areas, part)
+            run_mac(r, machine, areas, part)
         elif machine.kind == "simone-windows":
             run_simone_windows(r, machine, areas, part)
         elif machine.kind == "simone-vm":

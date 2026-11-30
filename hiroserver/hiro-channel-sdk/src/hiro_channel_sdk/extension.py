@@ -130,6 +130,11 @@ class ExtensionInfo(BaseModel):
 
     name: str
     version: str = "0.0.0"
+    # Versioning: its build (None for a dev build) and, for an app, the Hiro League release whose kits and SDK it is
+    # built with ("" = not said: a channel, which carries the core's version). The core keeps both for its Extensions
+    # page, and refuses nothing for them.
+    build: int | None = None
+    built_with: str = ""
     description: str = ""
     offers: ExtensionOffers = Field(default_factory=ExtensionOffers)
     # What it asks the core's AI for (Phase 7a); the core keeps the last list it was given.
