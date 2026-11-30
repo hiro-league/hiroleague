@@ -1,16 +1,17 @@
 """`hiro service`: run the Hiro server as a system service (install, uninstall, status, start, stop).
 
-Linux: a systemd system service (root, through sudo). Windows: a Windows service under WinSW (an administrator; from a
-normal terminal the command asks for one UAC prompt and runs itself again elevated). Mac: a LaunchDaemon (root,
-through sudo).
+Linux: a systemd system service (root). Windows: a Windows service under WinSW (an administrator). Mac: a LaunchDaemon
+(root). On each, from a normal terminal the command runs itself again with the rights it needs: one UAC prompt on
+Windows, sudo's password question on Linux and Mac. With no terminal to ask in, Linux and Mac say the sudo command.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
-import tempfile
 import threading
 from dataclasses import asdict
 from datetime import datetime
@@ -58,6 +59,10 @@ def _look_for_keys(console: Console) -> list[Any]:
 
     if not sys.stdin.isatty():
         return []  # no one to ask: setup takes keys on its page
+    if os.environ.get("SUDO_USER"):
+        # Fix: typed through sudo, the install asked and could find nothing: sudo clears the terminal's variables.
+        # Run without sudo, it looks here first and raises itself after (_run).
+        return []
     if not typer.confirm("Look for AI provider keys in this terminal? Nothing is used now: you pick them in setup, "
                          "and the rest are dropped", default=True):
         return []
@@ -101,8 +106,8 @@ _MARKS = {"done": "[green]✅[/green]", "failed": "[red]❌[/red]", "not_run": "
 
 class _StepPrinter:
     """Each install step's line as it ends (install_steps.StepState, as a dict), and a spinner while one waits. In
-    the elevated run on Windows it also writes each step to ``<report>.steps``, which the terminal that asked prints
-    as it comes: the elevated window closes when it ends."""
+    the elevated run it also writes each step to ``<report>.steps``, which the terminal that asked prints as it comes:
+    on Windows the elevated window closes when it ends, and through sudo the run's own lines are kept out."""
 
     def __init__(self, console: Console, report: str | None = None) -> None:
         self.console = console
@@ -208,13 +213,19 @@ def _write_report(path: str | None, payload: dict[str, Any]) -> None:
 
 def _run(console: Console, action: str, report: str | None, call, argv: list[str],
          printer: _StepPrinter | None = None) -> Any:
-    """Run one service operation; on Windows without an administrator, run it again elevated (one UAC prompt).
+    """Run one service operation; without the rights it needs, run it again elevated: one UAC prompt on Windows,
+    sudo's password question on Linux and Mac (with no terminal to ask in, the sudo command is said instead).
 
     Returns the operation's result as a dict (the elevated run's comes back through its report file).
     """
     try:
         result = asdict(call())
     except NeedsRootError as exc:
+        # Fix: Linux and Mac told the person to type the command again through sudo, and sudo clears their
+        # terminal's variables, so the install's key scan found nothing there. As on Windows, the command raises
+        # itself, after it has looked.
+        if report is None and _sudo_can_ask():
+            return _elevate(console, exc, argv, printer)
         _print_needs_root(console, exc)
         raise typer.Exit(1) from exc
     except ServiceError as exc:
@@ -236,14 +247,32 @@ def _run(console: Console, action: str, report: str | None, call, argv: list[str
     return result
 
 
+def _sudo_can_ask() -> bool:
+    """Linux and Mac: sudo is here, and this terminal can answer its password question."""
+    return sys.platform != "win32" and sys.stdin.isatty() and shutil.which("sudo") is not None
+
+
+def _through_sudo(args: list[str]) -> int:
+    """Run this program again as root: sudo asks for the password in this terminal. The run's own lines stay out of
+    it (what it did comes back in its report, as on Windows); sudo's own words (stderr) show."""
+    return subprocess.run(["sudo", *args], check=False, stdout=subprocess.DEVNULL).returncode  # noqa: S603, S607
+
+
 def _elevate(console: Console, exc, argv: list[str], printer: _StepPrinter | None = None) -> dict[str, Any]:
+    """Run the command again with the rights it needs (Windows' prompt, or sudo for a NeedsRootError), and return
+    what it did from its report."""
     from hiro_commons.winsw_service import ElevationRefused, run_elevated
 
     from ..linux_service import hiro_executable
+    from .extension_install import work_folder
 
-    console.print(f"[yellow]{exc.action} needs an administrator:[/yellow] Windows will ask (one prompt).")
-    fd, report_path = tempfile.mkstemp(prefix="hiro-service-", suffix=".json")
-    os.close(fd)
+    sudo = isinstance(exc, NeedsRootError)
+    if sudo:
+        console.print(f"[yellow]{exc.action} needs root:[/yellow] sudo asks for your password.")
+    else:
+        console.print(f"[yellow]{exc.action} needs an administrator:[/yellow] Windows will ask (one prompt).")
+    work = work_folder()  # where an elevated run's report can be written and read back, on each system
+    report_path = str(work / "report.json")
     steps = Path(f"{report_path}.steps")
     ended = threading.Event()
     follower = None
@@ -252,8 +281,12 @@ def _elevate(console: Console, exc, argv: list[str], printer: _StepPrinter | Non
                                     daemon=True)
         follower.start()
     try:
+        # Made here, as this person: the elevated run writes into them, and this terminal can always read them back.
+        Path(report_path).touch()
+        steps.touch()
         try:
-            code = run_elevated([hiro_executable(), "service", *argv, "--report", report_path])
+            args = [hiro_executable(), "service", *argv, "--report", report_path]
+            code = _through_sudo(args) if sudo else run_elevated(args)
         finally:
             ended.set()
             if follower is not None:
@@ -270,10 +303,13 @@ def _elevate(console: Console, exc, argv: list[str], printer: _StepPrinter | Non
         console.print(f"[red]{failed}[/red]")
         raise typer.Exit(1) from failed
     finally:
-        Path(report_path).unlink(missing_ok=True)
-        steps.unlink(missing_ok=True)
+        shutil.rmtree(work, ignore_errors=True)
     if payload.get("ok"):
         return payload["result"]
+    if sudo and not payload:  # a wrong password, or this account may not use sudo: sudo said why above
+        console.print(f"[yellow]The run through sudo ended with exit code {code} and said nothing.[/yellow]")
+        console.print(f"To run it yourself:\n  [bold cyan]{exc.command}[/bold cyan]")
+        raise typer.Exit(1)
     console.print(f"[red]{payload.get('error') or f'The elevated run ended with exit code {code} and said nothing.'}[/red]")
     raise typer.Exit(1)
 
