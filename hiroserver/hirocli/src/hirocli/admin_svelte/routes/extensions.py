@@ -22,7 +22,7 @@ from hiro_channel_sdk.constants import METHOD_EXTENSION_INFO
 from hiro_channel_sdk.extension import ExtensionRequestError
 
 from hirocli.admin.features.extensions.service import ExtensionService
-from hirocli.domain import approvals
+from hirocli.domain import approvals, core_version
 from hirocli.domain.extensions import KIND_CHANNEL
 from hirocli.runtime.approval_effects import after_approval
 from hirocli.tools.extension import ExtensionApprovalTool, ExtensionApproveTool
@@ -50,6 +50,13 @@ class ExtensionRow(BaseModel):
     label: str
     kind: str
     version: str
+    # Versioning: its build (None for a dev build), the Hiro League release it is built with ("" for a channel, which
+    # carries the core's version), whether it is behind (None: not known), the release it needs when it is built with
+    # a newer core than this one
+    build: int | None = None
+    built_with: str = ""
+    behind: bool | None = None
+    needs_core: str | None = None
     description: str
     paired_at: str | None
     last_seen: str | None
@@ -156,7 +163,7 @@ async def list_extensions(request: Request, workspace_id: SelectedWorkspaceIdDep
                 "connected_at": conn["connected_at"] if conn else None,
                 "remote": conn["remote"] if conn else None,
                 # The live connection knows the current version; the table the last one.
-                "version": (conn["info"].get("version") if conn else None) or ext["version"],
+                **(core_version.of_extension(conn["info"]) if conn and conn["info"].get("version") else {}),
                 "linked": (status.get("state") in _LINKED_STATES) if ext["pairing"] and manager is not None else None,
                 "account": str(status.get("account") or ""),
                 "pending": bool(approval and approval.pending),

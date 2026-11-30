@@ -29,8 +29,11 @@ export type AuthMe = {
   levels: Record<string, 'no' | 'see' | 'use'>;
   /** Whether any page of the admin opens for them; else only the Apps card. */
   can_open_settings: boolean;
-  /** False until `hiro people owner` gave someone a sign-in. */
+  /** False until the setup link (or `hiro people owner`) gave someone a sign-in. */
   anyone_signs_in: boolean;
+  /** Onboarding, phase 4: the core's needed setup items left (the owner's; 0 for others): the admin opens the
+   * welcome wizard until there are none. */
+  setup_left: number;
   sign_in_offers: SignInOffer[];
   /** A test environment and what its core reaches (its switchboard); null in live and env0. */
   place?: Place | null;

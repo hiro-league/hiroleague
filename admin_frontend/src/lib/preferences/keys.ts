@@ -68,7 +68,7 @@ export const PREF_KEYS = {
   knowledgeGraphOptionSections: 'hiro.admin.knowledge.graphOptionSections'
 } as const;
 
-export type ServerTabPreference = 'workspaces' | 'gateways' | 'metrics';
+export type ServerTabPreference = 'workspaces' | 'setup' | 'gateways' | 'metrics';
 export type ChatChannelsTabPreference = 'channels' | 'messages';
 export type ChatOverlayMode = 'full' | 'partial';
 // Merged the former 'active-providers' tab into 'providers' — one providers list shows both

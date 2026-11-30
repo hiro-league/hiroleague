@@ -1,0 +1,3 @@
+# The end-to-end area's headless browser (areas/e2e/browser.py), the same on every system: Playwright, which
+# StudyHiro's browser tests use too. Pinned: a new version changes the browser it downloads.
+playwright==1.65.2

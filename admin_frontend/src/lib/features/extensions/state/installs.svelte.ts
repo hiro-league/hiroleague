@@ -1,22 +1,19 @@
 // The Extensions page's installed apps (Installing apps, phase 5): their install facts from the list, what each
-// connected app still needs set, the packages waiting in the Hiro home, start and stop, an upgrade the page follows to
-// its end, and the commands to install or remove one (they need an administrator, so the page gives the commands).
+// connected app still needs set, the packages waiting in the Hiro home, start and stop, which upgrade's sheet is open
+// (the sheet runs it: state/app-upgrade.svelte.ts), and the commands to install or remove one (they need an
+// administrator, so the page gives the commands).
 import {
   getPackages,
   getRemoveCommands,
   getSetup,
-  getUpgrade,
   startInstalled,
-  startUpgrade,
   stopInstalled,
   type ExtensionRow,
   type InstallRow,
   type PackageOffer,
-  type SetupLeft,
-  type UpgradeState
+  type SetupLeft
 } from '$lib/api/extensions';
 import { KeyedAction } from '$kit/state/keyed-action.svelte';
-import { repeat } from '$kit/state/poll.svelte';
 import { Resource } from '$kit/state/resource.svelte';
 import type { Notify } from '$kit/ui/toast.svelte';
 import { errorMessage } from '$kit/api/client';
@@ -31,26 +28,12 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
   const packages = new Resource((signal) => getPackages(signal));
   const switching = new KeyedAction();
 
-  let upgrade = $state<{ row: ExtensionRow; offer: PackageOffer; state: UpgradeState | null; error: string } | null>(null);
-  let stopFollowing: (() => void) | null = null;
+  // The upgrade sheet open: the app, the package, and the version installed before it
+  let upgrade = $state<{ row: ExtensionRow; offer: PackageOffer; from: string } | null>(null);
   let command = $state<{ title: string; lines: string[]; note: string } | null>(null);
   let copied = $state('');
 
   const installOf = (row: ExtensionRow): InstallRow | null => installs().find((i) => i.key === row.name) ?? null;
-
-  async function follow(key: string) {
-    if (!upgrade) return;
-    try {
-      upgrade.state = await getUpgrade(key);
-    } catch (e) {
-      upgrade.error = errorMessage(e);
-    }
-    if (upgrade && upgrade.state && !upgrade.state.running) {
-      stopFollowing?.();
-      stopFollowing = null;
-      await Promise.all([reload(), packages.reload()]);
-    }
-  }
 
   return {
     installOf,
@@ -86,23 +69,13 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
       return upgrade;
     },
     openUpgrade: (row: ExtensionRow, offer: PackageOffer) => {
-      upgrade = { row, offer, state: null, error: '' };
+      upgrade = { row, offer, from: installOf(row)?.version ?? row.version };
     },
-    /** Start the upgrade, then follow it until it ends (the list follows its step too). */
-    runUpgrade: async () => {
-      if (!upgrade) return;
-      try {
-        upgrade.state = await startUpgrade(upgrade.offer.key, upgrade.offer.file);
-      } catch (e) {
-        upgrade.error = errorMessage(e);
-        return;
-      }
-      const key = upgrade.offer.key;
-      stopFollowing = repeat(() => follow(key), 1500);
-    },
+    /** The install's step while it upgrades, for the sheet's lights. */
+    stepOf: (row: ExtensionRow) => installOf(row)?.step ?? '',
+    /** The list and the packages read again (an upgrade ended). */
+    reloadAll: () => Promise.all([reload(), packages.reload(), setup.reload()]).then(() => undefined),
     closeUpgrade: () => {
-      stopFollowing?.();
-      stopFollowing = null;
       upgrade = null;
     },
     get command() {

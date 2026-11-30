@@ -39,24 +39,27 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from hiro_channel_sdk import (ExtensionClient, ExtensionCredentials, ExtensionInfo, ExtensionOffers, ExtensionRequestError,
-                              PageLink, SetupItem)
+                              PageLink, SetupChoice, SetupField, SetupItem, SetupNext, SetupSaved)
 from hiro_channel_sdk.approvals import (AI_SEARCH, AI_USE, EVENT_APPROVAL_CHANGED, PARAM_SIGNED_IN, VOICE_SPEAK, WORDS,
                                         AppAsk, Approval)
 from hiro_channel_sdk.constants import (CORE_REPO, ENV_CORE_URL, ENV_PAIRING_CODE, EVENT_TYPE_RESOURCE_CHANGED,
-                                        METHOD_CORE_INFO, METHOD_EXTENSION_SETUP, METHOD_SITES_CLAIM, METHOD_SITES_LIST,
-                                        OFFER_KIND_SITE, SITES_DOMAIN, SITES_ERROR_INVALID, SITES_ERROR_TAKEN)
+                                        METHOD_CORE_INFO, METHOD_EXTENSION_SETUP, METHOD_EXTENSION_SETUP_SAVE,
+                                        METHOD_SITES_CLAIM, METHOD_SITES_LIST, OFFER_KIND_SITE, SETUP_ERROR_FAILED,
+                                        SETUP_ERROR_INVALID, SETUP_ERROR_ON_A_PAGE, SETUP_ERROR_UNKNOWN_ITEM,
+                                        SITES_DOMAIN, SITES_ERROR_INVALID, SITES_ERROR_TAKEN)
 from hiro_channel_sdk.extension import STATUS_CONNECTED
+from hiro_channel_sdk.offers import FIELD_SECRET, check_values, refused
 from hiro_channel_sdk.manifest import dashed
 from hiro_channel_sdk.log_sender import LogSender
 from hiro_channel_sdk.workers import Worker
-from hiro_commons import logging_foundation
+from hiro_commons import logging_foundation, versions
 from sqlmodel import Session
 
 from . import calls, identity, settings
 from .auth.identity import DEV
 from .errors import AppError, Invalid, OutsideError, Unavailable, failed, refusal, translate
 from .events import bus
-from .extension import ext
+from .extension import SetupInput, SetupProblem, SetupStep, ext
 from .follow import Follower, Refresh
 from .site_name import BadLabel, name_of, site_name
 
@@ -139,7 +142,10 @@ def info_for(site_url: str) -> ExtensionInfo:
         shows=[{"kind": OFFER_KIND_SITE, "title": e.site_title, "icon": e.site_icon, "url": site_url,
                 "roles": list(e.site_roles)}],
     )
-    return ExtensionInfo(name=e.name, version=e.version, description=e.description, offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
+    built = versions.built_with()  # the Hiro League release its kits and SDK come from (Versioning)
+    return ExtensionInfo(name=e.name, version=e.version, build=versions.parse(e.version).build,
+                         built_with=built.carried if built is not None else "",
+                         description=e.description, offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
                          embed_uses=list(e.embed_uses), rerank_uses=list(e.rerank_uses),
                          repo=e.repo,  # its repo: CodeHiro keeps a report for it (HiroLeague's extensions.list)
                          features=list(e.features),  # its features and rights, granted per role in HiroLeague
@@ -178,6 +184,79 @@ def waiting_items(approval: Approval | None) -> list[dict[str, str]]:
         return []
     return [{"permission": i.permission, "subject": i.subject, "words": WORDS.get(i.permission, i.permission)}
             for i in approval.waiting]
+
+
+# --- setup (Onboarding, phase 3): the app's steps as the SDK's items, and filling one ----------------------------------
+
+
+def _guarded(what: str, fn: Callable[[], Any], fallback: Any) -> Any:
+    """One read of a setup step's: its failure is logged and gives `fallback`, so one step never hides the others."""
+    try:
+        return fn()
+    except Exception as exc:
+        failed(log, f"HiroLeague: {what}", exc)
+        return fallback
+
+
+def _options(spec: SetupInput) -> list[SetupChoice]:
+    raw = spec.options() if callable(spec.options) else spec.options
+    return [SetupChoice(value=value, label=label) for value, label in raw]
+
+
+def setup_item(step: SetupStep) -> SetupItem:
+    """A step as `extension.setup` answers it, read now from what the app stores (in a worker thread). A secret's value
+    is never read out."""
+    done = bool(_guarded(f"checking whether {step.title!r} is set", step.done, False))
+    now = _guarded(f"reading {step.title!r}'s values", lambda: dict(step.values()), {}) if step.values else {}
+    # An AI pick of a use has no options and no value here: the core lists its profiles and keeps the pick.
+    fields = [SetupField(key=f.key, label=f.label, kind=f.kind, required=f.required, placeholder=f.placeholder,
+                         hint=f.hint, use=f.use,
+                         value=None if f.kind == FIELD_SECRET or f.use else (now.get(f.key) or None),
+                         options=[] if f.use else _guarded(f"listing the options of {step.title!r}'s {f.label!r}",
+                                                           lambda f=f: _options(f), []))
+              for f in step.fields]
+    app = ext().name
+    nxt = SetupNext(words=step.next_words, link=PageLink(app=app, path=step.next_path)) if step.next_words else None
+    return SetupItem(id=step.id, title=step.title, level=step.level, group=step.group, done=done, fields=fields,
+                     link=PageLink(app=app, path=step.path), next=nxt)
+
+
+def _not_saved(step: SetupStep, answer: SetupSaved) -> SetupSaved:
+    # The field and the fix, never the value: an owner's typo in a token must not reach a log.
+    log.info("HiroLeague: %s not saved — %s · %s", step.title, answer.field, answer.fix,
+             extra={"item": step.id, "field": answer.field})
+    return answer
+
+
+def save_step(step: SetupStep, values: dict[str, str]) -> SetupSaved:
+    """Fill `step` with `values` (in a worker thread): the SDK's rules (offers.check_values), then the step's own check,
+    and only when both pass its save. A value at fault answers its field and what to fix, with nothing saved; a check
+    or a save that breaks is the app's failure (logged, answered `failed`)."""
+    item = setup_item(step)  # its fields with their options now, as the owner saw them
+    # The core keeps an AI pick of a use itself and never sends it: the app checks and saves its own fields only.
+    own = [f for f in item.fields if not f.use]
+    if (wrong := check_values(own, values)) is not None:
+        return _not_saved(step, wrong)
+    try:
+        if step.check is not None:
+            step.check(values)
+    except SetupProblem as problem:
+        return _not_saved(step, refused(problem.field, problem.fix))
+    except Exception as exc:
+        failed(log, f"HiroLeague: checking {step.title!r}", exc)
+        raise ExtensionRequestError(SETUP_ERROR_FAILED, f"{_title()} couldn't check {step.title}: its log says why.") \
+            from exc
+    if (save := step.save) is None:  # a step of AI picks alone: the core keeps those and never asks the app
+        raise ExtensionRequestError(SETUP_ERROR_ON_A_PAGE, f"{step.title} is set on {_title()}'s own page.")
+    try:
+        save(values)
+    except Exception as exc:
+        failed(log, f"HiroLeague: saving {step.title!r}", exc)
+        raise ExtensionRequestError(SETUP_ERROR_FAILED, f"{_title()} couldn't save {step.title}: its log says why.") \
+            from exc
+    done = bool(_guarded(f"checking whether {step.title!r} is set", step.done, False))
+    log.info("✅ HiroLeague: %s saved%s", step.title, "" if done else " (not done yet)", extra={"item": step.id})
+    return SetupSaved(saved=True, done=done)
 
 
 class LinkSettings(Protocol):
@@ -278,6 +357,8 @@ class HiroLeagueLink(Worker):
         self.admin_url_set = ""  # Settings → HiroLeague's admin address ("" = derived); read when the link starts
         self.site_url_set = ""  # the app's address ("" = none claimed yet: the default); read when the link starts
         self.domain = SITES_DOMAIN  # the core's own name, from its welcome (core_domain): a subdomain's suffix
+        # What the core said of itself at its welcome (its version, build, where the kits last changed: version.py)
+        self.core_said: dict[str, Any] = {}
         # (the real info is set at connect time, from the app's Extension: _connect)
         self.client = ExtensionClient("", ExtensionInfo(name=identity.app().name, version="0"),
                                       ExtensionCredentials(identity.app().data_dir / "hiroleague"), on_status=self._status)
@@ -289,20 +370,30 @@ class HiroLeagueLink(Worker):
         self.approval: Approval | None = None
         self.client.on_event(EVENT_APPROVAL_CHANGED, self._approval_changed)
         self.client.register_request(METHOD_EXTENSION_SETUP, self._setup)
+        self.client.register_request(METHOD_EXTENSION_SETUP_SAVE, self._setup_save)
 
     async def _setup(self, _params: dict[str, Any]) -> dict[str, Any]:
-        """What the owner still has to set (`extension.setup`): each of `Extension.setup` with its check run now. A
-        check that fails says not done, and is logged: the page still shows the rest."""
-        items = []
-        for step in ext().setup:
-            try:
-                done = bool(await asyncio.to_thread(step.done))
-            except Exception as exc:  # one check's failure doesn't hide the other items
-                failed(log, f"HiroLeague: checking whether {step.title!r} is set", exc)
-                done = False
-            items.append(SetupItem(id=step.id, title=step.title, done=done,
-                                   link=PageLink(app=ext().name, path=step.path)).model_dump())
-        return {"items": items}
+        """What the owner sets in the app (`extension.setup`): each of `Extension.setup` as the SDK's `SetupItem`, read
+        now from what the app stores. A read that fails says not done, and is logged: the page still shows the rest."""
+        items = [await asyncio.to_thread(setup_item, step) for step in ext().setup]
+        return {"items": [item.model_dump() for item in items]}
+
+    async def _setup_save(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Fill one setup step (`extension.setup_save`, {id, values}): the SDK's rules, then the step's own check, and
+        only then its save. Runs as a step of the story the core's request carries (core.setup): no story of its own.
+        Never logs or answers a value."""
+        step_id, values = params.get("id"), params.get("values")
+        if not isinstance(step_id, str) or not isinstance(values, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+            raise ExtensionRequestError(SETUP_ERROR_INVALID, f"{METHOD_EXTENSION_SETUP_SAVE} takes an item's id and "
+                                                             "its values as text.")
+        step = next((s for s in ext().setup if s.id == step_id), None)
+        if step is None:
+            raise ExtensionRequestError(SETUP_ERROR_UNKNOWN_ITEM, f"{_title()} has no setup item {step_id!r}.")
+        if not step.fields:
+            raise ExtensionRequestError(SETUP_ERROR_ON_A_PAGE, f"{step.title} is set on {_title()}'s own page.")
+        saved = await asyncio.to_thread(save_step, step, {k: v.strip() for k, v in values.items()})
+        return saved.model_dump()
 
     def approved_for(self, permission: str, subject: str = "") -> bool:
         """Whether the app may do this on its own, as the core last said (`covers`)."""
@@ -336,6 +427,7 @@ class HiroLeagueLink(Worker):
         # subscribers on the loop, so they start their requests on their own (family.py).
         if status == STATUS_CONNECTED:
             self.domain = core_domain(detail.get("core"))
+            self.core_said = dict(detail.get("core") or {})
             if detail.get("approval") is not None:  # the welcome's: what it is approved for (Permissions phase 8)
                 self._take_approval(detail["approval"])
             bus.publish(CONNECTED)

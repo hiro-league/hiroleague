@@ -51,6 +51,8 @@ export function createApprovalSheet(appId: () => string, changed: () => Promise<
       return networkName(approval);
     },
     saving,
+    /** Read again: a new version may ask for more (an upgrade's sheet, once it runs). */
+    reload: () => data.reload(),
     isOn: (key: string) => picked.includes(key),
     setSwitch: (key: string, on: boolean) => {
       const next = on ? [...new Set([...picked, key])] : picked.filter((k) => k !== key);

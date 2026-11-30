@@ -138,3 +138,29 @@ def test_a_use_of_a_publishers_app_keeps_its_dotted_key_whole(tmp_path) -> None:
     assert "example.hello:summary" in updated.ai.uses and "example" not in updated.ai.uses
     assert updated.ai.folders["example.hello"] == ["C:/x"]
     assert "example.hello:summary" in load_preferences(tmp_path).ai.uses
+
+
+@pytest.mark.asyncio
+async def test_runtime_follows_a_save_made_around_it(tmp_path) -> None:
+    """Onboarding, phase 4: a tool in the server writes preferences.json directly (the welcome wizard's models, hiro
+    setup's AI key); the running core's copy takes what was saved, so Hiro answers with the new chat model at once."""
+    import asyncio
+
+    from hirocli.domain.events import get_domain_event_bus
+
+    bus = get_domain_event_bus()
+    bus.reset()
+    bus.attach_loop(asyncio.get_running_loop())
+    try:
+        runtime = WorkspacePreferencesRuntime(tmp_path)
+        runtime.follow_saves()
+        prefs = load_preferences(tmp_path)
+        prefs.llm.chat_profile = "hiro-chat"
+        save_preferences(tmp_path, prefs)  # not through the runtime
+        for _ in range(100):
+            if runtime.current.llm.chat_profile == "hiro-chat":
+                break
+            await asyncio.sleep(0.02)
+        assert runtime.current.llm.chat_profile == "hiro-chat"
+    finally:
+        bus.reset()

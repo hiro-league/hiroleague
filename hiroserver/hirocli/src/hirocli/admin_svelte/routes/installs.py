@@ -19,9 +19,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from hiro_channel_sdk.constants import METHOD_EXTENSION_SETUP
-from hiro_channel_sdk.extension import ExtensionRequestError
-from hiro_channel_sdk.offers import SetupItem
+from hiro_channel_sdk.offers import SETUP_NEEDED
 from hiro_commons import tasks
 from hiro_commons.log import Logger
 
@@ -30,15 +28,19 @@ from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain import installs
 from hirocli.domain.hiro_home import hiro_home
+from hirocli.admin_svelte.routes.setup import ReleaseOut, releases_out
+from hirocli.domain import release_notes
 from hirocli.domain.packages import (
     BAD_MANIFEST,
     PackageRefused,
     keep_package_files,
     open_package,
+    read_changelog,
     read_manifest,
     version_numbers,
 )
 from hirocli.services.app_upgrade import STEPS_IN_ORDER
+from hirocli.services.setup.apps import ask_apps
 from hirocli.tools.extension_install import ExtensionStartTool, ExtensionStopTool, ExtensionUpgradeTool
 
 log = Logger.get("ADMIN.INSTALLS")
@@ -46,7 +48,6 @@ log = Logger.get("ADMIN.INSTALLS")
 installs_router = APIRouter()
 
 PACKAGES = "packages"
-_SETUP_TIMEOUT_S = 5.0
 
 
 class SetupLeft(BaseModel):
@@ -55,6 +56,7 @@ class SetupLeft(BaseModel):
     title: str
     app: str | None
     path: str
+    needed: bool = True  # needed (nothing opens until it is done), else optional (Onboarding, phase 5)
 
 
 class SetupAnswer(BaseModel):
@@ -75,6 +77,9 @@ class PackageOffer(BaseModel):
     version: str
     offer: str
     command: str  # installing it takes one administrator step: the page gives the command
+    # An upgrade's What's new (Onboarding, phase 6): the releases since the installed one, from the changelog the
+    # package carries, newest first; none for a package built before packages carried it
+    notes: list[ReleaseOut] = Field(default_factory=list)
 
 
 class Packages(BaseModel):
@@ -148,8 +153,11 @@ def read_packages(folder: Path, installed: dict[str, str]) -> Packages:
             offer = "upgrade"
         else:
             offer = "none"
+        notes = (release_notes.between(release_notes.parse(read_changelog(path)), have, manifest.version)
+                 if offer == "upgrade" and have else [])
         offers.append(PackageOffer(file=path.name, key=manifest.key, title=manifest.title, version=manifest.version,
-                                   offer=offer, command=_command("hiro", "extension", "install", str(path))))
+                                   offer=offer, command=_command("hiro", "extension", "install", str(path)),
+                                   notes=releases_out(notes)))
     return Packages(folder=str(folder), packages=offers, refused=refused)
 
 
@@ -167,32 +175,22 @@ async def list_packages(workspace_id: SelectedWorkspaceIdDep) -> Any:
 @installs_router.get("/extensions/setup", response_model=SetupAnswer)
 async def list_setup(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """Ask every connected app what it still needs set (``extension.setup``), all at once; asked as the page opens,
-    never kept. An app from before answers ``method_not_found``: nothing left."""
+    never kept. An app from before answers ``method_not_found``: nothing left. Asked the setup tools' way
+    (services/setup/apps.py)."""
     from hirocli.admin_svelte.routes.extensions import _live_manager
 
     workspace_path = await run_in_threadpool(ExtensionService().workspace_path, workspace_id)
     manager = _live_manager(request, workspace_path)
     if manager is None:
         return {"left": {}, "errors": {}}
-    apps = [eid for eid, conn in manager.snapshot().items() if conn]
+    from hirocli.runtime.preferences_runtime import preferences_runtime_for
 
-    async def ask(extension_id: str) -> tuple[str, list[SetupLeft] | str]:
-        try:
-            answer = await manager.request(extension_id, METHOD_EXTENSION_SETUP, {}, timeout=_SETUP_TIMEOUT_S)
-        except ExtensionRequestError as exc:
-            return extension_id, ([] if exc.code == "method_not_found" else exc.message)
-        except TimeoutError:
-            return extension_id, "It didn't answer in time."
-        left = []
-        for raw in (answer or {}).get("items") or []:
-            item = SetupItem.model_validate(raw)
-            if not item.done:
-                left.append(SetupLeft(title=item.title, app=item.link.app, path=item.link.path))
-        return extension_id, left
-
-    answers = await asyncio.gather(*(ask(eid) for eid in apps))
-    return {"left": {eid: a for eid, a in answers if isinstance(a, list)},
-            "errors": {eid: a for eid, a in answers if isinstance(a, str)}}
+    answers = await ask_apps(manager, workspace_path, preferences_runtime_for(workspace_path))
+    return {"left": {a.extension_id: [SetupLeft(title=i.title, app=i.link.app, path=i.link.path,
+                                                needed=i.level == SETUP_NEEDED)
+                                      for i in a.items if not i.done]
+                     for a in answers if not a.error},
+            "errors": {a.extension_id: a.error for a in answers if a.error}}
 
 
 @installs_router.get("/extensions/installs/{key}/commands", response_model=Commands)

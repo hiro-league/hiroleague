@@ -1,8 +1,9 @@
 """Installing, upgrading and removing a channel: the core's own steps behind ``hiro extension`` (Installing apps,
 phase 5; the design's §6).
 
-A channel installs the way it always has: its program is a uv tool (``uv tool install``) of its published package
-(``hiro-channel-whatsapp`` on PyPI), or of its folder beside the core's own source (a dev checkout, or the
+A channel installs the way it always has: its program is a uv tool (``uv tool install``) of its wheel beside the
+core's own packages (a core installed from its packages: the deploy's, the fresh-install test's), of its published
+package (``hiro-channel-whatsapp`` on PyPI), or of its folder beside the core's own source (a dev checkout, or the
 folder the core was installed from), and the core starts it itself. So there is
 no account, no service and no administrator step.
 
@@ -42,6 +43,7 @@ from urllib.request import url2pathname
 from hiro_commons.log import Logger
 from hiro_commons.process import find_workspace_root
 
+from ..domain import core_packages
 from ..domain.channel_catalog import CatalogChannel, catalog_channel
 from ..domain.channel_config import load_channel_config
 from ..constants import ENV_SERVICE_MANAGER
@@ -65,11 +67,13 @@ class ChannelInstallRefused(ValueError):
 
 @dataclass(frozen=True)
 class Source:
-    """What ``uv tool install`` installs a channel from: a requirement (``hiro-channel-whatsapp==0.2.1``) or a folder,
-    editable or not."""
+    """What ``uv tool install`` installs a channel from: a requirement (``hiro-channel-whatsapp==0.2.1``), a folder,
+    editable or not, or its wheel among the core's packages (``packages``: that folder, whose other wheels and
+    constraints it installs with)."""
 
     target: str
     editable: bool = False
+    packages: str = ""
 
 
 def catalog_entry(name: str) -> CatalogChannel:
@@ -109,6 +113,15 @@ def core_source_root() -> Path | None:
         return None
 
 
+def packaged_wheel(entry: CatalogChannel) -> Source | None:
+    """The channel's wheel among the core's packages, when the core was installed from them
+    (domain/core_packages.py): the channel is part of the core's release (one number), so it comes from the same
+    build."""
+    folder = core_packages.installed_from()
+    found = core_packages.wheel(folder, entry.package) if folder else None
+    return Source(str(found), packages=str(folder)) if found else None
+
+
 def install_source(entry: CatalogChannel, version: str = "") -> Source:
     """Where a new install comes from: ``<package>==<version>`` from PyPI when a version is named; else the channel's
     folder of the source checkout the core runs from (a dev core), or of the folder the core was installed from;
@@ -118,6 +131,9 @@ def install_source(entry: CatalogChannel, version: str = "") -> Source:
     lock 0.5.2)."""
     if version:
         return Source(f"{entry.package}=={version}")
+    packaged = packaged_wheel(entry)
+    if packaged is not None:
+        return packaged
     for root in (find_workspace_root(), core_source_root()):
         local = root / "channels" / entry.package if root is not None else None
         if local is not None and local.is_dir():
@@ -143,9 +159,13 @@ def receipt_source(receipt: str, package: str) -> Source | None:
 
 
 def upgrade_source(entry: CatalogChannel, version: str = "") -> Source:
-    """Where an upgrade comes from: ``<package>==<version>`` when named, else where it was installed from."""
+    """Where an upgrade comes from: ``<package>==<version>`` when named, else the core's packages when it runs from
+    them (the channel follows the core's release), else where it was installed from."""
     if version:
         return Source(f"{entry.package}=={version}")
+    packaged = packaged_wheel(entry)
+    if packaged is not None:
+        return packaged
     receipt = _tool_dir() / entry.package / "uv-receipt.toml"
     try:
         found = receipt_source(receipt.read_text(encoding="utf-8"), entry.package)
@@ -257,7 +277,7 @@ def install(workspace_path: Path, workspace: str | None, name: str, version: str
         raise ChannelInstallRefused("installed", f"{entry.label} is installed already: upgrade it, or remove it "
                                                  "first.")
     source = install_source(entry, version)
-    ChannelInstallTool().execute(name, source.target, source.editable)
+    ChannelInstallTool().execute(name, source.target, source.editable, packages=source.packages)
     command = installed_channel_command(name) or entry.command
     check_starts(command, entry.label)
     # workspace_dir "": the program runs as uv installed it, never wrapped in `uv run` (its own environment)
@@ -276,7 +296,7 @@ def upgrade(name: str, version: str = "") -> tuple[str, str]:
     entry = catalog_entry(name)
     source = upgrade_source(entry, version)
     before = installed_version(entry.package)
-    ChannelInstallTool().execute(name, source.target, source.editable, reinstall=True)
+    ChannelInstallTool().execute(name, source.target, source.editable, reinstall=True, packages=source.packages)
     check_starts(installed_channel_command(name) or entry.command, entry.label)
     after = installed_version(entry.package)
     log.info(f"✅ Channel upgraded — {entry.label} {before} → {after}", channel=name, source=source.target)

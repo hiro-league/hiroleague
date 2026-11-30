@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hirocli.domain import core_packages
 from hirocli.domain.channel_config import ChannelConfig, load_channel_config, save_channel_config
 from hirocli.domain.channel_secret_store import SECRET_MARKER
 from hirocli.runtime.extension_starter import key_dir
@@ -31,7 +32,7 @@ class _Uv:
         uv = self
 
         class Install:
-            def execute(self, channel_name, package=None, editable=False, reinstall=False):
+            def execute(self, channel_name, package=None, editable=False, reinstall=False, packages=""):
                 uv.installs.append((package, editable, reinstall))
                 receipt = uv.tool_dir / "hiro-channel-whatsapp" / "uv-receipt.toml"
                 receipt.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +68,7 @@ def workspace(tmp_path: Path, monkeypatch) -> Path:
     # Not a source checkout, nor a core installed from a folder: a new install comes from PyPI
     monkeypatch.setattr(channel_install, "find_workspace_root", lambda: None)
     monkeypatch.setattr(channel_install, "core_source_root", lambda: None)
+    monkeypatch.setattr(channel_install, "packaged_wheel", lambda entry: None)
     return ws
 
 
@@ -109,6 +111,32 @@ def test_the_core_s_folder_comes_from_hirocli_s_install_record(tmp_path: Path) -
                                                    "archive_info": {}})) is None
     assert channel_install.source_root(None) is None  # from PyPI: no record
     assert channel_install.source_root("not json") is None
+
+
+def test_a_core_installed_from_its_packages_finds_their_folder_by_its_wheel(tmp_path: Path) -> None:
+    folder = tmp_path / "hiro test" / "packages"
+    folder.mkdir(parents=True)
+    record = json.dumps({"url": (folder / "hiroleague-0.3.0+b2-py3-none-any.whl").as_uri(), "archive_info": {}})
+    assert core_packages.folder_of(record) is None  # no VERSION: not the packager's folder
+    (folder / "VERSION").write_text("0.3.0+b2", encoding="utf-8")
+    assert core_packages.folder_of(record) == folder
+    assert core_packages.folder_of(json.dumps({"url": folder.as_uri(), "dir_info": {}})) is None  # a checkout
+    assert core_packages.folder_of_wheel(folder / "hiroleague-0.3.0+b2-py3-none-any.whl") == folder
+    assert core_packages.folder_of_wheel(folder) is None
+
+
+def test_a_core_installed_from_its_packages_installs_and_upgrades_the_channel_from_them(
+        tmp_path: Path, monkeypatch) -> None:
+    entry = channel_install.catalog_entry("whatsapp")
+    wheel = tmp_path / "hiro_channel_whatsapp-0.3.0+b2-py3-none-any.whl"
+    wheel.write_bytes(b"")
+    (tmp_path / "VERSION").write_text("0.3.0+b2", encoding="utf-8")
+    monkeypatch.setattr(core_packages, "installed_from", lambda: tmp_path)
+    monkeypatch.setattr(channel_install, "find_workspace_root", lambda: None)
+    packaged = Source(str(wheel), packages=str(tmp_path))
+    assert channel_install.install_source(entry) == packaged
+    assert channel_install.upgrade_source(entry) == packaged  # the channel follows the core's release
+    assert channel_install.install_source(entry, "0.2.1") == Source("hiro-channel-whatsapp==0.2.1")
 
 
 @pytest.mark.parametrize(

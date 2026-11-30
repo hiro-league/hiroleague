@@ -1,3 +1,4 @@
+import type { PieceVersion } from '$kit/components/version';
 import { apiRequest } from './client';
 
 export type AdminConfig = {
@@ -7,6 +8,8 @@ export type AdminConfig = {
   workspace_name: string | null;
   python_version: string;
   hiro_package_version: string;
+  /** The core's version answer: its version and build, the release in which the kits last changed. */
+  version?: PieceVersion;
 };
 
 export const DEFAULT_ADMIN_CONFIG: AdminConfig = {

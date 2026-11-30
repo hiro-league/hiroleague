@@ -106,6 +106,8 @@ class ServerContext:
         self.device_names = DeviceNameResolver(self.workspace_path)
         self.device_targeting = DeviceTargeting(self.workspace_path)
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
+        # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it
+        self.preferences.follow_saves()
         # Phase 7a: tools that write preferences in this process go through this runtime.
         register_live_preferences(self.preferences)
         self.preference_reactor = PreferenceReactor(self.workspace_path)

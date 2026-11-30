@@ -8,7 +8,7 @@ const hello: InstallRow = {
   data: '/opt/hiroleague/apps/example.hello/data', installed_at: '', approved: []
 };
 const offer = (version: string, key = 'example.hello'): PackageOffer =>
-  ({ file: `${key}-${version}-py3-none-any.whl`, key, title: 'Hello', version, offer: 'upgrade', command: '' });
+  ({ file: `${key}-${version}-py3-none-any.whl`, key, title: 'Hello', version, offer: 'upgrade', command: '', notes: [] });
 
 describe('installed apps', () => {
   it('says the service and the install state', () => {
@@ -30,10 +30,10 @@ describe('installed apps', () => {
 
   it("links a setup item to the app's own page", () => {
     const row = { ...installAsRow(hello), site: 'http://example-hello.hiro.local/' } as ExtensionRow;
-    expect(setupHref(row, { title: 'Write its greeting', app: 'example.hello', path: '/settings' }))
+    expect(setupHref(row, { app: 'example.hello', path: '/settings' }))
       .toBe('http://example-hello.hiro.local/settings');
-    expect(setupHref(row, { title: 'x', app: null, path: '/people' })).toBe('/people');
-    expect(setupHref({ ...row, site: '' }, { title: 'x', app: 'example.hello', path: '/' })).toBe('');
+    expect(setupHref(row, { app: null, path: '/people' })).toBe('/people');
+    expect(setupHref({ ...row, site: '' }, { app: 'example.hello', path: '/' })).toBe('');
   });
 
   it('lists an install with no extension row of its own as a row', () => {

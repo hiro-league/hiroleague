@@ -222,7 +222,7 @@ def run_onboarding_defaults_flow(
         if interactive:
             console.print("\n[green]Default models (saved to preferences):[/green]")
             for s in applied:
-                label = {"chat": "Chat", "tts": "TTS", "stt": "STT"}.get(
+                label = {"chat": "Chat", "stt": "STT"}.get(
                     s.catalog_kind, s.catalog_kind,
                 )
                 console.print(

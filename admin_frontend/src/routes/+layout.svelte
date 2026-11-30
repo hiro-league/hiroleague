@@ -7,9 +7,13 @@
   //   - its "server is starting" banner,
   //   - the chat overlay and what else runs on every page (overlays),
   //   - the apps-only view for a role that doesn't open HiroLeague's settings (noPages).
+  import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import AppShell from '$kit/components/app-shell.svelte';
+  import { Resource } from '$kit/state/resource.svelte';
+  import { getAdminConfig } from '$lib/api/config';
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
@@ -25,6 +29,8 @@
   import '../styles/app.css';
 
   let { children }: { children?: Snippet } = $props();
+  // Versioning: the core's own version for the menu footer and About, read once someone is signed in
+  const coreVersion = new Resource(async () => (who.state === 'ok' ? ((await getAdminConfig()).version ?? null) : null));
   const activePath = $derived(page.url.pathname.split('/').filter(Boolean)[0] ?? 'dashboard');
   // The pages keep the padding their sticky headers were written for; only chats keeps the fixed-height,
   // internally-scrolling page.
@@ -35,6 +41,14 @@
   $effect(() => {
     const session = adminSession.state;
     if ((session === 'signed-in' && who.state === 'signin') || (session === 'signed-out' && who.state === 'ok')) void who.load();
+  });
+
+  // Onboarding, phase 4: nothing in the admin opens past the welcome wizard until the core's needed setup items are
+  // done (the owner's); the wizard goes on where it stands.
+  $effect(() => {
+    if (adminSession.state === 'signed-in' && adminSession.setupLeft > 0 && activePath !== 'welcome') {
+      void goto(`${base}/welcome`, { replaceState: true });
+    }
   });
 </script>
 
@@ -58,7 +72,7 @@
   {/if}
 {/snippet}
 
-<AppShell {mainClass}>
+<AppShell {mainClass} version={coreVersion.data ?? null}>
   {#snippet signedOut()}<SignInPage />{/snippet}
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}

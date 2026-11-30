@@ -132,6 +132,16 @@ def render_linux_unit(program: PurePosixPath, home: PurePosixPath = LINUX_HOME) 
     ])
 
 
+def new_account_command(group_exists: bool) -> list[str]:
+    """The ``useradd`` for Caddy's own account, in its own group.
+
+    Fix: a group left by an earlier install made ``useradd --user-group`` refuse, so an install after an uninstall
+    stopped at its first step (Ubuntu, Nov 30). A group that is there is used."""
+    group = ["--gid", SERVICE] if group_exists else ["--user-group"]
+    return ["useradd", "--system", *group, "--no-create-home", "--home-dir", "/nonexistent",
+            "--shell", "/usr/sbin/nologin", "--comment", DESCRIPTION, SERVICE]
+
+
 def install_linux(core_user: ServiceUser) -> FrontDoorSetup:
     """Caddy as ``hiro-caddy.service``; the core's account joins the ``hiro-caddy`` group to open its socket."""
     import grp
@@ -142,8 +152,12 @@ def install_linux(core_user: ServiceUser) -> FrontDoorSetup:
     try:
         pwd.getpwnam(SERVICE)
     except KeyError:
-        _run(["useradd", "--system", "--user-group", "--no-create-home", "--home-dir", "/nonexistent",
-              "--shell", "/usr/sbin/nologin", "--comment", DESCRIPTION, SERVICE], f"Creating the account {SERVICE}")
+        try:
+            grp.getgrnam(SERVICE)
+            group_exists = True
+        except KeyError:
+            group_exists = False
+        _run(new_account_command(group_exists), f"Creating the account {SERVICE}")
     caddy = pwd.getpwnam(SERVICE)
     if core_user.name not in grp.getgrnam(SERVICE).gr_mem:
         _run(["usermod", "--append", "--groups", SERVICE, core_user.name],
@@ -216,6 +230,9 @@ def uninstall_linux() -> bool:
     unit.unlink()
     _run(["systemctl", "daemon-reload"], "Reloading systemd")
     _run(["userdel", SERVICE], f"Removing the account {SERVICE}", ok_codes=(0, 6))  # 6: no such user
+    # Fix: userdel keeps the account's group while the core's account is in it, and the group then stopped the next
+    # install (Ubuntu, Nov 30).
+    _run(["groupdel", SERVICE], f"Removing the group {SERVICE}", ok_codes=(0, 6))  # 6: no such group
     return True
 
 
