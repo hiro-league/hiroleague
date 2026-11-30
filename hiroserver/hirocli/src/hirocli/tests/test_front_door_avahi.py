@@ -58,3 +58,33 @@ def test_no_apt_says_what_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
     _system(monkeypatch, apt=apt)
     assert door.ensure_avahi().startswith("avahi isn't installed")
     assert apt.calls == []
+
+
+def test_the_front_doors_account_is_made_in_its_own_new_group() -> None:
+    cmd = door.new_account_command(group_exists=False)
+    assert cmd[:3] == ["useradd", "--system", "--user-group"] and cmd[-1] == door.SERVICE
+
+
+def test_a_group_left_by_an_earlier_install_is_used() -> None:
+    """Fixed: `useradd --user-group` refuses when the group is there, so an install after an uninstall stopped at its
+    first step (Ubuntu, Nov 30)."""
+    cmd = door.new_account_command(group_exists=True)
+    assert "--user-group" not in cmd
+    assert cmd[cmd.index("--gid") + 1] == door.SERVICE and cmd[-1] == door.SERVICE
+
+
+def test_removing_the_front_door_removes_its_group_too(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Fixed: userdel keeps the group while the core's account is in it, and the group then stopped the next install."""
+    unit = tmp_path / "hiro-caddy.service"
+    unit.write_text("[Unit]\n", encoding="utf-8")
+    ran: list[tuple[list[str], tuple[int, ...]]] = []
+
+    def run(cmd, what, *, ok_codes=(0,)):
+        ran.append((cmd, ok_codes))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(door, "LINUX_UNIT", unit)
+    monkeypatch.setattr(door, "_run", run)
+    assert door.uninstall_linux() is True
+    assert not unit.exists()
+    assert ran[-2:] == [(["userdel", door.SERVICE], (0, 6)), (["groupdel", door.SERVICE], (0, 6))]

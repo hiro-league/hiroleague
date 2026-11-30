@@ -19,6 +19,7 @@ from ..domain.admin_sign_in import give_sign_in
 from ..domain.people import (
     OWNER_ROLE,
     PeopleError,
+    Person,
     add_person,
     add_role,
     clear_sign_in,
@@ -240,16 +241,21 @@ class OwnerSignInTool(Tool):
     }
 
     def execute(self, name: str, sign_in: str, password: str, workspace: str | None = None) -> PersonResult:
-        workspace_path = _resolve_path(workspace)
-        try:
-            person_id = find_person(workspace_path, name)
-        except PeopleError:
-            person_id = add_person(workspace_path, name=name, role_ids=[OWNER_ROLE]).person_id
-        person = get_person(workspace_path, person_id)
-        if person is not None and OWNER_ROLE not in person.role_ids:
-            update_person(workspace_path, person_id, role_ids=[*person.role_ids, OWNER_ROLE])
-        updated = give_sign_in(workspace_path, person_id, sign_in=sign_in, password=password)
+        updated = owner_sign_in(_resolve_path(workspace), name=name, sign_in=sign_in, password=password)
         return PersonResult(person=updated.public())
+
+
+def owner_sign_in(workspace_path: Path, *, name: str, sign_in: str, password: str) -> Person:
+    """The owner's sign-in (OwnerSignInTool, and the setup's owner item): adds them as Owner when they aren't in the
+    family list yet, makes them Owner when they are, then gives the sign-in."""
+    try:
+        person_id = find_person(workspace_path, name)
+    except PeopleError:
+        person_id = add_person(workspace_path, name=name, role_ids=[OWNER_ROLE]).person_id
+    person = get_person(workspace_path, person_id)
+    if person is not None and OWNER_ROLE not in person.role_ids:
+        update_person(workspace_path, person_id, role_ids=[*person.role_ids, OWNER_ROLE])
+    return give_sign_in(workspace_path, person_id, sign_in=sign_in, password=password)
 
 
 # ---------------------------------------------------------------------------

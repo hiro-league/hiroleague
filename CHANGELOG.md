@@ -2,6 +2,67 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.2 · build 4 - Tue, Dec 1, 2026, 12:29 AM
+
+### Core
+
+#### Added
+
+- A new install prints and opens a one-time setup link to a welcome wizard: the owner's name and password, an AI key, a first hello, then the optional items.
+- `hiro service install` shows each of its six steps done or failed with what to do, and a second run goes on from the step that failed. The admin's Server › Setup tab lists the same steps, with Check again.
+- The install can look for AI provider keys in its terminal, with your yes, and the wizard lists them as Found at install.
+- `hiro setup` lists and fills the core's setup items and each connected app's, through the running server.
+- The dashboard's Getting started card shows the real setup list, done items first.
+- The Extensions page opens an app's setup sheet: its approval, its settings and who can use it.
+- An app's upgrade shows what's new in each release since the installed one, then the new version's asks and needed items, before it runs. A core upgrade shows its What's new once.
+
+#### Changed
+
+- The AI setup item shows the models a key picks for chat, listening and memory, and each can be changed; left empty, the recommended one is taken.
+- An AI key no longer picks Hiro's voice: spoken replies wait until they are set up.
+- Settings' model picker marks each job Required, Recommended or Optional.
+- New model picks take effect without a restart.
+- A new workspace gives phones the gateway's LAN name (`ws://gate.<name>.local`) instead of localhost.
+- When the server stops answering for more than 2 seconds, its log's warning names where it was held.
+
+#### Fixed
+
+- Hiro answers when the chat model has no memory model: the server starts with memory off and says why.
+- A fresh install on Linux starts its service: the service's account owns its logs folder.
+- On Linux, an install after an uninstall no longer stops at its first step.
+- The install's front door step no longer fails when another program's pages pass through Caddy.
+- The core no longer stops answering for several seconds at its first start on a fresh Windows: it publishes its LAN names and starts its channels without holding everything else.
+
+### Backend kit
+
+#### Added
+
+- `extension.setup_save`: the kit checks a setup item's values (the SDK's rules, then the step's own `check`) and saves only when both pass. `SetupStep` takes `level`, `group`, `fields`, `values`, `check`, `save` and `next`; `SetupInput` takes `placeholder`, `hint` and `use`.
+
+### Build kit
+
+#### Added
+
+- An app's package carries its `CHANGELOG.md`, which the core shows before an upgrade.
+
+### Channel SDK
+
+#### Added
+
+- `SetupItem` is the one setup shape for the core and every app: `level`, `group`, `fields`, `link` and `next`. An option can depend on another field (`depends_on`, `when`) and be marked `recommended`; `offers.check_values` holds the rules every value follows; `SetupSaved.said` says what was set.
+
+## Hiro League 0.3.1 · build 3 - Tue, Dec 1, 2026, 12:16 AM [FAILED]
+
+### Core
+
+#### Changed
+
+- When the server stops answering for more than 2 seconds, its log's warning names where it was held.
+
+#### Fixed
+
+- The core no longer stops answering for several seconds at its first start on a fresh Windows: it publishes its LAN names and starts its channels without holding everything else.
+
 ## Hiro League 0.3.0 · build 2 - Mon, Nov 30, 2026, 7:30 PM
 
 ### Core

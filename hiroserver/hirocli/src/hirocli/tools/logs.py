@@ -8,6 +8,8 @@ admin UI (direct import).
 The files, in the workspace's logs folder (and the gateway's):
 - `server-<YYYY-MM-DD>.jsonl`: the server process;
 - `cli-<YYYY-MM-DD>.jsonl`: every `hiro` command;
+- `install-<YYYY-MM-DD>.jsonl`: `hiro service install`, once the service has made its workspace (install_steps.py,
+  ServiceLogs): a stream of its own, read with `all` (as root on Linux and macOS, it must not own the CLI's file);
 - `channel-<name>-<YYYY-MM-DD>.jsonl`: each channel plugin;
 - `gateway-<YYYY-MM-DD>.jsonl`, and the gateway instance's `stderr.log` (a crash before its logging started);
 - the log store's streams (services/log_store.py): the lines every other part sends the core, `app-<name>-<day>.jsonl`

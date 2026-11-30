@@ -1,4 +1,5 @@
 import { apiRequest } from './client';
+import type { ReleaseNotes } from './setup';
 
 /** Something an app offers other apps or Hiro: one of its `knows` or `can_do` entries. */
 export type ExtensionOffer = { name: string; says: string };
@@ -282,13 +283,24 @@ export async function channelAction(name: string, action: string) {
 // --- Installed apps (Installing apps, phase 5): what is left to set, packages, start, stop, upgrade ---
 
 /** One thing an app still needs set: a page of the app's own site (`app`, its name), or of the admin (`app` null). */
-export type SetupLeft = { title: string; app: string | null; path: string };
+/** One thing an app still needs set; `needed` false = optional (it never blocks). */
+export type SetupLeft = { title: string; app: string | null; path: string; needed: boolean };
 
 /** By extension id: what each connected app still needs set; an app that didn't answer has its words in `errors`. */
 export type SetupAnswer = { left: Record<string, SetupLeft[]>; errors: Record<string, string> };
 
 /** A package in the Hiro home's packages folder and what it offers: install, upgrade, or none. */
-export type PackageOffer = { file: string; key: string; title: string; version: string; offer: 'install' | 'upgrade' | 'none'; command: string };
+/** A package waiting in the Hiro home, and what it offers; an upgrade's `notes` are the releases since the installed
+ * one, newest first (none for a package built before packages carried them). */
+export type PackageOffer = {
+  file: string;
+  key: string;
+  title: string;
+  version: string;
+  offer: 'install' | 'upgrade' | 'none';
+  command: string;
+  notes: ReleaseNotes[];
+};
 
 export type PackagesData = { folder: string; packages: PackageOffer[]; refused: Record<string, string> };
 

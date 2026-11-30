@@ -52,6 +52,13 @@ log = Logger.get("SVC.KNOWLEDGE.GRAPH.GRAPHITI")
 _RERANK_CANDIDATE_CAP = 512
 
 
+class NoGraphEmbedder(ValueError):
+    """No embedding profile is picked for the graph, so it can't be built or searched.
+
+    A ``ValueError``: a caller that shows a build's words to a person (the knowledge graph's actions) keeps
+    doing so. Memory's factory catches this one and leaves memory off, so the server starts."""
+
+
 def _spec(resolved: ResolvedModel) -> GraphitiModelSpec:
     """ResolvedModel (id + profile params) → adapter spec."""
     return GraphitiModelSpec(
@@ -146,7 +153,7 @@ def build_graph_service(
     # rather than silently picking a model (would orphan vectors on a later change).
     embedder_model_id = resolve_graphiti_embedder_model(prefs)
     if not embedder_model_id:
-        raise ValueError(
+        raise NoGraphEmbedder(
             "No embedding profile picked for conversation memory. Pick one in Providers/Models → "
             "Profiles → Uses before building the graph."
         )

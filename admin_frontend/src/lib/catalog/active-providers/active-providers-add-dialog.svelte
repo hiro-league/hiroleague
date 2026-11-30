@@ -27,6 +27,8 @@
     onApiKeyChange: (value: string) => void;
     onAccountIdChange: (value: string) => void;
     onBaseUrlChange: (value: string) => void;
+    /** A line under the provider, for the one picked: e.g. that its new key replaces the one it has. */
+    providerNote?: (providerId: string) => string;
   };
 
   let {
@@ -46,7 +48,8 @@
     onProviderIdChange,
     onApiKeyChange,
     onAccountIdChange,
-    onBaseUrlChange
+    onBaseUrlChange,
+    providerNote
   }: Props = $props();
   const uid = $props.id();
 
@@ -78,7 +81,7 @@
       <Loading label="Loading providers…" />
     {:else}
       <div class="grid gap-4">
-        <Field label="Provider" for="{uid}-provider">
+        <Field label="Provider" for="{uid}-provider" hint={providerId ? providerNote?.(providerId) || undefined : undefined}>
           <PickSelect
             id="{uid}-provider"
             value={providerId}

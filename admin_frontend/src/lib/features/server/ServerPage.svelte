@@ -11,6 +11,7 @@
   import MetricsTab from '$lib/features/metrics/MetricsTab.svelte';
   import GatewaysTab from './view/GatewaysTab.svelte';
   import WorkspacesTab from './view/WorkspacesTab.svelte';
+  import SetupTab from './view/SetupTab.svelte';
 
   const prefs = createServerPreferences();
 
@@ -19,6 +20,7 @@
   // `?tab=gateways`/`?tab=metrics` falls back to the default (Workspaces) tab.
   const tabDescriptors: readonly PageTab<ServerTabPreference>[] = [
     { id: 'workspaces', label: 'Workspaces', kind: 'pane' },
+    { id: 'setup', label: 'Setup', kind: 'pane' },
     ...(isFeatureActive('gateway')
       ? [{ id: 'gateways', label: 'Gateways', kind: 'pane' } as PageTab<ServerTabPreference>]
       : []),
@@ -45,7 +47,9 @@
   </PageHeader>
   
 
-  {#if prefs.activeTab === 'gateways' && isFeatureActive('gateway')}
+  {#if prefs.activeTab === 'setup'}
+    <SetupTab />
+  {:else if prefs.activeTab === 'gateways' && isFeatureActive('gateway')}
     <GatewaysTab notify={toast.show} />
   {:else if prefs.activeTab === 'metrics' && isFeatureActive('metrics')}
     <MetricsTab notify={toast.show} />

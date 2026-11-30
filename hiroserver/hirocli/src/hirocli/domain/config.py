@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from hiro_commons.constants.domain import (
     DEFAULT_ATTESTATION_EXPIRY_DAYS,
@@ -50,7 +50,7 @@ from hiro_commons.constants.storage import CONFIG_FILENAME, LOGS_DIR, RUN_DIR
 
 from ..environment import default_workspace_log_level
 from . import workspace_layout
-from .site_names import DEFAULT_CORE_NAME, check_core_name, domain_of
+from .site_names import DEFAULT_CORE_NAME, GATEWAY_LABEL, check_core_name, domain_of
 from hiro_commons.log import Logger
 
 log = Logger.get("CONFIG")
@@ -58,11 +58,13 @@ log = Logger.get("CONFIG")
 
 class Config(BaseModel):
     device_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    # Device chat's relay (Hiro Gate). gateway_url is the address devices are given when they pair (the QR code):
-    # on a LAN server the gateway's LAN name, e.g. ws://gate.hiro.local. With gateway_builtin the core runs its own
-    # gateway beside it while Devices is on, on 127.0.0.1:gateway_port, and its devices channel connects there;
-    # without it, gateway_url names a gateway run elsewhere (hirogate), and the devices channel connects to that.
-    gateway_url: str = f"ws://localhost:{DEFAULT_GATEWAY_PORT}"
+    # Device chat's relay (Hiro Gate). gateway_url is the address devices are given when they pair (the QR code).
+    # None given = the gateway's own LAN name, ws://gate.<core_name>.local, which the core claims and its front door
+    # serves (_gateway_by_name): a phone can reach it, where the localhost address it once defaulted to served only
+    # a browser on the machine itself. With gateway_builtin the core runs its own gateway beside it while Devices is
+    # on, on 127.0.0.1:gateway_port, and its devices channel connects there; without it, gateway_url names a gateway
+    # run elsewhere (hirogate), and the devices channel connects to that.
+    gateway_url: str = ""
     gateway_builtin: bool = True
     gateway_port: int = DEFAULT_GATEWAY_PORT
     http_host: str = DEFAULT_LOCALHOST
@@ -100,6 +102,13 @@ class Config(BaseModel):
     @classmethod
     def _one_word(cls, value: str) -> str:
         return check_core_name(value)
+
+    @model_validator(mode="after")
+    def _gateway_by_name(self) -> "Config":
+        """No address given: devices are given the gateway's LAN name under the core's own name."""
+        if not self.gateway_url.strip():
+            self.gateway_url = f"ws://{GATEWAY_LABEL}.{self.site_domain()}"
+        return self
 
     def site_domain(self) -> str:
         """The core's domain: hiro.local, or <core_name>.local."""

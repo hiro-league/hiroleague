@@ -78,6 +78,24 @@ def _config(name: str, binary_path: str) -> tuple[Path | None, dict[str, str], s
     return path, env, root.findtext("logpath")
 
 
+def require_install_rights(
+    *,
+    workspace: str | None = None,
+    home: str | None = None,
+    data_dir: str | None = None,
+    source: str | None = None,
+    core_name: str | None = None,
+    **_: object,
+) -> None:
+    """The install needs an administrator: NeedsAdminError with the exact command otherwise (the CLI asks once)."""
+    require_windows()
+    if not is_admin():
+        raise NeedsAdminError(
+            "Installing the HiroLeague service",
+            command_line("install", *_options(workspace, home=home, data_dir=data_dir, source=source, name=core_name)),
+        )
+
+
 def install(
     *,
     workspace: str | None = None,
@@ -87,14 +105,9 @@ def install(
     core_name: str | None = None,
     **_: object,
 ) -> ServiceInstallResult:
-    require_windows()
+    require_install_rights(workspace=workspace, home=home, data_dir=data_dir, source=source, core_name=core_name)
     lay = ws.layout(home, data_dir)
     name = ls.service_name(workspace)
-    if not is_admin():
-        raise NeedsAdminError(
-            "Installing the HiroLeague service",
-            command_line("install", *_options(workspace, home=home, data_dir=data_dir, source=source, name=core_name)),
-        )
     require_permissions_disk(lay.home, "The Hiro home")
     require_permissions_disk(lay.data_dir, "The data folder")
     lay.home.mkdir(parents=True, exist_ok=True)

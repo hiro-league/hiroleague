@@ -1891,11 +1891,14 @@ def servers(env: int) -> dict[str, Server]:
     for a in appfile.APPS:  # each app as apps.toml says
         api, ui, repo = p[f"{a.repo}-api"], p[f"{a.repo}-ui"], here / a.repo
         fill = {"port": str(api), "data": str(app_data(env, a)), "repo": "{repo}"}  # {repo} stays for the app
+        # The environment's switchboard (its sign-in and what it reaches) for every app, also one with no .env.dev
+        # (CodeHiro, on the kit's sign-in): in env0 none, as live
+        board = {switches.ENV: str(data_dir(env) / switches.FILE)} if env else {}
         out[f"{a.repo}-api"] = Server(
             f"{a.repo}-api", repo / a.backend, a.api.format(**fill), api,
             # PORT: the kit claims the app's name on the port it really runs on here (hiroleague.listen_port), not its
             # live one, which made an environment's name answer 502
-            {"PYTHONUTF8": "1", "PORT": str(api), **{k: v.format(**fill) for k, v in a.api_env.items()}},
+            {"PYTHONUTF8": "1", "PORT": str(api), **board, **{k: v.format(**fill) for k, v in a.api_env.items()}},
             repo / ".env.dev")
         # --host: 127.0.0.1 only, as every app (Vite's default "localhost" is IPv6-only on this PC)
         out[f"{a.repo}-ui"] = Server(f"{a.repo}-ui", repo / a.frontend,

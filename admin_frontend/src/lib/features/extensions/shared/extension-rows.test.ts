@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtensionRow } from '$lib/api/extensions';
-import { countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
+import { carriedWords, countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
 
 function row(over: Partial<ExtensionRow>): ExtensionRow {
   return {
@@ -110,5 +110,13 @@ describe('versionWords', () => {
     expect(versionWords(row({ version: '0.1.7+b12', build: 12 }))).toBe('0.1.7 · build 12');
     expect(versionWords(row({ version: '0.3.16.dev4+gabc.dirty' }))).toBe('0.3.16 dev');
     expect(versionWords(row({ version: '0.1.523+g1a2b3c4' }))).toBe('0.1.523');
+  });
+});
+
+describe('carriedWords', () => {
+  it('reads a release, a dev build and a version from before releases', () => {
+    expect(carriedWords('0.3.0+b2')).toBe('0.3.0 · build 2');
+    expect(carriedWords('0.3.1.dev19+g28586d616.dirty')).toBe('0.3.1 dev');
+    expect(carriedWords('0.1.0')).toBe('0.1.0');
   });
 });

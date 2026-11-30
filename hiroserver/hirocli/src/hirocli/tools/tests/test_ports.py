@@ -38,10 +38,10 @@ def data_dir(tmp_path: Path, monkeypatch) -> Path:
 
 def test_a_new_workspace_gets_its_slots_gateway_port_and_an_old_one_keeps_its_own(data_dir: Path) -> None:
     entry, registry = create_workspace("home")
-    SetupTool().execute(gateway_url=Config.model_fields["gateway_url"].default, workspace="home", skip_env_import=True)
+    SetupTool().execute(workspace="home", skip_env_import=True)
     cfg = load_config(Path(entry.path))
     assert cfg.gateway_port == slot_ports(registry, entry.port_slot)[1]
-    assert cfg.gateway_url == f"ws://localhost:{cfg.gateway_port}"
+    assert cfg.gateway_url == "ws://gate.hiro.local"  # devices are given its LAN name, which the front door serves
 
     cfg.gateway_port = 8765  # a workspace made before: its phones were paired to this port
     save_config(Path(entry.path), cfg)

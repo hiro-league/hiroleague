@@ -23,6 +23,7 @@ from rich.table import Table
 from hiro_commons.log import Logger
 
 from ..constants import PID_FILENAME
+from ..domain.site_names import DEFAULT_CORE_NAME, GATEWAY_LABEL
 from ..domain.workspace import WorkspaceError, resolve_workspace
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
@@ -127,7 +128,7 @@ def register(workspace_app: typer.Typer, console: Console) -> None:
         ),
         gateway_url: Optional[str] = typer.Option(
             None, "--gateway-url", "-g",
-            help="WebSocket gateway URL (e.g. ws://myhost:8765)",
+            help="The address devices are given for the gateway (default: its LAN name, ws://gate.<name>.local)",
         ),
         core_name: Optional[str] = typer.Option(
             None, "--name",
@@ -163,28 +164,25 @@ def register(workspace_app: typer.Typer, console: Console) -> None:
         from ..domain.config import load_config as _load_config
 
         is_new = True
+        kept_gw: Optional[str] = None  # a workspace set up before keeps the address its devices were given
         try:
             entry, _ = resolve_workspace(workspace)
             is_new = not (Path(entry.path) / "config.json").exists()
-            existing = _load_config(Path(entry.path))
-            default_gw = existing.gateway_url
-        except (WorkspaceError, Exception) as exc:  # no workspace yet: the default gateway is offered
+            if not is_new:
+                kept_gw = _load_config(Path(entry.path)).gateway_url
+        except (WorkspaceError, Exception) as exc:  # no workspace yet: the new workspace's default is offered
             log.debug("No workspace config to take the gateway from", error=str(exc))
-            default_gw = "ws://localhost:8765"
 
         # The core's name is asked once, for a new workspace: a workspace keeps the name it was set up with.
         if core_name is None and is_new and not non_interactive:
-            core_name = typer.prompt("The core's name (its admin at <name>.local)", default="hiro")
+            core_name = typer.prompt("The core's name (its admin at <name>.local)", default=DEFAULT_CORE_NAME)
 
+        # None asked and none typed: the tool keeps the workspace's own, or gives a new one the gateway's LAN name
+        # under its core's name. The question shows that default.
         effective_gateway_url = gateway_url
-        if effective_gateway_url is None:
-            if non_interactive:
-                effective_gateway_url = default_gw
-            else:
-                effective_gateway_url = typer.prompt(
-                    "Gateway WebSocket URL",
-                    default=default_gw,
-                )
+        if effective_gateway_url is None and not non_interactive:
+            shown = kept_gw or f"ws://{GATEWAY_LABEL}.{(core_name or DEFAULT_CORE_NAME).strip().lower()}.local"
+            effective_gateway_url = typer.prompt("The address devices are given for the gateway", default=shown)
 
         use_interactive_credentials = sys.stdin.isatty() and not non_interactive
         try:

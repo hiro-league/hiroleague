@@ -23,6 +23,7 @@ from hirocli.domain.preferences import (
     load_preferences,
     save_preferences,
 )
+from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.preferences.io import check_embedder_transition
 
 
@@ -68,6 +69,20 @@ class WorkspacePreferencesRuntime:
     @property
     def chat(self) -> ChatPreferences:
         return self.current.chat
+
+    def follow_saves(self) -> None:
+        """Keep up with every save of this workspace's preferences, also one that didn't go through this copy (a tool
+        writing preferences.json in the server: the welcome wizard's models, ``hiro setup``'s AI key). The save's event
+        carries what was saved, so nothing is read again."""
+        get_domain_event_bus().subscribe(DomainEventType.PREFERENCES_SAVED, self._on_saved)
+
+    async def _on_saved(self, event: DomainEvent) -> None:
+        if _runtime_key(event.workspace_path) != _runtime_key(self._workspace_path):
+            return
+        saved = event.payload.get("prefs")
+        if isinstance(saved, WorkspacePreferences):
+            with self._lock:
+                self._current = saved.model_copy(deep=True)
 
     def reload(self) -> WorkspacePreferences:
         """Reload preferences from disk and replace the in-memory current value."""

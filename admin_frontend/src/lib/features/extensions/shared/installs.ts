@@ -47,7 +47,7 @@ export function upgradeOffer(packages: PackageOffer[], info: InstallRow): Packag
 
 /** Where a setup item's link goes: the app's own site (its address) and the item's page; the admin's page when the
  * item names no app. */
-export function setupHref(row: ExtensionRow, item: SetupLeft): string {
+export function setupHref(row: ExtensionRow, item: Pick<SetupLeft, 'app' | 'path'>): string {
   if (!item.app) return item.path;
   const site = item.app === row.name ? row.site : '';
   return site ? `${site.replace(/\/$/, '')}${item.path}` : '';

@@ -275,11 +275,16 @@ def test_cli_install_asks_for_an_administrator_once_and_shows_its_outcome(window
     def fake_elevated(args, cwd=None):
         seen["args"] = args
         report = args[args.index("--report") + 1]
-        Path(report).write_text(json.dumps({"ok": True, "result": {
+        installed = {
             "service": "hiro", "manager": "winsw", "user": r"NT SERVICE\hiro", "definition_path": r"D:\x\hiro.xml",
             "secrets_file": r"D:\x\hiro.env", "secrets_file_created": True, "exec_start": "hiro.exe start --foreground",
             "started": True, "edit_secrets": "notepad", "restart_command": "Restart-Service hiro",
             "logs": r"D:\x\data\service-logs", "data_dir": r"D:\x\data",
+        }
+        # The walk's outcome (install_steps.py): every step done, the service step's result inside
+        Path(report).write_text(json.dumps({"ok": True, "result": {
+            "steps": [], "finished": True, "installed": installed, "stopped_at": None, "admin_port": None,
+            "site_domain": None,
         }}), encoding="utf-8")
         return 0
 
@@ -323,7 +328,14 @@ def test_cli_elevated_failure_is_shown_here(windows, monkeypatch) -> None:
 def test_an_unexpected_error_in_the_elevated_run_still_reaches_the_asking_terminal(windows, monkeypatch, tmp_path) -> None:
     from hirocli.commands.app import app
 
+    from hirocli.tools.service_models import ServiceStatusResult
+
     monkeypatch.setattr(service_windows, "is_admin", lambda: True)
+    monkeypatch.setenv("HIRO_HOME", str(tmp_path))  # where the stop's marker goes
+    monkeypatch.setattr(service_windows, "status", lambda **kw: ServiceStatusResult(
+        service="hiro", manager="winsw", installed=False, running=False, state="", detail="", at_boot=None,
+        boot_detail="", main_pid=None, active_since_iso=None, user="", restarts=None, definition_path=None,
+        secrets_file=None, install_command="hiro service install", logs=""))
 
     def broken(**kw):
         raise OSError("disk full")
@@ -334,9 +346,11 @@ def test_an_unexpected_error_in_the_elevated_run_still_reaches_the_asking_termin
 
     assert result.exit_code == 1
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert payload["ok"] is False
-    assert "OSError" in payload["error"]
-    assert "disk full" not in payload["error"]  # never an exception's own text to a person
+    # The walk keeps the bug to its step: the asking terminal shows that step failed, in words, no exception text
+    assert payload["ok"] is True and payload["result"]["finished"] is False
+    first = payload["result"]["steps"][0]
+    assert first["state"] == "failed" and first["detail"] == "Something went wrong."
+    assert "disk full" not in json.dumps(payload)  # never an exception's own text to a person
 
 
 def test_a_failed_wrapper_download_is_a_service_error(monkeypatch, tmp_path) -> None:
