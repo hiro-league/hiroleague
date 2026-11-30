@@ -33,7 +33,17 @@ def test_a_place_names_the_cores_frames_then_what_they_are_inside_of(tmp_path: P
     ])
     assert place(stack, [core]) == (
         "runtime/name_publisher.py:121 __init__ ← runtime/site_names.py:111 _publisher_for_ip ← "
-        "runtime/site_names.py:188 _apply · in zeroconf/__init__.py:25 <module> … zeroconf/_core.py:40 <module>"
+        "runtime/site_names.py:188 _apply · in zeroconf/__init__.py:25 <module> → zeroconf/_core.py:40 <module>"
+    )
+
+
+def test_a_place_deep_in_a_library_names_the_first_frame_and_the_innermost_few(tmp_path: Path) -> None:
+    core = tmp_path / "hirocli"
+    lib = [_frame(str(tmp_path / "lib" / f"m{i}.py"), i, f"f{i}") for i in range(8)]
+    stack = traceback.StackSummary.from_list([_frame(str(core / "admin" / "auth.py"), 167, "__call__"), *lib])
+    assert place(stack, [core]) == (
+        "admin/auth.py:167 __call__ · in lib/m0.py:0 f0 … lib/m4.py:4 f4 → lib/m5.py:5 f5 → lib/m6.py:6 f6 → "
+        "lib/m7.py:7 f7"
     )
 
 

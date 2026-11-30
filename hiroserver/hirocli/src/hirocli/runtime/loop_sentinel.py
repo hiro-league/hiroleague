@@ -38,6 +38,7 @@ _SAMPLE_S = 0.5
 # The core's own packages: a place is named by their frames first.
 _CORE_PACKAGES = ("hirocli", "hiro_commons", "hiro_channel_sdk", "hiro_memory", "hirogate")
 _SHOWN_OURS = 3  # the core's frames named for a place, innermost first
+_SHOWN_BELOW = 4  # the innermost frames below them named, after the first one
 _MOST_PLACES = 4  # places named in one line
 
 
@@ -64,18 +65,20 @@ def _short(frame: traceback.FrameSummary) -> str:
 
 
 def place(stack: traceback.StackSummary, roots: Iterable[Path]) -> str:
-    """Where a stack is: the core's innermost frames, innermost first, then what they are inside of (the first and
-    the innermost frame below them, Python's frozen import machinery left out):
+    """Where a stack is: the core's innermost frames, innermost first, then what they are inside of, outermost to
+    innermost (the first frame below them and the innermost few, Python's frozen import machinery left out):
     "name_publisher.py:121 __init__ ← site_names.py:111 _publisher_for_ip · in zeroconf/__init__.py:25 <module> …
-    zeroconf/_core.py:40 <module>"."""
+    zeroconf/_core.py:30 <module> → zeroconf/_engine.py:35 <module>"."""
     roots = list(roots)
     frames = [f for f in stack if Path(f.filename).name != "loop_sentinel.py"]
     at = max((i for i, f in enumerate(frames) if _ours(f.filename, roots)), default=-1)
     ours = [f for f in frames[: at + 1] if _ours(f.filename, roots)][-_SHOWN_OURS:]
-    below = [f for f in frames[at + 1 :] if not f.filename.startswith("<frozen")]
+    below = [_short(f) for f in frames[at + 1 :] if not f.filename.startswith("<frozen")]
     text = " ← ".join(_short(f) for f in reversed(ours))
     if below:
-        inside = _short(below[0]) if len(below) == 1 else f"{_short(below[0])} … {_short(below[-1])}"
+        # The innermost few name the call that waits (a Condition.wait says little without its caller)
+        inside = (" → ".join(below) if len(below) <= _SHOWN_BELOW + 1
+                  else f"{below[0]} … {' → '.join(below[-_SHOWN_BELOW:])}")
         text = f"{text} · in {inside}" if text else inside
     return text or "?"
 
