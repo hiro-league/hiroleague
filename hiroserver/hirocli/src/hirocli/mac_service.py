@@ -73,8 +73,8 @@ def build_spec(*, exe: str, user: ServiceUser, workspace: str | None) -> Launchd
             ENV_SERVICE_MANAGER: "launchd",
             ENV_SECRETS_FILE: secrets_file(workspace).as_posix(),
             ENV_HIRO_HOME: HOME.as_posix(),
-            # Then the channels' commands the server starts: the home's path has a space, so a channel there is set up
-            # by its bare command name, found on this PATH (tools/channel.installed_channel_command).
+            # Then the channels' folder: a channel is set up by its full path (tools/channel.installed_channel_command),
+            # and this PATH still starts one whose row holds its bare command name.
             "PATH": f"{Path(exe).parent.as_posix()}:{channels_folder(HOME).bin.as_posix()}:{_SYSTEM_PATH}",
             "HOME": user.home.as_posix(),
             "PYTHONUNBUFFERED": "1",
