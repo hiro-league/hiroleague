@@ -6,6 +6,16 @@ import lab
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def checkout(tmp_path, monkeypatch):
+    """An environment's hiroleague checkout of the test's own: the lab refuses an env with none, and the PC's env0
+    exists only on the PC (Simone's check ran these tests with no C:\\hiro and they failed there)."""
+    folder = tmp_path / "hiroleague"
+    folder.mkdir()
+    monkeypatch.setattr(lab.hw, "repo_dir", lambda env, repo: folder)
+    return folder
+
+
 def parse(*argv: str) -> argparse.Namespace:
     p = argparse.ArgumentParser()
     lab.add_parser(p.add_subparsers(dest="cmd"))
