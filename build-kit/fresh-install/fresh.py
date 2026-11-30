@@ -361,12 +361,11 @@ def precheck(picked: list[m.Machine], *, cache: bool) -> list[str]:
                             capture_output=True, check=False).returncode == 0
         if not ok:
             problems.append("Simone doesn't answer SSH (ssh simone): its machines, its leases and the cache are there")
-        elif any(x.kind == "mac" for x in picked) and not m.mac_state():
-            problems.append(f"Simone has no {m.MAC_VM} machine (aicam's docs/macos-test-vm.md)")
         else:
             for x in picked:
-                if x.windows is not None and not m.vm_state(x.windows.domain):
-                    problems.append(f"Simone has no {x.windows.domain} machine (aicam's docs/windows-test-vms.md)")
+                if x.vm is not None and not m.vm_state(x.vm.domain):
+                    doc = "macos-test-vm.md" if x.kind == "mac" else "windows-test-vms.md"
+                    problems.append(f"Simone has no {x.vm.domain} machine (aicam's docs/{doc})")
     if any(x.kind == "sandbox" for x in picked) and not Path(sandbox_exe()).is_file():
         problems.append("Windows Sandbox isn't switched on. In an administrator PowerShell: Enable-WindowsOptionalFeature "
                         "-Online -FeatureName Containers-DisposableClientVM -All, then restart.")
@@ -710,65 +709,67 @@ MAC_HOME = "hiro-test"  # the bundle and the results, in the person's home on th
 _MAC_BOOT_S = 300  # it boots in about 20 s
 
 
-def mac_answers() -> bool:
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", m.MAC, "true"],
+def mac_answers(vm: m.KeptVM) -> bool:
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "true"],
                           capture_output=True, check=False).returncode == 0
 
 
-def wait_mac_up() -> None:
+def wait_mac_up(vm: m.KeptVM) -> None:
     deadline = time.monotonic() + _MAC_BOOT_S
-    while not mac_answers():
+    while not mac_answers(vm):
         if time.monotonic() > deadline:
-            raise SystemExit(f"The Mac VM has no SSH after {_MAC_BOOT_S // 60} min: look at its screen (aicam's "
+            raise SystemExit(f"{vm.domain} has no SSH after {_MAC_BOOT_S // 60} min: look at its screen (aicam's "
                              "tools/macos-test/macos-test.sh shot)")
         time.sleep(5)
 
 
-def run_mac(r: Run, areas: tuple[str, ...], part: Part) -> None:
-    """The macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
+def run_mac(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
+    """A macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
     area asks for one, then that area's part after it."""
+    vm = machine.vm
+    assert vm is not None
     part.results.mkdir(parents=True, exist_ok=True)
-    script = (f"HIRO_FRESH_NAME={m.MACHINES['mac'].core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
+    script = (f"HIRO_FRESH_NAME={machine.core_name} bash {MAC_HOME}/run-mac.sh {MAC_HOME} {MAC_HOME}/results "
               f"{','.join(areas)}")
     try:
         with part.life("put back to its snapshot"):
-            m.stop_mac()
+            m.stop_mac(vm)
         with part.life("started"):
-            run(["ssh", SIMONE, f"{m.VIRSH} start {m.MAC_VM}"], capture_output=True, timeout=120)
+            run(["ssh", SIMONE, f"{m.VIRSH} start {vm.domain}"], capture_output=True, timeout=120)
         with part.life("answers SSH"):
-            wait_mac_up()
+            wait_mac_up(vm)
         with part.life("the bundle copied in"):
-            run(["scp", "-q", str(r.tar), f"{m.MAC}:bundle.tar"], timeout=1800)
-            run(["ssh", m.MAC, f"mkdir {MAC_HOME} && tar -xf bundle.tar -C {MAC_HOME}"], timeout=300)
+            run(["scp", "-q", str(r.tar), f"{vm.ssh}:bundle.tar"], timeout=1800)
+            run(["ssh", vm.ssh, f"mkdir {MAC_HOME} && tar -xf bundle.tar -C {MAC_HOME}"], timeout=300)
         part.inside()
         say("Mac: the run inside (its output below)")
         with part.life("the run inside ended in time"):
-            code = stream(["ssh", *SSH_ALIVE, m.MAC, script], limit_s=_WAIT_S)
+            code = stream(["ssh", *SSH_ALIVE, vm.ssh, script], limit_s=_WAIT_S)
         if code == 255:  # ssh's own: the connection, not the script
             with part.life("stayed reachable through its run"):
-                if not mac_answers():
+                if not mac_answers(vm):
                     raise SystemExit("the Mac stopped answering during its run (ssh exit 255)")
-        wanted = subprocess.run(["ssh", m.MAC, f"test -s {MAC_HOME}/results/restart"], capture_output=True,
+        wanted = subprocess.run(["ssh", vm.ssh, f"test -s {MAC_HOME}/results/restart"], capture_output=True,
                                 check=False, timeout=60).returncode == 0
         if wanted:
             with part.life("restarted, answers SSH again"):
                 say("Mac: restarting it (an area asked)")
                 # ssh ends with the connection the restart drops
-                subprocess.run(["ssh", m.MAC, "sudo shutdown -r now"], capture_output=True, check=False, timeout=60)
+                subprocess.run(["ssh", vm.ssh, "sudo shutdown -r now"], capture_output=True, check=False, timeout=60)
                 time.sleep(20)  # it still answers SSH as it goes down
-                wait_mac_up()
+                wait_mac_up(vm)
             with part.life("the run after the restart ended in time"):
-                stream(["ssh", *SSH_ALIVE, m.MAC, f"{script} restart"], limit_s=_WAIT_S)
+                stream(["ssh", *SSH_ALIVE, vm.ssh, f"{script} restart"], limit_s=_WAIT_S)
         with part.life("the results copied out"):
-            archive = run(["ssh", m.MAC, f"tar -cf - -C {MAC_HOME}/results ."], capture_output=True, timeout=600)
+            archive = run(["ssh", vm.ssh, f"tar -cf - -C {MAC_HOME}/results ."], capture_output=True, timeout=600)
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar_file:
                 tar_file.extractall(part.results, filter="data")
     finally:
         if r.keep:
-            say(f"Kept running: ssh {m.MAC}   (put it back: hiro-work lab release mac)")
+            say(f"Kept running: ssh {vm.ssh}   (put it back: hiro-work lab release {machine.name})")
         else:
             try:
-                m.stop_mac()
+                m.stop_mac(vm)
                 part.record("shut down and put back to its snapshot", True, 0, "as expected")
             except SystemExit as e:
                 part.record("shut down and put back to its snapshot", False, 0, str(e.code))
@@ -781,7 +782,7 @@ WIN_HOME = r"C:\fresh"  # the bundle and the results on the Windows VM (the Sand
 _WIN_BOOT_S = 300  # it boots in about a minute
 
 
-def windows_answers(vm: m.WindowsVM) -> bool:
+def windows_answers(vm: m.KeptVM) -> bool:
     return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", vm.ssh, "exit 0"],
                           capture_output=True, check=False).returncode == 0
 
@@ -789,7 +790,7 @@ def windows_answers(vm: m.WindowsVM) -> bool:
 def run_simone_windows(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
     """A Windows test VM from its snapshot ``ready``, driven over SSH (its shell is PowerShell): the bundle in,
     run-windows.ps1 for the areas picked, the results out."""
-    vm = machine.windows
+    vm = machine.vm
     assert vm is not None
     part.results.mkdir(parents=True, exist_ok=True)
     try:
@@ -848,7 +849,7 @@ def try_machine(r: Run, machine: m.Machine, areas: tuple[str, ...], machine_dir:
         if machine.kind == "sandbox":
             run_windows(r, areas, part)
         elif machine.kind == "mac":
-            run_mac(r, areas, part)
+            run_mac(r, machine, areas, part)
         elif machine.kind == "simone-windows":
             run_simone_windows(r, machine, areas, part)
         elif machine.kind == "simone-vm":

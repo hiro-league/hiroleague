@@ -226,7 +226,11 @@ def test_each_machine_core_takes_a_name_of_its_own_that_the_core_accepts() -> No
 def test_the_windows_machines_are_the_vms_on_simone_and_the_pcs_machines_are_out_of_the_lab() -> None:
     for name, vm in (("windows-11", m.WIN11), ("windows-10", m.WIN10)):
         machine = m.MACHINES[name]
-        assert machine.windows is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
+        assert machine.vm is vm and machine.host is m.SIMONE_HOST and machine.domain("r") == vm.domain
         assert m.AREA_SCRIPT[machine.kind] == "windows.ps1"
+    # Each Mac carries its own VM too, so another macOS version is one more row
+    macs = [x for x in m.MACHINES.values() if x.kind == "mac"]
+    assert macs and all(x.vm is not None and x.domain("r") == x.vm.domain for x in macs)
+    assert len({x.vm.domain for x in macs}) == len(macs) and len({x.core_name for x in macs}) == len(macs)
     assert all(x.host is m.SIMONE_HOST for x in m.pick(["all"]))  # the PC keeps its memory: no Sandbox, no WSL
     assert {"sandbox", "linux"} <= set(m.MACHINES)  # still there, picked only by name
