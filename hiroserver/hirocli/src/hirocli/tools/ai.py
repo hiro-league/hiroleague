@@ -506,7 +506,14 @@ class LocalServerCheckTool(Tool):
         try:
             models = probe_local_models(pid, result.base_url)
         except LocalServerError as exc:
-            log.warning(f"⚠️ Local server not reached — {pid} · offline", error=str(exc), base_url=result.base_url)
+            # Why: the Providers page checks both kinds on every visit, so a machine with neither installed
+            # (only the catalog's default address) is the normal case, not a problem: DEBUG, kept out of
+            # `hiro logs problems`. A server the person gave an address of their own that stops answering
+            # went wrong: WARNING.
+            if result.configured:
+                log.warning(f"⚠️ Local server not reached — {pid} · offline", error=str(exc), base_url=result.base_url)
+            else:
+                log.debug(f"Local server not running — {pid} · not set up", error=str(exc), base_url=result.base_url)
             result.state, result.error = "down", str(exc)
         else:
             save_discovered_models(path, pid, models)
