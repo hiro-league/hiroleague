@@ -32,6 +32,8 @@ export interface SetupField {
   placeholder: string;
   /** One line under the field: what it is for. */
   hint: string;
+  /** An app's AI pick: the use it picks the profile of; the core lists the options and keeps the pick. */
+  use: string;
 }
 
 /** A page of the core's admin (`app` null) or of an app. */
@@ -65,6 +67,19 @@ export interface SetupList {
 }
 
 export const getSetup = (signal?: AbortSignal) => api<SetupList>('setup', { signal });
+
+/** What filling one item answered: saved and done, or the field at fault and what to fix. */
+export interface SetupFilled {
+  saved: boolean;
+  done: boolean;
+  field: string;
+  fix: string;
+  said: string;
+}
+
+/** Fill one item of the core (`app` '') or of a connected app: checked, saved only when every check passes. */
+export const fillItem = (app: string, item: string, values: SetupValues) =>
+  api<SetupFilled>('setup/fill', { method: 'POST', body: { app, item, values } });
 
 // --- the setup link (Onboarding, phase 4). Its code rides after # in the page's address: sent in a body only. ---
 

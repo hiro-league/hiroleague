@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from hiro_channel_sdk.offers import SETUP_NEEDED
 from hiro_commons import tasks
 from hiro_commons.log import Logger
 
@@ -52,6 +53,7 @@ class SetupLeft(BaseModel):
     title: str
     app: str | None
     path: str
+    needed: bool = True  # needed (nothing opens until it is done), else optional (Onboarding, phase 5)
 
 
 class SetupAnswer(BaseModel):
@@ -172,8 +174,11 @@ async def list_setup(request: Request, workspace_id: SelectedWorkspaceIdDep) -> 
     manager = _live_manager(request, workspace_path)
     if manager is None:
         return {"left": {}, "errors": {}}
-    answers = await ask_apps(manager)
-    return {"left": {a.extension_id: [SetupLeft(title=i.title, app=i.link.app, path=i.link.path)
+    from hirocli.runtime.preferences_runtime import preferences_runtime_for
+
+    answers = await ask_apps(manager, workspace_path, preferences_runtime_for(workspace_path))
+    return {"left": {a.extension_id: [SetupLeft(title=i.title, app=i.link.app, path=i.link.path,
+                                                needed=i.level == SETUP_NEEDED)
                                       for i in a.items if not i.done]
                      for a in answers if not a.error},
             "errors": {a.extension_id: a.error for a in answers if a.error}}

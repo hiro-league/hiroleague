@@ -208,10 +208,12 @@ def setup_item(step: SetupStep) -> SetupItem:
     is never read out."""
     done = bool(_guarded(f"checking whether {step.title!r} is set", step.done, False))
     now = _guarded(f"reading {step.title!r}'s values", lambda: dict(step.values()), {}) if step.values else {}
-    fields = [SetupField(key=f.key, label=f.label, kind=f.kind, required=f.required,
-                         value=None if f.kind == FIELD_SECRET else (now.get(f.key) or None),
-                         options=_guarded(f"listing the options of {step.title!r}'s {f.label!r}",
-                                          lambda f=f: _options(f), []))
+    # An AI pick of a use has no options and no value here: the core lists its profiles and keeps the pick.
+    fields = [SetupField(key=f.key, label=f.label, kind=f.kind, required=f.required, placeholder=f.placeholder,
+                         hint=f.hint, use=f.use,
+                         value=None if f.kind == FIELD_SECRET or f.use else (now.get(f.key) or None),
+                         options=[] if f.use else _guarded(f"listing the options of {step.title!r}'s {f.label!r}",
+                                                           lambda f=f: _options(f), []))
               for f in step.fields]
     app = ext().name
     nxt = SetupNext(words=step.next_words, link=PageLink(app=app, path=step.next_path)) if step.next_words else None
@@ -231,7 +233,9 @@ def save_step(step: SetupStep, values: dict[str, str]) -> SetupSaved:
     and only when both pass its save. A value at fault answers its field and what to fix, with nothing saved; a check
     or a save that breaks is the app's failure (logged, answered `failed`)."""
     item = setup_item(step)  # its fields with their options now, as the owner saw them
-    if (wrong := check_values(item.fields, values)) is not None:
+    # The core keeps an AI pick of a use itself and never sends it: the app checks and saves its own fields only.
+    own = [f for f in item.fields if not f.use]
+    if (wrong := check_values(own, values)) is not None:
         return _not_saved(step, wrong)
     try:
         if step.check is not None:
@@ -242,7 +246,7 @@ def save_step(step: SetupStep, values: dict[str, str]) -> SetupSaved:
         failed(log, f"HiroLeague: checking {step.title!r}", exc)
         raise ExtensionRequestError(SETUP_ERROR_FAILED, f"{_title()} couldn't check {step.title}: its log says why.") \
             from exc
-    if (save := step.save) is None:  # never: a step with fields has a save (SetupStep's own check)
+    if (save := step.save) is None:  # a step of AI picks alone: the core keeps those and never asks the app
         raise ExtensionRequestError(SETUP_ERROR_ON_A_PAGE, f"{step.title} is set on {_title()}'s own page.")
     try:
         save(values)

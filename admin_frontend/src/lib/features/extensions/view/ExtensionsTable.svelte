@@ -98,7 +98,7 @@
               </span>
               <span>
                 {#if left.length}
-                  <button type="button" onclick={() => ctrl.openAbout(row)} title={left.map((l) => l.title).join(', ')}>
+                  <button type="button" onclick={() => ctrl.openSetup(row)} title={left.map((l) => l.title).join(', ')}>
                     <Badge variant="outline" class="border-warning/50 text-warning">{left.length} to set</Badge>
                   </button>
                 {:else if inst.setupError(row)}
@@ -143,10 +143,10 @@
                     />
                   {/if}
                 {/if}
-                <!-- Permissions phase 8: an app that waits for the owner opens on its Permissions -->
-                {#if row.kind === 'app' && row.waits}
-                  <Button size="sm" onclick={() => ctrl.openAbout(row)} title="See what {row.label} asks for, and approve it">
-                    <ShieldCheck size={13} /> Approve
+                <!-- Onboarding, phase 5: an app that waits for the owner, or has needed settings left, opens its setup sheet -->
+                {#if row.kind === 'app' && (row.waits || inst.setupLeft(row).some((l) => l.needed))}
+                  <Button size="sm" onclick={() => ctrl.openSetup(row)} title="Approve {row.label}, set it up and say who can use it">
+                    <ShieldCheck size={13} /> Set up
                   </Button>
                 {/if}
                 {#if hasSettings(row)}

@@ -16,6 +16,8 @@
   import CommandDialog from './dialogs/CommandDialog.svelte';
   import UpgradeDialog from './dialogs/UpgradeDialog.svelte';
   import { createInstalls } from './state/installs.svelte';
+  import AppSetupSheet from './view/setup/AppSetupSheet.svelte';
+  import { setupHref } from './shared/installs';
 
   // The one list of everything plugged into the core: its channel plugins and its apps (Unified communication).
   const ctrl = createExtensionsController(toast.show);
@@ -23,6 +25,8 @@
   // install and remove commands
   const inst = createInstalls(() => ctrl.installs, () => ctrl.load(), toast.show);
   const settingsRow = $derived(ctrl.panel === 'settings' ? ctrl.picked : null);
+  // Onboarding, phase 5: an app's setup sheet (approve, its settings, who can use it)
+  const setupRow = $derived(ctrl.panel === 'setup' && ctrl.picked?.kind === 'app' ? ctrl.picked : null);
   // mockup (Permissions phase 8)
   const VIEWS = $derived<PageTab<'all' | 'approval'>[]>([
     { id: 'all', label: 'All' },
@@ -65,6 +69,20 @@
 <ExtensionAbout {ctrl} {inst} />
 <UpgradeDialog {inst} />
 <CommandDialog {inst} />
+{#if setupRow}
+  {#key setupRow.extension_id}
+    <AppSetupSheet
+      row={setupRow}
+      onclose={() => {
+        ctrl.closePanel();
+        void inst.reloadSetup();
+      }}
+      changed={() => ctrl.reload()}
+      titleOf={ctrl.titleOf}
+      pageOf={(item) => setupHref(setupRow, item.link)}
+    />
+  {/key}
+{/if}
 {#if settingsRow}
   {#key settingsRow.extension_id}
     <ChannelSettingsPanel name={settingsRow.name} label={settingsRow.label} enabled={settingsRow.enabled === true} notify={toast.show} onclose={() => ctrl.closePanel()} />

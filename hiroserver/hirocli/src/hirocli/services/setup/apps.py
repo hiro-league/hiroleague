@@ -9,13 +9,21 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from hiro_channel_sdk import ExtensionRequestError
 from hiro_channel_sdk.constants import METHOD_EXTENSION_SETUP, METHOD_EXTENSION_SETUP_SAVE
-from hiro_channel_sdk.offers import SetupItem, SetupSaved
+from hiro_channel_sdk.offers import FIELD_AI, SetupItem, SetupSaved
 from hiro_commons.log import Logger
 from pydantic import ValidationError
+
+from ...domain.credential_store import CredentialStore
+from ...domain.extensions import get_paired_extension
+from ...domain.workspace import workspace_id_for_path
+from ..ai_ask import extension_use_map, profile_rows
+from ..plans import ops as plans_ops
+from .app_picks import NEW, new_profile, signed_in_tools, with_picks
 
 log = Logger.get("SETUP.APPS")
 
@@ -58,10 +66,66 @@ async def _ask(manager: Any, extension_id: str, name: str) -> AppItems:
     return AppItems(extension_id, name, items)
 
 
-async def ask_apps(manager: Any) -> list[AppItems]:
-    """Every connected app's items, asked at once."""
+async def ask_apps(manager: Any, workspace_path: Path, prefs: Any) -> list[AppItems]:
+    """Every connected app's items, asked at once, each AI pick of a use filled from the core (app_picks). `prefs` is
+    the workspace's live preferences (``preferences_runtime_for``), handed in by the caller."""
     apps = connected_apps(manager)
-    return list(await asyncio.gather(*(_ask(manager, eid, name) for eid, name in apps.items())))
+    answers = list(await asyncio.gather(*(_ask(manager, eid, name) for eid, name in apps.items())))
+    return await asyncio.to_thread(_with_core_picks, answers, workspace_path, prefs)
+
+
+def _has_picks(app: AppItems) -> bool:
+    return any(f.kind == FIELD_AI and f.use for i in app.items for f in i.fields)
+
+
+def _with_core_picks(apps: list[AppItems], workspace_path: Path, runtime: Any) -> list[AppItems]:
+    """Each app's use fields with the core's options and picks; only an app that has some costs a read."""
+    if not any(_has_picks(a) for a in apps):
+        return apps
+    prefs = runtime.current
+    wid = workspace_id_for_path(workspace_path)
+    profiles = profile_rows(workspace_path, prefs, CredentialStore(workspace_path, wid) if wid is not None else None)
+    tools = signed_in_tools(plans_ops.all_status(workspace_path)["tools"])
+    for app in apps:
+        if not _has_picks(app):
+            continue
+        paired = get_paired_extension(workspace_path, app.extension_id)
+        uses = {u["id"]: u for u in (paired.declared_uses() if paired else [])}
+        picks = extension_use_map(prefs, app.name)
+        app.items = [with_picks(i, uses, profiles, tools, picks) for i in app.items]
+    return apps
+
+
+async def read_app_item(manager: Any, workspace_path: Path, prefs: Any, extension_id: str, name: str,
+                        item_id: str) -> SetupItem | None:
+    """One of an app's items as the owner sees it now (asked again, so a save checks what is true); None when the app
+    has no such item. Raises ValueError in words when the app can't answer."""
+    answer = await _ask(manager, extension_id, name)
+    if answer.error:
+        raise ValueError(f"{name} didn't list its items: {answer.error}")
+    [answer] = await asyncio.to_thread(_with_core_picks, [answer], workspace_path, prefs)
+    return next((i for i in answer.items if i.id == item_id), None)
+
+
+def save_picks(workspace_path: Path, runtime: Any, name: str, picks: dict[str, str]) -> None:
+    """Keep an app's AI picks in the core's ai.uses (``<app>:<use>``; "" clears one), through the live preferences
+    (`runtime`). A signed-in plan tool picked before it had a profile gets one first (app_picks.new_profile)."""
+    if not picks:
+        return
+    edits: dict[str, Any] = {}
+    for use, value in picks.items():
+        if value.startswith(NEW):
+            tool = next((t for t in signed_in_tools(plans_ops.all_status(workspace_path)["tools"])
+                         if t.id == value[len(NEW):]), None)
+            if tool is None:
+                raise ValueError(f"{value[len(NEW):]} isn't signed in any more: sign it in again.")
+            pid, fields = new_profile(tool)
+            if pid not in runtime.current.ai.profiles:
+                edits[f"ai.profiles.{pid}"] = fields
+            value = pid
+        edits[f"ai.uses.{name}:{use}"] = value or None
+    runtime.update_many(edits)
+    log.info(f"✅ AI picked for {name} — " + ", ".join(f"{u}: {v or 'none'}" for u, v in picks.items()))
 
 
 def find_app(manager: Any, app: str) -> tuple[str, str] | None:

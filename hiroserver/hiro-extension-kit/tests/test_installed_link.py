@@ -253,9 +253,26 @@ def test_a_save_the_app_cant_take_is_refused(ha_step, monkeypatch, params, code)
         {"level": "urgent"},
         {"fields": (SetupInput("x", "X", "colour"),), "save": print},
         {"fields": (SetupInput("x", "X"),)},  # values but no save
+        {"fields": (SetupInput("x", "X", "text", use="review"),), "save": print},  # a use's pick is an AI pick
         {"next_words": "Try it"},  # words without a page
     ],
 )
 def test_a_declarations_mistake_is_caught_when_the_app_starts(bad):
     with pytest.raises(ValueError):
         SetupStep("s", "S", "/", lambda: False, **bad)
+
+
+def test_an_ai_pick_of_a_use_is_the_cores_the_app_lists_and_takes_none_of_it(ha_step, monkeypatch):
+    """Onboarding phase 5: a field naming a use is listed with no options and no value (the core fills both and keeps
+    the pick); the app checks and saves its own fields without it, and a step of such picks alone needs no save."""
+    picked = SetupStep("ai", "Review AI", "/settings", lambda: False, level="optional",
+                       fields=(SetupInput("profile", "Reviews ask", "ai", required=False, hint="On your plan",
+                                          use="review", options=lambda: [("x", "X")]),))
+    mixed = dataclasses.replace(hiroleague.ext().setup[0], fields=(
+        *hiroleague.ext().setup[0].fields, SetupInput("profile", "Reviews ask", "ai", use="review")))
+    with_steps(monkeypatch, mixed, picked)
+    items = {i["id"]: i for i in asyncio.run(hiroleague.link._setup({}))["items"]}
+    ai = items["ai"]["fields"][0]
+    assert (ai["use"], ai["options"], ai["value"], ai["hint"]) == ("review", [], None, "On your plan")
+    answer = save("ha", {"url": "http://homeassistant.local", "token": GOOD_TOKEN})  # its required pick isn't sent
+    assert answer["saved"] is True and ha_step == {"url": "http://homeassistant.local", "token": GOOD_TOKEN}

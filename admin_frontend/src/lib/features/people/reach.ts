@@ -103,3 +103,31 @@ export function inRoleOrder(roleIds: readonly string[], order: readonly string[]
   };
   return [...new Set(roleIds)].sort((a, b) => at(a) - at(b));
 }
+
+/** A feature as the grant rules need it: its id and its rights. */
+export type GrantFeature = { id: string; rights: readonly ReachRight[] };
+
+/**
+ * A role's keys in one source after one right is ticked or unticked: ticking adds the feature's See when it has one,
+ * unticking See takes the feature's other rights away. The Roles page and an app's "Who can use it" both grant this way.
+ */
+export function toggled(keys: Iterable<string>, feature: GrantFeature, right: string, on: boolean): string[] {
+  const next = new Set(keys);
+  const key = `${feature.id}.${right}`;
+  if (on) {
+    next.add(key);
+    if (feature.rights.some((r) => r.id === SEE)) next.add(`${feature.id}.${SEE}`);
+  } else {
+    next.delete(key);
+    // a fix: by prefix, unticking `logs`'s See also took `logs.runs` and `logs.usage` away
+    if (right === SEE) for (const k of [...next]) if (featureOfKey(k) === feature.id) next.delete(k);
+  }
+  return [...next];
+}
+
+/** A role's keys in one source after a personal right's reach is set; See follows (setReach). */
+export function reachedTo(keys: Iterable<string>, feature: GrantFeature, right: string, to: Reach): string[] {
+  const have = new Set(keys);
+  const now = Object.fromEntries(feature.rights.map((r) => [r.id, reachOf(have, `${feature.id}.${r.id}`)]));
+  return withReaches(have, feature.id, setReach(feature.rights, now, right, to));
+}

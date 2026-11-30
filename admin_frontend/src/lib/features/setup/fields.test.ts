@@ -12,6 +12,7 @@ const provider: SetupField = {
   confirm: false,
   placeholder: '',
   hint: '',
+    use: '',
   options: [
     { value: 'openai', label: 'OpenAI', when: '', recommended: false },
     { value: 'anthropic', label: 'Anthropic', when: '', recommended: false }
@@ -27,6 +28,7 @@ const listen: SetupField = {
   confirm: false,
   placeholder: '',
   hint: '',
+    use: '',
   options: [
     { value: 'openai:a', label: 'A', when: 'openai', recommended: false },
     { value: 'openai:b', label: 'B', when: 'openai', recommended: true }

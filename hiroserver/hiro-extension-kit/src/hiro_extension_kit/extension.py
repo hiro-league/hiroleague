@@ -11,7 +11,7 @@ from typing import Any
 
 from hiro_channel_sdk import ExtensionFeature, ExtensionSearchUse, ExtensionUse, ExtensionVoiceUse
 from hiro_channel_sdk.approvals import AppAsk
-from hiro_channel_sdk.offers import FIELD_KINDS, FIELD_TEXT, SETUP_LEVELS, SETUP_NEEDED
+from hiro_channel_sdk.offers import FIELD_AI, FIELD_KINDS, FIELD_TEXT, SETUP_LEVELS, SETUP_NEEDED
 from hiro_commons.logging_foundation.story import Declared
 from hiro_commons.rules import Rule
 
@@ -50,13 +50,18 @@ class UsersScope:
 class SetupInput:
     """One value a setup step takes (the SDK's `SetupField` without its value now): its key, what it is in words, its
     kind (offers.FIELD_KINDS: text, address, secret, choice, folder, ai), whether it must be given, and a choice's or an
-    AI pick's options, as (value, words) pairs or a function that lists them when asked (an AI pick's profiles)."""
+    AI pick's options, as (value, words) pairs or a function that lists them when asked; `placeholder` and `hint` say
+    how it is asked. `use`: an AI pick of one of the app's declared uses (`Extension.uses`): the core lists the profiles
+    that can serve it and keeps the pick itself (its ai.uses), so the app gives no options and never takes the value."""
 
     key: str
     label: str
     kind: str = FIELD_TEXT
     required: bool = True
     options: Sequence[tuple[str, str]] | Callable[[], Sequence[tuple[str, str]]] = ()
+    placeholder: str = ""
+    hint: str = ""
+    use: str = ""
 
 
 class SetupProblem(Exception):
@@ -105,7 +110,10 @@ class SetupStep:
         for f in self.fields:
             if f.kind not in FIELD_KINDS:
                 raise ValueError(f"setup step {self.id!r}: field {f.key!r} is one of {FIELD_KINDS}, not {f.kind!r}")
-        if self.fields and self.save is None:
+            if f.use and f.kind != FIELD_AI:
+                raise ValueError(f"setup step {self.id!r}: field {f.key!r} names a use, so it is an AI pick (kind ai)")
+        if any(not f.use for f in self.fields) and self.save is None:
+            # An AI pick of a use is kept by the core: a step of those alone has nothing of its own to save.
             raise ValueError(f"setup step {self.id!r} takes values but has no save")
         if bool(self.next_words) != bool(self.next_path):
             raise ValueError(f"setup step {self.id!r}: its next step needs both its words and its page")

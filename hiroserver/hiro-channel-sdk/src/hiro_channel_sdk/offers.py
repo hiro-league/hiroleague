@@ -141,6 +141,9 @@ class SetupField(BaseModel):
     confirm: bool = False
     placeholder: str = ""
     hint: str = ""
+    # An app's AI pick (kind "ai", Onboarding phase 5): the declared use it picks the profile of. The core lists the
+    # profiles that can serve that use and keeps the pick in its own ai.uses; the app never takes the value.
+    use: str = ""
 
     @field_validator("value")
     @classmethod

@@ -16,9 +16,10 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.result_payload import api_failure
+from hirocli.services.setup.core_items import SetupError
 from hirocli.services.setup.models import ModelsError
-from hirocli.tools.setup_items import (SetupListTool, SetupModelsSaveTool, SetupModelsTool, SetupProvidersTool,
-                                       SetupFoundTool)
+from hirocli.tools.setup_items import (SetupFillTool, SetupListTool, SetupModelsSaveTool, SetupModelsTool,
+                                       SetupProvidersTool, SetupFoundTool)
 
 setup_router = APIRouter()
 
@@ -41,6 +42,7 @@ class SetupFieldOut(BaseModel):
     confirm: bool
     placeholder: str
     hint: str
+    use: str  # an app's AI pick: the use it picks the profile of (the core lists and keeps it)
 
 
 class PageLinkOut(BaseModel):
@@ -83,6 +85,34 @@ async def list_setup(request: Request) -> Any:
     tool = SetupListTool()
     tool.attach_runtime(request.app.state.ctx)
     return asdict(await tool.execute_async(workspace=request.app.state.ctx.workspace_name))
+
+
+class FillIn(BaseModel):
+    item: str
+    values: dict[str, str]
+    app: str = ""  # the app the item is in (its name); "" = the core's
+
+
+class FillOut(BaseModel):
+    saved: bool
+    done: bool
+    field: str
+    fix: str
+    said: str
+
+
+@setup_router.post("/setup/fill", response_model=FillOut)
+async def fill_item(body: FillIn, request: Request) -> Any:
+    """Fill one item of the core or a connected app (an app's setup sheet, Onboarding phase 5): checked, and saved
+    only when every check passes; else the field at fault and what to fix. Never answers a value back."""
+    tool = SetupFillTool()
+    tool.attach_runtime(request.app.state.ctx)
+    try:
+        out = await tool.execute_async(item=body.item, values=body.values, app=body.app or None,
+                                       workspace=request.app.state.ctx.workspace_name)
+    except SetupError as exc:
+        return api_failure(str(exc), 400)
+    return {"saved": out.saved, "done": out.done, "field": out.field, "fix": out.fix, "said": out.said}
 
 
 class FoundOut(BaseModel):

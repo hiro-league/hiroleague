@@ -282,7 +282,8 @@ export async function channelAction(name: string, action: string) {
 // --- Installed apps (Installing apps, phase 5): what is left to set, packages, start, stop, upgrade ---
 
 /** One thing an app still needs set: a page of the app's own site (`app`, its name), or of the admin (`app` null). */
-export type SetupLeft = { title: string; app: string | null; path: string };
+/** One thing an app still needs set; `needed` false = optional (it never blocks). */
+export type SetupLeft = { title: string; app: string | null; path: string; needed: boolean };
 
 /** By extension id: what each connected app still needs set; an app that didn't answer has its words in `errors`. */
 export type SetupAnswer = { left: Record<string, SetupLeft[]>; errors: Record<string, string> };

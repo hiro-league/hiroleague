@@ -15,14 +15,13 @@ import { Action } from '$kit/state/action.svelte';
 import { Resource } from '$kit/state/resource.svelte';
 import type { Notify } from '$kit/ui/toast.svelte';
 import { menuPreview } from '$lib/shell/menu-preview.svelte';
-import { featureOfKey, reachOf, setReach, withReaches, type Reach } from '../reach';
+import { reachedTo, reachOf, toggled, type Reach } from '../reach';
 
 
 export type RolesController = ReturnType<typeof createRolesController>;
 
 export const OWNER = 'owner';
 export const ALL_APPS = 'all';
-const SEE = 'see';
 
 export const rightKey = (feature: string, right: string) => `${feature}.${right}`;
 
@@ -71,8 +70,7 @@ export function createRolesController(
 
   /** Set a personal right's reach and save it at once; See follows (setReach), and the core keeps it as it says. */
   function setRightReach(role: RoleAccess, source: AccessSource, feature: AccessFeature, right: string, to: Reach) {
-    const next = setReach(feature.rights, reaches(role, source, feature), right, to);
-    saveRights(role, source, withReaches(granted(role, source), feature.id, next));
+    saveRights(role, source, reachedTo(granted(role, source), feature, right, to));
   }
 
   /** The new-role dialog: null = closed. */
@@ -108,17 +106,7 @@ export function createRolesController(
 
   /** Tick or untick one right; ticking adds See, unticking See takes the feature's other rights away. */
   function toggle(role: RoleAccess, source: AccessSource, feature: AccessFeature, right: string, on: boolean) {
-    const next = granted(role, source);
-    const key = rightKey(feature.id, right);
-    if (on) {
-      next.add(key);
-      if (feature.rights.some((r) => r.id === SEE)) next.add(rightKey(feature.id, SEE));
-    } else {
-      next.delete(key);
-      // a fix: by prefix, unticking `logs`'s See also took `logs.runs` and `logs.usage` away
-      if (right === SEE) for (const k of [...next]) if (featureOfKey(k) === feature.id) next.delete(k);
-    }
-    saveRights(role, source, [...next]);
+    saveRights(role, source, toggled(granted(role, source), feature, right, on));
   }
 
   function saveSays(role: RoleAccess, says: string) {

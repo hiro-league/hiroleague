@@ -15,12 +15,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hiro_channel_sdk.offers import SETUP_NEEDED, SetupItem, SetupSaved
+from hiro_channel_sdk.offers import FIELD_AI, SETUP_NEEDED, SetupItem, SetupSaved, check_values, refused
 from hiro_commons.logging_foundation import story
 
 from ..domain.workspace import resolve_workspace
 from ..runtime import stories
-from ..services.setup.apps import ask_apps, find_app, save_app_item
+from ..runtime.preferences_runtime import PreferencePathError, preferences_runtime_for
+from ..services.setup.app_picks import split_values
+from ..services.setup.apps import ask_apps, find_app, read_app_item, save_app_item, save_picks
 from ..services.setup.core_items import Context, SetupError, fill, read_items
 from .base import Tool, ToolParam
 
@@ -92,7 +94,8 @@ class SetupListTool(Tool):
         manager = _manager_for(getattr(self, "_runtime", None), ctx)
         if manager is None:
             return _listed([core], NOT_RUNNING)
-        apps = [_source(a.name, a.name, a.items, a.error) for a in await ask_apps(manager)]
+        prefs = preferences_runtime_for(ctx.path)
+        apps = [_source(a.name, a.name, a.items, a.error) for a in await ask_apps(manager, ctx.path, prefs)]
         return _listed([core, *apps])
 
 
@@ -159,10 +162,42 @@ class SetupFillTool(Tool):
         extension_id, name = found
         with stories.started(stories.SETUP, "setup.fill", title=f"{name}: {item}", area="SETUP", item=item,
                              source=name):
-            saved = await save_app_item(manager, extension_id, name, item, values)
-            story.retitle(_outcome_title(f"{name} {item}", saved))
-        return SetupFillResult(source=name, item=item, title=item, saved=saved.saved, done=saved.done,
+            saved, title = await self._fill_app(manager, ctx.path, extension_id, name, item, values)
+            story.retitle(_outcome_title(f"{name} {title}", saved))
+        return SetupFillResult(source=name, item=item, title=title, saved=saved.saved, done=saved.done,
                                field=saved.field, fix=saved.fix, said=saved.said)
+
+    @staticmethod
+    async def _fill_app(manager: Any, workspace_path: Path, extension_id: str, name: str, item_id: str,
+                        values: dict[str, str]) -> tuple[SetupSaved, str]:
+        """An app's item: the SDK's rules over all of it, then the app checks and saves its own fields
+        (``extension.setup_save``), and only then the core keeps its AI picks (app_picks). Answers the outcome and the
+        item's title."""
+        prefs = preferences_runtime_for(workspace_path)
+        try:
+            read = await read_app_item(manager, workspace_path, prefs, extension_id, name, item_id)
+        except ValueError as exc:
+            raise SetupError(str(exc)) from exc
+        if read is None:
+            raise SetupError(f"{name} has no setup item {item_id!r} (setup_list shows its items).")
+        if (wrong := check_values(read.fields, values)) is not None:
+            return wrong, read.title
+        own, picks = split_values(read, values)
+        if any(not (f.kind == FIELD_AI and f.use) for f in read.fields):
+            try:
+                saved = await save_app_item(manager, extension_id, name, item_id, own)
+            except ValueError as exc:
+                raise SetupError(str(exc)) from exc
+            if not saved.saved or not picks:
+                return saved, read.title
+        try:
+            await asyncio.to_thread(save_picks, workspace_path, prefs, name, picks)
+        except (ValueError, PreferencePathError) as exc:
+            # The profile or the pick the preferences refused: said on the pick's field, nothing else undone.
+            key = next((f.key for f in read.fields if f.use in picks), "")
+            return refused(key, str(exc).splitlines()[-1]), read.title
+        after = await read_app_item(manager, workspace_path, prefs, extension_id, name, item_id)
+        return SetupSaved(saved=True, done=bool(after and after.done)), read.title
 
     @staticmethod
     def fill_core(ctx: Context, item: str, values: dict[str, str]) -> SetupFillResult:
