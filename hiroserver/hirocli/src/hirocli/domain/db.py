@@ -207,6 +207,14 @@ _DDL = [
         created_at  TEXT NOT NULL DEFAULT ''
     )
     """,
+    # What's new in the core (Onboarding, phase 6: domain/whats_new.py): the core's version whose release notes the
+    # owner last saw; one row, kept while the workspace is.
+    """
+    CREATE TABLE IF NOT EXISTS whats_new (
+        id       INTEGER PRIMARY KEY CHECK (id = 1),
+        version  TEXT NOT NULL DEFAULT ''
+    )
+    """,
     # Admin sign-in sessions: only a hash of each cookie's token is kept.
     """
     CREATE TABLE IF NOT EXISTS admin_sessions (

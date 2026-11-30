@@ -263,6 +263,45 @@ class SetupFoundTool(Tool):
 
 
 @dataclass
+class SetupWhatsNewResult:
+    version: str  # the core's version now
+    # The releases the owner hasn't seen the notes of, newest first: {version, when, changes: [{kind, items}]}
+    notes: list[dict[str, Any]] = field(default_factory=list)
+
+
+class SetupWhatsNewTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_whats_new"
+    description = (
+        "What's new in the core since the owner last saw it: the Core part of each release's notes, newest first. "
+        "Asked first on a workspace, nothing is new"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def execute(self, workspace: str | None = None) -> SetupWhatsNewResult:
+        from dataclasses import asdict
+
+        from .. import __version__
+        from ..domain import whats_new
+
+        ctx = _context(workspace)
+        return SetupWhatsNewResult(version=__version__, notes=[asdict(r) for r in whats_new.unseen(ctx.path)])
+
+
+class SetupWhatsNewSeenTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_whats_new_seen"
+    description = "The owner saw what's new in the core up to this version: it shows no more"
+    params = {"version": ToolParam(str, "The core's version whose notes were seen"), "workspace": _WORKSPACE}
+
+    def execute(self, version: str, workspace: str | None = None) -> dict[str, str]:
+        from ..domain import whats_new
+
+        whats_new.mark_seen(_context(workspace).path, version)
+        return {"version": version}
+
+
+@dataclass
 class SetupProvidersResult:
     saved: bool
     refused: dict[str, str] = field(default_factory=dict)  # what is wrong, by provider (nothing kept then)

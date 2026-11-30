@@ -25,6 +25,8 @@ export class AppSetup {
   errors = $state<Record<string, Record<string, string>>>({});
   /** Each role's keys in the app as the owner set them here, by role; a role not in it is as saved. */
   rights = $state<Record<string, string[]>>({});
+  /** An upgrade's sheet: only these items, each new (its needed items not done once the new version ran). */
+  only = $state<Set<string> | null>(null);
   readonly approval;
   readonly setup = new Resource((signal) => getSetup(signal));
   readonly access = new Resource(() => listAccess());
@@ -47,7 +49,8 @@ export class AppSetup {
   }
 
   get items(): SetupItem[] {
-    return this.source?.items ?? [];
+    const all = this.source?.items ?? [];
+    return this.only ? all.filter((i) => this.only?.has(i.id)) : all;
   }
 
   /** Its features and rights, as it declares them (People → Roles' source). */

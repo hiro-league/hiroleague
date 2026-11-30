@@ -198,6 +198,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SetupLinkTool": ".setup_items",
     "SetupListTool": ".setup_items",
     "SetupModelsSaveTool": ".setup_items",
+    "SetupWhatsNewTool": ".setup_items",
+    "SetupWhatsNewSeenTool": ".setup_items",
     "SetupModelsTool": ".setup_items",
     "SetupProvidersTool": ".setup_items",
     # service (Linux systemd; CLI-only)
@@ -410,7 +412,7 @@ def all_tools() -> list[Tool]:
         ServiceUninstallTool,
     )
     from .setup_items import (SetupFillTool, SetupLinkTool, SetupListTool, SetupModelsSaveTool, SetupModelsTool,
-                              SetupProvidersTool, SetupFoundTool)
+                              SetupProvidersTool, SetupFoundTool, SetupWhatsNewSeenTool, SetupWhatsNewTool)
     from .workspace import (
         WorkspaceCreateTool,
         WorkspaceListTool,
@@ -534,6 +536,8 @@ def all_tools() -> list[Tool]:
         SetupProvidersTool(),
         SetupModelsTool(),
         SetupModelsSaveTool(),
+        SetupWhatsNewTool(),
+        SetupWhatsNewSeenTool(),
         ServiceInstallTool(),
         ServiceUninstallTool(),
         ServiceStatusTool(),
@@ -736,6 +740,8 @@ if TYPE_CHECKING:  # pragma: no cover
         SetupModelsTool,
         SetupProvidersTool,
         SetupFoundTool,
+        SetupWhatsNewSeenTool,
+        SetupWhatsNewTool,
     )
     from .workspace import (  # noqa: F401
         WorkspaceCreateTool,

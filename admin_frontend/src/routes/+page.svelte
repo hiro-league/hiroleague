@@ -7,6 +7,7 @@
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import { createDashboardController } from '$lib/features/dashboard/state/dashboard-controller.svelte';
   import AppsCard from '$lib/features/apps/AppsCard.svelte';
+  import WhatsNewDialog from '$lib/features/dashboard/WhatsNewDialog.svelte';
 
   const ctrl = createDashboardController();
 
@@ -35,3 +36,6 @@
   <div class="mb-5 empty:hidden"><AppsCard /></div>
   <DashboardPanel {ctrl} />
 </section>
+
+<!-- Onboarding, phase 6: a core upgrade's What's new, once -->
+<WhatsNewDialog />

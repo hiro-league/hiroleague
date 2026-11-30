@@ -14,10 +14,10 @@
   import ListenAddressCard from './view/ListenAddressCard.svelte';
   import ChannelSettingsPanel from './view/settings/ChannelSettingsPanel.svelte';
   import CommandDialog from './dialogs/CommandDialog.svelte';
-  import UpgradeDialog from './dialogs/UpgradeDialog.svelte';
   import { createInstalls } from './state/installs.svelte';
   import AppSetupSheet from './view/setup/AppSetupSheet.svelte';
   import { setupHref } from './shared/installs';
+  import AppUpgradeSheet from './view/upgrade/AppUpgradeSheet.svelte';
 
   // The one list of everything plugged into the core: its channel plugins and its apps (Unified communication).
   const ctrl = createExtensionsController(toast.show);
@@ -67,7 +67,22 @@
 <ExtensionPairingDialog {ctrl} />
 <InstallChannelDialog {ctrl} />
 <ExtensionAbout {ctrl} {inst} />
-<UpgradeDialog {inst} />
+{#if inst.upgrade}
+  <!-- Onboarding, phase 6: what's new, the upgrade, then what the new version adds -->
+  {@const up = inst.upgrade}
+  {#key up.offer.file}
+    <AppUpgradeSheet
+      row={up.row}
+      offer={up.offer}
+      from={up.from}
+      step={() => inst.stepOf(up.row)}
+      onclose={() => inst.closeUpgrade()}
+      changed={() => inst.reloadAll()}
+      titleOf={ctrl.titleOf}
+      pageOf={(item) => setupHref(up.row, item.link)}
+    />
+  {/key}
+{/if}
 <CommandDialog {inst} />
 {#if setupRow}
   {#key setupRow.extension_id}

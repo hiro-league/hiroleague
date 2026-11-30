@@ -28,11 +28,14 @@ from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain import installs
 from hirocli.domain.hiro_home import hiro_home
+from hirocli.admin_svelte.routes.setup import ReleaseOut, releases_out
+from hirocli.domain import release_notes
 from hirocli.domain.packages import (
     BAD_MANIFEST,
     PackageRefused,
     keep_package_files,
     open_package,
+    read_changelog,
     read_manifest,
     version_numbers,
 )
@@ -74,6 +77,9 @@ class PackageOffer(BaseModel):
     version: str
     offer: str
     command: str  # installing it takes one administrator step: the page gives the command
+    # An upgrade's What's new (Onboarding, phase 6): the releases since the installed one, from the changelog the
+    # package carries, newest first; none for a package built before packages carried it
+    notes: list[ReleaseOut] = Field(default_factory=list)
 
 
 class Packages(BaseModel):
@@ -147,8 +153,11 @@ def read_packages(folder: Path, installed: dict[str, str]) -> Packages:
             offer = "upgrade"
         else:
             offer = "none"
+        notes = (release_notes.between(release_notes.parse(read_changelog(path)), have, manifest.version)
+                 if offer == "upgrade" and have else [])
         offers.append(PackageOffer(file=path.name, key=manifest.key, title=manifest.title, version=manifest.version,
-                                   offer=offer, command=_command("hiro", "extension", "install", str(path))))
+                                   offer=offer, command=_command("hiro", "extension", "install", str(path)),
+                                   notes=releases_out(notes)))
     return Packages(folder=str(folder), packages=offers, refused=refused)
 
 

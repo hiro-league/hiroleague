@@ -1,4 +1,5 @@
 import { apiRequest } from './client';
+import type { ReleaseNotes } from './setup';
 
 /** Something an app offers other apps or Hiro: one of its `knows` or `can_do` entries. */
 export type ExtensionOffer = { name: string; says: string };
@@ -289,7 +290,17 @@ export type SetupLeft = { title: string; app: string | null; path: string; neede
 export type SetupAnswer = { left: Record<string, SetupLeft[]>; errors: Record<string, string> };
 
 /** A package in the Hiro home's packages folder and what it offers: install, upgrade, or none. */
-export type PackageOffer = { file: string; key: string; title: string; version: string; offer: 'install' | 'upgrade' | 'none'; command: string };
+/** A package waiting in the Hiro home, and what it offers; an upgrade's `notes` are the releases since the installed
+ * one, newest first (none for a package built before packages carried them). */
+export type PackageOffer = {
+  file: string;
+  key: string;
+  title: string;
+  version: string;
+  offer: 'install' | 'upgrade' | 'none';
+  command: string;
+  notes: ReleaseNotes[];
+};
 
 export type PackagesData = { folder: string; packages: PackageOffer[]; refused: Record<string, string> };
 

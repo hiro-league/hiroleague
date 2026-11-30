@@ -1,7 +1,8 @@
 <script lang="ts">
   // An app's settings: each of its setup items, required or optional (each says which), drawn from its fields with
-  // the welcome wizard's own field piece. An item set on the app's own page shows its link. An AI pick with nothing
-  // to pick yet (a review needs Claude Code or Codex) lists the plan tools, each set up in the Catalog's own dialog.
+  // the welcome wizard's own field piece; an upgrade's sheet shows only the new version's needed items, marked New.
+  // An item set on the app's own page shows its link. An AI pick with nothing to pick yet (a review needs Claude Code
+  // or Codex) lists the plan tools, each set up in the Catalog's own dialog.
   import { ExternalLink } from '@lucide/svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -32,7 +33,11 @@
         <section class="grid gap-3" aria-label={item.title}>
           <SectionLabel level={3}>
             {item.title}
-            {#snippet actions()}<Badge variant={item.level === 'needed' ? 'secondary' : 'outline'}>{item.level === 'needed' ? 'Required' : 'Optional'}</Badge>{/snippet}
+            {#snippet actions()}
+              <!-- An upgrade's sheet: each item it shows is the new version's -->
+              {#if setup.only}<Badge class="bg-primary/15 text-primary hover:bg-primary/15">New</Badge>{/if}
+              <Badge variant={item.level === 'needed' ? 'secondary' : 'outline'}>{item.level === 'needed' ? 'Required' : 'Optional'}</Badge>
+            {/snippet}
           </SectionLabel>
           {#if !item.fields.length}
             <a href={pageOf(item)} target="_blank" rel="noreferrer" class="inline-flex w-fit items-center gap-1 text-sm text-primary hover:underline">

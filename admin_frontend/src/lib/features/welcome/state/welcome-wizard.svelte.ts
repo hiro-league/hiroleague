@@ -5,17 +5,34 @@
 // and shows what a save answers.
 import { Action } from '$kit/state/action.svelte';
 import { listCatalogModels, listCatalogProviders } from '$lib/api/catalog';
-import { checkLink, getModelPicks, makeOwner, saveModelPicks, type LinkState, type SetupItem, type SetupValues } from '$lib/api/setup';
+import {
+  checkLink,
+  fillItem,
+  getModelPicks,
+  getSetup,
+  getWhatsNew,
+  makeOwner,
+  markWhatsNewSeen,
+  saveModelPicks,
+  type LinkState,
+  type ReleaseNotes,
+  type SetupItem,
+  type SetupValues
+} from '$lib/api/setup';
 import { asked, signInFrom, valueOf } from '$lib/features/setup/fields';
 import { adminSession } from '$lib/runtime/admin-session.svelte';
 import { picksReady, type JobKey, type Picks } from '../shared/ai-setup';
 import { AiProviders } from './ai-providers.svelte';
 import { HelloHiro } from './hello-hiro.svelte';
+import { newCoreItems } from '../shared/core-upgrade';
 
-export type WizardAt = 'owner' | 'providers' | 'models' | 'hi';
+export type WizardAt = 'owner' | 'providers' | 'models' | 'hi' | 'whatsnew' | 'new-item';
 /** What the page shows before the steps: checking, a link that can't be used (no code, used, an owner exists), or
  * nothing left to set up. */
 export type Opening = 'checking' | 'none' | LinkState | 'done';
+
+/** The core's own items, as the setup list names their source (tools/setup_items.py). */
+const CORE_SOURCE = 'hiroleague';
 
 /** A second typing of a secret: its refusal's field. */
 export const againKey = (key: string) => `${key}__again`;
@@ -42,19 +59,29 @@ export class WelcomeWizard {
   /** What the models' save set, in the core's words. */
   said = $state('');
   readonly hello = new HelloHiro();
+  /** After a core upgrade that adds a needed item of its own: what's new (unseen notes), then each new item. */
+  upgrade = $state<{ version: string; notes: ReleaseNotes[]; items: SetupItem[] } | null>(null);
+  /** The new item asked now. */
+  itemAt = $state(0);
 
   readonly opener = new Action();
   readonly filling = new Action();
   readonly picking = new Action();
   readonly saving = new Action();
 
-  steps = $derived([
+  steps = $derived(this.upgrade ? [
+    ...(this.upgrade.notes.length ? [{ id: 'whatsnew', label: "What's new" }] : []),
+    ...this.upgrade.items.map((i) => ({ id: `item:${i.id}`, label: i.title }))
+  ] : [
     { id: 'owner', label: this.owner?.title ?? 'About you' },
     { id: 'providers', label: 'AI providers' },
     { id: 'models', label: 'Models' },
     { id: 'hi', label: 'Say hi to Hiro' }
   ]);
-  stepIndex = $derived(this.steps.findIndex((s) => s.id === this.at));
+  stepIndex = $derived(
+    this.at === 'new-item' && this.upgrade ? this.steps.findIndex((s) => s.id === `item:${this.newItem?.id}`) : this.steps.findIndex((s) => s.id === this.at)
+  );
+  newItem = $derived(this.upgrade?.items[this.itemAt] ?? null);
   ownerName = $derived((this.values.name ?? '').trim() || adminSession.person?.name || '');
   signIn = $derived(this.signInOwn ? (this.values.sign_in ?? '') : signInFrom(this.ownerName));
   memoryOff = $derived(!this.picks.memory);
@@ -72,6 +99,7 @@ export class WelcomeWizard {
           this.opening = 'done';
           return;
         }
+        if (await this.#toNewItems()) return;
         await this.#toProviders();
         this.opening = 'good';
         return;
@@ -83,6 +111,29 @@ export class WelcomeWizard {
       const checked = await checkLink(code);
       this.owner = checked.item;
       this.opening = checked.state;
+    });
+  };
+
+  /** After a core upgrade: its unseen notes, then its new needed items. False while the first open isn't done. */
+  async #toNewItems(): Promise<boolean> {
+    const list = await getSetup();
+    const fresh = newCoreItems(list.sources.find((s) => s.name === CORE_SOURCE)?.items ?? []);
+    if (!fresh?.length) return false;
+    const news = await getWhatsNew();
+    this.upgrade = { version: news.version, notes: news.notes, items: fresh };
+    this.itemAt = 0;
+    this.at = news.notes.length ? 'whatsnew' : 'new-item';
+    this.opening = 'good';
+    return true;
+  }
+
+  /** What's new was read: it shows no more, here or on the dashboard. */
+  readNews = async () => {
+    const version = this.upgrade?.version;
+    if (!version) return;
+    await this.filling.run(async () => {
+      await markWhatsNewSeen(version);
+      this.at = 'new-item';
     });
   };
 
@@ -172,6 +223,30 @@ export class WelcomeWizard {
       this.picks = { chat: picks.chat, memory: picks.memory, listen: picks.listen };
       this.memoryLocked = picks.memory_locked;
       this.at = 'models';
+    });
+  };
+
+  /** A new item of the core, checked and saved as every core item is; then the next, or the dashboard. A refusal
+   * shows under its field. */
+  saveNewItem = async () => {
+    const item = this.newItem;
+    if (!item) return;
+    this.refusal = null;
+    const values: SetupValues = {};
+    for (const f of item.fields) values[f.key] = f.options.length ? valueOf(f, this.values) : (this.values[f.key] ?? '');
+    await this.filling.run(async () => {
+      const filled = await fillItem('', item.id, values);
+      if (!filled.saved) {
+        this.refusal = { field: filled.field, fix: filled.fix };
+        return;
+      }
+      this.values = {};
+      if (this.itemAt + 1 < (this.upgrade?.items.length ?? 0)) {
+        this.itemAt += 1;
+        return;
+      }
+      await adminSession.check(); // nothing needed left: the admin opens past the wizard
+      this.opening = 'done';
     });
   };
 

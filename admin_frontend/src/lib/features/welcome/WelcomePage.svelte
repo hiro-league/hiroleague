@@ -15,6 +15,10 @@
   import ModelsStep from './view/ModelsStep.svelte';
   import ProvidersStep from './view/ProvidersStep.svelte';
   import WizardSteps from './view/WizardSteps.svelte';
+  import { ArrowRight } from '@lucide/svelte';
+  import WhatsNew from '$lib/features/setup/WhatsNew.svelte';
+  import NewItemStep from './view/NewItemStep.svelte';
+  import { carriedWords } from '$lib/features/extensions/shared/extension-rows';
 
   const wizard = new WelcomeWizard();
   // The code rides after #: read here, in the browser, and never sent in an address.
@@ -33,7 +37,7 @@
     <div class="grid justify-items-center gap-2 text-center">
       <img src={`${base}/images/logo-only2.png`} alt="" class="size-12 object-contain" aria-hidden="true" />
       <h1 class="accent-text-gradient font-sans text-2xl font-semibold">
-        Welcome to HiroLeague
+        {#if wizard.upgrade}HiroLeague {carriedWords(wizard.upgrade.version)}{:else}Welcome to HiroLeague{/if}
       </h1>
     </div>
 
@@ -58,6 +62,13 @@
         <ModelsStep {wizard} />
       {:else if wizard.at === 'hi'}
         <HiStep {wizard} />
+      {:else if wizard.at === 'whatsnew' && wizard.upgrade}
+        <!-- Onboarding, phase 6: after a core upgrade, what's new, then its new needed items -->
+        <WhatsNew notes={wizard.upgrade.notes} />
+        <Feedback action={wizard.filling} />
+        <Button disabled={wizard.filling.busy} onclick={() => void wizard.readNews()}>Continue <ArrowRight size={15} /></Button>
+      {:else if wizard.at === 'new-item' && wizard.newItem}
+        {#key wizard.newItem.id}<NewItemStep {wizard} item={wizard.newItem} />{/key}
       {/if}
     {/if}
   </div>

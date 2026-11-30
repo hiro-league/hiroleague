@@ -18,8 +18,9 @@ from starlette.concurrency import run_in_threadpool
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.services.setup.core_items import SetupError
 from hirocli.services.setup.models import ModelsError
+from hirocli.domain.release_notes import Release
 from hirocli.tools.setup_items import (SetupFillTool, SetupListTool, SetupModelsSaveTool, SetupModelsTool,
-                                       SetupProvidersTool, SetupFoundTool)
+                                       SetupProvidersTool, SetupFoundTool, SetupWhatsNewSeenTool, SetupWhatsNewTool)
 
 setup_router = APIRouter()
 
@@ -77,6 +78,47 @@ class SetupListOut(BaseModel):
     sources: list[SetupSourceOut]
     needed_left: int
     note: str
+
+
+class ChangeOut(BaseModel):
+    kind: str  # Added, Changed, Fixed...
+    items: list[str]
+
+
+class ReleaseOut(BaseModel):
+    """One release's notes, as its changelog says them (an upgrade's What's new, Onboarding phase 6)."""
+
+    version: str
+    when: str  # as the changelog says it, for people
+    changes: list[ChangeOut]
+
+
+def releases_out(releases: list[Release]) -> list[ReleaseOut]:
+    return [ReleaseOut(version=r.version, when=r.when,
+                       changes=[ChangeOut(kind=c.kind, items=list(c.items)) for c in r.changes]) for r in releases]
+
+
+class WhatsNewOut(BaseModel):
+    version: str
+    notes: list[ReleaseOut]
+
+
+class SeenIn(BaseModel):
+    version: str
+
+
+@setup_router.get("/setup/whats-new", response_model=WhatsNewOut)
+async def whats_new(request: Request) -> Any:
+    """What's new in the core since the owner last saw it (the dashboard shows it once, or the wizard before a new
+    needed item)."""
+    out = await run_in_threadpool(partial(SetupWhatsNewTool().execute, workspace=request.app.state.ctx.workspace_name))
+    return {"version": out.version, "notes": out.notes}
+
+
+@setup_router.post("/setup/whats-new/seen", response_model=SeenIn)
+async def whats_new_seen(body: SeenIn, request: Request) -> Any:
+    return await run_in_threadpool(partial(SetupWhatsNewSeenTool().execute, version=body.version,
+                                           workspace=request.app.state.ctx.workspace_name))
 
 
 @setup_router.get("/setup", response_model=SetupListOut)

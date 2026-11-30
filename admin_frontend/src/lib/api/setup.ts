@@ -81,6 +81,23 @@ export interface SetupFilled {
 export const fillItem = (app: string, item: string, values: SetupValues) =>
   api<SetupFilled>('setup/fill', { method: 'POST', body: { app, item, values } });
 
+// --- What's new (Onboarding, phase 6): an upgrade's release notes ---
+
+/** One release's notes, as its changelog says them: each kind of change (Added, Changed, Fixed…) with its lines. */
+export interface ReleaseNotes {
+  version: string;
+  /** When it was released, as the changelog says it (already for people). */
+  when: string;
+  changes: { kind: string; items: string[] }[];
+}
+
+/** What's new in the core since the owner last saw it, newest first (none the first time it is asked). */
+export const getWhatsNew = () => api<{ version: string; notes: ReleaseNotes[] }>('setup/whats-new');
+
+/** The owner saw the core's notes up to `version`: they show no more. */
+export const markWhatsNewSeen = (version: string) =>
+  api<{ version: string }>('setup/whats-new/seen', { method: 'POST', body: { version } });
+
 // --- the setup link (Onboarding, phase 4). Its code rides after # in the page's address: sent in a body only. ---
 
 export type LinkState = 'good' | 'used' | 'owner';
