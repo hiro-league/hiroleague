@@ -136,7 +136,10 @@ AREAS = {
     "tests": "The core's own test suites, as the PC's check runs them, in a test environment of their own",
     "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
     "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
+    "e2e": "Onboarding's household walked in a headless browser: the admin, the owner's sign-in, an app's page",
 }
+# An area that walks what another area set up runs only beside it, in the same run (its script reads that area's core)
+NEEDS = {"e2e": "onboarding"}
 # The script an area has for each kind of machine (areas/<area>/<this>)
 AREA_SCRIPT = {"sandbox": "windows.ps1", "simone-windows": "windows.ps1", "mac": "mac.sh", "simone-vm": "linux.sh",
                "wsl": "linux.sh"}
@@ -153,7 +156,7 @@ class Machine:
     # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
     core_name: str
     lab: bool = True  # in a run of ``all`` (the PC's Sandbox and WSL aren't: the lab's machines are on Simone)
-    areas: tuple[str, ...] = ("install", "tests", "upgrade", "onboarding")  # the test areas it can run
+    areas: tuple[str, ...] = ("install", "tests", "upgrade", "onboarding", "e2e")  # the test areas it can run
     windows: WindowsVM | None = None  # a simone-windows machine's VM
 
     def lease(self, run: str) -> str:
@@ -209,6 +212,8 @@ def pick_areas(names: list[str]) -> list[str]:
     for n in names:
         if n not in AREAS:
             raise SystemExit(f"No test area {n!r}: {', '.join(AREAS)} or all")
+        if n in NEEDS and NEEDS[n] not in names:
+            raise SystemExit(f"The {n} area walks what the {NEEDS[n]} area sets up: pick both ({NEEDS[n]},{n})")
     return [a for a in AREAS if a in names]
 
 

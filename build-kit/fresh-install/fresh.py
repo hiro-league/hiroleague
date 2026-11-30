@@ -8,8 +8,8 @@ The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (th
 snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` (the macOS test VM, put back to its
 snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default), ``tests`` (the core's own test suites, as
 the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its last release, the household kept) and
-``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core). ``hiro-work lab run`` runs
-this.
+``onboarding`` (today's first setup in the terminal, CodeHiro paired through the core) and ``e2e`` (that household
+walked in a headless browser, picked with onboarding: areas/e2e/browser.py). ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
 

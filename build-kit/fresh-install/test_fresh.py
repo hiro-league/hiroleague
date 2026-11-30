@@ -316,6 +316,10 @@ def test_areas_are_picked_in_the_order_a_machine_runs_them() -> None:
     assert m.pick_areas(["onboarding", "install", "upgrade"]) == ["install", "upgrade", "onboarding"]
     with pytest.raises(SystemExit, match="No test area 'browser'"):
         m.pick_areas(["browser"])
+    # the browser walks onboarding's household: one is never picked without the other
+    assert m.pick_areas(["e2e", "onboarding"]) == ["onboarding", "e2e"]
+    with pytest.raises(SystemExit, match="pick both"):
+        m.pick_areas(["install", "e2e"])
 
 
 def test_every_area_a_machine_can_run_has_its_script_and_the_bundle_has_every_script() -> None:

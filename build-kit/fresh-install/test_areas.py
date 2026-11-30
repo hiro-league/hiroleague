@@ -1,6 +1,7 @@
-"""The upgrade and onboarding areas' helpers, which run inside a throwaway machine: typing a password at a terminal
-(typed.py), the admin asked as its page asks it (admin.py), the household read before and after an upgrade
-(household.py). On this computer only: the admin is a fake on 127.0.0.1, the questions a small Python program."""
+"""The upgrade, onboarding and e2e areas' helpers, which run inside a throwaway machine: typing a password at a
+terminal (typed.py), the admin asked as its page asks it (admin.py), the household read before and after an upgrade
+(household.py), the browser's walk called step by step (browser.py: its calls and what it prints; the walk itself runs
+only in a machine, where Playwright is). On this computer only: the admin is a fake on 127.0.0.1, the questions a small Python program."""
 
 from __future__ import annotations
 
@@ -22,12 +23,14 @@ TYPED = AREAS / "onboarding" / "typed.py"
 def _load(path: Path):
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass reads its own module (browser.py's Seen)
     spec.loader.exec_module(module)
     return module
 
 
 admin = _load(AREAS / "onboarding" / "admin.py")
 household = _load(AREAS / "upgrade" / "household.py")
+browser = _load(AREAS / "e2e" / "browser.py")  # Playwright is imported only by a walk: none here
 
 # Asks for a password twice, hidden, as `hiro people owner` does (getpass: a terminal only)
 ASKS = """
@@ -177,3 +180,39 @@ def test_an_upgrade_that_changed_the_workspace_or_the_machine_is_found(monkeypat
     said[("provider", "list")] = PROVIDERS
     said[("workspaces", "show")] = SHOW.replace("3f2a9c1e-5b7d-4e2a-9c1e-5b7d4e2a9c1e", "a-new-one")
     assert household.main(["same", str(before)]) == 1
+
+
+# The browser's walk (areas/e2e/browser.py)
+
+
+def test_a_walk_is_called_with_its_step_and_only_the_argument_that_step_takes() -> None:
+    assert browser.parse(["hirofresh-mac15", "opens"]) == ("hirofresh-mac15", "opens", "")
+    assert browser.parse(["hirofresh-mac15", "sign-in", "owner"]) == ("hirofresh-mac15", "sign-in", "owner")
+    assert browser.parse(["hirofresh-mac15", "app", "CodeHiro"]) == ("hirofresh-mac15", "app", "CodeHiro")
+    for wrong in (["core"], ["core", "nowhere"], ["core", "sign-in"], ["core", "opens", "extra"],
+                  ["core", "app", "CodeHiro", "extra"]):
+        with pytest.raises(SystemExit) as e:
+            browser.parse(wrong)
+        assert e.value.code == 2, wrong
+
+
+def test_a_page_s_address_is_said_without_its_query_where_a_sign_in_s_code_rides() -> None:
+    assert browser.plain("http://code.hirofresh.local/api/auth/back?code=one-time&next=%2F#top") ==         "http://code.hirofresh.local/api/auth/back"
+    assert browser.plain("about:blank") == "about:blank"
+
+
+def test_a_server_error_fails_the_step_and_a_refused_request_is_only_said() -> None:
+    seen = browser.Seen()
+    seen._failed(401, "GET", "http://hirofresh.local/api/auth/me?x=1")
+    assert seen.failed == ["HTTP 401 GET http://hirofresh.local/api/auth/me"] and seen.fatal == []
+    seen._failed(502, "GET", "http://code.hirofresh.local/")
+    seen._error("console: a warning the page logged")
+    assert seen.fatal == ["HTTP 502 GET http://code.hirofresh.local/"]
+    seen._error("uncaught: TypeError", fatal=True)
+    assert seen.fatal[-1] == "uncaught: TypeError"
+
+
+def test_a_step_after_the_sign_in_needs_its_session(monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setenv("E2E_STATE", str(tmp_path / "session.json"))
+    assert browser.main(["hirofresh", "providers"]) == 1
+    assert "the sign-in step comes first" in capsys.readouterr().out
