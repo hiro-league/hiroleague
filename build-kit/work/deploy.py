@@ -198,16 +198,22 @@ def make_plan(facts: list[Facts]) -> Plan:
 
 
 def runs_commit(kind: str, raw: str) -> str | None:
-    """The commit (maybe abbreviated) in what Simone says runs: the core's current release folder
-    (/opt/hiroleague/releases/<time>-<commit>), an app's container label, a packaged app's version (0.1.523+g<commit>).
-    None when it names none."""
+    """The commit (maybe abbreviated) in what Simone says runs, or the release tag that names it: the core's current
+    release folder (/opt/hiroleague/releases/<time>-<version>-<commit>), an app's container label, a packaged app's
+    version (a dev build's 0.2.1.dev3+g<commit>; a release's 0.2.0+b1, read as its tag v0.2.0, which the caller's
+    rev-parse turns into the commit). None when it names none."""
     raw = raw.strip()
     if kind == CORE:
         m = re.search(r"-([0-9a-f]{7,40})/?$", raw)
         return m.group(1) if m else None
     if kind == PACKAGE:
         m = re.search(r"\+g([0-9a-f]{7,40})$", raw)
-        return m.group(1) if m else None
+        if m:
+            return m.group(1)
+        # A release names no commit, only its version: its tag does (without this, every deploy after a packaged
+        # app's first release found what runs unknown and deployed it again)
+        m = re.fullmatch(r"(\d+\.\d+\.\d+)\+b\d+", raw)
+        return version_rule.PIECES[PIECE[PACKAGE]].tag_prefix + m.group(1) if m else None
     return raw if re.fullmatch(r"[0-9a-f]{7,40}", raw) else None
 
 

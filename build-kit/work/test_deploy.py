@@ -374,6 +374,7 @@ def test_the_deploy_moves_plan_phases_live_with_what_it_read_and_what_runs_it(de
 def test_a_packaged_app_has_no_hook_and_says_what_runs_in_its_version():
     assert tr.DEPLOY["codehiro"] == tr.PACKAGE and tr.DEPLOY["homehiro"] == tr.APP
     assert tr.runs_commit(tr.PACKAGE, "0.1.523+g1a2b3c4d5") == "1a2b3c4d5"
+    assert tr.runs_commit(tr.PACKAGE, "0.2.0+b1") == "v0.2.0"  # a release: its tag names the commit
     assert tr.runs_commit(tr.PACKAGE, "0.1.0") is None  # installed by hand from a build that names no commit
     assert tr.runs_commit(tr.PACKAGE, "none") is None
 
@@ -398,6 +399,8 @@ def test_each_deploy_of_a_packaged_app_takes_the_version_rules_version_of_its_co
     assert version == f"0.2.0.dev1+g{head[:9]}" and tr.runs_commit(tr.PACKAGE, version) == head[:9]
     git("tag", "v0.2.0")
     assert tr.release_of(tmp_path, "app", head) == "0.2.0+b1"  # a release: phase 3's tag
+    # ...which runs_commit reads back as the tag, and the deploy's rev-parse as the commit
+    assert git("rev-parse", f"{tr.runs_commit(tr.PACKAGE, '0.2.0+b1')}^{{commit}}") == head
 
 
 def test_a_packaged_deploy_counts_only_when_the_core_says_the_new_version_runs():
