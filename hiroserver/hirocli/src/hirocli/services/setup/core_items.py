@@ -5,8 +5,10 @@
 Item       Level     Done when (read from what is stored, never a call out)               Filled by
 =========  ========  ===================================================================  ======================
 owner      needed    someone holds the Owner role and has an admin sign-in                its fields: name, sign-in, password
-ai         needed    Hiro's chat profile is picked, and memory's embedding profile too     its fields: provider, key, memory
-                     (or memory was left for later: off)
+ai         needed    Hiro's chat profile is picked, and memory's embedding profile too     its fields: provider, key, and
+                     (or memory was left for later: off)                                  the models for chat, listening
+                                                                                          and memory (shown, recommended
+                                                                                          one marked, changeable)
 memory     optional  memory is on and its embedding profile is picked                      its page
 family     optional  the family list holds someone beside the owner                         its page
 phone      optional  a device is paired                                                    its page
@@ -26,25 +28,26 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from hiro_channel_sdk.offers import (FIELD_CHOICE, FIELD_SECRET, SETUP_NEEDED, SETUP_OPTIONAL, PageLink,
-                                     SetupChoice, SetupField, SetupItem, SetupNext, SetupSaved, check_values, refused)
+from hiro_channel_sdk.offers import (FIELD_AI, FIELD_CHOICE, FIELD_SECRET, SETUP_NEEDED, SETUP_OPTIONAL, PageLink,
+                                     SetupChoice, SetupField, SetupItem, SetupNext, SetupSaved, check_values,
+                                     recommended, refused)
 from hiro_commons.log import Logger
 
 from ...domain.channel_config import load_channel_config
 from ...domain.config import load_config
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
-from ...domain.onboarding_defaults import apply_onboarding_defaults_to_preferences
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
 from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences, save_preferences
-from ...domain.preferences.jobs import unique_profile_id
+from ...domain.preferences.jobs import preset_profile, unique_profile_id
 from ...domain.preferences.resolvers import resolve_graphiti_embedder_model
 from .key_check import CHECKS, check_key
 
 log = Logger.get("SETUP")
 
 CORE = None  # an item's link to the core's own admin (PageLink.app None)
+CHAT, LISTEN, MEMORY = "chat_model", "listen_model", "memory_model"  # the AI item's model fields
 MEMORY_LATER = "later"  # the AI item's memory choice: memory off for now, an optional item left
 WHATSAPP = "whatsapp"
 GROUP_YOU = "You"
@@ -137,55 +140,101 @@ def _memory_ready(prefs: WorkspacePreferences) -> bool:
     return prefs.memory.enabled and resolve_graphiti_embedder_model(prefs) is not None
 
 
+def _models(kind: str) -> list[SetupChoice]:
+    """Each key provider's models for `kind` (chat, stt, embedding), as the catalog lists them with none deprecated, each
+    going with its provider and the catalog's recommended one first and marked: the person sees what is picked for
+    them, and may pick another."""
+    catalog = get_model_catalog()
+    out: list[SetupChoice] = []
+    for pid in CHECKS:
+        best = catalog.suggested_defaults(pid).get(kind)
+        specs = [m for m in catalog.list_models(provider_id=pid, model_kind=kind) if not m.deprecated_since]
+        specs.sort(key=lambda m: m.id != best)  # stable: the recommended one first, the rest in the catalog's order
+        out += [SetupChoice(value=m.id, label=m.display_name, when=pid, recommended=m.id == best) for m in specs]
+    return out
+
+
+def _memory_options() -> list[SetupChoice]:
+    """Memory's models, and for each provider "not now": recommended where the provider has no model for memory."""
+    models = _models("embedding")
+    has_one = {o.when for o in models if o.recommended}
+    later = [SetupChoice(value=MEMORY_LATER, label="Not now: memory stays off until its model is picked", when=pid,
+                         recommended=pid not in has_one) for pid in CHECKS]
+    return models + later
+
+
 def _read_ai(ctx: Context) -> SetupItem:
     prefs = load_preferences(ctx.path)
     chat = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
     provider = chat.model.split(":", 1)[0] if chat is not None and ":" in chat.model else None
     done = _chat_picked(prefs) and (_memory_ready(prefs) or not prefs.memory.enabled)
-    return SetupItem(
-        id="ai", title="An AI key", level=SETUP_NEEDED, group=GROUP_TALKING, done=done,
-        fields=[SetupField(key="provider", label="Its provider", kind=FIELD_CHOICE, options=_key_providers(),
-                           value=provider if provider in CHECKS else None),
-                SetupField(key="api_key", label="The key", kind=FIELD_SECRET),
-                SetupField(key="memory", label="Memory, when the provider has no model for it", kind=FIELD_CHOICE,
-                           required=False, options=[SetupChoice(value=MEMORY_LATER, label="Later: memory off for now")])],
-        link=PageLink(app=CORE, path="/catalog"), next=SAY_HI)
+    fields = [
+        SetupField(key="provider", label="Its provider", kind=FIELD_CHOICE, options=_key_providers(),
+                   value=provider if provider in CHECKS else None),
+        SetupField(key="api_key", label="The key", kind=FIELD_SECRET),
+        SetupField(key=CHAT, label="Hiro chats with", kind=FIELD_AI, required=False, depends_on="provider",
+                   options=_models("chat"), value=chat.model if chat is not None else None),
+        SetupField(key=LISTEN, label="Hiro listens with (speech to text)", kind=FIELD_AI, required=False,
+                   depends_on="provider", options=_models("stt"), value=prefs.llm.default_stt),
+    ]
+    # Memory's model is picked once: another model can't read what memory already keeps, so once memory has one, this
+    # item never offers to change it (the Catalog page says what changing it means).
+    if resolve_graphiti_embedder_model(prefs) is None:
+        fields.append(SetupField(key=MEMORY, label="Memory keeps what Hiro learns with", kind=FIELD_AI,
+                                 required=False, depends_on="provider", options=_memory_options()))
+    return SetupItem(id="ai", title="An AI key", level=SETUP_NEEDED, group=GROUP_TALKING, done=done, fields=fields,
+                     link=PageLink(app=CORE, path="/catalog"), next=SAY_HI)
 
 
-def _memory_model(provider_id: str) -> str | None:
-    """The provider's own embedding model for memory (the catalog's recommendation), or None: it has none."""
-    return get_model_catalog().suggested_defaults(provider_id).get("embedding")
+def _model_name(model_id: str) -> str:
+    spec = get_model_catalog().get_model(model_id)
+    return spec.display_name if spec is not None else model_id
+
+
+def _pick_chat(prefs: WorkspacePreferences, model: str) -> None:
+    """Hiro's chat profile on `model`: the one it has (keeping its tuning), or a new one with the chat preset's."""
+    profile = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
+    if profile is not None:
+        profile.model = model
+        return
+    profile_id = unique_profile_id(prefs.ai.profiles, "hiro-chat")
+    prefs.ai.profiles[profile_id] = preset_profile("chat", model)
+    prefs.llm.chat_profile = profile_id
 
 
 def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
-    pid, key, later = values["provider"], values["api_key"], values.get("memory") == MEMORY_LATER
+    pid, key = values["provider"], values["api_key"]
     prov = get_model_catalog().get_provider(pid)
     name = prov.display_name if prov is not None else pid
-    prefs = load_preferences(ctx.path)
-    embedder = _memory_model(pid)
-    needs_memory = prefs.memory.enabled and resolve_graphiti_embedder_model(prefs) is None
-    # Decided before anything is saved: a key that would leave memory with no model asks the person once.
-    if needs_memory and embedder is None and not later:
-        return refused("memory", f"{name} has no model for memory. Pick later to leave memory off for now, or "
-                                 "fill this again with an OpenAI or Google key, whose memory model is picked too.")
+    # A model left empty is the one the item showed as recommended for this provider.
+    fields = {f.key: f for f in _read_ai(ctx).fields}
+    chat, listen, memory = (values.get(k) or (recommended(fields[k], values) if k in fields else "")
+                            for k in (CHAT, LISTEN, MEMORY))
+    if not chat:
+        return refused(CHAT, f"Hiro's catalog has no chat model of {name}'s yet: pick another provider.")
     if (fix := check_key(pid, name, key)) is not None:
         return refused("api_key", fix)
     CredentialStore(ctx.path, ctx.workspace_id).set_api_key(pid, key)
-    picked = apply_onboarding_defaults_to_preferences(ctx.path, ctx.workspace_id, [pid])  # chat, listening
     prefs = load_preferences(ctx.path)
-    memory = ""
-    if needs_memory and embedder is not None:
+    _pick_chat(prefs, chat)
+    said = [f"Hiro chats with {_model_name(chat)}"]
+    if listen:
+        prefs.llm.default_stt = listen
+        said.append(f"listens with {_model_name(listen)}")
+    if memory and memory != MEMORY_LATER:
         profile_id = unique_profile_id(prefs.embedding.profiles, "memory")
-        prefs.embedding.profiles[profile_id] = EmbeddingProfile(label="Memory", model=embedder)
+        prefs.embedding.profiles[profile_id] = EmbeddingProfile(label="Memory", model=memory)
         prefs.graph.embedder_profile = profile_id
-        memory = embedder
-    elif needs_memory and later:
-        prefs.memory.enabled = False  # said on the item: memory is an optional item now
+        prefs.memory.enabled = True  # its model is picked: memory is on
+        said.append(f"remembers with {_model_name(memory)}")
+    elif memory == MEMORY_LATER:
+        prefs.memory.enabled = False  # said on the item: memory waits as an optional item
     save_preferences(ctx.path, prefs)
-    log.info(f"✅ AI key added — {name} · {', '.join(s.catalog_kind for s in picked) or 'nothing'} picked"
-             f"{f', memory on {memory}' if memory else ', memory later' if later and needs_memory else ''}",
-             provider=pid)
-    return SetupSaved(saved=True, done=_read_ai(ctx).done)
+    words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
+    words += ". Memory is off until its model is picked." if memory == MEMORY_LATER else "."
+    log.info(f"✅ AI key added — {name} · chat {chat}{f', listening {listen}' if listen else ''}"
+             f"{f', memory {memory}' if memory else ''}", provider=pid)
+    return SetupSaved(saved=True, done=_read_ai(ctx).done, said=f"{words} The Catalog page changes them.")
 
 
 # --- the optional items, each set on its page -------------------------------------------------------------------

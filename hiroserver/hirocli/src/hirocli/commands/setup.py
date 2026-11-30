@@ -119,18 +119,37 @@ def _given(console: Console, pairs: list[str], fields: dict[str, dict[str, Any]]
     return values
 
 
-def _ask(console: Console, f: dict[str, Any]) -> str:
-    """One value, asked in the terminal: a secret hidden, a choice by its options."""
+def _ask(console: Console, f: dict[str, Any], options: list[dict[str, Any]]) -> str:
+    """One value, asked in the terminal: a secret hidden; a choice by number, among the options that apply, Enter taking
+    the recommended one (marked, so nothing is picked unseen)."""
     if not sys.stdin.isatty():
         console.print(f"[red]{f['label']} is asked for in a terminal; run this in one, or give it with --set "
                       f"{f['key']}=… (a secret can't be).[/red]")
         raise typer.Exit(1)
-    if f["kind"] in PICKED_KINDS:
-        for o in f["options"]:
-            console.print(f"  [bold]{o['value']}[/bold]  {o['label']}")
-    optional = "" if f["required"] else " (Enter: none)"
-    return typer.prompt(f"{f['label']}{optional}", default="" if not f["required"] else None,
-                        hide_input=f["kind"] == FIELD_SECRET, show_default=False)
+    if f["kind"] not in PICKED_KINDS:
+        optional = "" if f["required"] else " (Enter: none)"
+        return typer.prompt(f"{f['label']}{optional}", default="" if not f["required"] else None,
+                            hide_input=f["kind"] == FIELD_SECRET, show_default=False)
+    console.print(f"[bold]{f['label']}[/bold]")
+    best = 0
+    for n, o in enumerate(options, 1):
+        mark = "  [green](recommended)[/green]" if o.get("recommended") else ""
+        best = best or (n if o.get("recommended") else 0)
+        console.print(f"  {n}. {o['label']}{mark}")
+    while True:
+        answer = typer.prompt("Pick a number" + (f" (Enter: {best})" if best else ""),
+                              default=str(best) if best else None, show_default=False).strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1]["value"]
+        console.print(f"[yellow]A number from 1 to {len(options)}.[/yellow]")
+
+
+def _options_now(f: dict[str, Any], values: dict[str, str]) -> list[dict[str, Any]]:
+    """The field's options that apply to the values given so far (offers.options_for, on the listed form)."""
+    if not f.get("depends_on"):
+        return f["options"]
+    other = values.get(f["depends_on"], "")
+    return [o for o in f["options"] if o.get("when", "") in ("", other)]
 
 
 def register(setup_app: typer.Typer, console: Console) -> None:
@@ -163,8 +182,12 @@ def register(setup_app: typer.Typer, console: Console) -> None:
         fields = {f["key"]: f for f in found["fields"]}
         values = _given(console, set_, fields)
         for f in found["fields"]:
-            if f["key"] not in values:
-                values[f["key"]] = _ask(console, f)
+            if f["key"] in values:
+                continue
+            options = _options_now(f, values)
+            if f["kind"] in PICKED_KINDS and not options:
+                continue  # nothing to pick for what was given (a provider with no listening model)
+            values[f["key"]] = _ask(console, f, options)
         log.info("hiro setup fill", item=item, app=app or CORE)  # never the values
         out = _call(console, path, "setup_fill", {"item": item, "values": values, "app": app, "workspace": wid})
         if not out["saved"]:
@@ -172,5 +195,7 @@ def register(setup_app: typer.Typer, console: Console) -> None:
             console.print(f"[red]Not saved.[/red] {label}: {out['fix']}")
             raise typer.Exit(1)
         console.print(f"[green]{out['title']}: saved.[/green]" + ("" if out["done"] else " It isn't done yet."))
+        if out.get("said"):
+            console.print(out["said"])
         if out.get("next"):
             console.print(f"Next: {out['next']['words']} ({out['next']['link']['path']} in the admin)")

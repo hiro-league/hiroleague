@@ -105,6 +105,7 @@ class SetupFillResult:
     done: bool
     field: str = ""  # the field at fault when not saved
     fix: str = ""  # what to fix, in words
+    said: str = ""  # what was set, in words ("Hiro chats with GPT-6.1 Sol"); never a secret
     next: dict[str, Any] | None = None  # what to try once it is done: {words, link}
 
 
@@ -161,7 +162,7 @@ class SetupFillTool(Tool):
             saved = await save_app_item(manager, extension_id, name, item, values)
             story.retitle(_outcome_title(f"{name} {item}", saved))
         return SetupFillResult(source=name, item=item, title=item, saved=saved.saved, done=saved.done,
-                               field=saved.field, fix=saved.fix)
+                               field=saved.field, fix=saved.fix, said=saved.said)
 
     @staticmethod
     def _fill_core(ctx: Context, item: str, values: dict[str, str]) -> SetupFillResult:
@@ -170,4 +171,4 @@ class SetupFillTool(Tool):
             story.retitle(_outcome_title(read.title, saved))
         nxt = read.next.model_dump() if read.next is not None and saved.done else None
         return SetupFillResult(source=CORE, item=item, title=read.title, saved=saved.saved, done=saved.done,
-                               field=saved.field, fix=saved.fix, next=nxt)
+                               field=saved.field, fix=saved.fix, said=saved.said, next=nxt)

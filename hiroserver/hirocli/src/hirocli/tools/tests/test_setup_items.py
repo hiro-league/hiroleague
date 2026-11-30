@@ -114,9 +114,9 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
     monkeypatch.setattr(setup_cmd, "_running", lambda path: False)  # no server: the core's items, here
     asked: list[str] = []
 
-    def answer(console: Any, f: dict[str, Any]) -> str:
-        asked.append(f["key"])
-        return {"api_key": GOOD_KEY, "memory": ""}[f["key"]]
+    def answer(console: Any, f: dict[str, Any], options: list[dict[str, Any]]) -> str:
+        asked.append(f["key"])  # a model: Enter, the recommended one of the options shown
+        return GOOD_KEY if f["key"] == "api_key" else next(o["value"] for o in options if o["recommended"])
 
     monkeypatch.setattr(setup_cmd, "_ask", answer)
     listed = CliRunner().invoke(app, ["setup"], env={"COLUMNS": "200"})
@@ -128,7 +128,9 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
 
     filled = CliRunner().invoke(app, ["setup", "fill", "ai", "--set", "provider=openai"])
     assert filled.exit_code == 0, filled.output
-    assert asked == ["api_key", "memory"]  # the provider was given; the secret was asked for
+    # The provider was given; the secret was asked for, then each model, shown with the one recommended.
+    assert asked == ["api_key", "chat_model", "listen_model", "memory_model"]
     assert "An AI key: saved" in filled.output and "Say hi to Hiro" in filled.output
+    assert "Hiro chats with" in filled.output and "Catalog page" in filled.output
     assert GOOD_KEY not in filled.output
     assert "1 needed item left" in CliRunner().invoke(app, ["setup"], env={"COLUMNS": "200"}).output

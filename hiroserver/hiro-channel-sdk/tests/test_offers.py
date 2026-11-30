@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from hiro_channel_sdk import (ExtensionInfo, MethodEntry, PageLink, SetupChoice, SetupField, SetupItem, SiteEntry,
                               TellsEntry)
-from hiro_channel_sdk.offers import check_values
+from hiro_channel_sdk.offers import check_values, options_for, recommended
 
 # Each entry as the apps on the build kit write it today (HomeHiro's extension.py, the kit's site entry).
 HOME_KNOWS = {"method": "home.devices", "name": "Home's devices", "says": "The home's devices"}
@@ -99,3 +99,29 @@ def test_values_that_break_a_rule_name_the_field_and_the_fix(values: dict, field
     assert answer is not None and not answer.saved
     assert answer.field == field and fix in answer.fix
     assert "t" not in answer.model_dump().values()  # no value comes back
+
+
+# A model field narrowed by the provider picked before it: what a key picks is shown, and another can be picked.
+AI_FIELDS = [
+    SetupField(key="provider", label="Its provider", kind="choice",
+               options=[SetupChoice(value="openai", label="OpenAI"), SetupChoice(value="anthropic", label="Anthropic")]),
+    SetupField(key="chat_model", label="Hiro chats with", kind="ai", required=False, depends_on="provider",
+               options=[SetupChoice(value="openai:big", label="Big", when="openai", recommended=True),
+                        SetupChoice(value="openai:small", label="Small", when="openai"),
+                        SetupChoice(value="anthropic:one", label="One", when="anthropic", recommended=True)]),
+]
+
+
+def test_a_depending_fields_options_follow_the_value_it_depends_on() -> None:
+    chat = AI_FIELDS[1]
+    assert [o.value for o in options_for(chat, {"provider": "openai"})] == ["openai:big", "openai:small"]
+    assert recommended(chat, {"provider": "anthropic"}) == "anthropic:one"
+    assert options_for(chat, {}) == []  # nothing picked yet: nothing applies
+    assert check_values(AI_FIELDS, {"provider": "openai", "chat_model": "openai:small"}) is None
+    wrong = check_values(AI_FIELDS, {"provider": "openai", "chat_model": "anthropic:one"})  # another provider's
+    assert wrong is not None and wrong.field == "chat_model"
+
+
+def test_a_field_depends_only_on_one_asked_before_it() -> None:
+    with pytest.raises(ValidationError, match="isn't a field before it"):
+        SetupItem(id="ai", title="AI", done=False, link=PageLink(path="/catalog"), fields=list(reversed(AI_FIELDS)))

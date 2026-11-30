@@ -9,10 +9,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from hiro_channel_sdk.offers import options_for, recommended
 from hiro_commons import switchboard
 
-from hirocli.domain import credential_store, onboarding_defaults
+from hirocli.domain import credential_store
 from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.model_catalog import get_model_catalog
 from hirocli.domain.people import OWNER_ROLE, list_people
 from hirocli.domain.preferences import load_preferences
 from hirocli.services.setup import core_items, key_check
@@ -31,8 +33,7 @@ def ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Context:
     def store(path: Path, wid: str, **kw: object) -> CredentialStore:
         return CredentialStore(path, wid, _test_secrets=secrets)
 
-    for module in (core_items, onboarding_defaults):
-        monkeypatch.setattr(module, "CredentialStore", store)
+    monkeypatch.setattr(core_items, "CredentialStore", store)
     monkeypatch.setattr(credential_store, "CredentialStore", store, raising=False)
     monkeypatch.setattr(switchboard, "_board", switchboard.Switchboard(live=True))
     path = tmp_path / "ws"
@@ -90,6 +91,9 @@ def test_a_good_key_is_checked_then_saved_and_picks_chat_and_memory(ctx: Context
     assert prefs.embedding.profiles[prefs.graph.embedder_profile].model == "openai:text-embedding-3-small"
     assert CredentialStore(ctx.path, ctx.workspace_id).is_configured("openai")
     assert by_id(ctx)["ai"].done and by_id(ctx)["memory"].done
+    names = [get_model_catalog().get_model(prefs.ai.profiles[prefs.llm.chat_profile].model).display_name,
+             get_model_catalog().get_model(prefs.llm.default_stt).display_name]
+    assert saved.said.startswith(f"Hiro chats with {names[0]}, listens with {names[1]} and remembers with ")
 
 
 def test_a_refused_key_saves_nothing_and_is_never_echoed(ctx: Context, provider: list, caplog) -> None:
@@ -101,19 +105,53 @@ def test_a_refused_key_saves_nothing_and_is_never_echoed(ctx: Context, provider:
     assert BAD_KEY not in saved.model_dump_json() and BAD_KEY not in caplog.text
 
 
-def test_a_provider_with_no_memory_model_asks_once_before_anything_is_saved(ctx: Context, provider: list) -> None:
+def test_a_provider_with_no_memory_model_shows_memory_waiting_and_says_so(ctx: Context, provider: list) -> None:
+    memory = next(f for f in by_id(ctx)["ai"].fields if f.key == "memory_model")
+    assert recommended(memory, {"provider": "anthropic"}) == "later"  # shown before anything is saved
     _, saved = fill(ctx, "ai", {"provider": "anthropic", "api_key": GOOD_KEY})
-    assert (saved.saved, saved.field) == (False, "memory")
-    assert provider == []  # not even checked: the person answers first
-    assert not CredentialStore(ctx.path, ctx.workspace_id).is_configured("anthropic")
-
-
-def test_memory_later_saves_the_key_and_turns_memory_off_saying_so(ctx: Context, provider: list) -> None:
-    _, saved = fill(ctx, "ai", {"provider": "anthropic", "api_key": GOOD_KEY, "memory": "later"})
     assert (saved.saved, saved.done) == (True, True)
     prefs = load_preferences(ctx.path)
     assert prefs.memory.enabled is False and prefs.graph.embedder_profile is None
     assert not by_id(ctx)["memory"].done  # left as an optional item
+    assert "Memory is off until its model is picked" in saved.said
+
+
+def test_memory_later_with_a_memory_model_on_offer_turns_memory_off(ctx: Context, provider: list) -> None:
+    _, saved = fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY, "memory_model": "later"})
+    assert (saved.saved, saved.done) == (True, True)
+    assert load_preferences(ctx.path).memory.enabled is False and "remembers" not in saved.said
+
+
+def test_each_model_is_shown_with_the_recommended_one_marked(ctx: Context) -> None:
+    fields = {f.key: f for f in by_id(ctx)["ai"].fields}
+    for key, kind in (("chat_model", "chat"), ("listen_model", "stt"), ("memory_model", "embedding")):
+        f = fields[key]
+        assert (f.kind, f.depends_on, f.required) == ("ai", "provider", False)
+        best = get_model_catalog().suggested_defaults("openai")[kind]
+        assert options_for(f, {"provider": "openai"})[0].value == best == recommended(f, {"provider": "openai"})
+    assert all(o.when == "openai" for o in options_for(fields["chat_model"], {"provider": "openai"}))
+    assert options_for(fields["listen_model"], {"provider": "anthropic"}) == []  # nothing to ask
+
+
+def test_another_model_than_the_recommended_one_is_picked(ctx: Context, provider: list) -> None:
+    chat = next(f for f in by_id(ctx)["ai"].fields if f.key == "chat_model")
+    other = options_for(chat, {"provider": "openai"})[1]
+    _, saved = fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY, "chat_model": other.value})
+    prefs = load_preferences(ctx.path)
+    assert saved.saved and prefs.ai.profiles[prefs.llm.chat_profile].model == other.value
+    assert saved.said.startswith(f"Hiro chats with {other.label}")
+
+
+def test_another_providers_model_is_refused_before_the_key_is_checked(ctx: Context, provider: list) -> None:
+    _, saved = fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY,
+                                "chat_model": get_model_catalog().suggested_defaults("anthropic")["chat"]})
+    assert (saved.saved, saved.field) == (False, "chat_model") and provider == []
+
+
+def test_once_memory_has_its_model_the_item_never_offers_another(ctx: Context, provider: list) -> None:
+    fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY})
+    keys = [f.key for f in by_id(ctx)["ai"].fields]
+    assert "memory_model" not in keys and "chat_model" in keys  # what memory keeps stays readable
 
 
 def test_an_unreachable_provider_saves_nothing(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:

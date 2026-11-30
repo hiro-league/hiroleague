@@ -190,14 +190,14 @@ def save(id_: str, values: dict) -> dict:
 
 def test_a_good_value_is_checked_then_saved_and_the_item_is_done(ha_step):
     answer = save("ha", {"url": " http://homeassistant.local ", "token": GOOD_TOKEN})
-    assert answer == {"saved": True, "done": True, "field": "", "fix": ""}
+    assert answer == {"saved": True, "done": True, "field": "", "fix": "", "said": ""}
     assert ha_step == {"url": "http://homeassistant.local", "token": GOOD_TOKEN}
     item = asyncio.run(hiroleague.link._setup({}))["items"][0]
     assert item["done"] and item["next"] == {"words": "Open your rooms", "link": {"app": "test", "path": "/rooms"}}
     by_key = {f["key"]: f for f in item["fields"]}
     assert by_key["url"]["value"] == "http://homeassistant.local"
     assert by_key["token"]["value"] is None  # a secret's value is never sent back
-    assert by_key["area"]["options"] == [{"value": "home", "label": "Home"}]
+    assert by_key["area"]["options"] == [{"value": "home", "label": "Home", "when": "", "recommended": False}]
 
 
 @pytest.mark.parametrize(

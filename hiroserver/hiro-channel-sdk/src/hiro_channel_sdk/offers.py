@@ -109,17 +109,22 @@ PICKED_KINDS = (FIELD_CHOICE, FIELD_AI)  # the kinds whose value is one of their
 
 
 class SetupChoice(BaseModel):
-    """One option of a choice or an AI pick: the value saved and what it is in words."""
+    """One option of a choice or an AI pick: the value saved and what it is in words. In a field that depends on another
+    (``SetupField.depends_on``), ``when`` is the other field's value it goes with ("" = any), and ``recommended`` marks
+    the one picked for that value when the person picks none: shown, so nothing is picked unseen."""
 
     model_config = ConfigDict(extra="forbid")
 
     value: str
     label: str
+    when: str = ""
+    recommended: bool = False
 
 
 class SetupField(BaseModel):
     """One value an item takes: its key, what it is in words, its kind, whether it must be given, its value now (never a
-    secret's: ``None``), and a choice's options."""
+    secret's: ``None``), a choice's options, and the field whose value says which options apply (``depends_on``: the
+    AI provider, for its models). A depending field with no option for that value is not asked."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -129,6 +134,7 @@ class SetupField(BaseModel):
     required: bool = True
     value: str | None = None
     options: list[SetupChoice] = Field(default_factory=list)
+    depends_on: str = ""
 
     @field_validator("value")
     @classmethod
@@ -164,10 +170,22 @@ class SetupItem(BaseModel):
     link: PageLink
     next: SetupNext | None = None
 
+    @field_validator("fields")
+    @classmethod
+    def _depends_on_an_earlier_field(cls, fields: list[SetupField]) -> list[SetupField]:
+        # The field a choice depends on is asked first, so its options can be narrowed when it is reached.
+        seen: set[str] = set()
+        for f in fields:
+            if f.depends_on and f.depends_on not in seen:
+                raise ValueError(f"{f.key} depends on {f.depends_on!r}, which isn't a field before it")
+            seen.add(f.key)
+        return fields
+
 
 class SetupSaved(BaseModel):
-    """``extension.setup_save``'s answer: saved (``done`` says whether the item is now done), or the field at fault and
-    what to fix in words, and nothing saved. Never holds a value."""
+    """``extension.setup_save``'s answer: saved (``done`` says whether the item is now done, ``said`` what was set, in
+    words for the person: "Hiro chats with GPT-6.1 Sol"), or the field at fault and what to fix in words, and nothing
+    saved. Never holds a secret."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -175,11 +193,26 @@ class SetupSaved(BaseModel):
     done: bool = False
     field: str = ""
     fix: str = ""
+    said: str = ""
 
 
 def refused(field: str, fix: str) -> SetupSaved:
     """A value at fault: nothing is saved."""
     return SetupSaved(saved=False, field=field, fix=fix)
+
+
+def options_for(f: SetupField, values: dict[str, str]) -> list[SetupChoice]:
+    """The options of `f` that apply to the values given so far: all of them, or, for a field that depends on another,
+    those that go with that field's value."""
+    if not f.depends_on:
+        return list(f.options)
+    other = values.get(f.depends_on, "").strip()
+    return [o for o in f.options if o.when in ("", other)]
+
+
+def recommended(f: SetupField, values: dict[str, str]) -> str:
+    """The value of the option recommended for the values given so far, or "" when none is."""
+    return next((o.value for o in options_for(f, values) if o.recommended), "")
 
 
 def check_values(fields: list[SetupField], values: dict[str, str]) -> SetupSaved | None:
@@ -196,7 +229,7 @@ def check_values(fields: list[SetupField], values: dict[str, str]) -> SetupSaved
             if f.required:
                 return refused(f.key, f"{f.label} is needed.")
             continue
-        if f.kind in PICKED_KINDS and value not in {o.value for o in f.options}:
+        if f.kind in PICKED_KINDS and value not in {o.value for o in options_for(f, values)}:
             return refused(f.key, f"Pick one of the options for {f.label}.")
         if f.kind == FIELD_ADDRESS and not value.startswith(("http://", "https://", "ws://", "wss://")):
             return refused(f.key, f"{f.label} starts with http:// (for example http://homeassistant.local).")
