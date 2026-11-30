@@ -56,8 +56,9 @@ def installed_channel_command(name: str) -> str | None:
     by systemd has a short PATH without uv's tool-bin dir (``~/.local/bin``), so a bare
     command name only works where that dir is on the PATH. Shared by the admin's install
     and ``hiro channel setup`` (moved here from admin_svelte/routes/channels.py so the CLI
-    registers channels the same way; 2026-11-06). None when uv can't say, the binary isn't
-    there, or the path has spaces (ChannelSetupTool splits the command on whitespace).
+    registers channels the same way; 2026-11-06). None when uv can't say or the binary isn't
+    there. A path with spaces (a Mac's Hiro home, under "Application Support") is returned as
+    it is: ChannelSetupTool keeps a program's path whole.
     """
     from ..services.channel_install import run_uv
 
@@ -80,12 +81,8 @@ def installed_channel_command(name: str) -> str | None:
     candidate = Path(bin_dir) / exe
     if not candidate.is_file():
         return None
-    if " " in str(candidate):
-        log.warning(
-            f"⚠️ uv tool bin path has spaces — channel {name} · using the bare command",
-            path=str(candidate),
-        )
-        return None
+    # A path with spaces is kept: it used to fall back to the bare command with a WARNING, which a Mac service core
+    # logged on every channel install (its Hiro home is under "Application Support"; test lab, Nov 29, 2026).
     return str(candidate)
 
 
@@ -311,7 +308,9 @@ class ChannelSetupTool(Tool):
         if channel_name == MANDATORY_CHANNEL_NAME and feature_active(MANDATORY_CHANNEL_NAME):
             enabled = True
 
-        cmd_parts = command.split()
+        # A program's own path is one argument, spaces and all (a Mac's Hiro home is under "Application Support");
+        # anything else is a command line split on whitespace, as before.
+        cmd_parts = [command] if Path(command).is_file() else command.split()
         # An explicit workspace_dir (including "") wins: a channel installed as an
         # isolated `uv tool` binary must run the command as-is, NOT be wrapped in
         # `uv run --directory <workspace>` (which would use the shared workspace env

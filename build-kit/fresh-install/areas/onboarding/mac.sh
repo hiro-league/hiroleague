@@ -7,8 +7,8 @@
 #
 # It starts from a machine with no core (areas/core.sh): an earlier area's core is taken away first. The password
 # is made here and typed at the terminal (typed.py), never kept; the key is no real one: stored, never used. One part:
-# no restart of the Mac. An Intel Mac takes the install area's two workarounds (torch and onnxruntime's last Intel
-# builds); macOS's /usr/bin/python3 asks to install Xcode's tools, so the helpers run on uv's Python (a_python).
+# no restart of the Mac. macOS's /usr/bin/python3 asks to install Xcode's tools, so the helpers run on uv's Python
+# (a_python).
 [ "$PART" = path ] || return 0  # one part: nothing after a restart
 # shellcheck source=../core.sh
 . "$BUNDLE/areas/core.sh"
@@ -64,16 +64,9 @@ export -f admin_answers add_key restart_service codehiro_runs codehiro_answers
 SINCE="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 check "no core left from an earlier area" 900 clear_core || gate "an earlier area's core couldn't be taken away"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
-if [ "$INTEL" = yes ]; then
-  printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
-  step "core (uv tool install, Intel overrides)" ok "" 3600 uv tool install --python 3.12 \
-    --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-    || gate "the core didn't install"
-else
-  step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
-    --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
-    || gate "the core didn't install"
-fi
+step "core (uv tool install)" ok "" 3600 uv tool install --python 3.12 --find-links "$CORE" \
+  --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" \
+  || gate "the core didn't install"
 step "service install, named $NAME" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \
   || gate "the service didn't install"
 check "the admin answers at $NAME.local" 120 admin_answers || gate "the admin doesn't answer"
@@ -95,18 +88,10 @@ step "Scan environment (the admin's button)" ok "" 120 a_python "$HERE/admin.py"
 check "the AI key is stored" 60 sh -c 'hiro provider list | tee /dev/stderr | grep -q openai'
 
 [ -n "$CODEHIRO" ] || gate "the bundle has no CodeHiro wheel"
-if [ "$INTEL" = yes ]; then
-  # CodeHiro's lock pins a cryptography with no build for an Intel Mac (run-mac.sh: no Mac Hiro League supports), and
-  # nothing here may build one: its install fails, a known limit, and it is removed as the core then says
-  step "CodeHiro install (an Intel Mac, which its cryptography has no build for)" fails ".cryptography. because building from source is disabled" \
-    1800 hiro extension install "$CODEHIRO" --approve
-  step "CodeHiro removed, as the core says" ok "" 600 hiro extension remove code
-else
-  step "CodeHiro install (paired through the core)" ok "it runs and is paired" 1800 hiro extension install "$CODEHIRO" --approve \
-    || gate "CodeHiro didn't install"
-  check "CodeHiro runs" 120 codehiro_runs
-  check "CodeHiro answers at its name" 120 codehiro_answers
-fi
+step "CodeHiro install (paired through the core)" ok "it runs and is paired" 1800 hiro extension install "$CODEHIRO" --approve \
+  || gate "CodeHiro didn't install"
+check "CodeHiro runs" 120 codehiro_runs
+check "CodeHiro answers at its name" 120 codehiro_answers
 
 check "problems in the logs" 300 sh -c "hiro logs problems --since $SINCE --json | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo cat '$CORE_HOME/logs/hiro.log' | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' service"

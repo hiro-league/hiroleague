@@ -31,8 +31,9 @@ CORE_WHEEL="$(ls "$CORE"/hiroleague-"$CORE_VERSION"-*.whl)"
 CORE_CODE="$BUNDLE/hiroleague-code"
 export CORE CORE_VERSION CORE_WHEEL CORE_CODE
 
-# An Intel Mac (the test VM) isn't a Mac Hiro League supports: torch, onnxruntime and cryptography no longer ship for
-# it. The test works around them there, and a Mac with Apple's chips installs everything as a person's does.
+# An Intel Mac (the test VM): the core's and CodeHiro's locks fork for it (torch, onnxruntime and cryptography's last
+# Intel builds), so it installs as a person's does. What the test still sets there: uv never builds cryptography (below),
+# and the upgrade area's release, whose pins have no fork, takes those builds as overrides.
 INTEL=no
 [ "$(uname -m)" = x86_64 ] && INTEL=yes
 

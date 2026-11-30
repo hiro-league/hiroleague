@@ -294,6 +294,37 @@ def test_the_installed_program_is_found_with_the_uv_the_install_used(tmp_path: P
     assert ran == [[home_uv, "tool", "dir", "--bin"]]
 
 
+def test_a_program_under_a_folder_with_spaces_is_set_up_by_its_whole_path_with_no_warning(workspace: Path,
+                                                                                          tmp_path: Path,
+                                                                                          monkeypatch,
+                                                                                          caplog) -> None:
+    # A Mac service core's Hiro home is under "Application Support": its channel fell back to the bare command with a
+    # WARNING on every install (test lab, Nov 29, 2026).
+    import subprocess
+
+    bin_dir = tmp_path / "Application Support" / "HiroLeague" / "channels" / "bin"
+    bin_dir.mkdir(parents=True)
+    exe = bin_dir / ("hiro-channel-whatsapp" + (".exe" if channel_tools.os.name == "nt" else ""))
+    exe.write_bytes(b"")
+    monkeypatch.setattr(channel_install, "find_uv", lambda: "uv")
+    monkeypatch.setattr(channel_tools.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=f"{bin_dir}\n", stderr=""))
+    with caplog.at_level("WARNING"):
+        command = channel_tools.installed_channel_command("whatsapp")
+    assert command == str(exe)
+    assert not [r for r in caplog.records if r.levelno >= 30]
+
+    channel_tools.ChannelSetupTool().execute("whatsapp", command, False, None, "")
+    cfg = load_channel_config(workspace, "whatsapp")
+    assert cfg is not None and cfg.command == [str(exe)] and cfg.effective_command() == [str(exe)]
+
+
+def test_a_command_line_that_is_no_program_s_path_is_still_split_into_its_words(workspace: Path) -> None:
+    channel_tools.ChannelSetupTool().execute("echo", "hiro-channel-echo --verbose", False, None, "")
+    cfg = load_channel_config(workspace, "echo")
+    assert cfg is not None and cfg.command == ["hiro-channel-echo", "--verbose"]
+
+
 def test_no_uv_anywhere_leaves_the_bare_command_with_a_warning(monkeypatch, caplog) -> None:
     def no_uv() -> str:
         raise RuntimeError("uv isn't on this machine")
