@@ -36,6 +36,9 @@ import version_rule
 
 CHANGELOG = "CHANGELOG.md"
 GUIDE = Path(__file__).with_name("changelog-guide.md")
+# The standard's page on versions and releases: what the numbers mean, what the dry run stops, writing the notes. Named
+# where the dry run asks the session for notes, so the session reads it then (the Versioning plan, "The standard")
+STANDARD = r"C:\hiro\env0\hiro-docs\standards\workflow\versioning.md"
 # The release commit's subject (ASCII, as git objects are read in every terminal); its commits are no task's work, so a
 # release's work leaves them out
 SUBJECT = "Release {name} {version}, build {build}"
@@ -408,6 +411,7 @@ def material(rel: Release, d: Path, messages: dict[str, tuple[str, str]], notes_
     out = [f"# Release material: {rel.name} {rel.version.release} ({rel.repo})", "",
            f"Write this release's notes to: {notes_file}",
            f"How to write them: {GUIDE}",
+           f"The release, its stops and its notes: {STANDARD}",
            "This file is what they are written from; the deploy reads only the notes.", "",
            f"Its commits: `git -C {d} log {span}` ({summary(rel.work)}).",
            f"Kinds of change: {', '.join(KINDS)}." + (f" Components: {', '.join(COMPONENTS)}." if rel.core else ""),

@@ -547,7 +547,8 @@ def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Rel
             continue
         if rel.notes is None:
             rels.stop(f.repo, f"its release notes aren't written: the session writes {rel.notes_file(NOTES).name} "
-                              f"from {rel.material_file(NOTES).name} ({NOTES}), as {release.GUIDE.name} says")
+                              f"from {rel.material_file(NOTES).name} ({NOTES}), as {release.GUIDE.name} says; "
+                              f"read {release.STANDARD} first")
     try:
         if core := rels.releases.get("hiroleague"):
             rels.core = core.version.release

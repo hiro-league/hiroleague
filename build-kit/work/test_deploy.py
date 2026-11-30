@@ -472,6 +472,7 @@ def test_a_release_whose_notes_arent_written_or_dont_read_stops_the_deploy_and_i
               "hiroleague-checkout": two_repos["live"]}
     rels = tr.plan_releases([f], tr.make_plan([f]), server)
     assert "its release notes aren't written" in rels.stops["homehiro"][0]
+    assert tr.release.STANDARD in rels.stops["homehiro"][0]  # the stop names the standard's page on releases
     assert (tr.NOTES / f"homehiro-0.1.0-{two_repos['app'][:9]}.material.md").exists()
     written("homehiro", "0.1.0", two_repos["app"], "### New\n- x\n")
     rels = tr.plan_releases([f], tr.make_plan([f]), server)

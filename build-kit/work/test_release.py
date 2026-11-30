@@ -309,6 +309,7 @@ def test_the_material_lists_the_work_and_the_notes_are_read_from_their_own_file(
     folder = tmp_path / "releases"
     text = rl.write_material(rel, app, folder).read_text(encoding="utf-8")
     assert f"Write this release's notes to: {folder / f'homehiro-0.1.0-{head[:9]}.md'}" in text
+    assert f"The release, its stops and its notes: {rl.STANDARD}" in text
     assert "## Plan: Presence" in text and "### Task rooms: Rooms show who is home" in text
     assert "Touches: frontend/src/lib/features/rooms" in text and "About: Each room's card" in text
     assert "## Commits outside any task" in text  # the first commit (the pyproject), no task's
