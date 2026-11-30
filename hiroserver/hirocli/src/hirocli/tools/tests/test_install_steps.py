@@ -595,6 +595,37 @@ def test_the_install_command_prints_the_failed_steps_fix_and_exits_1(monkeypatch
     assert json.loads(steps.marker_path(tmp_path, "hiro").read_text(encoding="utf-8")) == {"step": "name"}
 
 
+def test_the_admins_setup_tab_reads_the_steps_of_its_own_server(monkeypatch, tmp_path: Path) -> None:
+    """The Setup tab's route: every step checked on the running server, in the panel's shape. A core run from a
+    terminal is no service: step 1 says so, with what to do."""
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from hirocli.admin_svelte.routes.install_steps import install_steps_router
+    from hirocli.constants import ENV_SERVICE_MANAGER
+    from hirocli.domain.front_door import ENV_FRONT_DOOR
+
+    monkeypatch.delenv(ENV_SERVICE_MANAGER, raising=False)
+    monkeypatch.delenv(ENV_FRONT_DOOR, raising=False)
+    monkeypatch.setattr(steps, "Probes", lambda: FakeProbes(Machine()))
+    app = FastAPI()
+    app.state.ctx = SimpleNamespace(
+        workspace_path=tmp_path, workspace_name="home",
+        config=SimpleNamespace(admin_port=18083, core_name="hiro", gateway_port=18090, gateway_builtin=True),
+    )
+    app.include_router(install_steps_router, prefix="/api")
+
+    answer = TestClient(app).get("/api/install-steps")
+    assert answer.status_code == 200
+    rows = answer.json()["steps"]
+    assert [r["id"] for r in rows] == ["service", "started", "front_door", "name", "gateway", "admin"]
+    assert set(rows[0]) == {"id", "number", "title", "state", "detail", "fix"}
+    assert rows[0]["state"] == "failed" and "not as a service" in rows[0]["detail"]
+    assert "hiro service install" in rows[0]["fix"]
+
+
 def test_steps_from_a_terminal_without_the_rights_say_so_once(monkeypatch) -> None:
     from hirocli.commands import app as app_module
     from hirocli.tools import service as service_tools

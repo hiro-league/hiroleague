@@ -48,6 +48,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/workspaces/open-folder", "owner"),
     Rule("/api/open-path", "owner"),
     R("/api/workspaces", "server"),
+    R("/api/install-steps", "server"),
     R("/api/gateways", "server"),
     R("/api/metrics", "server"),
     # Extensions and the channel plugins
