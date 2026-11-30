@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -72,3 +73,11 @@ class ServiceControlResult:
     action: str  # started | stopped
     state: str
     main_pid: int | None
+
+
+@dataclass
+class InstallStepsResult:
+    """The core's install steps now (install_steps.StepState each: id, number, title, state, detail, fix)."""
+
+    steps: list[Any] = field(default_factory=list)
+    needs_rights: str = ""  # some steps weren't checked (the service's own workspace, read without the rights): do this

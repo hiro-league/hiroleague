@@ -46,13 +46,20 @@ def _needs_root(action: str, verb: str, *, user: str | None, workspace: str | No
     )
 
 
+def require_install_rights(*, user: str | None = None, workspace: str | None = None, core_name: str | None = None,
+                           **_: object) -> None:
+    """The install needs root: NeedsRootError with the exact sudo command otherwise."""
+    require_mac()
+    if not _is_root():
+        raise _needs_root("install", "Installing", user=user or default_service_user(), workspace=workspace,
+                          core_name=core_name)
+
+
 def install(*, user: str | None = None, workspace: str | None = None, core_name: str | None = None,
             **_: object) -> ServiceInstallResult:
-    require_mac()
+    require_install_rights(user=user, workspace=workspace, core_name=core_name)
     exe = ls.hiro_executable()
     user_name = user or default_service_user()
-    if not _is_root():
-        raise _needs_root("install", "Installing", user=user_name, workspace=workspace, core_name=core_name)
     service_user = resolve_service_user(user_name)
     # Fail before writing anything when the service's account can't even start `hiro`.
     ms.check_user_can_run(service_user, exe)

@@ -52,3 +52,9 @@ export function versionWords(row: Pick<ExtensionRow, 'version' | 'build'>): stri
   if (row.build !== null) return releaseWords(row);
   return /\.dev\d/.test(row.version) ? `${numbersOf(row.version)} dev` : numbersOf(row.version) || '—';
 }
+
+/** The same words for a version as carried alone ("0.3.0+b2", a package's or a changelog's): its build read from it. */
+export const carriedWords = (version: string): string => {
+  const build = version.match(/\+b(\d+)$/)?.[1];
+  return versionWords({ version, build: build ? Number(build) : null });
+};

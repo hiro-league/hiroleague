@@ -109,6 +109,15 @@ def test_launch_json_lists_each_repos_servers_on_the_environments_own_ports(tmp_
                             "port": p["homehiro-api"]}
 
 
+def test_every_apps_api_reads_the_environments_switchboard(tmp_path, monkeypatch):
+    # CodeHiro has no .env.dev: its sign-in (the kit's) follows the switchboard only through the server's own settings
+    monkeypatch.setattr(hw, "TASKS", tmp_path)
+    board = str(hw.data_dir(2) / hw.switches.FILE)
+    assert {a: hw.servers(2)[f"{a}-api"].env.get(hw.switches.ENV) for a in ("codehiro", "nethiro")} == {
+        "codehiro": board, "nethiro": board}
+    assert hw.switches.ENV not in hw.servers(0)["codehiro-api"].env  # env0: none, as live
+
+
 def test_up_takes_server_app_and_port_names(tmp_path, monkeypatch):
     monkeypatch.setattr(hw, "TASKS", tmp_path)
     names = lambda *n: [s.name for s in hw.pick_servers(2, list(n))]  # noqa: E731

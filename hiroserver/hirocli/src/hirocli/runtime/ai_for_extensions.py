@@ -25,6 +25,8 @@ from hiro_commons.log import Logger
 
 from ..domain.credential_store import CredentialStore
 from ..domain.extensions import get_paired_extension
+from ..domain.hiro_home import app_folder
+from ..domain.installs import get_install
 from ..domain.people import get_person
 from ..domain.workspace import workspace_id_for_path
 from ..services import fakes
@@ -67,11 +69,21 @@ async def refuse_undeclared(ctx: RequestContext, name: str, kind: str, use: str)
         raise RequestRefused(AI_ERROR_INVALID, f"{use!r} isn't one of the uses {name} declares.")
 
 
+def own_folder(workspace_path: Path, name: str) -> list[str]:
+    """An app the core installed may name its own data folder (Onboarding, phase 5): the core made that folder for it,
+    so allowing it grants nothing beyond the app (CodeHiro's reviews read their checkouts there). An app the core
+    didn't install has none: the admin allows its folders (ai.folders)."""
+    install = get_install(workspace_path, name)
+    return [str(app_folder(name, Path(install.home)).data)] if install is not None and install.home else []
+
+
 async def _checked_folder(folder: str, name: str, use: str, ctx: RequestContext) -> Path:
-    """The folder an ask names, if this extension's use declares it and the admin allowed it (ai_ask/folders.py)."""
+    """The folder an ask names, if this extension's use declares it and it lies in a folder allowed to it: one the
+    admin allowed (ai.folders) or its own data folder when the core installed it (ai_ask/folders.py)."""
     paired = await asyncio.to_thread(get_paired_extension, ctx.workspace_path, ctx.msg.routing.sender_id)
     declared = {u["id"]: u for u in (paired.declared_uses() if paired else [])}
-    allowed = ctx.server_ctx.preferences.current.ai.folders.get(name, [])
+    allowed = [*ctx.server_ctx.preferences.current.ai.folders.get(name, []),
+               *await asyncio.to_thread(own_folder, ctx.workspace_path, name)]
     return await asyncio.to_thread(
         check_folder, folder, allowed, extension=name, use=use, use_reads_folders=bool(declared.get(use, {}).get("folder"))
     )

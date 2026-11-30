@@ -214,6 +214,105 @@ def test_cli_install_without_root_prints_sudo_command(linux_as_user) -> None:
     assert f"sudo {EXE} service install --user hiro" in result.output
 
 
+def _walk_done(**more) -> dict:
+    """An install walk's outcome as the run through sudo reports it: every step done."""
+    installed = {
+        "service": "hiro.service", "manager": "systemd", "user": "michel", "definition_path": "/etc/systemd/system/hiro.service",
+        "secrets_file": "/etc/hiro/hiro.env", "secrets_file_created": True, "exec_start": f"{EXE} start --foreground",
+        "started": True, "edit_secrets": "sudoedit /etc/hiro/hiro.env", "restart_command": "sudo systemctl restart hiro",
+        "logs": "journalctl -u hiro",
+    }
+    return {"steps": [], "finished": True, "installed": installed, "stopped_at": None, "admin_port": None,
+            "site_domain": None, **more}
+
+
+def test_cli_install_from_a_terminal_looks_for_keys_then_runs_itself_through_sudo(linux_as_user, monkeypatch) -> None:
+    """Fixed: the person was told to type it again through sudo, which clears their terminal's variables, so the
+    install's key scan found nothing on Linux and Mac. It looks first, as them, then raises itself; the keys it found
+    are handed over once the run through sudo has made the link."""
+    import json
+
+    from hirocli.commands import service as cmd
+    from hirocli.commands.app import app
+
+    order: list[str] = []
+    seen: dict = {}
+
+    def look(console):
+        order.append("looked")
+        return ["a key found"]
+
+    def through_sudo(args):
+        order.append("sudo")
+        seen["args"] = args
+        report = Path(args[args.index("--report") + 1])
+        report.write_text(json.dumps({"ok": True, "result": _walk_done(
+            admin_port=7001, setup_link="http://localhost:7001/welcome#code")}), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cmd, "_sudo_can_ask", lambda: True)
+    monkeypatch.setattr(cmd, "_look_for_keys", look)
+    monkeypatch.setattr(cmd, "_through_sudo", through_sudo)
+    monkeypatch.setattr(cmd, "_hand_keys", lambda console, found, link, port: seen.update(handed=(found, link, port)))
+    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+
+    assert result.exit_code == 0, result.output
+    assert order == ["looked", "sudo"]
+    assert seen["args"][:5] == [EXE, "service", "install", "--user", "hiro"]
+    assert seen["handed"] == (["a key found"], "http://localhost:7001/welcome#code", 7001)
+    assert "sudo asks for your password" in result.output
+    assert "installed and started" in result.output
+    assert not Path(seen["args"][-1]).parent.exists()  # the report's folder is gone
+
+
+def test_cli_install_when_sudo_does_not_run_it(linux_as_user, monkeypatch) -> None:
+    from hirocli.commands import service as cmd
+    from hirocli.commands.app import app
+
+    monkeypatch.setattr(cmd, "_sudo_can_ask", lambda: True)
+    monkeypatch.setattr(cmd, "_through_sudo", lambda args: 1)  # a wrong password: nothing ran, no report
+    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+
+    assert result.exit_code == 1
+    assert "installed and started" not in result.output
+    assert f"sudo {EXE} service install --user hiro" in result.output
+
+
+def test_the_run_through_sudo_keeps_its_own_lines_out_of_the_terminal(monkeypatch) -> None:
+    import subprocess
+
+    from hirocli.commands import service as cmd
+
+    ran: dict = {}
+
+    def run(args, **kw):
+        ran.update(args=args, kw=kw)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(cmd.subprocess, "run", run)
+    assert cmd._through_sudo([EXE, "service", "stop"]) == 0
+    assert ran["args"] == ["sudo", EXE, "service", "stop"]
+    assert ran["kw"]["stdout"] == subprocess.DEVNULL and "stderr" not in ran["kw"]  # sudo's own words still show
+
+
+def test_an_install_typed_through_sudo_asks_for_no_keys(monkeypatch) -> None:
+    """Fixed: under sudo the question was asked and nothing could be found."""
+    import io
+
+    from rich.console import Console
+
+    from hirocli.commands import service as cmd
+
+    def asked(*a, **kw):
+        raise AssertionError("the install asked to look for keys it can't see")
+
+    monkeypatch.setattr(cmd.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cmd.typer, "confirm", asked)
+    monkeypatch.setenv("SUDO_USER", "michel")
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    assert cmd._look_for_keys(Console(file=io.StringIO())) == []
+
+
 def test_cli_status_when_not_installed(monkeypatch, linux_as_user) -> None:
     from hirocli.commands.app import app
 

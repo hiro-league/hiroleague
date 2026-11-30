@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from hiro_channel_sdk.manifest import MANIFEST_FILE, Manifest, ManifestError, dashed, parse_manifest
 
 CONSTRAINTS_FILE = "hiro-constraints.txt"
+CHANGELOG_FILE = "hiro-changelog.md"  # its release notes, the app's CHANGELOG.md (Onboarding, phase 6: What's new)
 WHEEL = ".whl"
 
 # The refusals, as the design names them (the CLI and the admin say the words; the code is for scripts)
@@ -105,6 +106,17 @@ def read_manifest(path: Path) -> tuple[Manifest, str] | None:
     except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as exc:
         raise PackageRefused(BAD_MANIFEST, f"{path.name} can't be read as a wheel: {exc}") from exc
     return manifest, constraints
+
+
+def read_changelog(path: Path) -> str:
+    """The changelog a package carries beside its manifest; "" for one built before packages carried it, or one
+    that can't be read (its notes are only shown: the upgrade goes on without them)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            member = _module_file(zf.namelist(), CHANGELOG_FILE)
+            return zf.read(member).decode("utf-8") if member else ""
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError):
+        return ""
 
 
 def libraries_beside(path: Path, constraints: str) -> tuple[Path, ...]:

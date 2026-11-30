@@ -89,7 +89,8 @@ export function createExtensionsController(notify: Notify) {
 
   /** The row picked, and which of its panels is open: About (read only) or Settings (edited in place). */
   let pickedId = $state<string | null>(null);
-  let panel = $state<'about' | 'settings'>('about');
+  // Onboarding, phase 5: an app's setup sheet (approve, its settings, who can use it) is a panel too.
+  let panel = $state<'about' | 'settings' | 'setup'>('about');
   const picked = $derived(all.find((row) => row.extension_id === pickedId) ?? null);
 
   function openAbout(row: ExtensionRow) {
@@ -100,6 +101,11 @@ export function createExtensionsController(notify: Notify) {
   function openSettings(row: ExtensionRow) {
     pickedId = row.extension_id;
     panel = 'settings';
+  }
+
+  function openSetup(row: ExtensionRow) {
+    pickedId = row.extension_id;
+    panel = 'setup';
   }
 
   function closePanel() {
@@ -322,6 +328,7 @@ export function createExtensionsController(notify: Notify) {
     },
     load: list.reload,
     openAbout,
+    openSetup,
     openSettings,
     closePanel,
     generatePairingCode,

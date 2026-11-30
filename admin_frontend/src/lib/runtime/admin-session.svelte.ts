@@ -22,6 +22,8 @@ function createAdminSession() {
   let state = $state<SessionState>('checking');
   let person = $state<SignedInPerson | null>(null);
   let anyoneSignsIn = $state(true);
+  // Onboarding, phase 4: the core's needed setup items left (the owner's)
+  let setupLeft = $state(0);
   // Permissions phase 2: whether any admin page opens, the Owner role, and each core feature's level
   let canOpenSettings = $state(false);
   let owner = $state(false);
@@ -38,6 +40,7 @@ function createAdminSession() {
       const me = (await getAuthMe());
       person = me.person;
       anyoneSignsIn = me.anyone_signs_in;
+      setupLeft = me.setup_left ?? 0;
       canOpenSettings = me.can_open_settings;
       owner = me.owner;
       levels = me.levels ?? {};
@@ -97,6 +100,10 @@ function createAdminSession() {
     },
     get anyoneSignsIn() {
       return anyoneSignsIn;
+    },
+    /** The core's needed setup items left: the admin opens the welcome wizard until there are none. */
+    get setupLeft() {
+      return setupLeft;
     },
     get canOpenSettings() {
       return canOpenSettings;

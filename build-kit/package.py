@@ -15,6 +15,7 @@ its libraries that aren't on PyPI (the kits):
     <module>-<version>-py3-none-any.whl     the app: its code, its built UI (<module>/static) and two files beside them
         <module>/hiro-extension.toml        its manifest, written from the app's declaration (hiro_channel_sdk.manifest)
         <module>/hiro-constraints.txt       every version its uv.lock pins (name==version), the kits' included
+        <module>/hiro-changelog.md          its CHANGELOG.md, when it has one: an upgrade's What's new
     hiro_extension_kit-<release>-....whl    each kit's wheel, stamped with the Hiro League release it is built from
 
 The manifest's fields come from the app itself: its key, port, title, address and asks from its `Extension(...)` and
@@ -34,6 +35,7 @@ with that commit's release and pinned on the others at it, built into `--out`:
     VERSION                                 the release they carry (0.3.14+b87, or a dev build's version)
 
 The admin pages are built into hirocli's wheel from that commit (npm), or taken from `--admin-pages` (built already).
+The repo's CHANGELOG.md goes into hirocli's wheel as `hirocli/changelog.md`: the core's What's new after an upgrade.
 
 Nothing here changes the app's folder or the core's checkout: everything is built from a copy.
 """
@@ -60,6 +62,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "work"))
 import version_rule  # noqa: E402  (build-kit/work: the one version rule)
 
 CONSTRAINTS_FILE = "hiro-constraints.txt"  # the core's domain/packages.py reads it by this name
+CHANGELOG_FILE = "hiro-changelog.md"  # the same; an upgrade's What's new (Onboarding, phase 6)
+CORE_CHANGELOG = "hiroserver/hirocli/src/hirocli/changelog.md"  # the core's domain/whats_new.py reads it
 VERSION_FILE = "VERSION"  # beside the core's packages: the release they carry
 RELEASE_FILE = "hiro-release.txt"  # beside them: the core's own packages at that release, and nothing else
 # Where the admin pages go inside the core's tree: hirocli's wheel takes them (its pyproject's artifacts)
@@ -248,6 +252,8 @@ def build(app: Path, out: Path, *, ui_built: bool = False) -> Path:
         (copy / "src" / module / MANIFEST_FILE).write_text(render_manifest(manifest), encoding="utf-8")
         (copy / "src" / module / CONSTRAINTS_FILE).write_text(constraints(lock_text, exported, built_with.carried),
                                                              encoding="utf-8")
+        if (app / "CHANGELOG.md").is_file():
+            shutil.copy2(app / "CHANGELOG.md", copy / "src" / module / CHANGELOG_FILE)
         built = stage / "wheels"
         _run(["uv", "build", "--wheel", "--out-dir", str(built)], copy)
         wheel = next(built.glob("*.whl"))
@@ -310,6 +316,8 @@ def build_core(repo: Path, out: Path, *, rev: str = "HEAD", admin_pages: Path | 
             shutil.copytree(admin_pages, tree / ADMIN_PAGES, dirs_exist_ok=True)
         else:
             _build_admin(tree)
+        if (tree / "CHANGELOG.md").is_file():
+            shutil.copy2(tree / "CHANGELOG.md", tree / CORE_CHANGELOG)
         server = tree / "hiroserver"
         exported = _run(["uv", "export", "--frozen", "--no-emit-workspace", "--no-dev", "--no-hashes", "--package",
                          "hiroleague", "--format", "requirements.txt", "--no-header"], server)

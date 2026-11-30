@@ -35,16 +35,23 @@ def _logs(unit: str) -> str:
     return f"journalctl -u {unit} -f"
 
 
-def install(*, user: str | None = None, workspace: str | None = None, core_name: str | None = None,
-            **_: object) -> ServiceInstallResult:
+def require_install_rights(*, user: str | None = None, workspace: str | None = None, core_name: str | None = None,
+                           **_: object) -> None:
+    """The install needs root: NeedsRootError with the exact sudo command otherwise."""
     require_linux()
-    exe = ls.hiro_executable()
-    user_name = user or default_service_user()
     if not is_root():
         raise NeedsRootError(
             "Installing the HiroLeague service",
-            ls.sudo_command(exe, "install", user=user_name, workspace=workspace, core_name=core_name),
+            ls.sudo_command(ls.hiro_executable(), "install", user=user or default_service_user(), workspace=workspace,
+                            core_name=core_name),
         )
+
+
+def install(*, user: str | None = None, workspace: str | None = None, core_name: str | None = None,
+            **_: object) -> ServiceInstallResult:
+    require_install_rights(user=user, workspace=workspace, core_name=core_name)
+    exe = ls.hiro_executable()
+    user_name = user or default_service_user()
     service_user = resolve_service_user(user_name)
     spec = ls.build_spec(exe=exe, user=service_user.name, group=service_user.group, workspace=workspace)
     if core_name:

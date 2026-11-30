@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { featureOfKey, featureSummary, inRoleOrder, reachOf, setReach, withReaches } from './reach';
+import { featureOfKey, featureSummary, inRoleOrder, reachedTo, reachOf, setReach, toggled, withReaches } from './reach';
 
 describe('reachOf', () => {
   it('reads the plain key as everyone, :own as their own', () => {
@@ -107,5 +107,25 @@ describe('inRoleOrder', () => {
 
   it('puts a role it does not know last', () => {
     expect(inRoleOrder(['gone', 'kid'], ['owner', 'adult', 'kid'])).toEqual(['kid', 'gone']);
+  });
+});
+
+describe('toggled', () => {
+  const logs = { id: 'logs', rights: [{ id: 'see', personal: false }, { id: 'delete', personal: false }] };
+
+  it('adds See with any right of a feature that has one', () => {
+    expect(toggled([], logs, 'delete', true).sort()).toEqual(['logs.delete', 'logs.see']);
+  });
+
+  it("unticking See takes the feature's other rights, and leaves a nested feature's alone", () => {
+    expect(toggled(['logs.see', 'logs.delete', 'logs.runs.see'], logs, 'see', false)).toEqual(['logs.runs.see']);
+  });
+});
+
+describe('reachedTo', () => {
+  const study = { id: 'study', rights: [{ id: 'see', personal: true }, { id: 'change', personal: true }] };
+
+  it("raises See with a right given for the person's own", () => {
+    expect(reachedTo([], study, 'change', 'own').sort()).toEqual(['study.change:own', 'study.see:own']);
   });
 });
