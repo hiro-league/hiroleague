@@ -95,18 +95,10 @@ step "Scan environment (the admin's button)" ok "" 120 a_python "$HERE/admin.py"
 check "the AI key is stored" 60 sh -c 'hiro provider list | tee /dev/stderr | grep -q openai'
 
 [ -n "$CODEHIRO" ] || gate "the bundle has no CodeHiro wheel"
-if [ "$INTEL" = yes ]; then
-  # CodeHiro's lock pins a cryptography with no build for an Intel Mac (run-mac.sh: no Mac Hiro League supports), and
-  # nothing here may build one: its install fails, a known limit, and it is removed as the core then says
-  step "CodeHiro install (an Intel Mac, which its cryptography has no build for)" fails ".cryptography. because building from source is disabled" \
-    1800 hiro extension install "$CODEHIRO" --approve
-  step "CodeHiro removed, as the core says" ok "" 600 hiro extension remove code
-else
-  step "CodeHiro install (paired through the core)" ok "it runs and is paired" 1800 hiro extension install "$CODEHIRO" --approve \
-    || gate "CodeHiro didn't install"
-  check "CodeHiro runs" 120 codehiro_runs
-  check "CodeHiro answers at its name" 120 codehiro_answers
-fi
+step "CodeHiro install (paired through the core)" ok "it runs and is paired" 1800 hiro extension install "$CODEHIRO" --approve \
+  || gate "CodeHiro didn't install"
+check "CodeHiro runs" 120 codehiro_runs
+check "CodeHiro answers at its name" 120 codehiro_answers
 
 check "problems in the logs" 300 sh -c "hiro logs problems --since $SINCE --json | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo cat '$CORE_HOME/logs/hiro.log' | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' service"
