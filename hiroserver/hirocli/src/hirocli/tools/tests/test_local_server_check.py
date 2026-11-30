@@ -1,0 +1,63 @@
+"""A local model server that doesn't answer: normal when nobody set it up, a problem when the person did.
+
+The admin's Providers page checks LM Studio and Ollama on every visit, so a machine with neither installed must add
+nothing to `hiro logs problems`; a server the person gave an address of their own that stops answering still warns.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import pytest
+from hiro_commons import log as core_log
+
+from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.discovered_models import LocalServerError
+from hirocli.tools import ai as ai_tools
+from hirocli.tools.ai import LocalServerCheckTool
+
+
+@pytest.fixture
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(ai_tools, "_workspace", lambda workspace: ("w", tmp_path))
+    # The area's own level: a test before this one (same worker) can leave the core's level at INFO, which would drop
+    # the DEBUG line before caplog sees it.
+    monkeypatch.setitem(core_log._MODULE_OVERRIDES, "TOOL.AI", logging.DEBUG)
+
+    def _unreached(provider_id: str, base_url: str) -> list:
+        raise LocalServerError(f"{base_url} didn't answer")
+
+    # Injects the failure: a real local server on the default port would make the test depend on the machine.
+    monkeypatch.setattr(ai_tools, "probe_local_models", _unreached)
+    return tmp_path
+
+
+def _lines(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if "Local server not" in r.getMessage()]
+
+
+@pytest.mark.parametrize("pid", ["ollama", "lm_studio"])
+def test_a_server_nobody_set_up_is_down_without_a_warning(
+    workspace: Path, caplog: pytest.LogCaptureFixture, pid: str
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    result = LocalServerCheckTool().execute(provider_id=pid)
+
+    assert (result.state, result.online, result.configured) == ("down", False, False)
+    [line] = _lines(caplog)
+    assert line.levelno == logging.DEBUG
+    assert "not set up" in line.getMessage()
+
+
+def test_a_server_the_person_set_up_that_stops_answering_warns(
+    workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    CredentialStore(workspace, "w").set_local_endpoint("lm_studio", "http://192.168.1.90:1234")
+    caplog.set_level(logging.DEBUG)
+    result = LocalServerCheckTool().execute(provider_id="lm_studio")
+
+    assert (result.state, result.configured) == ("down", True)
+    [line] = _lines(caplog)
+    assert line.levelno == logging.WARNING
+    assert "lm_studio · offline" in line.getMessage()
