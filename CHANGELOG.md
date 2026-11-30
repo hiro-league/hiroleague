@@ -2,6 +2,18 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.1 · build 3 - Tue, Dec 1, 2026, 12:16 AM
+
+### Core
+
+#### Changed
+
+- When the server stops answering for more than 2 seconds, its log's warning names where it was held.
+
+#### Fixed
+
+- The core no longer stops answering for several seconds at its first start on a fresh Windows: it publishes its LAN names and starts its channels without holding everything else.
+
 ## Hiro League 0.3.0 · build 2 - Mon, Nov 30, 2026, 7:30 PM
 
 ### Core
