@@ -74,7 +74,9 @@ REPOS = ["hiroleague", *(a.repo for a in appfile.APPS), "aicam", "hiro-docs"]
 MAIN = {"hiroleague": "dev", "hiro-docs": "dev"}  # every other repo's main branch is main
 # The apps that read the core's kits, SDK and build kit (../hiroleague): a change there reserves them too.
 KIT_READERS = [a.repo for a in appfile.APPS]
-KIT_PATHS = list(version_rule.KIT_PATHS)  # one list: the version rule says where the kits last changed
+# One list: the version rule's, the kits less the PC's own tooling (hiro-work, the test lab, the git hooks), which no
+# app is built or checked with
+KIT_SPEC = list(version_rule.KIT_SPEC)
 # What each repo installs, and the lock file that says when to install again
 PYTHON = {"hiroleague": ["hiroserver"], **{a.repo: [a.backend] for a in appfile.APPS}}
 NODE = {"hiroleague": ["admin_frontend", "ui-kit"], **{a.repo: [a.frontend] for a in appfile.APPS}}
@@ -1385,10 +1387,13 @@ def cmd_data(a) -> None:
 
 
 def kit_changed(env: int, task: Task) -> bool:
+    """Whether the task's own changes touch a kit, after merge_latest brought the latest in: the branch against what it
+    merges into (its plan's branch, else main). A fix: it diffed from the task's base, so every kit change other tasks
+    merged meanwhile counted as this one's, and a merge of a core-only change checked every app again (Dec 1, 2026)."""
     if "hiroleague" not in task.repos:
         return False
-    base = task.base.get("hiroleague")
-    changed = git(repo_dir(env, "hiroleague"), "diff", "--name-only", f"{base}..HEAD", "--", *KIT_PATHS)
+    into = task.target or main_of("hiroleague")
+    changed = git(repo_dir(env, "hiroleague"), "diff", "--name-only", f"{into}...HEAD", "--", *KIT_SPEC)
     return bool(changed)
 
 

@@ -595,3 +595,44 @@ def test_i4_a_reserved_repo_counts_as_changed_from_the_plans_branch_at_its_start
     assert hw.changed_repos(env, hw.load_tasks()) == []  # it starts with p1's work, which isn't its own
     commit(world, env, "p2.txt", "p2")
     assert hw.changed_repos(env, hw.load_tasks()) == ["codehiro"]
+
+
+# ------------------------------------------------------------------------------- K. the apps a merge checks
+
+
+def kit_file(w, env, path, text="x"):
+    """A commit of one file under the core's kits (or its tooling), in envN's hiroleague; env 0: on main meanwhile."""
+    d = env0(w, "hiroleague") if env == 0 else at(w, env, "hiroleague")
+    (d / path).parent.mkdir(parents=True, exist_ok=True)
+    (d / path).write_text(text, encoding="utf-8")
+    sh(d, "add", path)
+    sh(d, "commit", "-q", "-m", path)
+
+
+def checked(w, tid) -> list[str]:
+    return [repos for t, repos in w.checks if t == tid][-1]
+
+
+def test_k1_a_kit_change_main_brought_in_meanwhile_checks_no_app(world):
+    # The fix: kit_changed diffed from the task's base after the merge brought main in, so another task's kit change
+    # counted as this one's and a core-only merge checked every app (mac-channel-path-spaces, Nov 30, 2026)
+    assert start("core-only", "hiroleague", part_of="") == 0
+    kit_file(world, hw.get("core-only").env, "hiroserver/hirocli/x.py")
+    kit_file(world, 0, "ui-kit/src/lib/x.ts")  # another task's kit change, merged to main meanwhile
+    assert hw.main(["merge", "core-only"]) == 0
+    assert checked(world, "core-only") == []  # hiroleague has no check.sh here, and no app is beside it
+
+
+def test_k2_the_tasks_own_kit_change_checks_every_app(world):
+    assert start("kit", "hiroleague", part_of="") == 0
+    kit_file(world, hw.get("kit").env, "ui-kit/src/lib/x.ts")
+    assert hw.main(["merge", "kit"]) == 0
+    assert checked(world, "kit") == ["codehiro", "nethiro"]
+
+
+def test_k3_the_pcs_own_tooling_is_no_kit(world):
+    assert start("tooling", "hiroleague", part_of="") == 0
+    kit_file(world, hw.get("tooling").env, "build-kit/work/x.py")
+    kit_file(world, hw.get("tooling").env, "build-kit/fresh-install/x.py")
+    assert hw.main(["merge", "tooling"]) == 0
+    assert checked(world, "tooling") == []

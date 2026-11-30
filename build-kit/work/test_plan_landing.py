@@ -153,7 +153,7 @@ def test_f6_the_landings_merge_brings_it_onto_main_and_the_plans_branch_goes(wor
 
 
 def test_f6_a_kit_change_in_the_plan_checks_the_apps_at_its_landing(world, monkeypatch):
-    monkeypatch.setattr(hw, "KIT_PATHS", ["kit.txt"])
+    monkeypatch.setattr(hw, "KIT_SPEC", ["kit.txt"])
     send_phases(world, ("One", "working", ["p1"]))
     merged_phase(world, file="kit.txt", text="kit", repos="hiroleague")
     land()
