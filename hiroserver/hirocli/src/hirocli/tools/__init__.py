@@ -194,7 +194,12 @@ _LAZY_EXPORTS: dict[str, str] = {
     "UpgradeTool": ".server",
     # setup items (Onboarding, phase 3)
     "SetupFillTool": ".setup_items",
+    "SetupFoundTool": ".setup_items",
+    "SetupLinkTool": ".setup_items",
     "SetupListTool": ".setup_items",
+    "SetupModelsSaveTool": ".setup_items",
+    "SetupModelsTool": ".setup_items",
+    "SetupProvidersTool": ".setup_items",
     # service (Linux systemd; CLI-only)
     "InstallStepsTool": ".service",
     "ServiceInstallTool": ".service",
@@ -404,7 +409,8 @@ def all_tools() -> list[Tool]:
         ServiceStopTool,
         ServiceUninstallTool,
     )
-    from .setup_items import SetupFillTool, SetupListTool
+    from .setup_items import (SetupFillTool, SetupLinkTool, SetupListTool, SetupModelsSaveTool, SetupModelsTool,
+                              SetupProvidersTool, SetupFoundTool)
     from .workspace import (
         WorkspaceCreateTool,
         WorkspaceListTool,
@@ -523,6 +529,11 @@ def all_tools() -> list[Tool]:
         InstallStepsTool(),
         SetupListTool(),
         SetupFillTool(),
+        SetupLinkTool(),
+        SetupFoundTool(),
+        SetupProvidersTool(),
+        SetupModelsTool(),
+        SetupModelsSaveTool(),
         ServiceInstallTool(),
         ServiceUninstallTool(),
         ServiceStatusTool(),
@@ -717,7 +728,15 @@ if TYPE_CHECKING:  # pragma: no cover
         ServiceStopTool,
         ServiceUninstallTool,
     )
-    from .setup_items import SetupFillTool, SetupListTool  # noqa: F401
+    from .setup_items import (  # noqa: F401
+        SetupFillTool,
+        SetupLinkTool,
+        SetupListTool,
+        SetupModelsSaveTool,
+        SetupModelsTool,
+        SetupProvidersTool,
+        SetupFoundTool,
+    )
     from .workspace import (  # noqa: F401
         WorkspaceCreateTool,
         WorkspaceListTool,

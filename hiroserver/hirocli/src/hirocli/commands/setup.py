@@ -128,8 +128,11 @@ def _ask(console: Console, f: dict[str, Any], options: list[dict[str, Any]]) -> 
         raise typer.Exit(1)
     if f["kind"] not in PICKED_KINDS:
         optional = "" if f["required"] else " (Enter: none)"
-        return typer.prompt(f"{f['label']}{optional}", default="" if not f["required"] else None,
-                            hide_input=f["kind"] == FIELD_SECRET, show_default=False)
+        hint = f" ({f['placeholder']})" if f.get("placeholder") and f["kind"] != FIELD_SECRET else ""
+        # A secret being set (a password) is typed twice, as the admin's form asks it
+        return typer.prompt(f"{f['label']}{hint}{optional}", default="" if not f["required"] else None,
+                            hide_input=f["kind"] == FIELD_SECRET, confirmation_prompt=bool(f.get("confirm")),
+                            show_default=False)
     console.print(f"[bold]{f['label']}[/bold]")
     best = 0
     for n, o in enumerate(options, 1):
@@ -199,3 +202,23 @@ def register(setup_app: typer.Typer, console: Console) -> None:
             console.print(out["said"])
         if out.get("next"):
             console.print(f"Next: {out['next']['words']} ({out['next']['link']['path']} in the admin)")
+
+    @setup_app.command("link")
+    def setup_link(
+        workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
+    ) -> None:
+        """A new setup link (it replaces any other): opening it makes you the owner, once. Only while nobody is."""
+        from ..domain.setup_link import SetupLinkError
+        from ..tools.setup_items import SetupLinkTool
+
+        wid, _path = _workspace(console, workspace)
+        log.info("hiro setup link")  # never the link: its code makes an owner
+        try:
+            url = SetupLinkTool().execute(workspace=wid).url
+        except (SetupLinkError, PermissionError) as exc:
+            words = str(exc) if isinstance(exc, SetupLinkError) else (
+                "This terminal can't write Hiro's data: run it as the account that runs Hiro (or an administrator).")
+            console.print(f"[red]{words}[/red]")
+            raise typer.Exit(1) from exc
+        console.print(f"Open this link to set Hiro up:\n\n  [bold cyan]{url}[/bold cyan]\n\n"
+                      "[dim]It makes whoever opens it the owner, once. Any link made before it no longer works.[/dim]")

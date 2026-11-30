@@ -54,9 +54,9 @@ def _listed(sources: list[dict[str, Any]], note: str = "") -> SetupListResult:
 
 
 def _manager_for(runtime: Any, ctx: Context) -> Any:
-    """The running ExtensionManager when it serves this workspace, else None."""
-    comm = getattr(runtime, "comm_manager", None)
-    server = getattr(comm, "ctx", None)
+    """The running ExtensionManager when it serves this workspace, else None. ``runtime`` is what the server's
+    ``/invoke`` attaches (it holds the server as ``comm_manager.ctx``) or the server itself (an admin route's)."""
+    server = runtime if hasattr(runtime, "extension_manager") else getattr(getattr(runtime, "comm_manager", None), "ctx", None)
     manager = getattr(server, "extension_manager", None)
     if manager is None:
         return None
@@ -144,14 +144,14 @@ class SetupFillTool(Tool):
         """Without the server: the core's items only."""
         if (app or "").strip() and app.strip().lower() != CORE:
             raise SetupError(f"Hiro isn't running here, so {app}'s items can't be set: start it (hiro start).")
-        return self._fill_core(_context(workspace), item, _check_values(values))
+        return self.fill_core(_context(workspace), item, _check_values(values))
 
     async def execute_async(self, item: str, values: dict, app: str | None = None,
                             workspace: str | None = None) -> SetupFillResult:
         values = _check_values(values)
         ctx = await asyncio.to_thread(_context, workspace)
         if not (app or "").strip() or app.strip().lower() == CORE:
-            return await asyncio.to_thread(self._fill_core, ctx, item, values)
+            return await asyncio.to_thread(self.fill_core, ctx, item, values)
         manager = _manager_for(getattr(self, "_runtime", None), ctx)
         found = find_app(manager, app) if manager is not None else None
         if found is None:
@@ -165,10 +165,161 @@ class SetupFillTool(Tool):
                                field=saved.field, fix=saved.fix, said=saved.said)
 
     @staticmethod
-    def _fill_core(ctx: Context, item: str, values: dict[str, str]) -> SetupFillResult:
+    def fill_core(ctx: Context, item: str, values: dict[str, str]) -> SetupFillResult:
+        """One of the core's items, filled in its own story (the admin's setup link makes the owner with it)."""
         with stories.started(stories.SETUP, "setup.fill", title=item, area="SETUP", item=item, source=CORE):
             read, saved = fill(ctx, item, values)
             story.retitle(_outcome_title(read.title, saved))
         nxt = read.next.model_dump() if read.next is not None and saved.done else None
         return SetupFillResult(source=CORE, item=item, title=read.title, saved=saved.saved, done=saved.done,
                                field=saved.field, fix=saved.fix, said=saved.said, next=nxt)
+
+
+# --- the welcome wizard (Onboarding, phase 4): the setup link, the AI providers, the model for each thing -------------
+
+
+@dataclass
+class SetupLinkResult:
+    url: str  # http://<core name>.local/welcome#<code>: it makes its opener the owner, once
+
+
+class SetupLinkTool(Tool):
+    surfaces = frozenset({"cli"})
+    name = "setup_link"
+    description = (
+        "Make a new setup link (it replaces any other): opening it makes its opener the owner, once. Only while "
+        "nobody is the owner"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def execute(self, workspace: str | None = None) -> SetupLinkResult:
+        from ..domain.config import load_config
+        from ..services.setup.link import make_link
+
+        ctx = _context(workspace)
+        config = load_config(ctx.path)
+        return SetupLinkResult(url=make_link(ctx.path, config.admin_port, config.site_domain(), front_door=None))
+
+
+@dataclass
+class SetupFoundResult:
+    # The providers whose key the install found and the core holds: {provider_id, name, env} (never a key)
+    found: list[dict[str, Any]] = field(default_factory=list)
+    # The providers already kept, in order (a wizard opened again shows them)
+    kept: list[str] = field(default_factory=list)
+
+
+class SetupFoundTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_found"
+    description = (
+        "The AI providers whose key the install found in its terminal (with the person's yes) and the core holds for "
+        "setup to pick, and where each was found (never the key); and the providers already kept"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def execute(self, workspace: str | None = None) -> SetupFoundResult:
+        from dataclasses import asdict
+
+        from ..services.setup import providers
+
+        ctx = _context(workspace)
+        return SetupFoundResult(found=[asdict(f) for f in providers.found(ctx)], kept=providers.configured(ctx))
+
+
+@dataclass
+class SetupProvidersResult:
+    saved: bool
+    refused: dict[str, str] = field(default_factory=dict)  # what is wrong, by provider (nothing kept then)
+    kept: list[str] = field(default_factory=list)
+
+
+class SetupProvidersTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_providers"
+    description = (
+        "Keep the AI providers picked: those whose key the install found, and those added with their key or address. "
+        "Each is checked with its provider first; one that fails keeps nothing, and says why. The keys found and not "
+        "picked are deleted once the picks are kept"
+    )
+    params = {
+        "found": ToolParam(list, "The providers whose key the install found, to keep (their ids)", required=False),
+        "added": ToolParam(list, "The providers added: {provider_id, api_key, account_id, base_url}", required=False),
+        "workspace": _WORKSPACE,
+    }
+
+    def execute(self, found: list | None = None, added: list | None = None,
+                workspace: str | None = None) -> SetupProvidersResult:
+        from ..services.setup import providers
+
+        ctx = _context(workspace)
+        picks = [providers.Added(**{k: str(v or "") for k, v in a.items()
+                                    if k in ("provider_id", "api_key", "account_id", "base_url")})
+                 for a in (added or []) if isinstance(a, dict) and a.get("provider_id")]
+        names = ", ".join([*[a.provider_id for a in picks], *[str(f) for f in found or []]]) or "none"
+        with stories.started(stories.SETUP, "setup.fill", title=f"AI providers: {names}", area="SETUP",
+                             item="providers", source=CORE):
+            saved = providers.save(ctx, [str(f) for f in found or []], picks)
+            story.retitle(f"AI providers: {'saved' if saved.saved else 'not saved'}")
+        return SetupProvidersResult(saved=saved.saved, refused=saved.refused, kept=saved.kept)
+
+
+@dataclass
+class SetupModelsResult:
+    chat: str | None = None
+    memory: str | None = None
+    listen: str | None = None
+    memory_locked: bool = False  # memory keeps what it learns with its model already
+
+
+class SetupModelsTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_models"
+    description = (
+        "The model for each thing Hiro does, as the welcome wizard shows it: the one picked when its provider is still "
+        "kept, else the first kept provider's recommended one, else none"
+    )
+    params = {"workspace": _WORKSPACE}
+
+    def execute(self, workspace: str | None = None) -> SetupModelsResult:
+        from dataclasses import asdict
+
+        from ..services.setup import models
+
+        return SetupModelsResult(**asdict(models.suggested(_context(workspace))))
+
+
+@dataclass
+class SetupModelsSaveResult:
+    said: str  # what was set, in words
+
+
+class SetupModelsSaveTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "setup_models_save"
+    description = (
+        "Save the model for each thing Hiro does: chat (needed), memory and listening (empty: off for now). Each must "
+        "be a kept provider's; memory that has its model keeps it"
+    )
+    params = {
+        "chat": ToolParam(str, "The model Hiro chats with"),
+        "memory": ToolParam(str, "The model memory keeps what Hiro learns with (empty: memory off for now)",
+                            required=False),
+        "listen": ToolParam(str, "The model Hiro listens with (empty: off for now)", required=False),
+        "workspace": _WORKSPACE,
+    }
+
+    def execute(self, chat: str, memory: str | None = None, listen: str | None = None,
+                workspace: str | None = None) -> SetupModelsSaveResult:
+        from ..services.setup import models
+
+        ctx = _context(workspace)
+        with stories.started(stories.SETUP, "setup.fill", title="AI models", area="SETUP", item="models",
+                             source=CORE):
+            try:
+                said = models.save(ctx, chat, memory or None, listen or None)
+            except models.ModelsError:
+                story.retitle("AI models: not saved")
+                raise
+            story.retitle("AI models: saved")
+        return SetupModelsSaveResult(said=said)

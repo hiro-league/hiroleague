@@ -7,6 +7,8 @@
   //   - its "server is starting" banner,
   //   - the chat overlay and what else runs on every page (overlays),
   //   - the apps-only view for a role that doesn't open HiroLeague's settings (noPages).
+  import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import AppShell from '$kit/components/app-shell.svelte';
@@ -35,6 +37,14 @@
   $effect(() => {
     const session = adminSession.state;
     if ((session === 'signed-in' && who.state === 'signin') || (session === 'signed-out' && who.state === 'ok')) void who.load();
+  });
+
+  // Onboarding, phase 4: nothing in the admin opens past the welcome wizard until the core's needed setup items are
+  // done (the owner's); the wizard goes on where it stands.
+  $effect(() => {
+    if (adminSession.state === 'signed-in' && adminSession.setupLeft > 0 && activePath !== 'welcome') {
+      void goto(`${base}/welcome`, { replaceState: true });
+    }
   });
 </script>
 

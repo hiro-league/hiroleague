@@ -55,7 +55,7 @@ GROUP_TALKING = "Get Hiro talking"
 GROUP_FAMILY = "Your family"
 GROUP_REACH = "Reach Hiro"
 GROUP_HEAR = "Hear Hiro"
-GROUP_NAME = "Your Hiro"
+GROUP_NAME = "Your server"
 SAY_HI = SetupNext(words="Say hi to Hiro", link=PageLink(app=CORE, path="/chats"))
 
 
@@ -91,10 +91,12 @@ def _owner(ctx: Context):  # noqa: ANN202 (a Person or None)
 def _read_owner(ctx: Context) -> SetupItem:
     owner = _owner(ctx)
     return SetupItem(
-        id="owner", title="You, the owner", level=SETUP_NEEDED, group=GROUP_YOU, done=owner is not None,
-        fields=[SetupField(key="name", label="Your name", value=owner.name if owner else None),
-                SetupField(key="sign_in", label="The name you sign in with", value=owner.sign_in if owner else None),
-                SetupField(key="password", label="A password (at least 8 characters)", kind=FIELD_SECRET)],
+        id="owner", title="About you", level=SETUP_NEEDED, group=GROUP_YOU, done=owner is not None,
+        fields=[SetupField(key="name", label="What Hiro calls you", placeholder="Your first name or a nickname",
+                           value=owner.name if owner else None),
+                SetupField(key="sign_in", label="Sign-in name", value=owner.sign_in if owner else None),
+                SetupField(key="password", label="Password", kind=FIELD_SECRET, confirm=True,
+                           placeholder="At least 8 characters", hint="You sign in to HiroLeague with it.")],
         link=PageLink(app=CORE, path="/people"))
 
 
@@ -158,7 +160,7 @@ def _memory_options() -> list[SetupChoice]:
     """Memory's models, and for each provider "not now": recommended where the provider has no model for memory."""
     models = _models("embedding")
     has_one = {o.when for o in models if o.recommended}
-    later = [SetupChoice(value=MEMORY_LATER, label="Not now: memory stays off until its model is picked", when=pid,
+    later = [SetupChoice(value=MEMORY_LATER, label="Not now (memory stays off)", when=pid,
                          recommended=pid not in has_one) for pid in CHECKS]
     return models + later
 
@@ -169,20 +171,24 @@ def _read_ai(ctx: Context) -> SetupItem:
     provider = chat.model.split(":", 1)[0] if chat is not None and ":" in chat.model else None
     done = _chat_picked(prefs) and (_memory_ready(prefs) or not prefs.memory.enabled)
     fields = [
-        SetupField(key="provider", label="Its provider", kind=FIELD_CHOICE, options=_key_providers(),
+        SetupField(key="provider", label="Provider", kind=FIELD_CHOICE, options=_key_providers(),
                    value=provider if provider in CHECKS else None),
-        SetupField(key="api_key", label="The key", kind=FIELD_SECRET),
+        SetupField(key="api_key", label="API key", kind=FIELD_SECRET,
+                   placeholder="Paste the key from your provider's site"),
         SetupField(key=CHAT, label="Hiro chats with", kind=FIELD_AI, required=False, depends_on="provider",
                    options=_models("chat"), value=chat.model if chat is not None else None),
-        SetupField(key=LISTEN, label="Hiro listens with (speech to text)", kind=FIELD_AI, required=False,
-                   depends_on="provider", options=_models("stt"), value=prefs.llm.default_stt),
+        SetupField(key=LISTEN, label="Hiro listens with", kind=FIELD_AI, required=False, depends_on="provider",
+                   options=_models("stt"), value=prefs.llm.default_stt,
+                   hint="Optional. Hiro understands voice messages. Without it, you type to Hiro."),
     ]
     # Memory's model is picked once: another model can't read what memory already keeps, so once memory has one, this
     # item never offers to change it (the Catalog page says what changing it means).
     if resolve_graphiti_embedder_model(prefs) is None:
-        fields.append(SetupField(key=MEMORY, label="Memory keeps what Hiro learns with", kind=FIELD_AI,
-                                 required=False, depends_on="provider", options=_memory_options()))
-    return SetupItem(id="ai", title="An AI key", level=SETUP_NEEDED, group=GROUP_TALKING, done=done, fields=fields,
+        fields.append(SetupField(key=MEMORY, label="Hiro remembers with", kind=FIELD_AI, required=False,
+                                 depends_on="provider", options=_memory_options(),
+                                 hint="Recommended. Hiro remembers what you tell it between chats. Without it, every "
+                                      "chat starts fresh."))
+    return SetupItem(id="ai", title="AI provider", level=SETUP_NEEDED, group=GROUP_TALKING, done=done, fields=fields,
                      link=PageLink(app=CORE, path="/catalog"), next=SAY_HI)
 
 
@@ -215,26 +221,52 @@ def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
     if (fix := check_key(pid, name, key)) is not None:
         return refused("api_key", fix)
     CredentialStore(ctx.path, ctx.workspace_id).set_api_key(pid, key)
+    # Empty: a job this provider has no model for, or memory that has its model already: left as it is.
+    words = set_models(ctx, chat, listen or None, memory or None)
+    log.info(f"✅ AI key added — {name} · chat {chat}{f', listening {listen}' if listen else ''}"
+             f"{f', memory {memory}' if memory else ''}", provider=pid)
+    return SetupSaved(saved=True, done=_read_ai(ctx).done, said=words)
+
+
+def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) -> str:
+    """The model for each thing Hiro does, saved, and what was set in words: Hiro's chat profile on ``chat``,
+    listening on ``listen`` ('' = off), memory's model ``memory`` (MEMORY_LATER = memory off for now, an optional
+    item). None leaves that one as it is. The one save for the AI item (``hiro setup``) and the welcome wizard's
+    models screen. Memory's model is picked once: a memory that has one keeps it (the caller checks first,
+    ``memory_locked``)."""
     prefs = load_preferences(ctx.path)
     _pick_chat(prefs, chat)
     said = [f"Hiro chats with {_model_name(chat)}"]
+    if listen is not None:
+        prefs.llm.default_stt = listen or None
+    listen = prefs.llm.default_stt or ""
     if listen:
-        prefs.llm.default_stt = listen
         said.append(f"listens with {_model_name(listen)}")
-    if memory and memory != MEMORY_LATER:
+    if memory == MEMORY_LATER:
+        prefs.memory.enabled = False  # said below: memory waits as an optional item
+    memory_on = prefs.memory.enabled and (bool(memory) or resolve_graphiti_embedder_model(prefs) is not None)
+    if memory_on and memory and resolve_graphiti_embedder_model(prefs) is None:
         profile_id = unique_profile_id(prefs.embedding.profiles, "memory")
         prefs.embedding.profiles[profile_id] = EmbeddingProfile(label="Memory", model=memory)
         prefs.graph.embedder_profile = profile_id
         prefs.memory.enabled = True  # its model is picked: memory is on
         said.append(f"remembers with {_model_name(memory)}")
-    elif memory == MEMORY_LATER:
-        prefs.memory.enabled = False  # said on the item: memory waits as an optional item
+    elif memory_on:
+        said.append(f"remembers with {_model_name(resolve_graphiti_embedder_model(prefs) or memory or '')}")
     save_preferences(ctx.path, prefs)
     words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
-    words += ". Memory is off until its model is picked." if memory == MEMORY_LATER else "."
-    log.info(f"✅ AI key added — {name} · chat {chat}{f', listening {listen}' if listen else ''}"
-             f"{f', memory {memory}' if memory else ''}", provider=pid)
-    return SetupSaved(saved=True, done=_read_ai(ctx).done, said=f"{words} The Catalog page changes them.")
+    words += "."
+    if not listen:
+        words += " It won't understand voice messages for now."
+    if not memory_on:
+        words += " Memory is off for now."
+    return f"{words} You can change these on the Catalog page."
+
+
+def memory_locked(ctx: Context) -> str | None:
+    """The model memory already keeps what it learns with (None: none picked yet). It can't change here: another model
+    can't read what memory keeps."""
+    return resolve_graphiti_embedder_model(load_preferences(ctx.path))
 
 
 # --- the optional items, each set on its page -------------------------------------------------------------------
@@ -255,7 +287,7 @@ def _whatsapp_on(ctx: Context) -> bool:
 
 def _read_name(ctx: Context) -> SetupItem:
     name = load_config(ctx.path).core_name
-    return SetupItem(id="name", title=f"The core's name: {name}", level=SETUP_OPTIONAL, group=GROUP_NAME, done=True,
+    return SetupItem(id="name", title=f"Server name: {name}", level=SETUP_OPTIONAL, group=GROUP_NAME, done=True,
                      link=PageLink(app=CORE, path="/server"))
 
 

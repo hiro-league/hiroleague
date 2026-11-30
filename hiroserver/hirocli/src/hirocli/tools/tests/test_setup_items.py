@@ -78,7 +78,7 @@ def test_filling_the_ai_key_is_the_setup_story_and_answers_its_next_step(running
     assert (out.saved, out.done, out.next["words"]) == (True, True, "Say hi to Hiro")
     fields = [getattr(r, ATTRIBUTES, {}) or {} for r in caplog.records]
     assert any(f.get("story.name") == "core.setup" for f in fields)
-    assert "An AI key: saved" in [f.get("story.title") for f in fields]
+    assert "AI provider: saved" in [f.get("story.title") for f in fields]
     assert GOOD_KEY not in caplog.text and GOOD_KEY not in str(asdict(out))
 
 
@@ -121,7 +121,7 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
     monkeypatch.setattr(setup_cmd, "_ask", answer)
     listed = CliRunner().invoke(app, ["setup"], env={"COLUMNS": "200"})
     assert listed.exit_code == 0, listed.output
-    assert "An AI key" in listed.output and "2 needed items left" in listed.output
+    assert "AI provider" in listed.output and "2 needed items left" in listed.output
 
     refused = CliRunner().invoke(app, ["setup", "fill", "ai", "--set", f"api_key={GOOD_KEY}"])
     assert refused.exit_code == 1 and "never typed on the command line" in refused.output
@@ -130,7 +130,7 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
     assert filled.exit_code == 0, filled.output
     # The provider was given; the secret was asked for, then each model, shown with the one recommended.
     assert asked == ["api_key", "chat_model", "listen_model", "memory_model"]
-    assert "An AI key: saved" in filled.output and "Say hi to Hiro" in filled.output
+    assert "AI provider: saved" in filled.output and "Say hi to Hiro" in filled.output
     assert "Hiro chats with" in filled.output and "Catalog page" in filled.output
     assert GOOD_KEY not in filled.output
     assert "1 needed item left" in CliRunner().invoke(app, ["setup"], env={"COLUMNS": "200"}).output

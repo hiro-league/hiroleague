@@ -380,6 +380,8 @@ class WalkOutcome:
     stopped_at: str | None = None  # the step's id where it stopped
     admin_port: int | None = None  # where the admin answers, once every step is done
     site_domain: str | None = None
+    workspace_path: str | None = None  # the service's workspace, once every step is done (the setup link's)
+    setup_link: str | None = None  # the link that makes its opener the owner (tools/service.py), while there is none
 
 
 
@@ -459,6 +461,7 @@ def walk(
             ws = _ws(facts)
             if isinstance(ws, WorkspaceFacts):
                 outcome.admin_port, outcome.site_domain = ws.admin_port, ws.site_domain
+                outcome.workspace_path = str(ws.path) if ws.path is not None else None
             _write_marker(marker, None)
         if not named:  # it never reached the service's logs (stopped before Hiro made them): named where it logs
             story.named("core.install", title)

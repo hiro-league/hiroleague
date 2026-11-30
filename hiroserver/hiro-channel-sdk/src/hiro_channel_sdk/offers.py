@@ -123,8 +123,9 @@ class SetupChoice(BaseModel):
 
 class SetupField(BaseModel):
     """One value an item takes: its key, what it is in words, its kind, whether it must be given, its value now (never a
-    secret's: ``None``), a choice's options, and the field whose value says which options apply (``depends_on``: the
-    AI provider, for its models). A depending field with no option for that value is not asked."""
+    secret's: ``None``), a choice's options, the field whose value says which options apply (``depends_on``: the AI
+    provider, for its models), and how it is asked (``confirm``, ``placeholder``, ``hint``). A depending field with no
+    option for that value is not asked."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -135,6 +136,11 @@ class SetupField(BaseModel):
     value: str | None = None
     options: list[SetupChoice] = Field(default_factory=list)
     depends_on: str = ""
+    # How it is asked (Onboarding, phase 4): a secret being set, not pasted (a password), is typed twice; a
+    # placeholder shows faintly in the empty box (a rule or an example); a hint is one line under it, what it is for.
+    confirm: bool = False
+    placeholder: str = ""
+    hint: str = ""
 
     @field_validator("value")
     @classmethod

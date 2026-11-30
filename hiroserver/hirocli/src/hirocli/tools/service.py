@@ -130,7 +130,23 @@ def install_walk(
     if isinstance(outcome.installed, ServiceInstallResult):
         outcome.installed.first_install = not was_there
         outcome.installed.admin_port, outcome.installed.site_domain = outcome.admin_port, outcome.site_domain
+    if outcome.finished:
+        outcome.setup_link = _setup_link(outcome, front_door=not workspace)
     return outcome
+
+
+def _setup_link(outcome: install_steps.WalkOutcome, *, front_door: bool) -> str | None:
+    """The link that makes its opener the owner, made here where the install may write the service's workspace (an
+    elevated run on Windows); None once there is an owner, or when the workspace isn't known."""
+    from ..domain.setup_link import SetupLinkError
+    from ..services.setup.link import make_link
+
+    if outcome.workspace_path is None or outcome.admin_port is None or not outcome.site_domain:
+        return None
+    try:
+        return make_link(Path(outcome.workspace_path), outcome.admin_port, outcome.site_domain, front_door=front_door)
+    except SetupLinkError:  # an owner exists: the end says where to sign in instead
+        return None
 
 
 def _service_name(workspace: str | None) -> str:

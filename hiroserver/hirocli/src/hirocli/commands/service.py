@@ -31,14 +31,69 @@ log = Logger.get("CLI.SERVICE")
 _REPORT_HELP = "Where an elevated run writes its outcome (used by the command itself)."
 
 
-def _announce_service_admin(console: Console, port: int, lan: str | None, *, open_browser: bool) -> None:
-    """The "Hiro is running" panel (the install's last step saw the admin answer); the first install also opens it in
-    a browser (once: a start at boot never does)."""
+def _announce_service_admin(console: Console, port: int, lan: str | None, *, open_browser: bool,
+                            setup_link: str | None = None) -> None:
+    """The install's end (its last step saw the admin answer). While nobody is the owner: the one setup link, which
+    makes its opener the owner (Onboarding, phase 4); else the "Hiro is running" panel. The first install also opens
+    it in a browser (once: a start at boot never does)."""
+    from rich.panel import Panel
+
     from ..admin_address import local_url, open_admin, print_ready_panel
 
-    print_ready_panel(console, port, lan)
+    if setup_link:
+        console.print(Panel(f"Open this link to set Hiro up:\n\n[bold cyan]{setup_link}[/bold cyan]\n\n"
+                            "[dim]It makes whoever opens it the owner, once. A new one: hiro setup link[/dim]",
+                            title="[green]Hiro is running[/green]", border_style="green", expand=False))
+    else:
+        print_ready_panel(console, port, lan)
     if open_browser:
-        open_admin(local_url(port))
+        open_admin(setup_link or local_url(port))
+
+
+def _look_for_keys(console: Console) -> list[Any]:
+    """The install's one scan (Onboarding, phase 4): with the person's yes, the AI providers' keys in this terminal's
+    environment, the only place their keys are (Hiro runs as a service, which never sees them). Nothing is used now:
+    setup offers them to pick, and drops the rest."""
+    from ..services.setup.providers import found_in
+
+    if not sys.stdin.isatty():
+        return []  # no one to ask: setup takes keys on its page
+    if not typer.confirm("Look for AI provider keys in this terminal? Nothing is used now: you pick them in setup, "
+                         "and the rest are dropped", default=True):
+        return []
+    found = found_in(os.environ)
+    if found:
+        from ..domain.model_catalog import get_model_catalog
+
+        name = lambda pid: getattr(get_model_catalog().get_provider(pid), "display_name", pid)  # noqa: E731
+        console.print(f"  Found: {', '.join(f'{name(k.provider_id)} ({k.env})' for k in found)}. They wait for setup.")
+    else:
+        console.print("  No AI keys in this terminal. Setup asks for one.")
+    return found
+
+
+def _hand_keys(console: Console, found: list[Any], setup_link: str | None, admin_port: int | None) -> None:
+    """Hand the keys found to the running Hiro, held for setup to pick: the setup link's code is the install's proof
+    (only while nobody is the owner). Sent in a body to this machine's admin, never as an argument or in an address."""
+    if not found:
+        return
+    if not setup_link or admin_port is None:
+        console.print("  [dim]Hiro has its owner already: the keys found weren't handed over (add keys on the Catalog "
+                      "page).[/dim]")
+        return
+    import httpx
+
+    code = setup_link.split("#", 1)[1] if "#" in setup_link else ""
+    body = {"code": code, "keys": [{"provider_id": k.provider_id, "env": k.env, "key": k.key} for k in found]}
+    try:
+        answer = httpx.post(f"http://127.0.0.1:{admin_port}/api/auth/welcome/keys", json=body, timeout=15.0)
+    except httpx.HTTPError as exc:  # setup still works: it asks for a key
+        log.warning("⚠️ The keys found couldn't be handed to Hiro — HiroServer · service", error=type(exc).__name__)
+        console.print("  [yellow]The keys found couldn't be handed to Hiro: setup will ask for one.[/yellow]")
+        return
+    if answer.status_code != 200:
+        log.warning("⚠️ Hiro didn't take the keys found — HiroServer · service", status=answer.status_code)
+        console.print("  [yellow]Hiro didn't take the keys found: setup will ask for one.[/yellow]")
 
 
 _MARKS = {"done": "[green]✅[/green]", "failed": "[red]❌[/red]", "not_run": "[dim]·[/dim] ", "skipped": "[dim]–[/dim] "}
@@ -114,22 +169,6 @@ def _print_installed(console: Console, result: dict[str, Any], core_name: str | 
         console.print(f"  Names:      {result['front_door_names']}")
     for rule in result.get("firewall") or []:
         console.print(f"  Firewall:   {rule}")
-    port = result.get("admin_port")
-    lan = lan_url(result.get("site_domain") or "", front_door=bool(result.get("front_door")))
-    console.print("\n[bold]Next steps[/bold]")
-    console.print(f"  1. Add your provider API keys:  [cyan]{result['edit_secrets']}[/cyan]  (e.g. OPENAI_API_KEY=...)")
-    console.print(f"  2. Load them:                   [cyan]{result['restart_command']}[/cyan]")
-    if result["manager"] == "systemd" and not lan and port is not None:
-        console.print(
-            f"  3. Open the admin UI. It listens on this machine only (port {port}); from another computer: "
-            f"[cyan]ssh -L {port}:localhost:{port} <this-server>[/cyan], then http://localhost:{port}"
-        )
-    else:
-        console.print("  3. Open the admin UI (below).")
-    console.print(
-        "     In Providers/Models → Providers, click [bold]Scan environment[/bold] once to turn on the providers "
-        "whose keys you added."
-    )
     console.print(f"  Logs: [cyan]{result['logs']}[/cyan]")
 
 
@@ -297,6 +336,7 @@ def register(service_app: typer.Typer, console: Console) -> None:
             if cpp_runtime.missing():  # said before anything runs, and before Windows asks for an administrator
                 console.print("[yellow]Microsoft's Visual C++ runtime isn't on this PC, and the core's graph database "
                               "needs it:[/yellow] the install brings it from Microsoft (its signed installer, no window).")
+        found = _look_for_keys(console) if not report else []
         console.print("[bold]Installing Hiro League[/bold], step by step:")
         printer = _StepPrinter(console, report)
         outcome = _run(
@@ -322,8 +362,10 @@ def register(service_app: typer.Typer, console: Console) -> None:
         lan = lan_url(outcome.get("site_domain") or "", front_door=not workspace)
         console.print("\n  State: [cyan]hiro service status[/cyan] · Steps: [cyan]hiro service steps[/cyan]")
         if port is not None:
+            _hand_keys(console, found, outcome.get("setup_link"), port)
             _announce_service_admin(console, port, lan,
-                                    open_browser=bool(result and result.get("first_install")) and report is None)
+                                    open_browser=bool(result and result.get("first_install")) and report is None,
+                                    setup_link=outcome.get("setup_link"))
 
     @service_app.command("steps")
     def steps(

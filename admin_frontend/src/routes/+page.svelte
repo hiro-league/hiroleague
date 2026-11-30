@@ -3,6 +3,8 @@
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import DashboardPanel from '$lib/features/dashboard/DashboardPanel.svelte';
+  import GettingStartedCard from '$lib/features/dashboard/GettingStartedCard.svelte';
+  import { adminSession } from '$lib/runtime/admin-session.svelte';
   import { createDashboardController } from '$lib/features/dashboard/state/dashboard-controller.svelte';
   import AppsCard from '$lib/features/apps/AppsCard.svelte';
 
@@ -25,6 +27,9 @@
     {/snippet}
   </PageHeader>
   
+
+  <!-- Onboarding, phase 4: what is left to set up, where the welcome wizard ends (the owner's). -->
+  {#if adminSession.owner}<div class="mb-5 lg:w-1/2"><GettingStartedCard /></div>{/if}
 
   <!-- Phase 8: the Apps card opens each extension's own site in a new tab. -->
   <div class="mb-5 empty:hidden"><AppsCard /></div>

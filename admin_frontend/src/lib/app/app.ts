@@ -20,8 +20,9 @@ export const APP = {
   /** Before every key the kit keeps in the browser ($kit/state/persist). The admin's own keys (lib/preferences)
    * start with the same words. */
   storagePrefix: 'hiro.admin.',
-  /** Pages that show alone, with no sign-in and no menu: none (the layout handles /sign-in itself). */
-  openRoutes: [] as string[],
+  /** Pages that show alone, with no sign-in and no menu: the welcome wizard, where the install's link makes the
+   * owner (the layout handles /sign-in itself). */
+  openRoutes: ['/welcome'] as string[],
   /** The kit's own client is not what the admin's pages call (lib/api/client.ts is); nothing to add. */
   api: {} as ApiHooks,
   signIn: {

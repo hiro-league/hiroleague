@@ -113,7 +113,7 @@ def test_a_provider_with_no_memory_model_shows_memory_waiting_and_says_so(ctx: C
     prefs = load_preferences(ctx.path)
     assert prefs.memory.enabled is False and prefs.graph.embedder_profile is None
     assert not by_id(ctx)["memory"].done  # left as an optional item
-    assert "Memory is off until its model is picked" in saved.said
+    assert "Memory is off for now." in saved.said
 
 
 def test_memory_later_with_a_memory_model_on_offer_turns_memory_off(ctx: Context, provider: list) -> None:
