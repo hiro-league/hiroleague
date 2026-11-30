@@ -21,6 +21,10 @@ def test_each_environment_owns_its_first_19_ports_but_14():
     assert hw.ports(4)["core-gateway"] == 7417
     # 14 was the channel plugins' own port: they sign in on the extension socket (01)
     assert sorted(hw.ports(3).values()) == [p for p in range(7300, 7319) if p != 7314]
+    # env9 is the last environment: its block is the last the 7N00 scheme holds
+    assert list(hw.ENVS) == list(range(10))
+    assert hw.ports(9)["core-admin"] == 7900
+    assert hw.appfile.env_of_port(7949 - 30) == 9 and hw.appfile.env_of_port(8000) is None
 
 
 def test_reserves_keep_the_core_first_and_a_kit_change_reserves_the_apps():
@@ -85,7 +89,7 @@ def test_a_task_record_from_a_newer_hiro_work_is_read_and_its_new_fields_kept(tm
 
 
 def test_when_every_environment_is_busy_a_new_task_is_refused():
-    tasks = [task(f"t{e}", e, ["nethiro"]) for e in range(1, 6)]
+    tasks = [task(f"t{e}", e, ["nethiro"]) for e in hw.ENVS if e]
     with pytest.raises(hw.Stop):
         hw.pick_env(tasks, None)
 
@@ -332,6 +336,18 @@ def test_only_the_cores_admin_and_an_apps_frontend_have_a_dev_server(tmp_path, m
     monkeypatch.setattr(hw, "listening", lambda port: True)
     assert hw.ui_server_up(0, "hiroleague", "admin_frontend") == "core-ui"
     assert hw.ui_server_up(0, "hiroleague", "ui-kit") is None
+
+
+def test_servers_start_only_with_3_gb_free(tmp_path, monkeypatch):
+    up = {hw.ports(4)["core-admin"]}
+    monkeypatch.setattr(hw, "env_dir", lambda env: tmp_path)
+    monkeypatch.setattr(hw, "listening", lambda port: port in up)
+    monkeypatch.setattr(hw, "free_gb", lambda: 2.5)
+    with pytest.raises(hw.Stop, match=r"Only 2\.5 GB .* up in env4: stop the ones not in use"):
+        hw.cmd_up(hw.argparse.Namespace(env=0, servers=["core-ui"], wait=0))
+    # Nothing to start: no memory needed, so no refusal
+    monkeypatch.setattr(hw, "listening", lambda port: True)
+    hw.cmd_up(hw.argparse.Namespace(env=0, servers=["core-ui"], wait=0))
 
 
 def test_the_install_command_names_the_server_to_stop(tmp_path, monkeypatch, capsys):

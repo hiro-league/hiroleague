@@ -6,6 +6,7 @@ describe('environmentOf', () => {
 		expect(environmentOf('localhost', '7012')).toEqual({ kind: 'dev', n: 0 });
 		expect(environmentOf('localhost', '7311')).toEqual({ kind: 'dev', n: 3 });
 		expect(environmentOf('127.0.0.1', '7549')).toEqual({ kind: 'dev', n: 5 });
+		expect(environmentOf('localhost', '7912')).toEqual({ kind: 'dev', n: 9 }); // env9, the last
 	});
 
 	it('says live for a LAN name on port 80', () => {

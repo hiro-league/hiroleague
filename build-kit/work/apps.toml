@@ -12,7 +12,7 @@
 #   ui_api_env   the variable that points its UI's /api at its API
 #   api_env      more variables for its API ({port}, {data} = its data folder); its repo's .env.dev is read first
 #   data         where env0 keeps its data: "env" (C:\hiro\data\env0\<repo>) or "repo" (the repo's own data/);
-#                env1 to env5 always C:\hiro\data\envN\<repo>
+#                env1 to env9 always C:\hiro\data\envN\<repo>
 #   settings_db  its database with the `setting` table, in its data folder
 #   site_key     the setting that holds its own address (where the one sign-in sends people back)
 #   live_port    its port on Simone (127.0.0.1), where the deploy checks /api/health

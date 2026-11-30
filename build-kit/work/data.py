@@ -3,7 +3,7 @@ r"""Data and real systems for hiro-work (hiro-docs standards/workflow.md, "Data 
 What a copy holds, and how each piece comes along, is written in each repo's copy list (its data.toml, read by
 copylist.py): the core's in the HiroLeague repo, each app's in its own. This module does what the lists say:
 
-- **env1..env5 read, but don't write or spend, by default** (`make_safe`, `env_overrides`, `core_env`): their copy
+- **env1..env9 read, but don't write or spend, by default** (`make_safe`, `env_overrides`, `core_env`): their copy
   of env0's data reads the real systems as env0 does (Home Assistant, Frigate through HA, MQTT, NetHiro's health checks
   of the house), keeps no login that writes to one (the lists' `needs = "writes"` settings) and can start no AI call
   (the core's providers emptied), unless the task asks: `hiro-work start ... --no-real-reads`, `--real-writes`,
@@ -40,7 +40,7 @@ import copylist
 from copylist import CORE, CopyList
 
 APPS = [a.repo for a in appfile.APPS if a.copy_data]  # the apps whose data an environment copies (apps.toml)
-READS, WRITES, AI = "reads", "writes", "ai"  # what a task's copy in env1..env5 reaches (Task.real)
+READS, WRITES, AI = "reads", "writes", "ai"  # what a task's copy in env1..env9 reaches (Task.real)
 DEFAULT_REAL = [READS]  # a task started without flags, and an environment no task holds: reads, no writes, no AI
 
 Lists = dict[str, CopyList]
@@ -52,7 +52,7 @@ def load(root: Path) -> Lists:
 
 
 def group_dir(data: Path, group: str) -> Path:
-    """A group's data folder inside an environment's data folder (env1..env5; the core's is its workspace)."""
+    """A group's data folder inside an environment's data folder (env1..env9; the core's is its workspace)."""
     return data / "core" / "default" if group == CORE else data / group
 
 
@@ -60,7 +60,7 @@ def settings_db(group: str) -> str:
     return appfile.BY_REPO[group].settings_db
 
 
-# ------------------------------------------------------------------------------------------- env1..env5: safe
+# ------------------------------------------------------------------------------------------- env1..env9: safe
 
 
 def _tables(con: sqlite3.Connection) -> set[str]:
@@ -68,7 +68,7 @@ def _tables(con: sqlite3.Connection) -> set[str]:
 
 
 def make_safe(data: Path, real: list[str], lists: Lists, store: dict[str, str] | None = None) -> list[str]:
-    """Turn real systems off in an env1..env5 copy (its data folder), as the lists say, then give it the secrets of
+    """Turn real systems off in an env1..env9 copy (its data folder), as the lists say, then give it the secrets of
     the systems its task asked for from the PC's store (give_secrets): what it did, in words."""
     did: list[str] = []
     for group, lst in lists.items():
@@ -114,7 +114,7 @@ def make_safe(data: Path, real: list[str], lists: Lists, store: dict[str, str] |
 
 
 def env_overrides(app: str, real: list[str], lists: Lists) -> dict[str, str | None]:
-    """An app's .env.dev lines in env1..env5 besides OUTPUTS, HA_AUTO_WRITES and AUTH: a value is written, None
+    """An app's .env.dev lines in env1..env9 besides OUTPUTS, HA_AUTO_WRITES and AUTH: a value is written, None
     drops env0's line (the app's default is then off)."""
     lst = lists.get(app)
     if lst is None:
@@ -124,7 +124,7 @@ def env_overrides(app: str, real: list[str], lists: Lists) -> dict[str, str | No
 
 def core_env(environ: dict[str, str], real: list[str], lists: Lists,
              store: dict[str, str] | None = None) -> dict[str, str]:
-    """Extra environment for an env1..env5 core: the variables the core's list matches (provider keys in the PC's
+    """Extra environment for an env1..env9 core: the variables the core's list matches (provider keys in the PC's
     environment) blanked, an empty value removing the variable in the server's PowerShell runner; then, while the task
     has real AI, the AI keys from the PC's store (the core's env secrets)."""
     out: dict[str, str] = {}
@@ -142,7 +142,7 @@ def core_env(environ: dict[str, str], real: list[str], lists: Lists,
 
 
 def link_pictures(src: Path, dst: Path, app: str, lists: Lists) -> list[str]:
-    """An env1..env5 app folder gets env0's folders its list links (`envs = "link"`) as hard links: same drive, so
+    """An env1..env9 app folder gets env0's folders its list links (`envs = "link"`) as hard links: same drive, so
     instant and no extra space. A file a task adds stays in its environment and deleting one there removes only its
     link. A change there replaces only its link too: the apps write through the backend kit's `files`, which writes a
     new file and renames it over the old one, never into it."""
@@ -933,7 +933,7 @@ def fill_store(hw: ModuleType, lists: Lists, environ: dict[str, str]) -> list[st
 
 
 def give_secrets(data: Path, real: list[str], lists: Lists, store: dict[str, str]) -> tuple[list[str], list[str]]:
-    """An env1..env5 copy's secrets: a secret's setting row is always taken out of the copy (env0's value never
+    """An env1..env9 copy's secrets: a secret's setting row is always taken out of the copy (env0's value never
     stays), and put back from the store only while the task has its real system. (what it did, in words; the names
     the store lacks for a system the task asked for, which then stays off)."""
     did: list[str] = []

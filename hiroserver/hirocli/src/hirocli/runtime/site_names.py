@@ -81,7 +81,7 @@ class SiteNames:
 
     async def _follow_address(self) -> bool:
         """Find the machine's address again; True when it changed. Only the core that runs the machine's front door
-        finds it: a dev core (env1..env5, its address left empty on purpose) or a second workspace stays quiet, so
+        finds it: a dev core (env1..env9, its address left empty on purpose) or a second workspace stays quiet, so
         two cores never announce the same name."""
         if self._set_ip() or self._door is None:
             return False
