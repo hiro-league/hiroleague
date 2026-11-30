@@ -1,0 +1,167 @@
+# The step contract inside a machine, on Windows: dot-sourced by run-windows.ps1 (which sets $Results) and used by
+# every area's script (areas\<area>\windows.ps1). The same contract as steps.sh on Linux and the Mac.
+#
+# Every step has a name, the result it expects and a time limit, and writes one line to <results>\steps.txt:
+#     area|step|ok|seconds|detail|log|group        ok: yes, no or skip
+# The area is the one being run (Set-Area install), or 'machine' for the machine's own steps (the probe): fresh.py
+# reads a failed machine step as a machine fault and a failed area step as a product failure, by where it sits,
+# never by its words. A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
+# area the steps come in groups, for people (Set-Group 'Hello': the steps after it, until the next group or area).
+# Each step also says its start and its end on the output, one line each, for the lab's live events (fresh.py reads
+# and drops them): ##lab|start|area|group|step and ##lab|end|area|group|step|ok|seconds|detail
+#
+#     Invoke-Step <name> <expect: ok|fails> <pattern or ''> <limit s> <command line, run by cmd>
+#     Test-Check  <name> <limit s> { script block whose last output is $true when it passes }
+#     Skip-Rest   <why>       the area's remaining steps are skipped, with why (a step they all need failed)
+#     Set-Group   <name>      the steps after it are in this group (for people; no effect on the outcome)
+#
+# A check runs in a PowerShell of its own, so its time limit can end it: the variables it reads are in
+# $script:CheckVars (strings) and the functions it calls in $script:CheckFunctions, both set by the area.
+$script:Area = 'machine'
+$script:Group = ''
+$script:SkipWhy = ''
+$script:StepsFile = Join-Path $Results 'steps.txt'
+$script:Logs = Join-Path $Results 'logs'
+$script:N = 0
+$script:CheckVars = @{}
+$script:CheckFunctions = @('Test-Clock', 'Test-Answers')
+$script:CheckDir = Join-Path $env:TEMP 'fresh-checks'
+New-Item -ItemType Directory -Force $script:Logs, $script:CheckDir | Out-Null
+$script:Utf8 = New-Object Text.UTF8Encoding($false)
+
+function Set-Area([string]$Name) { $script:Area = $Name; $script:Group = ''; $script:SkipWhy = '' }
+function Set-Group([string]$Name) { $script:Group = $Name -replace '\|', '/' }
+function Skip-Rest([string]$Why) { $script:SkipWhy = $Why }
+
+# The step's start, for the lab's live events
+function Write-Started([string]$StepName) {
+    Write-Host ('##lab|start|{0}|{1}|{2}' -f $script:Area, $script:Group, ($StepName -replace '\|', '/'))
+}
+
+function Add-Result([string]$StepName, [string]$Ok, [int]$Seconds, [string]$Detail, [string]$Log) {
+    $detail = $Detail -replace '\|', '/'
+    $line = '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $script:Area, $StepName, $Ok, $Seconds, $detail, $Log, $script:Group
+    [IO.File]::AppendAllText($script:StepsFile, $line + "`n", $script:Utf8)
+    Write-Host ('##lab|end|{0}|{1}|{2}|{3}|{4}|{5}' -f $script:Area, $script:Group, ($StepName -replace '\|', '/'), $Ok,
+        $Seconds, $detail)
+    $mark = @{ yes = 'PASS'; no = 'FAIL'; skip = 'SKIP' }[$Ok]
+    Write-Host ('{0} {1,-34} {2}' -f $mark, $StepName, $Detail)
+}
+
+function New-LogPath([string]$StepName) {
+    $script:N++
+    $file = '{0:D2}-{1}.log' -f $script:N, ($StepName -replace '[^A-Za-z0-9.]+', '-')
+    return (Join-Path $script:Logs $file)
+}
+
+# A command line run by cmd, its output added to the log, ended with its whole tree at the limit: its exit code, or
+# 124 when it was ended. Waits for cmd itself, never Start-Process -Wait: in PowerShell 5.1 -Wait waits for every
+# process the step started, and the service's first install opens the admin in a browser, which stays open (the step
+# hung on it). The handle is read at once so the exit code is kept. The command finds its own log's path in STEP_LOG,
+# to leave files of its own beside it (the tests area's results: suites.py).
+function Invoke-Limited([string]$Line, [string]$Log, [int]$Limit) {
+    $env:STEP_LOG = $Log
+    $p = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"$Line >> `"$Log`" 2>&1`"" -PassThru -NoNewWindow
+    $null = $p.Handle
+    if (-not $p.WaitForExit($Limit * 1000)) {
+        & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+        $p.WaitForExit()
+        return 124
+    }
+    return $p.ExitCode
+}
+
+# A step of the person's: passes when its exit code is as expected ('ok' or 'fails') and its output holds the pattern
+function Invoke-Step([string]$StepName, [string]$Expect, [string]$Pattern, [int]$Limit, [string]$Line) {
+    if ($script:SkipWhy) { Add-Result $StepName 'skip' 0 $script:SkipWhy ''; return $false }
+    $log = New-LogPath $StepName
+    Write-Started $StepName
+    [IO.File]::WriteAllText($log, "> $Line`r`n")
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $code = Invoke-Limited $Line $log $Limit
+    $took = [int]$clock.Elapsed.TotalSeconds
+    $ok = if ($Expect -eq 'ok') { $code -eq 0 } else { $code -ne 0 }
+    $detail = "exit $code"
+    if ($Pattern -and -not (Select-String -Path $log -Pattern $Pattern -Quiet)) {
+        $ok = $false
+        $detail += ", no `"$Pattern`" in its output"
+    }
+    if ($code -eq 124 -and $took -ge $Limit - 1) { $ok = $false; $detail = "ended at its time limit ($Limit s)" }
+    Add-Result $StepName $(if ($ok) { 'yes' } else { 'no' }) $took $detail ('logs/' + (Split-Path $log -Leaf))
+    return $ok
+}
+
+# A check, not a step of the person's: the script block, in a PowerShell of its own (its variables and functions
+# given to it), passes when its last output is true; its words go to the log
+function Test-Check([string]$StepName, [int]$Limit, [scriptblock]$Check) {
+    if ($script:SkipWhy) { Add-Result $StepName 'skip' 0 $script:SkipWhy ''; return $false }
+    $log = New-LogPath $StepName
+    $script = Join-Path $script:CheckDir ([IO.Path]::GetFileNameWithoutExtension($log) + '.ps1')
+    # No progress bar: PowerShell 5.1 draws one while Invoke-WebRequest reads a body, and with no console under SSH
+    # drawing it fails ("Win32 internal error 'Access is denied' 0x5 ... reading the console output buffer")
+    $lines = @("`$ErrorActionPreference = 'Continue'", "`$ProgressPreference = 'SilentlyContinue'")
+    foreach ($k in $script:CheckVars.Keys) {
+        $lines += "`$$k = '" + ([string]$script:CheckVars[$k] -replace "'", "''") + "'"
+    }
+    foreach ($f in $script:CheckFunctions) { $lines += "function $f {" + (Get-Command $f).ScriptBlock.ToString() + "}" }
+    $lines += "`$out = & {$Check} 2>&1"
+    $lines += '$out | Out-String -Width 200'
+    $lines += 'if ([bool]($out | Select-Object -Last 1)) { exit 0 } else { exit 1 }'
+    [IO.File]::WriteAllText($script, ($lines -join "`r`n"), $script:Utf8)
+    [IO.File]::WriteAllText($log, '')
+    Write-Started $StepName
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $code = Invoke-Limited "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`"" $log $Limit
+    $took = [int]$clock.Elapsed.TotalSeconds
+    $detail = if ($code -eq 0) { 'as expected' } elseif ($code -eq 124 -and $took -ge $Limit - 1) {
+        "ended at its time limit ($Limit s)" } else { 'see its log' }
+    Add-Result $StepName $(if ($code -eq 0) { 'yes' } else { 'no' }) $took $detail ('logs/' + (Split-Path $log -Leaf))
+    return ($code -eq 0)
+}
+
+# --- the probe: the machine itself, before the product is tested (each a machine step) -----------------------------
+
+# Any HTTP answer at all (the Pythons' mirror answers 404 at its root). Returns only the answer (its words to the
+# host), so two can be joined with -and
+function Test-Answers([string]$Url) {
+    try {
+        $r = Invoke-WebRequest $Url -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0
+        Write-Host "${Url}: HTTP $([int]$r.StatusCode)"
+        return $true
+    } catch [System.Net.WebException] {
+        if ($_.Exception.Response) { Write-Host "${Url}: HTTP $([int]$_.Exception.Response.StatusCode)"; return $true }
+        Write-Host "${Url}: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+# Within 2 minutes of a server's own time (its Date header): TLS and `hiro logs problems --since` read the clock
+function Test-Clock([string]$Url) {
+    $r = Invoke-WebRequest $Url -Method Head -UseBasicParsing -TimeoutSec 20
+    $theirs = [DateTime]::Parse($r.Headers['Date']).ToUniversalTime()
+    $now = [DateTime]::UtcNow
+    $off = [int]($now - $theirs).TotalSeconds
+    "this machine: $($now.ToString('u')), ${Url}: $($theirs.ToString('u')) (off by $off s)"
+    ([Math]::Abs($off) -le 120)
+}
+
+# The machine's own steps; $false when one failed (the areas are then not run: a machine fault)
+function Invoke-Probe([string]$Bundle) {
+    Set-Area 'machine'
+    $ok = Test-Check 'an administrator (no prompt)' 30 {
+        ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+    }
+    $cacheFile = Join-Path $Bundle 'CACHE'
+    if (Test-Path $cacheFile) {
+        $index, $pythons = (Get-Content $cacheFile -TotalCount 1).Trim() -split '\s+'
+        $script:CheckVars['index'] = $index
+        $script:CheckVars['pythons'] = $pythons
+        $ok = (Test-Check 'the package cache answers' 60 { $a = Test-Answers $index; $b = Test-Answers $pythons; $a -and $b }) -and $ok
+        $ok = (Test-Check 'the clock is right' 60 { Test-Clock $index }) -and $ok
+    } else {
+        $ok = (Test-Check 'the clock is right' 60 { Test-Clock 'https://pypi.org/simple/' }) -and $ok
+    }
+    # uv itself comes from there
+    $ok = (Test-Check 'reaches the internet' 60 { Test-Answers 'https://astral.sh/uv/install.ps1' }) -and $ok
+    return $ok
+}
