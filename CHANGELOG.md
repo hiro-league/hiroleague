@@ -2,6 +2,16 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.3 · build 5 - Tue, Dec 1, 2026, 1:07 AM
+
+### Core
+
+#### Fixed
+
+- The core installs on an Intel Mac: there it keeps the last versions of torch, onnxruntime, cryptography and NumPy built for an Intel Mac.
+- A channel installed under a folder whose name has spaces, as Hiro's home is on a Mac, is set up by its full path and starts, with no warning.
+- LM Studio and Ollama no longer add warnings to the logs' problems each time the Providers page opens when nobody set them up and they aren't running.
+
 ## Hiro League 0.3.2 · build 4 - Tue, Dec 1, 2026, 12:29 AM
 
 ### Core
