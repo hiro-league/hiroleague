@@ -49,7 +49,7 @@ from hiro_channel_sdk.extension import STATUS_CONNECTED
 from hiro_channel_sdk.manifest import dashed
 from hiro_channel_sdk.log_sender import LogSender
 from hiro_channel_sdk.workers import Worker
-from hiro_commons import logging_foundation
+from hiro_commons import logging_foundation, versions
 from sqlmodel import Session
 
 from . import calls, identity, settings
@@ -139,7 +139,10 @@ def info_for(site_url: str) -> ExtensionInfo:
         shows=[{"kind": OFFER_KIND_SITE, "title": e.site_title, "icon": e.site_icon, "url": site_url,
                 "roles": list(e.site_roles)}],
     )
-    return ExtensionInfo(name=e.name, version=e.version, description=e.description, offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
+    built = versions.built_with()  # the Hiro League release its kits and SDK come from (Versioning)
+    return ExtensionInfo(name=e.name, version=e.version, build=versions.parse(e.version).build,
+                         built_with=built.carried if built is not None else "",
+                         description=e.description, offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
                          embed_uses=list(e.embed_uses), rerank_uses=list(e.rerank_uses),
                          repo=e.repo,  # its repo: CodeHiro keeps a report for it (HiroLeague's extensions.list)
                          features=list(e.features),  # its features and rights, granted per role in HiroLeague
@@ -278,6 +281,8 @@ class HiroLeagueLink(Worker):
         self.admin_url_set = ""  # Settings → HiroLeague's admin address ("" = derived); read when the link starts
         self.site_url_set = ""  # the app's address ("" = none claimed yet: the default); read when the link starts
         self.domain = SITES_DOMAIN  # the core's own name, from its welcome (core_domain): a subdomain's suffix
+        # What the core said of itself at its welcome (its version, build, where the kits last changed: version.py)
+        self.core_said: dict[str, Any] = {}
         # (the real info is set at connect time, from the app's Extension: _connect)
         self.client = ExtensionClient("", ExtensionInfo(name=identity.app().name, version="0"),
                                       ExtensionCredentials(identity.app().data_dir / "hiroleague"), on_status=self._status)
@@ -336,6 +341,7 @@ class HiroLeagueLink(Worker):
         # subscribers on the loop, so they start their requests on their own (family.py).
         if status == STATUS_CONNECTED:
             self.domain = core_domain(detail.get("core"))
+            self.core_said = dict(detail.get("core") or {})
             if detail.get("approval") is not None:  # the welcome's: what it is approved for (Permissions phase 8)
                 self._take_approval(detail["approval"])
             bus.publish(CONNECTED)

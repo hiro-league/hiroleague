@@ -13,6 +13,8 @@ from hiro_channel_sdk.base import ChannelPlugin
 from hiro_channel_sdk.models import ChannelInfo, ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.log import Logger
 
+from . import __version__
+
 log = Logger.get("ECHO")
 
 
@@ -23,7 +25,7 @@ class EchoChannel(ChannelPlugin):
     def info(self) -> ChannelInfo:
         return ChannelInfo(
             name="echo",
-            version="0.1.0",
+            version=__version__,
             description="Echo channel — reflects sent messages back as received.",
         )
 

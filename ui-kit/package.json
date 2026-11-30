@@ -1,6 +1,6 @@
 {
 	"name": "@hiroleague/ui",
-	"version": "0.0.1",
+	"version": "0.3.0",
 	"private": true,
 	"type": "module",
 	"description": "The shared UI kit of the Hiro apps: the Hiro theme, shadcn's components, the app shell, state helpers and formatting. Read as source by the apps ($kit), which install it as a copy from this folder.",

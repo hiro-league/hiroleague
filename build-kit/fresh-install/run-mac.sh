@@ -112,16 +112,24 @@ if [ "$PART" = path ]; then
   fi
 
   HELLO="$BUNDLE/hello"
+  # The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release
+  CORE="$BUNDLE/hiroleague"
+  CORE_VERSION="$(tr -d '[:space:]' <"$CORE/VERSION")"
+  CORE_WHEEL="$(ls "$CORE"/hiroleague-"$CORE_VERSION"-*.whl)"
+  export CORE_VERSION
   run "uv" ok "" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
   if [ "$INTEL" = yes ]; then
     # torch and onnxruntime no longer ship for an Intel Mac either: the test takes their last Intel builds (local AI
     # isn't tested here). A Mac with Apple's chips installs the lock as is.
     printf 'torch==2.2.2\nonnxruntime==1.23.2\n' >"$BUNDLE/intel-mac-overrides.txt"
     run "core (uv tool install, Intel overrides)" ok "" uv tool install --python 3.12 \
-      --overrides "$BUNDLE/intel-mac-overrides.txt" "$BUNDLE/hiroleague/hiroserver/hiroleague"
+      --overrides "$BUNDLE/intel-mac-overrides.txt" --find-links "$CORE" --constraints "$CORE/hiro-constraints.txt" \
+      "$CORE_WHEEL"
   else
-    run "core (uv tool install)" ok "" uv tool install --python 3.12 "$BUNDLE/hiroleague/hiroserver/hiroleague"
+    run "core (uv tool install)" ok "" uv tool install --python 3.12 --find-links "$CORE" \
+      --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL"
   fi
+  check "the core says its packages' version" sh -c '[ "$("$(uv tool dir)/hiroleague/bin/python" -c "import hirocli; print(hirocli.__version__)")" = "$CORE_VERSION" ]'
   # As a person does: `hiro service install` says to run it again through sudo, with its full path
   run "service install (asks for sudo)" fails "needs root" hiro service install --name "$NAME"
   run "service install" ok "" sudo "$(command -v hiro)" service install --name "$NAME"

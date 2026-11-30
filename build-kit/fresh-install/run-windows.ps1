@@ -87,7 +87,10 @@ Test-Check 'an administrator (no prompt)' {
 }
 robocopy $Bundle C:\hiro-test /E /NFL /NDL /NJH /NJS /NP | Out-Null
 $hello = 'C:\hiro-test\hello'
-$core = 'C:\hiro-test\hiroleague\hiroserver\hiroleague'
+# The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release
+$core = 'C:\hiro-test\hiroleague'
+$coreVersion = (Get-Content (Join-Path $core 'VERSION') -TotalCount 1).Trim()
+$coreWheel = (Get-ChildItem (Join-Path $core "hiroleague-$coreVersion-*.whl") | Select-Object -First 1).FullName
 
 # The package cache (fresh.py, unless --fresh): uv's machine-wide settings, which every uv here obeys (the person's,
 # the service's, the core's own for apps), point at Simone's cache. The only difference from a person's machine.
@@ -107,8 +110,12 @@ if (Test-Path $downloads) {
 }
 Invoke-Step 'uv' ok '' 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"' | Out-Null
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-Invoke-Step 'core (uv tool install)' ok '' "uv tool install --python 3.12 $core" | Out-Null
-Invoke-Step 'service install' ok '' "hiro service install --from $core --name $Name" | Out-Null
+Invoke-Step 'core (uv tool install)' ok '' "uv tool install --python 3.12 --find-links $core --constraints $core\hiro-constraints.txt `"$coreWheel`"" | Out-Null
+Test-Check "the core says its packages' version" {
+    $tools = (& uv tool dir).Trim()
+    (& (Join-Path $tools 'hiroleague\Scripts\python.exe') -c 'import hirocli; print(hirocli.__version__)').Trim() -eq $coreVersion
+}
+Invoke-Step 'service install' ok '' "hiro service install --from `"$coreWheel`" --name $Name" | Out-Null
 Start-Sleep -Seconds 60  # a service that fails at start restarts every few seconds in this time
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
 Test-Check 'service still runs after 60 s' {

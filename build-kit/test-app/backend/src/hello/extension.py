@@ -1,11 +1,11 @@
 """What Hello is as an extension of the core: its key, version and port (the manifest is written from these)."""
 
-from importlib.metadata import version
 
+from hiro_commons import versions
 from hiro_channel_sdk.approvals import PEOPLE_NOTIFY, PEOPLE_SEE
 from hiro_extension_kit.extension import Extension, SetupStep, ask
 
-VERSION = version("example-hello")
+VERSION = versions.of("example-hello").carried  # handed by its image or `hiro-work up`, else stamped
 
 
 def has_a_greeting() -> bool:

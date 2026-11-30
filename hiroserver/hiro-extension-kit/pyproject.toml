@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hiro-extension-kit"
-version = "0.2.0"
+version = "0.3.0"
 description = "The backend every HiroLeague extension app is built on (errors, logs, events, database, settings)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -29,7 +29,7 @@ dependencies = [
     # copy and LLM log compare those times with aware ones; with 0.0.38 (the workspace's lock before the shared-code
     # plan's step 1 tested the kit here) they came back naive and every sign-in failed. The apps already pinned it.
     "sqlmodel>=0.0.46",
-    "hiro-channel-sdk~=0.2.0",
+    "hiro-channel-sdk~=0.3.0",
 ]
 
 [project.urls]

@@ -14,6 +14,13 @@ export type ExtensionRow = {
   label: string;
   kind: 'channel' | 'app';
   version: string;
+  /** Versioning: its build (null for a dev build), the Hiro League release it is built with ('' for a channel: it
+   * carries the core's version), whether it is behind (null: not known), the release it needs when it is built with a
+   * newer core than this one. */
+  build: number | null;
+  built_with: string;
+  behind: boolean | null;
+  needs_core: string | null;
   description: string;
   paired_at: string | null;
   last_seen: string | null;

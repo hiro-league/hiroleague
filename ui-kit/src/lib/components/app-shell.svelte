@@ -13,6 +13,8 @@
 	//   menuExtra - the app's own part of the side menu, items that change (CodeHiro's projects), after the menu
 	//               group `menuExtraAfter` names (left out: after the last group). Built from the kit's Sidebar pieces.
 	// `mainClass` adds to the page area's classes (its padding, a fixed height for a page that scrolls inside).
+	// `version` is what the menu footer's version line and About say (null until it is known): left out, the app's
+	// own health answer (version.ts), read again each minute (the core it talks to can come and go).
 	import type { Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -33,6 +35,9 @@
 	import ToastHost from '$kit/ui/toast-host.svelte';
 	import AppSidebar from './app-sidebar.svelte';
 	import AppSwitcher from './app-switcher.svelte';
+	import { Resource } from '$kit/state/resource.svelte';
+	import { getVersion } from '$kit/api/version';
+	import type { PieceVersion } from './version';
 	import NoAccess from './no-access.svelte';
 	import NotYours from './not-yours.svelte';
 	import PlaceBanner from './place-banner.svelte';
@@ -49,8 +54,14 @@
 		menuExtra?: Snippet;
 		menuExtraAfter?: string;
 		mainClass?: string;
+		version?: PieceVersion | null;
 	}
-	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, mainClass }: Props = $props();
+	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, mainClass, version }: Props = $props();
+
+	// svelte-ignore state_referenced_locally
+	// read once on purpose: whether the app hands its version in (the core's admin) or the shell asks its health route
+	const health = version === undefined ? new Resource((signal) => getVersion(signal), { every: 60_000 }) : null;
+	const shownVersion = $derived(version === undefined ? (health?.data ?? null) : version);
 
 	// Sidebar open or collapsed, remembered in this browser (the component's own cookie is never read
 	// back, since the app has no server rendering).
@@ -103,7 +114,7 @@
 	{@render noPages()}
 {:else}
 <Sidebar.Provider bind:open={sidebarOpen.current} style="--sidebar-width: {sidebarWidth.current}px">
-	<AppSidebar width={sidebarWidth.current} onwidth={(px) => (sidebarWidth.current = px)} extra={menuExtra} extraAfter={menuExtraAfter} />
+	<AppSidebar width={sidebarWidth.current} onwidth={(px) => (sidebarWidth.current = px)} extra={menuExtra} extraAfter={menuExtraAfter} version={shownVersion} />
 	<Sidebar.Inset class="min-w-0">
 		<!-- The collapse button is in the sidebar; on phones the sidebar is hidden, so it opens from here.
 		     With a top bar, the bar shows on every screen and holds that button on phones. -->
