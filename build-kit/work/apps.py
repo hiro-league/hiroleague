@@ -14,6 +14,9 @@ from pathlib import Path
 
 FILE = Path(__file__).with_name("apps.toml")
 BLOCK = 50  # ports per environment: 7N00-7N49
+# env0 (main) and the task environments env1 to env9. The ports stop it at 9: env10 would need 8000 and up
+# (the UI kit's environment.ts reads 7000-7999 only).
+ENVS = range(0, 10)
 CORE_PORTS = {"core-admin": 0, "core-socket": 1, "core-ui": 2, "core-http": 13, "core-gateway": 17,
               "device-web": 18}
 
@@ -75,4 +78,4 @@ def ports(env: int, apps: list[App] = APPS) -> dict[str, int]:
 def env_of_port(port: int) -> int | None:
     """The environment whose block holds *port*, or None."""
     env, offset = divmod(port - 7000, 100)
-    return env if 0 <= env <= 5 and 0 <= offset < BLOCK and port >= 7000 else None
+    return env if env in ENVS and 0 <= offset < BLOCK and port >= 7000 else None
