@@ -449,6 +449,47 @@ def test_the_install_moves_its_lines_into_the_services_own_logs_once(tmp_path: P
     assert started == [(data / "workspaces" / "home" / "logs", "install")]  # its own file, moved once
 
 
+def test_as_root_the_services_logs_stay_its_own_accounts(tmp_path: Path, monkeypatch) -> None:
+    """Fixed: the install, as root, made the service's logs folder first, so the service's account couldn't write its
+    own log file there and the service never started (a fresh Ubuntu, Nov 30)."""
+    import os
+
+    data = _service_data(tmp_path, admin_port=18087)
+    ws = steps.workspace_facts(data / "workspaces" / "home")
+    logs = data / "workspaces" / "home" / "logs"
+    owner = ws.path.stat()
+    given: list[tuple[str, int, int]] = []
+    seen_at_start: list[list[str]] = []
+
+    def start(folder: Path, **_: Any) -> None:
+        seen_at_start.append([name for name, *_ in given])  # the folder is the account's before the first line
+        (folder / "crash.log").touch()  # what starting the logs makes
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "chown", lambda path, uid, gid: given.append((Path(path).name, uid, gid)), raising=False)
+    to_logs = steps.ServiceLogs(replace(Machine().facts(), workspace=lambda: ws), start=start)
+
+    assert to_logs() is True
+    assert logs.is_dir()
+    assert seen_at_start == [["logs"]]
+    assert ("crash.log", owner.st_uid, owner.st_gid) in given
+    assert all((uid, gid) == (owner.st_uid, owner.st_gid) for _, uid, gid in given)
+
+
+def test_not_as_root_the_install_changes_no_owner(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    data = _service_data(tmp_path, admin_port=18087)
+    ws = steps.workspace_facts(data / "workspaces" / "home")
+
+    def refuse(*a: Any) -> None:
+        raise AssertionError("an owner was changed")
+
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(os, "chown", refuse, raising=False)
+    assert steps.ServiceLogs(replace(Machine().facts(), workspace=lambda: ws), start=lambda folder, **_: None)() is True
+
+
 def test_logs_that_cant_be_opened_are_said_once_and_the_install_goes_on(tmp_path: Path, lines) -> None:
     data = _service_data(tmp_path, admin_port=18087)
     ws = steps.workspace_facts(data / "workspaces" / "home")
@@ -534,6 +575,30 @@ def page() -> Iterator[int]:
 
 def test_the_http_probe_asks_for_the_name_and_reads_the_server(page: int) -> None:
     assert steps.Probes().http(page, "hiro.local") == (200, "Caddy", "host=hiro.local")
+
+
+class _PassedOn(_Page):
+    """A page the front door passes on, as Caddy answers it: the program's own Server header, Caddy named in Via."""
+
+    def version_string(self) -> str:
+        return "uvicorn"
+
+    def end_headers(self) -> None:
+        self.send_header("Via", "1.1 Caddy")
+        super().end_headers()
+
+
+def test_a_page_the_front_door_passes_on_is_the_front_doors(monkeypatch) -> None:
+    """Fixed: a working front door was taken for another program on port 80, and the install stopped there."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PassedOn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        answer = steps.Probes().http(server.server_address[1], "hiro.local")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert answer == (200, "uvicorn, 1.1 Caddy", "host=hiro.local")
+    assert _check(steps.FRONT_DOOR, Machine(door=answer)).done
 
 
 def test_the_probes_see_nothing_where_nothing_listens(page: int) -> None:

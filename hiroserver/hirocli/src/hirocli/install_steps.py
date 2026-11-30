@@ -90,7 +90,11 @@ class Probes:
             return False
 
     def http(self, port: int, host: str | None = None) -> tuple[int, str, str] | None:
-        """(status, Server header, the body's start) of GET / on this machine's ``port``; None when nothing answers."""
+        """(status, who answered, the body's start) of GET / on this machine's ``port``; None when nothing answers.
+
+        Who answered is the Server header and, after it, the Via header of a page passed on.
+        Fix: a page the front door passes on carries the program's own Server header (uvicorn) and names Caddy in Via
+        only, so a working front door was taken for another program on port 80 (a fresh Ubuntu, Nov 30)."""
         import httpx
 
         headers = {"Host": host} if host else {}
@@ -98,7 +102,8 @@ class Probes:
             r = httpx.get(f"http://127.0.0.1:{port}/", headers=headers, timeout=_PROBE_TIMEOUT_S, follow_redirects=False)
         except httpx.HTTPError:
             return None
-        return r.status_code, r.headers.get("server", ""), r.text[:2000]
+        who = ", ".join(part for part in (r.headers.get("server", ""), r.headers.get("via", "")) if part)
+        return r.status_code, who, r.text[:2000]
 
     def resolve(self, name: str) -> list[str]:
         """The IPv4 addresses ``name`` answers at on this network ([] when it doesn't). Linux asks avahi, which the
@@ -633,6 +638,21 @@ class _Cached:
 INSTALL_LOG = "install"  # the install's own daily file in the service's logs: install-<day>.jsonl
 
 
+def _give_to_owner(folder: Path, workspace: Path) -> None:
+    """As root (Linux and Mac): the service's logs folder, and what is in it, belong to the account that owns the
+    workspace.
+
+    Fix: the install, as root, made the folder before the service did, so the service's account couldn't make its own
+    log file there and the service never started (a fresh Ubuntu, Nov 30)."""
+    import os
+
+    if getattr(os, "geteuid", lambda: None)() != 0:
+        return
+    owner = workspace.stat()
+    for path in (folder, *folder.iterdir()):
+        os.chown(path, owner.st_uid, owner.st_gid)
+
+
 @dataclass
 class ServiceLogs:
     """The walk's ``logs``: moves this process's lines into the service's own logs once its workspace is there, so the
@@ -658,8 +678,11 @@ class ServiceLogs:
         from .domain.config import load_config, resolve_log_dir
 
         try:
-            (self.start or Logger.start)(resolve_log_dir(ws.path, load_config(ws.path)), name=INSTALL_LOG,
-                                         service="cli")
+            folder = resolve_log_dir(ws.path, load_config(ws.path))
+            folder.mkdir(parents=True, exist_ok=True)
+            _give_to_owner(folder, ws.path)  # before the first line: the service is starting and opens its own file
+            (self.start or Logger.start)(folder, name=INSTALL_LOG, service="cli")
+            _give_to_owner(folder, ws.path)  # what starting made there (crash.log)
         except (OSError, ValueError):
             # The install goes on, its lines where the command logs; asked once, not after every step
             self.gave_up = True
