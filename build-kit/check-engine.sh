@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The engine of every Hiro repo's one check, ./scripts/check.sh (hiro-docs standards/building-and-releasing.md): one
+# The engine of every Hiro repo's one check, ./scripts/check.sh (hiro-docs standards/workflow/check-command.md): one
 # copy, here in HiroLeague. A repo's scripts/check.sh says what its parts are and sources this for the rest: when a
 # part runs or is skipped, which parts run side by side, and the summary.
 #

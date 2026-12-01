@@ -181,6 +181,6 @@ def test_sweep_doesnt_call_the_desk_a_stray_worktree(house, monkeypatch, capsys)
     run("open")
     monkeypatch.setattr(hw, "REPOS", ["hiro-docs"])
     import plan
-    monkeypatch.setattr(plan, "whole_branches", lambda: {})
+    monkeypatch.setattr(plan, "whole_branches", lambda open_only=True: {})
     hw.cmd_sweep(None)
-    assert "worktree outside" not in capsys.readouterr().out
+    assert "no environment's checkout" not in capsys.readouterr().out

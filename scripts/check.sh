@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one check, run before a commit and by a release (scripts/publish-pypi.sh runs it with --all and stops on a
 # failure). Every Hiro repo has the same command, run from its root in Git Bash (hiro-docs
-# standards/building-and-releasing.md):
+# standards/workflow/check-command.md):
 #
 #   ./scripts/check.sh          # the parts the change touched
 #   ./scripts/check.sh --all    # every part (a release)

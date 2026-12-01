@@ -1560,7 +1560,9 @@ def after_landing(task: Task) -> list[str]:
     import plan
 
     notes, kept = [], []
-    for repo in task.landed:
+    # Every repo, not only those it landed: a fix. A phase makes the branch in each repo it reserves, and one that
+    # changed nothing there left it at main, where no landing reserves it (five plan/onboarding, Dec 1, 2026).
+    for repo in REPOS:
         at = branch_tip(repo, task.lands)
         if not at:
             continue
@@ -2223,21 +2225,29 @@ def cmd_sweep(a) -> None:
     import plan
 
     open_plans = plan.whole_branches()
+    every_plan = plan.whole_branches(open_only=False)
     desk = win_path(docs.DESK)  # the docs desk is hiro-docs' one worktree outside the environments
     for repo in REPOS:
         d = repo_dir(0, repo)
+        # A fix: only the environments' own checkouts are expected. Any path under C:\hiro\env... passed before, so a
+        # worktree inside env0 (a Claude worktree in env0's .claude\worktrees) was never reported.
+        expected = {win_path(d), desk, *(win_path(repo_dir(e, repo)) for e in ENVS if e)}
         for block in git(d, "worktree", "list", "--porcelain").split("\n\n"):
             path = block.splitlines()[0].removeprefix("worktree ").replace("/", "\\")
             on = next((x.removeprefix("branch refs/heads/") for x in block.splitlines() if x.startswith(
                 "branch refs/heads/plan/")), "")
             if on:  # a plan's branch is never checked out: a merge into it refuses while one is
                 found("plan", repo, f"{path} has {on} checked out", f"git -C {path} switch --detach {on}")
-            if path.lower() in (win_path(d), desk) or path.lower().startswith(win_path(ROOT) + "\\env"):
+            if win_path(path) in expected:
                 continue
-            found("worktree", repo, f"worktree outside C:\\hiro\\env1-5: {path}", f"git -C {d} worktree remove {path}")
+            found("worktree", repo, f"worktree that is no environment's checkout: {path}",
+                  f"git -C {d} worktree remove {path}")
         for b in git(d, "for-each-ref", "--format=%(refname:short)", "refs/heads/plan/").split():
             if b not in open_plans:  # its plan closed, landed, was renamed, or never sent as shipping whole
-                found("plan", repo, f"{b}: no open plan ships whole on it", f"hiro-work plan list; git -C {d} branch -D {b}")
+                # the guard refuses deleting a plan's branch by hand: closing its plan removes it (or sets it aside)
+                fix = (f'hiro-work plan close "{every_plan[b]}"' if b in every_plan
+                       else f"hiro-work plan list; git -C {d} branch -D {b}")
+                found("plan", repo, f"{b}: no open plan ships whole on it", fix)
         main = main_of(repo)
         merged = merged_left(git(d, "branch", "--merged", main), main, tuple(open_plans))
         if merged:
@@ -2373,7 +2383,8 @@ def main(argv: list[str] | None = None) -> int:
     pr = sub.add_parser("preset", help="the switchboard's presets: list, save <name> --from <env>, remove <name>")
     pr.add_argument("what", choices=["list", "save", "remove"])
     pr.add_argument("name", nargs="?", default="")
-    pr.add_argument("--from", dest="from_env", type=int, choices=[1, 2, 3, 4, 5])
+    # every environment with a switchboard: env1 to env9 (a fix: it took env1 to env5, from when there were five)
+    pr.add_argument("--from", dest="from_env", type=int, choices=[e for e in ENVS if e])
     pr.add_argument("--preset", help="save: the preset it starts from")
     pr.add_argument("--set", action="append", metavar="SYSTEM=MODE", help="save: a system changed from --preset")
     pr.add_argument("--about", help="what it is for, in a few words")

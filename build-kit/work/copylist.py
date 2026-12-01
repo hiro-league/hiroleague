@@ -3,7 +3,7 @@ r"""Each repo's copy list (its data.toml): what a copy of its data holds, and ho
 hiro-work reads them for both copies (hiro-docs standards/workflow.md, "Data and real systems"):
 - **live -> env0** (`hiro-work refresh-data`, data.py): an item with `live = "copy"` is fetched from Simone, scrubbed
   there; `live = "own"` is never fetched, and env0 keeps its own.
-- **env0 -> env1..env9** (`hiro-work start`, `resume`, `real`, `configure`): `envs = "copy"` is copied (a database with
+- **env0 -> env1..env9** (`hiro-work start`, `resume`, `configure`): `envs = "copy"` is copied (a database with
   SQLite's backup), `"link"` hard-linked (pictures), `"none"` left out.
 
 A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) describes its workspace and holds

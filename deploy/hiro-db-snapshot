@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
-"""Copy, or put back, the databases of a stopped HiroLeague service. Runs as root.
+"""Copy, try or put back the databases of a stopped HiroLeague service. Runs as root.
 
     hiro-db-snapshot save    hiro.service
+    hiro-db-snapshot trial   hiro.service
     hiro-db-snapshot restore hiro.service
 
 Used by deploy/deploy.sh between stopping the service and starting the new version. Root, because
@@ -11,7 +12,7 @@ deploy user's reach:
 
     sudo install -o root -g root -m 0755 deploy/hiro-db-snapshot /usr/local/sbin/hiro-db-snapshot
 
-and allowed with exactly these arguments in sudoers (deploy guide: hiro-docs mintdocs/build/local-build/server-deploy.mdx). It only takes those two
+and allowed with exactly these arguments in sudoers (deploy guide: hiro-docs mintdocs/build/local-build/server-deploy.mdx). It only takes those three
 forms, finds everything else itself, and refuses to run while the service is running.
 
 What it copies: every workspace of the service's user (their registry.json), its <workspace>/db/
@@ -19,6 +20,13 @@ folder: the SQLite files (through SQLite's backup, so what is still in a -wal fi
 checked with quick_check), the Kuzu graph and the Qdrant store (as files: only consistent while
 the server is stopped). One copy per service, replaced by the next deploy, in
 /var/backups/hiro/<service>/ (root only). The nightly backup is separate.
+
+Trial tries the new release's database steps on the copy before it replaces the running one (safety.md, "A
+migration is tried on a copy first"): each workspace's copied db/ goes to a folder of its own under /var/tmp, owned by
+the service's user, where the new release's `python -m hirocli.predeploy trial` runs as that user, never as root. The
+new release is the one `<Hiro home>/next` links to (deploy.sh sets it; the Hiro home is where the unit's
+`current/bin/hiro` is), and must be one of the home's releases. The folder goes afterwards. Exits 1 when the steps are
+not safe, with the trial's words.
 
 Restore puts each copied db/ folder back, owned by the service user; the db/ folder it replaces is
 kept next to it as db.rolled-back/ (one, the latest) to look at.
@@ -34,6 +42,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,6 +56,10 @@ SQLITE_SIDE_FILES = ("-wal", "-shm", "-journal")
 UNIT_RE = re.compile(r"^[A-Za-z0-9:_.\-]+\.service$")
 # Free space to keep beyond the copy itself.
 SPACE_MARGIN = 1.10
+TRIAL_ROOT = Path("/var/tmp")
+NEXT_LINK = "next"  # <Hiro home>/next: the release deploy.sh is about to start
+# The core's start-time steps on a large graph take seconds; past this the trial is stuck.
+TRIAL_TIMEOUT = 900
 
 
 class SnapshotError(Exception):
@@ -196,6 +209,63 @@ def human_time(iso: str) -> str:
     return f"{weekday}, {month} {moment.day}{year}, {clock}"
 
 
+def hiro_home(unit: str) -> Path:
+    """The Hiro home the unit runs from: its ExecStart's program is <home>/current/bin/hiro."""
+    found = re.search(r"path=(/\S+)/current/bin/hiro\s", systemctl_show(unit, "ExecStart"))
+    if not found:
+        raise SnapshotError(f"{unit} does not run <Hiro home>/current/bin/hiro: reinstall it with `hiro service install`.")
+    return Path(found.group(1))
+
+
+def next_python(home: Path) -> Path:
+    """The Python of the release <home>/next links to, which must be one of the home's releases."""
+    link = home / NEXT_LINK
+    release = link.resolve()
+    if not link.is_symlink() or release.parent != (home / "releases").resolve():
+        raise SnapshotError(f"{link} does not link to a release in {home / 'releases'}: deploy again from the PC.")
+    python = release / "tools" / "hiroleague" / "bin" / "python"
+    if not python.exists():
+        raise SnapshotError(f"The release {release.name} has no {python.relative_to(release)}.")
+    return python
+
+
+def trial(unit: str) -> None:
+    user = service_user(unit)
+    src_root = SNAPSHOT_ROOT / unit
+    manifest_path = src_root / MANIFEST
+    if not manifest_path.exists():
+        raise SnapshotError(f"No copy to try in {src_root}: save one first.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    python = next_python(hiro_home(unit))
+    for ws in manifest["workspaces"]:
+        if not ws["had_db"]:
+            continue
+        copy = src_root / ws["id"] / DB_DIRNAME
+        free = shutil.disk_usage(TRIAL_ROOT).free
+        if tree_size(copy) * SPACE_MARGIN > free:
+            raise SnapshotError(f"Not enough disk space under {TRIAL_ROOT} to try workspace {ws['name']}'s databases.")
+        work = Path(tempfile.mkdtemp(prefix=f"hiro-trial-{unit}-", dir=TRIAL_ROOT))  # 0700, root's until chowned
+        try:
+            shutil.copytree(copy, work / DB_DIRNAME, symlinks=True)
+            chown_tree(work, user.pw_uid, user.pw_gid)
+            # As the service's user, with a clean environment: the code is the new release's, run as the service will run it
+            done = subprocess.run(
+                [str(python), "-I", "-m", "hirocli.predeploy", "trial", str(work)],
+                user=user.pw_uid, group=user.pw_gid, extra_groups=[],
+                env={"HOME": user.pw_dir, "USER": user.pw_name, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                cwd=work, capture_output=True, text=True, timeout=TRIAL_TIMEOUT, check=False,
+            )
+            for line in (done.stdout + done.stderr).strip().splitlines():
+                say(f"workspace {ws['name']}: {line}")
+            if done.returncode != 0:
+                raise SnapshotError(f"workspace {ws['name']}: the new release's database steps are not safe on a copy (exit {done.returncode}).")
+        except subprocess.TimeoutExpired as exc:
+            raise SnapshotError(f"workspace {ws['name']}: the trial took more than {TRIAL_TIMEOUT} s.") from exc
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    say(f"release {python.parents[3].name}: its database steps are safe on a copy of every workspace")
+
+
 def chown_tree(path: Path, uid: int, gid: int) -> None:
     os.chown(path, uid, gid, follow_symlinks=False)
     for p in path.rglob("*"):
@@ -225,8 +295,8 @@ def restore(unit: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or argv[1] not in ("save", "restore") or not UNIT_RE.match(argv[2]):
-        print("usage: hiro-db-snapshot save|restore <name>.service", file=sys.stderr)
+    if len(argv) != 3 or argv[1] not in ("save", "trial", "restore") or not UNIT_RE.match(argv[2]):
+        print("usage: hiro-db-snapshot save|trial|restore <name>.service", file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("hiro-db-snapshot: must run as root (sudo).", file=sys.stderr)
@@ -235,6 +305,8 @@ def main(argv: list[str]) -> int:
     try:
         if argv[1] == "save":
             save(argv[2])
+        elif argv[1] == "trial":
+            trial(argv[2])
         else:
             restore(argv[2])
     except (SnapshotError, OSError, sqlite3.Error) as exc:

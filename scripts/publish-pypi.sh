@@ -269,7 +269,7 @@ echo "==> Auth: token loaded from ${token_source} (${#token} chars, prefix '${to
 # ---- Check ----------------------------------------------------------------
 
 # A release runs the repo's one check first and stops on a failure (hiro-docs
-# standards/building-and-releasing.md). After the prompts, so nobody waits at
+# standards/workflow/deploy.md, "Releasing to PyPI"). After the prompts, so nobody waits at
 # the keyboard while the suite runs; before any build, so nothing is built or
 # uploaded from code that fails its checks. Every mode runs it, --dry-run too.
 echo ""

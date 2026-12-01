@@ -1,4 +1,4 @@
-r"""Data and real systems for hiro-work (hiro-docs standards/workflow.md, "Data and real systems").
+r"""Data and real systems for hiro-work (hiro-docs standards/workflow/data-and-systems.md).
 
 What a copy holds, and how each piece comes along, is written in each repo's copy list (its data.toml, read by
 copylist.py): the core's in the HiroLeague repo, each app's in its own. This module does what the lists say:
@@ -6,8 +6,8 @@ copylist.py): the core's in the HiroLeague repo, each app's in its own. This mod
 - **env1..env9 read, but don't write or spend, by default** (`make_safe`, `env_overrides`, `core_env`): their copy
   of env0's data reads the real systems as env0 does (Home Assistant, Frigate through HA, MQTT, NetHiro's health checks
   of the house), keeps no login that writes to one (the lists' `needs = "writes"` settings) and can start no AI call
-  (the core's providers emptied), unless the task asks: `hiro-work start ... --no-real-reads`, `--real-writes`,
-  `--real-ai`, or later `hiro-work real <task> --reads --writes --ai`. Sends and HA's automatic writes stay off either
+  (the core's providers emptied), unless the environment's switchboard says so: `hiro-work start ... --preset <name>` or `--set ai=real`,
+  or later `hiro-work switch <env> ...`. Sends and HA's automatic writes stay off either
   way, and sign-in is on, as in env0 (hiro_work.ENV_DEV_FORCED).
 - **`hiro-work refresh-data`: live -> env0** (`cmd_refresh_data`). On Simone each live database the lists fetch
   (`live = "copy"`) is copied with SQLite's backup (as a deploy does) and scrubbed there of what is never copied (the
@@ -1012,7 +1012,7 @@ def cmd_secret(a, hw: ModuleType) -> None:
         store = read_store(hw)
         store[a.name] = value
         write_store(hw, store)
-        hw.say(f"{a.name} is in the store. It reaches an environment at its next copy (start, resume, real, data).")
+        hw.say(f"{a.name} is in the store. It reaches an environment at its next copy (start, resume, configure, data).")
     states = secret_states(hw, lists)
     hw.say(f"\nThe PC's dev secrets ({store_path(hw).parent}), names only:")
     for name, uses in known.items():

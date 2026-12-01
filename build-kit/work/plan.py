@@ -386,7 +386,19 @@ def went_live(heads: dict[str, str], live: set[str]) -> list[str]:
         if moved:
             resend(plan, phases)
             out.append(told(plan, moved, "live"))
+            out += ended({**plan, "phases": phases})
     return out
+
+
+def ended(plan: dict) -> list[str]:
+    """A plan that ships whole and has ended (every phase live or cancelled) keeps no branch: removed where it holds
+    nothing main lacks, set aside where it holds work (as closing it does). A fix: a plan that ended by its phases going
+    live kept its branch wherever a landing hadn't removed it. Returns what to tell the session."""
+    if plan.get("ships") != "whole" or not plan.get("branch") or is_open(plan):
+        return []
+    aside = set_aside(plan)
+    return [f"{plan['branch']} set aside as {aside_branch(plan['branch'])} in {', '.join(aside)}: main never had it"] \
+        if aside else []
 
 
 def cmd_close(a) -> None:
@@ -593,6 +605,8 @@ def cmd_send(a) -> None:
         hw.say(f"  {old['branch']} held nothing main lacks: removed from {', '.join(gone)}.")
     if back := take_back(plan):
         hw.say(f"  {plan['branch']} is back from {aside_branch(plan['branch'])} in {', '.join(back)}.")
+    for line in ended(plan):
+        hw.say(f"  {line}.")
 
 
 def as_file(plan: dict) -> dict:

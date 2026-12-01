@@ -328,3 +328,50 @@ def test_i2_an_open_plans_branch_isnt_left_behind_but_a_checkout_on_one_is(world
 ])
 def test_i2_merged_left_keeps_an_open_plans_branch(listing, keep, left):
     assert hw.merged_left(listing, "main", keep) == left
+
+
+def test_i3_the_sweep_names_a_worktree_inside_env0_but_not_the_environments(world, capsys):
+    inside = env0(world) / ".claude" / "worktrees" / "old-one"
+    sh(env0(world), "worktree", "add", "-q", "--detach", str(inside), "main")
+    capsys.readouterr()
+    hw.main(["sweep"])
+    out = capsys.readouterr().out
+    assert "worktree that is no environment's checkout" in out and "old-one" in out
+    assert "env1" not in out and "env2" not in out
+
+
+# ------------------------------------------------------------------------- J. a plan's branch where nothing changed
+
+
+def test_j1_landing_removes_the_branch_where_a_phase_changed_nothing(world):
+    send_phases(world, ("One", "working", ["p1"]))
+    merged_phase(world, repos="codehiro,nethiro")  # its work is in codehiro only
+    assert tip(world, "plan/chores", "nethiro") == tip(world, "main", "nethiro")
+    assert land() == 0
+    assert hw.get("land-chores").repos == ["codehiro"]
+    assert hw.main(["merge", "land-chores"]) == 0
+    assert not tip(world, "plan/chores") and not tip(world, "plan/chores", "nethiro")
+
+
+def test_j2_a_plan_that_ends_by_going_live_keeps_no_branch(world, monkeypatch):
+    send_phases(world, ("One", "working", ["p1"]))
+    merged_phase(world)
+    land()
+    hw.main(["merge", "land-chores"])
+    sh(env0(world, "nethiro"), "branch", "plan/chores", "main")  # one left at main, as a landing left it before
+    monkeypatch.setattr(plan, "is_live", lambda tasks, heads, live: True)
+    plan.went_live({}, set())
+    assert states() == {"One": "live"}
+    assert not tip(world, "plan/chores", "nethiro")
+
+
+def test_j3_the_sweep_names_closing_a_finished_plan_and_closing_removes_its_branch(world, capsys):
+    send_phases(world, ("One", "live", ["p1"]))
+    sh(env0(world, "nethiro"), "branch", "plan/chores", "main")  # left behind before the fix
+    capsys.readouterr()
+    hw.main(["sweep"])
+    assert 'plan/chores: no open plan ships whole on it' in capsys.readouterr().out
+    fixes = [f["fix"] for e in events(world) if e["step"] == "sweep" for f in e.get("findings", [])]
+    assert 'hiro-work plan close "Chores"' in fixes
+    assert hw.main(["plan", "close", "Chores"]) == 0
+    assert not tip(world, "plan/chores", "nethiro")

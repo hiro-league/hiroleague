@@ -5,7 +5,7 @@
 # be run by hand in ~/<app> to rebuild. ~/hiroleague is the checkout the core's deploy refreshes, so the core goes first.
 #
 # The live data is the family's only copy between the nightly backups, so the new version goes live only once it is
-# safe (hiro-docs standards/building-and-releasing.md, "The family's data is safe"):
+# safe (hiro-docs standards/safety.md, "The family's data is safe"):
 #   1. the running image is kept as <app>:previous, to go back to;
 #   2. the new image is built (no checks in it: ./scripts/check.sh before the push is the gate, and
 #      deploy/nightly-check.sh runs the full check on this server every night); a failed build stops here;

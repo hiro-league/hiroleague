@@ -19,7 +19,7 @@ card. Work › Hiro-Audit's Run audit is the one other ask:
     audit                  claude "/hiro-doc-audit" in env0's hiro-docs, in a tab of the hiro-audit window
 
 an interactive Claude session that audits what changed since the last run and records its report (audit.py); Michel
-answers it there. Only these pass, with an environment 0 to 5 and the server names hiro-work knows; anything else is
+answers it there. Only these pass, with an environment 0 to 9 and the server names hiro-work knows; anything else is
 refused and logged. One helper at a time (C:\hiro\run\relay.pid; a number another program took after a reboot doesn't
 count, other_helper). Its log is C:\hiro\logs\relay.log, which says why a helper didn't start. Standard library only.
 

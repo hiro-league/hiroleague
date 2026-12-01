@@ -11,7 +11,7 @@ One run, started when Michel says, ships everything committed since the last one
    label deploy.sh gives it), the core's current release folder names its commit, aicam is ~/aicam's commit and
    hiro-docs is its bare repo (its push is its deploy). A repo whose GitHub or server has commits this PC lacks stops
    the whole deploy here: nothing is ever forced.
-2. No question: the go is Michel's word in the session that starts it (building-and-releasing.md).
+2. No question: the go is Michel's word in the session that starts it (workflow/deploy.md).
    The releases, shown with it (release.py): each repo it will put live gets its next patch (or is the release its
    commit carries already), with its notes; it stops when a release isn't newer than what runs, an app would be
    built with a newer Hiro League than the core that will run, or a release's notes aren't written (the session that

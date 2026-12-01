@@ -60,8 +60,8 @@ api_router.include_router(graph_runs_router)
 # ALWAYS mounted. See the router split in routes/knowledge.py.
 api_router.include_router(knowledge_shared_router)
 # Feature-gated: hiding Knowledge unmounts only its ADMIN endpoints (ingest/browse/search/documents) so
-# the feature is unusable through the product, without taking down the shared endpoints above. The
-# agent's runtime knowledge retrieval is likewise unaffected.
+# the feature is unusable through the product, without taking down the shared endpoints above. Chat's
+# knowledge retrieval follows the same switch (runtime/agent_manager.py: off, no knowledge branch).
 if feature_active("knowledge"):
     api_router.include_router(knowledge_router)
 api_router.include_router(memory_graph_router)

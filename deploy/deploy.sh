@@ -3,7 +3,7 @@
 # Normally run by the post-receive hook after `git push <server> main`; can be run by hand from the
 # checkout (~/hiroleague/deploy/deploy.sh) to redeploy the same commit.
 #
-# Follows the build standard (hiro-docs standards/building-and-releasing.md):
+# Follows the deploy standard (hiro-docs standards/workflow/deploy.md):
 #   1. checks first: ./scripts/check.sh; a failure stops here with nothing changed;
 #   2. installs the core's packages for this commit with uv into a new release folder
 #      $HIRO_HOME/releases/<time>-<version>-<commit>, never this checkout: the PC builds them (`hiro-work deploy`,
@@ -12,7 +12,10 @@
 #      the core finds its channels' wheels. The service runs $HIRO_HOME/current/bin/hiro, a link;
 #      then installs the WhatsApp plugin's own uv tool again from the same packages, when it is installed;
 #   3. stops the service, copies the workspace databases (hiro-db-snapshot, as root: SQLite through
-#      its backup, the Kuzu graph as files, which only works while the server is stopped);
+#      its backup, the Kuzu graph as files, which only works while the server is stopped), then tries the
+#      new release's database steps on another copy (hiro-db-snapshot trial: `python -m hirocli.predeploy`, as
+#      the service's user, on the release `$HIRO_HOME/next` links to); a step that fails or loses rows starts
+#      the current version again with nothing changed (safety.md, "A migration is tried on a copy first");
 #   4. points `current` at the new release, starts the service, polls its /status;
 #   5. if it doesn't answer: puts the copied databases back, points `current` at the previous
 #      release and starts that again.
@@ -86,7 +89,8 @@ say "running the checks (scripts/check.sh)"
 ./scripts/check.sh || die "checks failed: nothing was changed."
 
 # --- 2. Install the new release from its packages (the running service is untouched) ----------
-cleanup_release() { rm -rf "$RELEASE_DIR"; }
+NEXT="${HIRO_HOME}/next"  # the release the trial runs (3): set before the stop, gone once it is current or dropped
+cleanup_release() { rm -f "$NEXT"; rm -rf "$RELEASE_DIR"; }
 
 say "installing ${VERSION} into ${RELEASE_DIR}"
 mkdir -p "${RELEASE_DIR}"
@@ -208,6 +212,14 @@ if ! sudo -n "$SNAPSHOT_HELPER" save "$UNIT"; then
   cleanup_release
   die "deploy stopped before any change (the databases were not copied)."
 fi
+ln -sfn "$RELEASE_DIR" "${NEXT}.new" && mv -Tf "${NEXT}.new" "$NEXT"
+say "trying ${VERSION}'s database steps on a copy of the databases"
+if ! sudo -n "$SNAPSHOT_HELPER" trial "$UNIT"; then
+  say "${VERSION}'s database steps are not safe on a copy (above): starting the current version again"
+  sudo -n "$SYSTEMCTL" start "$UNIT" || true
+  cleanup_release
+  die "deploy stopped before any change: the live databases were not touched. (sudo saying a password is required means the sudoers line lacks '${SNAPSHOT_HELPER} trial ${UNIT}': the deploy guide, hiro-docs mintdocs/build/local-build/server-deploy.mdx, Sudoers line.)"
+fi
 if [ -n "$WA_MOVE" ]; then  # the one move (2b): every workspace's WhatsApp row starts the home's program
   say "pointing WhatsApp at its program in ${CHANNELS}"
   if ! "${RELEASE_DIR}/tools/hiroleague/bin/python" -c 'import sys
@@ -221,6 +233,7 @@ fi
 
 # --- 4. Switch and start ----------------------------------------------------------------------
 switch_current "$RELEASE_DIR"
+rm -f "$NEXT"
 say "starting ${RELEASE_ID}"
 sudo -n "$SYSTEMCTL" start "$UNIT" || say "start failed"
 if healthy; then

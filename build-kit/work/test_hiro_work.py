@@ -799,3 +799,11 @@ def test_output_that_cant_be_reconfigured_is_left_as_it_is(monkeypatch):
     hw.utf8_output()
     hw.say("→")
     assert sys.stdout.getvalue() == "→\n"
+
+
+@pytest.mark.parametrize("env", [1, 9])
+def test_a_preset_is_saved_from_any_environment_with_a_switchboard(monkeypatch, env):
+    got = []
+    monkeypatch.setattr(hw, "cmd_preset", lambda a: got.append(a.from_env))
+    assert hw.main(["preset", "save", "Mine", "--from", str(env)]) in (0, None)
+    assert got == [env]
