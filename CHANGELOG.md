@@ -2,6 +2,14 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.5 · build 7 - Tue, Dec 1, 2026, 1:22 PM
+
+### Core
+
+#### Added
+
+- An update now tries its database changes on a copy of the databases first; when a change fails or would lose rows, the running version starts again with nothing changed. Before updating, install the new `hiro-db-snapshot` helper and add its `trial` command to the deploy's sudoers line (the server deploy guide, Sudoers line).
+
 ## Hiro League 0.3.4 · build 6 - Tue, Dec 1, 2026, 2:11 AM
 
 No user-facing changes.
