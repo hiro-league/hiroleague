@@ -98,7 +98,7 @@ beforeEach(() => {
         },
         voice: {
           profiles: {
-            'hiro-voice': { label: "Hiro's voice", model: 'openai:gpt-4o-mini-tts', voice: 'sage', voice_label: '', style: '', speed: 1 }
+            'hiro-voice': { label: "Hiro's voice", model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: '', style: '' }
           }
         }
       }
@@ -218,7 +218,7 @@ describe('profile options (Phase 7b step 5)', () => {
     expect(chat?.note).toBeNull();
     expect(ctrl.aiProfileOptions.find((o) => o.id === 'on-codex')?.note).toMatch(/plan tool/);
     expect(ctrl.voiceProfileOptions).toEqual([
-      { id: 'hiro-voice', label: "Hiro's voice", line: 'openai · gpt-4o-mini-tts · sage', note: null }
+      { id: 'hiro-voice', label: "Hiro's voice", line: 'google · gemini-3.8-flash-tts · kore', note: null }
     ]);
   });
 

@@ -277,7 +277,6 @@ export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
-export type Speed = number;
 /**
  * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
  */
@@ -612,7 +611,6 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
-  speed: Speed;
 }
 export interface Uses1 {
   [k: string]: string | null;

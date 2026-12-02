@@ -3,7 +3,7 @@
     "path": "version",
     "nullable": false,
     "type": "integer",
-    "default": 5,
+    "default": 6,
     "title": "Version",
     "readOnly": true
   },

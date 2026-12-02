@@ -66,10 +66,10 @@
     await deleting.run(() => ctrl.remove(r.id));
     confirmDelete = null;
   }
-  const voiceKind = (r: VoiceProfileRow) => (r.provider === 'openai' ? 'OpenAI voice' : VOICE_SOURCE[sourceOf(r.voice)]);
+  const voiceKind = (r: VoiceProfileRow) => VOICE_SOURCE[sourceOf(r.voice)];
 </script>
 
-<Panel title="Voice profiles" description="How something speaks: the speech model, the voice, the speaking style and speed. Uses point at a profile." class="grid gap-4">
+<Panel title="Voice profiles" description="How something speaks: the speech model, the voice and the speaking style. Uses point at a profile." class="grid gap-4">
   {#snippet actions()}
     <Segmented class="flex-wrap" label="Show profiles for" {options} value={source} onchange={(id) => (source = id)} />
     <Button onclick={() => onedit(null)}><Plus size={15} /> New voice profile</Button>
@@ -102,12 +102,12 @@
             </span>
             <span class="grid content-start gap-1">
               <span class="truncate font-sans text-sm">{r.model.split(':')[1]}</span>
-              <span class="truncate text-xs text-muted-foreground">{r.provider === 'openai' ? 'OpenAI' : 'Google'}</span>
+              <span class="truncate text-xs text-muted-foreground">Google</span>
             </span>
             <span class="grid content-start gap-1">
               <span class="flex items-center gap-2">
                 <span class="font-sans text-sm">{r.voice_label || r.voice}</span>
-                <span class="text-xs text-muted-foreground">{voiceKind(r)}{r.provider === 'openai' && r.speed !== 1 ? ` · ${r.speed}×` : ''}</span>
+                <span class="text-xs text-muted-foreground">{voiceKind(r)}</span>
               </span>
               {#if r.voice_ok === false}
                 <!-- As HomeHiro's list did: Google no longer has this designed voice (they expire after a year). -->

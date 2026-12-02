@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "llm": {
     "chat_profile": null,
     "vision_profile": null,

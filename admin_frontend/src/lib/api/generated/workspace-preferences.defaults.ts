@@ -3,7 +3,7 @@
 import type { WorkspacePreferences } from './preferences.generated';
 
 export const DEFAULT_WORKSPACE_PREFERENCES = {
-  "version": 5,
+  "version": 6,
   "llm": {
     "chat_profile": null,
     "vision_profile": null,

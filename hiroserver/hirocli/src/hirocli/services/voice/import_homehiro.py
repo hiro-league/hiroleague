@@ -4,10 +4,11 @@ Reads a copy of HomeHiro's ``homehiro.db`` (read-only): ``ttsprofile`` (id, name
 voice_id, voice_label, style, options). Each becomes voice profile ``hh-<HomeHiro id>`` (HomeHiro's
 alerts and Speak nodes keep their old profile id and send it as ``hh-<id>``), named as it was:
 
-- provider ``gemini`` → ``google``, ``openai`` stays; the model becomes the catalog id
-  (``google:gemini-3.8-flash-tts``); a pinned OpenAI model the catalog doesn't list
-  (``gpt-4o-mini-tts-2025-12-15``) becomes ``openai:gpt-4o-mini-tts``, with a note;
-- the voice, its label, the style and the speed (``options.speed``, OpenAI only) as they are.
+- provider ``gemini`` → ``google``; the model becomes the catalog id (``google:gemini-3.8-flash-tts``);
+- the voice, its label and the style as they are;
+- an OpenAI profile moves to Gemini, with a note: OpenAI's speech models retire on January 6, 2027 and Gemini is
+  the one voice provider. It gets Gemini's recommended speech model and the voice Kore, and keeps its style
+  (``convert_v6.to_gemini``, the same move as a preferences file's).
 
 A profile whose model can't be mapped is left out with a note. A dry run writes nothing. Profiles with an
 id already in preferences are replaced; everything else stays. Designed voices need nothing: they live in
@@ -16,7 +17,6 @@ the Google account, which the core reaches with the same key.
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -25,9 +25,9 @@ from typing import Any
 from pydantic import ValidationError
 
 from ...domain.preferences import VoiceProfile
+from ...domain.preferences.convert_v6 import to_gemini
 
 PROVIDERS = {"gemini": "google", "openai": "openai"}
-PINNED = {"gpt-4o-mini-tts-2025-12-15": "gpt-4o-mini-tts"}
 
 
 class VoiceImportError(ValueError):
@@ -53,21 +53,19 @@ def read_plan(db_file: Path) -> VoiceImportPlan:
         if provider is None:
             plan.notes.append(f"{name}: left out (provider {r.get('provider')!r} isn't one the core speaks with)")
             continue
-        model = str(r.get("model") or "")
-        if model in PINNED:
-            plan.notes.append(f"{name}: {model} is now {PINNED[model]} (the catalog lists the latest only)")
-            model = PINNED[model]
+        raw = {
+            "label": name,
+            "model": f"{provider}:{r.get('model') or ''}",
+            "voice": str(r.get("voice_id") or ""),
+            "voice_label": str(r.get("voice_label") or ""),
+            "style": str(r.get("style") or ""),
+        }
+        if provider == "openai":
+            raw = to_gemini(raw)
+            plan.notes.append(f"{name}: moved to Gemini, voice Kore (OpenAI's voices retire on January 6, 2027)")
         try:
-            options = json.loads(r.get("options") or "{}") if isinstance(r.get("options"), str) else (r.get("options") or {})
-            profile = VoiceProfile(
-                label=name,
-                model=f"{provider}:{model}",
-                voice=str(r.get("voice_id") or ""),
-                voice_label=str(r.get("voice_label") or ""),
-                style=str(r.get("style") or ""),
-                speed=float(options.get("speed", 1.0)) if provider == "openai" else 1.0,
-            )
-        except (ValidationError, ValueError, TypeError, AttributeError) as exc:
+            profile = VoiceProfile(**raw)
+        except (ValidationError, ValueError) as exc:
             plan.notes.append(f"{name}: left out ({str(exc).splitlines()[0]})")
             continue
         plan.profiles[f"hh-{r['id']}"] = profile.model_dump()

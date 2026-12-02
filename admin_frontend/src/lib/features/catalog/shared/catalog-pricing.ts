@@ -39,9 +39,6 @@ export function ttsUsdPer1kCatalogEstimate(
     return output / 1000;
   }
   const textTokPer1k = 1000 / 4;
-  if (model.provider_id === 'openai' && input !== null && output !== null) {
-    return textTokPer1k * (input / 1_000_000 + 6 * (output / 1_000_000));
-  }
   if (input !== null && output !== null) {
     const audioTokPer1kChars = (1000 / 14) * 25;
     return textTokPer1k * (input / 1_000_000) + audioTokPer1kChars * (output / 1_000_000);

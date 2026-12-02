@@ -1539,13 +1539,6 @@
           "maxLength": 2000,
           "title": "Style",
           "type": "string"
-        },
-        "speed": {
-          "default": 1.0,
-          "maximum": 4.0,
-          "minimum": 0.25,
-          "title": "Speed",
-          "type": "number"
         }
       },
       "required": [
@@ -1553,8 +1546,7 @@
         "model",
         "voice",
         "voice_label",
-        "style",
-        "speed"
+        "style"
       ],
       "title": "VoiceProfile",
       "type": "object"
@@ -1563,7 +1555,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 5,
+      "default": 6,
       "readOnly": true,
       "title": "Version",
       "type": "integer"
