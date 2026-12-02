@@ -154,3 +154,50 @@ async def test_idle_sweep_flushes_subn_pending(tmp_path) -> None:
 
     # Idempotent: a second sweep finds nothing pending.
     assert await _sweep(mem, tmp_path, now=idle) == 0
+
+
+@pytest.mark.asyncio
+async def test_windows_wait_while_the_graphs_ai_limit_is_used(tmp_path, monkeypatch, caplog) -> None:
+    # The graph's AI profiles at their limits: nothing is stored and the place doesn't move, so the same window is
+    # stored once a limit frees (a later turn, or the idle sweep). The line says why, once per turn, at INFO.
+    import logging
+
+    from hirocli.services.knowledge import graph_factory
+
+    caplog.set_level(logging.DEBUG, logger="SVC.MEMORY.WINDOWED_INGEST")
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="C", character_id="agent-a")
+    _msg(tmp_path, ch.id, "u1", "user", "I moved to Cairo", "2026-07-01T09:00:00+00:00")
+    monkeypatch.setattr(graph_factory, "graph_limit_words", lambda wp: "Graph: its $1 for today is used")
+
+    mem = _FakeMemory()
+    held = await _ingest(mem, tmp_path, ch.id, n=1, reply_id="a1", reply_text="Nice!",
+                         reply_at="2026-07-01T09:00:05+00:00")
+
+    assert held.windows == 0 and mem.calls == []
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # the first turn still waits
+    line = [r for r in caplog.records if "memory windows wait" in r.getMessage()]
+    assert len(line) == 1 and line[0].levelno == logging.INFO
+
+    _msg(tmp_path, ch.id, "a1", "agent", "Nice!", "2026-07-01T09:00:05+00:00")
+    monkeypatch.setattr(graph_factory, "graph_limit_words", lambda wp: None)
+    stored = await _ingest(mem, tmp_path, ch.id, n=1)
+    assert stored.windows == 1 and "Cairo" in mem.calls[0]["body"]
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == "u1"
+
+
+@pytest.mark.asyncio
+async def test_a_limit_reached_in_the_middle_leaves_the_window_to_retry(tmp_path) -> None:
+    from hirocli.services.knowledge.graph_factory import GraphLimitReached
+
+    class _Refused(_FakeMemory):
+        async def add(self, content, **kw):
+            raise GraphLimitReached("The graph's AI limit is used")
+
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="C", character_id="agent-a")
+    _msg(tmp_path, ch.id, "u1", "user", "hello", "2026-07-01T09:00:00+00:00")
+    with pytest.raises(GraphLimitReached):
+        await _ingest(_Refused(), tmp_path, ch.id, n=1, reply_id="a1", reply_text="hi",
+                      reply_at="2026-07-01T09:00:05+00:00")
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""

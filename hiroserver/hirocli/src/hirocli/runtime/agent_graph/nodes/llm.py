@@ -5,6 +5,10 @@ Split out of the old monolithic ``ConversationNodes`` (review §1.5).
 - ``call_model`` — invoke the bound chat model with persona + turn context
 - ``tools`` — dispatch any tool calls the model emitted
 - ``should_continue`` (router) — loop back to ``call_model`` while the model keeps calling tools
+- ``after_tools`` (router) — back to ``call_model``, or to ``last_answer`` once the turn has run
+  ``chat.max_tool_rounds`` rounds of tools
+- ``last_answer`` — one last call that answers from what the turn has, with no tool run: a turn
+  that keeps calling tools ends with a reply, never in silence
 
 Holds the model + tool wiring from ``ChatGraphConfig``: ``_model``, the model bound to each set of tools a
 turn is offered (``state["tools_offered"]``: the ones its person may use, Permissions phase 4), ``_tools_by_name``
@@ -42,12 +46,17 @@ from ....tools.rights import ToolRefused
 from ..node_group import NodeGroup
 from ..state import GraphState
 from ._helpers import _error_slug
-from .call_model_support import inject_turn_context, retire_live_results
+from .call_model_support import inject_turn_context, retire_live_results, with_closing_note
 
 if TYPE_CHECKING:
     from ..services import AgentServices
 
 log = Logger.get("AGENT.GRAPH")
+
+# What the person reads when the last answer comes back empty (the model kept asking for tools instead of writing).
+LAST_ANSWER_FALLBACK = (
+    "I couldn't finish this in the steps I'm allowed for one answer. Please try again, or ask for less at once."
+)
 
 
 def _llm_decision(message: AIMessage) -> tuple[str, str]:
@@ -58,6 +67,26 @@ def _llm_decision(message: AIMessage) -> tuple[str, str]:
     if content.strip():
         return "text_reply", "ok"
     return "empty", "no_content"
+
+
+def _without_tool_calls(response: AIMessage) -> AIMessage:
+    """The last answer as stored: its text only. A tool it still asks for never runs, and a stored call with no
+    result would break the next turn's history; with no text, the person reads ``LAST_ANSWER_FALLBACK``."""
+    text = normalize_reply_content(response.content).strip()
+    if not text:
+        log.warning(
+            "⚠️ Last answer came back with no text — the person gets the fallback words",
+            asked_tools=[tool_call_name(c) for c in (response.tool_calls or [])],
+        )
+        text = LAST_ANSWER_FALLBACK
+    if not response.tool_calls and text == response.content:
+        return response
+    # A new message with no id of its own: the history's reducer replaces a message that shares an id.
+    return AIMessage(
+        content=text,
+        response_metadata=response.response_metadata,
+        usage_metadata=response.usage_metadata,
+    )
 
 
 def _last_human_message_preview(messages: list[AnyMessage]) -> str:
@@ -123,8 +152,8 @@ class LLMNodes(NodeGroup):
         return bound
 
     def is_active(self, label: str) -> bool:
-        """``tools`` is registered only when the build config supplied a non-empty tool list."""
-        if label == "tools":
+        """``tools`` and ``last_answer`` are registered only when the build config supplied a non-empty tool list."""
+        if label in ("tools", "last_answer"):
             return bool(self._tools)
         return True
 
@@ -139,8 +168,33 @@ class LLMNodes(NodeGroup):
             return "tools"
         return "memory_out"
 
+    @staticmethod
+    def after_tools(state: GraphState) -> str:
+        """After a round of tools: back to ``call_model``, or to ``last_answer`` once the turn has run its cap of
+        rounds (``chat.max_tool_rounds``, set in the state at the turn's start)."""
+        rounds = int(state.get("tool_rounds") or 0)
+        cap = int(state.get("max_tool_rounds") or 0)
+        if cap and rounds >= cap:
+            log.warning(
+                f"🛑 Turn reached its cap of {cap} tool rounds — answering without tools",
+                inbound_id=state.get("inbound_id", ""),
+                rounds=rounds,
+                cap=cap,
+            )
+            return "last_answer"
+        return "call_model"
+
     @graph_logged(captures={"usage", "decision"}, on_error="raise")
     async def call_model_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
+        return await self._call_model(state, writer, closing=False)
+
+    @graph_logged(captures={"usage", "decision"}, on_error="raise")
+    async def last_answer_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
+        """The turn's last call, at its cap of tool rounds: the model answers from what it has. Nothing it asks for
+        runs; its answer is stored with no tool call, so the history stays whole for the next turn."""
+        return await self._call_model(state, writer, closing=True)
+
+    async def _call_model(self, state: GraphState, writer: StreamWriter, *, closing: bool) -> dict[str, Any]:
         messages: list[AnyMessage] = list(state.get("messages", []) or [])
         if not messages:
             observe(
@@ -159,6 +213,8 @@ class LLMNodes(NodeGroup):
         inputs = inject_turn_context(
             retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt
         )
+        if closing:
+            inputs = with_closing_note(inputs, int(state.get("tool_rounds") or 0))
         # Preview the clean stored turn (not the enriched copy) + the tuning that ran. Model
         # is in the model column, so it's not repeated here.
         tuning = (
@@ -196,7 +252,11 @@ class LLMNodes(NodeGroup):
             model_id=self._model_id or str(state.get("model_id") or ""),
             estimated_input_tokens=input_estimate,
         )
+        if closing:
+            response = _without_tool_calls(response)
         decision_kind, decision_detail = _llm_decision(response)
+        if closing:
+            decision_kind = "last_answer"
         reply_preview = normalize_reply_content(response.content)
         observe(
             usage={
@@ -219,12 +279,19 @@ class LLMNodes(NodeGroup):
 
     @graph_logged(captures={"decision"}, flush=False, on_error="degrade")
     async def tools_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
+        out = await self._run_tools(state, writer)
+        if out is None:
+            return {}
+        # One more round of tools in this turn (after_tools reads it against chat.max_tool_rounds)
+        return {"messages": out, "tool_rounds": int(state.get("tool_rounds") or 0) + 1}
+
+    async def _run_tools(self, state: GraphState, writer: StreamWriter) -> list[ToolMessage] | None:
         messages: list[AnyMessage] = list(state.get("messages", []) or [])
         if not messages:
-            return {}
+            return None
         last = messages[-1]
         if not isinstance(last, AIMessage) or not last.tool_calls:
-            return {}
+            return None
 
         out: list[ToolMessage] = []
         offered = frozenset(state.get("tools_offered") or ())
@@ -319,4 +386,4 @@ class LLMNodes(NodeGroup):
                 )
             )
 
-        return {"messages": out}
+        return out

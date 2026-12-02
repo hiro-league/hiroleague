@@ -141,8 +141,12 @@ class MemoryNodes(NodeGroup):
         _prompt_id, prompt_text = resolve_chat_retrieval_agent_prompt(prefs)
         # C2: the recall model is cached across turns (rebuilt only when its spec changes) instead of
         # reconstructing the provider client every message — see MemoryRetrievalModelCache.
-        model, model_id = self._recall_model_cache().get(
-            prefs, self.services.workspace_path, credential_store=self.services.credentials
+        # Off the loop: the walk reads AI usage for a profile's limits, and a rebuild sets a provider client up.
+        model, model_id = await asyncio.to_thread(
+            self._recall_model_cache().get,
+            prefs,
+            self.services.workspace_path,
+            credential_store=self.services.credentials,
         )
         if model is None:
             observe(decision=("empty", "no_model"), output="results: 0; no retrieval model")

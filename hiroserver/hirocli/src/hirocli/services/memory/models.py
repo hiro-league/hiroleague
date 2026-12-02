@@ -52,11 +52,16 @@ class MemoryRetrievalModelCache:
         without memory rather than raising. ``model_id`` is the prefixed ``provider:model`` id, threaded
         to the loop so its LLM cost prices onto the recall ledger node.
         """
+        from hirocli.services.ai_ask.usage import JobLimits
+
+        # A profile at its limit is passed over for its fallback, as for an app's ask (JobLimits reads AI usage:
+        # the recall node calls this off the event loop).
+        limits = JobLimits(workspace_path, "memory")
         try:
             from hirocli.domain.preferences import resolve_memory_retrieval_llm
 
             spec = resolve_memory_retrieval_llm(
-                prefs, workspace_path, credential_store=credential_store
+                prefs, workspace_path, credential_store=credential_store, limits=limits
             )
         except Exception:
             log.warning("⚠️ memory — retrieval model spec unavailable", exc_info=True)
@@ -65,7 +70,10 @@ class MemoryRetrievalModelCache:
         if spec is None:
             # No model configured/available — drop any stale entry and degrade.
             self.clear()
-            log.warning("⚠️ memory — no chat model for the retrieval loop; recall skipped this turn")
+            if limits.stopped:
+                log.warning("⚠️ memory — recall skipped this turn: its AI limit is used", passed_over=limits.passed_over)
+            else:
+                log.warning("⚠️ memory — no chat model for the retrieval loop; recall skipped this turn")
             return None, ""
 
         # Phase 7b step 5: the AI profile and its context window are part of the key (num_ctx now

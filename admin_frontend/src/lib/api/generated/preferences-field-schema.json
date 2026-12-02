@@ -747,6 +747,28 @@
     "default": false,
     "title": "Enable agent tools in chat"
   },
+  "chat.max_tool_rounds": {
+    "path": "chat.max_tool_rounds",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "Tool rounds per turn",
+    "description": "How many times one answer may use tools before Hiro answers with what it has.",
+    "advanced": true,
+    "min": 1,
+    "max": 50
+  },
+  "chat.turn_time_limit_s": {
+    "path": "chat.turn_time_limit_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 120,
+    "title": "Time limit per answer (s)",
+    "description": "Seconds Hiro may take to reply before the turn is stopped and the person is told.",
+    "advanced": true,
+    "min": 10,
+    "max": 1800
+  },
   "chat.preferred_answering_language": {
     "path": "chat.preferred_answering_language",
     "nullable": false,
