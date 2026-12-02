@@ -38,6 +38,12 @@ class Tool(ABC):
       - surfaces:     which callers this tool is exposed to. Default is all
                       three: cli, agent, http. Override to restrict; e.g.
                       ``frozenset({"cli", "http"})`` blocks agent exposure entirely.
+                      The control port runs only a tool on ``http`` (``ToolRegistry``'s
+                      ``port_policy``): a ``cli``-only tool runs in the ``hiro`` command's own
+                      process, never through the port.
+      - writer_param: the parameter naming the person a message is written as (``message_send``'s
+                      ``person_id``). Only an in-process caller sets it (the admin, as its signed-in
+                      person); the control port refuses it, so a caller never writes as someone else.
       - agent_default: when True (default) the tool is included in the agent's
                       active tool set. Set False for tools that should remain
                       agent-surfaced but are opt-in only (dangerous / noisy ops).
@@ -66,6 +72,8 @@ class Tool(ABC):
     runtime: bool = False
     # Surfaces where this tool is exposed. Override to restrict.
     surfaces: frozenset[str] = frozenset({"cli", "agent", "http"})
+    # The parameter naming whom a message is written as: in-process callers only, refused on the control port
+    writer_param: str | None = None
     # Included in the agent's active set by default. False = opt-in only.
     agent_default: bool = True
     # Offered to the agent even when tools are off for the turn (always-on tools).

@@ -37,7 +37,7 @@ from hiro_commons.ports import port_free
 from .. import __version__
 from ..domain import installs
 from ..domain.approvals import Asked
-from ..domain.config import Config, load_config
+from ..domain.config import Config, core_ports, load_config
 from ..domain.extension_keys import key_refusal
 from ..domain.extensions import ExtensionNameTaken, check_name_free, list_paired_extensions
 from ..domain.hiro_home import AppFolder, app_folder, hiro_home
@@ -85,10 +85,6 @@ class Sheet:
 # ---------------------------------------------------------------------------
 # 1. The sheet and the yes
 # ---------------------------------------------------------------------------
-
-
-def core_ports(config: Config) -> set[int]:
-    return {config.http_port, config.admin_port, config.effective_extension_port(), config.gateway_port}
 
 
 def port_problem(workspace_path: Path, port: int, config: Config) -> str | None:

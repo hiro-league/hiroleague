@@ -14,6 +14,7 @@ from hiro_commons.process import is_running, read_pid
 
 from hirocli.constants import PID_FILENAME
 from hirocli.domain.config import load_config
+from hirocli.domain.control_token import ControlTokenError, auth_headers
 
 if TYPE_CHECKING:
     from hirocli.domain.packages import Package
@@ -33,6 +34,15 @@ def require_workspace_server_running(workspace_path: Path) -> None:
         )
 
 
+def control_headers(workspace_path: Path) -> dict[str, str]:
+    """The control token every call to the running core's port carries (``domain/control_token.py``); a terminal
+    that can't read it gets the reason in words."""
+    try:
+        return auth_headers(workspace_path)
+    except ControlTokenError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
 def post_invoke_sync(
     workspace_path: Path,
     tool: str,
@@ -44,7 +54,7 @@ def post_invoke_sync(
     require_workspace_server_running(workspace_path)
     base = workspace_server_invoke_url(workspace_path).rstrip("/")
     url = f"{base}/invoke"
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with httpx.Client(timeout=timeout_seconds, headers=control_headers(workspace_path)) as client:
         response = client.post(url, json={"tool": tool, "params": params})
     if response.status_code >= 400:
         detail = response.text.strip() or response.reason_phrase
@@ -60,7 +70,7 @@ def put_package_sync(workspace_path: Path, package: Package, *, timeout_seconds:
     require_workspace_server_running(workspace_path)
     url = f"{workspace_server_invoke_url(workspace_path).rstrip('/')}/packages"
     package_id = ""
-    with httpx.Client(timeout=timeout_seconds) as client:
+    with httpx.Client(timeout=timeout_seconds, headers=control_headers(workspace_path)) as client:
         for path in (package.path, *package.libraries):
             params = {"file": path.name, **({"package": package_id} if package_id else {})}
             with path.open("rb") as body:

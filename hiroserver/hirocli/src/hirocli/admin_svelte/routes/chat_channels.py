@@ -100,14 +100,19 @@ async def send_chat_channel_message(
     workspace_id: SelectedWorkspaceIdDep,
     request: Request,
 ) -> Any:
-    """Proxy to workspace Hiro ``POST /invoke`` → ``message_send`` (live server), as the signed-in person: the turn is
-    theirs, in a conversation of their own (Permissions phase 3)."""
+    """``message_send`` on the live server, as the signed-in person: the turn is theirs, in a conversation of their
+    own (Permissions phase 3). In-process in the admin's own workspace; another workspace's through its control port."""
+    from hirocli.domain.talkers import is_owner
+
+    person = request.state.admin_person
     result = await run_in_threadpool(
         partial(
             ChatChannelsService().send_chat_message,
             workspace_id,
             channel_id,
-            person_id=request.state.admin_person.person_id,
+            person_id=person.person_id,
+            owner=is_owner(person),
+            server=getattr(request.app.state, "ctx", None),
             text=body.text,
             audio_base64=body.audio_base64,
             audio_mime_type=body.audio_mime_type,

@@ -38,7 +38,8 @@ from hirocli.constants import (
     SERVICE_RESTART_EXIT_CODE,
     TERMINAL_MANAGER,
 )
-from hirocli.domain.config import load_config, mark_disconnected, workspace_log_dir
+from hirocli.domain.config import Config, load_config, mark_disconnected, resolve_log_dir, workspace_log_dir
+from hirocli.domain.control_token import new_token, remove_token
 from hirocli.domain.crypto import load_or_create_master_key
 from hirocli.domain.workspace_layout import drop_old_copies
 from hirocli.domain.character import seed_default_characters
@@ -59,7 +60,7 @@ from hirocli.runtime.server_context import ServerContext
 from hirocli.runtime.service_watch import watch_service_wrapper
 from hirocli.services.metrics import MetricsCollector
 from hirocli.tools import all_tools
-from hirocli.tools.registry import RuntimeContext, ToolRegistry
+from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy
 from hirocli.tools.server_control import ensure_mandatory_devices_channel
 
 log = Logger.get("SERVER")
@@ -70,13 +71,23 @@ log = Logger.get("SERVER")
 # ---------------------------------------------------------------------------
 
 
+def _start_logging(workspace_path: Path, config: Config, foreground: bool) -> None:
+    """The server's own daily file (server-<day>.jsonl) and every safety net, at the config's levels. Started before
+    anything else reads the workspace: loading the preferences may convert them, and that conversion's summary line
+    was lost when logging started after the context was built."""
+    Logger.set_level(config.log_level)
+    if config.module_log_levels:
+        Logger.set_module_levels(config.module_log_levels)
+    Logger.start(resolve_log_dir(workspace_path, config), name="server", service="core", console=foreground)
+
+
 def _build_context(
     workspace_path: Path,
     workspace_name: str,
     stop_event: asyncio.Event,
+    config: Config,
 ) -> ServerContext:
-    """Load config, keys, and build the shared ServerContext."""
-    config = load_config(workspace_path)
+    """Load the keys and build the shared ServerContext (the preferences load in it)."""
     desktop_private_key = load_or_create_master_key(workspace_path)
     # The devices channel is told where the key is: a server started without `hiro start` (a self-restart into new
     # code) still gives it the key's place in credentials/, where the line above may just have moved it.
@@ -218,9 +229,11 @@ async def _main(
     if workspace_name is None:
         workspace_name = os.environ.get(ENV_WORKSPACE) or workspace_path.name
 
-    # --- Build context ---
+    # --- Logging first, then the context (which loads, and may convert, the preferences) ---
+    config = load_config(workspace_path)
+    _start_logging(workspace_path, config, foreground)
     stop_event = asyncio.Event()
-    ctx = _build_context(workspace_path, workspace_name, stop_event)
+    ctx = _build_context(workspace_path, workspace_name, stop_event, config)
 
     # Bind the process-wide DomainEventBus to this loop *before* any subsystem
     # subscribes or any worker thread can publish. From here on, domain
@@ -228,12 +241,7 @@ async def _main(
     # trampolined onto the runtime loop.
     get_domain_event_bus().attach_loop(ctx.loop)
 
-    Logger.set_level(ctx.config.log_level)
-    if ctx.config.module_log_levels:
-        Logger.set_module_levels(ctx.config.module_log_levels)
-    # The server's own daily file (server-<day>.jsonl) and every safety net; then this loop's errors nobody could
-    # catch (a task that failed and was never awaited) land in it too.
-    Logger.start(ctx.log_dir, name="server", service="core", console=foreground)
+    # This loop's errors nobody could catch (a task that failed and was never awaited) land in the server's file too.
     logging_foundation.watch_loop()
     # The lines the apps (and the device app) send are kept in the same folder (logs.send; services/log_store.py)
     log_store.start(ctx.log_dir)
@@ -253,6 +261,8 @@ async def _main(
     )
 
     write_pid(workspace_path, PID_FILENAME)
+    # The control port's token for this start, beside the pid file: what can't read the workspace can't call the port
+    http_app.state.control_token = new_token(workspace_path)
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
@@ -311,11 +321,14 @@ async def _main(
     http_app.state.channel_info_provider = extension_manager.get_channel_info
     metrics_collector.set_child_pid_provider(extension_manager.get_child_processes)
 
+    # The registry serves the control port's /invoke: its check point keeps cli-only tools and a named writer off it
     tool_registry = ToolRegistry(
+        policy=port_policy,
         runtime=RuntimeContext(comm_manager=comm_manager, loop=ctx.loop),
     )
     tool_registry.register_all(all_tools())
     http_app.state.tool_registry = tool_registry
+    ctx.tool_registry = tool_registry
     log.info(f"✅ Loaded Tool Definitions: ({len(tool_registry.names())})")
 
     # --- Wire agent ---
@@ -410,6 +423,7 @@ async def _main(
             _spawn_server(workspace_path, admin=ctx.restart_admin)
 
     mark_disconnected(workspace_path)
+    remove_token(workspace_path, http_app.state.control_token)
     log.info("hiro server exited")
     return restart_in_terminal
 
