@@ -92,7 +92,7 @@ from hiro_channel_sdk.log_scope_fields import (
 )
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
-from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME, MAX_WRONG_PAIRING_CODES
 from hiro_commons.constants.network import DEFAULT_LOCALHOST
 from hiro_commons.constants.timing import DEFAULT_PING_INTERVAL_SECONDS
 from hiro_commons.keys import load_public_key_b64
@@ -132,10 +132,6 @@ if TYPE_CHECKING:
 log = Logger.get("EXTENSIONS")
 
 _QUIET_METHODS = frozenset({METHOD_LOGS_SEND})  # answered with no line of their own (see _answer)
-
-# After this many wrong pairing codes the admin's code is dropped; the admin must
-# show a new one. Codes are short, so this keeps guessing pointless.
-_MAX_WRONG_CODES = 5
 
 # How long a started extension may take to start on its settings (WhatsApp starts its bridge), and to answer a status.
 _CONFIGURE_TIMEOUT_SECONDS = 60.0
@@ -705,7 +701,7 @@ class ExtensionManager:
         session = await asyncio.to_thread(load_extension_pairing, workspace)
         if session is None or not hmac.compare_digest(session.code, code):
             self._wrong_codes += 1
-            if session is not None and self._wrong_codes >= _MAX_WRONG_CODES:
+            if session is not None and self._wrong_codes >= MAX_WRONG_PAIRING_CODES:
                 await asyncio.to_thread(clear_extension_pairing, workspace)
                 self._wrong_codes = 0
                 log.warning("⚠️ Too many wrong extension pairing codes — the code was dropped")

@@ -44,7 +44,7 @@ def test_defaults_only_become_one_profile_per_family_used_by_both_legs(tmp_path:
 
     prefs = load_preferences(ws)
 
-    assert prefs.version == 5
+    assert prefs.version == 6
     assert prefs.embedding.profiles["default-embedder"].label == "Default embedder"
     assert list(prefs.embedding.profiles) == ["default-embedder"]
     assert list(prefs.rerank.profiles) == ["default-reranker"]
@@ -58,7 +58,7 @@ def test_defaults_only_become_one_profile_per_family_used_by_both_legs(tmp_path:
     assert prefs.knowledge.retrieval.reranker.enabled is False and prefs.knowledge.retrieval.reranker.top_n == 8
 
     saved = json.loads(preferences_file(ws).read_text(encoding="utf-8"))
-    assert saved["version"] == 5
+    assert saved["version"] == 6
     assert "default_embedder" not in saved["llm"] and "default_reranker" not in saved["llm"]
     assert "embedder_model" not in saved["graph"]
     assert set(saved["graph"]["reranker"]) == {"profile", "min_relevance"}

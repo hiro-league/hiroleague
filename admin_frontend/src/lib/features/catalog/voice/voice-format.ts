@@ -40,11 +40,9 @@ export function keptUntil(iso: string | null, now = new Date()): string {
   return `kept until ${WEEKDAY[at.getDay()]}, ${MONTH[at.getMonth()]} ${at.getDate()}${year}`;
 }
 
-/** A price: under a cent with four decimals; "≈" when estimated (OpenAI reports no usage); "no price". */
+/** A price: under a cent with four decimals; "≈" when estimated; "no price". */
 export const money = (usd: number | null, exact = true) =>
   usd === null ? 'no price' : `${exact ? '' : '≈'}$${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(3)}`;
-
-export const hasTags = (text: string) => /<[a-z -]+>/i.test(text);
 
 /** Put "<tag>" at the cursor (or over a selection), a space each side unless one is there. */
 export function withTag(text: string, start: number, end: number, tag: string): { text: string; at: number } {

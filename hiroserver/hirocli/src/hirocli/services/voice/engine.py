@@ -10,7 +10,7 @@ A voice profile (or an unsaved draft) plus text in, a ready-to-send OGG/Opus cli
 - ``sample(...)``: a short sample of a Gemini voice (designed voices come with one; prebuilt ones are
   spoken once with Flash-Lite and kept).
 
-Keys come from the core's providers (Catalog → Providers): ``google`` and ``openai``.
+Gemini is the one voice provider; its key comes from the core's providers (Catalog → Providers): ``google``.
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ from hiro_commons.log import Logger
 from ...domain.credential_store import CredentialStore
 from ...domain.preferences import VoiceProfile
 from ...domain.workspace import workspace_id_for_path
-from . import audio, gemini_speech, openai_speech
-from .kit import MAX_CHARS, Speech, openai_voices
+from . import audio, gemini_speech
+from .kit import MAX_CHARS, Speech
 from .net import VoiceError
 
 log = Logger.get("VOICE")
@@ -40,7 +40,7 @@ log = Logger.get("VOICE")
 CLIPS_DIR = "voice-clips"
 MAX_TRY_CLIPS = 30  # Try it clips kept in memory
 SAMPLE_MODEL = "gemini-3.8-flash-lite-tts"  # voice samples: the cheap model is plenty
-PROVIDER_NAMES = {"google": "Google", "openai": "OpenAI"}
+PROVIDER_NAMES = {"google": "Google"}
 SAMPLE_TEXT = {
     "en": "Hi, I'm one of the voices you can choose. This is how I sound.",
     "ar": "مرحبا، أنا أحد الأصوات التي يمكنك اختيارها. هكذا يبدو صوتي.",
@@ -86,24 +86,13 @@ def api_key(workspace_path: Path, provider: str) -> str:
     return key
 
 
-def check(profile: VoiceProfile) -> None:
-    """What preferences can't check: an OpenAI voice must be one of OpenAI's (Gemini's are checked by Google)."""
-    if profile.provider == "openai" and profile.voice not in openai_voices():
-        raise VoiceError(f"OpenAI has no voice {profile.voice!r}", 400)
-
-
 async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str) -> Speech:
-    check(profile)
     said = text.strip()
     if not said:
         raise VoiceError("Nothing to say", 400)
     if len(said) > MAX_CHARS:
         raise VoiceError(f"Too long: {len(said)} characters, the limit is {MAX_CHARS}", 400)
     key = api_key(workspace_path, profile.provider)
-    if profile.provider == "openai":
-        return await openai_speech.speak(
-            said, api_key=key, model=profile.model_name, voice=profile.voice, style=profile.style, speed=profile.speed
-        )
     return await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=profile.style)
 
 
@@ -147,7 +136,7 @@ def kept(clip_id: str) -> Clip | None:
 
 
 def _cache_key(profile: VoiceProfile, text: str) -> str:
-    said = {"model": profile.model, "voice": profile.voice, "style": profile.style, "speed": profile.speed}
+    said = {"model": profile.model, "voice": profile.voice, "style": profile.style}
     return hashlib.sha256(json.dumps([said, text.strip()], sort_keys=True).encode()).hexdigest()
 
 

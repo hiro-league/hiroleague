@@ -1,0 +1,111 @@
+"""A device's pairing code dies after five wrong tries, as an app's does (Row 1 Ground, "The small fixes").
+
+The code is 6 digits and lives 5 minutes; without a cap a program on the network could try every code in that time.
+"""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from hiro_commons.constants.domain import MAX_WRONG_PAIRING_CODES
+from hirocli.domain.pairing import create_pairing_session, load_pairing_session, save_pairing_session
+from hirocli.runtime.infra_event_handlers import InfraEventHandlers
+
+
+class _Channel:
+    """Stands in for the extension manager: keeps what the core answers the devices channel."""
+
+    def __init__(self) -> None:
+        self.answers: list[dict[str, Any]] = []
+
+    async def send_event_to_channel(self, _channel: str, _event: str, data: dict[str, Any]) -> None:
+        self.answers.append(data)
+
+
+def _handlers(workspace: Path) -> tuple[InfraEventHandlers, _Channel]:
+    ctx = SimpleNamespace(
+        workspace_path=workspace,
+        desktop_private_key=Ed25519PrivateKey.generate(),
+        config=SimpleNamespace(attestation_expires_days=30),
+    )
+    handlers = InfraEventHandlers(ctx)  # type: ignore[arg-type]
+    channel = _Channel()
+    handlers._extensions = channel  # type: ignore[assignment]
+
+    async def no_gateway() -> None:
+        return None
+
+    handlers.send_allowed_devices = no_gateway  # type: ignore[method-assign]
+    return handlers, channel
+
+
+def _device_key() -> str:
+    raw = Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return base64.b64encode(raw).decode()
+
+
+async def _try(handlers: InfraEventHandlers, channel: _Channel, code: str) -> dict[str, Any]:
+    await handlers.handle_pairing_request(
+        "devices", "pairing_request",
+        {"request_id": f"r{len(channel.answers)}", "pairing_code": code, "device_public_key": _device_key()},
+    )
+    return channel.answers[-1]
+
+
+def _wrong(code: str) -> str:
+    return "0" * len(code) if code != "0" * len(code) else "1" * len(code)
+
+
+@pytest.mark.asyncio
+async def test_the_sixth_try_fails_even_with_the_right_code(tmp_path: Path) -> None:
+    session = create_pairing_session()
+    save_pairing_session(tmp_path, session)
+    handlers, channel = _handlers(tmp_path)
+
+    for _ in range(MAX_WRONG_PAIRING_CODES):
+        answer = await _try(handlers, channel, _wrong(session.code))
+        assert (answer["status"], answer["reason"]) == ("rejected", "pairing_code_invalid_or_expired")
+
+    assert MAX_WRONG_PAIRING_CODES == 5
+    assert load_pairing_session(tmp_path) is None  # the code died
+    answer = await _try(handlers, channel, session.code)
+    assert (answer["status"], answer["reason"]) == ("rejected", "no_active_pairing_session")
+
+
+@pytest.mark.asyncio
+async def test_fewer_wrong_tries_still_pair_and_a_new_code_starts_afresh(tmp_path: Path) -> None:
+    first = create_pairing_session()
+    save_pairing_session(tmp_path, first)
+    handlers, channel = _handlers(tmp_path)
+    for _ in range(MAX_WRONG_PAIRING_CODES - 1):
+        await _try(handlers, channel, _wrong(first.code))
+
+    # A new code from the admin: its count starts at zero, so four more wrong tries leave it alive.
+    second = create_pairing_session()
+    save_pairing_session(tmp_path, second)
+    for _ in range(MAX_WRONG_PAIRING_CODES - 1):
+        await _try(handlers, channel, _wrong(second.code))
+    assert load_pairing_session(tmp_path) is not None
+
+    answer = await _try(handlers, channel, second.code)
+    assert answer["status"] == "approved" and answer["device_id"]
+    assert load_pairing_session(tmp_path) is None  # used once
+
+
+@pytest.mark.asyncio
+async def test_too_many_wrong_codes_say_so_in_the_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    session = create_pairing_session()
+    save_pairing_session(tmp_path, session)
+    handlers, channel = _handlers(tmp_path)
+    with caplog.at_level("WARNING"):
+        for _ in range(MAX_WRONG_PAIRING_CODES):
+            await _try(handlers, channel, _wrong(session.code))
+    dropped = [r for r in caplog.records if "Too many wrong device pairing codes" in r.getMessage()]
+    assert len(dropped) == 1 and dropped[0].levelname == "WARNING"

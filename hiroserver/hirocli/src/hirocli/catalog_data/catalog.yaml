@@ -21,24 +21,8 @@ providers:
     docs_url: https://platform.openai.com/docs
     recommended_models:
       chat: openai:gpt-6.1-sol
-      tts: openai:gpt-4o-mini-tts
       stt: openai:gpt-transcribe
       embedding: openai:text-embedding-3-small
-    # Audio speech API — gpt-4o-mini-tts (instructions); tts-1 / tts-1-hd. All end Jan 6, 2027.
-    tts_voices:
-      - { id: alloy, display_name: Alloy }
-      - { id: ash, display_name: Ash }
-      - { id: ballad, display_name: Ballad }
-      - { id: coral, display_name: Coral }
-      - { id: cedar, display_name: Cedar }
-      - { id: echo, display_name: Echo }
-      - { id: fable, display_name: Fable }
-      - { id: marin, display_name: Marin }
-      - { id: nova, display_name: Nova }
-      - { id: onyx, display_name: Onyx }
-      - { id: sage, display_name: Sage }
-      - { id: shimmer, display_name: Shimmer }
-      - { id: verse, display_name: Verse }
     metadata_updated_at: "2026-11-06"
 
   - id: google
@@ -329,58 +313,6 @@ models:
       output_per_1m_tokens: 30.00
       pricing_updated_at: "2026-11-06"
       pricing_source: https://developers.openai.com/api/docs/models/gpt-image-2.6-flare
-
-  # OpenAI speech / TTS. Token fields = vendor list price. estimated_usd_per_1k_chars_speech = table estimate
-  # for ~1k chars of script → speech (gpt-4o-mini: 250 in-tok @ $/MTok + ~6 audio tok per in-tok; tts-1/tts-1-hd: $/M char rate).
-  # All three shut down Jan 6, 2027 and OpenAI has NO /v1/audio/speech successor (its replacement,
-  # gpt-realtime-2.1-mini, is Realtime-API only). Kept until Hiro picks a replacement path.
-  - id: openai:gpt-4o-mini-tts
-    provider_id: openai
-    display_name: GPT-4o mini TTS
-    released_at: "2025-03-20"
-    model_kind: tts
-    modalities: [text, audio_out]
-    features: [streaming]
-    deprecated_since: "2026-10-01"
-    notes: Shuts down Jan 6, 2027 (no Speech-API successor). Supports optional instructions (style); max ~2k input tokens.
-    pricing:
-      input_per_1m_tokens: 0.60
-      output_per_1m_tokens: 12.00
-      estimated_usd_per_1k_chars_speech: 0.018
-      pricing_updated_at: "2026-11-06"
-      pricing_source: https://developers.openai.com/api/docs/pricing
-
-  - id: openai:tts-1
-    provider_id: openai
-    display_name: TTS-1
-    released_at: "2023-11-06"
-    model_kind: tts
-    modalities: [text, audio_out]
-    features: [streaming]
-    deprecated_since: "2026-10-01"
-    notes: Shuts down Jan 6, 2027 (no Speech-API successor). Latency-optimized; no style instructions.
-    pricing:
-      per_character: 0.000015
-      output_per_1m_tokens: 15.00
-      estimated_usd_per_1k_chars_speech: 0.015
-      pricing_updated_at: "2026-11-06"
-      pricing_source: https://developers.openai.com/api/docs/pricing
-
-  - id: openai:tts-1-hd
-    provider_id: openai
-    display_name: TTS-1 HD
-    released_at: "2023-11-06"
-    model_kind: tts
-    modalities: [text, audio_out]
-    features: [streaming]
-    deprecated_since: "2026-10-01"
-    notes: Shuts down Jan 6, 2027 (no Speech-API successor). Higher quality than tts-1; no style instructions.
-    pricing:
-      per_character: 0.00003
-      output_per_1m_tokens: 30.00
-      estimated_usd_per_1k_chars_speech: 0.03
-      pricing_updated_at: "2026-11-06"
-      pricing_source: https://developers.openai.com/api/docs/pricing
 
   # Replaced gpt-4o-transcribe / -mini / -diarize and whisper-1 (all shut down Feb 26, 2027).
   # Billed per minute ($0.0045/min) → per_second; language hint is `languages` (list).

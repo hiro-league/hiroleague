@@ -1,9 +1,10 @@
 """Voice profiles and the uses that point at them (``prefs.voice``, Phase 7b).
 
-A voice profile is a named way to speak: a speech model from the catalog (``google:…-tts``,
-``openai:…``), a voice (OpenAI's named voices; Gemini's studio voices, its voice library, or our own
-designed voices ``voice_…``), a speaking style in plain words, and a speed (OpenAI only). It is
-the speech counterpart of an AI profile (``models_ai.py``).
+A voice profile is a named way to speak: a Gemini speech model from the catalog (``google:…-tts``),
+a voice (Gemini's studio voices, its voice library, or our own designed voices ``voice_…``) and a
+speaking style in plain words. Gemini is the one voice provider: OpenAI's speech models retire on
+January 6, 2027 (a profile on one is moved to Gemini by ``convert_v6``). It is the speech counterpart
+of an AI profile (``models_ai.py``).
 
 - ``profiles`` and ``uses`` are edited by the Catalog's Profiles tab (``save_skip``: the Preferences
   page never sends them), like ``ai.profiles`` / ``ai.uses``.
@@ -30,7 +31,7 @@ VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # "<extension key>:<use id>"; a publisher's key has one dot (acme.weather:summary), domain/extension_keys.py
 _USE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # The providers whose speech the core speaks (catalog provider ids).
-VOICE_PROVIDERS: tuple[str, ...] = ("google", "openai")
+VOICE_PROVIDERS: tuple[str, ...] = ("google",)
 
 
 class VoiceProfile(BaseModel):
@@ -39,14 +40,12 @@ class VoiceProfile(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     # A catalog speech model, "provider:model" (e.g. google:gemini-3.8-flash-tts).
     model: str
-    # OpenAI: a voice name ("sage"); Gemini: a voice id ("kore", "ar-eg-advisor-11", "voice_…").
+    # A Gemini voice id ("kore", "ar-eg-advisor-11", "voice_…").
     voice: str = Field(min_length=1, max_length=128)
     # What the voice is called on the page; kept so a designed voice Google dropped still reads by name.
     voice_label: str = Field(default="", max_length=128)
-    # Tone, pace, accent, emotion in plain words; never read aloud (OpenAI instructions, Gemini style).
+    # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
     style: str = Field(default="", max_length=2000)
-    # OpenAI only (Gemini has no speed); 1 = as the voice speaks.
-    speed: float = Field(default=1.0, ge=0.25, le=4.0)
 
     @field_validator("label")
     @classmethod

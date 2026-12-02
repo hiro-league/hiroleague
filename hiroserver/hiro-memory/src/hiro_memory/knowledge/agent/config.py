@@ -111,8 +111,8 @@ class KnowledgeGraphConfig:
 
     - ``engine``: the retrieval engine (``KnowledgeRetriever``).
     - ``settings``: the settings values for this build (a snapshot).
-    - ``answering_model`` / ``rewrite_model``: called when the step runs; None = no model configured (the answer
-      falls back to a source list, the rewrite is skipped).
+    - ``answering_model`` / ``rewrite_model``: called when the step runs, in a thread (they may read the database);
+      None = no model to run now (the answer falls back to a source list, the rewrite is skipped).
     - ``reranker``: called when the rerank step runs; None = no reranker (retrieval order kept).
     - ``embedder_model``: the dense embedder's model id, for the ledger's model column and pricing.
     - ``graph``: the graph leg; None = no graph (``graph_mode=graphiti`` falls back to the flat leg).

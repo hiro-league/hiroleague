@@ -107,6 +107,9 @@ EmbedSink = Callable[[int, float], None]
 RankSink = Callable[[str, int, float], None]
 # Builds a LangChain chat model from a spec. Injectable so tests skip the network.
 ChatModelBuilder = Callable[[GraphitiModelSpec], BaseChatModel]
+# The spec one call runs with, asked before each call (in a thread: the owner's may read its database). The owner's
+# may move to another model (a fallback) or raise to refuse the call (the core: an AI profile at its limit).
+SpecSource = Callable[[ModelSize], GraphitiModelSpec]
 # Binds a response schema to a model (``with_structured_output(schema, include_raw=True)`` shape).
 # The owner may hand in one that works around provider quirks (the core's
 # ``with_structured_output_compat``); the default is LangChain's own.
@@ -369,6 +372,9 @@ class GraphitiLLMClient(LLMClient):
 
     ``model_builder`` turns a spec into a LangChain chat model: the core's builds it through its
     ``model_factory``, tests pass a stub so no provider/network is required.
+
+    ``spec_source`` (optional) gives the spec each call runs with, asked before the call; without it every call runs
+    with ``medium`` / ``small``. A model is built once per spec and kept.
     """
 
     def __init__(
@@ -379,7 +385,9 @@ class GraphitiLLMClient(LLMClient):
         model_builder: ChatModelBuilder,
         on_usage: UsageSink | None = None,
         structured_output: StructuredOutput | None = None,
+        spec_source: SpecSource | None = None,
     ) -> None:
+        self._spec_source = spec_source
         self._medium_spec = medium
         self._small_spec = small or medium
         # The base class stores model names + tuning for tracing/cache-key use; the
@@ -394,7 +402,7 @@ class GraphitiLLMClient(LLMClient):
             cache=False,
         )
         self._on_usage = on_usage
-        self._cache: dict[ModelSize, BaseChatModel] = {}
+        self._cache: dict[tuple[str, str], BaseChatModel] = {}
 
         self._builder: ChatModelBuilder = model_builder
         self._structured_output = structured_output or _default_structured_output
@@ -402,11 +410,19 @@ class GraphitiLLMClient(LLMClient):
     def _spec_for(self, model_size: ModelSize) -> GraphitiModelSpec:
         return self._small_spec if model_size == ModelSize.small else self._medium_spec
 
-    def _model_for(self, model_size: ModelSize) -> BaseChatModel:
-        cached = self._cache.get(model_size)
+    async def _call_spec(self, model_size: ModelSize) -> GraphitiModelSpec:
+        """The spec this call runs with (``spec_source`` when given; it may raise to refuse the call)."""
+        if self._spec_source is None:
+            return self._spec_for(model_size)
+        return await asyncio.to_thread(self._spec_source, model_size)
+
+    def _model_for(self, spec: GraphitiModelSpec) -> BaseChatModel:
+        # Keyed by the spec's values: a spec source hands a new spec object on every call.
+        key = (spec.model_id, repr(spec.tuning))
+        cached = self._cache.get(key)
         if cached is None:
-            cached = self._builder(self._spec_for(model_size))
-            self._cache[model_size] = cached
+            cached = self._builder(spec)
+            self._cache[key] = cached
         return cached
 
     def _report_usage(
@@ -414,6 +430,7 @@ class GraphitiLLMClient(LLMClient):
         raw: Any,
         model_size: ModelSize,
         *,
+        model_id: str,
         operation: str,
         elapsed_ms: float,
         preview: str = "",
@@ -422,11 +439,11 @@ class GraphitiLLMClient(LLMClient):
             return
         in_tok, out_tok = _usage_from_raw(raw)
         if not in_tok and not out_tok:
-            _warn_zero_usage_once(self._spec_for(model_size).model_id, operation)
+            _warn_zero_usage_once(model_id, operation)
         try:
             self._on_usage(
                 GraphitiLLMUsage(
-                    model_id=self._spec_for(model_size).model_id,
+                    model_id=model_id,
                     model_size=model_size.value,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -446,7 +463,7 @@ class GraphitiLLMClient(LLMClient):
         messages: list[Message],
         output: Any,
         raw: Any,
-        model_size: ModelSize,
+        model_id: str,
         elapsed_ms: float,
     ) -> None:
         """Record this LLM call's full in/out into the active ingest trace (best-effort).
@@ -467,7 +484,7 @@ class GraphitiLLMClient(LLMClient):
                     operation=operation,
                     messages=[{"role": m.role, "content": m.content} for m in messages],
                     output=output,
-                    model_id=self._spec_for(model_size).model_id,
+                    model_id=model_id,
                     elapsed_ms=elapsed_ms,
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -486,7 +503,8 @@ class GraphitiLLMClient(LLMClient):
         # NOTE: per-call ``max_tokens`` from Graphiti is intentionally ignored —
         # the tuning profile (admin-controlled) is the single source of truth for
         # model params (repo rule: no hardcoded/ad-hoc model params).
-        model = self._model_for(model_size)
+        spec = await self._call_spec(model_size)
+        model = self._model_for(spec)
         lc_messages = _to_langchain(messages)
         # The response-model name is the only handle on *which* internal add_episode
         # step this call serves (extract/dedupe/dates/…); the ingest ledger buckets by it.
@@ -509,6 +527,7 @@ class GraphitiLLMClient(LLMClient):
                 self._report_usage(
                     raw,
                     model_size,
+                    model_id=spec.model_id,
                     operation=operation,
                     elapsed_ms=elapsed_ms,
                     # What this step produced — for the Graph-Runs node preview. Dedup
@@ -523,7 +542,7 @@ class GraphitiLLMClient(LLMClient):
                     messages=messages,
                     output=parsed_dump,
                     raw=raw,
-                    model_size=model_size,
+                    model_id=spec.model_id,
                     elapsed_ms=elapsed_ms,
                 )
                 if parsed is None:
@@ -531,7 +550,7 @@ class GraphitiLLMClient(LLMClient):
                     # structured output rather than silently writing nothing.
                     raise ValueError(
                         f"structured output produced no parsed model "
-                        f"(error={parsing_error!r}, model={self._spec_for(model_size).model_id})"
+                        f"(error={parsing_error!r}, model={spec.model_id})"
                     )
                 return parsed_dump
 
@@ -540,6 +559,7 @@ class GraphitiLLMClient(LLMClient):
             self._report_usage(
                 raw,
                 model_size,
+                model_id=spec.model_id,
                 operation=operation,
                 elapsed_ms=elapsed_ms,
             )
@@ -550,7 +570,7 @@ class GraphitiLLMClient(LLMClient):
                 messages=messages,
                 output={"content": content_str},
                 raw=raw,
-                model_size=model_size,
+                model_id=spec.model_id,
                 elapsed_ms=elapsed_ms,
             )
             return {"content": content_str}
@@ -559,7 +579,7 @@ class GraphitiLLMClient(LLMClient):
             # outer retry handles transient server errors; others fail loud.
             log.warning(
                 "❌ graphiti.llm — generate failed · model=%s size=%s",
-                self._spec_for(model_size).model_id,
+                spec.model_id,
                 model_size.value,
                 exc_info=True,
             )
