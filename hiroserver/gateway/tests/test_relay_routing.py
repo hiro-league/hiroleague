@@ -39,7 +39,7 @@ def _frame(target: str | None = None) -> str:
 @pytest.fixture
 def sockets(monkeypatch):
     s = {"server": _Socket(), "phone-a": _Socket(), "phone-b": _Socket()}
-    monkeypatch.setattr(relay, "_registry", dict(s))
+    monkeypatch.setattr(relay, "_registry", {did: [ws] for did, ws in s.items()})
     monkeypatch.setattr(relay, "_device_roles", {"server": AUTH_ROLE_DESKTOP, "phone-a": AUTH_ROLE_DEVICE,
                                                  "phone-b": AUTH_ROLE_DEVICE})
     monkeypatch.setattr(relay, "_allowed_devices", None)

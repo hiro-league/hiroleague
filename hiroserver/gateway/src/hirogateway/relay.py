@@ -67,8 +67,11 @@ _LOG_OUT = "⬆️"
 _HIRO_SERVER = "HiroServer"
 _TEXT_SNIPPET_MAX = 120
 
-# device_id -> websocket
-_registry: Dict[str, ServerConnection] = {}
+# device_id -> its open connections. A device may hold several (two web tabs share one identity; a phone that
+# reconnects before its old socket closes): each relayed frame goes to all of them. HiroServer's own connection
+# (AUTH_ROLE_DESKTOP) stays one: a second is refused, since its plugin once opened several that kept pushing each
+# other out (the March 5, 2026 change, from "replace" to "refuse").
+_registry: Dict[str, list[ServerConnection]] = {}
 _registry_lock = asyncio.Lock()
 
 # device_id -> auth role (AUTH_ROLE_DESKTOP | AUTH_ROLE_DEVICE)
@@ -348,21 +351,28 @@ async def _notify_desktop_device_event(
 
 
 async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> bool:
+    """Add a connection. HiroServer hears "device_connected" at a device's first one only."""
     device_name: str | None = None
     should_notify = False
     async with _registry_lock:
-        if device_id in _registry:
-            old_ws = _registry[device_id]
-            if old_ws is ws:
+        held = _registry.get(device_id)
+        if held:
+            if ws in held:
                 return True
-            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-            log.warning(f"⚠️ Duplicate connection rejected — {label}", device_id=device_id)
-            try:
-                await ws.close(code=WS_CLOSE_DUPLICATE_DEVICE, reason="device already connected")
-            except Exception as exc:
-                log.debug("Could not close the duplicate connection — already gone", device_id=device_id, error=str(exc))
-            return False
-        _registry[device_id] = ws
+            if role == AUTH_ROLE_DESKTOP or _device_roles.get(device_id) == AUTH_ROLE_DESKTOP:
+                log.warning(f"⚠️ Duplicate connection rejected — {_HIRO_SERVER}", device_id=device_id)
+                try:
+                    await ws.close(code=WS_CLOSE_DUPLICATE_DEVICE, reason="device already connected")
+                except Exception as exc:
+                    log.debug("Could not close the duplicate connection — already gone", device_id=device_id, error=str(exc))
+                return False
+            held.append(ws)
+            log.info(
+                f"✅ Device connected again — {_device_label(device_id)} · {len(held)} connections",
+                device_id=device_id, role=role or "?", connections=len(held),
+            )
+            return True
+        _registry[device_id] = [ws]
         if role:
             _device_roles[device_id] = role
         label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
@@ -379,16 +389,26 @@ async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> b
 
 
 async def unregister(device_id: str, ws: ServerConnection) -> None:
+    """Drop a connection. HiroServer hears "device_disconnected" when a device's last one goes."""
     role = ""
     device_name: str | None = None
     async with _registry_lock:
-        if _registry.get(device_id) is ws:
-            _registry.pop(device_id, None)
-            role = _device_roles.pop(device_id, "")
-            # Resolve label before evicting the name so the disconnect log still shows it.
-            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-            device_name = _device_names.pop(device_id, None)
-            log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
+        held = _registry.get(device_id)
+        if held is None or ws not in held:
+            return
+        held.remove(ws)
+        if held:
+            log.info(
+                f"🔌 Device connection closed — {_device_label(device_id)} · {len(held)} left",
+                device_id=device_id, connections=len(held),
+            )
+            return
+        _registry.pop(device_id, None)
+        role = _device_roles.pop(device_id, "")
+        # Resolve label before evicting the name so the disconnect log still shows it.
+        label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
+        device_name = _device_names.pop(device_id, None)
+        log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
     if role == AUTH_ROLE_DEVICE:
         await _notify_desktop_device_event(
             "device_disconnected",
@@ -464,20 +484,23 @@ async def relay_message(sender_id: str, raw: str) -> None:
             if not is_from_server:
                 # A device's frame goes to HiroServer only: a broadcast here once reached every other device,
                 # other family members' phones included. HiroServer mirrors a user message to the devices itself.
-                recipients = [(did, ws) for did, ws in _registry.items() if _device_roles.get(did) == AUTH_ROLE_DESKTOP]
+                recipients = [
+                    (did, ws) for did, held in _registry.items() if _device_roles.get(did) == AUTH_ROLE_DESKTOP
+                    for ws in held
+                ]
                 if not recipients:
                     log.warning(f"⚠️ Message dropped — HiroServer not connected · {kind}")
                     return
             elif target_id:
-                target_ws = _registry.get(target_id)
-                if target_ws is None:
+                # Every connection the device holds gets it (two tabs; a reconnect's old and new socket).
+                recipients = [(target_id, ws) for ws in _registry.get(target_id, [])]
+                if not recipients:
                     log.warning(
                         f"⚠️ Message dropped — target not connected · {kind}",
                     )
                     return
-                recipients = [(target_id, target_ws)]
             else:
-                recipients = [(did, ws) for did, ws in _registry.items() if did != sender_id]
+                recipients = [(did, ws) for did, held in _registry.items() if did != sender_id for ws in held]
 
         for did, ws in recipients:
             try:
@@ -659,8 +682,9 @@ async def _set_allowed_devices(msg: dict[str, object]) -> None:
     _allowed_devices = set(ids)
     async with _registry_lock:
         dropped = [
-            (did, ws) for did, ws in _registry.items()
+            (did, ws) for did, held in _registry.items()
             if _device_roles.get(did) == AUTH_ROLE_DEVICE and did not in _allowed_devices
+            for ws in held
         ]
     log.info("🔐 Paired devices updated", allowed=len(_allowed_devices), cut_off=len(dropped))
     for did, ws in dropped:
