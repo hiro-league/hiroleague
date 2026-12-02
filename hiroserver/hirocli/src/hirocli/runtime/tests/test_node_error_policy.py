@@ -33,7 +33,7 @@ EXPECTED_POLICY: dict[type[LedgerNodeGroup], dict[str, str]] = {
     ContextNodes: {"compose_context": "raise"},
     MemoryNodes: {"memory_recall": "degrade", "memory_out": "raise", "memory_ingest": "degrade"},
     KnowledgeFanoutNodes: {"knowledge_retrieve": "degrade"},
-    LLMNodes: {"call_model": "raise", "tools": "degrade"},
+    LLMNodes: {"call_model": "raise", "last_answer": "raise", "tools": "degrade"},
     TTSNodes: {"tts": "degrade", "finalize": "raise"},
     KnowledgeRetrievalNodes: {
         "rewrite_query": "degrade",

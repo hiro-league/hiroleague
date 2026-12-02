@@ -23,6 +23,7 @@ import contextlib
 import hashlib
 import inspect
 import time
+import uuid
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,8 @@ from hiro_commons.log import Logger, log_scope
 
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from .agent_graph import (
+    GRAPH_ERROR,
+    GRAPH_REPLY_COMPLETED,
     GRAPH_RUN_COMPLETED,
     GRAPH_RUN_FAILED,
     AgentServices,
@@ -44,6 +47,7 @@ from .agent_graph import (
 )
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
+from ..services.ai_ask.usage import JobLimits
 from ..services.ai_usage.from_ledger import usage_person, usage_profile
 from ..tools import rights
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
@@ -76,6 +80,16 @@ log = Logger.get("AGENT")
 # (one indexed query for stale cursors) and keeps the ~12h idle threshold meaningfully timely.
 _IDLE_SWEEP_INTERVAL_S = 3600.0
 
+# The graph's steps in one turn besides its rounds of tools (two steps each): intake, recall, context, the reply,
+# voice and memory, with room to spare. An explicit backstop under LangGraph's own (about 10,000): the cap on tool
+# rounds (chat.max_tool_rounds) is what ends a looping turn; this ends a graph that loops some other way.
+_TURN_STEPS_BESIDES_TOOLS = 30
+
+# What the person reads when a turn is stopped at its time limit (chat.turn_time_limit_s).
+TIME_LIMIT_WORDS = "This took longer than I'm allowed for one answer, so I stopped. Please try again, or ask for less at once."
+# What a tool call left unanswered by a stopped turn reads as in the history (so the next turn's history is whole).
+TIME_LIMIT_TOOL_RESULT = "Not run: the turn was stopped at its time limit."
+
 # Keep the public helpers the old test surface imports.
 __all__ = [
     "AgentManager",
@@ -106,6 +120,34 @@ def _update_text_preview(chunk: Any, field: str) -> str:
         if isinstance(value, dict) and value.get(field):
             return _preview(str(value.get(field) or ""))
     return ""
+
+
+def _reply_is_out(event_name: str, payload: dict[str, Any]) -> bool:
+    """Whether this graph event means the person has their reply (or the canned words for an empty one): the turn's
+    time limit stops counting there, since the memory step after the reply runs on for minutes."""
+    if event_name == GRAPH_REPLY_COMPLETED:
+        return True
+    return event_name == GRAPH_ERROR and payload.get("node") == "memory_out"
+
+
+def _time_limit_closing(messages: list[Any]) -> list[Any]:
+    """What a turn stopped at its time limit adds to its conversation's history, so the next turn reads it whole:
+    a result for every tool call it left unanswered, then the words the person read. Nothing when the history already
+    ends with a reply (the turn was stopped before its question was added)."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    if not messages:
+        return []
+    last = messages[-1]
+    out: list[Any] = []
+    if isinstance(last, AIMessage) and last.tool_calls:
+        out = [
+            ToolMessage(content=TIME_LIMIT_TOOL_RESULT, tool_call_id=str(call.get("id") or call.get("name") or ""))
+            for call in last.tool_calls
+        ]
+    elif not isinstance(last, (HumanMessage, ToolMessage)):
+        return []
+    return [*out, AIMessage(content=TIME_LIMIT_WORDS)]
 
 
 def _preview(value: str) -> str:
@@ -454,15 +496,22 @@ class AgentManager:
         ch = self._load_character_for_channel(character_id)
         system_prompt = effective_character_system_prompt(ch)
         # Phase 7b step 5: the character's AI profiles (in order, each with its fallbacks), else
-        # the chat job's profile (llm.chat_profile).
-        llm_entry = resolve_character_llm(
+        # the chat job's profile (llm.chat_profile). A profile at its limit is passed over for its fallback, as for
+        # an app's ask; the limits read AI usage, so the walk runs off the loop.
+        limits = JobLimits(self._ctx.workspace_path, "chat")
+        llm_entry = await asyncio.to_thread(
+            resolve_character_llm,
             ch.ai_profiles,
             prefs,
             self._ctx.workspace_path,
             credential_store=self._credentials,
+            limits=limits,
         )
         if llm_entry is None:
-            await self._send_no_llm_reply(msg)
+            if limits.stopped:
+                await self._send_limit_reply(msg, limits)
+            else:
+                await self._send_no_llm_reply(msg)
             if persisted_event is not None:
                 persisted_event.set()
             return
@@ -506,6 +555,9 @@ class AgentManager:
             "knowledge_enabled": knowledge_enabled,
             "tools_enabled": tools_enabled,
             "tools_offered": offered,
+            # The limits on this turn: rounds of tools before the last answer, counted from 0
+            "max_tool_rounds": int(prefs.chat.max_tool_rounds),
+            "tool_rounds": 0,
             "routing_metadata": dict(msg.routing.metadata or {}),
             "inbound_envelope": msg.model_dump(mode="json"),
             "transcripts": [],
@@ -524,7 +576,11 @@ class AgentManager:
             ],
             "metadata": {"ledger_run_id": ledger_run_id},
             "configurable": {"thread_id": thread_id, "run_id": ledger_run_id},
+            "recursion_limit": 2 * int(prefs.chat.max_tool_rounds) + _TURN_STEPS_BESIDES_TOOLS,
         }
+        # The time the turn has for its reply (chat.turn_time_limit_s); it stops counting once the reply is out.
+        time_limit_s = float(prefs.chat.turn_time_limit_s)
+        deadline = asyncio.timeout(time_limit_s)
 
         # Register per-run state slot for the subscriber. ``persisted_event``
         # is signaled by the subscriber once persist_inbound completes.
@@ -573,35 +629,39 @@ class AgentManager:
         profile_token = usage_profile.set((llm_entry.profile_id, llm_entry.profile_name))
         t0 = time.perf_counter()
         try:
-            async for stream_mode, chunk in compiled.astream(
-                initial_state,
-                config=config,
-                stream_mode=["updates", "custom"],
-            ):
-                if stream_mode == "custom":
-                    event_name = chunk.get("event")
-                    payload = chunk.get("payload") or {}
-                    if isinstance(event_name, str):
-                        if event_name == GRAPH_RUN_COMPLETED:
-                            terminal_status = "completed"
-                            terminal_decision = "completed"
-                            terminal_detail = "text_reply"
-                            terminal_error = ""
-                        elif event_name == GRAPH_RUN_FAILED:
-                            terminal_status = "failed"
-                            terminal_decision = "failed"
-                            terminal_detail = str(
-                                payload.get("code") or "reply_generation_failed"
+            async with deadline:
+                async for stream_mode, chunk in compiled.astream(
+                    initial_state,
+                    config=config,
+                    stream_mode=["updates", "custom"],
+                ):
+                    if stream_mode == "custom":
+                        event_name = chunk.get("event")
+                        payload = chunk.get("payload") or {}
+                        if isinstance(event_name, str):
+                            if _reply_is_out(event_name, payload):
+                                # The person has the reply: the time limit is for the reply (the memory step runs on)
+                                deadline.reschedule(None)
+                            if event_name == GRAPH_RUN_COMPLETED:
+                                terminal_status = "completed"
+                                terminal_decision = "completed"
+                                terminal_detail = "text_reply"
+                                terminal_error = ""
+                            elif event_name == GRAPH_RUN_FAILED:
+                                terminal_status = "failed"
+                                terminal_decision = "failed"
+                                terminal_detail = str(
+                                    payload.get("code") or "reply_generation_failed"
+                                )
+                                terminal_error = terminal_detail
+                            await self._comm.graph_subscriber.dispatch(
+                                msg, event_name, payload,
                             )
-                            terminal_error = terminal_detail
-                        await self._comm.graph_subscriber.dispatch(
-                            msg, event_name, payload,
-                        )
-                elif stream_mode == "updates":
-                    input_preview = input_preview or _update_text_preview(chunk, "user_text")
-                    output_preview = output_preview or _update_text_preview(chunk, "reply_text")
-                # ``updates`` chunks are useful for fineinfo only; per-node
-                # human-first lines are emitted by the nodes themselves.
+                    elif stream_mode == "updates":
+                        input_preview = input_preview or _update_text_preview(chunk, "user_text")
+                        output_preview = output_preview or _update_text_preview(chunk, "reply_text")
+                    # ``updates`` chunks are useful for fineinfo only; per-node
+                    # human-first lines are emitted by the nodes themselves.
         except asyncio.CancelledError:
             terminal_status = "cancelled"
             terminal_decision = "cancelled"
@@ -611,23 +671,37 @@ class AgentManager:
         except Exception as exc:
             terminal_status = "failed"
             terminal_decision = "failed"
-            terminal_detail = "reply_generation_failed"
-            terminal_error = _error_slug(exc)
-            log.error(
-                "❌ graph failed — %s · %s",
-                peer, comm_kind(msg),
-                error=str(exc), exc_info=True,
-            )
-            await self._comm.graph_subscriber.dispatch(
-                msg,
-                GRAPH_RUN_FAILED,
-                {
-                    "inbound_id": msg.routing.id,
-                    "chat_channel_id": channel_id,
-                    "code": "reply_generation_failed",
-                    "message": "I couldn't finish generating a reply.",
-                },
-            )
+            if isinstance(exc, TimeoutError) and deadline.expired():
+                # Expected: the turn is stopped at its time limit. The person is told, and the history is left whole.
+                terminal_detail = terminal_error = "time_limit"
+                log.warning(
+                    f"⏱️ Turn stopped at its time limit — {peer} · {comm_kind(msg)} · {time_limit_s:g} s",
+                    **comm_extras(
+                        msg,
+                        thread_id=thread_id,
+                        limit_s=time_limit_s,
+                        elapsed_ms=int((time.perf_counter() - t0) * 1000),
+                    ),
+                )
+                await self._close_turn_at_time_limit(compiled, msg, thread_id, channel_id)
+            else:
+                terminal_detail = "reply_generation_failed"
+                terminal_error = _error_slug(exc)
+                log.error(
+                    "❌ graph failed — %s · %s",
+                    peer, comm_kind(msg),
+                    error=str(exc), exc_info=True,
+                )
+                await self._comm.graph_subscriber.dispatch(
+                    msg,
+                    GRAPH_RUN_FAILED,
+                    {
+                        "inbound_id": msg.routing.id,
+                        "chat_channel_id": channel_id,
+                        "code": "reply_generation_failed",
+                        "message": "I couldn't finish generating a reply.",
+                    },
+                )
         finally:
             if accumulator is not None:
                 accumulator.sink.write_run_row(
@@ -841,13 +915,18 @@ class AgentManager:
                 )
             )
         ch = self._load_character_for_channel(character_id)
-        llm_entry = resolve_character_llm(
+        limits = JobLimits(self._ctx.workspace_path, "chat")
+        llm_entry = await asyncio.to_thread(
+            resolve_character_llm,
             ch.ai_profiles,
             self._current_preferences(),
             self._ctx.workspace_path,
             credential_store=self._credentials,
+            limits=limits,
         )
         if llm_entry is None:
+            if limits.stopped:
+                raise RuntimeError(f"{ch.name}'s AI limit is used: {limits.words()}")
             raise RuntimeError(f"{ch.name} has no chat model set")
         model = create_chat_model(
             llm_entry.model_id,
@@ -910,6 +989,67 @@ class AgentManager:
         log.info(
             "⬆️ Fallback reply enqueued — %s · no_chat_llm",
             comm_peer_label(msg, self._ctx),
+        )
+
+    async def _close_turn_at_time_limit(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int) -> None:
+        """A turn stopped at its time limit ends cleanly: the person reads that it took too long (a reply, kept in the
+        conversation), the run is marked failed, and Hiro's history is left whole for the next turn.
+
+        LangGraph starts the next turn from the last step it saved, so what the stopped step was doing is dropped; the
+        saved history may still end with a tool call that has no result, which the next turn's model call would refuse.
+        ``_time_limit_closing`` adds that result and the words, written as the graph's last node (as
+        ``append_sent_message`` does), so nothing is left pending. The memory step never runs before the reply, so a
+        stopped turn leaves its memory window waiting for the next one."""
+        reply_id = f"reply-{uuid.uuid4()}"  # as memory_out names a reply
+        await self._comm.graph_subscriber.dispatch(
+            msg,
+            GRAPH_REPLY_COMPLETED,
+            {
+                "inbound_id": msg.routing.id,
+                "chat_channel_id": channel_id,
+                "thread_id": thread_id,
+                "reply_id": reply_id,
+                "reply_text": TIME_LIMIT_WORDS,
+            },
+        )
+        await self._comm.graph_subscriber.dispatch(
+            msg,
+            GRAPH_RUN_FAILED,
+            {
+                "inbound_id": msg.routing.id,
+                "chat_channel_id": channel_id,
+                "code": "time_limit",
+                "message": TIME_LIMIT_WORDS,
+            },
+        )
+        thread = {"configurable": {"thread_id": thread_id}}
+        try:
+            snapshot = await compiled.aget_state(thread)
+            closing = _time_limit_closing(list((snapshot.values or {}).get("messages") or []))
+            if closing:
+                await compiled.aupdate_state(thread, {"messages": closing}, as_node="finalize")
+        except Exception as exc:
+            # The person has their words; a history left with an unanswered tool call fails the next turn, so say it.
+            log.error(
+                "❌ History not closed after the time limit — the next turn may fail",
+                thread_id=thread_id,
+                error=str(exc),
+                exc_info=True,
+            )
+
+    async def _send_limit_reply(self, msg: UnifiedMessage, limits: JobLimits) -> None:
+        """Every AI profile the turn could run on is at its limit: the person reads which, and when it frees."""
+        from .graph_event_subscriber import _build_reply_envelope
+
+        reply = _build_reply_envelope(
+            msg,
+            f"I can't answer right now: my AI limit is used ({limits.words()}).",
+            reply_id="",
+        )
+        await self._comm.enqueue_outbound(reply)
+        log.info(
+            f"⬆️ Fallback reply enqueued — {comm_peer_label(msg, self._ctx)} · ai_limit",
+            passed_over=limits.passed_over,
         )
 
     async def _send_build_failed_reply(self, msg: UnifiedMessage) -> None:
