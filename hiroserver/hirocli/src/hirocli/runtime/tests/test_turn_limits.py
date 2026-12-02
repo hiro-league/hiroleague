@@ -174,17 +174,19 @@ class FakeSubscriber:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, Any]]] = []
 
-    def begin_run(self, inbound_id: str) -> None: ...
+    def begin_run(self, inbound: Any, inbound_pk: int | None) -> None: ...
 
     def end_run(self, inbound_id: str) -> None: ...
-
-    def attach_persisted_event(self, inbound_id: str, event: Any) -> None: ...
 
     async def dispatch(self, msg: Any, event_name: str, payload: dict[str, Any]) -> None:
         self.events.append((event_name, payload))
 
     def payloads(self, name: str) -> list[dict[str, Any]]:
         return [p for n, p in self.events if n == name]
+
+
+async def _dropped(_msg: Any) -> None:
+    """An outbound queue that keeps nothing (a test that reads what is sent sets its own)."""
 
 
 def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_limit_s: float) -> tuple[Any, FakeSubscriber]:
@@ -195,7 +197,7 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     ctx = SimpleNamespace(
         workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda device_id: device_id)
     )
-    mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber))
+    mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber, enqueue_outbound=_dropped))
     mgr._graph = graph
     monkeypatch.setattr(mgr, "_current_preferences", lambda: prefs)
     monkeypatch.setattr(mgr, "_resolve_thread_character", lambda msg: ("t-1", 1, "hiro", get_default_user_id(tmp_path)))
@@ -231,7 +233,7 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=0.3)
     monkeypatch.setattr(am, "tools_offered", lambda *a: ["hanging_tool"])
 
-    await mgr._handle_inner(_inbound(), persisted_event=None)
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
 
     # The person reads that it took too long, and the run is marked failed with the time limit.
     replies = subscriber.payloads(GRAPH_REPLY_COMPLETED)
@@ -251,7 +253,7 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     # The next turn on the same conversation reads the history and answers.
     subscriber.events.clear()
     monkeypatch.setattr(am, "tools_offered", lambda *a: [])
-    await mgr._handle_inner(_inbound("and now?"), persisted_event=None)
+    await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["next turn's reply"]
 
 
@@ -264,7 +266,7 @@ async def test_the_time_limit_stops_counting_once_the_reply_is_out(tmp_path: Pat
                                 memory=memory, checkpointer=InMemorySaver())
     mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=0.3)
 
-    await mgr._handle_inner(_inbound("hi"), persisted_event=None)
+    await mgr._handle_inner(_inbound("hi"), inbound_pk=None)
 
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["hello"]
     assert not subscriber.payloads(GRAPH_RUN_FAILED)
@@ -303,7 +305,7 @@ async def test_a_chat_turn_whose_profiles_are_at_their_limit_tells_the_person(tm
 
     monkeypatch.setattr("hirocli.domain.preferences.resolve_character_llm", all_at_their_limit)
 
-    await mgr._handle_inner(_inbound(), persisted_event=None)
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
 
     assert [m.content[0].body for m in sent] == [
         "I can't answer right now: my AI limit is used (Main: its $1 for today is used (again after midnight))."

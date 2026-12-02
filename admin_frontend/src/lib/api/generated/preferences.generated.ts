@@ -241,6 +241,10 @@ export type ToolRoundsPerTurn = number;
  * Seconds Hiro may take to reply before the turn is stopped and the person is told.
  */
 export type TimeLimitPerAnswerS = number;
+/**
+ * An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.
+ */
+export type AnswerMessagesSentWithinMin = number;
 export type PreferredAnsweringLanguage = string;
 export type Label1 = string;
 export type Locked1 = boolean;
@@ -530,6 +534,7 @@ export interface ChatPreferences {
   tools_enabled: EnableAgentToolsInChat;
   max_tool_rounds: ToolRoundsPerTurn;
   turn_time_limit_s: TimeLimitPerAnswerS;
+  answer_window_min: AnswerMessagesSentWithinMin;
   preferred_answering_language: PreferredAnsweringLanguage;
 }
 export interface ImageProfiles {

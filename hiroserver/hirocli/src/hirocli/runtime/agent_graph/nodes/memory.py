@@ -17,6 +17,7 @@ import time
 import uuid
 from typing import Any
 
+from hiro_commons import tasks
 from hiro_commons.log import Logger
 from langgraph.types import RetryPolicy, StreamWriter
 
@@ -27,6 +28,7 @@ from ..events import (
     GRAPH_MEMORY_STORED,
     GRAPH_REPLY_COMPLETED,
 )
+from ..after_turn import after_turn
 from ..graph_kit import IDENTITY_PEER_KEYS, emit
 from hiro_memory.replies import normalize_reply_content
 from hiro_memory.ledger import current_entry, graph_logged, observe, record_child, substep_scope
@@ -56,6 +58,10 @@ def _serialize_knowledge_sources(sources: list[Any]) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def _no_stream(_chunk: Any) -> None:
+    """The stream writer of work that outlives its run: nobody reads its events."""
 
 
 class MemoryNodes(NodeGroup):
@@ -351,7 +357,19 @@ class MemoryNodes(NodeGroup):
         if not reply_text or not reply_id:
             observe(decision=("skipped", "no_reply"), output="stored: 0; no reply")
             return {}
-        await self._store_turn_memory(state, writer, reply_text, reply_id)
+        pending = after_turn.get()
+        if pending is None:
+            await self._store_turn_memory(state, writer, reply_text, reply_id)
+            return {}
+        # A turn the agent manager runs: the work goes on after the turn (after_turn.py), so the conversation's next
+        # turn doesn't wait for it and this run's last save of the history comes before the next turn's. It keeps
+        # this step's ledger place (the task copies the context), so Graphiti's rows still nest under it; its outcome
+        # is its log line, as no stream reads its events once the run has ended.
+        observe(decision=("stored", "after_turn"), output="stored after the turn")
+        pending.append(tasks.keep(
+            self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id),
+            name=f"memory-after-turn-{state.get('inbound_id', '')}",
+        ))
         return {}
 
     def _reply_knowledge_sources(self, state: GraphState) -> list[dict[str, Any]]:
@@ -437,6 +455,9 @@ class MemoryNodes(NodeGroup):
                     current_reply_id=reply_id,
                     current_reply_text=reply_text,
                     current_reply_at=utc_iso(utc_now()),
+                    # The turn's own message: a conversation's first window starts at it, though later messages may be
+                    # saved already (they arrive while this turn runs, and wait their turn)
+                    current_message_id=str(state.get("inbound_id") or ""),
                     ledger_sink=self._ledger_sink,
                 )
             except Exception as exc:

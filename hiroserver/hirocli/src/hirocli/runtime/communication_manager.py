@@ -87,18 +87,15 @@ class CommunicationManager:
         self,
         data: dict[str, Any],
         *,
-        await_message_flow: bool = False,
         person_id: str | None = None,
     ) -> None:
         """The extension manager's chat handler (relayed chat lands here).
 
-        ``await_message_flow=True`` blocks until the inbound persistence
-        subscriber has run for ``message`` payloads. Used by synthetic
-        injectors (Admin UI / CLI ``message_send``) so a follow-up HTTP
-        refresh sees the persisted row. ``person_id`` is the writer such an
-        injector hands in (Permissions phase 3): never read from the message.
+        A chat ``message`` is saved before this returns, so a synthetic injector's (Admin UI / CLI ``message_send``)
+        follow-up HTTP refresh sees the row. ``person_id`` is the writer such an injector hands in (Permissions phase
+        3): never read from the message.
         """
-        await self._inbound.receive(data, await_message_flow=await_message_flow, person_id=person_id)
+        await self._inbound.receive(data, person_id=person_id)
 
     async def enqueue_outbound(self, msg: UnifiedMessage) -> None:
         """Place a message on the outbound queue."""
@@ -117,16 +114,10 @@ class CommunicationManager:
         self,
         msg: UnifiedMessage,
         *,
-        await_persisted: bool,
+        inbound_pk: int | None,
     ) -> None:
-        """Hand a validated inbound message to the agent graph.
-
-        ``await_persisted=True`` blocks until the inbound persistence
-        subscriber finishes (used by ``message_send``). The graph keeps
-        running in the background after the event fires.
-        """
-        import asyncio
-
+        """Hand a saved inbound message to the agent graph, which runs in the background. ``inbound_pk`` is its row
+        (None when it could not be saved)."""
         if self._agent_manager is None:
             log.error(
                 "❌ AgentManager not attached — message dropped",
@@ -134,16 +125,7 @@ class CommunicationManager:
             )
             return
 
-        if not await_persisted:
-            tasks.keep(
-                self._agent_manager.handle(msg),
-                name=f"agent-{msg.routing.id}",
-            )
-            return
-
-        persisted = asyncio.Event()
         tasks.keep(
-            self._agent_manager.handle(msg, persisted_event=persisted),
+            self._agent_manager.handle(msg, inbound_pk=inbound_pk),
             name=f"agent-{msg.routing.id}",
         )
-        await persisted.wait()

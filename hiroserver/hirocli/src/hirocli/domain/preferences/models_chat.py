@@ -12,6 +12,8 @@ DEFAULT_MAX_HISTORY_MESSAGES = 6
 # The limits on one turn of Hiro (ChatPreferences notes).
 DEFAULT_MAX_TOOL_ROUNDS = 10
 DEFAULT_TURN_TIME_LIMIT_S = 120
+# The window a message is answered in (ChatPreferences notes).
+DEFAULT_ANSWER_WINDOW_MIN = 10
 
 
 class ChatPreferences(BaseModel):
@@ -59,6 +61,17 @@ class ChatPreferences(BaseModel):
         le=1800,
         title="Time limit per answer (s)",
         description="Seconds Hiro may take to reply before the turn is stopped and the person is told.",
+    )
+    # How old a message may be when Hiro can answer it (Michel, Dec 3, 2026). Older ones, such as WhatsApp messages
+    # held while the core was off, are not answered: each conversation gets one notice of what was missed, and the
+    # person sends again what they still need. Advanced: the right value comes from real use.
+    answer_window_min: int = pref_field(
+        advanced=True,
+        default=DEFAULT_ANSWER_WINDOW_MIN,
+        ge=1,
+        le=1440,
+        title="Answer messages sent within (min)",
+        description="An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
     )
     # Placeholder until a real per-character/per-chat language setting exists; chat retrieval does
     # not constrain answer language today (the persona decides). Kept so it can be threaded later.
