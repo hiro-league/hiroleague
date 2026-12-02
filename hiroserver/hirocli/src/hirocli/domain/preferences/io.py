@@ -7,7 +7,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from hiro_commons import files
 from hiro_commons.constants.storage import PREFERENCES_FILENAME
+from pydantic import ValidationError
 
 from ..events import DomainEvent, DomainEventType, get_domain_event_bus
 from .defaults import PROMPT_DEFAULTS
@@ -53,7 +55,11 @@ def load_preferences(workspace_path: Path) -> WorkspacePreferences:
         # (embedding and reranker profiles); a v5 file validates exactly as before.
         if '"version"' not in text or _raw_version(text) < 5:
             return _load_converting(workspace_path, text)
-        return WorkspacePreferences.model_validate_json(text)
+        try:
+            return WorkspacePreferences.model_validate_json(text)
+        except ValidationError as exc:
+            # A broken file is an error that is shown, never a reset to defaults the next save would write over it.
+            raise files.BrokenFileError(f, _first_error(exc)) from exc
     # Missing file: use structural defaults and persist so the workspace always has a real prefs file.
     prefs = WorkspacePreferences()
     save_preferences(workspace_path, prefs)
@@ -65,6 +71,14 @@ def load_preferences(workspace_path: Path) -> WorkspacePreferences:
         },
     )
     return prefs
+
+
+def _first_error(exc: ValidationError) -> str:
+    errors = exc.errors()
+    if not errors:
+        return str(exc)
+    where = ".".join(str(p) for p in errors[0].get("loc", ()))
+    return f"{where}: {errors[0].get('msg')}" if where else str(errors[0].get("msg"))
 
 
 def _raw_version(text: str) -> int:
@@ -119,13 +133,11 @@ def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
 
 
 def _write_preferences_file(workspace_path: Path, prefs: WorkspacePreferences) -> None:
-    """Dump ``prefs`` to preferences.json (prompts at their default pruned, see below)."""
-    workspace_path.mkdir(parents=True, exist_ok=True)
+    """Dump ``prefs`` to preferences.json (prompts at their default pruned, see below), saved safely: a new file
+    swapped in, the previous one kept as preferences.json.bak (``hiro_commons.files``)."""
     data = prefs.model_dump(mode="json")
     _prune_default_prompts(data)
-    preferences_file(workspace_path).write_text(
-        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8",
-    )
+    files.write_text(preferences_file(workspace_path), json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def _prune_default_prompts(data: dict[str, Any]) -> None:

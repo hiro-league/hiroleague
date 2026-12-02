@@ -46,6 +46,7 @@ from hiro_commons.ports import port_free
 from hiro_commons.constants.storage import REGISTRY_FILENAME
 
 from ..constants import APP_NAME, ENV_DATA_DIR, ENV_WORKSPACE
+from hiro_commons import files
 from hiro_commons.log import Logger
 
 log = Logger.get("WORKSPACE")
@@ -152,20 +153,23 @@ def _read_registry(rp: Path) -> str | None:
 
 
 def load_registry() -> WorkspaceRegistry:
+    """The registry; an empty one only when there is no file yet. A broken file raises: an empty registry would make
+    a new workspace with a new id, which orphans every stored key, and the next save would write over the real one."""
     rp = registry_path()
     text = _read_registry(rp)
-    if text is not None:
-        try:
-            return WorkspaceRegistry.model_validate_json(text)
-        except Exception as exc:
-            log.warning("Could not read the workspace registry — using an empty one", path=str(rp), error=str(exc), exc_info=True)
-    return WorkspaceRegistry()
+    if text is None:
+        return WorkspaceRegistry()
+    try:
+        return WorkspaceRegistry.model_validate_json(text)
+    except ValueError as exc:  # pydantic's ValidationError, for bad JSON too
+        broken = files.BrokenFileError(rp, str(exc).splitlines()[0])
+        log.error(f"❌ Workspace registry unreadable — {broken}", path=str(rp))
+        raise WorkspaceError(str(broken)) from exc
 
 
 def save_registry(registry: WorkspaceRegistry) -> None:
-    rp = registry_path()
-    rp.parent.mkdir(parents=True, exist_ok=True)
-    rp.write_text(registry.model_dump_json(indent=2), encoding="utf-8")
+    """Saved safely: a new file swapped in, the previous one kept (``hiro_commons.files``)."""
+    files.write_text(registry_path(), registry.model_dump_json(indent=2))
 
 
 # ---------------------------------------------------------------------------

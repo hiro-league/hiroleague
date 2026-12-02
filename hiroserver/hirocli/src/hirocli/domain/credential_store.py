@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import keyring
+from hiro_commons import files
 from hiro_commons.log import Logger
 from keyring.errors import PasswordDeleteError
 from pydantic import BaseModel, Field
@@ -124,19 +125,16 @@ class CredentialStore:
             return ProvidersDocument()
         try:
             return ProvidersDocument.model_validate_json(path.read_text(encoding="utf-8"))
-        except Exception:
-            logger.exception(
-                "❌ Failed to load the credentials index — workspace · resetting empty document",
-            )
-            return ProvidersDocument()
+        except ValueError as exc:  # pydantic's ValidationError, for bad JSON too
+            # Never an empty index: every provider would look unset, and the next save would write over the real one.
+            broken = files.BrokenFileError(path, str(exc).splitlines()[0])
+            logger.error(f"❌ Credentials index unreadable — {broken}")
+            raise broken from exc
 
     def _save_doc(self) -> None:
+        # Saved safely: a new file swapped in, the previous one kept (hiro_commons.files). No secret is in it.
         path = self.providers_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            self._doc.model_dump_json(indent=2),
-            encoding="utf-8",
-        )
+        files.write_text(path, self._doc.model_dump_json(indent=2))
         self._providers_mtime_ns = _providers_file_mtime_ns(path)
         _publish_providers_changed(self._workspace_path, reason="credential_store_save")
 
