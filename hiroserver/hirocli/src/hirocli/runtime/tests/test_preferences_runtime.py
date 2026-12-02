@@ -126,7 +126,7 @@ def test_runtime_update_migrates_saved_version_to_current_schema(tmp_path) -> No
 
     runtime.update("chat.max_messages", 7)
 
-    assert load_preferences(tmp_path).version == 5
+    assert load_preferences(tmp_path).version == 6
 
 
 def test_a_use_of_a_publishers_app_keeps_its_dotted_key_whole(tmp_path) -> None:

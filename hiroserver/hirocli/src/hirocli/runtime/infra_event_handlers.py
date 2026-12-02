@@ -7,6 +7,8 @@ manager's one event registry (open to channel plugins only).
 
 from __future__ import annotations
 
+import asyncio
+import hmac
 import json
 import uuid
 from datetime import UTC, datetime
@@ -17,11 +19,12 @@ from hiro_commons.log import Logger
 
 from hirocli.constants import DEVICE_ID_PREFIX, DEVICE_ID_SUFFIX_LENGTH
 from hirocli.domain.config import mark_connected, mark_disconnected
-from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME, MAX_WRONG_PAIRING_CODES
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.extensions import KIND_CHANNEL
 from hirocli.domain.pairing import (
     ApprovedDevice,
+    PairingSession,
     clear_pairing_session,
     load_pairing_session,
     paired_device_ids,
@@ -45,6 +48,8 @@ class InfraEventHandlers:
         self._ctx = ctx
         self._extensions: ExtensionManager | None = None
         self._resource_change_broadcaster: ResourceChangeBroadcaster | None = None
+        # Wrong tries at the current device pairing code: (the code's created_at, count). A new code starts at 0.
+        self._wrong_codes: tuple[datetime, int] | None = None
 
     def set_extension_manager(self, manager: ExtensionManager) -> None:
         self._extensions = manager
@@ -156,7 +161,8 @@ class InfraEventHandlers:
             )
             return
 
-        session = load_pairing_session(self._ctx.workspace_path)
+        workspace = self._ctx.workspace_path
+        session = await asyncio.to_thread(load_pairing_session, workspace)
         if session is None:
             await self._extensions.send_event_to_channel(
                 "devices", "pairing_response",
@@ -164,7 +170,8 @@ class InfraEventHandlers:
             )
             return
 
-        if (not session.is_valid()) or (session.code != pairing_code):
+        if (not session.is_valid()) or not hmac.compare_digest(session.code.encode(), pairing_code.encode()):
+            await self._count_wrong_code(session)
             await self._extensions.send_event_to_channel(
                 "devices", "pairing_response",
                 {"request_id": request_id, "status": "rejected", "reason": "pairing_code_invalid_or_expired"},
@@ -203,7 +210,8 @@ class InfraEventHandlers:
                 person_id=session.person_id,
             ),
         )
-        clear_pairing_session(self._ctx.workspace_path)
+        await asyncio.to_thread(clear_pairing_session, workspace)
+        self._wrong_codes = None
         # The gateway must list the new device before the device signs in with its pass, a moment after this answer.
         await self.send_allowed_devices()
         await self._extensions.send_event_to_channel(
@@ -215,6 +223,19 @@ class InfraEventHandlers:
                 "attestation": attestation,
             },
         )
+
+    async def _count_wrong_code(self, session: PairingSession) -> None:
+        """A wrong try at a live code: after ``MAX_WRONG_PAIRING_CODES`` of them the code dies, as an app's does
+        (``ExtensionManager``), so the 6-digit code can't be guessed in its 5 minutes. The person asks for a new one."""
+        if not session.is_valid():
+            return  # an expired code is dead already
+        tries = self._wrong_codes[1] if self._wrong_codes and self._wrong_codes[0] == session.created_at else 0
+        tries += 1
+        self._wrong_codes = (session.created_at, tries)
+        if tries >= MAX_WRONG_PAIRING_CODES:
+            await asyncio.to_thread(clear_pairing_session, self._ctx.workspace_path)
+            self._wrong_codes = None
+            log.warning(f"⚠️ Too many wrong device pairing codes — the code was dropped after {tries} tries")
 
     async def handle_gateway_connected(self, _extension_id: str, _event: str, data: dict[str, Any]) -> None:
         gateway_url = str(data.get("gateway_url") or self._ctx.config.gateway_url)

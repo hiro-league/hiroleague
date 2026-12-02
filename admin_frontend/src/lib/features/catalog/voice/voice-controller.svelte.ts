@@ -1,6 +1,6 @@
 /**
  * Catalog → Profiles → Voice profiles (Phase 7b): the voice profiles, what a profile can use (models,
- * OpenAI's voices, sound tags), the extensions' voice uses, and the family members a take can be sent to.
+ * sound tags), the extensions' voice uses, and the family members a take can be sent to.
  *
  * Profiles are saved through the preferences API (`voice.profiles.<id>`), like AI profiles; deleting one
  * writes the whole map and clears the uses that pointed at it.
@@ -44,8 +44,7 @@ export const fieldsOf = (r: VoiceProfileRow): VoiceProfileFields => ({
   model: r.model,
   voice: r.voice,
   voice_label: r.voice_label,
-  style: r.style,
-  speed: r.speed
+  style: r.style
 });
 
 export class VoiceController {
@@ -57,7 +56,7 @@ export class VoiceController {
   error = $state<string | null>(null);
   /** Phase 7b step 5: the voice profile Hiro speaks its replies with (null = none). */
   hiroProfile = $state<string | null>(null);
-  /** The catalog's speech models (Google and OpenAI) for the editor's model picker. Loaded here, like the AI
+  /** The catalog's speech models (Gemini's: the one voice provider) for the editor's model picker. Loaded here, like the AI
    *  controller's chat models: the Catalog page's own model list only loads on its Models tab and follows that
    *  tab's filters, so the picker was empty when the page opened on Profiles. */
   speechModels = $state<CatalogModelRow[]>([]);
@@ -83,7 +82,7 @@ export class VoiceController {
       listCatalogModels({ model_kind: 'tts' }).catch(() => null)
     ]);
     if (speech)
-      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && /^(google|openai):/.test(m.id));
+      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && m.id.startsWith('google:'));
     this.speechModelsLoaded = true;
     if (prefs) this.hiroProfile = prefs.preferences.voice?.hiro_profile ?? null;
     this.loading = false;

@@ -34,10 +34,10 @@ def test_bundled_catalog_loads() -> None:
     assert cat.get_model("openai:gpt-6-astra") is not None
     assert cat.get_model("openai:gpt-image-2.6-sunburst") is not None
     assert cat.get_model("openai:gpt-transcribe") is not None
+    # OpenAI's speech models retire on January 6, 2027: Gemini is the one voice provider.
     openai = cat.get_provider("openai")
-    assert openai is not None and len(openai.tts_voices) >= 10
-    assert cat.get_model("openai:tts-1") is not None
-    assert cat.get_model("openai:tts-1-hd") is not None
+    assert openai is not None and openai.tts_voices == [] and "tts" not in cat.suggested_defaults("openai")
+    assert not [m.id for m in cat.list_models(model_kind="tts") if not m.id.startswith("google:")]
     google = cat.get_provider("google")
     assert google is not None and len(google.tts_voices) >= 25
     assert any(v.id == "Kore" for v in google.tts_voices)
@@ -361,34 +361,6 @@ def test_gemini_flash_cost_uses_cached_input_rate() -> None:
     assert first.estimated_total + second.estimated_total == pytest.approx(0.0040089)
 
 
-def test_estimate_tts_usage_cost_openai_character_priced() -> None:
-    cat = get_model_catalog()
-
-    estimate = cat.estimate_tts_usage_cost(
-        provider_id="openai",
-        model_id="tts-1",
-        input_characters=1_000,
-    )
-
-    assert estimate.currency == "USD"
-    assert estimate.pricing_available is True
-    assert estimate.estimated_total == pytest.approx(0.015)
-
-
-def test_estimate_tts_usage_cost_openai_mini_uses_tokens_and_audio_seconds() -> None:
-    cat = get_model_catalog()
-
-    estimate = cat.estimate_tts_usage_cost(
-        provider_id="openai",
-        model_id="gpt-4o-mini-tts",
-        input_text_tokens=250,
-        generated_audio_seconds=48,
-    )
-
-    assert estimate.pricing_available is True
-    assert estimate.estimated_total == pytest.approx(0.01215)
-
-
 def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
     cat = get_model_catalog()
 
@@ -407,15 +379,11 @@ def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
 def test_estimate_tts_usage_cost_unsupported_provider_is_unpriced() -> None:
     cat = get_model_catalog()
 
-    estimate = cat.estimate_tts_usage_cost(
-        provider_id="other",
-        model_id="voice",
-        input_characters=1_000,
-    )
-
-    assert estimate.pricing_available is False
-    assert estimate.estimated_total == 0
-    assert estimate.reason == "unsupported_tts_provider"
+    for provider, model in (("other", "voice"), ("openai", "tts-1")):
+        estimate = cat.estimate_tts_usage_cost(provider_id=provider, model_id=model, input_characters=1_000)
+        assert estimate.pricing_available is False
+        assert estimate.estimated_total == 0
+        assert estimate.reason == "unsupported_tts_provider"
 
 
 def test_estimate_token_usage_cost_reports_missing_pricing(tmp_path: Path) -> None:

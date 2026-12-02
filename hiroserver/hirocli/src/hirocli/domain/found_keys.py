@@ -13,10 +13,10 @@ whole hold is deleted. Nothing held is used before it is picked.
 from __future__ import annotations
 
 import json
-import os
-import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from hiro_commons import files
 
 FOLDER = "setup"
 FILENAME = "found_keys.json"
@@ -35,13 +35,9 @@ def _path(workspace_path: Path) -> Path:
 
 def hold(workspace_path: Path, keys: list[FoundKey]) -> None:
     """Hold what the install found, replacing anything held before."""
-    path = _path(workspace_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps([asdict(k) for k in keys]), encoding="utf-8")
-    if sys.platform != "win32":
-        os.chmod(temp, 0o600)  # the service's account alone (a Windows workspace's folder is the service's own)
-    temp.replace(path)
+    # Saved safely, with no copy kept (secrets); the service's account alone may read it on Linux and macOS (a Windows
+    # workspace's folder is the service's own).
+    files.write_text(_path(workspace_path), json.dumps([asdict(k) for k in keys]), keep_previous=False, mode=0o600)
 
 
 def held(workspace_path: Path) -> list[FoundKey]:

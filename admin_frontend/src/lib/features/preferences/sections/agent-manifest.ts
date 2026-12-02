@@ -47,6 +47,14 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'chat.max_messages' }
           ]
         },
+        // The limits on one turn (advanced: shown with "Show advanced settings").
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'number', path: 'chat.max_tool_rounds' },
+            { kind: 'number', path: 'chat.turn_time_limit_s' }
+          ]
+        },
         // Toggles stacked in the left column so chat instructions fills the right column.
         {
           kind: 'grid',

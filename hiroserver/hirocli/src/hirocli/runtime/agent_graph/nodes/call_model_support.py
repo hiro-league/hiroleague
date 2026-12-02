@@ -91,3 +91,17 @@ def inject_turn_context(
     single-line API; knowledge call_model uses ``prepend_system`` directly.
     """
     return prepend_system(enrich_last_human(messages, turn_context), system_prompt)
+
+
+def closing_note(rounds: int) -> str:
+    """What the model reads when a turn has used its tool rounds (``chat.max_tool_rounds``): answer now, no tools."""
+    return (
+        f"[This turn has used all {rounds} rounds of tools it may run: no more tools can run now. "
+        "Answer the person now from what you already have. If something is left undone, say so briefly.]"
+    )
+
+
+def with_closing_note(messages: list[AnyMessage], rounds: int) -> list[AnyMessage]:
+    """The turn's inputs with the closing note as a last user message. A user message, not a system one: some
+    providers take a system message only first. Ephemeral, as the turn context: never stored in the history."""
+    return [*messages, HumanMessage(content=closing_note(rounds))]

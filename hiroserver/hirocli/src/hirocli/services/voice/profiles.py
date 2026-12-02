@@ -34,10 +34,9 @@ def pick(prefs: WorkspacePreferences, *, use_key: str | None, profile_id: str | 
 
 
 def line(profile: VoiceProfile) -> str:
-    """"Google · gemini-3.8-flash-tts · Kore · 1.1×" — a profile at a glance."""
-    provider = {"google": "Google", "openai": "OpenAI"}.get(profile.provider, profile.provider)
-    speed = f" · {profile.speed:g}×" if profile.provider == "openai" and profile.speed != 1 else ""
-    return f"{provider} · {profile.model_name} · {profile.voice_label or profile.voice}{speed}"
+    """"Google · gemini-3.8-flash-tts · Kore" — a profile at a glance."""
+    provider = {"google": "Google"}.get(profile.provider, profile.provider)
+    return f"{provider} · {profile.model_name} · {profile.voice_label or profile.voice}"
 
 
 def extension_rows(prefs: WorkspacePreferences, extension_name: str) -> dict[str, object]:

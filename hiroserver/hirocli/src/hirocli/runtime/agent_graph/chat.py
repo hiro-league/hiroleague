@@ -6,8 +6,9 @@ The flow is:
            → gather → input_gate
                        ├── trim_history → {memory_recall ∥ knowledge_retrieve?}
                        │      → context_build → compose_context → call_model
-                       │      → tools (loop) → memory_out ─┬─ tts? → finalize → END
-                       │                                   └─ memory_ingest → END
+                       │      → tools (loop; at the cap → last_answer)
+                       │      → memory_out ─┬─ tts? → finalize → END
+                       │                    └─ memory_ingest → END
                        └── media_failed → tts? → finalize → END
 
 ``memory_out`` finalizes the reply text/id and emits ``reply.completed``; from it two
@@ -22,7 +23,7 @@ Groups (review §1.5):
 - ``ContextNodes`` — trim_history, context_build, compose_context
 - ``MemoryNodes`` — memory_recall, memory_out, memory_ingest
 - ``KnowledgeFanoutNodes`` — knowledge_retrieve + knowledge_fanout router
-- ``LLMNodes`` — call_model, tools + should_continue router
+- ``LLMNodes`` — call_model, tools, last_answer + should_continue / after_tools routers
 - ``TTSNodes`` — tts, finalize + tts_gate router
 
 ``trim_history`` runs once, then memory and (optionally) knowledge retrieval run in
@@ -106,7 +107,9 @@ class ChatAgentGraph:
 
         if tools_on:
             b.add_conditional_edges("call_model", llm.should_continue, ["tools", "memory_out"])
-            b.add_edge("tools", "call_model")
+            # At the turn's cap of tool rounds (chat.max_tool_rounds) the model answers once more, without tools.
+            b.add_conditional_edges("tools", llm.after_tools, ["call_model", "last_answer"])
+            b.add_edge("last_answer", "memory_out")
         else:
             b.add_edge("call_model", "memory_out")
 

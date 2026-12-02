@@ -14,6 +14,7 @@ chat-side retrieval subgraph (``build_retrieval``) skips this group entirely.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from typing import Any
 
@@ -55,7 +56,8 @@ class KnowledgeAnswerNodes(LedgerNodeGroup):
         state: KnowledgeAgentState,
         writer: StreamWriter | None = None,
     ) -> dict[str, Any]:
-        resolved = self._config.answering_model()
+        # Off the loop: the core's lookup may read the database (an AI profile's limits) and set a client up.
+        resolved = await asyncio.to_thread(self._config.answering_model)
         normalized = state["normalized_query"]
         answering = self._settings.answering
         # Show the answering config that actually ran: language policy, citation toggle, and the

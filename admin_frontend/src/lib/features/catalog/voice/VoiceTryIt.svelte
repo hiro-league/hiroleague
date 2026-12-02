@@ -4,8 +4,7 @@
    * Try it, beside the voice profile editor (Phase 7b), as HomeHiro's "Speak with a voice" did: speak a
    * text with the profile as it is in the editor (saved or not) or with another saved profile; Gemini's
    * sound tags (the common ones, or all by group) go in at the cursor; the takes pile up newest first to
-   * compare voices, each with its length, size, time and cost (exact from Gemini's usage, estimated for
-   * OpenAI), to play, download (.ogg) or send to a family member as a WhatsApp voice note. Each take is a
+   * compare voices, each with its length, size, time and cost (exact, from Gemini's usage), to play, download (.ogg) or send to a family member as a WhatsApp voice note. Each take is a
    * paid call, counted in AI usage under Hiro → Try it.
    */
   import { tick } from 'svelte';
@@ -26,7 +25,7 @@
     type VoiceProfileRow
   } from '$lib/api/voice';
   import { cn } from '$lib/utils';
-  import { hasTags, money, withTag } from './voice-format';
+  import { money, withTag } from './voice-format';
 
   let {
     editing,
@@ -55,13 +54,11 @@
   const maxChars = $derived(catalog?.max_chars ?? 4096);
   const others = $derived(profiles.filter((p) => p.id !== editing.id));
   const picked = $derived(others.find((p) => p.id === tryWith));
-  const provider = (model: string) => (model.startsWith('openai:') ? 'OpenAI' : 'Google');
   const speaker = $derived(
     picked
-      ? { name: picked.label, provider: provider(picked.model), voice: picked.voice_label || picked.voice }
-      : { name: editing.fields.label, provider: provider(editing.fields.model), voice: editing.fields.voice_label || editing.fields.voice }
+      ? { name: picked.label, provider: 'Google', voice: picked.voice_label || picked.voice }
+      : { name: editing.fields.label, provider: 'Google', voice: editing.fields.voice_label || editing.fields.voice }
   );
-  const gemini = $derived(speaker.provider === 'Google');
   const editingLabel = $derived(
     `${editing.fields.label || 'New profile'}, as it is in the editor${editing.dirty || !editing.id ? ' (not saved)' : ''}`
   );
@@ -132,13 +129,13 @@
       <div class="flex flex-wrap items-center gap-1">
         <span class="mr-1 text-xs text-muted-foreground">Sound tags</span>
         {#each shownTags as t (t)}
-          <button type="button" class={tagBtn} disabled={!gemini} onclick={() => insertTag(t)}>{t}</button>
+          <button type="button" class={tagBtn} onclick={() => insertTag(t)}>{t}</button>
         {/each}
-        <Button variant="link" size="sm" class="h-auto px-1 text-xs" disabled={!gemini} onclick={() => (allTags = !allTags)}
+        <Button variant="link" size="sm" class="h-auto px-1 text-xs" onclick={() => (allTags = !allTags)}
           >{allTags ? 'Fewer' : 'All tags…'}</Button
         >
       </div>
-      {#if allTags && gemini}
+      {#if allTags}
         <div class="grid gap-1.5 rounded-md border bg-background p-2">
           {#each Object.entries(catalog?.tag_groups ?? {}) as [group, tags] (group)}
             <div class="flex flex-wrap items-center gap-1">
@@ -149,13 +146,7 @@
         </div>
       {/if}
       <p class="text-xs text-muted-foreground">
-        {#if gemini}
-          Inserted where the cursor is. Gemini makes the sound at that point; keep tags in English even in other languages.
-        {:else if hasTags(text)}
-          OpenAI has no sound tags: the tags in this text are removed before it is spoken.
-        {:else}
-          Sound tags work with Gemini 3.8 only.
-        {/if}
+        Inserted where the cursor is. Gemini makes the sound at that point; keep tags in English even in other languages.
       </p>
     </div>
 
@@ -187,7 +178,7 @@
           <Badge variant="outline">{t.provider}</Badge>
           <span class="text-xs text-muted-foreground">
             {t.clip.seconds.toFixed(1)} s · {Math.max(1, Math.round(t.clip.bytes / 1024))} KB · made in {t.clip.took_s.toFixed(1)} s ·
-            <span title={t.clip.cost_exact ? 'From the usage Gemini reported' : 'Estimated: OpenAI reports no usage'}>{money(t.clip.cost_usd, t.clip.cost_exact)}</span>
+            <span title={t.clip.cost_exact ? 'From the usage Gemini reported' : 'Estimated'}>{money(t.clip.cost_usd, t.clip.cost_exact)}</span>
           </span>
           <span class="ml-auto flex items-center gap-1">
             {#if recipient}

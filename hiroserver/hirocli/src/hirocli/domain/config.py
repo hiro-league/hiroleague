@@ -51,6 +51,7 @@ from hiro_commons.constants.storage import CONFIG_FILENAME, LOGS_DIR, RUN_DIR
 from ..environment import default_workspace_log_level
 from . import workspace_layout
 from .site_names import DEFAULT_CORE_NAME, GATEWAY_LABEL, check_core_name, domain_of
+from hiro_commons import files
 from hiro_commons.log import Logger
 
 log = Logger.get("CONFIG")
@@ -174,16 +175,17 @@ def load_config(workspace_path: Path) -> Config:
     workspace_path.mkdir(parents=True, exist_ok=True)
     cfg_file = workspace_config_file(workspace_path)
     if cfg_file.exists():
-        return Config.model_validate_json(cfg_file.read_text(encoding="utf-8"))
+        try:
+            return Config.model_validate_json(cfg_file.read_text(encoding="utf-8"))
+        except ValueError as exc:  # pydantic's ValidationError, for bad JSON too: shown with the file's name
+            raise files.BrokenFileError(cfg_file, str(exc).splitlines()[0]) from exc
     # New workspace: prefer DEBUG outside production HIRO_ENV (see environment.default_workspace_log_level).
     return Config(log_level=default_workspace_log_level())
 
 
 def save_config(workspace_path: Path, config: Config) -> None:
-    workspace_path.mkdir(parents=True, exist_ok=True)
-    workspace_config_file(workspace_path).write_text(
-        config.model_dump_json(indent=2), encoding="utf-8"
-    )
+    """Saved safely: a new file swapped in, the previous one kept (``hiro_commons.files``)."""
+    files.write_text(workspace_config_file(workspace_path), config.model_dump_json(indent=2))
 
 
 # ---------------------------------------------------------------------------

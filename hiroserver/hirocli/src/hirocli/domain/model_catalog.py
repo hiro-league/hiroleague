@@ -632,9 +632,10 @@ class ModelCatalog:
         generated_audio_seconds: float = 0.0,
         output_audio_tokens: int = 0,
     ) -> CostEstimate:
-        """Estimate TTS cost from provider/model-specific metering fields."""
+        """Estimate Gemini speech cost from its text and audio tokens (Gemini is the one voice provider; the
+        character and seconds counts are still taken, as the ledger's rows carry them)."""
         normalized_provider = _normalize_tts_provider_id(provider_id)
-        if normalized_provider not in {"openai", "google"}:
+        if normalized_provider != "google":  # Gemini is the one voice provider
             return CostEstimate(
                 currency="USD",
                 estimated_total=0.0,
@@ -667,93 +668,37 @@ class ModelCatalog:
                 reason="pricing_missing",
             )
 
-        short_model = canonical_model_id.split(":", 1)[1]
-        if normalized_provider == "openai" and short_model in {"tts-1", "tts-1-hd"}:
-            chars = max(0, int(input_characters))
-            rate_per_char = pricing.per_character
-            if rate_per_char is None and pricing.estimated_usd_per_1k_chars_speech is not None:
-                rate_per_char = pricing.estimated_usd_per_1k_chars_speech / 1_000
-            if rate_per_char is None and pricing.output_per_1m_tokens is not None:
-                rate_per_char = pricing.output_per_1m_tokens / 1_000_000
-            if rate_per_char is None:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="character_pricing_missing",
-                )
+        text_tokens = max(0, int(input_text_tokens))
+        audio_tokens = max(0, int(output_audio_tokens))
+        if text_tokens <= 0 or audio_tokens <= 0:
             return CostEstimate(
                 currency="USD",
-                estimated_total=chars * rate_per_char,
-                pricing_available=True,
+                estimated_total=0.0,
+                pricing_available=False,
+                reason="tts_usage_metadata_missing",
             )
-
-        if normalized_provider == "openai" and short_model == "gpt-4o-mini-tts":
-            text_tokens = max(0, int(input_text_tokens))
-            audio_seconds = max(0.0, float(generated_audio_seconds))
-            if pricing.input_per_1m_tokens is None:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="input_pricing_missing",
-                )
-            if pricing.output_per_1m_tokens is None:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="output_pricing_missing",
-                )
-            total = (
-                text_tokens * pricing.input_per_1m_tokens / 1_000_000
-                + audio_seconds * pricing.output_per_1m_tokens / 48_000
-            )
+        if pricing.input_per_1m_tokens is None:
             return CostEstimate(
                 currency="USD",
-                estimated_total=total,
-                pricing_available=True,
+                estimated_total=0.0,
+                pricing_available=False,
+                reason="input_pricing_missing",
             )
-
-        if normalized_provider == "google":
-            text_tokens = max(0, int(input_text_tokens))
-            audio_tokens = max(0, int(output_audio_tokens))
-            if text_tokens <= 0 or audio_tokens <= 0:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="tts_usage_metadata_missing",
-                )
-            if pricing.input_per_1m_tokens is None:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="input_pricing_missing",
-                )
-            if pricing.output_per_1m_tokens is None:
-                return CostEstimate(
-                    currency="USD",
-                    estimated_total=0.0,
-                    pricing_available=False,
-                    reason="output_pricing_missing",
-                )
-            total = (
-                text_tokens * pricing.input_per_1m_tokens
-                + audio_tokens * pricing.output_per_1m_tokens
-            ) / 1_000_000
+        if pricing.output_per_1m_tokens is None:
             return CostEstimate(
                 currency="USD",
-                estimated_total=total,
-                pricing_available=True,
+                estimated_total=0.0,
+                pricing_available=False,
+                reason="output_pricing_missing",
             )
-
+        total = (
+            text_tokens * pricing.input_per_1m_tokens
+            + audio_tokens * pricing.output_per_1m_tokens
+        ) / 1_000_000
         return CostEstimate(
             currency="USD",
-            estimated_total=0.0,
-            pricing_available=False,
-            reason="unsupported_tts_model",
+            estimated_total=total,
+            pricing_available=True,
         )
 
     def estimate_stt_usage_cost(

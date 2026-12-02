@@ -11,8 +11,13 @@ model comes from :func:`resolve_job_model`:
   (as before, when only the model fell back and each job kept its own tuning);
 - chat and reading pictures fall back to nothing (no model → off).
 
+An AI profile's limits (``max_cost_day`` / ``max_per_hour``) hold for Hiro's jobs as for an app's asks: a resolver
+handed ``limits`` (``services/ai_ask/usage.JobLimits``, from the code that runs the job) passes over a profile at its
+limit and moves on to the profile's fallback. A job whose every profile is at its limit gets None, and ``limits``
+says why. Without ``limits`` (the admin's views) a resolver shows what is set, whatever the usage.
+
 A profile maps to a :class:`ResolvedModel` as ``services/ai_ask`` builds it: temperature None → 0.7,
-max_tokens None → 8192, num_ctx only for local models. Its limits never stop a job (count only).
+max_tokens None → 8192, num_ctx only for local models.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from ..credential_store import CredentialStore
 
@@ -34,6 +39,10 @@ if TYPE_CHECKING:
     from .models_voice import VoiceProfile
 
 logger = logging.getLogger(__name__)
+
+# Why a profile can't run a job now (its limit is reached), or None: ``(profile id, profile, "api" | "local")``.
+# The core's is ``services/ai_ask/usage.JobLimits``; the domain only calls it.
+ProfileLimits = Callable[[str, AiProfile, str], "str | None"]
 
 # What a profile's unset tuning means when built for a job (as ChatModelProvider._build in ai_ask).
 PROFILE_DEFAULT_TEMPERATURE = 0.7
@@ -132,32 +141,44 @@ def resolved_from_profile(profile_id: str, profile: AiProfile) -> ResolvedModel:
 
 
 def resolve_profile_model(
-    prefs: WorkspacePreferences, profile_id: str, store: CredentialStore
+    prefs: WorkspacePreferences,
+    profile_id: str,
+    store: CredentialStore,
+    limits: ProfileLimits | None = None,
 ) -> ResolvedModel | None:
-    """The first profile in ``profile_id``'s fallback chain whose model is available, else None."""
+    """The first profile in ``profile_id``'s fallback chain whose model is available and, with ``limits``, within
+    its limit; else None."""
     profiles = prefs.ai.profiles
     for pid in ai_fallback_chain(profiles, profile_id):
         profile = profiles[pid]
         if profile.is_plan:
             logger.debug("AI profile skipped for a job — plan tool model", extra={"profile": pid})
             continue
-        if profile_model_available(profile.model, store):
-            return resolved_from_profile(pid, profile)
+        if not profile_model_available(profile.model, store):
+            continue
+        kind = "local" if _is_local_provider(profile.model.partition(":")[0]) else "api"
+        if limits is not None and limits(pid, profile, kind):
+            continue  # at its limit: its fallback runs the job (limits logs it)
+        return resolved_from_profile(pid, profile)
     return None
 
 
 def _resolve_job(
-    prefs: WorkspacePreferences, job: str, store: CredentialStore, seen: tuple[str, ...] = ()
+    prefs: WorkspacePreferences,
+    job: str,
+    store: CredentialStore,
+    seen: tuple[str, ...] = (),
+    limits: ProfileLimits | None = None,
 ) -> ResolvedModel | None:
     preset = job_preset(job)
     profile_id = job_profile_ref(prefs, job)
     if profile_id is not None:
         # A set field that resolves to nothing stays off (no silent borrow from another job).
-        return resolve_profile_model(prefs, profile_id, store)
+        return resolve_profile_model(prefs, profile_id, store, limits)
     parent = preset.falls_back_to
     if parent is None or parent in seen:
         return None
-    borrowed = _resolve_job(prefs, parent, store, (*seen, job))
+    borrowed = _resolve_job(prefs, parent, store, (*seen, job), limits)
     if borrowed is None:
         return None
     # The other job's model (and its local context window), with this job's own preset tuning.
@@ -179,6 +200,7 @@ def resolve_job_model(
     *,
     workspace_id: str | None = None,
     credential_store: CredentialStore | None = None,
+    limits: ProfileLimits | None = None,
 ) -> ResolvedModel | None:
     """The model + tuning one of Hiro's jobs runs with now, or None (module notes)."""
     if job_model_source(prefs, job) is None:  # ValueError for an unknown job
@@ -191,7 +213,7 @@ def resolve_job_model(
     )
     if store is None:
         return None
-    return _resolve_job(prefs, job, store)
+    return _resolve_job(prefs, job, store, limits=limits)
 
 
 def job_model_source(prefs: WorkspacePreferences, job: str) -> str | None:
@@ -221,9 +243,10 @@ class _JobResolver:
         *,
         workspace_id: str | None = None,
         credential_store: CredentialStore | None = None,
+        limits: ProfileLimits | None = None,
     ) -> ResolvedModel | None:
         return resolve_job_model(
-            prefs, workspace_path, self.job, workspace_id=workspace_id, credential_store=credential_store
+            prefs, workspace_path, self.job, workspace_id=workspace_id, credential_store=credential_store, limits=limits
         )
 
 
@@ -408,11 +431,13 @@ def resolve_character_llm(
     *,
     workspace_id: str | None = None,
     credential_store: CredentialStore | None = None,
+    limits: ProfileLimits | None = None,
 ) -> ResolvedModel | None:
     """The character's first usable AI profile (each with its fallback chain), else Hiro's chat job.
 
     Phase 7b step 5: a character holds an ordered list of AI profile ids (``Character.ai_profiles``)
     instead of model ids + a tuning profile. An id that no longer exists is skipped with a warning.
+    With ``limits``, a profile at its limit is passed over as well (module notes).
     """
     store = _resolve_credential_store(
         workspace_path,
@@ -426,10 +451,10 @@ def resolve_character_llm(
         if pid not in prefs.ai.profiles:
             logger.warning("⚠️ Character AI profile missing — skipped", extra={"profile": pid})
             continue
-        resolved = resolve_profile_model(prefs, pid, store)
+        resolved = resolve_profile_model(prefs, pid, store, limits)
         if resolved is not None:
             return resolved
-    return _resolve_job(prefs, "chat", store)
+    return _resolve_job(prefs, "chat", store, limits=limits)
 
 
 def voice_profile_usable(profile: "VoiceProfile", store: CredentialStore | None) -> bool:
