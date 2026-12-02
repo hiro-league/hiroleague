@@ -46,8 +46,8 @@ V4 = 4
 
 # Old character keys replaced by ai_profiles / voice_profiles.
 OLD_CHARACTER_KEYS = ("llm_models", "tuning_profile", "voice_models", "tts_instructions", "tts_voice_by_provider")
-# A provider's voice when the old character named none for it (Gemini studio voice / OpenAI voice).
-DEFAULT_VOICE = {"google": "kore", "openai": "sage"}
+# Gemini's voice when the old character named none for it (a studio voice).
+DEFAULT_VOICE = {"google": "kore"}
 # Vision's old built-in default (services/vision_service.py, overridable by IMAGE_VISION_MODEL).
 
 # The old built-in tuning presets, by their old id → the job whose preset holds the same values.
@@ -306,12 +306,15 @@ def _valid_ai_profile(payload: dict[str, Any], *, what: str, summary: Conversion
 
 
 def _speech_model(model: str, *, what: str) -> str | None:
-    """A catalog speech model for ``model``: itself, or its provider's recommended one (logged)."""
+    """A catalog speech model for ``model``: itself, or its provider's recommended one (logged). An OpenAI speech
+    model becomes Gemini's (OpenAI's retire on January 6, 2027; Gemini is the one voice provider)."""
     from ..model_catalog import get_model_catalog
     from .models_voice import VOICE_PROVIDERS
 
     provider = model.partition(":")[0]
-    if provider not in VOICE_PROVIDERS:
+    if provider == "openai":
+        provider = "google"
+    elif provider not in VOICE_PROVIDERS:
         return None
     cat = get_model_catalog()
     spec = cat.get_model(model)
@@ -338,14 +341,11 @@ def _voice_payload(
     speech = _speech_model(model, what=what)
     if speech is None:
         logger.warning("⚠️ Voice profile not made — %s · model %s · preferences v4 conversion", what, model)
-        summary.skipped.append(f"{what}: {model} (not a speech model of google/openai)")
+        summary.skipped.append(f"{what}: {model} (not a speech model of google)")
         return None
     provider = speech.partition(":")[0]
     voice = str(voice_by_provider.get(provider) or "").strip() or DEFAULT_VOICE[provider]
-    if provider == "google":
-        voice = voice.lower()  # the old Gemini voices were named ("Kore"); the Voices API ids are lowercase
-    elif voice not in _openai_voices():
-        voice = DEFAULT_VOICE["openai"]
+    voice = voice.lower()  # the old Gemini voices were named ("Kore"); the Voices API ids are lowercase
     payload = {"label": label, "model": speech, "voice": voice, "style": str(style or "")[:2000]}
     try:
         VoiceProfile.model_validate(payload)
@@ -357,13 +357,6 @@ def _voice_payload(
         summary.skipped.append(f"{what}: {speech} ({reason})")
         return None
     return payload
-
-
-def _openai_voices() -> list[str]:
-    from ..model_catalog import get_model_catalog
-
-    provider = get_model_catalog().get_provider("openai")
-    return [v.id for v in (provider.tts_voices if provider else [])]
 
 
 def _convert_hiro_voice(

@@ -138,6 +138,10 @@ class GraphState(TypedDict, total=False):
     tools_enabled: bool
     # The tools this turn offers the model: those its person may use (Permissions phase 4)
     tools_offered: list[str]
+    # The turn's cap on rounds of tools (chat.max_tool_rounds), and the rounds run so far: the agent manager sets
+    # both at the turn's start (0 rounds), the tools node counts, after_tools sends the turn to its last answer.
+    max_tool_rounds: int
+    tool_rounds: int
 
     # --- Fan-out scratch (reducer-merged) ---
     audio_items: list[AudioItem]

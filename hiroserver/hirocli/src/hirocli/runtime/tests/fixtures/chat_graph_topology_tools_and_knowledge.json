@@ -13,6 +13,7 @@
     "memory_ingest",
     "knowledge_retrieve",
     "call_model",
+    "last_answer",
     "tools",
     "tts",
     "finalize"
@@ -99,6 +100,11 @@
       "conditional": false
     },
     {
+      "source": "last_answer",
+      "target": "memory_out",
+      "conditional": false
+    },
+    {
       "source": "media_failed",
       "target": "finalize",
       "conditional": true
@@ -141,7 +147,12 @@
     {
       "source": "tools",
       "target": "call_model",
-      "conditional": false
+      "conditional": true
+    },
+    {
+      "source": "tools",
+      "target": "last_answer",
+      "conditional": true
     },
     {
       "source": "trim_history",

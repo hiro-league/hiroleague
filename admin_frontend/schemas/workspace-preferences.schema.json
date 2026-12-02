@@ -240,6 +240,24 @@
           "title": "Enable agent tools in chat",
           "type": "boolean"
         },
+        "max_tool_rounds": {
+          "advanced": true,
+          "default": 10,
+          "description": "How many times one answer may use tools before Hiro answers with what it has.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Tool rounds per turn",
+          "type": "integer"
+        },
+        "turn_time_limit_s": {
+          "advanced": true,
+          "default": 120,
+          "description": "Seconds Hiro may take to reply before the turn is stopped and the person is told.",
+          "maximum": 1800,
+          "minimum": 10,
+          "title": "Time limit per answer (s)",
+          "type": "integer"
+        },
         "preferred_answering_language": {
           "default": "en",
           "title": "Preferred Answering Language",
@@ -253,6 +271,8 @@
         "max_messages",
         "cite_sources",
         "tools_enabled",
+        "max_tool_rounds",
+        "turn_time_limit_s",
         "preferred_answering_language"
       ]
     },
@@ -1539,13 +1559,6 @@
           "maxLength": 2000,
           "title": "Style",
           "type": "string"
-        },
-        "speed": {
-          "default": 1.0,
-          "maximum": 4.0,
-          "minimum": 0.25,
-          "title": "Speed",
-          "type": "number"
         }
       },
       "required": [
@@ -1553,8 +1566,7 @@
         "model",
         "voice",
         "voice_label",
-        "style",
-        "speed"
+        "style"
       ],
       "title": "VoiceProfile",
       "type": "object"
@@ -1563,7 +1575,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 5,
+      "default": 6,
       "readOnly": true,
       "title": "Version",
       "type": "integer"

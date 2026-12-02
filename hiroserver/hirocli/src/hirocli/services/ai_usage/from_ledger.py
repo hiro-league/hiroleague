@@ -10,6 +10,10 @@ children (``_no_fold``: their parent row already holds the total), and only rows
 ``memory_recall``, ``graphiti_ingest/…``) or, for the chat's own nodes, from the run.
 A node's time is the node's whole wall time (a memory recall includes its searches).
 
+Each call is counted under the AI profile that answered it, so that profile's limits see it: the chat's own calls
+under the turn's profile (``usage_profile``), every other job's under the profile of its chain that runs the call's
+model (``jobs.profile_for_call``, read from the live preferences, off the event loop).
+
 The knowledge graph's own LLM calls that never become a ledger row (observability ``off``, or outside
 an ingest episode) are counted by ``count_graph_llm_usage``, its usage hook.
 
@@ -20,11 +24,17 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.log import Logger
+
 from ...domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS
+from ...domain.preferences.jobs import USAGE_JOBS, profile_for_call
 from .store import HIRO_SOURCE, UsageCall, record
+
+log = Logger.get("AI.USAGE")
 
 # The family member a chat turn is for (a person id), set by the agent manager for the turn: its
 # calls (and the memory work it starts) are filed under them, and the core asks an app on their
@@ -34,9 +44,9 @@ usage_person: ContextVar[str] = ContextVar("usage_person", default="")
 
 # Phase 7b step 5: the AI profile a chat turn's model came from, ``(profile id, profile name)``, set by
 # the agent manager for the turn so the chat's own calls are filed under it in ai_calls (the profile's
-# daily count includes them; its limits never stop Hiro's jobs). Only the chat's own question rows
-# (use "chat") take it: memory, knowledge, graph and speech rows inside the turn run with their own
-# job's model and are left without a profile for now.
+# daily count includes them, and its limits read them). Only the chat's own question rows (use "chat")
+# take it: memory, knowledge, graph and vision rows inside the turn run with their own job's model and are
+# filed under that job's profile (``_job_profile``). Speech and transcription rows have no AI profile.
 usage_profile: ContextVar[tuple[str, str]] = ContextVar("usage_profile", default=("", ""))
 
 
@@ -144,13 +154,37 @@ def count_graph_llm_usage(workspace_path: Path, usage: Any) -> None:
 
 def count_ledger_row(workspace_path: Path, row: dict[str, Any]) -> None:
     """Count one priced ledger row in AI usage, off the event loop when there is one."""
+    # Read here, on the caller's context: the person and the chat's profile are the turn's context variables.
     call = usage_call_from_ledger_row(row)
     if call is None:
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        record(workspace_path, call)  # a worker thread (CLI): write here
+        _file_and_record(workspace_path, call)  # a worker thread (CLI): write here
         return
-    # A graph node runs on the event loop: the SQLite write goes to a thread (record never raises).
-    loop.run_in_executor(None, record, workspace_path, call)
+    # A graph node runs on the event loop: the preferences read and the SQLite write go to a thread.
+    loop.run_in_executor(None, _file_and_record, workspace_path, call)
+
+
+def _file_and_record(workspace_path: Path, call: UsageCall) -> None:
+    """File one of Hiro's job calls under its job's profile, then count it (record never raises)."""
+    if not call.profile_id and call.kind == "question" and call.use in USAGE_JOBS:
+        profile_id, profile_name = _job_profile(workspace_path, call.use, f"{call.provider}:{call.model}")
+        if profile_id:
+            call = replace(call, profile_id=profile_id, profile_name=profile_name)
+    record(workspace_path, call)
+
+
+def _job_profile(workspace_path: Path, use: str, model_id: str) -> tuple[str, str]:
+    """The profile a job call ran on (``jobs.profile_for_call``), or ``("", "")`` when none of the job's profiles
+    runs that model (a profile changed since the call)."""
+    # Lazy: the runtime package imports the ledger, which imports this module.
+    from ...runtime.preferences_runtime import preferences_runtime_for
+
+    try:
+        prefs = preferences_runtime_for(workspace_path).current
+    except Exception as exc:  # the call is still counted, without its profile; said here
+        log.warning(f"⚠️ AI usage — preferences unreadable, a {use} call is counted without its profile", error=str(exc))
+        return "", ""
+    return profile_for_call(prefs, use, model_id) or ("", "")

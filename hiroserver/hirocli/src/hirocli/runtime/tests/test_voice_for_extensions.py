@@ -43,7 +43,7 @@ from hirocli.services.voice import engine
 from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.tests.test_voice import _tone
 
-DOOR = {"label": "Door alert", "model": "openai:gpt-4o-mini-tts", "voice": "sage", "speed": 1.1}
+DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
 
 
 def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler, SimpleNamespace]:
@@ -98,15 +98,15 @@ def test_an_extension_speaks_with_its_uses_profile_from_the_cache_the_second_tim
 
         listed = await client.request(METHOD_VOICE_PROFILES)
         assert listed["uses"] == {"speak": "door", "story": None}
-        assert listed["profiles"] == [{"id": "door", "name": "Door alert", "line": "OpenAI · gpt-4o-mini-tts · sage · 1.1×"}]
+        assert listed["profiles"] == [{"id": "door", "name": "Door alert", "line": "Google · gemini-3.8-flash-lite-tts · Puck"}]
 
         first = await client.request(METHOD_VOICE_SPEAK, {"use": "speak", "text": "Someone is at the door", "label": "Front door"}, timeout=10)
         assert base64.b64decode(first["ogg_b64"])[:4] == b"OggS"
-        assert (first["cached"], first["profile_id"], first["voice"], first["seconds"]) == (False, "door", "sage", pytest.approx(0.4))
+        assert (first["cached"], first["profile_id"], first["voice"], first["seconds"]) == (False, "door", "puck", pytest.approx(0.4))
         assert len(base64.b64decode(first["waveform_b64"])) == 64
         again = await client.request(METHOD_VOICE_SPEAK, {"use": "speak", "text": "Someone is at the door"}, timeout=10)
         assert again["cached"] is True and again["ogg_b64"] == first["ogg_b64"]
-        assert said == [("sage", "Someone is at the door")]
+        assert said == [("puck", "Someone is at the door")]
 
         # Only the paid clip is counted: speech, from home, its use and label.
         rows = read_rows(workspace, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))

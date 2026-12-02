@@ -4,7 +4,7 @@ Voice profiles themselves are created, changed and deleted through the preferenc
 (``voice.profiles``, like ``ai.profiles``); these tools read them, and work with voices:
 
 - ``voice_profiles_list`` — the profiles, each with whether its voice still exists at Google;
-- ``voice_catalog`` — the speech models, OpenAI's voices, Gemini's sound tags, the length limit, which keys are set;
+- ``voice_catalog`` — Gemini's speech models and sound tags, the length limit, which keys are set;
 - ``voice_voices`` — Gemini's voices (studio, library, ours), filtered, with the languages and their counts;
 - ``voice_design`` / ``voice_add`` / ``voice_delete`` — our own Gemini voices;
 - ``voice_try`` — Try it: speak a text with a saved profile or a draft (kept a while for the page);
@@ -84,7 +84,6 @@ class VoiceProfilesResult:
 @dataclass
 class VoiceCatalogResult:
     models: list[dict[str, Any]] = field(default_factory=list)
-    openai_voices: list[str] = field(default_factory=list)
     common_tags: list[str] = field(default_factory=list)
     tag_groups: dict[str, list[str]] = field(default_factory=dict)
     max_chars: int = 0
@@ -144,7 +143,7 @@ class VoiceClipCacheResult:
 class VoiceProfilesListTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "voice_profiles_list"
-    description = "List the voice profiles: model, voice, style, speed, what uses each, and whether its voice still exists"
+    description = "List the voice profiles: model, voice, style, what uses each, and whether its voice still exists"
     params = {"workspace": ToolParam(str, "Workspace name (default: registry default)", required=False)}
 
     def execute(self, workspace: str | None = None) -> VoiceProfilesResult:
@@ -178,14 +177,14 @@ class VoiceProfilesListTool(Tool):
 class VoiceCatalogTool(Tool):
     surfaces = frozenset({"http"})
     name = "voice_catalog"
-    description = "What a voice profile can use: speech models (with whether the provider's key is set), OpenAI's voices, sound tags"
+    description = "What a voice profile can use: Gemini's speech models (with whether its key is set), sound tags"
     params = {"workspace": ToolParam(str, "Workspace name (default: registry default)", required=False)}
 
     def execute(self, workspace: str | None = None) -> VoiceCatalogResult:
         from ..domain.credential_store import CredentialStore
         from ..domain.model_catalog import get_model_catalog
         from ..domain.preferences import VOICE_PROVIDERS
-        from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS, openai_voices
+        from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS
 
         wid, path = _workspace(workspace)
         store = CredentialStore(path, wid)
@@ -198,7 +197,6 @@ class VoiceCatalogTool(Tool):
                 )
         return VoiceCatalogResult(
             models=models,
-            openai_voices=openai_voices(),
             common_tags=list(COMMON_TAGS),
             tag_groups={k: list(v) for k, v in TAG_GROUPS.items()},
             max_chars=MAX_CHARS,
