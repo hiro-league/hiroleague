@@ -24,7 +24,7 @@ MEDIA_NODE_LABELS = frozenset({"ingest", "stt", "vision", "gather", "media_faile
 CONTEXT_NODE_LABELS = frozenset({"trim_history", "context_build", "compose_context"})
 MEMORY_NODE_LABELS = frozenset({"memory_recall", "memory_out", "memory_ingest"})
 KNOWLEDGE_NODE_LABELS = frozenset({"knowledge_retrieve"})
-LLM_NODE_LABELS = frozenset({"call_model", "tools"})
+LLM_NODE_LABELS = frozenset({"call_model", "last_answer", "tools"})
 TTS_NODE_LABELS = frozenset({"tts", "finalize"})
 
 CONVERSATION_NODE_LABELS = (
@@ -82,8 +82,8 @@ def test_conversation_groups_cover_full_chat_surface(tmp_path: Path) -> None:
         for name in compiled.builder.nodes
         if name not in ("__start__", "__end__") and name not in MEDIA_NODE_LABELS
     }
-    # ``tools`` and ``knowledge_retrieve`` are gated off in this build (no tools, no kb subgraph).
-    assert conversation_labels == CONVERSATION_NODE_LABELS - {"tools", "knowledge_retrieve"}
+    # ``tools``, ``last_answer`` and ``knowledge_retrieve`` are gated off in this build (no tools, no kb subgraph).
+    assert conversation_labels == CONVERSATION_NODE_LABELS - {"tools", "last_answer", "knowledge_retrieve"}
 
 
 def test_registered_nodes_returns_bound_callables(tmp_path: Path) -> None:

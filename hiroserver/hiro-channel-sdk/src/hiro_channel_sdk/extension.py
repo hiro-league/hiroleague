@@ -51,7 +51,9 @@ from .constants import (
     EXTENSION_CHANNEL,
     EXTENSION_DENIED_BAD_CODE,
     EXTENSION_DENIED_BAD_FRAME,
+    EXTENSION_DENIED_BAD_SIGNATURE,
     EXTENSION_DENIED_NAME_TAKEN,
+    EXTENSION_DENIED_NOT_PAIRED,
     EXTENSION_FRAME_AUTH,
     EXTENSION_FRAME_CHALLENGE,
     EXTENSION_FRAME_DENIED,
@@ -647,11 +649,19 @@ class ExtensionClient:
                 return
             self._pairing_code = None
             message = denied.message
-        else:
-            # not_paired / bad_signature: the core doesn't know this key (e.g. removed in its admin).
+        elif denied.reason in (EXTENSION_DENIED_NOT_PAIRED, EXTENSION_DENIED_BAD_SIGNATURE):
+            # The core doesn't know this key (e.g. removed in its admin): the key is dead, so it goes.
             self._pairing_code = None
             self._credentials.forget()
             message = "The core doesn't know this extension any more. Pair it again."
+        else:
+            # A reason this SDK doesn't know (a newer core): the key may be good, so it is kept and the app tries
+            # again with the usual delays, showing the core's words. Erasing it would unpair every app on an older SDK
+            # the day the core adds a reason (Row 1 Ground, "An app never deletes its own key").
+            await self._set_status(
+                STATUS_DISCONNECTED, {"error": denied.message or f"The core refused the connection ({denied.reason})."}
+            )
+            return
         await self._set_status(STATUS_NOT_PAIRED, {"error": message})
 
     async def _session(self) -> bool:

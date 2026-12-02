@@ -3,7 +3,7 @@
 import type { WorkspacePreferences } from './preferences.generated';
 
 export const DEFAULT_WORKSPACE_PREFERENCES = {
-  "version": 5,
+  "version": 6,
   "llm": {
     "chat_profile": null,
     "vision_profile": null,
@@ -131,6 +131,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "max_messages": 6,
     "cite_sources": false,
     "tools_enabled": false,
+    "max_tool_rounds": 10,
+    "turn_time_limit_s": 120,
     "preferred_answering_language": "en"
   },
   "image_profiles": {

@@ -30,6 +30,7 @@ from hirocli.domain.preferences import (
     resolve_knowledge_rewrite_llm,
 )
 from hirocli.runtime.agent_graph.events import GRAPH_LLM_USAGE
+from hirocli.services.ai_ask.usage import JobLimits
 from hirocli.runtime.agent_graph.graph_kit import emit
 
 if TYPE_CHECKING:
@@ -116,12 +117,18 @@ def knowledge_graph_config(
     this build's snapshot."""
     workspace_path = Path(workspace_path)
 
+    # Each step resolves its job when it runs: a profile at its limit is passed over for its fallback, as for an
+    # app's ask (the engine calls these off the event loop, since the limits read AI usage).
     def answering_model() -> KnowledgeModel | None:
-        resolved = resolve_knowledge_answering_llm(prefs, workspace_path, workspace_id=workspace_id)
+        resolved = resolve_knowledge_answering_llm(
+            prefs, workspace_path, workspace_id=workspace_id, limits=JobLimits(workspace_path, "knowledge")
+        )
         return _knowledge_model(resolved, workspace_path, workspace_id) if resolved is not None else None
 
     def rewrite_model() -> KnowledgeModel | None:
-        resolved = resolve_knowledge_rewrite_llm(prefs, workspace_path, workspace_id=workspace_id)
+        resolved = resolve_knowledge_rewrite_llm(
+            prefs, workspace_path, workspace_id=workspace_id, limits=JobLimits(workspace_path, "rewrite")
+        )
         if resolved is None:
             return None
         return _knowledge_model(

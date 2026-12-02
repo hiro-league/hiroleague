@@ -11,6 +11,7 @@ from graph state/prefs and calls :func:`ingest_pending_windows`.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -135,6 +136,21 @@ async def ingest_pending_windows(
         flush_all=force_flush,
     )
     if not windows:
+        return WindowIngestResult()
+
+    # The graph's AI profiles at their limits: the windows wait, their place unmoved, so a later turn or the idle
+    # sweep stores them once a limit frees, without a failed ingest on every turn meanwhile. (A limit reached in the
+    # middle refuses the graph's next call, GraphLimitReached: the window fails before its place moves.)
+    from hirocli.services.knowledge.graph_factory import graph_limit_words
+
+    held = await asyncio.to_thread(graph_limit_words, workspace_path)
+    if held:
+        log.info(
+            "⏸️ memory windows wait — the graph's AI limit is used · ch=%s · windows=%d",
+            channel_id,
+            len(windows),
+            reason=held,
+        )
         return WindowIngestResult()
 
     total_facts = 0

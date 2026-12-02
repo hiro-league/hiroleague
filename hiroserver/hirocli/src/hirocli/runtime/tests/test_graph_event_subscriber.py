@@ -255,10 +255,12 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
             "size": len(audio_bytes),
             "duration_ms": 1000,
             "audio_b64": base64.b64encode(audio_bytes).decode(),
-            "provider": "openai",
-            "model": "tts-1",
-            "voice": "sage",
+            "provider": "google",
+            "model": "gemini-3.8-flash-tts",
+            "voice": "kore",
             "input_characters": 1_000,
+            "input_text_tokens": 100,
+            "output_audio_tokens": 200,
         },
     )
     await sub.dispatch(
@@ -276,7 +278,7 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
     agent = by_id["reply-tts-cost"]["metadata"]["agent"]
     assert agent["cost"] == {
         "currency": "USD",
-        "estimated_total": 0.015003,  # tts-1 $0.015 + gpt-6-luna $0.000003
+        "estimated_total": 0.001853,  # Gemini Flash TTS $0.00185 + gpt-6-luna $0.000003
         "pricing_available": True,
     }
 

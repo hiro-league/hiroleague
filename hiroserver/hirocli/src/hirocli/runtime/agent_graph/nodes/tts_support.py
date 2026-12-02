@@ -3,7 +3,7 @@
 Phase 7b step 5: Hiro's voice replies speak with a voice profile through ``services/voice``, which
 returns PCM + its usage (``kit.Speech``); the node encodes MP3 and these helpers build the reply
 payload, the ``ReplyAudio`` attachment and the usage counters the ledger prices and counts (provider
-"google" / "openai", the model's own name, text/audio tokens, audio seconds, characters).
+"google", the model's own name, text/audio tokens, audio seconds, characters).
 """
 
 from __future__ import annotations
@@ -20,23 +20,10 @@ from ..state import ReplyAudio
 REPLY_AUDIO_MEDIA_TYPE = "audio/mpeg"
 
 
-def metered_text(
-    provider: str,
-    model: str,
-    instructions: str | None,
-    text: str,
-) -> str:
-    """Return the text string priced for token estimation (OpenAI instruction-prefix rule)."""
-    if provider == "openai" and model == "gpt-4o-mini-tts" and instructions:
-        return f"{instructions}\n{text}"
-    return text
-
-
 def build_tts_usage(speech: Any, *, provider: str, model: str, style: str, text: str) -> dict[str, Any]:
-    """Usage counters for a spoken reply from the provider's ``Speech`` (tokens as the provider
-    reported them — Gemini — or as ``services/voice`` estimated them — OpenAI)."""
+    """Usage counters for a spoken reply from the provider's ``Speech`` (tokens as Gemini reported them)."""
     return {
-        "input_tokens": estimate_text_tokens(metered_text(provider, model, style, text)),
+        "input_tokens": estimate_text_tokens(text),
         "tts_text_tokens": int(getattr(speech, "tokens_in", 0) or 0) or None,
         "tts_audio_tokens": int(getattr(speech, "tokens_out", 0) or 0) or None,
         "tts_audio_seconds": float(getattr(speech, "seconds", 0.0) or 0.0),

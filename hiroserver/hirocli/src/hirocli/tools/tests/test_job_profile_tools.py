@@ -30,7 +30,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     "mine": {"label": "Mine", "model": "openai:gpt-6-luna"},
                 }
             },
-            "voice": {"profiles": {"v1": {"label": "V1", "model": "openai:gpt-4o-mini-tts", "voice": "sage"}}},
+            "voice": {"profiles": {"v1": {"label": "V1", "model": "google:gemini-3.8-flash-tts", "voice": "kore"}}},
             "llm": {"chat_profile": "hiro-chat"},
         }
     )

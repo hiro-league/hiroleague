@@ -166,7 +166,7 @@ class WorkspacePreferences(BaseModel):
 
     # 5 = embedding and reranker profiles (``models_search``); 4 = AI profiles for Hiro's jobs. Older
     # files are converted once on load (``convert_v4``, then ``convert_v5``, from ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=5)
+    version: int = pref_field(read_only=True, default=6)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)
