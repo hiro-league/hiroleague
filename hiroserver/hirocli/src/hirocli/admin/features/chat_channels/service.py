@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import dataclasses
 import sqlite3
 from pathlib import Path
 from time import perf_counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
 
@@ -39,10 +41,28 @@ from hirocli.tools.conversation import (
 
 from hirocli.admin.shared.result import Result
 
+if TYPE_CHECKING:
+    from hirocli.runtime.server_context import ServerContext
+
 _MAX_INLINE_PHOTO_BYTES = 2_000_000
 _MAX_MESSAGE_PK_RESYNC = 16
+# A chat send waits for the message to be taken in (as the control port's call did)
+_SEND_TIMEOUT_S = 120.0
 
 _log = Logger.get("ADMIN.CHANNELS")
+
+
+def _send_in_process(server: ServerContext, params: dict[str, Any]) -> dict[str, Any]:
+    """Run ``message_send`` on the core's loop from the admin's worker thread, as the admin's signed-in person: the
+    core's own tool, no round trip through its control port (whose check point refuses a named writer)."""
+    tool = server.tool_registry.get("message_send")  # type: ignore[union-attr]  # checked by the caller
+    future = asyncio.run_coroutine_threadsafe(tool.execute_async(**params), server.loop)  # type: ignore[attr-defined]
+    try:
+        result = future.result(timeout=_SEND_TIMEOUT_S)
+    except TimeoutError:
+        future.cancel()
+        raise
+    return dataclasses.asdict(result)
 
 
 def _external_message_id_in_channel(
@@ -353,15 +373,25 @@ class ChatChannelsService:
         use_knowledge: bool = True,
         disable_tools: bool = False,
         person_id: str = "",
+        owner: bool = False,
+        server: ServerContext | None = None,
     ) -> Result[dict[str, Any]]:
         """Deliver a synthetic user message through the workspace server's ``InboundPipeline``, written by
-        ``person_id`` (the admin's signed-in person; "" = the owner)."""
+        ``person_id`` (the admin's signed-in person; "" = the owner).
+
+        In the admin's own workspace the core runs ``message_send`` in-process (``server``), as that person. Another
+        workspace's core is reached through its control port with its token, where a message is written as that
+        workspace's owner: so only the owner (``owner``) chats there."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
 
         wp = self._workspace_path(workspace_id)
         if wp is None:
             return Result.failure("Workspace path could not be resolved.")
+        here = (server is not None and server.tool_registry is not None
+                and wp.resolve() == server.workspace_path.resolve())
+        if not here and not owner:
+            return Result.failure("Only the owner can chat in another workspace from this admin.")
 
         text_ok = bool(text and str(text).strip())
         b64_ok = bool(audio_base64 and str(audio_base64).strip())
@@ -373,8 +403,9 @@ class ChatChannelsService:
             "use_knowledge": use_knowledge,
             "disable_tools": disable_tools,
             "workspace": workspace_id,
-            "person_id": person_id,
         }
+        if here:
+            params["person_id"] = person_id
         if text_ok:
             params["text"] = str(text).strip()
         else:
@@ -388,7 +419,10 @@ class ChatChannelsService:
 
         started = perf_counter()
         try:
-            out = post_invoke_sync(wp, "message_send", params)
+            if here:
+                out = _send_in_process(server, params)  # type: ignore[arg-type]  # here: server is set
+            else:
+                out = post_invoke_sync(wp, "message_send", params)
         except Exception as exc:
             _log.warning(
                 "⚠️ Chat message send failed — HiroAdmin · message_send proxy",

@@ -95,7 +95,7 @@ autosave (`XDG_CONFIG_HOME`), so it serves its last configuration with or withou
 | System | Account | Admin API | Port 80 | Firewall |
 |---|---|---|---|---|
 | Linux | `hiro-caddy` (`hiro-caddy.service`) | `/run/hiro-caddy/admin.sock`, mode 0660; the core's account joins the `hiro-caddy` group | `CAP_NET_BIND_SERVICE` in Caddy's unit only | none added |
-| Windows | `NT SERVICE\hiro-caddy`, under WinSW | `127.0.0.1:18079` (Caddy takes no socket on Windows); Caddy checks the Host of every call | needs no right | TCP 80 for caddy.exe, UDP 5353 for the core's Python |
+| Windows | `NT SERVICE\hiro-caddy`, under WinSW | a unix socket in the Hiro home, `caddy\run\admin.sock`, whose folder only Caddy's account and the core's (`NT SERVICE\hiro`) open, beside SYSTEM and the administrators; the core connects through Winsock (`runtime/unix_socket.py`: Python has no `AF_UNIX` on Windows) | needs no right | TCP 80 for caddy.exe, UDP 5353 for the core's Python |
 | Mac (untried) | the core's account (`com.hiroleague.caddy`) | an owner-only socket in the Hiro home | needs no root since Mojave | none added |
 
 `hiro service uninstall` of the default service removes Caddy's service, its account (Linux) and the firewall rules;

@@ -250,7 +250,10 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         config = load_config(workspace_path)
         url = f"http://{config.http_host}:{config.http_port}/channels"
         try:
-            with urllib.request.urlopen(url, timeout=3) as resp:  # noqa: S310
+            from ..domain.workspace_server_client import control_headers
+
+            request = urllib.request.Request(url, headers=control_headers(workspace_path))
+            with urllib.request.urlopen(request, timeout=3) as resp:  # noqa: S310
                 data = json.loads(resp.read())
         except Exception as exc:
             console.print(

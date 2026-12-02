@@ -35,8 +35,13 @@ def _api_url(workspace: str | None, path: str) -> str:
     return f"http://127.0.0.1:{config.http_port}{path}"
 
 
-def _get_json(url: str) -> dict:
-    req = urllib.request.Request(url, method="GET")
+def _get_json(url: str, workspace: str | None) -> dict:
+    """GET a metrics endpoint of the running core, with its control token (read at each call: a restart makes a new
+    one)."""
+    from ..domain.workspace_server_client import control_headers
+
+    entry, _ = resolve_workspace(workspace)
+    req = urllib.request.Request(url, method="GET", headers=control_headers(Path(entry.path)))
     with urllib.request.urlopen(req, timeout=5) as resp:
         return json.loads(resp.read())
 
@@ -166,7 +171,7 @@ def register(metrics_app: typer.Typer, console: Console) -> None:
         """Show metrics collector configuration and state."""
         try:
             url = _api_url(workspace, "/metrics/status")
-            data = _get_json(url)
+            data = _get_json(url, workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -196,7 +201,7 @@ def register(metrics_app: typer.Typer, console: Console) -> None:
         """Print the latest metrics snapshot."""
         try:
             url = _api_url(workspace, "/metrics")
-            snap = _get_json(url)
+            snap = _get_json(url, workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -238,7 +243,7 @@ def register(metrics_app: typer.Typer, console: Console) -> None:
 
         def _make_display() -> Table | Text:
             try:
-                snap = _get_json(base_url)
+                snap = _get_json(base_url, workspace)
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
                     return Text("Metrics collection is disabled.", style="yellow")

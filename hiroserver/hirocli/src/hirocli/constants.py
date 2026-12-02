@@ -9,6 +9,8 @@ APP_NAME: str = "hiro"
 # The subdir is baked into the filename so every read_pid/write_pid/remove_pid call site
 # (which passes the workspace root as base_path) resolves to the same run/ location.
 PID_FILENAME: str = f"{RUN_DIR}/server.pid"
+# The control port's token, new at each start (domain/control_token.py); beside the pid file, read the same way.
+CONTROL_TOKEN_FILENAME: str = f"{RUN_DIR}/control.token"
 # Renamed from HIRO_WORKSPACE
 ENV_WORKSPACE: str = "HIRO_WORKSPACE"
 # Renamed from HIRO_WORKSPACE_PATH

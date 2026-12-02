@@ -130,6 +130,8 @@ def install(
     install_service(spec, lay.service_dir, downloads=shared_downloads(lay.home))
     # The account exists from here on: it may read the program, and its data folder and secrets file are locked to it.
     grant_read(lay.home, service_id=name)
+    if front is not None:
+        door.allow_core_windows(lay.home, name)  # the front door's admin socket: Caddy's account and the core's only
     lay.logs_dir.mkdir(parents=True, exist_ok=True)
     lock_folder(lay.data_dir, service_id=name, service_rights="M")
     # The service installs its channels' programs here, never in its account's own profile (ServiceProfiles). Another

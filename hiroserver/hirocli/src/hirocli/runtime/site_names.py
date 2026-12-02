@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from hiro_channel_sdk.constants import METHOD_SITES_CLAIM
 from hiro_commons.log import Logger
 
+from ..domain.config import core_ports
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from ..domain.front_door import render
 from ..domain.site_names import (
@@ -152,7 +153,8 @@ class SiteNames:
         """Give the extension its main name, announce it and proxy it; raises SiteNameError."""
         async with self._lock:
             kept, old = await asyncio.to_thread(claim, Path(self._ctx.workspace_path), extension_id, name, port,
-                                                self.taken(), self._cfg.site_domain())
+                                                self.taken(), self._cfg.site_domain(),
+                                                frozenset(core_ports(self._cfg)))
             _, (proxied, note) = await self._apply()
         if old:
             log.info(f"Site name dropped — {old} · replaced by {kept.name}", extension_id=extension_id)

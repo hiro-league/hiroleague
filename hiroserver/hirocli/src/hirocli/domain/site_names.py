@@ -284,13 +284,16 @@ def _holder(conn: sqlite3.Connection, name: str) -> str | None:
 
 
 def claim(workspace_path: Path, extension_id: str, name: str, port: int, taken: set[str],
-          domain: str = DEFAULT_DOMAIN) -> tuple[SiteName, str | None]:
+          domain: str = DEFAULT_DOMAIN, core_ports: frozenset[int] = frozenset()) -> tuple[SiteName, str | None]:
     """Give ``name`` to the extension as its main name (dropping its old main one; its extra names follow the new
     port); the claim, and the old name it replaced (or None).
 
-    Raises SiteNameError: ``invalid`` (the name or port), ``taken`` (another app's, an other site's, one of this
+    Raises SiteNameError: ``invalid`` (the name or port, or a port in ``core_ports``: a name on the home network
+    pointing at the core's own port would put it there), ``taken`` (another app's, an other site's, one of this
     app's extra names, or the core's own: ``taken`` holds the core's names). ``domain`` is the core's."""
     name, port = check_name(name, domain), check_port(port)
+    if port in core_ports:
+        raise SiteNameError("invalid", f"The port {port} is the core's own: an app's name can't point there.")
     if name == domain or name in taken:
         raise SiteNameError("taken", f"{name} is already in use on this server. Pick another name.")
     now = _now()

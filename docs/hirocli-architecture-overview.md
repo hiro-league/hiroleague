@@ -121,7 +121,7 @@ flowchart TB
 | **AgentManager** | `runtime/agent_manager.py` | Builds & caches the compiled chat graph; owns STT/Vision/TTS/Memory/Knowledge service handles; hot-reloads them on preference changes. |
 | **Chat Agent Graph** | `runtime/agent_graph/` | The per-message LangGraph workflow (Level 2). |
 | **KnowledgeManager** | `runtime/knowledge_manager.py` → `services/knowledge/` | RAG over Graphiti + Kuzu + a vector store (Level 3). |
-| **HTTP Server** | `runtime/http_server.py` | Local FastAPI control surface + the Tool `/invoke` endpoint. |
+| **HTTP Server** | `runtime/http_server.py` | Local FastAPI control surface + the Tool `/invoke` endpoint. Every call carries the workspace's control token (`domain/control_token.py`), and `/invoke` runs only a tool on the `http` surface, with no named writer (`tools/registry.py`'s `port_policy`). |
 | **Admin UI server** | `admin/run.py` + `admin_svelte/routes/` | Separate FastAPI app backing the Svelte UI. |
 | **ToolRegistry** | `tools/registry.py` | The unification seam: one operation = CLI command + agent tool + HTTP call. |
 | **DomainEventBus** | `domain/events.py` | Thread-safe bridge: synchronous domain mutations (admin worker threads, CLI) trampoline onto the runtime loop as async events. |

@@ -128,6 +128,11 @@ class Config(BaseModel):
         return self.http_port - PORT_OFFSET_HTTP + PORT_OFFSET_EXTENSION
 
 
+def core_ports(config: Config) -> set[int]:
+    """The core's own ports, which no app takes (an install) or points a name at (a site-name claim)."""
+    return {config.http_port, config.admin_port, config.effective_extension_port(), config.gateway_port}
+
+
 class State(BaseModel):
     ws_connected: bool = False
     last_connected: Optional[str] = None  # ISO 8601
