@@ -17,11 +17,11 @@ from hirocli.domain.preferences import VoiceProfile, WorkspacePreferences
 from hirocli.services import voice
 from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import audio, engine
-from hirocli.services.voice.kit import Speech, strip_tags
+from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.net import VoiceError
 
 GEMINI = {"label": "Hiro's voice", "model": "google:gemini-3.8-flash-tts", "voice": "kore", "style": "Warm."}
-OPENAI = {"label": "Door alert", "model": "openai:gpt-4o-mini-tts", "voice": "sage", "speed": 1.1}
+DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
 
 
 def _tone(seconds: float = 0.5, rate: int = 24000) -> bytes:
@@ -37,8 +37,10 @@ def _prefs(**voice_prefs: object) -> WorkspacePreferences:
 
 
 def test_a_profile_needs_a_catalog_speech_model_and_uses_point_at_profiles() -> None:
-    p = _prefs(profiles={"hiro": GEMINI, "door": OPENAI}, uses={"home:speak": "door"})
-    assert (p.voice.profiles["door"].provider, p.voice.profiles["door"].model_name) == ("openai", "gpt-4o-mini-tts")
+    p = _prefs(profiles={"hiro": GEMINI, "door": DOOR}, uses={"home:speak": "door"})
+    assert (p.voice.profiles["door"].provider, p.voice.profiles["door"].model_name) == (
+        "google", "gemini-3.8-flash-lite-tts"
+    )
     assert p.voice.clip_cache_mb == 200
     with pytest.raises(ValidationError, match="not a speech model"):
         _prefs(profiles={"x": {**GEMINI, "model": "google:gemini-3.8-flash"}})
@@ -46,8 +48,14 @@ def test_a_profile_needs_a_catalog_speech_model_and_uses_point_at_profiles() -> 
         _prefs(profiles={"hiro": GEMINI}, uses={"home:speak": "gone"})
     with pytest.raises(ValidationError, match="must be lowercase"):
         _prefs(profiles={"Hiro Voice": GEMINI})
-    with pytest.raises(ValidationError):
-        VoiceProfile.model_validate({**OPENAI, "speed": 5})
+
+
+
+def test_gemini_is_the_one_voice_provider() -> None:
+    # OpenAI's speech models retire on January 6, 2027: a profile can't name one, so nothing reaches OpenAI.
+    for model in ("openai:gpt-4o-mini-tts", "openai:tts-1", "openai:tts-1-hd"):
+        with pytest.raises(ValidationError, match="the core speaks with google models"):
+            VoiceProfile.model_validate({**GEMINI, "model": model})
 
 
 # ── Audio ───────────────────────────────────────────────────────────────────────────────────────
@@ -61,27 +69,18 @@ def test_pcm_becomes_an_ogg_opus_voice_note_with_its_waveform() -> None:
     assert audio.pcm_seconds(pcm) == pytest.approx(0.5)
 
 
-def test_openai_doesnt_hear_geminis_sound_tags() -> None:
-    assert strip_tags("Hello <sigh> there <3 <laugh>") == "Hello there <3"
-
-
 # ── Which profile speaks ─────────────────────────────────────────────────────────────────────────
 
 
 def test_a_named_profile_wins_over_the_uses_and_none_is_no_profile() -> None:
-    prefs = _prefs(profiles={"hiro": GEMINI, "door": OPENAI}, uses={"home:speak": "door", "home:story": None})
+    prefs = _prefs(profiles={"hiro": GEMINI, "door": DOOR}, uses={"home:speak": "door", "home:story": None})
     assert voice.pick(prefs, use_key="home:speak", profile_id=None)[0] == "door"
     assert voice.pick(prefs, use_key="home:speak", profile_id="hiro")[0] == "hiro"
     with pytest.raises(voice.NoVoiceProfile):
         voice.pick(prefs, use_key="home:story", profile_id=None)
     with pytest.raises(voice.NoVoiceProfile):
         voice.pick(prefs, use_key=None, profile_id="gone")
-    assert voice.line(prefs.voice.profiles["door"]) == "OpenAI · gpt-4o-mini-tts · sage · 1.1×"
-
-
-def test_an_openai_voice_must_be_one_of_openais() -> None:
-    with pytest.raises(VoiceError, match="no voice"):
-        engine.check(VoiceProfile.model_validate({**OPENAI, "voice": "kore"}))
+    assert voice.line(prefs.voice.profiles["door"]) == "Google · gemini-3.8-flash-lite-tts · Puck"
 
 
 # ── The clip cache ───────────────────────────────────────────────────────────────────────────────
@@ -138,8 +137,8 @@ def test_no_key_says_where_to_add_it(tmp_path: Path) -> None:
 
 
 def test_a_paid_clip_is_counted_as_speech_and_a_cached_one_isnt(tmp_path: Path) -> None:
-    profile = VoiceProfile.model_validate(OPENAI)
-    paid = engine.Clip(b"OggS", 1.0, b"", 0.003, False, took_s=1.2, tokens_in=5)
+    profile = VoiceProfile.model_validate(DOOR)
+    paid = engine.Clip(b"OggS", 1.0, b"", 0.003, True, took_s=1.2, tokens_in=5)
     asyncio.run(voice.count(tmp_path, paid, profile_id="door", profile=profile, source="home", use="speak", label="Front door"))
     asyncio.run(voice.count(tmp_path, engine.Clip(b"OggS", 1.0, b"", 0.0, True, cached=True), profile_id="door",
                             profile=profile, source="home", use="speak"))
@@ -149,7 +148,7 @@ def test_a_paid_clip_is_counted_as_speech_and_a_cached_one_isnt(tmp_path: Path) 
     by_label = {r["label"]: r for r in rows}
     row = by_label["Front door"]
     assert (row["kind"], row["source"], row["use_id"], row["profile_id"], row["provider"], row["model"]) == (
-        "speech", "home", "speak", "door", "openai", "gpt-4o-mini-tts",
+        "speech", "home", "speak", "door", "google", "gemini-3.8-flash-lite-tts",
     )
     assert (row["requests"], row["ms"], row["cost"]) == (1, 1200, pytest.approx(0.003))
     assert by_label[""]["unpriced"] == 1 and by_label[""]["requests"] == 1  # the cached clip added nothing
@@ -186,6 +185,11 @@ def test_homehiros_tts_profiles_become_voice_profiles_with_their_old_ids(tmp_pat
         ])
     plan = read_plan(db)
     assert set(plan.profiles) == {"hh-a1", "hh-b2"}
-    assert (plan.profiles["hh-a1"]["model"], plan.profiles["hh-a1"]["speed"]) == ("openai:gpt-4o-mini-tts", 1.15)
+    # An OpenAI profile moves to Gemini (OpenAI's voices retire on January 6, 2027), keeping its name and style.
+    door = plan.profiles["hh-a1"]
+    assert (door["label"], door["model"], door["voice"], door["style"]) == (
+        "Door alert", "google:gemini-3.8-flash-tts", "kore", "Brisk."
+    )
+    assert "speed" not in door
     assert (plan.profiles["hh-b2"]["model"], plan.profiles["hh-b2"]["voice"]) == ("google:gemini-3.8-flash-tts", "voice_abc")
-    assert any("Broken" in n for n in plan.notes) and any("2025-12-15" in n for n in plan.notes)
+    assert any("Broken" in n for n in plan.notes) and any("Door alert: moved to Gemini" in n for n in plan.notes)

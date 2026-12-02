@@ -18,6 +18,7 @@ group; the full Ask/CLI/HTTP graph mounts this plus ``KnowledgeAnswerNodes``.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import math
 from typing import Any
@@ -112,7 +113,8 @@ class KnowledgeRetrievalNodes(LedgerNodeGroup):
             observe(decision=("skipped", "empty_query"), output="rewrite: <skipped empty query>")
             return {}
 
-        resolved = self._config.rewrite_model()
+        # Off the loop: the core's lookup may read the database (an AI profile's limits) and set a client up.
+        resolved = await asyncio.to_thread(self._config.rewrite_model)
         if resolved is None:
             log.info("⚠️ knowledge.rewrite — no answering model configured · skipping rewrite")
             observe(

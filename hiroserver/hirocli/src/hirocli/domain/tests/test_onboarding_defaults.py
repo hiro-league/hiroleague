@@ -166,7 +166,7 @@ def test_apply_onboarding_defaults_to_preferences_persists(
     assert prefs2.ai.profiles["hiro-chat"].model == "a:chat1"
 
 
-@pytest.mark.parametrize("provider", ["google", "openai"])
+@pytest.mark.parametrize("provider", ["google"])  # Gemini is the one provider that recommends a speech model
 def test_a_key_never_picks_hiros_voice(tmp_path: Path, provider: str) -> None:
     """Spoken replies wait until the person sets them up: with the catalog as shipped, a key of a provider that
     recommends a speech model picks Hiro's chat and listening, and no voice."""

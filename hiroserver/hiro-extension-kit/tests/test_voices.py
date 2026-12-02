@@ -19,13 +19,13 @@ from hiro_extension_kit.hiroleague import check_admin_url, derived_admin_url
 from hiro_extension_kit.testing import FakeCore, FakeLink
 
 PROFILES = {
-    "profiles": [{"id": "door", "name": "Door alert", "line": "OpenAI · gpt-4o-mini-tts · sage"},
+    "profiles": [{"id": "door", "name": "Door alert", "line": "Google · gemini-3.8-flash-tts · Kore"},
                  {"id": "hh-abc123", "name": "Hiro", "line": "Google · gemini-3.8-flash-tts · Hiro"}, {"name": "no id"}],
     "uses": {"speak": "door"},
 }
 CLIP = {"ogg_b64": base64.b64encode(b"OggS-clip").decode(), "seconds": 2.5, "waveform_b64": base64.b64encode(bytes(64)).decode(),
-        "cached": False, "cost": 0.0012, "profile_id": "door", "profile_name": "Door alert", "provider": "openai",
-        "model": "gpt-4o-mini-tts", "voice": "sage"}
+        "cached": False, "cost": 0.0012, "profile_id": "door", "profile_name": "Door alert", "provider": "google",
+        "model": "gemini-3.8-flash-tts", "voice": "kore"}
 
 
 @pytest.fixture

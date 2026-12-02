@@ -1,23 +1,19 @@
-"""What speaking needs to know (Phase 7b): OpenAI's voices, Gemini's sound tags, the length limit, prices.
+"""What speaking needs to know (Phase 7b): Gemini's sound tags, the length limit, prices.
 
-OpenAI's voices come from the catalog (``tts_voices`` of the ``openai`` provider). Gemini's voices are
-fetched from its API (``gemini_speech.voices``). Prices come from the catalog
+Gemini's voices are fetched from its API (``gemini_speech.voices``). Prices come from the catalog
 (``estimate_tts_usage_cost``), the same as Hiro's own spoken replies in the graph ledger.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from ...domain.model_catalog import get_model_catalog
 
-MAX_CHARS = 4096  # OpenAI's speech limit; used for Gemini too (it publishes none)
-# OpenAI reports no usage for speech: ~1250 audio tokens a minute (its launch post) and ~4 characters a token.
-CHARS_PER_TOKEN = 4
+MAX_CHARS = 4096  # Gemini publishes no character limit; this keeps a clip short and its cost known
 
 # Gemini 3.8's inline sound tags, grouped as Google's docs group them (they stay in English whatever the
-# language of the text). OpenAI would read them aloud, so they are taken out for it.
+# language of the text).
 TAG_GROUPS: dict[str, list[str]] = {
     "Pauses": ["short pause", "long pause"],
     "Laughter": ["laugh", "laughter", "chuckle", "chuckles", "giggle", "cackle", "snicker"],
@@ -32,7 +28,6 @@ TAG_GROUPS: dict[str, list[str]] = {
     ],
 }
 COMMON_TAGS = ["short pause", "long pause", "laugh", "chuckle", "sigh", "breath", "gasp", "whispers"]
-_TAG_RE = re.compile(r"\s*<(" + "|".join(re.escape(t) for g in TAG_GROUPS.values() for t in g) + r")>", re.I)
 
 
 @dataclass(frozen=True)
@@ -43,19 +38,9 @@ class Speech:
     rate: int
     seconds: float
     cost_usd: float | None  # None: the catalog has no price for the model (counted as unpriced)
-    cost_exact: bool  # False = estimated (OpenAI reports no usage)
+    cost_exact: bool  # False = estimated
     tokens_in: int = 0
     tokens_out: int = 0
-
-
-def strip_tags(text: str) -> str:
-    """Remove Gemini's sound tags (only the known ones, so text like "<3" survives)."""
-    return re.sub(r"  +", " ", _TAG_RE.sub("", text)).strip()
-
-
-def openai_voices() -> list[str]:
-    provider = get_model_catalog().get_provider("openai")
-    return [v.id for v in (provider.tts_voices if provider else [])]
 
 
 def speech_cost(

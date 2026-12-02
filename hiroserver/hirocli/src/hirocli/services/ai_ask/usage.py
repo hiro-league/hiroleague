@@ -3,16 +3,28 @@
 ``max_cost_day`` (USD over the home's day; API models) and ``max_per_hour`` (asks in the current
 clock hour; plan and local models). The home's day is the server machine's local day (the core has
 no separate home time zone). The counts themselves live in ``ai_calls`` (``ai_usage.store``).
+
+The same limits hold for an app's asks (``runner.py``) and for Hiro's own jobs (``JobLimits``, handed to the job
+resolvers in ``domain/preferences/resolvers.py``): a profile at its limit is passed over for its fallback.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from hiro_commons.log import Logger
 
 from ...domain.preferences import AiProfile
-from ..ai_usage.store import ProfileUsage, hour_start
+from ..ai_usage.store import ProfileUsage, hour_start, profile_usage
+
+log = Logger.get("AI.LIMITS")
 
 AskKind = str  # "api" | "local" | "plan"
+
+# The profiles each of Hiro's jobs passes over now, by (workspace, job, profile id): a profile at its limit is said
+# once when the job starts passing it over and once when it answers the job again, not on every call.
+_PASSED_OVER: set[tuple[str, str, str]] = set()
 
 
 def why_limited(
@@ -26,6 +38,61 @@ def why_limited(
         again = (hour_start(now) + timedelta(hours=1)).astimezone()
         return f"its {profile.max_per_hour} asks this hour are used (again at {_clock(again)})"
     return None
+
+
+def has_limits(profile: AiProfile) -> bool:
+    return profile.max_cost_day is not None or profile.max_per_hour is not None
+
+
+class JobLimits:
+    """An AI profile's limits for one of Hiro's own jobs, as an app's ask has them (``runner.py``).
+
+    Handed to a job resolver (``resolve_job_model(..., limits=...)``), which asks it for each usable profile of the
+    job's chain and moves on to the profile's fallback when it answers why the profile can't run. One per
+    resolve: ``passed_over`` keeps why each profile was passed over, so a job left with no profile can say that its
+    limits stopped it rather than that it has no model. A profile with no limit set is never read from the usage.
+    """
+
+    def __init__(self, workspace_path: Path, job: str) -> None:
+        self._workspace_path = workspace_path
+        self.job = job
+        self.passed_over: list[str] = []
+
+    def __call__(self, profile_id: str, profile: AiProfile, kind: AskKind) -> str | None:
+        """Why ``profile`` can't run this job now, in words; None when it can."""
+        if not has_limits(profile):
+            return None
+        try:
+            seen = profile_usage(self._workspace_path, profile_id)
+        except Exception as exc:  # a limit we can't read must not stop Hiro's work (as an app's ask); it's logged
+            log.error(f"❌ AI usage unreadable — {profile.label}", job=self.job, error=str(exc), exc_info=True)
+            return None
+        why = why_limited(profile, kind, seen)
+        key = (str(self._workspace_path), self.job, profile_id)
+        if why:
+            self.passed_over.append(f"{profile.label}: {why}")
+            if key not in _PASSED_OVER:
+                _PASSED_OVER.add(key)
+                log.warning(
+                    f"⚠️ AI profile at its limit — Hiro's {self.job} passes over {profile.label}: {why}",
+                    job=self.job,
+                    profile=profile_id,
+                    cost_today=round(seen.cost_today, 4),
+                    asks_this_hour=seen.asks_this_hour,
+                )
+        elif key in _PASSED_OVER:
+            _PASSED_OVER.discard(key)
+            log.info(f"✅ AI profile within its limit again — {profile.label} runs Hiro's {self.job}", job=self.job, profile=profile_id)
+        return why
+
+    @property
+    def stopped(self) -> bool:
+        """Whether a limit passed over at least one profile in this resolve."""
+        return bool(self.passed_over)
+
+    def words(self) -> str:
+        """What a person reads when the limits left the job with no profile."""
+        return "; ".join(self.passed_over)
 
 
 def _clock(at: datetime) -> str:

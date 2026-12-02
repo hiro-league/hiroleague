@@ -233,6 +233,14 @@ export type ChatInstructions = string;
 export type MaxRetainedMessages = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
 export type EnableAgentToolsInChat = boolean;
+/**
+ * How many times one answer may use tools before Hiro answers with what it has.
+ */
+export type ToolRoundsPerTurn = number;
+/**
+ * Seconds Hiro may take to reply before the turn is stopped and the person is told.
+ */
+export type TimeLimitPerAnswerS = number;
 export type PreferredAnsweringLanguage = string;
 export type Label1 = string;
 export type Locked1 = boolean;
@@ -277,7 +285,6 @@ export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
-export type Speed = number;
 /**
  * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
  */
@@ -521,6 +528,8 @@ export interface ChatPreferences {
   max_messages: MaxRetainedMessages;
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
+  max_tool_rounds: ToolRoundsPerTurn;
+  turn_time_limit_s: TimeLimitPerAnswerS;
   preferred_answering_language: PreferredAnsweringLanguage;
 }
 export interface ImageProfiles {
@@ -612,7 +621,6 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
-  speed: Speed;
 }
 export interface Uses1 {
   [k: string]: string | null;
