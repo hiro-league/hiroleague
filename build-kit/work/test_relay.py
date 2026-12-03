@@ -141,6 +141,18 @@ def test_the_audit_ask_opens_claude_on_the_skill_in_env0s_hiro_docs(tmp_path, mo
     assert cmd[-3:] == ["/k", relay.claude(), "/hiro-doc-audit"]
 
 
+def test_the_usage_asks_collect_in_the_background_and_open_claude_on_the_analysis(tmp_path, monkeypatch):
+    monkeypatch.setattr(relay, "LOG", tmp_path / "relay.log")
+    monkeypatch.setattr(relay.hw, "LOGS", tmp_path)
+    started = []
+    monkeypatch.setattr(relay.subprocess, "Popen", lambda *a, **k: started.append(a))
+    assert relay.run({"verb": "usage", "env": 4}) is True
+    assert relay.run({"verb": "usage-analysis"}) is True
+    (collect,), (analyse,) = started
+    assert collect[-1].endswith("usage.py")
+    assert analyse[analyse.index("-w") + 1] == "hiro-usage" and analyse[-1] == "/hiro-usage-analysis"
+
+
 @pytest.fixture
 def record(tmp_path, monkeypatch):
     """The helper's record and log in the test's folder; returns a writer of the record."""

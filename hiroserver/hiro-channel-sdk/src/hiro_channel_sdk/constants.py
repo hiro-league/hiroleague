@@ -200,6 +200,13 @@ METHOD_AI_ASK: str = "ai.ask"
 #                over: it can't take a conversation or tools. Errors as ai.ask's.
 METHOD_AI_CHAT: str = "ai.chat"
 METHOD_AI_PROFILES: str = "ai.profiles"
+#   ai.usage     extension → core, the questions every asker made (the core's own jobs and every app), per UTC hour:
+#                {start, end (ISO times; at most 93 days apart), billing?: api | plan | local} → {"rows": [{hour,
+#                source, use, provider, model, billing, result, requests, tokens_in, tokens_out, cost, estimate,
+#                unpriced}]}: the hours that overlap [start, end), one row per hour, asker, use, model and result.
+#                `source` is the asker (``hiro`` for the core's own jobs, else the app's name); `estimate` is what a
+#                plan's calls would cost on an API key. CodeHiro's Claude usage page reads it. Error: invalid.
+METHOD_AI_USAGE: str = "ai.usage"
 AI_ERROR_NO_PROFILE: str = "no_profile"  # no profile given and none picked for the use
 AI_ERROR_BUDGET: str = "budget"          # every profile in the chain is over its limit
 AI_ERROR_BUSY: str = "busy"              # wait=false and the plan tool is already answering as many as allowed

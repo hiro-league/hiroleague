@@ -14,14 +14,18 @@ every few seconds for what is waiting (GET /api/work/asks/next, with the Work ke
     preset-remove <name>   hiro-work preset remove <name>
 
 in a tab of the environment's own window (hiro-envN), so its output shows there; the servers' events then reach the
-card. Work › Hiro-Audit's Run audit is the one other ask:
+card. Work › Hiro-Audit's Run audit and the Claude usage page's two buttons are the other asks:
 
     audit                  claude "/hiro-doc-audit" in env0's hiro-docs, in a tab of the hiro-audit window
+    usage                  python usage.py: this PC's Claude usage, collected and sent (no window)
+    usage-analysis         claude "/hiro-usage-analysis", in a tab of the hiro-usage window
 
-an interactive Claude session that audits what changed since the last run and records its report (audit.py); Michel
-answers it there. Only these pass, with an environment 0 to 9 and the server names hiro-work knows; anything else is
-refused and logged. One helper at a time (C:\hiro\run\relay.pid; a number another program took after a reboot doesn't
-count, other_helper). Its log is C:\hiro\logs\relay.log, which says why a helper didn't start. Standard library only.
+the first an interactive Claude session that audits what changed since the last run and records its report (audit.py);
+Michel answers it there. The usage is also collected once a day by itself (usage.due), and the analysis is a Claude
+session that reads the page's numbers and records what it writes (usage.py --show, --analysis). Only these pass, with an
+environment 0 to 9 and the server names hiro-work knows; anything else is refused and logged. One helper at a time
+(C:\hiro\run\relay.pid; a number another program took after a reboot doesn't count, other_helper). Its log is
+C:\hiro\logs\relay.log, which says why a helper didn't start. Standard library only.
 
 Every minute it also says which repos each environment has changed (hiro_work.changed_repos): a "changes" event for
 each environment whose list differs from the last one said (all of them when it starts), so the card can dim a reserved repo
@@ -59,6 +63,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hiro_work as hw  # noqa: E402
 import ship  # noqa: E402
+import usage  # noqa: E402
 
 LAUNCHER = Path(r"C:\hiro\bin\hiro-work.cmd")
 AUDIT_DIR = hw.ROOT / "env0" / "hiro-docs"  # where the audit's Claude session starts (the audit doc lives there)
@@ -67,7 +72,7 @@ PID = hw.RUN / "relay.pid"
 URL = ship.URL.rsplit("/events", 1)[0] + "/asks/next"  # http://code.hiro.local/api/work/asks/next
 EVERY_S = 3
 CHANGES_EVERY_S = 60  # how often each environment's changed repos are looked at
-DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists
+DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists, and the daily usage looked at
 SIZES_EVERY_S = 3600  # how often env0's sizes are said when nothing else changed
 NAME = "Hiro League work relay"
 SHORTCUT = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / (
@@ -172,9 +177,33 @@ def run_audit() -> bool:
     return True
 
 
+def collect_usage() -> bool:
+    """This PC's Claude usage, collected and sent in the background (usage.py, its output in usage.log)."""
+    log("runs: usage.py")
+    out = open(hw.LOGS / "usage.log", "a", encoding="utf-8")  # noqa: SIM115 - the child keeps it
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen([sys.executable, str(Path(usage.__file__).resolve())], stdin=subprocess.DEVNULL, stdout=out,
+                     stderr=subprocess.STDOUT, creationflags=flags if os.name == "nt" else 0)
+    out.close()
+    return True
+
+
+def run_usage_analysis() -> bool:
+    """The usage analysis, in Claude: a tab that stays open after it (cmd /k), where Michel reads it."""
+    log("runs: claude /hiro-usage-analysis")
+    wt = [shutil.which("wt.exe") or "wt.exe", "-w", "hiro-usage", "new-tab", "--title", "usage analysis", "-d",
+          str(hw.ROOT), "cmd", "/k", claude(), "/hiro-usage-analysis"]
+    subprocess.Popen(wt, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    return True
+
+
+# Asks that carry nothing else: whatever else they hold is ignored
+ALONE = {"audit": run_audit, "usage": collect_usage, "usage-analysis": run_usage_analysis}
+
+
 def run(ask: dict) -> bool:
-    if ask.get("verb") == "audit":
-        return run_audit()  # an audit ask carries nothing else: whatever else it holds is ignored
+    if ask.get("verb") in ALONE:
+        return ALONE[ask["verb"]]()
     try:
         if ask.get("verb") in DATA_VERBS:
             verb, env, args = check_data(ask)
@@ -309,6 +338,11 @@ def serve() -> int:
                 said_drift, said_drift_at = drift(said_drift, said_drift_at)
             except (OSError, ValueError) as exc:  # a list hiro-work can't read (ListError is one): said, tried later
                 log(f"copy lists not compared: {exc}")
+            if usage.due():
+                try:
+                    collect_usage()
+                except OSError as exc:  # Python couldn't start: said, tried at the next look
+                    log(f"usage not collected: {exc}")
         try:
             key = ship.KEY_FILE.read_text(encoding="utf-8").strip()
             for ask in fetch(key):
