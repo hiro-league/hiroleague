@@ -141,6 +141,12 @@ def core_env(environ: dict[str, str], real: list[str], lists: Lists,
     return out
 
 
+def store_key_envs(real: list[str], lists: Lists, store: dict[str, str]) -> list[str]:
+    """The variables core_env gives an env1..env9 core from the PC's store while its task has their real system (the
+    provider keys, OPENAI_API_KEY...): the names only."""
+    return sorted(x.env for x in lists[CORE].secrets if x.env and x.when and x.when in real and x.name in store)
+
+
 def link_pictures(src: Path, dst: Path, app: str, lists: Lists) -> list[str]:
     """An env1..env9 app folder gets env0's folders its list links (`envs = "link"`) as hard links: same drive, so
     instant and no extra space. A file a task adds stays in its environment and deleting one there removes only its
