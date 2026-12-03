@@ -133,10 +133,26 @@ def core_ports(config: Config) -> set[int]:
     return {config.http_port, config.admin_port, config.effective_extension_port(), config.gateway_port}
 
 
+class PartState(BaseModel):
+    """One part of the running core that can stop on its own (a channel's program, the gateway, a server part), as the
+    status shows it (runtime/part_health.py)."""
+
+    state: str  # running | restarting | stopped (it gave up, or a server part ended with an error)
+    since: str  # ISO 8601, when it took this state
+    reason: str = ""  # why it is restarting or stopped, in words
+    restarts: int = 0  # restarts in a row so far
+    restarts_allowed: int = 0
+    next_at: Optional[str] = None  # ISO 8601, when it is started again (restarting)
+    exit_code: Optional[int] = None
+
+
 class State(BaseModel):
     ws_connected: bool = False
     last_connected: Optional[str] = None  # ISO 8601
     gateway_url: Optional[str] = None
+    # The parts of the running core, by name, while it runs (cleared at its start and its end): `hiro status` reads
+    # them here, the admin from the server itself.
+    parts: dict[str, PartState] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -209,10 +225,9 @@ def load_state(workspace_path: Path) -> State:
 
 
 def save_state(workspace_path: Path, state: State) -> None:
-    workspace_run_dir(workspace_path).mkdir(parents=True, exist_ok=True)
-    workspace_state_file(workspace_path).write_text(
-        state.model_dump_json(indent=2), encoding="utf-8"
-    )
+    # Swapped in whole: `hiro status` reads it while the server writes its parts' health (no previous copy: it is
+    # the running server's state, not a setting).
+    files.write_text(workspace_state_file(workspace_path), state.model_dump_json(indent=2), keep_previous=False)
 
 
 def mark_connected(workspace_path: Path, gateway_url: str) -> None:
@@ -226,4 +241,11 @@ def mark_connected(workspace_path: Path, gateway_url: str) -> None:
 def mark_disconnected(workspace_path: Path) -> None:
     state = load_state(workspace_path)
     state.ws_connected = False
+    save_state(workspace_path, state)
+
+
+def mark_parts(workspace_path: Path, parts: dict[str, PartState]) -> None:
+    """The running core's parts, as the status shows them ({} when the server starts and when it ends)."""
+    state = load_state(workspace_path)
+    state.parts = dict(parts)
     save_state(workspace_path, state)

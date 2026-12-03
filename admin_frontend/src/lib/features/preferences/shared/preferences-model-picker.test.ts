@@ -69,6 +69,14 @@ function makeDraft(): WorkspacePreferences {
       answer_window_min: 10,
       preferred_answering_language: 'en'
     },
+    channels: {
+      send_time_limit_s: 30,
+      restart_first_s: 1,
+      restart_longest_s: 60,
+      slow_restart_first_s: 30,
+      slow_restart_longest_s: 600,
+      restarts_before_giving_up: 5
+    },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).
     ai: { profiles: {}, uses: {}, local_servers: {}, folders: {} },

@@ -438,5 +438,12 @@ def _print_workspace_status_entry(
     if ws.server_running and admin_ui_ready(ws.admin_port):
         admin_url = f"http://localhost:{ws.admin_port}"
     table.add_row("Admin UI", admin_url)
+    if ws.server_running:
+        from ..runtime.part_health import part_words
+
+        # Each part that can stop on its own: a channel's program, the gateway, a server part that ended
+        for name, part in sorted(ws.parts.items()):
+            ok = part.get("state") == "running"
+            table.add_row(f"Part: {name}", f"[green]{part_words(part)}[/green]" if ok else f"[red]{part_words(part)}[/red]")
 
     console.print(table)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_CHANNELS,
   DEFAULT_CHAT,
   DEFAULT_GRAPH,
   DEFAULT_KNOWLEDGE,
@@ -73,6 +74,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     knowledge: { ...DEFAULT_KNOWLEDGE },
     graph: { ...DEFAULT_GRAPH },
     chat: { ...DEFAULT_CHAT },
+    channels: { ...DEFAULT_CHANNELS },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).
     ai: {

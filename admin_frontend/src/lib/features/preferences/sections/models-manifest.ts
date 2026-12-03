@@ -101,6 +101,29 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           ]
         }
       ]
+    },
+    // A part that fails restarts (Ground plan, phase 3): a reply's hand-over limit, and how a channel's program that
+    // stopped on its own is started again. All advanced (Michel, Dec 3, 2026: the General tab, a Channels card).
+    {
+      kind: 'card',
+      id: 'channels',
+      title: 'Channels',
+      description: "How a channel's program that stopped on its own is started again, and how long a reply's hand-over may take.",
+      bodyId: 'preferences-section-channels',
+      collapsible: true,
+      body: [
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'number', path: 'channels.restart_first_s' },
+            { kind: 'number', path: 'channels.restart_longest_s' },
+            { kind: 'number', path: 'channels.slow_restart_first_s' },
+            { kind: 'number', path: 'channels.slow_restart_longest_s' },
+            { kind: 'number', path: 'channels.restarts_before_giving_up' },
+            { kind: 'number', path: 'channels.send_time_limit_s' }
+          ]
+        }
+      ]
     }
   ]
 };

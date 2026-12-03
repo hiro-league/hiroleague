@@ -246,6 +246,24 @@ export type TimeLimitPerAnswerS = number;
  */
 export type AnswerMessagesSentWithinMin = number;
 export type PreferredAnsweringLanguage = string;
+/**
+ * A reply a channel doesn't take in this time is not sent again, since it may have arrived.
+ */
+export type ReplyHandOverLimitS = number;
+/**
+ * The devices channel and the gateway. The wait doubles at each restart in a row.
+ */
+export type RestartFirstWaitS = number;
+export type RestartLongestWaitS = number;
+/**
+ * A channel that logs in to an outside service at each start, such as WhatsApp.
+ */
+export type WhatsAppRestartFirstWaitS = number;
+export type WhatsAppRestartLongestWaitS = number;
+/**
+ * Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.
+ */
+export type RestartsBeforeGivingUp = number;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -314,6 +332,7 @@ export interface WorkspacePreferences {
   knowledge: KnowledgePreferences;
   graph: GraphPreferences;
   chat: ChatPreferences;
+  channels: ChannelsPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -536,6 +555,17 @@ export interface ChatPreferences {
   turn_time_limit_s: TimeLimitPerAnswerS;
   answer_window_min: AnswerMessagesSentWithinMin;
   preferred_answering_language: PreferredAnsweringLanguage;
+}
+/**
+ * The channel parts: the hand-over of a reply, and restarting a part that stopped.
+ */
+export interface ChannelsPreferences {
+  send_time_limit_s: ReplyHandOverLimitS;
+  restart_first_s: RestartFirstWaitS;
+  restart_longest_s: RestartLongestWaitS;
+  slow_restart_first_s: WhatsAppRestartFirstWaitS;
+  slow_restart_longest_s: WhatsAppRestartLongestWaitS;
+  restarts_before_giving_up: RestartsBeforeGivingUp;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

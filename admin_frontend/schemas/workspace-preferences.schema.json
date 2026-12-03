@@ -213,6 +213,73 @@
       "title": "AiProfile",
       "type": "object"
     },
+    "ChannelsPreferences": {
+      "description": "The channel parts: the hand-over of a reply, and restarting a part that stopped.",
+      "properties": {
+        "send_time_limit_s": {
+          "advanced": true,
+          "default": 30,
+          "description": "A reply a channel doesn't take in this time is not sent again, since it may have arrived.",
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Reply hand-over limit (s)",
+          "type": "integer"
+        },
+        "restart_first_s": {
+          "advanced": true,
+          "default": 1,
+          "description": "The devices channel and the gateway. The wait doubles at each restart in a row.",
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Restart: first wait (s)",
+          "type": "integer"
+        },
+        "restart_longest_s": {
+          "advanced": true,
+          "default": 60,
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "Restart: longest wait (s)",
+          "type": "integer"
+        },
+        "slow_restart_first_s": {
+          "advanced": true,
+          "default": 30,
+          "description": "A channel that logs in to an outside service at each start, such as WhatsApp.",
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "WhatsApp restart: first wait (s)",
+          "type": "integer"
+        },
+        "slow_restart_longest_s": {
+          "advanced": true,
+          "default": 600,
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "WhatsApp restart: longest wait (s)",
+          "type": "integer"
+        },
+        "restarts_before_giving_up": {
+          "advanced": true,
+          "default": 5,
+          "description": "Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Restarts before giving up",
+          "type": "integer"
+        }
+      },
+      "title": "ChannelsPreferences",
+      "type": "object",
+      "required": [
+        "send_time_limit_s",
+        "restart_first_s",
+        "restart_longest_s",
+        "slow_restart_first_s",
+        "slow_restart_longest_s",
+        "restarts_before_giving_up"
+      ]
+    },
     "ChatPreferences": {
       "description": "Chat-answering behavior (the chat model answers; not the Ask knowledge answerer).",
       "properties": {
@@ -1608,6 +1675,9 @@
     "chat": {
       "$ref": "#/$defs/ChatPreferences"
     },
+    "channels": {
+      "$ref": "#/$defs/ChannelsPreferences"
+    },
     "image_profiles": {
       "additionalProperties": {
         "$ref": "#/$defs/ImageProfile"
@@ -1640,6 +1710,7 @@
     "knowledge",
     "graph",
     "chat",
+    "channels",
     "image_profiles",
     "ai",
     "voice",

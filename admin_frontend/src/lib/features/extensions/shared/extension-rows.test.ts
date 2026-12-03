@@ -81,6 +81,17 @@ describe('statusOf', () => {
     expect(statusOf(whatsapp).tone).toBe('ok');
     expect(statusOf(home)).toEqual({ tone: 'ok', text: 'Connected' });
   });
+  it("names a channel's program the core is starting again, or gave up on", () => {
+    const part = { since: '2026-12-03T10:00:00Z', next_at: null, exit_code: 1, restarts_allowed: 5 };
+    const restarting = { ...part, state: 'restarting' as const, reason: 'it stopped on its own', restarts: 2 };
+    const stopped = { ...part, state: 'stopped' as const, reason: 'gave up after 5 restarts in a row', restarts: 5 };
+    expect(statusOf({ ...whatsapp, connected: false, part: restarting })).toEqual({ tone: 'warn', text: 'Restarting (2 of 5)' });
+    expect(statusOf({ ...whatsapp, connected: false, part: stopped })).toEqual({
+      tone: 'error',
+      text: 'Stopped: gave up after 5 restarts in a row'
+    });
+    expect(statusOf({ ...whatsapp, enabled: false, part: stopped }).text).toBe('Off');
+  });
 });
 
 describe('statusTime', () => {

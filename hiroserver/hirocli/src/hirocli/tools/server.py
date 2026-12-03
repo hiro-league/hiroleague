@@ -461,6 +461,7 @@ class StatusTool(Tool):
                     http_host=config.http_host,
                     http_port=config.http_port,
                     admin_port=config.admin_port,
+                    parts={name: part.model_dump() for name, part in state.parts.items()} if running else {},
                 )
             )
         return StatusResult(workspaces=entries)

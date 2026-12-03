@@ -69,6 +69,8 @@ class WorkspaceStatusEntry:
     http_host: str
     http_port: int
     admin_port: int
+    # The running core's parts by name (runtime/part_health.py), as the state file has them: {} when it isn't running
+    parts: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 @dataclass

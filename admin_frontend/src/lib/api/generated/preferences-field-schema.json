@@ -787,6 +787,70 @@
     "default": "en",
     "title": "Preferred Answering Language"
   },
+  "channels.send_time_limit_s": {
+    "path": "channels.send_time_limit_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "Reply hand-over limit (s)",
+    "description": "A reply a channel doesn't take in this time is not sent again, since it may have arrived.",
+    "advanced": true,
+    "min": 1,
+    "max": 600
+  },
+  "channels.restart_first_s": {
+    "path": "channels.restart_first_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 1,
+    "title": "Restart: first wait (s)",
+    "description": "The devices channel and the gateway. The wait doubles at each restart in a row.",
+    "advanced": true,
+    "min": 1,
+    "max": 3600
+  },
+  "channels.restart_longest_s": {
+    "path": "channels.restart_longest_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 60,
+    "title": "Restart: longest wait (s)",
+    "advanced": true,
+    "min": 1,
+    "max": 86400
+  },
+  "channels.slow_restart_first_s": {
+    "path": "channels.slow_restart_first_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "WhatsApp restart: first wait (s)",
+    "description": "A channel that logs in to an outside service at each start, such as WhatsApp.",
+    "advanced": true,
+    "min": 1,
+    "max": 3600
+  },
+  "channels.slow_restart_longest_s": {
+    "path": "channels.slow_restart_longest_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 600,
+    "title": "WhatsApp restart: longest wait (s)",
+    "advanced": true,
+    "min": 1,
+    "max": 86400
+  },
+  "channels.restarts_before_giving_up": {
+    "path": "channels.restarts_before_giving_up",
+    "nullable": false,
+    "type": "integer",
+    "default": 5,
+    "title": "Restarts before giving up",
+    "description": "Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+    "advanced": true,
+    "min": 1,
+    "max": 100
+  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,

@@ -22,6 +22,7 @@ export const DEFAULT_MEMORY_EXTRACTION = DEFAULT_WORKSPACE_PREFERENCES.memory.ex
 export const DEFAULT_KNOWLEDGE = DEFAULT_WORKSPACE_PREFERENCES.knowledge;
 export const DEFAULT_GRAPH = DEFAULT_WORKSPACE_PREFERENCES.graph;
 export const DEFAULT_CHAT = DEFAULT_WORKSPACE_PREFERENCES.chat;
+export const DEFAULT_CHANNELS = DEFAULT_WORKSPACE_PREFERENCES.channels;
 
 /** Fill nested blocks when loading older preferences.json payloads or partial API data. */
 export function normalizeWorkspacePreferences(prefs: WorkspacePreferences): WorkspacePreferences {

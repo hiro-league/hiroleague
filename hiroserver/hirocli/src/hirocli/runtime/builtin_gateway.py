@@ -1,10 +1,11 @@
 """The core's own gateway (Hiro Gate relay) for device chat, run beside the server while Devices is on.
 
 The gateway stays its own package and process (``hirogate``; the core already depends on it): this part only starts
-``hirogate serve`` on 127.0.0.1 with this workspace's public key as its trust root, starts it again when it stops, and
-stops it with the server. The devices channel connects to it (``Config.gateway_connect_url``); devices reach it by the
-address they were given when they paired (``Config.gateway_url``: on a LAN server its LAN name, through Caddy). A
-gateway run elsewhere is still possible: ``gateway_builtin: false`` and ``gateway_url`` set to it.
+``hirogate serve`` on 127.0.0.1 with this workspace's public key as its trust root, starts it again when it stops (the
+core's one way for a part that stops: runtime/part_health.py), and stops it with the server. The devices channel
+connects to it (``Config.gateway_connect_url``); devices reach it by the address they were given when they paired
+(``Config.gateway_url``: on a LAN server its LAN name, through Caddy). A gateway run elsewhere is still possible:
+``gateway_builtin: false`` and ``gateway_url`` set to it.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from hiro_commons.process import is_running, kill_process, read_pid, remove_pid,
 from hiro_commons.process_job import ProcessJob
 
 from hirocli.domain.features import feature_active
+from hirocli.domain.preferences.models_channels import ChannelsPreferences
+from hirocli.runtime.part_health import RestartWaits, Restarts
 
 if TYPE_CHECKING:
     from hirocli.runtime.server_context import ServerContext
@@ -32,9 +35,7 @@ log = Logger.get("GATEWAY")
 
 PID_FILENAME = f"{RUN_DIR}/gateway.pid"
 STATE_DIR = "gateway"  # the gateway's own state file (desktop connected, last sign-in error), in the workspace
-RESTART_FIRST_S = 1.0
-RESTART_MAX_S = 60.0
-STEADY_S = 60.0  # a gateway that ran this long before stopping starts again at once, not after the last delay
+PART = "gateway"  # its name in the status (part_health)
 
 
 def gateway_command(ctx: ServerContext) -> list[str]:
@@ -82,21 +83,35 @@ class BuiltinGateway:
             log.debug("No built-in gateway: Devices is off, or the workspace uses a gateway run elsewhere")
             return
         self._stop_previous()
-        delay = RESTART_FIRST_S
+        restarts = Restarts()
         while not self._ctx.stop_event.is_set():
             started = time.monotonic()
             code = await self._run_once()
             if self._ctx.stop_event.is_set():
                 return
-            if time.monotonic() - started >= STEADY_S:
-                delay = RESTART_FIRST_S
-            log.warning("⚠️ Gateway stopped; starting it again", exit_code=code, delay=f"{delay:.0f}s")
+            # Growing waits and a point where it gives up, the settings' (Michel, Dec 3, 2026): it once restarted
+            # forever. The devices channel can't reach the gateway while it is down.
+            waits = RestartWaits.of(self._channel_prefs())
+            delay = restarts.after_stop(time.monotonic() - started, waits)
+            if delay is None:
+                log.warning(f"⚠️ Gateway keeps stopping: not started again after {waits.allowed} restarts in a row; "
+                            "restart Hiro to try again", exit_code=code)
+                self._ctx.part_health.stopped(PART, reason=f"gave up after {waits.allowed} restarts in a row",
+                                              restarts=restarts.in_a_row, exit_code=code)
+                return
+            log.warning(f"⚠️ Gateway stopped; starting it again in {delay:.0f} s (restart {restarts.in_a_row} of "
+                        f"{waits.allowed})", exit_code=code)
+            self._ctx.part_health.restarting(PART, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=delay,
+                                             reason="it stopped on its own", exit_code=code)
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=delay)
                 return
             except TimeoutError:
                 pass
-            delay = min(delay * 2, RESTART_MAX_S)
+
+    def _channel_prefs(self) -> ChannelsPreferences:
+        prefs = getattr(self._ctx, "preferences", None)
+        return prefs.current.channels if prefs is not None else ChannelsPreferences()
 
     async def _run_once(self) -> int | None:
         """Start the gateway and wait until it ends or the server stops; returns its exit code (None: stopped by us)."""
@@ -113,6 +128,7 @@ class BuiltinGateway:
                 out.close()
             return None
         write_pid(self._ctx.workspace_path, PID_FILENAME, proc.pid)
+        self._ctx.part_health.running(PART)
         log.info(
             f"✅ Gateway started on ws://{DEFAULT_LOCALHOST}:{self._ctx.config.gateway_port}",
             pid=proc.pid,

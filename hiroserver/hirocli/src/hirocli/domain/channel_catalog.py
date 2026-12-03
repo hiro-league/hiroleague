@@ -29,6 +29,9 @@ class CatalogChannel:
     # Environment variables its process starts with (the core sets them when it starts the plugin). For what a
     # plugin's libraries read from the environment before any of its Python code runs.
     env: dict[str, str] = field(default_factory=dict)
+    # It logs in to an outside service at each start: started again after slower waits when it stops on its own
+    # (``prefs.channels.slow_restart_*``), so a part that keeps crashing doesn't hammer that service.
+    slow_restarts: bool = False
 
 
 # Known installable first-party channels. Keep in sync with the shipped plugin packages.
@@ -47,6 +50,7 @@ CHANNEL_CATALOG: tuple[CatalogChannel, ...] = (
         # no device. neonize's Go code reads the process's start environment only: a value the plugin sets once it
         # runs doesn't reach it.
         env={"NEONIZE_BOT_TAG": "off"},
+        slow_restarts=True,
     ),
 )
 
@@ -62,6 +66,12 @@ def channel_env(name: str) -> dict[str, str]:
     """The environment variables the channel's process starts with ({} for a channel the catalog doesn't know)."""
     entry = _BY_NAME.get(name)
     return dict(entry.env) if entry is not None else {}
+
+
+def restarts_slowly(name: str) -> bool:
+    """Whether the channel logs in to an outside service at each start (WhatsApp), so it is restarted slowly."""
+    entry = _BY_NAME.get(name)
+    return entry is not None and entry.slow_restarts
 
 
 def available_channels(configured_names: set[str]) -> list[CatalogChannel]:

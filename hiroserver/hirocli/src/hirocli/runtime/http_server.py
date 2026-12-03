@@ -114,6 +114,8 @@ async def get_status(request: Request) -> JSONResponse:
             "ws_connected": state.ws_connected,
             "last_connected": state.last_connected,
             "gateway_url": state.gateway_url,
+            # Each part that can stop on its own, and its health (runtime/part_health.py)
+            "parts": ctx.part_health.snapshot(),
         }
     )
 

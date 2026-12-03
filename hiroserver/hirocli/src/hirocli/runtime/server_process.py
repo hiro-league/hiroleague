@@ -21,6 +21,7 @@ import os
 import signal
 import sys
 from pathlib import Path
+from typing import Any
 
 from hiro_commons import logging_foundation, tasks
 from hiro_commons.env_file import EnvFileError, load_env_file
@@ -189,16 +190,17 @@ def _register_signal_handlers(stop_event: asyncio.Event) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _logged_part(part) -> None:
-    """Run one part of the server (a coroutine, or the admin's task); a failure is logged with its traceback, and the
-    other parts go on."""
-    name = getattr(part, "__qualname__", None) or (part.get_name() if isinstance(part, asyncio.Task) else repr(part))
+async def _logged_part(name: str, part, ctx: ServerContext) -> None:
+    """Run one part of the server (a coroutine, or the admin's task); a failure is logged with its traceback, shown as
+    a part that is down in the status (it once said running), and the other parts go on. It is not started again: a
+    server part has no failure of its own to come back from, and the channel parts, which do, restart themselves."""
     try:
         await part
     except asyncio.CancelledError:
         raise
     except Exception:
         log.error(f"❌ Server part stopped with an error: {name}", part=name, exc_info=True)
+        ctx.part_health.stopped(name, reason="it ended with an error")
 
 
 async def _resume_upgrades(workspace_path: Path) -> None:
@@ -234,6 +236,8 @@ async def _main(
     _start_logging(workspace_path, config, foreground)
     stop_event = asyncio.Event()
     ctx = _build_context(workspace_path, workspace_name, stop_event, config)
+    # No part runs yet: what a server that crashed left in the status goes.
+    ctx.part_health.clear()
 
     # Bind the process-wide DomainEventBus to this loop *before* any subsystem
     # subscribes or any worker thread can publish. From here on, domain
@@ -365,34 +369,35 @@ async def _main(
 
     from hirocli.runtime.builtin_gateway import BuiltinGateway
 
-    coros: list = [
-        run_http_server(ctx),
+    # Each part by the name the status shows it under, when it stops with an error.
+    coros: list[tuple[str, Any]] = [
+        ("control port", run_http_server(ctx)),
         # Device chat's relay, beside the server while Devices is on; the devices channel connects to it.
-        BuiltinGateway(ctx).run(),
-        extension_manager.run(),
-        ctx.site_names.run(),
-        comm_manager.serve(),
-        agent_manager.serve(),
-        knowledge_manager.serve(),
-        metrics_collector.run(),
+        ("gateway", BuiltinGateway(ctx).run()),
+        ("extension socket", extension_manager.run()),
+        ("site names", ctx.site_names.run()),
+        ("reply sender", comm_manager.serve()),
+        ("Hiro", agent_manager.serve()),
+        ("knowledge", knowledge_manager.serve()),
+        ("metrics", metrics_collector.run()),
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
-        run_loop_stall_sentinel(),
+        ("loop watch", run_loop_stall_sentinel()),
         # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
-        run_ai_background(ctx),
+        ("AI background", run_ai_background(ctx)),
         # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
-        _resume_upgrades(workspace_path),
+        ("upgrades", _resume_upgrades(workspace_path)),
     ]
     if admin_task is not None:
-        coros.append(admin_task)
+        coros.append(("admin", admin_task))
     if os.environ.get(ENV_SERVICE_MANAGER) == "winsw":
         # WinSW doesn't take its children with it: the server stops itself when its WinSW is gone (service_watch).
-        coros.append(watch_service_wrapper(stop_event))
+        coros.append(("service watch", watch_service_wrapper(stop_event)))
 
     # Each part's failure is logged when it happens, with its traceback: gather's return_exceptions alone kept it
     # until the end, and the cancel at shutdown dropped it unread.
     server_task = asyncio.ensure_future(
-        asyncio.gather(*(_logged_part(c) for c in coros), return_exceptions=True)
+        asyncio.gather(*(_logged_part(name, c, ctx) for name, c in coros), return_exceptions=True)
     )
 
     await stop_event.wait()
@@ -409,6 +414,8 @@ async def _main(
         ctx.preference_reactor.close()
         get_domain_event_bus().detach_loop()
         log_store.stop()
+        # No part runs any more (a restart under a service manager exits below)
+        ctx.part_health.clear()
 
     restart_in_terminal = False
     if ctx.restart_requested:
