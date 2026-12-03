@@ -778,6 +778,52 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path, onexc=writable_then_retry)
 
 
+COPYING = "copying"  # in an environment's data folder while its copy is made: one that didn't finish is made again
+FREE_WAIT_S = 15.0  # how long a copy waits for stopped servers to let go of their files
+
+
+def copy_unfinished(env: int) -> bool:
+    """Whether envN's last data copy didn't finish (refresh_data stopped, or was stopped): its data may not match its
+    switchboard, so the next switch copies it again."""
+    return (data_dir(env) / COPYING).exists()
+
+
+def set_aside(folders: list[Path], wait_s: float) -> list[tuple[Path, Path]]:
+    """Move each folder aside (<name>.old), all or none, before a copy removes anything. A fix: the switch removed
+    env1's data while the core it had just stopped still held its db, and left the copy half removed (Dec 3, 2026).
+    Windows refuses to rename a folder while any file inside it is open, so a refusal means nothing was touched; it is
+    tried again for wait_s while stopped servers let go of their files. Returns (folder, where it went)."""
+    moved: list[tuple[Path, Path]] = []
+    deadline = time.monotonic() + wait_s
+    for folder in folders:
+        if not folder.exists():
+            continue
+        old = folder.with_name(folder.name + ".old")
+        while True:
+            try:
+                if old.exists():  # one a copy before couldn't remove
+                    remove_tree(old)
+                folder.rename(old)
+                moved.append((folder, old))
+                break
+            except OSError as exc:
+                if time.monotonic() < deadline:
+                    time.sleep(0.5)
+                    continue
+                put_back(moved)
+                raise Stop(f"{folder} is still open in another process, so nothing was removed. Stop what holds it "
+                           f"(its servers: hiro-work down), then run the command again.") from exc
+    return moved
+
+
+def put_back(moved: list[tuple[Path, Path]]) -> None:
+    """Undo set_aside: what a copy made in each folder's place goes, and the folder comes back."""
+    for folder, old in reversed(moved):
+        if folder.exists():
+            remove_tree(folder)
+        old.rename(folder)
+
+
 def refresh_data(env: int, task: str | None = None, source: str = "env0") -> None:
     """envN's data, from where its task says (workflow.md, Data and real systems; data.SOURCES):
     - env0 (the default): env0's, as each repo's copy list says: the databases copied, the pictures hard-linked, the
@@ -786,31 +832,43 @@ def refresh_data(env: int, task: str | None = None, source: str = "env0") -> Non
       hour, else a new fetch), with the environment's per-place rows put back, as an apply does in env0.
     - vanilla: a fresh install: empty folders, the core's settings at their defaults; each app makes its database at
       its first start, and `up` pairs it and points it at the core.
-    The source is recorded in the data folder (data.write_source), which the PC's helper tells CodeHiro."""
+    The source is recorded in the data folder (data.write_source), which the PC's helper tells CodeHiro.
+    All or nothing: the old folders are set aside before anything is removed (set_aside), and put back when the copy
+    fails; the COPYING mark stays until the copy is done, so a switch after one that didn't finish copies again."""
     if env == 0:
         return
     kind, stamp = data.parse_source(source)
     lists = copy_lists()
-    for group in [*APPS, data.CORE]:
-        if group == data.CORE:
-            src, dst = data_dir(0) / "core" / "default", data_dir(env) / "core" / "default"
-        else:
-            src, dst = app_data(0, appfile.BY_REPO[group]), data_dir(env) / group
-        with step(task, env, "data copy", group):
-            if dst.exists():
-                remove_tree(dst)
-            dst.mkdir(parents=True)
-            if kind == "vanilla":
-                if group == data.CORE:
-                    (dst / "config.json").write_text("{}", encoding="utf-8")  # the defaults; configure sets ports
-                continue
-            for line in data.copy_group(src, dst, group, lists):
-                say(f"  {line}")
+    groups = {group: (data_dir(0) / "core" / "default", data_dir(env) / "core" / "default") if group == data.CORE
+              else (app_data(0, appfile.BY_REPO[group]), data_dir(env) / group) for group in [*APPS, data.CORE]}
+    data_dir(env).mkdir(parents=True, exist_ok=True)
+    (data_dir(env) / COPYING).write_text(source, encoding="utf-8")
+    moved = set_aside([dst for _src, dst in groups.values()], FREE_WAIT_S)
+    try:
+        for group, (src, dst) in groups.items():
+            with step(task, env, "data copy", group):
+                dst.mkdir(parents=True)
+                if kind == "vanilla":
+                    if group == data.CORE:
+                        (dst / "config.json").write_text("{}", encoding="utf-8")  # the defaults; configure sets ports
+                    continue
+                for line in data.copy_group(src, dst, group, lists):
+                    say(f"  {line}")
+        if kind == "live":
+            with step(task, env, "data copy", "live copy"):
+                copy = data.fresh_copy(sys.modules[__name__], lists, stamp)
+                for line in data.copy_live_into(sys.modules[__name__], env, copy, lists):
+                    say(f"  {line}")
+    except BaseException:
+        put_back(moved)  # the copy as it was; the mark stays, so the next switch copies again
+        say(f"  env{env}'s data is as it was before this copy.")
+        raise
+    for _folder, old in moved:  # the old copy's links only: env0's pictures stay
+        try:
+            remove_tree(old)
+        except OSError as exc:  # left aside: the next copy removes it
+            say(f"  ! {old} couldn't be removed ({exc.strerror}): the next copy removes it.")
     if kind == "live":
-        with step(task, env, "data copy", "live copy"):
-            copy = data.fresh_copy(sys.modules[__name__], lists, stamp)
-            for line in data.copy_live_into(sys.modules[__name__], env, copy, lists):
-                say(f"  {line}")
         rec = data.write_source(sys.modules[__name__], env, "live", copy.name, data.stamp_time(copy.name))
     elif kind == "vanilla":
         rec = data.write_source(sys.modules[__name__], env, "vanilla")
@@ -820,6 +878,7 @@ def refresh_data(env: int, task: str | None = None, source: str = "env0") -> Non
     board = write_board(env)
     write_env_dev(env)
     configure(env, task)
+    (data_dir(env) / COPYING).unlink(missing_ok=True)
     say(f"  {data.describe_source(rec)}")
     say(f"  {switches.describe(board)}")
 
@@ -1326,10 +1385,12 @@ def cmd_switch(a) -> None:
             kept = switches.sign_in(who[0], switches.find_person(people_of(env), who[1]))
         switches.write(data_dir(env), env, name, changes, sign_in=kept)
     opened = set(real_of(env)) - before
-    if opened:
+    if opened or copy_unfinished(env):
         # A system that was closed opens: its addresses and logins were taken out of the copy, so the data is copied
-        # again from its source (what the task made there goes)
-        say(f"env{env}: {', '.join(sorted(opened))} open now, so its data is copied again.")
+        # again from its source (what the task made there goes). A fix: so is a copy that didn't finish, whose
+        # switchboard already said the system was open, so the switch after it copied nothing (Dec 3, 2026)
+        say(f"env{env}: {', '.join(sorted(opened))} open now, so its data is copied again." if opened else
+            f"env{env}: its last data copy didn't finish, so its data is copied again.")
         refresh_data(env, held.id if held else None, held.data if held else "env0")
     else:
         # Nothing opens: the data stays; the file, the apps' lines and what is turned off follow
