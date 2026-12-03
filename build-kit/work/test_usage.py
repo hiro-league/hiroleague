@@ -67,13 +67,24 @@ def test_a_repeated_usage_line_counts_once(tmp_path):
 
 
 def test_a_forks_copied_history_counts_once(tmp_path):
-    first = call("r1", "m1", "2026-11-27T10:00:00Z", inp=1_000_000)
-    write(tmp_path, "C--hiro-env2-codehiro/a.jsonl", [first])
-    # the fork copies r1, then makes its own call
-    write(tmp_path, "C--hiro-env2-codehiro/b.jsonl", [first, call("r2", "m2", "2026-11-27T11:00:00Z", inp=1_000_000)])
+    # the source is b; the fork a copies r1 with b's sessionId, then makes its own call. a sorts first by name, so
+    # neither the folder's order nor the tie on the first call may decide who owns r1: the line's sessionId does
+    first = call("r1", "m1", "2026-11-27T10:00:00Z", inp=1_000_000, sessionId="b")
+    write(tmp_path, "C--hiro-env2-codehiro/b.jsonl", [first])
+    write(tmp_path, "C--hiro-env2-codehiro/a.jsonl", [first, call("r2", "m2", "2026-11-27T11:00:00Z", inp=1_000_000, sessionId="a")])
     w = week(tmp_path)
     assert w["glance"]["calls"] == 2 and w["glance"]["cost"] == 8.0
-    assert w["habits"]["forks"] == 1  # b owns r2 only: it is a fork of a
+    assert w["habits"]["forks"] == 1  # a owns r2 only: it is a fork of b
+    sessions = [usage.read_session(p, tmp_path) for p in usage.session_files(tmp_path, None)]
+    assert usage.owners(sessions) == {"r1": "b", "r2": "a"}
+
+
+def test_a_fork_whose_source_is_gone_owns_its_copies(tmp_path):
+    # the source's file was removed (Claude Code keeps a month): the fork owns all it holds, on every platform
+    first = call("r1", "m1", "2026-11-27T10:00:00Z", inp=1_000_000, sessionId="gone")
+    write(tmp_path, "C--hiro-env2-codehiro/a.jsonl", [first, call("r2", "m2", "2026-11-27T11:00:00Z", sessionId="a")])
+    sessions = [usage.read_session(p, tmp_path) for p in usage.session_files(tmp_path, None)]
+    assert usage.owners(sessions) == {"r1": "a", "r2": "a"}
 
 
 def test_an_advisor_entry_counts_on_its_own(tmp_path):

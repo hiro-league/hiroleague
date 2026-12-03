@@ -340,6 +340,7 @@ class Call:
     seg: int  # which stretch between compactions
     sent: int = 0  # the conversation the call re-read or stored (its usage's cache read and write)
     tools: int = 0  # tool calls it made (the app's own plan and wrap-up left out)
+    writer: str | None = None  # the line's sessionId: a fork's copied lines keep the session that wrote them
 
 
 @dataclass(slots=True)
@@ -428,7 +429,8 @@ def read_session(path: Path, root: Path = PROJECTS) -> Session:
                     agent = d.get("attributionAgent") or ("other" if sub or d.get("isSidechain") else "main")
                     u = m["usage"]
                     sent = _n(u.get("cache_read_input_tokens")) + _n(u.get("cache_creation_input_tokens"))
-                    s.calls.append(Call(key, at, parts, d.get("effort"), str(agent), seg, sent))
+                    writer = str(d.get("sessionId") or "") or None
+                    s.calls.append(Call(key, at, parts, d.get("effort"), str(agent), seg, sent, writer=writer))
                     model = m.get("model")
                     if model_before and model != model_before:
                         s.switches += 1
@@ -501,9 +503,18 @@ class Row:
 
 
 def owners(sessions: Iterable[Session]) -> dict[str, str]:
-    """Which session owns each request: the one that started first (a fork's copies are its source's)."""
+    """Which session owns each request: the one that wrote it. A fork's copied lines keep their source's sessionId, so
+    a call goes to the session its line names when that session's file is here. Otherwise (the source's file is gone)
+    to the session that started first, then by id: a fork and its source start with the same call, and a tie left to
+    the folder's order gave a different owner on Linux than on Windows."""
+    mains = [s for s in sessions if not s.sub and s.calls]
+    here = {s.sid for s in mains}
     own: dict[str, str] = {}
-    for s in sorted((s for s in sessions if not s.sub and s.calls), key=lambda s: s.first or datetime.max.replace(tzinfo=UTC)):
+    for s in mains:
+        for c in s.calls:
+            if c.writer in here:
+                own.setdefault(c.key[0], c.writer)
+    for s in sorted(mains, key=lambda s: (s.first or datetime.max.replace(tzinfo=UTC), s.sid)):
         for c in s.calls:
             own.setdefault(c.key[0], s.sid)
     return own
