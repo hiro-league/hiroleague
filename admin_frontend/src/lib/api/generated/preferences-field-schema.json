@@ -769,6 +769,17 @@
     "min": 10,
     "max": 1800
   },
+  "chat.answer_window_min": {
+    "path": "chat.answer_window_min",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "Answer messages sent within (min)",
+    "description": "An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
+    "advanced": true,
+    "min": 1,
+    "max": 1440
+  },
   "chat.preferred_answering_language": {
     "path": "chat.preferred_answering_language",
     "nullable": false,

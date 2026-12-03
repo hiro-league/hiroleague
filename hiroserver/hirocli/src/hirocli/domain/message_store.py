@@ -4,9 +4,9 @@ All database I/O is synchronous and offloaded via asyncio.to_thread
 in the public async wrappers.
 
 The persist_inbound() function is the single entry point for saving
-an inbound UnifiedMessage (after adapter enrichment) — called by
-CommunicationManager. It resolves the channel, extracts text from
-enriched content items, saves media files, and inserts the message row.
+an inbound UnifiedMessage — called by the inbound pipeline before the
+message's tick. It resolves the channel, extracts text from the content
+items, saves media files, and inserts the message row.
 """
 
 from __future__ import annotations
@@ -29,6 +29,45 @@ from .message_attachments import attachment_ref
 
 log = Logger.get("MSG_STORE")
 
+# An inbound row's turn: kept, then being answered, then answered or failed (``metadata.agent.status``)
+RECEIVED = "received"
+PROCESSING = "processing"
+COMPLETED = "completed"
+FAILED = "failed"
+# Where an inbound row's answer goes: the transport channel, the sender and the routing metadata a reply copies
+ROUTING_KEY = "routing"
+
+
+def _reply_routing(msg: UnifiedMessage) -> dict[str, Any]:
+    return {
+        "channel": msg.routing.channel,
+        "sender_id": msg.routing.sender_id,
+        "sent_at": utc_iso(msg.routing.timestamp),
+        "metadata": dict(msg.routing.metadata or {}),
+    }
+
+
+async def list_unfinished_inbound(workspace_path: Path, *, since: str, before: str) -> list[dict[str, Any]]:
+    """Inbound rows kept from ``since`` until ``before`` (ISO, UTC) whose turn never ended: still received or being
+    answered. Before a start, that is what the last stop cut off."""
+    return await asyncio.to_thread(_sync_unfinished_inbound, workspace_path, since, before)
+
+
+def _sync_unfinished_inbound(workspace_path: Path, since: str, before: str) -> list[dict[str, Any]]:
+    ensure_data_db(workspace_path)
+    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT * FROM messages
+            WHERE sender_type = 'user' AND created_at >= ? AND created_at < ?
+              AND json_extract(metadata, '$.agent.status') IN (?, ?)
+            ORDER BY id
+            """,
+            (since, before, RECEIVED, PROCESSING),
+        ).fetchall()
+    return [_row_to_dict(row) for row in rows]
+
 
 # ---------------------------------------------------------------------------
 # High-level persistence entry points
@@ -36,12 +75,17 @@ log = Logger.get("MSG_STORE")
 
 
 async def persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
-    """Persist an enriched inbound UnifiedMessage to data.db + media files.
+    """Persist an inbound UnifiedMessage to data.db + media files, off the loop.
 
     Returns the message integer PK. Resolves the conversation
-    channel, extracts text from enriched content items, and saves any binary
-    media to disk.
+    channel, extracts text from the content items, and saves any binary
+    media to disk. It runs before the message's tick (the inbound pipeline), so all of it leaves the loop: the tick
+    waits on it.
     """
+    return await asyncio.to_thread(_sync_persist_inbound, workspace_path, msg)
+
+
+def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
     from .conversation_channel import (
         resolve_chat_channel_from_metadata,
         update_last_message_at,
@@ -77,7 +121,7 @@ async def persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
     # attachments live in their own table and are joined back in by
     # _sync_history. Keeping content_items here would double-store every
     # blob_id / mime / size pair we already write to message_attachments.
-    message_pk = await save_message(
+    message_pk = _sync_save(
         workspace_path,
         external_id=msg.routing.id,
         channel_id=channel_id,
@@ -86,6 +130,10 @@ async def persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         sender_id=msg.routing.sender_id,
         content_type=primary_content_type,
         body=text_body,
+        # Kept before its turn: the turn's state ("received" until it starts), and where an answer goes, so a message
+        # a restart left unanswered can still be told it was missed (runtime/missed_messages.py)
+        metadata={"agent": {"status": RECEIVED}, ROUTING_KEY: _reply_routing(msg)},
+        created_at=None,
     )
 
     for slot_index, item in enumerate(msg.content):
@@ -139,8 +187,7 @@ async def persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         transcript = item.metadata.get("description")
         if isinstance(transcript, str):
             attachment_metadata["transcript"] = transcript
-        await asyncio.to_thread(
-            insert_attachment,
+        insert_attachment(
             workspace_path,
             message_pk=message_pk,
             slot_index=slot_index,
@@ -162,7 +209,7 @@ async def persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
             msg_id=msg.routing.id,
         )
 
-    await asyncio.to_thread(update_last_message_at, workspace_path, channel_id)
+    update_last_message_at(workspace_path, channel_id)
     return message_pk
 
 

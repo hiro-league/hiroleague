@@ -258,6 +258,15 @@
           "title": "Time limit per answer (s)",
           "type": "integer"
         },
+        "answer_window_min": {
+          "advanced": true,
+          "default": 10,
+          "description": "An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
+          "maximum": 1440,
+          "minimum": 1,
+          "title": "Answer messages sent within (min)",
+          "type": "integer"
+        },
         "preferred_answering_language": {
           "default": "en",
           "title": "Preferred Answering Language",
@@ -273,6 +282,7 @@
         "tools_enabled",
         "max_tool_rounds",
         "turn_time_limit_s",
+        "answer_window_min",
         "preferred_answering_language"
       ]
     },

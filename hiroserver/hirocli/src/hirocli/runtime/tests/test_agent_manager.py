@@ -57,7 +57,7 @@ def test_resolve_thread_character_uses_chat_channel_metadata(tmp_path) -> None:
     )
 
     ctx = SimpleNamespace(workspace_path=tmp_path)
-    mgr = AgentManager(ctx, SimpleNamespace())
+    mgr = AgentManager(ctx, SimpleNamespace(enqueue_outbound=None))  # nothing is sent here
 
     assert mgr._resolve_thread_character(inbound) == (
         str(channel.id),

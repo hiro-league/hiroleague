@@ -12,7 +12,7 @@ from types import MappingProxyType
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, create_channel
 from hirocli.domain.data_store import ensure_data_db
-from hirocli.domain.message_store import list_message_history
+from hirocli.domain.message_store import list_message_history, persist_inbound
 from hirocli.runtime.agent_graph import (
     GRAPH_INGEST_COMPLETED,
     GRAPH_LLM_USAGE,
@@ -64,7 +64,8 @@ async def test_graph_events_patch_compact_agent_metadata(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,
@@ -207,7 +208,8 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,
@@ -343,7 +345,8 @@ async def test_graph_run_failed_sets_friendly_error_metadata(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,

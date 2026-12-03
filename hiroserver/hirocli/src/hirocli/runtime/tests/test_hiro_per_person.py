@@ -291,7 +291,12 @@ def test_the_turns_story_is_titled_with_its_person(monkeypatch: pytest.MonkeyPat
     async def inner(_msg: UnifiedMessage, **_: Any) -> None:
         pass
 
+    async def answerable(_msg: UnifiedMessage) -> bool:
+        return True  # young, and Hiro is ready
+
     manager._handle_inner = inner  # type: ignore[method-assign]
+    manager._answerable = answerable  # type: ignore[method-assign]
+    manager._turns = am.OneAtATime()
     msg = _whatsapp("201000000002", "what's for dinner?")
     msg.routing.metadata["person_name"] = "Mona"
     asyncio.run(manager.handle(msg))

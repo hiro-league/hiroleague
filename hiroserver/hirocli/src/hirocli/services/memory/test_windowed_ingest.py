@@ -201,3 +201,86 @@ async def test_a_limit_reached_in_the_middle_leaves_the_window_to_retry(tmp_path
         await _ingest(_Refused(), tmp_path, ch.id, n=1, reply_id="a1", reply_text="hi",
                       reply_at="2026-07-01T09:00:05+00:00")
     assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""
+
+
+# -- with one turn at a time (Hiro Row 1 - Ground, phase 2) ----------------------------------------------------------
+# A message is saved when it arrives and waits its turn, and the memory step runs after its turn: so messages that
+# arrive while Hiro answers are saved before that answer, and a conversation's passes may overlap.
+
+
+def _row(ext, sender, body, at, **metadata) -> dict:
+    return {"external_id": ext, "sender_type": sender, "body": body, "created_at": at, "metadata": metadata}
+
+
+def test_a_reply_follows_its_own_message_not_the_one_saved_just_before_it() -> None:
+    from hirocli.services.memory.windowed_ingest import _rows_to_turns
+
+    rows = [
+        _row("a", "user", "lights on", "09:00:00"),
+        _row("b", "user", "and the fan", "09:00:01"),  # arrived while Hiro answered "a"
+        _row("ra", "agent", "lights are on", "09:00:05", in_reply_to="a"),
+        _row("rb", "agent", "fan is on", "09:00:09", in_reply_to="b"),
+        _row("old", "agent", "a reply whose message was ingested already", "09:00:10", in_reply_to="before"),
+        _row("ext", "agent", "Joe is home (an app's message, no reply)", "09:00:11"),
+    ]
+    assert [t.external_id for t in _rows_to_turns(rows)] == ["a", "ra", "b", "rb", "ext"]
+
+
+def test_messages_hiro_never_ran_and_the_notice_stay_out_of_memory() -> None:
+    from hirocli.services.memory.windowed_ingest import _rows_to_turns
+
+    missed = {"status": "failed", "error": {"code": "missed"}}
+    cut = {"status": "failed", "error": {"code": "interrupted"}}
+    failed_turn = {"status": "failed", "error": {"code": "reply_generation_failed"}}
+    rows = [
+        _row("m1", "user", "sent while Hiro was off", "08:00", agent=missed),
+        _row("m2", "user", "cut off by a restart", "08:01", agent=cut),
+        _row("n", "agent", "I missed 2 messages ...", "08:02", notice="missed"),
+        _row("f", "user", "a turn that ran and failed", "08:03", agent=failed_turn),
+        _row("u", "user", "hello", "08:04"),
+    ]
+    assert [t.external_id for t in _rows_to_turns(rows)] == ["f", "u"]
+
+
+@pytest.mark.asyncio
+async def test_the_first_watermark_is_just_before_the_turns_own_message(tmp_path) -> None:
+    # Old history, then the turn's message, then one that arrived while Hiro answered: the conversation's first
+    # window starts at the turn's own message (before: at the last but one, which skipped the turn's message).
+    ensure_data_db(tmp_path)
+    cid = create_channel(tmp_path, name="C", character_id="agent-a").id
+    _msg(tmp_path, cid, "old_u", "user", "old stuff", "2026-07-01T08:00:00+00:00")
+    _msg(tmp_path, cid, "u_now", "user", "i live in alexandria", "2026-07-01T09:00:00+00:00")
+    _msg(tmp_path, cid, "u_next", "user", "and my sister too", "2026-07-01T09:00:02+00:00")
+
+    mem = _FakeMemory()
+    await ingest_pending_windows(
+        mem, workspace_path=tmp_path, channel_id=cid, user_id=1, run_id="r", character_id="agent-a",
+        user_name="Misho", character_name="Aria", window_turns=1, session_gap_minutes=120, chunk_min_tokens=1000,
+        current_reply_id="a_now", current_reply_text="noted", current_reply_at="2026-07-01T09:00:05+00:00",
+        current_message_id="u_now",
+    )
+
+    assert len(mem.calls) == 1 and "i live in alexandria" in mem.calls[0]["body"]
+    assert "old stuff" not in mem.calls[0]["body"] and "my sister" not in mem.calls[0]["body"]
+    assert get_cursor(tmp_path, cid)["last_ingested_id"] == "u_now"  # "u_next" waits for its own answer
+
+
+@pytest.mark.asyncio
+async def test_a_conversations_passes_run_one_at_a_time(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    from hirocli.services.memory import windowed_ingest
+
+    running: list[int] = []
+    overlap: list[bool] = []
+
+    async def slow_pass(_memory, *, channel_id, **_kw):
+        running.append(channel_id)
+        overlap.append(running.count(channel_id) > 1)
+        await asyncio.sleep(0.02)
+        running.remove(channel_id)
+        return windowed_ingest.WindowIngestResult()
+
+    monkeypatch.setattr(windowed_ingest, "_ingest_pending_windows", slow_pass)
+    await asyncio.gather(*(_ingest(_FakeMemory(), tmp_path, cid) for cid in (1, 1, 2)))
+    assert overlap == [False, False, False]  # channel 2 ran beside channel 1's first pass; 1's second waited

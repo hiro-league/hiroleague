@@ -35,6 +35,7 @@ from hiro_channel_sdk.constants import (
     WHATSAPP_ERROR_NOT_CONNECTED,
     WHATSAPP_ERROR_NOT_RUNNING,
 )
+from hiro_commons import tasks
 from hiro_commons.log import Logger
 
 from .extension_manager import ChannelCallError
@@ -149,8 +150,14 @@ async def record_for_owner(server_ctx: ServerContext, params: dict[str, Any], se
     agent = server_ctx.agent_manager
     if agent is None:
         return
+    # Not awaited: it waits for a turn the owner's conversation is in, and that turn may be the one that asked for this
+    # send (a tool of Hiro's asking an app): awaited, the turn would wait on itself
+    tasks.keep(_add_to_thread(agent, int(conv.id), body), name=f"owner-message-to-thread-{conv.id}")
+
+
+async def _add_to_thread(agent: Any, conversation_id: int, body: str) -> None:
     try:
-        await agent.add_sent_message(int(conv.id), body)
+        await agent.add_sent_message(conversation_id, body)
     except Exception as exc:
         log.error("❌ Couldn't add the owner's message to Hiro's thread", error=str(exc), exc_info=True)
 

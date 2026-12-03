@@ -350,6 +350,9 @@ MESSAGE_TYPE_STREAM: str = "stream"      # reserved — streaming chunks
 # ---------------------------------------------------------------------------
 
 EVENT_TYPE_MESSAGE_RECEIVED: str = "message.received"          # server acknowledged receipt of a message
+# message.received's data: whether Hiro will answer the message (false: sent too long ago, it is kept and reported as
+# missed). The WhatsApp channel marks a message read (blue ticks) only when it is answered.
+EVENT_DATA_ANSWERING: str = "answering"
 EVENT_TYPE_MESSAGE_TRANSCRIBED: str = "message.transcribed"    # transcript is ready for a voice message (audio → text modality mirror)
 EVENT_TYPE_MESSAGE_VOICED: str = "message.voiced"              # spoken audio of a text reply (text → audio modality mirror)
 EVENT_TYPE_MESSAGE_CONTENT_ADDED: str = "message.content_added"  # new supplementary content attached to a message (photos, docs, etc.)

@@ -18,13 +18,23 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.one_at_a_time import OneAtATime
 
 from hirocli.domain.memory_ingest_cursor import advance_cursor, get_cursor
-from hirocli.domain.message_store import list_messages
+from hirocli.domain.message_store import FAILED, list_messages
 
 from hiro_memory.conversation.windowing import WinTurn, plan_windows
 
 log = Logger.get("SVC.MEMORY.WINDOWED_INGEST")
+
+# A conversation's windows are ingested one pass at a time: the memory step runs after its turn, so two of one
+# conversation's passes (two turns, or a turn and the idle sweep) could read the same pending turns and ingest a window
+# twice before either moved the watermark
+_passes = OneAtATime()
+
+# An inbound row whose turn never ran (the core's missed-messages notice reports it), and that notice itself: neither
+# is a conversation Hiro had, so memory leaves both out (runtime/missed_messages.py)
+_NOT_RUN = frozenset({"missed", "interrupted"})
 
 
 @dataclass(frozen=True)
@@ -43,17 +53,70 @@ class WindowIngestResult:
 
 
 def _rows_to_turns(rows: list[dict[str, Any]]) -> list[WinTurn]:
-    """Map durable message rows (oldest-first) to planner turns. Any non-user sender (agent /
-    assistant / system) is the ``agent`` side for windowing purposes."""
+    """Map durable message rows (oldest-first) to planner turns, each reply right after its own message. Any non-user
+    sender (agent / assistant / system) is the ``agent`` side for windowing purposes.
+
+    A message is saved when it arrives and waits its turn, so messages that arrive while Hiro answers are saved before
+    that answer: by time alone, a reply would follow the wrong message. A reply names its message (``in_reply_to``)
+    and is placed after it; one whose message is before this read (already ingested) is left out. Messages Hiro never
+    ran (missed, or cut off by a stop) and the notice about them are left out."""
+    kept = [r for r in rows if _was_a_turn(r)]
+    replies: dict[str, list[dict[str, Any]]] = {}
+    for r in kept:
+        to = _in_reply_to(r)
+        if to:
+            replies.setdefault(to, []).append(r)
+    ordered: list[dict[str, Any]] = []
+    for r in kept:
+        if _in_reply_to(r):
+            continue  # placed after its own message below, or left out with it
+        ordered.append(r)
+        if _is_user(r):
+            ordered.extend(replies.get(str(r.get("external_id") or ""), []))
     return [
         WinTurn(
             external_id=str(r.get("external_id") or ""),
-            role="user" if str(r.get("sender_type") or "") == "user" else "agent",
+            role="user" if _is_user(r) else "agent",
             text=str(r.get("body") or ""),
             created_at=str(r.get("created_at") or ""),
         )
-        for r in rows
+        for r in ordered
     ]
+
+
+def _splice_reply(turns: list[WinTurn], reply: WinTurn, message_id: str) -> None:
+    """Put the turn's reply (not saved yet) right after its own message: messages that arrived while Hiro answered
+    come after it. Without the message among the turns, at the end."""
+    at = next((i for i, t in enumerate(turns) if t.external_id == message_id), None)
+    if at is None:
+        turns.append(reply)
+        return
+    at += 1
+    while at < len(turns) and turns[at].role == "agent":  # after any reply of its own already saved
+        at += 1
+    turns.insert(at, reply)
+
+
+def _metadata(row: dict[str, Any]) -> dict[str, Any]:
+    meta = row.get("metadata")
+    return meta if isinstance(meta, dict) else {}
+
+
+def _is_user(row: dict[str, Any]) -> bool:
+    return str(row.get("sender_type") or "") == "user"
+
+
+def _in_reply_to(row: dict[str, Any]) -> str:
+    return "" if _is_user(row) else str(_metadata(row).get("in_reply_to") or "")
+
+
+def _was_a_turn(row: dict[str, Any]) -> bool:
+    meta = _metadata(row)
+    if meta.get("notice"):
+        return False
+    agent = meta.get("agent") if isinstance(meta.get("agent"), dict) else {}
+    error = agent.get("error") if isinstance(agent.get("error"), dict) else {}
+    return not (_is_user(row) and agent.get("status") == FAILED and error.get("code") in _NOT_RUN)
 
 
 async def ingest_pending_windows(
@@ -74,6 +137,7 @@ async def ingest_pending_windows(
     current_reply_at: str,
     ledger_sink: Any | None = None,
     force_flush: bool = False,
+    current_message_id: str = "",
 ) -> WindowIngestResult:
     """Ingest whatever complete windows are now pending for ``channel_id``; return a
     :class:`WindowIngestResult` (facts + per-window flush triggers for observability/tuning).
@@ -83,20 +147,67 @@ async def ingest_pending_windows(
     ingest nothing historical (decision A). Otherwise we read the pending durable turns, splice the
     current reply (so the current exchange completes with no lag), plan windows, ingest each, and
     advance the watermark PER WINDOW — so a mid-loop failure leaves earlier windows committed and
-    retries the rest, never re-ingesting."""
+    retries the rest, never re-ingesting. One pass at a time per conversation (``_passes``).
+
+    ``current_message_id`` is the turn's own message: a conversation's first watermark is pinned just before it."""
+    async with _passes.hold(channel_id):
+        return await _ingest_pending_windows(
+            memory,
+            workspace_path=workspace_path,
+            channel_id=channel_id,
+            user_id=user_id,
+            run_id=run_id,
+            character_id=character_id,
+            user_name=user_name,
+            character_name=character_name,
+            window_turns=window_turns,
+            session_gap_minutes=session_gap_minutes,
+            chunk_min_tokens=chunk_min_tokens,
+            current_reply_id=current_reply_id,
+            current_reply_text=current_reply_text,
+            current_reply_at=current_reply_at,
+            ledger_sink=ledger_sink,
+            force_flush=force_flush,
+            current_message_id=current_message_id,
+        )
+
+
+async def _ingest_pending_windows(
+    memory: Any,
+    *,
+    workspace_path: Path,
+    channel_id: int,
+    user_id: int,
+    run_id: str,
+    character_id: str,
+    user_name: str,
+    character_name: str,
+    window_turns: int,
+    session_gap_minutes: int,
+    chunk_min_tokens: int,
+    current_reply_id: str,
+    current_reply_text: str,
+    current_reply_at: str,
+    ledger_sink: Any | None,
+    force_flush: bool,
+    current_message_id: str,
+) -> WindowIngestResult:
     cursor = get_cursor(workspace_path, channel_id)
 
     # First-ever watermark for this conversation. Decision A is "don't back-fill an EXISTING
     # conversation's old history" — NOT "skip the current turn". So pin the watermark to the message
-    # BEFORE the current turn's user message (``rows[-1]`` is the just-arrived user message; its
-    # reply isn't durable yet), then fall through and window the current turn normally. A fresh /
-    # wiped conversation (only the current turn exists) gets an empty watermark, so turn 1 is
+    # BEFORE the current turn's user message, then fall through and window the current turn normally.
+    # A fresh / wiped conversation (only the current turn exists) gets an empty watermark, so turn 1 is
     # counted — not consumed as an un-ingested anchor (the earlier start-from-now bug).
     if cursor is None:
         rows = await list_messages(workspace_path, channel_id, limit=None)
         if not rows:
             return WindowIngestResult()
-        prior = rows[-2] if len(rows) >= 2 else None
+        # Just before the turn's own message: messages that came after it may be saved already (they wait their
+        # turn), and its reply too (memory runs after the turn). Without it (the idle sweep), the last but one.
+        ids = [str(r.get("external_id") or "") for r in rows]
+        at = ids.index(current_message_id) if current_message_id in ids else len(rows) - 1
+        prior = rows[at - 1] if at >= 1 else None
         wm_id = str(prior.get("external_id") or "") if prior else ""
         wm_at = str(prior.get("created_at") or "") if prior else ""
         advance_cursor(workspace_path, channel_id, last_ingested_id=wm_id, last_ingested_at=wm_at)
@@ -119,7 +230,7 @@ async def ingest_pending_windows(
     # complete the current exchange with no lag. Dedup in case persistence already raced it in.
     rid = (current_reply_id or "").strip()
     if rid and current_reply_text and not any(t.external_id == rid for t in turns):
-        turns.append(WinTurn(rid, "agent", current_reply_text, current_reply_at))
+        _splice_reply(turns, WinTurn(rid, "agent", current_reply_text, current_reply_at), current_message_id)
 
     # graphiti_core's token estimator drives the chunk guard (same one the corpus loader uses).
     from graphiti_core.utils.content_chunking import estimate_tokens

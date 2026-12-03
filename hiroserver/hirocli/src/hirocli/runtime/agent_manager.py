@@ -25,6 +25,7 @@ import inspect
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.log_scope_fields import (
@@ -33,7 +34,10 @@ from hiro_channel_sdk.log_scope_fields import (
 from hiro_channel_sdk import message_story
 from hiro_commons.logging_foundation import story
 from hiro_channel_sdk.models import UnifiedMessage
+from hiro_commons import tasks
+from hiro_commons.one_at_a_time import OneAtATime
 from hiro_commons.log import Logger, log_scope
+from hiro_commons.timestamps import utc_now
 
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from .agent_graph import (
@@ -47,6 +51,9 @@ from .agent_graph import (
 )
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
+from ..domain.message_store import FAILED, patch_message_metadata
+from .agent_graph.after_turn import after_turn
+from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
 from ..services.ai_usage.from_ledger import usage_person, usage_profile
 from ..tools import rights
@@ -102,6 +109,29 @@ def _reply_content_type(content: Any) -> str:
     if isinstance(content, list):
         return f"list[{len(content)}]"
     return type(content).__name__
+
+
+def _conversation_of(msg: UnifiedMessage) -> Hashable:
+    """The conversation a message's turn belongs to (the inbound check stamped it), the key of its line."""
+    from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, parse_chat_channel_id
+
+    try:
+        return parse_chat_channel_id((msg.routing.metadata or {}).get(CHAT_CHANNEL_ID_METADATA_KEY))
+    except ValueError:
+        return f"{msg.routing.channel}:{msg.routing.sender_id}"
+
+
+def _close_run(accumulator: RunAccumulator, run_id: str, run_row: dict[str, str]) -> None:
+    """Write the turn's run row and let its ledger place go."""
+    accumulator.sink.write_run_row(accumulator, **run_row)
+    accumulator.sink.evict_run(run_id)
+
+
+async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAccumulator, run_id: str,
+                           run_row: dict[str, str]) -> None:
+    """Close the turn's run record once the work it left (its memory step) has ended, however it ended."""
+    await asyncio.gather(*pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
+    _close_run(accumulator, run_id, run_row)
 
 
 def _message_input_preview(msg: UnifiedMessage) -> str:
@@ -223,6 +253,13 @@ class AgentManager:
         # Serialize PROVIDERS_CHANGED handling — burst admin writes were racing
         # cache clears and service swaps.
         self._providers_change_lock = asyncio.Lock()
+        # Set once the graph is built: a message that arrives while the core starts waits for it (within its window)
+        self._ready = asyncio.Event()
+        # One turn at a time per conversation (handle), Hiro's own sends into a conversation too (add_sent_message)
+        self._turns = OneAtATime()
+        # Messages not answered in time, and their notice; the start's sweep looks at what came before this start
+        self.missed = MissedMessages(ctx, comm_manager.enqueue_outbound)
+        self._started_at = utc_now()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -343,6 +380,9 @@ class AgentManager:
                 "✅ AgentManager started — workspace · graph runner ready",
                 db=db,
             )
+            self._ready.set()
+            # What the last stop left unanswered is reported once Hiro is ready, as the channels are up by then
+            tasks.keep(self.missed.sweep(self._started_at), name="missed-messages-sweep")
             # Backstop for windowed memory ingestion: an hourly sweep flushes conversations idle
             # beyond memory.extraction.idle_flush_hours (a user who never returns to trigger a normal
             # flush). Lives for the server's lifetime alongside the stop-event wait.
@@ -350,6 +390,7 @@ class AgentManager:
             try:
                 await self._ctx.stop_event.wait()
             finally:
+                self._ready.clear()
                 sweep_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await sweep_task
@@ -410,21 +451,34 @@ class AgentManager:
         self,
         msg: UnifiedMessage,
         *,
-        persisted_event: asyncio.Event | None = None,
+        inbound_pk: int | None = None,
     ) -> None:
-        """Run the graph for a single inbound message.
+        """Run the graph for a single inbound message, already saved as the row ``inbound_pk`` (None when its save
+        failed: the turn still answers). A message too old to answer, or one Hiro was not ready for within its window,
+        is marked missed instead, and its conversation is told.
 
-        ``persisted_event`` is set as soon as the inbound persistence
-        subscriber finishes (used by synthetic injectors that need the row
-        visible in the DB before returning — e.g. the ``message_send`` tool).
-        """
+        A conversation answers one message at a time, in the order they came: two turns at once each saved Hiro's
+        history, and the last to finish dropped the other's message and answer (the architecture review of December
+        1, 2026). Messages arrive in order per channel (the extension manager reads a channel's frames one by one), and
+        each takes its place in its conversation's line before its first wait."""
+        key = _conversation_of(msg)
+        if self._turns.busy(key):
+            log.info(
+                f"⏳ Message waits for the answer before it — {comm_peer_label(msg, self._ctx)}",
+                msg_id=msg.routing.id,
+            )
+        async with self._turns.hold(key):
+            await self._handle_in_turn(msg, inbound_pk)
+
+    async def _handle_in_turn(self, msg: UnifiedMessage, inbound_pk: int | None) -> None:
+        if not await self._answerable(msg):
+            await self.missed.miss(msg, inbound_pk)
+            return
         if self._graph is None:
             log.warning(
                 "⚠️ Graph not ready — message dropped",
                 msg_id=msg.routing.id,
             )
-            if persisted_event is not None:
-                persisted_event.set()
             return
 
         # Re-open log scope: this runs in a task spawned by InboundPipeline.
@@ -444,7 +498,7 @@ class AgentManager:
                     # (Permissions phase 3: the inbound check wrote the writer on the message)
                     who = str(msg.routing.metadata.get(PERSON_NAME_METADATA_KEY) or "") or comm_peer_label(msg, self._ctx)
                     story.named(stories.CHAT_TURN.name, title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
-                    await self._handle_inner(msg, persisted_event=persisted_event)
+                    await self._handle_inner(msg, inbound_pk=inbound_pk)
             except Exception as exc:
                 log.error(
                     f"❌ graph run failed — {comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}",
@@ -452,15 +506,40 @@ class AgentManager:
                     **comm_extras(msg),
                     exc_info=True,
                 )
-                if persisted_event is not None and not persisted_event.is_set():
-                    # Unblock callers that were waiting on persistence.
-                    persisted_event.set()
+
+    async def _turn_never_ran(self, inbound_pk: int | None, code: str, words: str) -> None:
+        """A turn that ended before its graph ran (the person got a short reply saying why): its row says so, or the
+        next start would report the message as missed."""
+        if inbound_pk is None:
+            return
+        await patch_message_metadata(self._ctx.workspace_path, inbound_pk, {
+            "agent": {"status": FAILED, "current_step": None, "error": {"code": code, "message": words}},
+        })
+
+    async def _answerable(self, msg: UnifiedMessage) -> bool:
+        """Whether the message is still young enough to answer (``chat.answer_window_min``), waiting for Hiro while
+        the core starts: at most until the message leaves its window."""
+        left = int(self._current_preferences().chat.answer_window_min) * 60 - age_s(msg)
+        if left <= 0:
+            return False
+        if self._ready.is_set():
+            return True
+        log.info(
+            f"⏳ Hiro is starting — the message waits for it · {comm_peer_label(msg, self._ctx)}",
+            msg_id=msg.routing.id,
+            wait_up_to_s=round(left),
+        )
+        try:
+            await asyncio.wait_for(self._ready.wait(), timeout=left)
+        except TimeoutError:
+            return False
+        return True
 
     async def _handle_inner(
         self,
         msg: UnifiedMessage,
         *,
-        persisted_event: asyncio.Event | None,
+        inbound_pk: int | None,
     ) -> None:
         from ..domain.character import effective_character_system_prompt
         from ..domain.preferences import (
@@ -510,10 +589,10 @@ class AgentManager:
         if llm_entry is None:
             if limits.stopped:
                 await self._send_limit_reply(msg, limits)
+                await self._turn_never_ran(inbound_pk, "ai_limit_used", "Hiro's AI limit was used; it said so.")
             else:
                 await self._send_no_llm_reply(msg)
-            if persisted_event is not None:
-                persisted_event.set()
+                await self._turn_never_ran(inbound_pk, "no_chat_model", "No chat model is set; Hiro said so.")
             return
 
         try:
@@ -526,8 +605,7 @@ class AgentManager:
                 exc_info=True,
             )
             await self._send_build_failed_reply(msg)
-            if persisted_event is not None:
-                persisted_event.set()
+            await self._turn_never_ran(inbound_pk, "agent_build_failed", "Hiro could not start; it said so.")
             return
 
         log.info(
@@ -582,13 +660,8 @@ class AgentManager:
         time_limit_s = float(prefs.chat.turn_time_limit_s)
         deadline = asyncio.timeout(time_limit_s)
 
-        # Register per-run state slot for the subscriber. ``persisted_event``
-        # is signaled by the subscriber once persist_inbound completes.
-        self._comm.graph_subscriber.begin_run(msg.routing.id)
-        if persisted_event is not None:
-            self._comm.graph_subscriber.attach_persisted_event(
-                msg.routing.id, persisted_event,
-            )
+        # Register per-run state slot for the subscriber, with the message's saved row.
+        self._comm.graph_subscriber.begin_run(msg, inbound_pk)
 
         routing_metadata = dict(msg.routing.metadata or {})
         input_preview = _message_input_preview(msg)
@@ -627,6 +700,9 @@ class AgentManager:
         acting_token = rights.begin(acting)
         # Phase 7b step 5: the turn's chat calls are filed under the AI profile its model came from.
         profile_token = usage_profile.set((llm_entry.profile_id, llm_entry.profile_name))
+        # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
+        pending_after: list[asyncio.Task[Any]] = []
+        after_token = after_turn.set(pending_after)
         t0 = time.perf_counter()
         try:
             async with deadline:
@@ -703,17 +779,25 @@ class AgentManager:
                     },
                 )
         finally:
+            after_turn.reset(after_token)
             if accumulator is not None:
-                accumulator.sink.write_run_row(
-                    accumulator,
-                    status=terminal_status,
-                    error_code=terminal_error,
-                    decision_kind=terminal_decision,
-                    decision_detail=terminal_detail,
-                    input_preview=input_preview,
-                    output_preview=output_preview,
-                )
-                accumulator.sink.evict_run(ledger_run_id)
+                run_row = {
+                    "status": terminal_status,
+                    "error_code": terminal_error,
+                    "decision_kind": terminal_decision,
+                    "decision_detail": terminal_detail,
+                    "input_preview": input_preview,
+                    "output_preview": output_preview,
+                }
+                if pending_after:
+                    # The run's record closes once its memory step is done, as when that step ran inside the turn:
+                    # Graphiti's rows nest under the run and its totals count them
+                    tasks.keep(
+                        _close_run_after(pending_after, accumulator, ledger_run_id, run_row),
+                        name=f"close-run-{ledger_run_id}",
+                    )
+                else:
+                    _close_run(accumulator, ledger_run_id, run_row)
             if run_token is not None:
                 current_run.reset(run_token)
             usage_person.reset(person_token)
@@ -725,9 +809,6 @@ class AgentManager:
                 f"graph done — {peer} · {comm_kind(msg)} · {elapsed_ms}ms",
                 **comm_extras(msg, thread_id=thread_id, elapsed_ms=elapsed_ms),
             )
-            if persisted_event is not None and not persisted_event.is_set():
-                # Defensive: never leave a synchronous caller blocked.
-                persisted_event.set()
 
     # ------------------------------------------------------------------
     # Helpers
@@ -878,12 +959,14 @@ class AgentManager:
             return False
         compiled = self._get_or_compile(llm_entry, effective_character_system_prompt(ch))
         # Written as if the graph's last node ran, so the thread is left finished
-        # (nothing pending) and the next turn starts from the top as usual.
-        await compiled.aupdate_state(
-            {"configurable": {"thread_id": thread_id}},
-            {"messages": [AIMessage(content=text)]},
-            as_node="finalize",
-        )
+        # (nothing pending) and the next turn starts from the top as usual. It waits for a turn the conversation is in:
+        # written during one, it was overwritten by that turn's last save.
+        async with self._turns.hold(chat_channel_id):
+            await compiled.aupdate_state(
+                {"configurable": {"thread_id": thread_id}},
+                {"messages": [AIMessage(content=text)]},
+                as_node="finalize",
+            )
         log.info("✅ Sent message added to Hiro's thread", thread_id=thread_id, character_id=character_id)
         return True
 

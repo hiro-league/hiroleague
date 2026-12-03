@@ -7,6 +7,7 @@ export type PreferencePath =
   | 'ai.local_servers'
   | 'ai.profiles'
   | 'ai.uses'
+  | 'chat.answer_window_min'
   | 'chat.cite_sources'
   | 'chat.instructions'
   | 'chat.max_messages'

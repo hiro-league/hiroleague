@@ -303,9 +303,8 @@ class MessageSendTool(Tool):
             raise ValueError(f"Not sent: {exc.reason}.") from exc
 
         payload = envelope.model_dump(mode="json")
-        # await_message_flow=True so persistence + agent enqueue finish before we
-        # return — the Admin UI's immediate /messages refresh then sees the row.
-        await rt.comm_manager.receive(payload, await_message_flow=True, person_id=person_id)
+        # The message is saved before receive() returns, so the Admin UI's immediate /messages refresh sees the row.
+        await rt.comm_manager.receive(payload, person_id=person_id)
         return MessageSendResult(message_id=msg_id, channel_id=channel_id)
 
 

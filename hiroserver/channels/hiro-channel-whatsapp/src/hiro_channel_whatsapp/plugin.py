@@ -10,6 +10,7 @@ import asyncio
 import base64
 import binascii
 import io
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,8 @@ from hiro_channel_sdk.capabilities import (
     ChannelCapabilities,
 )
 from hiro_channel_sdk.constants import (
+    EVENT_DATA_ANSWERING,
+    EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_MESSAGE_VOICED,
     MESSAGE_TYPE_EVENT,
     MESSAGE_TYPE_MESSAGE,
@@ -56,6 +59,11 @@ _STATE_MACHINE = [
 ]
 
 log = Logger.get("WHATSAPP")
+
+# The inbound message's WhatsApp id, carried in its routing metadata (the core's tick copies it back)
+WA_MSG_ID_METADATA_KEY = "wa_msg_id"
+# A WhatsApp message's id in the core: WhatsApp's own, marked as WhatsApp's
+WA_MESSAGE_ID_PREFIX = "wa-"
 
 # Home-dir fallback used only when the plugin wasn't told its workspace (no
 # --log-dir). Normally the session lives in the workspace (see _default_session).
@@ -262,15 +270,27 @@ class WhatsAppChannel(ChannelPlugin):
         log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
 
     async def _send_event(self, message: UnifiedMessage, jid: str) -> None:
-        # Only message.voiced is actionable on WhatsApp today (other events —
-        # transcribed, received — are device-facing modality mirrors, no-ops here).
+        # message.received (the core's tick) marks the message read when Hiro answers it; message.voiced is a voice
+        # reply. Other events (transcribed) are device-facing modality mirrors, no-ops here.
         event = message.event
+        if event is not None and event.type == EVENT_TYPE_MESSAGE_RECEIVED:
+            self._on_core_tick(message, event)
+            return
         if event is None or event.type != EVENT_TYPE_MESSAGE_VOICED:
             return
         if not self._audio_out:
             log.info("WhatsApp voice reply suppressed — audio_out disabled", jid=jid)
             return
         await self._send_voice_note(event, jid)
+
+    def _on_core_tick(self, message: UnifiedMessage, event: EventPayload) -> None:
+        wa_msg_id = str(message.routing.metadata.get(WA_MSG_ID_METADATA_KEY) or "")
+        if not wa_msg_id or self._bridge is None:
+            return
+        if event.data.get(EVENT_DATA_ANSWERING, True):
+            self._bridge.mark_read(wa_msg_id)
+        else:
+            self._bridge.forget_unread(wa_msg_id)
 
     async def _send_voice_note(self, event: EventPayload, jid: str) -> None:
         audio_b64 = str(event.data.get("audio") or "")
@@ -387,6 +407,8 @@ class WhatsAppChannel(ChannelPlugin):
             # the server copies inbound metadata onto the outbound reply. reply_jid
             # prefers the phone-number JID over LID (see wa_client).
             "wa_chat_jid": inbound.get("reply_jid") or inbound.get("chat_jid", ""),
+            # WhatsApp's own id: the core's tick names the message by it, so it is marked read once Hiro answers it
+            WA_MSG_ID_METADATA_KEY: inbound.get("msg_id", ""),
         }
         # Reply in kind (P7): a voice note in → ask the graph for a spoken reply.
         # request_voice_reply drives the graph's TTS gate (agent_manager reads it
@@ -400,16 +422,22 @@ class WhatsAppChannel(ChannelPlugin):
         # memory the turn uses (Permissions phase 3). The sender id is WhatsApp's own, often a LID, not the number.
         if sender_number := _normalize_number(inbound.get("sender_pn", "")):
             metadata["sender_number"] = sender_number
-        um = UnifiedMessage(
-            routing=MessageRouting(
-                channel="whatsapp",
-                direction="inbound",
-                sender_id=inbound.get("sender_jid", ""),
-                recipient_id="server",
-                metadata=metadata,
-            ),
-            content=[content],
+        routing = MessageRouting(
+            channel="whatsapp",
+            direction="inbound",
+            sender_id=inbound.get("sender_jid", ""),
+            recipient_id="server",
+            metadata=metadata,
         )
+        if wa_msg_id := str(inbound.get("msg_id") or ""):
+            # WhatsApp's own id names the message, so one it hands over twice (after a reconnect) is kept and answered
+            # once: the core never answers an id it has already
+            routing.id = f"{WA_MESSAGE_ID_PREFIX}{wa_msg_id}"
+        if sent_at := int(inbound.get("sent_at") or 0):
+            # When the person sent it, not when it reached us: WhatsApp holds messages while the core is off and hands
+            # them over at its start, and the core answers only recent ones (Michel, Dec 3, 2026)
+            routing.timestamp = datetime.fromtimestamp(sent_at, timezone.utc)
+        um = UnifiedMessage(routing=routing, content=[content])
         # The message's story starts here (the logging plan): its id is the message's own, and the frame carries this
         # step on to the core, as the devices plugin's does
         with message_story.hop("whatsapp.receive", um.routing.metadata, um.routing.id, area="WHATSAPP", kind=kind):

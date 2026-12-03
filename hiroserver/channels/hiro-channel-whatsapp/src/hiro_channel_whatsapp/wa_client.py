@@ -16,6 +16,7 @@ import base64
 import hashlib
 import logging
 import random
+from collections import OrderedDict
 from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Coroutine
@@ -66,6 +67,9 @@ _DEVICE_PLATFORM = DeviceProps.CHROME
 # "typing…" presence is shown for a short randomized window before the reply is
 # actually sent. Ranges are (min_seconds, max_seconds).
 _READ_RECEIPT_DELAY_S = (0.5, 1.0)   # lag before marking an inbound message read
+# Messages handed to the core, waiting for its word that Hiro answers them (then they are marked read). The core
+# answers within moments; the oldest are let go past this many.
+_UNREAD_KEPT = 500
 _TYPING_DELAY_S = (1.0, 2.0)         # how long "typing…" shows before the reply
 
 # Reconnect backoff ceiling (base 1s, doubling). Mirrors hiro-channel-devices so a
@@ -132,6 +136,8 @@ class WhatsAppBridge:
         # Background fire-and-forget tasks (delayed read receipts); referenced so
         # they are not garbage-collected mid-flight.
         self._tasks: set[asyncio.Task[None]] = set()
+        # Handed to the core, not yet marked read, by WhatsApp's message id (mark_read)
+        self._unread: OrderedDict[str, MessageEv] = OrderedDict()
         # QR-window watchdog (see _QR_FIRST_CODE_S) and how many codes the current
         # client has issued (the first one lives longer).
         self._qr_watchdog: asyncio.Task[None] | None = None
@@ -312,6 +318,16 @@ class WhatsAppBridge:
             await client.set_force_activate_delivery_receipts(True)
         except Exception as exc:
             log.warning("⚠️ Could not enable delivery receipts", error=str(exc))
+
+    def mark_read(self, wa_msg_id: str) -> None:
+        """The core answers this message: blue ticks, after a short human lag (scheduled, not awaited)."""
+        event = self._unread.pop(wa_msg_id, None)
+        if event is not None:
+            self._schedule(self._mark_read(event))
+
+    def forget_unread(self, wa_msg_id: str) -> None:
+        """The core reports this message as missed: it stays unread."""
+        self._unread.pop(wa_msg_id, None)
 
     async def _mark_read(self, event: MessageEv) -> None:
         # Send a read receipt (blue ticks) for a handled message — the assistant
@@ -658,9 +674,12 @@ class WhatsAppBridge:
         # the STT pipeline. Done here where we still hold the raw Message proto.
         if inbound.get("has_audio"):
             await self._attach_audio(event, inbound)
-        # Blue ticks after a short human lag — scheduled, not awaited, so the read
-        # receipt's delay doesn't hold up dispatching the message to the agent.
-        self._schedule(self._mark_read(event))
+        # Blue ticks only for a message Hiro answers (Michel, Dec 3, 2026): one sent too long ago, such as while the
+        # core was off, is reported as missed instead. The core's tick says which (mark_read); it comes at once, so
+        # the blue ticks come as soon as before.
+        self._unread[event.Info.ID] = event
+        while len(self._unread) > _UNREAD_KEPT:
+            self._unread.popitem(last=False)
         try:
             await self._on_message(inbound)
         except Exception as exc:
@@ -825,6 +844,9 @@ def _extract_inbound(event: MessageEv) -> dict[str, Any]:
 
     return {
         "msg_id": event.Info.ID,
+        # When the person sent it, by WhatsApp's clock (Unix seconds): a message held while the core was off arrives
+        # late, and the core answers only recent ones
+        "sent_at": int(event.Info.Timestamp or 0),
         "chat_jid": chat_jid,
         "reply_jid": reply_jid,  # preferred outbound target (PN when available)
         "sender_jid": Jid2String(source.Sender),

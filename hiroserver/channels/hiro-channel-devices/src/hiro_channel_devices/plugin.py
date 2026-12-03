@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,6 +39,18 @@ log = Logger.get("DEVICES")
 BACKOFF_BASE = RECONNECT_BACKOFF_BASE
 BACKOFF_MAX = RECONNECT_BACKOFF_MAX
 AUTH_TIMEOUT_SECONDS = 15.0
+# The core starts its own gateway (a fresh process) beside this channel, in no order: until it listens, a connect is
+# refused. That is the start, not a fault, for this long after the channel starts and until it first connects.
+GATEWAY_STARTUP_GRACE_SECONDS = 30.0
+
+
+def gateway_still_starting(exc: BaseException, *, connected_once: bool, since_start_s: float) -> bool:
+    """A refused connect before the gateway ever answered, early on: the gateway is still starting."""
+    return (
+        not connected_once
+        and isinstance(exc, ConnectionRefusedError)
+        and since_start_s < GATEWAY_STARTUP_GRACE_SECONDS
+    )
 
 
 def _default_master_key_path() -> Path:
@@ -61,6 +74,7 @@ class DevicesChannel(ChannelPlugin):
         self._master_private_key: Ed25519PrivateKey | None = None
         self._runner_task: asyncio.Task[None] | None = None
         self._gateway_ws: websockets.WebSocketClientProtocol | None = None
+        self._connected_once = False  # signed in to the gateway at least once: a refusal after is a real outage
 
     async def on_configure(self, config: dict) -> None:
         self._gateway_url = str(config.get("gateway_url", self._gateway_url))
@@ -135,6 +149,8 @@ class DevicesChannel(ChannelPlugin):
     async def _run_gateway_loop(self) -> None:
         backoff = BACKOFF_BASE
         url = self._gateway_url
+        started = time.monotonic()
+        said_waiting = False
 
         while True:
             try:
@@ -147,7 +163,19 @@ class DevicesChannel(ChannelPlugin):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("⚠️ Gateway error, reconnecting", error=str(exc), delay=f"{backoff:.0f}s")
+                # A first connect that races the core's own gateway starting (lab, Debian 13: refused at the
+                # server's start) logged a warning for a normal start. It waits, said once at INFO; a refusal after
+                # the gateway answered once, or past the grace, and any other error stay warnings.
+                if gateway_still_starting(
+                    exc, connected_once=self._connected_once, since_start_s=time.monotonic() - started
+                ):
+                    if not said_waiting:
+                        log.info("⏳ Gateway not listening yet, waiting for it to start", url=url)
+                        said_waiting = True
+                    else:
+                        log.debug("Gateway still starting", delay=f"{backoff:.0f}s")
+                else:
+                    log.warning("⚠️ Gateway error, reconnecting", error=str(exc), delay=f"{backoff:.0f}s")
 
             await self.emit_event(
                 "gateway_disconnected",
@@ -161,6 +189,7 @@ class DevicesChannel(ChannelPlugin):
         log.info("🔌 Connecting to gateway", url=url)
         async with websockets.connect(url, ping_interval=self._ping_interval) as ws:
             await self._authenticate_with_gateway(ws)
+            self._connected_once = True
             self._gateway_ws = ws
             await self.emit_event(
                 "gateway_connected",
