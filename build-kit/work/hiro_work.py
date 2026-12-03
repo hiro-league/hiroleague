@@ -733,6 +733,8 @@ def configure(env: int, task: str | None = None) -> None:
             for line in data.make_safe(data_dir(env), real_of(env), copy_lists(),
                                        data.read_store(sys.modules[__name__])):
                 say(f"  {line}")
+            for line in store_keys_first(env):
+                say(f"  {line}")
         write_launch(env)
 
 
@@ -764,9 +766,49 @@ def write_launch(env: int) -> None:
             exclude.write_text("\n".join([*lines, ".claude/launch.json"]) + "\n", encoding="utf-8")
 
 
-def registry_names() -> set[str]:
+def registry() -> dict[str, str]:
+    """The machine's one workspace registry: each workspace's name and its id."""
     reg = Path(os.environ["LOCALAPPDATA"]) / "hiro" / "registry.json"
-    return {w["name"] for w in json.loads(reg.read_text(encoding="utf-8"))["workspaces"].values()}
+    return {w["name"]: wid for wid, w in json.loads(reg.read_text(encoding="utf-8"))["workspaces"].items()}
+
+
+def registry_names() -> set[str]:
+    return set(registry())
+
+
+# Run by an environment's core Python (its venv has keyring and the core's model catalog): the keys saved in Windows'
+# Credential Manager under one workspace id (argv[1]) for each provider whose key variable is named (argv[2:]) are
+# removed; prints each removed provider's id. Another workspace's keys (env0's) are another id: never touched.
+FORGET_SAVED_KEYS = """
+import sys
+import keyring
+from hirocli.domain.credential_store import KEYRING_USERNAME, _service_name
+from hirocli.domain.model_catalog import get_model_catalog
+ws_id, given = sys.argv[1], set(sys.argv[2:])
+for p in get_model_catalog().list_providers():
+    svc = _service_name(ws_id, p.id)
+    if given & set(p.credential_env_keys) and keyring.get_password(svc, KEYRING_USERNAME):
+        keyring.delete_password(svc, KEYRING_USERNAME)
+        print(p.id)
+"""
+
+
+def store_keys_first(env: int) -> list[str]:
+    """With real AI, an env1..env9 core takes each provider's key from the PC's store (core_env gives it as the
+    provider's variable). A key saved under the environment's own workspace would win over it (the core's
+    CredentialStore.get_api_key reads the saved key first), and it outlives every copy: it is kept in Windows'
+    Credential Manager, outside the data folder. So it goes. A fix: env3 kept an OpenAI key saved there that the
+    store's had replaced (Dec 3, 2026). A provider the store has no key for keeps its saved one. What it did, in words."""
+    given = data.store_key_envs(real_of(env), copy_lists(), data.read_store(sys.modules[__name__]))
+    ws_id = registry().get(workspace_name(env))
+    if not given or ws_id is None:
+        return []
+    try:
+        gone = run(["uv", "run", "python", "-c", FORGET_SAVED_KEYS, ws_id, *given],
+                   cwd=repo_dir(env, "hiroleague") / "hiroserver").split()
+    except Stop as exc:  # the copy stands; the saved keys may still win
+        return [f"! the keys saved in env{env}'s core couldn't be checked, so they may win over the PC's store's: {exc}"]
+    return [f"core: the key saved for {', '.join(gone)} removed: the PC's store's is used"] if gone else []
 
 
 def remove_tree(path: Path) -> None:
