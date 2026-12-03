@@ -18,12 +18,13 @@ from ..domain.credential_store import CredentialStore
 from ..domain.model_catalog import Provider, get_model_catalog
 from ..domain.onboarding_defaults import (
     DefaultSuggestion,
-    apply_onboarding_defaults_to_preferences,
     apply_suggested_defaults,
     compute_suggested_defaults,
+    fill_onboarding_defaults,
 )
-from ..domain.preferences import load_preferences, save_preferences
+from ..domain.preferences import load_preferences
 from ..domain.workspace import WorkspaceError, resolve_workspace
+from ..runtime.preferences_runtime import preferences_runtime_for
 
 logger = logging.getLogger(__name__)
 
@@ -211,9 +212,9 @@ def run_onboarding_defaults_flow(
                 console.print("[dim]No defaults selected.[/dim]")
                 return []
 
-    applied = apply_suggested_defaults(prefs, suggestions)
+    # Saved through the preferences' one writer: the running core when it runs, so its next save keeps them.
+    applied = preferences_runtime_for(workspace_path).change(lambda draft: apply_suggested_defaults(draft, suggestions))
     if applied:
-        save_preferences(workspace_path, prefs)
         if not interactive:
             logger.info(
                 "✅ Applied catalog default models — HiroServer · onboarding defaults · %s",
@@ -238,8 +239,8 @@ def run_onboarding_defaults_non_interactive(
     """Apply catalog defaults for empty preference slots; log at INFO. No console output."""
     store = CredentialStore(workspace_path, workspace_id)
     ordered = [m.provider_id for m in store.list_configured()]
-    applied = apply_onboarding_defaults_to_preferences(
-        workspace_path, workspace_id, ordered,
+    applied = preferences_runtime_for(workspace_path).change(
+        lambda prefs: fill_onboarding_defaults(prefs, workspace_path, workspace_id, ordered),
     )
     if applied:
         logger.info(

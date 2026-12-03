@@ -47,6 +47,7 @@ from hiro_memory.knowledge.settings import KnowledgeChunkingSettings
 from hiro_memory.knowledge.vector_store import KnowledgeVectorStore
 from hiro_memory.ledger.node_group import LedgerSinkRef
 
+from hirocli.domain.db import use_wal_file
 from hirocli.domain.events import DomainEvent, get_domain_event_bus
 from hirocli.domain.preferences import load_preferences
 from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
@@ -131,6 +132,7 @@ class KnowledgeService(KnowledgeIndex):
             loader_registry=loader_registry or DEFAULT_LOADER_REGISTRY,
         )
         self.scanner = SourceScanner(self.loader_registry, self.catalog)
+        use_wal_file(self.db_path)  # readers and one writer at once (domain/db.py, use_wal)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # Cached reranker compressor (model load is expensive — keyed by model/top_n/device).
         self._reranker_key: tuple[str, int, str] | None = None

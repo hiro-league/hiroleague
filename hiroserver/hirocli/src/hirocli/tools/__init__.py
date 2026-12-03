@@ -92,6 +92,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "VoiceVoicesTool": ".voice",
     "VoiceImportHomeHiroTool": ".voice",
     "AiUsesForgetTool": ".ai",
+    # preferences (the running core, their one writer)
+    "PreferencesUpdateTool": ".preferences",
     "AiUsesListTool": ".ai",
     "AiUsesRefreshTool": ".ai",
     "AiUsesSetTool": ".ai",
@@ -247,6 +249,7 @@ def all_tools() -> list[Tool]:
     Imports happen inside the function so listing the registry is the only
     code path that pays the full transitive import cost.
     """
+    from .preferences import PreferencesUpdateTool
     from .ai import (
         AiProfileRestoreDefaultTool,
         AiProfilesListTool,
@@ -473,6 +476,7 @@ def all_tools() -> list[Tool]:
         VoiceVoicesTool(),
         VoiceImportHomeHiroTool(),
         AiUsesListTool(),
+        PreferencesUpdateTool(),
         AiUsesSetTool(),
         AiUsesForgetTool(),
         AiUsesRefreshTool(),

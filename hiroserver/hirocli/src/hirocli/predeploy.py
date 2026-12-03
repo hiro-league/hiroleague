@@ -7,9 +7,10 @@ release replaces the running one (safety.md, "A migration is tried on a copy fir
 has deploy/hiro-db-snapshot copy the stopped service's databases there and run this, as the service's user, with the
 new release's Python. The steps are the ones the server takes on its databases when it starts:
 
-- ``workspace.db``: its tables and new columns, and the one-time copies and grants (``ensure_db``);
-- ``data.db``: its tables, new columns and renames (``ensure_data_db``);
-- ``knowledge.db``: the knowledge catalog's tables;
+- ``workspace.db``: its journal mode (WAL), its tables and new columns, and the one-time copies and grants
+  (``ensure_db``);
+- ``data.db``: its journal mode (WAL), its tables, new columns and renames (``ensure_data_db``);
+- ``knowledge.db``: the knowledge catalog's tables, and its journal mode (WAL);
 - the Kuzu graph: opened by this release's Kuzu, and Graphiti's schema made as the memory service makes it;
 - the Qdrant store: opened by this release's client, each collection counted.
 
@@ -67,13 +68,14 @@ def sound(db: Path) -> str:
 def run_sqlite_steps(workspace: Path) -> None:
     """The server's start-time steps on its SQLite databases (imported here: they read nothing but the workspace)."""
     from hirocli.domain.data_store import ensure_data_db
-    from hirocli.domain.db import ensure_db
+    from hirocli.domain.db import ensure_db, use_wal_file
 
     ensure_db(workspace)
     ensure_data_db(workspace)
     knowledge = workspace / DB_DIR / KNOWLEDGE_DB_FILENAME
     if knowledge.exists():  # the knowledge service makes it on first use, not at start
         CatalogStore(knowledge).ensure_schema()
+        use_wal_file(knowledge)
 
 
 def graph_counts(path: Path) -> tuple[int, int]:
