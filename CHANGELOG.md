@@ -2,6 +2,10 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.10 · build 12 - Sat, Dec 5, 2026, 1:45 AM
+
+No user-facing changes.
+
 ## Hiro League 0.3.9 · build 11 - Thu, Dec 3, 2026, 9:17 PM
 
 ### Core
