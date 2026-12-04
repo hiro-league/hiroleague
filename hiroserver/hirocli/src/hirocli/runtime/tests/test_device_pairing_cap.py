@@ -6,6 +6,7 @@ The code is 6 digits and lives 5 minutes; without a cap a program on the network
 from __future__ import annotations
 
 import base64
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -88,7 +89,10 @@ async def test_fewer_wrong_tries_still_pair_and_a_new_code_starts_afresh(tmp_pat
         await _try(handlers, channel, _wrong(first.code))
 
     # A new code from the admin: its count starts at zero, so four more wrong tries leave it alive.
+    # The count follows the code's creation time, and Windows' clock moves in 15.6 ms steps: made a second later, so
+    # a fast run doesn't give both codes the same time (the check failed so under parallel load).
     second = create_pairing_session()
+    second = second.model_copy(update={"created_at": first.created_at + timedelta(seconds=1)})
     save_pairing_session(tmp_path, second)
     for _ in range(MAX_WRONG_PAIRING_CODES - 1):
         await _try(handlers, channel, _wrong(second.code))

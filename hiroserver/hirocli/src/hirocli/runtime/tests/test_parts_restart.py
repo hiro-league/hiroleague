@@ -140,9 +140,10 @@ def test_a_program_that_stops_on_its_own_is_started_again(tmp_path: Path, caplog
         assert _state(manager) == "running"
 
         starter.procs[0].die(1)  # it crashed
-        await _wait_for(lambda: len(starter.procs) == 2)
+        # The manager marks the part running just after the new process starts: wait for both, not the process alone
+        # (under the check's parallel load the state could still read "restarting")
+        await _wait_for(lambda: len(starter.procs) == 2 and _state(manager) == "running")
         assert starter.running("echo")
-        assert _state(manager) == "running"
         manager._ctx.stop_event.set()
 
     asyncio.run(scenario())
@@ -230,8 +231,8 @@ def test_a_program_that_couldnt_start_is_tried_again(tmp_path: Path) -> None:
         manager = _manager(tmp_path, starter)
         await manager._start_enabled()
         assert not starter.procs
-        await _wait_for(lambda: len(starter.procs) == 1)
-        assert _state(manager) == "running"
+        # The process starts, then the part is marked running: wait for both (as above)
+        await _wait_for(lambda: len(starter.procs) == 1 and _state(manager) == "running")
         manager._ctx.stop_event.set()
 
     asyncio.run(scenario())
