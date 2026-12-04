@@ -1,9 +1,12 @@
-"""Read what connected extensions know right now (the plan's Phase 5) — Hiro's agent tool.
+"""App status: read what the connected apps know right now — one of Hiro's tools, available always.
 
-Each connected extension answers ``extension.state`` with its live state as plain
+Each connected app answers ``extension.state`` with its live state as plain
 JSON (HomeHiro: who is home, who is away, which room each person is in). The tool
-hands it to Hiro as it is: the core knows nothing about any one extension. Hiro
+hands it to Hiro as it is: the core knows nothing about any one app. Hiro
 calls it only when a question needs it, so nothing is read or kept otherwise.
+
+What Hiro reads about it is built each turn from the apps connected and approved to tell Hiro, each with its own
+line for that ask (``ask(HIRO_TELL, "...")`` in its declaration), so a new app appears with no change to the core.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from time import perf_counter
 from typing import Any
 
 from hiro_channel_sdk import ExtensionRequestError
+from hiro_channel_sdk.approvals import HIRO_TELL
 from hiro_channel_sdk.constants import FOR_PERSON, METHOD_EXTENSION_STATE
 from hiro_commons.log import Logger
 
@@ -45,20 +49,17 @@ class ExtensionStateTool(Tool):
     """Ask the connected extensions what they know right now."""
 
     runtime = True
-    surfaces = frozenset({"agent", "http"})
-    # Always on: Hiro can read the home even with chat tools switched off (read-only, safe).
-    agent_always = True
+    surfaces = frozenset({"http"})
+    # Always available to Hiro: it reads the apps' status even with chat tools switched off (read-only, safe).
+    available_to_hiro = "always"
+    shown_as = "App status"
+    shown_help = "Hiro reads the live status of the connected apps, for example who is home."
     # Live: a read from an earlier turn is shown to Hiro as out of date, so it reads again.
     agent_live = True
     name = "extension_state"
     right = ToolRight("assistant", "talk")
-    description = (
-        "Read what the programs connected to Hiro know right now, live. The home (HomeHiro) "
-        "tells who is home, who is away and since when, and which room each person is in and "
-        "what they are doing. Use it when asked where someone is, who is home, when someone "
-        "came or left, or what is happening at home now. The answer is only true when read: "
-        "read it again for every such question, never answer from an earlier read."
-    )
+    # The hiro command and the control port read this; Hiro reads the turn's own (turn_description)
+    description = "Read the live status of the apps connected to Hiro, each told from the app's own data."
     params = {
         "extension": ToolParam(str, "Only this extension (its name, e.g. home); all connected ones when empty", required=False),
     }
@@ -66,6 +67,15 @@ class ExtensionStateTool(Tool):
     def attach_runtime(self, ctx: Any) -> None:
         # Reason: the extensions are live connections in the running server (ExtensionManager).
         self._runtime = ctx
+
+    async def turn_description(self) -> str | None:
+        """What Hiro reads about this tool this turn: the apps connected and approved to tell Hiro, each with its own
+        line for that ask."""
+        rt = getattr(self, "_runtime", None)
+        manager = rt.comm_manager.ctx.extension_manager if rt is not None else None
+        live = manager.snapshot() if manager is not None else {}
+        told = await asyncio.to_thread(_approved_to_tell, getattr(rt.comm_manager.ctx, "workspace_path", None), list(live)) if live else set()
+        return describe_apps([(str(s.get("name") or eid), tell_line(s.get("info") or {})) for eid, s in live.items() if eid in told])
 
     def execute(self, **kwargs: Any) -> ExtensionStateResult:
         raise RuntimeError("extension_state is async-only — it needs the running Hiro server")
@@ -107,6 +117,29 @@ class ExtensionStateTool(Tool):
             log.warning(f"⚠️ Extension state not read — {name}", error=exc.message, code=exc.code)
             return {"extension": name, "error": f"{name} didn't answer: {exc.message}"}
         return {"extension": name, "description": str(info.get("description") or ""), "state": answer.get("state")}
+
+
+def tell_line(info: dict[str, Any]) -> str:
+    """An app's own line for what it tells Hiro: the ``why`` of its ``hiro.tell`` ask; an app that declares no asks
+    (approved for everything) gives its description instead."""
+    for ask in info.get("asks") or []:
+        if isinstance(ask, dict) and ask.get("permission") == HIRO_TELL:
+            return str(ask.get("why") or "").strip()
+    return str(info.get("description") or "").strip()
+
+
+def describe_apps(apps: list[tuple[str, str]]) -> str:
+    """App status as Hiro reads it: each app connected and approved to tell Hiro, by name, with its own line, in name
+    order (the same apps give the same words, so the provider keeps the prompt's start)."""
+    if not apps:
+        return "Read the live status of the apps connected to Hiro. No app tells Hiro anything now."
+    lines = "\n".join(f"- {name}: {line}" if line else f"- {name}" for name, line in sorted(apps))
+    return (
+        "Read the live status of the apps connected to Hiro, each told from the app's own data:\n"
+        f"{lines}\n"
+        "Name the app a question needs in `extension`. The status is only true when read: read it again for every "
+        "such question, never answer from an earlier read."
+    )
 
 
 def _approved_to_tell(workspace_path: Any, extension_ids: list[str]) -> set[str]:

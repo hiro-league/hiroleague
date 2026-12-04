@@ -25,7 +25,7 @@ import inspect
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.log_scope_fields import (
@@ -215,15 +215,34 @@ def acting_for_turn(workspace_path: Path, routing_metadata: dict[str, Any], user
     )
 
 
-def tools_offered(registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool) -> list[str]:
-    """The tools a turn offers the model: Hiro's (the always-on ones alone when tools are off for the turn), kept to
-    those its person may use."""
+def tools_offered(
+    registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool, tools_off: Iterable[str] = ()
+) -> list[str]:
+    """The tools a turn offers the model, in name order: Hiro's tools (with tools off for the turn, those available
+    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's is ignored),
+    kept to those its person may use."""
     if registry is None:
         return []
+    off = frozenset(tools_off)
     return [
-        t.name for t in registry.agent_tools()
-        if (tools_enabled or type(t).agent_always) and may_use(acting, t)
+        t.name for t in registry.hiro_tools()
+        if t.name not in off
+        and (tools_enabled or type(t).available_to_hiro == "always")
+        and may_use(acting, t)
     ]
+
+
+async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:
+    """The descriptions built from live state for this turn's tools (App status names the apps connected), by name;
+    a tool that has none keeps its own."""
+    if registry is None:
+        return {}
+    out: dict[str, str] = {}
+    for name in offered:
+        text = await registry.get(name).turn_description()
+        if text is not None:
+            out[name] = text
+    return out
 
 
 class AgentManager:
@@ -564,11 +583,12 @@ class AgentManager:
         acting = await asyncio.to_thread(acting_for_turn, self._ctx.workspace_path, msg.routing.metadata, data_user_id)
         # Per-message knowledge toggle (default on); the fan-out edge skips retrieval when off.
         knowledge_enabled = routing_uses_knowledge(msg.routing.metadata) and acting.reach(KNOWLEDGE_SEE) != "no"
-        # Tools kill-switch: global preference AND the per-chat opt-out. Either off => only the always-on tools.
+        # Tools on for the turn: the main switch AND no per-message opt-out. Off => only the tools available always.
         tools_enabled = bool(prefs.chat.tools_enabled) and routing_tools_enabled(
             msg.routing.metadata
         )
-        offered = tools_offered(self._tool_registry, acting, tools_enabled)
+        offered = tools_offered(self._tool_registry, acting, tools_enabled, prefs.chat.tools_off)
+        descriptions = await turn_descriptions(self._tool_registry, offered)
         if not acting.owner:
             log.fineinfo(f"{LOG_IN} tools for {acting.name} — {len(offered)} offered", tools=offered)
 
@@ -633,6 +653,7 @@ class AgentManager:
             "knowledge_enabled": knowledge_enabled,
             "tools_enabled": tools_enabled,
             "tools_offered": offered,
+            "tool_descriptions": descriptions,
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
@@ -830,19 +851,19 @@ class AgentManager:
         )
 
     def _langchain_tools_for_agent(self) -> list[Any]:
-        """Agent-surfaced, default-enabled Hiro tools as LangChain StructuredTools."""
+        """Hiro's tools (the commands available to Hiro) as LangChain StructuredTools."""
         reg = self._tool_registry
         if reg is None:
             return []
         from ..tools.langchain_adapter import to_langchain_list
 
-        tools = reg.agent_tools()
+        tools = reg.hiro_tools()
         log.info(
-            "✅ Agent tools bound — HiroServer",
+            "✅ Hiro's tools bound — HiroServer",
             count=len(tools),
             total=len(reg.tool_instances()),
             names=[t.name for t in tools],
-            always_on=sorted(reg.agent_always_tool_names()),
+            always=sorted(reg.hiro_always_tool_names()),
         )
         return to_langchain_list(tools)
 
@@ -881,7 +902,7 @@ class AgentManager:
                 model=model,
                 tools=self._lc_agent_tools,
                 # Live tools' older results reach the model as out of date (Tool.agent_live).
-                live_tool_names=reg.agent_live_tool_names() if reg is not None else frozenset(),
+                live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=llm_entry.model_id,
                 system_prompt=_with_profile_instructions(system_prompt, llm_entry),
                 temperature=llm_entry.temperature,

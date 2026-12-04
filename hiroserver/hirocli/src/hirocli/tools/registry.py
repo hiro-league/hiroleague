@@ -129,27 +129,24 @@ class ToolRegistry:
         """Return registered tools in deterministic name order (for stable agent binding).
 
         When *surface* is given, only tools whose ``surfaces`` class attribute
-        contains that string are returned (e.g. ``surface="agent"``).
+        contains that string are returned (e.g. ``surface="http"``).
         """
         items = [self._tools[k] for k in sorted(self._tools.keys())]
         if surface is None:
             return items
         return [t for t in items if surface in type(t).surfaces]
 
-    def agent_tools(self) -> list[Tool]:
-        """Return tools that are agent-surfaced and enabled by default (always-on ones included)."""
-        return [
-            t for t in self.tool_instances(surface="agent")
-            if type(t).agent_default or type(t).agent_always
-        ]
+    def hiro_tools(self) -> list[Tool]:
+        """Hiro's tools, in name order: the ones available to Hiro, when tools are on or always."""
+        return [t for t in self.tool_instances() if type(t).available_to_hiro != "never"]
 
-    def agent_always_tool_names(self) -> frozenset[str]:
-        """Names of the always-on agent tools: offered even when tools are off for a turn."""
-        return frozenset(t.name for t in self.tool_instances(surface="agent") if type(t).agent_always)
+    def hiro_always_tool_names(self) -> frozenset[str]:
+        """Names of Hiro's tools available always: a turn gets them with tools off too."""
+        return frozenset(t.name for t in self.hiro_tools() if type(t).available_to_hiro == "always")
 
-    def agent_live_tool_names(self) -> frozenset[str]:
-        """Names of the agent tools whose results are live: older reads are shown as out of date."""
-        return frozenset(t.name for t in self.tool_instances(surface="agent") if type(t).agent_live)
+    def hiro_live_tool_names(self) -> frozenset[str]:
+        """Names of Hiro's tools whose results are live: older reads are shown as out of date."""
+        return frozenset(t.name for t in self.hiro_tools() if type(t).agent_live)
 
     def schema(self) -> list[dict[str, Any]]:
         """Return a JSON-serialisable schema for all registered tools."""

@@ -131,6 +131,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "max_messages": 6,
     "cite_sources": false,
     "tools_enabled": false,
+    "tools_off": [],
     "max_tool_rounds": 10,
     "turn_time_limit_s": 120,
     "answer_window_min": 10,

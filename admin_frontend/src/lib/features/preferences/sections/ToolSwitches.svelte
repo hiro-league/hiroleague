@@ -1,0 +1,52 @@
+<script lang="ts">
+  /**
+   * Settings → Agent → Tools: the switches of one group of Hiro's tools. `with_tools` is the group under the main
+   * switch (`chat.tools_enabled`), dimmed with the reason while it is off; `always` is the group used with agent tools
+   * on or off (App status). A switch writes `chat.tools_off` (the names switched off) in the page's draft, saved with
+   * the page's Save; a tool switched off is in no turn.
+   */
+  import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
+  import { usePrefField } from '$lib/features/preferences/shared/preferences-field.svelte';
+  import { getHiroTools, type HiroTool } from '$lib/api/preferences';
+  import { Resource } from '$kit/state/resource.svelte';
+  import CheckboxField from '$kit/ui/checkbox-field.svelte';
+
+  let { ctrl, group }: { ctrl: PreferencesController; group: HiroTool['available'] } = $props();
+
+  const list = new Resource(() => getHiroTools());
+  const off = usePrefField<string[]>(() => ctrl, () => 'chat.tools_off');
+
+  const tools = $derived((list.data ?? []).filter((t) => t.available === group));
+  const toolsOn = $derived(Boolean((ctrl.draft as { chat?: { tools_enabled?: boolean } }).chat?.tools_enabled));
+  const blocked = $derived(group === 'with_tools' && !toolsOn);
+
+  const isOn = (name: string) => !(off.value ?? []).includes(name);
+  const setOn = (name: string, on: boolean) => {
+    const rest = (off.value ?? []).filter((n) => n !== name);
+    off.value = on ? rest : [...rest, name];
+  };
+</script>
+
+{#if tools.length || (group === 'always' && list.error)}
+  <div class={['grid content-start gap-2 font-sans', group === 'with_tools' && 'border-l border-border/60 pl-4']}>
+    {#if group === 'always'}
+      <span class="text-sm font-medium">Always available</span>
+      {#if list.error}<span class="text-xs text-destructive">{list.error}</span>{/if}
+    {/if}
+    {#each tools as tool (tool.name)}
+      <CheckboxField
+        label={tool.label}
+        anchor="chat.tools_off.{tool.name}"
+        help={tool.help}
+        disabled={blocked}
+        class={blocked ? 'opacity-60' : ''}
+        bind:checked={() => isOn(tool.name), (v) => setOn(tool.name, v)}
+      >
+        {#snippet details()}
+          {#if group === 'always'}Hiro uses it with agent tools on or off{:else if blocked}Turn on agent tools to use
+            it{:else}On with agent tools{/if}
+        {/snippet}
+      </CheckboxField>
+    {/each}
+  </div>
+{/if}

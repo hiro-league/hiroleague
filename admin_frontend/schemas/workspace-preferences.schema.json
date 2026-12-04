@@ -307,6 +307,15 @@
           "title": "Enable agent tools in chat",
           "type": "boolean"
         },
+        "tools_off": {
+          "description": "Hiro's tools switched off: Hiro never uses them.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools turned off",
+          "type": "array",
+          "writeWhole": true
+        },
         "max_tool_rounds": {
           "advanced": true,
           "default": 10,
@@ -347,6 +356,7 @@
         "max_messages",
         "cite_sources",
         "tools_enabled",
+        "tools_off",
         "max_tool_rounds",
         "turn_time_limit_s",
         "answer_window_min",

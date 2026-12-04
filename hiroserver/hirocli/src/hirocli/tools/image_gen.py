@@ -62,7 +62,6 @@ class GenerateImageTool(Tool):
         "(style scaffolding + params) or override model/steps/seed for this call."
     )
     # External paid call the model could trigger freely — agent-surfaced but opt-in only.
-    agent_default = False
     params = {
         "prompt": ToolParam(str, "Text description of the image to generate"),
         "profile": ToolParam(

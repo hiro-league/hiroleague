@@ -122,6 +122,10 @@ def _tool_result_content(result: Any) -> str:
         return str(result)
 
 
+# The models bound to a set of tools kept at once (one per set of rights, tools on or off, apps connected)
+_BOUND_CACHE_MAX = 32
+
+
 class LLMNodes(NodeGroup):
     """Model-bound LLM and tool nodes — constructed per ``build(config)``."""
 
@@ -136,19 +140,29 @@ class LLMNodes(NodeGroup):
         self._model = config.model
         self._tools_by_name = {getattr(t, "name", ""): t for t in config.tools}
         # The model bound to each set of tools a turn is offered (few: one per set of rights, tools on or off)
-        self._bound_by_offer: dict[frozenset[str], Any] = {}
+        self._bound_by_offer: dict[tuple[frozenset[str], tuple[tuple[str, str], ...]], Any] = {}
         # Live tools (Tool.agent_live): their results from earlier turns reach the model as out of date.
         self._live_tool_names = config.live_tool_names
 
-    def bound_for(self, offered: Any) -> Any:
+    def bound_for(self, offered: Any, descriptions: Any = None) -> Any:
         """The model with the tools this turn is offered: those its person may use (the agent manager decides, the
-        always-on ones alone when tools are off for the turn). None offered: the plain model."""
+        ones available always alone when tools are off for the turn), each with this turn's description where it has
+        one built from live state. None offered: the plain model. The same names and descriptions bind once, so two
+        turns under the same switches send the same tools in the same order."""
         names = frozenset(offered or ())
-        bound = self._bound_by_offer.get(names)
+        texts = {n: d for n, d in (descriptions or {}).items() if n in names}
+        key = (names, tuple(sorted(texts.items())))
+        bound = self._bound_by_offer.get(key)
         if bound is None:
-            chosen = [t for t in self._tools if getattr(t, "name", "") in names]
+            chosen = [
+                t.model_copy(update={"description": texts[t.name]}) if getattr(t, "name", "") in texts else t
+                for t in self._tools if getattr(t, "name", "") in names
+            ]
             bound = self._model.bind_tools(chosen) if chosen else self._model
-            self._bound_by_offer[names] = bound
+            # A description follows the apps connected, so old ones go: the cache holds the few sets in use
+            if len(self._bound_by_offer) >= _BOUND_CACHE_MAX:
+                self._bound_by_offer.clear()
+            self._bound_by_offer[key] = bound
         return bound
 
     def is_active(self, label: str) -> bool:
@@ -234,7 +248,7 @@ class LLMNodes(NodeGroup):
         provider = effective_model.split(":", 1)[0] if ":" in effective_model else ""
         # Only the tools this turn is offered: the ones its person may use (the always-on ones alone when tools are
         # off for the turn), so the model never asks for what it would be refused.
-        active = self.bound_for(state.get("tools_offered"))
+        active = self.bound_for(state.get("tools_offered"), state.get("tool_descriptions"))
         try:
             response = await active.ainvoke(inputs)
         except Exception as exc:
@@ -304,10 +318,9 @@ class LLMNodes(NodeGroup):
             status = "completed"
             error: str | None = None
             try:
-                if tool is None:
-                    raise KeyError(f"unknown tool: {tool_name}")
-                if tool_name not in offered:
-                    # A tool this turn wasn't offered is never run, whatever the model asks
+                if tool is None or tool_name not in offered:
+                    # A name that isn't one of the turn's tools (a command Hiro can't use, or no command at all) is
+                    # never run and is no failure: the model gets the refusal as words, like any refusal
                     raise ToolRefused(f"{tool_name} isn't one of the tools for this conversation.", "not_offered")
                 result = await tool.ainvoke(args)
                 content = _tool_result_content(result)

@@ -20,6 +20,7 @@ export type PreferencePath =
   | 'chat.max_tool_rounds'
   | 'chat.preferred_answering_language'
   | 'chat.tools_enabled'
+  | 'chat.tools_off'
   | 'chat.turn_time_limit_s'
   | 'embedding.profiles'
   | 'embedding.uses'

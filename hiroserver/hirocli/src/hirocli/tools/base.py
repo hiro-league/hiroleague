@@ -9,10 +9,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from .rights import ToolRight
+
+
+# Whether a tool is one of Hiro's tools (``Tool.available_to_hiro``)
+AvailableToHiro = Literal["never", "with_tools", "always"]
 
 
 @dataclass
@@ -35,22 +39,21 @@ class Tool(ABC):
       - execute():    the actual logic, returns a plain dataclass result
       - runtime:      class attribute; True when the tool needs a live
                       ``CommunicationManager`` (see ToolRegistry RuntimeContext).
-      - surfaces:     which callers this tool is exposed to. Default is all
-                      three: cli, agent, http. Override to restrict; e.g.
-                      ``frozenset({"cli", "http"})`` blocks agent exposure entirely.
+      - surfaces:     where else this tool shows: ``cli`` and ``http`` (the default, both). Override to
+                      restrict, e.g. ``frozenset({"cli"})``. Whether Hiro gets it is ``available_to_hiro``.
                       The control port runs only a tool on ``http`` (``ToolRegistry``'s
                       ``port_policy``): a ``cli``-only tool runs in the ``hiro`` command's own
                       process, never through the port.
       - writer_param: the parameter naming the person a message is written as (``message_send``'s
                       ``person_id``). Only an in-process caller sets it (the admin, as its signed-in
                       person); the control port refuses it, so a caller never writes as someone else.
-      - agent_default: when True (default) the tool is included in the agent's
-                      active tool set. Set False for tools that should remain
-                      agent-surfaced but are opt-in only (dangerous / noisy ops).
-      - agent_always: when True the tool is always on: offered to the agent even
-                      when tools are off for a turn (``chat.tools_enabled`` off, or
-                      the per-message opt-out). For Hiro's own safe, read-only
-                      abilities (e.g. reading what extensions know).
+      - available_to_hiro: whether the tool is one of Hiro's tools, those Hiro can use in a chat:
+                      ``"never"`` (the default: it never reaches the model), ``"with_tools"`` (when tools are on
+                      for the turn: ``chat.tools_enabled`` on and no per-message opt-out) or ``"always"`` (with
+                      tools on or off). The owner can still switch each of Hiro's tools off (``chat.tools_off``).
+                      The set is held by ``tools/tests/test_hiros_tools.py``'s locked map.
+      - shown_as, shown_help: one of Hiro's tools as the owner sees it in Settings (Agent → Tools): its name and
+                      one short line, from the person's side ("App status", "Hiro reads the live status of ...").
       - agent_live:   when True the result is only true at the moment it is read
                       (live state, e.g. who is home). Results from earlier turns
                       are shown to the model as out of date, so it reads again
@@ -58,7 +61,8 @@ class Tool(ABC):
 
       - right:        the core permission a person needs for Hiro to run it for them (``tools/rights.py``,
                       Permissions phase 4): a ``ToolRight``, or ``OWNER_ONLY``. Every agent-surfaced tool names
-                      one; the CLI and the control server act as the owner and never read it.
+                      one; the CLI and the control server act as the owner and never read it. Every tool that names
+                      one keeps it, one of Hiro's or not.
 
     Workspace-scoped tools use ``runtime = False`` (default). Tools that expose
     ``execute_async()`` are invoked via ``ToolRegistry.invoke_async`` from the
@@ -70,18 +74,24 @@ class Tool(ABC):
     params: dict[str, ToolParam]
     # Class-level marker — instance lookup via ``type(self).runtime``
     runtime: bool = False
-    # Surfaces where this tool is exposed. Override to restrict.
-    surfaces: frozenset[str] = frozenset({"cli", "agent", "http"})
+    # Where else this tool shows (the hiro command, the control port). Override to restrict.
+    surfaces: frozenset[str] = frozenset({"cli", "http"})
     # The parameter naming whom a message is written as: in-process callers only, refused on the control port
     writer_param: str | None = None
-    # Included in the agent's active set by default. False = opt-in only.
-    agent_default: bool = True
-    # Offered to the agent even when tools are off for the turn (always-on tools).
-    agent_always: bool = False
+    # Whether Hiro can use it in a chat: never (the default), when tools are on, or always
+    available_to_hiro: AvailableToHiro = "never"
+    # One of Hiro's tools as the owner sees it in Settings: its name and one short line
+    shown_as: str = ""
+    shown_help: str = ""
     # Live result: earlier turns' results are shown to the model as out of date.
     agent_live: bool = False
     # The core permission Hiro's turn must hold to run it (None: the owner's only; the contract test refuses it)
     right: "ToolRight | None" = None
+
+    async def turn_description(self) -> str | None:
+        """What Hiro reads about this tool this turn, when it is built from live state (App status names the apps
+        connected); None keeps ``description``."""
+        return None
 
     def attach_runtime(self, ctx: Any) -> None:
         """Inject registry runtime context — no-op unless a subclass overrides."""

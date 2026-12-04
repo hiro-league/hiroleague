@@ -113,3 +113,23 @@ export async function patchPreferences(
     body: { edits }
   });
 }
+
+/** One of Hiro's tools (the backend's `HiroToolView`), for its switch in Settings and the chat window's "Tools off" box. */
+export type HiroTool = {
+  name: string;
+  label: string;
+  help: string;
+  /** `always`: used with agent tools on or off; `with_tools`: only while the main tools switch is on. */
+  available: 'always' | 'with_tools';
+  /** Not switched off in the saved settings (`chat.tools_off`). */
+  on: boolean;
+};
+
+export async function getHiroTools(): Promise<HiroTool[]> {
+  return apiRequest<HiroTool[]>('/preferences/hiro-tools');
+}
+
+/** The tools that stay on when agent tools are off: available always, and not switched off in Settings. */
+export function alwaysOnLabels(tools: readonly HiroTool[]): string[] {
+  return tools.filter((t) => t.available === 'always' && t.on).map((t) => t.label);
+}

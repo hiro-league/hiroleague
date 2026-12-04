@@ -234,6 +234,10 @@ export type MaxRetainedMessages = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
 export type EnableAgentToolsInChat = boolean;
 /**
+ * Hiro's tools switched off: Hiro never uses them.
+ */
+export type ToolsTurnedOff = string[];
+/**
  * How many times one answer may use tools before Hiro answers with what it has.
  */
 export type ToolRoundsPerTurn = number;
@@ -551,6 +555,7 @@ export interface ChatPreferences {
   max_messages: MaxRetainedMessages;
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
+  tools_off: ToolsTurnedOff;
   max_tool_rounds: ToolRoundsPerTurn;
   turn_time_limit_s: TimeLimitPerAnswerS;
   answer_window_min: AnswerMessagesSentWithinMin;

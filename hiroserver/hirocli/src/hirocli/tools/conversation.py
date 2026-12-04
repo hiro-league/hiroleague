@@ -127,7 +127,6 @@ class MessageSendTool(Tool):
     signed-in person's (Permissions phase 3), into a conversation of their own."""
 
     runtime = True
-    agent_default = False
     name = "message_send"
     description = (
         "Send a text or audio message into one of the owner's own conversation channels. "
@@ -450,7 +449,6 @@ class ConversationChannelUpdateTool(Tool):
 
 
 class ConversationChannelDeleteTool(Tool):
-    agent_default = False
     name = "conversation_channel_delete"
     right = ToolRight("conversations", "change", BY_RECORD)
     description = "Delete a conversation channel and all messages in it"
@@ -475,7 +473,6 @@ class ConversationChannelDeleteTool(Tool):
 
 
 class ConversationChannelClearMessagesTool(Tool):
-    agent_default = False
     name = "conversation_channel_clear_messages"
     right = ToolRight("conversations", "change", BY_RECORD)
     description = (

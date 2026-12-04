@@ -7,6 +7,7 @@ export const PREFERENCES_SECTION_BODY_IDS = {
   mediaOutput: 'preferences-section-media-output',
   agentChatSettings: 'preferences-section-agent-chat-settings',
   agentChatInstructions: 'preferences-section-agent-chat-instructions',
+  agentTools: 'preferences-section-agent-tools',
   // "Agent memory" card, now on the Agent tab (was the removed Agent Memory tab).
   memoryRetrieval: 'preferences-section-memory-retrieval',
   knowledgeEmbedding: 'preferences-section-knowledge-embedding',

@@ -41,6 +41,15 @@ class ChatPreferences(BaseModel):
     # any turn (the chat page's per-message "disable tools" toggle can additionally opt out a single
     # turn). Gated at runtime in call_model. Default off — tools opt-in per workspace.
     tools_enabled: bool = Field(default=False, title="Enable agent tools in chat")
+    # The names of Hiro's tools the owner switched off in Settings (Agent → Tools): such a tool is in no turn, with
+    # tools on or off. Empty by default; a name that isn't one of Hiro's tools is ignored (tools_offered). Saved whole:
+    # the list is the setting.
+    tools_off: list[str] = pref_field(
+        write_whole=True,
+        default_factory=list,
+        title="Tools turned off",
+        description="Hiro's tools switched off: Hiro never uses them.",
+    )
     # The limits on one turn (advanced: the right values come from real use). A turn that keeps calling tools gets
     # one last answer without tools at the cap; a turn still without its reply at the time limit is stopped and the
     # person is told. 10 rounds is the common cap of agent runtimes; 120 s is several times the slowest reply seen
