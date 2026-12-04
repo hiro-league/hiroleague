@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
-   * Settings → Agent → Tools: the switches of one group of Hiro's tools. `with_tools` is the group under the main
-   * switch (`chat.tools_enabled`), dimmed with the reason while it is off; `always` is the group used with agent tools
-   * on or off (App status). A switch writes `chat.tools_off` (the names switched off) in the page's draft, saved with
+   * Settings → Agent → Tools: the switches of one group of Hiro's tools. `with_tools` draws the main switch
+   * (`chat.tools_enabled`), dimmed with the reason while no tool needs it, then its tools, dimmed with the reason while
+   * it is off; `always` is the group used with agent tools on or off (App status). A switch writes `chat.tools_off` (the names switched off) in the page's draft, saved with
    * the page's Save; a tool switched off is in no turn.
    */
   import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
@@ -10,6 +10,7 @@
   import { getHiroTools, type HiroTool } from '$lib/api/preferences';
   import { Resource } from '$kit/state/resource.svelte';
   import CheckboxField from '$kit/ui/checkbox-field.svelte';
+  import PrefToggleField from '$lib/features/preferences/widgets/PrefToggleField.svelte';
 
   let { ctrl, group }: { ctrl: PreferencesController; group: HiroTool['available'] } = $props();
 
@@ -19,6 +20,8 @@
   const tools = $derived((list.data ?? []).filter((t) => t.available === group));
   const toolsOn = $derived(Boolean((ctrl.draft as { chat?: { tools_enabled?: boolean } }).chat?.tools_enabled));
   const blocked = $derived(group === 'with_tools' && !toolsOn);
+  // The main switch has nothing to turn on until a command is available to Hiro with tools (Michel's review)
+  const noTools = $derived(group === 'with_tools' && list.data !== null && !tools.length);
 
   const isOn = (name: string) => !(off.value ?? []).includes(name);
   const setOn = (name: string, on: boolean) => {
@@ -27,7 +30,9 @@
   };
 </script>
 
-{#if tools.length || (group === 'always' && list.error)}
+{#snippet noToolsHint()}No agent tools yet{/snippet}
+
+{#snippet switches()}
   <div class={['grid content-start gap-2 font-sans', group === 'with_tools' && 'border-l border-border/60 pl-4']}>
     {#if group === 'always'}
       <span class="text-sm font-medium">Always available</span>
@@ -49,4 +54,20 @@
       </CheckboxField>
     {/each}
   </div>
+{/snippet}
+
+{#if group === 'with_tools'}
+  <!-- the column the manifest's grid places: the main switch, then the tools it turns on -->
+  <div class="grid content-start gap-3">
+    <PrefToggleField
+      {ctrl}
+      path="chat.tools_enabled"
+      disabled={noTools}
+      class={noTools ? 'opacity-60' : ''}
+      details={noTools ? noToolsHint : undefined}
+    />
+    {#if tools.length}{@render switches()}{/if}
+  </div>
+{:else if tools.length || list.error}
+  {@render switches()}
 {/if}

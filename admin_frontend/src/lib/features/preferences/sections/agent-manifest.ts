@@ -84,18 +84,12 @@ export const AGENT_MANIFEST: PrefTabManifest = {
       bodyId: PREFERENCES_SECTION_BODY_IDS.agentTools,
       collapsible: true,
       body: [
-        // Left: the main switch, then the tools it turns on. Right: the tools used with agent tools on or off
-        // (App status). Each tool's switch writes chat.tools_off.
+        // Left: the main switch (dimmed while no tool needs it), then the tools it turns on. Right: the tools used
+        // with agent tools on or off (App status). Each tool's switch writes chat.tools_off.
         {
           kind: 'grid',
           fields: [
-            {
-              kind: 'column',
-              fields: [
-                { kind: 'toggle', path: 'chat.tools_enabled' },
-                { kind: 'custom', component: 'agentTools', paths: [] }
-              ]
-            },
+            { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
             { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
           ]
         }
