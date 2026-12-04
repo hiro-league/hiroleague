@@ -203,3 +203,46 @@ def test_a_helper_that_runs_keeps_a_second_from_starting_and_says_so(record, mon
 def test_started_at_reads_this_process_start():
     began = relay.started_at(relay.os.getpid())
     assert began is not None and relay.time.time() - 86400 < began <= relay.time.time()
+
+
+def test_the_scheduled_tasks_start_says_nothing_when_a_helper_runs(record, monkeypatch):
+    import deploy
+    written = record(4242)
+    monkeypatch.setattr(deploy, "alive", lambda pid: True)
+    monkeypatch.setattr(relay, "started_at", lambda pid: written - 5)
+    assert relay.serve(revive=True) == 0
+    assert said() == ""
+
+
+def test_an_error_nobody_expected_is_logged_once_with_its_traceback_and_the_helper_goes_on(record, monkeypatch):
+    calls = []
+
+    def asks() -> None:
+        calls.append(1)
+        if len(calls) <= 2:
+            raise KeyError("verb")
+
+    helper = relay.Helper()
+    monkeypatch.setattr(helper, "take_asks", asks)
+    monkeypatch.setattr(helper, "look_changes", lambda: None)
+    monkeypatch.setattr(helper, "look_drift", lambda: None)
+    monkeypatch.setattr(helper, "look_usage", lambda: None)
+    for _ in range(3):
+        helper.once()  # never raises
+    log = said()
+    assert len(calls) == 3
+    assert log.count("CodeHiro's asks failed") == 1  # the same error twice: said once
+    assert "Traceback" in log and "KeyError: 'verb'" in log
+    assert "CodeHiro's asks works again" in log
+
+
+def test_the_helpers_end_is_logged_with_its_reason(record, monkeypatch):
+    monkeypatch.setattr(relay.faulthandler, "enable", lambda f: None)
+
+    def broken(revive: bool) -> int:
+        raise RuntimeError("the disk went away")
+
+    monkeypatch.setattr(relay, "serve", broken)
+    with pytest.raises(RuntimeError):
+        relay.run_logged()
+    assert "stopped (RuntimeError)" in said() and "the disk went away" in said()
