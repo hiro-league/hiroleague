@@ -9,6 +9,8 @@
 - **A clean environment.** The tools get only what a program needs to run (PATH, the home and temp folders,
   the locale), never the core's own settings, tokens or provider keys.
 - **Input closed** unless a prompt is written to it: with stdin open, ``codex exec`` waits for it to end.
+- **Never taken away under a run.** Every run and every started tool is counted (``in_use``); an update puts
+  its new copy in place only at a moment none runs, and a run that starts in that moment waits for it.
 - Plain ``subprocess`` in worker threads: the server's Windows event loop can't run subprocesses.
 """
 
@@ -19,7 +21,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -37,6 +42,8 @@ KEEP_ENV = (
     "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "APPDATA",
     "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "TZ",
 )
+SWAP_WAIT = 60.0  # seconds a run waits while an update puts the new tools in place (two renames)
+IDLE_LOOK = 1.0  # seconds between looks at the started tools: a sign-in ends without telling
 
 
 class PlanToolError(RuntimeError):
@@ -53,6 +60,69 @@ class RunResult:
     out: str
     err: str
     ms: int
+
+
+class InUse:
+    """Which workspaces' tools are running, so an update puts its new copy in place only while none is
+    (updates.py). A run holds the tools for its time; a started tool (a sign-in) until its program ends.
+    Thread-safe."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._runs: dict[str, int] = {}
+        self._started: dict[str, list[subprocess.Popen]] = {}
+        self._held: set[str] = set()  # the workspaces whose new tools are being put in place
+
+    def busy(self, workspace_path: Path) -> bool:
+        with self._changed:
+            return self._busy(str(workspace_path))
+
+    def _busy(self, key: str) -> bool:
+        alive = [p for p in self._started.get(key, ()) if p.poll() is None]
+        if alive:
+            self._started[key] = alive
+        else:
+            self._started.pop(key, None)
+        return bool(alive) or self._runs.get(key, 0) > 0
+
+    def enter(self, workspace_path: Path, kind: PlanKind) -> None:
+        """Take the tools for a run, waiting while an update puts new ones in place."""
+        key = str(workspace_path)
+        with self._changed:
+            if not self._changed.wait_for(lambda: key not in self._held, timeout=SWAP_WAIT):
+                raise PlanToolError(f"{kind.name} is being updated: ask again in a minute.")
+            self._runs[key] = self._runs.get(key, 0) + 1
+
+    def leave(self, workspace_path: Path, started: subprocess.Popen | None = None) -> None:
+        """The run ended. ``started``: its program runs on, and holds the tools until it ends."""
+        key = str(workspace_path)
+        with self._changed:
+            self._runs[key] -= 1
+            if started is not None:
+                self._started.setdefault(key, []).append(started)
+            self._changed.notify_all()
+
+    @contextmanager
+    def idle(self, workspace_path: Path, timeout: float) -> Iterator[bool]:
+        """Wait for a moment no tool runs, and hold new runs back while the caller works. Yields whether the
+        moment came within ``timeout`` seconds; when it didn't, nothing is held."""
+        key = str(workspace_path)
+        deadline = time.monotonic() + timeout
+        with self._changed:
+            while (taken := self._busy(key) or key in self._held) and (left := deadline - time.monotonic()) > 0:
+                self._changed.wait(min(left, IDLE_LOOK))
+            if not taken:
+                self._held.add(key)
+        try:
+            yield not taken
+        finally:
+            if not taken:
+                with self._changed:
+                    self._held.discard(key)
+                    self._changed.notify_all()
+
+
+in_use = InUse()
 
 
 def plans_dir(workspace_path: Path) -> Path:
@@ -128,6 +198,19 @@ def run(
     """Run the tool once and wait (blocks: call from a thread). ``stdin``: text for its input (a prompt: no
     quoting through npm's .cmd on Windows, and not in the process list), else its input is closed. At the
     time limit the tool and whatever it started are ended."""
+    # Fix: the nightly update removed the tools for the minutes npm ran, and asks then found none. A run now
+    # holds the tools (in_use), and the update puts its new copy in place only while none runs.
+    in_use.enter(workspace_path, kind)
+    try:
+        return _run(workspace_path, kind, args, what, timeout, cwd, stdin)
+    finally:
+        in_use.leave(workspace_path)
+
+
+def _run(
+    workspace_path: Path, kind: PlanKind, args: tuple[str, ...], what: str, timeout: float, cwd: Path | None,
+    stdin: str | None,
+) -> RunResult:
     cmd = command(workspace_path, kind, args)
     started = time.perf_counter()
     try:
@@ -160,20 +243,27 @@ def run(
 
 
 def start(workspace_path: Path, kind: PlanKind, args: tuple[str, ...], output: IO[bytes]) -> subprocess.Popen:
-    """Start the tool without waiting: what it prints goes to ``output``, its input stays open (a sign-in)."""
-    cmd = command(workspace_path, kind, args)
+    """Start the tool without waiting: what it prints goes to ``output``, its input stays open (a sign-in).
+    It holds the tools (``in_use``) until its program ends."""
+    in_use.enter(workspace_path, kind)
+    proc: subprocess.Popen | None = None
     try:
-        return subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            cwd=work_folder(workspace_path),
-            env=environment(workspace_path, kind),
-            start_new_session=not WINDOWS,
-        )
-    except OSError as exc:
-        raise PlanToolError(f"{kind.name} could not be started: {exc}") from exc
+        cmd = command(workspace_path, kind, args)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                cwd=work_folder(workspace_path),
+                env=environment(workspace_path, kind),
+                start_new_session=not WINDOWS,
+            )
+        except OSError as exc:
+            raise PlanToolError(f"{kind.name} could not be started: {exc}") from exc
+        return proc
+    finally:
+        in_use.leave(workspace_path, started=proc)
 
 
 def kill(proc: subprocess.Popen) -> None:

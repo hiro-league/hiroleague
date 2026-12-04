@@ -249,3 +249,20 @@ def test_the_cores_list_is_read_loosely():
         ("a", "A", "local", "Ollama, in the house", ["a", "b"], "llava")]
     assert uses == {"ask": "a", "write": None}
     assert core_ai.parse("nonsense") == ([], {})
+
+
+def test_the_ai_usage_is_read_back_from_the_core(fake_ai, monkeypatch):
+    """`ai.usage`: every asker's questions per hour, as the core counted them; a row the kit can't read is left out,
+    and a core older than the method says it needs an update."""
+    monkeypatch.setattr(core_ai, "link", FakeLink(fake_ai, DictSettings()))
+    row = {"hour": "2026-11-27T10:00:00Z", "source": "study", "use": "tutor", "provider": "claude-code",
+           "model": "claude-opus-5-5", "billing": "plan", "result": "ok", "requests": 2, "tokens_in": 150,
+           "tokens_out": 9, "cost": 0.0, "estimate": 2.0, "unpriced": 0}
+    fake_ai.answers["ai.usage"] = {"rows": [row, {"hour": "not a time"}]}
+    start, end = datetime(2026, 11, 26, 9, tzinfo=UTC), datetime(2026, 12, 3, 9, tzinfo=UTC)
+    [got] = run(core_ai.usage(start, end, billing="plan"))
+    assert (got.source, got.requests, got.estimate) == ("study", 2, 2.0)
+    assert fake_ai.asked[-1] == ("ai.usage", {"start": "2026-11-26T09:00:00+00:00", "end": "2026-12-03T09:00:00+00:00", "billing": "plan"})
+    fake_ai.answers["ai.usage"] = ExtensionRequestError("method_not_found", "ai.usage")
+    with pytest.raises(Unavailable, match="needs an update"):
+        run(core_ai.usage(start, end))

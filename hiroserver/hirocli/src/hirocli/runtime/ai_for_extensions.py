@@ -1,4 +1,4 @@
-"""AI asks for extensions — the ``ai.ask``, ``ai.chat`` and ``ai.profiles`` requests (Phase 7a).
+"""AI asks for extensions — the ``ai.ask``, ``ai.chat``, ``ai.profiles`` and ``ai.usage`` requests (Phase 7a).
 
 An extension (HomeHiro first) asks the core's AI instead of keeping its own keys, models and
 limits: ``ai.ask`` names one of the extension's declared uses (``ExtensionInfo.uses``), and the
@@ -6,7 +6,8 @@ core asks the profile the admin picked for ``"<extension>:<use>"`` (or the profi
 a copy's own pick), walking its fallbacks (services/ai_ask). ``ai.profiles`` lists the profiles
 and this extension's use → profile map for its pickers. ``ai.chat`` is ``ai.ask`` for a conversation
 whose model may call the extension's tools (EvalHiro runs Hiro's recall agent through it): the same profile
-walk, limits and AI usage. Extensions only: the app can't spend the home's AI budget by being connected.
+walk, limits and AI usage. ``ai.usage`` reads that usage back, every asker's questions per hour (CodeHiro's Claude
+usage page: the apps' asks on the plan). Extensions only: the app can't spend the home's AI budget by being connected.
 
 Errors answer the contract's codes (``no_profile``, ``budget``, ``busy``, ``failed``, ``invalid``)
 as the response's error code, through ``RequestRefused``.
@@ -20,7 +21,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from hiro_channel_sdk.constants import AI_ERROR_FAILED, AI_ERROR_INVALID, METHOD_AI_ASK, METHOD_AI_CHAT, METHOD_AI_PROFILES
+from datetime import UTC, datetime, timedelta
+
+from hiro_channel_sdk.constants import (
+    AI_ERROR_FAILED,
+    AI_ERROR_INVALID,
+    METHOD_AI_ASK,
+    METHOD_AI_CHAT,
+    METHOD_AI_PROFILES,
+    METHOD_AI_USAGE,
+)
 from hiro_commons.log import Logger
 
 from ..domain.credential_store import CredentialStore
@@ -34,7 +44,7 @@ from ..services.ai_ask import AskError, extension_use_map, get_ask_runner, profi
 from ..services.ai_ask.folders import check_folder
 from ..services.ai_ask.params import ask_request_from_params, chat_request_from_params
 from ..services.ai_ask.runner import AskAnswer, AskRequest
-from ..services.ai_usage import UsageCall, record_async
+from ..services.ai_usage import BILLINGS, UsageCall, read_rows, record_async
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
 
 log = Logger.get("AI.ASK")
@@ -161,8 +171,49 @@ def _profile_rows(ctx: RequestContext) -> list[dict[str, Any]]:
     return profile_rows(ctx.workspace_path, ctx.server_ctx.preferences.current, store)
 
 
+# The longest span one ai.usage reads: a quarter (the usage page reads a few weeks at a time)
+USAGE_MAX_DAYS = 93
+# What an ai.usage row adds up over (the person and the label stay in the core: they say who and what for)
+_USAGE_KEY = ("hour", "source", "use_id", "provider", "model", "billing", "result")
+_USAGE_SUMS = ("requests", "tokens_in", "tokens_out", "cost", "estimate", "unpriced")
+
+
+def _usage_time(params: dict[str, Any], name: str) -> datetime:
+    raw = params.get(name)
+    try:
+        at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise RequestRefused(AI_ERROR_INVALID, f"{name} must be an ISO time, not {raw!r}.") from exc
+    return at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
+
+
+def usage_rows(rows: list[dict[str, Any]], billing: str | None) -> list[dict[str, Any]]:
+    """The stored hours' questions, added up by hour, asker, use, model and result (one billing when named)."""
+    out: dict[tuple, dict[str, Any]] = {}
+    for r in rows:
+        if r.get("kind") != "question" or (billing and r.get("billing") != billing):
+            continue
+        key = tuple(r.get(k) or "" for k in _USAGE_KEY)
+        row = out.setdefault(key, {**dict(zip(_USAGE_KEY, key, strict=True)), **dict.fromkeys(_USAGE_SUMS, 0)})
+        for k in _USAGE_SUMS:
+            row[k] += r.get(k) or 0
+    return [{("use" if k == "use_id" else k): v for k, v in row.items()} for row in out.values()]
+
+
+async def handle_ai_usage(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    start, end = _usage_time(params, "start"), _usage_time(params, "end")
+    if not start < end <= start + timedelta(days=USAGE_MAX_DAYS):
+        raise RequestRefused(AI_ERROR_INVALID, f"start must come before end, at most {USAGE_MAX_DAYS} days apart.")
+    billing = params.get("billing")
+    if billing is not None and billing not in BILLINGS:
+        raise RequestRefused(AI_ERROR_INVALID, f"billing must be one of {', '.join(BILLINGS)}.")
+    rows = await asyncio.to_thread(read_rows, ctx.workspace_path, start, end)
+    return {"rows": usage_rows(rows, billing)}
+
+
 AI_REQUEST_HANDLERS: tuple[tuple[str, Any, frozenset[str]], ...] = (
     (METHOD_AI_ASK, handle_ai_ask, EXTENSIONS_ONLY),
     (METHOD_AI_CHAT, handle_ai_chat, EXTENSIONS_ONLY),
     (METHOD_AI_PROFILES, handle_ai_profiles, EXTENSIONS_ONLY),
+    (METHOD_AI_USAGE, handle_ai_usage, EXTENSIONS_ONLY),
 )

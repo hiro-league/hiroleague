@@ -19,6 +19,7 @@ from .constants import (
     METHOD_AI_EMBED,
     METHOD_AI_PROFILES,
     METHOD_AI_RERANK,
+    METHOD_AI_USAGE,
     METHOD_AI_USES_SET,
     METHOD_AUTH_CODE,
     METHOD_AUTH_END,
@@ -121,6 +122,7 @@ APP_METHODS: Final[dict[str, Need]] = {
     METHOD_ROLES_IMPORT_RIGHTS: Need(ALWAYS),
     METHOD_WHATSAPP_STATUS: Need(ALWAYS),
     METHOD_AI_PROFILES: Need(ALWAYS),
+    METHOD_AI_USAGE: Need(ALWAYS),  # counts and costs per hour, never a prompt or a person
     METHOD_VOICE_PROFILES: Need(ALWAYS),
     METHOD_AUTH_CODE: Need(ALWAYS),
     METHOD_AUTH_END: Need(ALWAYS),

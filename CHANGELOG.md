@@ -2,6 +2,54 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.9 · build 11 - Thu, Dec 3, 2026, 9:17 PM
+
+### Core
+
+#### Added
+
+- Paired apps can read how many AI questions every app asked, and what they cost, by hour for up to the last 93 days; no question's text or person is included.
+
+### Backend kit
+
+#### Added
+
+- `core_ai.usage` reads the core's AI questions and costs per app and hour, for an app that shows them.
+
+### Channel SDK
+
+#### Added
+
+- Every paired app may call `ai.usage` without asking for it at pairing.
+
+## Hiro League 0.3.8 · build 10 - Thu, Dec 3, 2026, 8:52 PM [FAILED]
+
+### Core
+
+#### Added
+
+- Paired apps can read how many AI questions every app asked, and what they cost, by hour for up to the last 93 days; no question's text or person is included.
+
+### Backend kit
+
+#### Added
+
+- `core_ai.usage` reads the core's AI questions and costs per app and hour, for an app that shows them.
+
+### Channel SDK
+
+#### Added
+
+- Every paired app may call `ai.usage` without asking for it at pairing.
+
+## Hiro League 0.3.7 · build 9 - Thu, Dec 3, 2026, 2:57 PM
+
+### Core
+
+#### Fixed
+
+- AI asks answered through Claude Code or Codex no longer fail with "isn't installed yet" while the nightly update of those tools runs: the update installs beside them and takes their place at a moment no ask runs.
+
 ## Hiro League 0.3.6 · build 8 - Thu, Dec 3, 2026, 3:20 AM
 
 No user-facing changes.

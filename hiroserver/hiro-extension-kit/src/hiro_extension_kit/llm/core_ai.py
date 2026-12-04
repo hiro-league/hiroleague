@@ -12,6 +12,9 @@ that was. A read that fails keeps the last list and says why.
 The core's answer is read loosely (`parse`, pure): a field it leaves out is left empty here, never a failure, so the
 two sides can grow apart a little without breaking the pickers.
 
+`usage` reads back what every asker's questions used, per hour (the core's `ai.usage`): CodeHiro's Claude usage page
+shows the apps' asks on the plan from it.
+
 Picking a use's profile is done for the person signed in (`set_use`'s `signed_in`, Permissions phase 8): the core
 answers by their rights, and its no comes back as the kit's error for it, in its words (errors.refusal).
 """
@@ -24,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from hiro_channel_sdk import ExtensionRequestError
-from hiro_channel_sdk.constants import METHOD_AI_PROFILES, METHOD_AI_USES_SET, RESOURCE_AI_PROFILES
+from hiro_channel_sdk.constants import METHOD_AI_PROFILES, METHOD_AI_USAGE, METHOD_AI_USES_SET, RESOURCE_AI_PROFILES
 from pydantic import BaseModel
 
 from .. import identity
@@ -282,6 +285,56 @@ async def set_use(use: str, profile_id: str | None, *, signed_in: str | None) ->
             raise refused from exc
         raise Invalid(f"Not saved in HiroLeague: {exc.message}") from exc
     await refresh()
+
+
+class CoreAiUsageRow(BaseModel):
+    """One hour of one asker's questions of one use and model, as the core counted them (`ai.usage`)."""
+
+    hour: datetime  # the UTC hour it starts
+    source: str  # the asker: an app's core name (`study`), or `hiro` for the core's own jobs
+    use: str
+    provider: str
+    model: str
+    billing: str  # api: paid per question; plan: a tool signed in with a plan; local: a server in the house
+    result: str  # ok, fell back, failed
+    requests: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost: float = 0.0  # what an API key was billed
+    estimate: float = 0.0  # what a plan's questions would cost on an API key
+    unpriced: int = 0  # answered questions with no price
+
+
+USAGE_TIMEOUT = 30.0  # seconds: a span of weeks is a few thousand rows
+
+
+async def usage(start: datetime, end: datetime, *, billing: str | None = None) -> list[CoreAiUsageRow]:
+    """Every asker's questions in the hours that overlap [start, end), one billing when named (the core's
+    `ai.usage`; at most 93 days). Raises Unavailable while the core is away or doesn't answer it (one older than
+    the method), Invalid when it refuses the span."""
+    if not link.client.connected:
+        raise Unavailable(_no_core())
+    params: dict[str, Any] = {"start": start.astimezone(UTC).isoformat(), "end": end.astimezone(UTC).isoformat()}
+    if billing:
+        params["billing"] = billing
+    started = calls.start()
+    try:
+        answer = await link.client.request(METHOD_AI_USAGE, params, timeout=USAGE_TIMEOUT)
+    except ExtensionRequestError as exc:
+        if exc.code == "invalid":
+            raise Invalid(f"HiroLeague refused the span: {exc.message}") from exc
+        if exc.code == "method_not_found":
+            raise Unavailable("HiroLeague doesn't say its AI usage yet: it needs an update") from exc
+        raise Unavailable(f"HiroLeague didn't answer for its AI usage ({exc.code})") from exc
+    calls.done(log, f"HiroLeague: {METHOD_AI_USAGE}", started, timeout=USAGE_TIMEOUT)
+    rows = answer.get("rows") if isinstance(answer, dict) else None
+    out: list[CoreAiUsageRow] = []
+    for raw in rows if isinstance(rows, list) else []:
+        try:
+            out.append(CoreAiUsageRow.model_validate(raw))
+        except ValueError:  # pydantic's ValidationError: a row this kit can't read is left out, and said
+            log.warning("HiroLeague: an AI usage row this app can't read was left out", extra={"row": str(raw)[:200]})
+    return out
 
 
 def _profile_ids() -> set[str] | None:
