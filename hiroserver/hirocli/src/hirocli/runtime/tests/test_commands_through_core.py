@@ -20,9 +20,10 @@ from typing import Any
 
 import pytest
 import uvicorn
+from hiro_commons import process
 from hiro_commons.process import write_pid
 
-from hirocli.constants import PID_FILENAME
+from hirocli.constants import ENV_DATA_DIR, PID_FILENAME
 from hirocli.domain import workspace_server_client as client
 from hirocli.domain.config import Config, save_config
 from hirocli.domain.control_token import new_token
@@ -173,7 +174,10 @@ class _Workspace:
 
 
 @pytest.fixture
-def workspace(tmp_path: Path) -> _Workspace:
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Workspace:
+    # A fix: its own registry, in the test's folder. In the run's shared one, its entry stayed, and a later test on
+    # the same worker found workspaces where it expects none (tests/test_test_run_isolation.py, the lab's Windows runs)
+    monkeypatch.setenv(ENV_DATA_DIR, str(tmp_path / "data"))
     entry, _ = create_workspace(f"ws-{tmp_path.name}", path=tmp_path / "ws")
     return _Workspace(entry.name, Path(entry.path))
 
@@ -224,6 +228,33 @@ def test_with_no_core_running_the_command_makes_the_change_itself(workspace: _Wo
 
 def test_a_pid_file_naming_this_process_is_not_another_core(workspace: _Workspace) -> None:
     write_pid(workspace.path, PID_FILENAME, os.getpid())
+    assert not client.core_runs_elsewhere(workspace.path)
+
+
+def _core_of_another_account(monkeypatch: pytest.MonkeyPatch, workspace: _Workspace, *, now_started: float) -> None:
+    """A pid file a service core wrote (pid 4242, started at 1000.0), seen from a terminal of another account, as
+    POSIX answers it: the process exists but may not be signalled; ``now_started`` is when pid 4242 started now."""
+    (workspace.path / PID_FILENAME).parent.mkdir(parents=True, exist_ok=True)
+    (workspace.path / PID_FILENAME).write_text("4242\n1000.0", encoding="utf-8")
+
+    def kill(pid: int, sig: int) -> None:
+        raise PermissionError(pid)
+
+    monkeypatch.setattr(process, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(process.os, "kill", kill)
+    monkeypatch.setattr(process, "_proc_create_time", lambda pid: now_started)
+
+
+def test_a_core_running_under_another_account_is_the_core(monkeypatch: pytest.MonkeyPatch,
+                                                          workspace: _Workspace) -> None:
+    # The lab (Ubuntu, Dec 5, 2026): another account's terminal read the core as stopped, and its `hiro people add`
+    # wrote beside it ("attempt to write a readonly database"); its change goes to the core, which asks for the token
+    _core_of_another_account(monkeypatch, workspace, now_started=1000.0)
+    assert client.core_runs_elsewhere(workspace.path)
+
+
+def test_a_pid_now_given_to_another_program_is_no_core(monkeypatch: pytest.MonkeyPatch, workspace: _Workspace) -> None:
+    _core_of_another_account(monkeypatch, workspace, now_started=5000.0)
     assert not client.core_runs_elsewhere(workspace.path)
 
 

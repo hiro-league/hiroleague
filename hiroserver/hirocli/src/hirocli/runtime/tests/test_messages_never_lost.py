@@ -191,7 +191,11 @@ class _Agent:
 
 
 async def _quiet() -> None:
-    await asyncio.sleep(missed_messages.NOTICE_QUIET_S * 4)
+    """Until each conversation's notice has gone out: its wait for quiet, then its row and its frame. A fix: a fixed
+    sleep ended first on a slow machine (the lab's Windows 10 VM), and `asyncio.run` cancelled the notice unsent."""
+    notices = [t for t in asyncio.all_tasks() if t.get_name().startswith("missed-notice-")]
+    if notices:
+        await asyncio.wait_for(asyncio.gather(*notices), timeout=30)
 
 
 def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog) -> None:

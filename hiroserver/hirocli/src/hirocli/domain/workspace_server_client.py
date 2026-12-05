@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from hiro_commons.log import Logger
-from hiro_commons.process import is_running, read_pid
+from hiro_commons.process import is_running, read_pid_record
 from pydantic import TypeAdapter
 
 from hirocli.constants import PID_FILENAME
@@ -91,9 +91,11 @@ class CoreUnreachable(WorkspaceError):
 
 
 def core_runs_elsewhere(workspace_path: Path) -> bool:
-    """A core runs for this workspace, in another process than this one."""
-    pid = read_pid(workspace_path, PID_FILENAME)
-    return pid is not None and pid != os.getpid() and is_running(pid)
+    """A core runs for this workspace, in another process than this one. The process is the one that wrote the pid
+    file (its start time, when the file has one): another account's process counts as running, so a pid the system
+    gave to someone else's program since must not pass for the core."""
+    pid, started = read_pid_record(workspace_path, PID_FILENAME)
+    return pid is not None and pid != os.getpid() and is_running(pid, started)
 
 
 @dataclass
@@ -154,8 +156,8 @@ def workspace_server_invoke_url(workspace_path: Path) -> str:
 
 
 def require_workspace_server_running(workspace_path: Path) -> None:
-    pid = read_pid(workspace_path, PID_FILENAME)
-    if not is_running(pid):
+    pid, started = read_pid_record(workspace_path, PID_FILENAME)
+    if not is_running(pid, started):
         raise RuntimeError(
             "Hiro workspace server is not running. Start it with `hiro start`, then retry."
         )
