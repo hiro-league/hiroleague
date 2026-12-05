@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
 # import cheap on fast paths like ``hiro start``.
@@ -131,7 +132,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro extension add", ttl_seconds=ttl_seconds)
         try:
-            result = ExtensionAddTool().execute(workspace=workspace, ttl_seconds=ttl_seconds)
+            result = run_tool(ExtensionAddTool(), workspace=workspace, ttl_seconds=ttl_seconds)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -153,7 +154,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro extension pair-again", extension_id=extension_id)
         try:
-            result = ExtensionPairAgainTool().execute(extension_id=extension_id, workspace=workspace)
+            result = run_tool(ExtensionPairAgainTool(), extension_id=extension_id, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -238,31 +239,18 @@ def register(extension_app: typer.Typer, console: Console) -> None:
             console.print("[red]--purge is for an app the core installed or a channel: this one keeps its own data."
                           "[/red]")
             raise typer.Exit(1)
-        from pathlib import Path
-
         import httpx
-        from hiro_commons.process import is_running, read_pid
 
-        from ..constants import PID_FILENAME
-        from ..domain.extensions import KIND_APP, get_paired_extension
-        from ..domain.workspace import resolve_workspace
-        from ..domain.workspace_server_client import post_invoke_sync
-        from ..tools.extension import ExtensionRemoveResult, ExtensionRemoveTool
+        from ..domain.extensions import KIND_APP
+        from ..domain.workspace_server_client import run_tool_where
+        from ..tools.extension import ExtensionRemoveTool
 
         log.info("hiro extension remove", extension_id=extension_id)
         try:
-            entry, _ = resolve_workspace(workspace)
-            workspace_path = Path(entry.path)
-            found = get_paired_extension(workspace_path, extension_id)
-            live = is_running(read_pid(workspace_path, PID_FILENAME))
-            if live and found is not None and found.kind == KIND_APP:
-                # The running core keeps preferences in memory and announces the names: it removes an app, or it
-                # would write the app's picks back and keep its name live. A channel touches neither: removed here.
-                out = post_invoke_sync(workspace_path, "extension_remove",
-                                       {"extension_id": extension_id, "workspace": entry.id})
-                result = ExtensionRemoveResult(**out)
-            else:
-                result = ExtensionRemoveTool().execute(extension_id=extension_id, workspace=workspace)
+            # The running core removes it (its one writer): it keeps preferences in memory, announces the names and
+            # holds the app's connection, so it drops the app's picks and name and refuses it from its next connection
+            ran = run_tool_where(ExtensionRemoveTool(), extension_id=extension_id, workspace=workspace)
+            result, live = ran.result, ran.live
         except (WorkspaceError, RuntimeError, OSError, ValueError, httpx.HTTPError) as exc:
             # The workspace unknown, the server not answering, or the tool's refusal (the mandatory channel).
             console.print(f"[red]{exc}[/red]")
@@ -295,26 +283,14 @@ def register(extension_app: typer.Typer, console: Console) -> None:
     ) -> None:
         """Approve what a paired app asks to do on its own (Permissions phase 8): every required item, and the
         optional ones named. In the running core its LAN name is claimed and the app is told at once."""
-        from pathlib import Path
-
         import httpx
-        from hiro_commons.process import is_running, read_pid
 
-        from ..constants import PID_FILENAME
-        from ..domain.workspace import resolve_workspace
-        from ..domain.workspace_server_client import post_invoke_sync
-        from ..tools.extension import ExtensionApprovalResult, ExtensionApproveTool
+        from ..tools.extension import ExtensionApproveTool
 
         log.info("hiro extension approve", extension=extension, all=all_)
         params = {"extension": extension, "optional": optional or [], "all": all_}
         try:
-            entry, _ = resolve_workspace(workspace)
-            workspace_path = Path(entry.path)
-            if is_running(read_pid(workspace_path, PID_FILENAME)):
-                result = ExtensionApprovalResult(**post_invoke_sync(workspace_path, "extension_approve",
-                                                                    {**params, "workspace": entry.id}))
-            else:
-                result = ExtensionApproveTool().execute(**params, workspace=workspace)
+            result = run_tool(ExtensionApproveTool(), **params, workspace=workspace)
         except (WorkspaceError, RuntimeError, OSError, ValueError, LookupError, httpx.HTTPError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -339,7 +315,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro extension address", host=host)
         try:
-            result = ExtensionAddressTool().execute(host=host, workspace=workspace)
+            result = run_tool(ExtensionAddressTool(), host=host, workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -361,7 +337,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro extension names", ip=ip)
         try:
-            result = ExtensionNamesTool().execute(ip=ip, workspace=workspace)
+            result = run_tool(ExtensionNamesTool(), ip=ip, workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

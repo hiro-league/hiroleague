@@ -26,6 +26,7 @@ from hiro_commons.log import Logger
 from rich.console import Console
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 if TYPE_CHECKING:
     from ..domain.packages import Package
@@ -230,11 +231,7 @@ def remove_installed(console: Console, workspace_path: Path, workspace_id: str, 
     console.print(f"[green]Removed[/green] {what} ({done['service']}).")
     if done.get("kept"):
         console.print(f"[yellow]{done['kept']}[/yellow]")
-    params = {"key": key, "workspace": workspace_id}
-    if _core_running(workspace_path):
-        result = _invoke(workspace_path, "extension_install_forget", params)
-    else:
-        result = asdict(ExtensionInstallForgetTool().execute(**params))
+    result = asdict(run_tool(ExtensionInstallForgetTool(), key=key, workspace=workspace_id))
     removed = result.get("removed") or {}
     if removed.get("site_name"):
         console.print(f"Its name {removed['site_name']} is free again.")
@@ -254,14 +251,9 @@ def channel_step(console: Console, tool: str, name: str, params: dict[str, Any],
     home for a service core, and the core stops and starts the plugin around it), or here when the core is stopped. True when it was done."""
     from ..tools import extension_install as tools
 
-    workspace_path, workspace_id = _workspace(workspace)
-    params = {"channel_name": name, "workspace": workspace_id, **params}
-    if _core_running(workspace_path):
-        result = _invoke(workspace_path, tool, params, timeout=1800.0)
-    else:
-        found = next(t for t in (tools.ExtensionChannelInstallTool, tools.ExtensionChannelUpgradeTool,
-                                 tools.ExtensionChannelRemoveTool) if t.name == tool)
-        result = asdict(found().execute(**params))
+    found = next(t for t in (tools.ExtensionChannelInstallTool, tools.ExtensionChannelUpgradeTool,
+                             tools.ExtensionChannelRemoveTool) if t.name == tool)
+    result = asdict(run_tool(found(), channel_name=name, workspace=workspace, timeout_seconds=1800.0, **params))
     if result["refused"] and not result["gone"]:
         console.print(f"[red]{result['words']}[/red]")
         return False

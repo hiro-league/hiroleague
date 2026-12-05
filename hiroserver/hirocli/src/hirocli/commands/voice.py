@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 log = Logger.get("CLI.VOICE")
 
@@ -75,7 +76,7 @@ def register(voice_app: typer.Typer, console: Console) -> None:
         from ..tools.voice import VoiceUsesSetTool
 
         try:
-            result = VoiceUsesSetTool().execute(key=key, profile_id=profile_id, workspace=workspace)
+            result = run_tool(VoiceUsesSetTool(), key=key, profile_id=profile_id, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

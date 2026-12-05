@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
 # import cheap on fast paths like ``hiro start``.
@@ -120,7 +121,8 @@ def register(character_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro character create", character_id=character_id)
         try:
-            result = CharacterCreateTool().execute(
+            result = run_tool(
+                CharacterCreateTool(),
                 character_id=character_id,
                 name=name,
                 workspace=workspace,
@@ -181,7 +183,8 @@ def register(character_app: typer.Typer, console: Console) -> None:
             raise typer.Exit(1)
 
         try:
-            result = CharacterUpdateTool().execute(
+            result = run_tool(
+                CharacterUpdateTool(),
                 character_id=character_id,
                 workspace=workspace,
                 name=name,
@@ -213,7 +216,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro character delete", character_id=character_id)
         try:
-            result = CharacterDeleteTool().execute(character_id=character_id, workspace=workspace)
+            result = run_tool(CharacterDeleteTool(), character_id=character_id, workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

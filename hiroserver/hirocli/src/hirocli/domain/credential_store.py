@@ -339,39 +339,44 @@ class CredentialStore:
         self._save_doc()
         return True
 
-    def import_detected_env_keys(self) -> int:
-        """Configure providers for which a catalog env var is set (setup / scan-env).
-
-        Skips providers that are already configured. Returns count of newly stored keys.
-        """
+    def detected_env_keys(self) -> list[tuple[str, str, str, str | None]]:
+        """The keys this process's environment holds for providers not configured yet: (provider id, the env
+        variable, its key, the account id an account-id provider also needs), the first variable set per provider."""
         cat = get_model_catalog()
-        imported = 0
+        found: list[tuple[str, str, str, str | None]] = []
         for p in cat.list_providers():
             if not p.credential_env_keys or self.is_configured(p.id):
                 continue
-            for env_name in p.credential_env_keys:
-                val = os.environ.get(env_name)
-                if not val:
-                    continue
-                try:
-                    # Account-id-requiring providers (Cloudflare) import both values from env.
-                    self.set_api_key(p.id, val, account_id=self._account_id_from_env(p.id))
-                    imported += 1
-                except RuntimeError:
-                    logger.warning(
-                        "⚠️ Env key found but keyring store failed — HiroServer · provider · %s",
-                        p.id,
-                        env_key=env_name,
-                    )
-                except ValueError as exc:
-                    # e.g. API token in env but the required account id is not — skip, don't crash scan-env.
-                    logger.warning(
-                        "⚠️ Env key found but provider config incomplete — HiroServer · provider · %s",
-                        p.id,
-                        env_key=env_name,
-                        error=str(exc),
-                    )
-                break
+            env_name = next((name for name in p.credential_env_keys if os.environ.get(name)), None)
+            if env_name:
+                found.append((p.id, env_name, os.environ[env_name], self._account_id_from_env(p.id)))
+        return found
+
+    def import_detected_env_keys(self) -> int:
+        """Configure providers for which a catalog env var is set (setup, with no core running yet).
+
+        Skips providers that are already configured. Returns count of newly stored keys.
+        """
+        imported = 0
+        for provider_id, env_name, val, account_id in self.detected_env_keys():
+            try:
+                # Account-id-requiring providers (Cloudflare) import both values from env.
+                self.set_api_key(provider_id, val, account_id=account_id)
+                imported += 1
+            except RuntimeError:
+                logger.warning(
+                    "⚠️ Env key found but keyring store failed — HiroServer · provider · %s",
+                    provider_id,
+                    env_key=env_name,
+                )
+            except ValueError as exc:
+                # e.g. API token in env but the required account id is not — skip, don't crash scan-env.
+                logger.warning(
+                    "⚠️ Env key found but provider config incomplete — HiroServer · provider · %s",
+                    provider_id,
+                    env_key=env_name,
+                    error=str(exc),
+                )
         return imported
 
     def get_api_key(self, provider_id: str) -> str | None:

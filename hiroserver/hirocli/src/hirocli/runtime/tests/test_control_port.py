@@ -142,19 +142,27 @@ _SENT = [
     r'_change\(\s*"(\w+)"',
     r'channel_step\(\s*console,\s*"(\w+)"',
     r'_service\(\s*key,\s*workspace,\s*"(\w+)"',
-    r'_call\(\s*console,\s*path,\s*"(\w+)"',
+    r'_call\(\s*console,\s*"(\w+)"',
 ]
+# The tools a command hands the running core by class (workspace_server_client.run_tool), named as the port names them
+_SENT_BY_CLASS = r"run_tool(?:_where)?\(\s*([A-Z]\w*Tool)\(\)"
 
 
 def test_every_tool_the_hiro_command_sends_through_the_port_runs_there() -> None:
     """Keeping cli-only tools off the port must not break a command that works today."""
     sent: set[str] = set()
+    by_class: set[str] = set()
     for source in [*(SRC / "commands").glob("*.py"), *(SRC / "admin").rglob("*.py")]:
         text = source.read_text(encoding="utf-8")
         for pattern in _SENT:
             sent |= set(re.findall(pattern, text))
-    assert {"message_send", "setup_fill", "extension_install_finish", "sites_add", "extension_stop"} <= sent
+        by_class |= set(re.findall(_SENT_BY_CLASS, text))
     tools = {t.name: t for t in all_tools()}
+    names = {type(t).__name__: t.name for t in all_tools()}
+    assert by_class <= set(names), by_class - set(names)
+    sent |= {names[c] for c in by_class}
+    assert {"message_send", "setup_fill", "extension_install_finish", "sites_add", "extension_stop",
+            "device_revoke", "person_remove", "provider_add_api_key"} <= sent
     assert sent <= set(tools), sent - set(tools)
     off = sorted(n for n in sent if "http" not in type(tools[n]).surfaces)
     assert off == [], off
