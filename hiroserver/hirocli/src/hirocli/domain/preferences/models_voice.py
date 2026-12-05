@@ -46,6 +46,8 @@ class VoiceProfile(BaseModel):
     voice_label: str = Field(default="", max_length=128)
     # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
     style: str = Field(default="", max_length=2000)
+    # The AI gate stops this profile's calls once they cost this much today (USD, the server's day); None = no limit.
+    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
 
     @field_validator("label")
     @classmethod

@@ -21,7 +21,7 @@ from hiro_channel_sdk.approvals import HIRO_TELL
 from hiro_channel_sdk.constants import FOR_PERSON, METHOD_EXTENSION_STATE
 from hiro_commons.log import Logger
 
-from ..services.ai_usage.from_ledger import usage_person
+from ..services.ai_ask.gate import usage_person
 from .base import Tool, ToolParam
 from .rights import ToolRight
 

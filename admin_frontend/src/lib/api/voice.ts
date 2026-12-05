@@ -16,6 +16,8 @@ export type VoiceProfileFields = {
   voice: string;
   voice_label: string;
   style: string;
+  /** USD a day; past it the profile's clips are refused until midnight. null = no limit. */
+  max_cost_day: number | null;
 };
 
 /** One row of `GET /voice/profiles`. */

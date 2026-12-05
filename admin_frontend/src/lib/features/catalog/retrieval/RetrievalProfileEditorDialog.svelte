@@ -30,7 +30,8 @@
   const blank = (): RetrievalFields => ({
     label: kind === 'embedding' ? 'New embedding profile' : 'New reranker profile',
     model: '',
-    device: null
+    device: null,
+    max_cost_day: null
   });
   let d = $state<RetrievalFields>(blank());
   const saving = new Action();
@@ -38,9 +39,9 @@
     if (!open) return;
     saving.error = '';
     d = profile
-      ? { label: profile.label, model: profile.model, device: profile.device ?? null }
+      ? { label: profile.label, model: profile.model, device: profile.device ?? null, max_cost_day: profile.max_cost_day ?? null }
       : copyOf
-        ? { label: `${copyOf.label} (copy)`, model: copyOf.model, device: copyOf.device ?? null }
+        ? { label: `${copyOf.label} (copy)`, model: copyOf.model, device: copyOf.device ?? null, max_cost_day: copyOf.max_cost_day ?? null }
         : blank();
   });
 
@@ -48,7 +49,8 @@
   const usedBy = $derived(profile ? ctrl.usedByLine(kind, profile.id) : '');
   const lock = $derived(profile ? ctrl.lockOf(kind, profile.id) : undefined);
   const dirty = $derived(
-    !profile || d.label !== profile.label || d.model !== profile.model || (d.device ?? null) !== (profile.device ?? null)
+    !profile || d.label !== profile.label || d.model !== profile.model || (d.device ?? null) !== (profile.device ?? null) ||
+      (d.max_cost_day ?? null) !== (profile.max_cost_day ?? null)
   );
 
   async function save() {
@@ -123,6 +125,12 @@
             />
           </Field>
         </Section>
+      {/if}
+
+      {#if model && !model.local}
+        <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, this profile's calls are refused until midnight. Empty = no limit.">
+          <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={d.max_cost_day} />
+        </Field>
       {/if}
     </div>
 

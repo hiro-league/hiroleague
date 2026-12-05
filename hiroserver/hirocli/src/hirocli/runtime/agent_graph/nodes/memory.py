@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Awaitable
 from typing import Any
 
 from hiro_commons import tasks
@@ -22,6 +23,7 @@ from hiro_commons.log import Logger
 from langgraph.types import RetryPolicy, StreamWriter
 
 from ....domain.memory import resolve_memory_user_id, speaker_name
+from ....services.ai_ask.gate import spending
 from ..events import (
     GRAPH_ERROR,
     GRAPH_MEMORY_RETRIEVED,
@@ -367,7 +369,7 @@ class MemoryNodes(NodeGroup):
         # is its log line, as no stream reads its events once the run has ended.
         observe(decision=("stored", "after_turn"), output="stored after the turn")
         pending.append(tasks.keep(
-            self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id),
+            _after_the_turn(self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id)),
             name=f"memory-after-turn-{state.get('inbound_id', '')}",
         ))
         return {}
@@ -509,3 +511,10 @@ class MemoryNodes(NodeGroup):
                 ),
             ),
         )
+
+
+async def _after_the_turn(work: Awaitable[Any]) -> Any:
+    """Memory work that runs on after the turn: no longer the turn's, so the AI gate checks each of its calls against
+    its profile's limit (a memory save runs long, past a limit). The task copied the turn's context."""
+    with spending(turn=False):
+        return await work

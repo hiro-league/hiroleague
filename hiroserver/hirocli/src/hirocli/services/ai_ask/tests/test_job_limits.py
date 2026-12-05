@@ -18,7 +18,7 @@ from hirocli.domain.preferences.jobs import job_profile_chain, profile_for_call
 from hirocli.domain.tests.test_preferences import _fixture_workspace, _key, _patch_catalog, _with_profiles
 from hirocli.services.ai_ask import usage as usage_mod
 from hirocli.services.ai_ask.usage import JobLimits
-from hirocli.services.ai_usage import from_ledger
+from hirocli.services.ai_ask import gate
 from hirocli.services.ai_usage.store import UsageCall, profile_usage, record_strict
 
 PROFILES = {
@@ -47,6 +47,8 @@ def _spent(tmp_path: Path, profile_id: str, cost: float) -> None:
         UsageCall(kind="question", source="hiro", use="memory", profile_id=profile_id, provider="openai",
                   model="gpt-test", billing="api", cost=cost),
     )
+    # Written behind the meter's back (as another process would): the meter reads it again now, not in 30 s.
+    usage_mod.forget_meters()
 
 
 def _lines(caplog: pytest.LogCaptureFixture, words: str) -> list[logging.LogRecord]:
@@ -139,11 +141,12 @@ def test_a_job_call_is_counted_under_the_profile_that_answered_it(tmp_path, monk
         "hirocli.runtime.preferences_runtime.preferences_runtime_for",
         lambda wp: type("R", (), {"current": prefs})(),
     )
-    from_ledger.count_ledger_row(
-        tmp_path,
-        {"row_kind": "node", "node": "graphiti_ingest/llm", "status": "ok", "model": "openai:gpt-test",
-         "input_tokens": 10, "output_tokens": 5, "cost_usd": 0.25, "elapsed_ms": 40},
-    )
+    who = profile_for_call(prefs, "graph", "openai:gpt-test")
+    assert who is not None
+    gate.record(tmp_path, gate.Payer("graph", "ai", *who), kind="question", model_id="openai:gpt-test",
+                tokens_in=10, tokens_out=5, ms=40, cost=0.25)
+    gate.flush()
+    assert usage_mod.meter_for(tmp_path).seen("ai", "main").cost_today == pytest.approx(0.25)
     assert profile_usage(tmp_path, "main").cost_today == pytest.approx(0.25)
 
 

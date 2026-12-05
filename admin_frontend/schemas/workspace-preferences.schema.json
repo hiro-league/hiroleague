@@ -410,11 +410,26 @@
           "minLength": 3,
           "title": "Model",
           "type": "string"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
         "label",
-        "model"
+        "model",
+        "max_cost_day"
       ],
       "title": "EmbeddingProfile",
       "type": "object"
@@ -675,6 +690,20 @@
           ],
           "default": null,
           "title": "Seed"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "title": "ImageProfile",
@@ -687,7 +716,8 @@
         "size",
         "style_prefix",
         "style_suffix",
-        "seed"
+        "seed",
+        "max_cost_day"
       ]
     },
     "KnowledgeAnsweringPreferences": {
@@ -1485,12 +1515,27 @@
           ],
           "default": null,
           "title": "Device"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
         "label",
         "model",
-        "device"
+        "device",
+        "max_cost_day"
       ],
       "title": "RerankProfile",
       "type": "object"
@@ -1646,6 +1691,20 @@
           "maxLength": 2000,
           "title": "Style",
           "type": "string"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
@@ -1653,7 +1712,8 @@
         "model",
         "voice",
         "voice_label",
-        "style"
+        "style",
+        "max_cost_day"
       ],
       "title": "VoiceProfile",
       "type": "object"

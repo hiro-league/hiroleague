@@ -433,6 +433,10 @@ class GraphitiConversationMemory:
             return 0
         return await self._graph.delete_facts(ids)
 
+    def forget_models(self) -> None:
+        """Drop the graph's built chat models (``GraphitiMemoryService.forget_models``); memory stays open."""
+        self._graph.forget_models()
+
     async def close(self) -> None:
         """Release the underlying graph service. Safe even when the Kuzu driver is shared
         with knowledge — the registry refcount keeps it alive until the last holder

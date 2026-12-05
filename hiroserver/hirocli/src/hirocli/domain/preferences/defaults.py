@@ -187,6 +187,8 @@ class ImageProfile(BaseModel):
     style_suffix: str = ""
     # None = random seed per call; pin for reproducibility experiments.
     seed: int | None = None
+    # The AI gate stops this profile's calls once they cost this much today (USD, the server's day); None = no limit.
+    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
 
 
 DEFAULT_IMAGE_PLAYGROUND_PROFILE_ID = "image_playground"

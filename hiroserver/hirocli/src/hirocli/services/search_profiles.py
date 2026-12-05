@@ -89,16 +89,22 @@ def _store(workspace_path: Path) -> CredentialStore | None:
     return CredentialStore(workspace_path, wid) if wid is not None else None
 
 
-def _embedder(workspace_path: Path, model: str) -> Any:
-    key = (str(workspace_path), model)
+def _embedder(workspace_path: Path, pid: str, profile: EmbeddingProfile) -> Any:
+    model = profile.model
+    key = (str(workspace_path), model, pid)
     with _lock:
         backend = _embedders.get(key)
     if backend is not None:
         return backend
+    from .ai_ask.gate import Payer
     from .knowledge.embedder import UnconfiguredEmbedder, resolve_knowledge_embedder
 
     try:
-        backend = resolve_knowledge_embedder(workspace_path, model, credential_store=_store(workspace_path))
+        # Through the AI gate: within the embedding profile's limit, counted for the app that asks (its context).
+        backend = resolve_knowledge_embedder(
+            workspace_path, model, payer=Payer("embed", "embedding", pid, profile.label),
+            credential_store=_store(workspace_path),
+        )
     except ValueError as exc:
         raise SearchError("failed", str(exc)) from exc
     if isinstance(backend, UnconfiguredEmbedder):
@@ -110,10 +116,14 @@ def _embedder(workspace_path: Path, model: str) -> Any:
 
 def embed(workspace_path: Path, pid: str, profile: EmbeddingProfile, texts: list[str]) -> Embedded:
     """Vectors for ``texts`` with the profile's model (synchronous)."""
+    from .ai_ask.gate import GateLimitReached
+
     started = time.monotonic()
-    backend = _embedder(workspace_path, profile.model)
+    backend = _embedder(workspace_path, pid, profile)
     try:
         vectors = backend.embed_texts(texts)
+    except GateLimitReached as exc:
+        raise SearchError("failed", str(exc)) from exc  # the contract's codes: the limit's words say why
     except Exception as exc:  # the provider or the local model failed: say why
         raise SearchError("failed", f"{profile.model} couldn't embed: {exc}") from exc
     vectors = [[float(x) for x in v] for v in vectors]
@@ -127,11 +137,12 @@ def embed(workspace_path: Path, pid: str, profile: EmbeddingProfile, texts: list
     )
 
 
-def _reranker(workspace_path: Path, profile: RerankProfile) -> tuple[Any, bool]:
-    key = (str(workspace_path), profile.model, profile.device or "")
+def _reranker(workspace_path: Path, pid: str, profile: RerankProfile) -> tuple[Any, bool]:
+    key = (str(workspace_path), profile.model, profile.device or "", pid)
     with _lock:
         built = _rerankers.get(key)
     if built is None:
+        from .ai_ask.gate import Payer
         from .knowledge.reranker import resolve_reranker
 
         try:
@@ -141,6 +152,7 @@ def _reranker(workspace_path: Path, profile: RerankProfile) -> tuple[Any, bool]:
                 top_n=MAX_DOCUMENTS,  # order every document; top_n is cut here
                 device=profile.device,
                 credential_store=_store(workspace_path),
+                payer=Payer("rerank", "rerank", pid, profile.label),
             )
         except Exception as exc:  # unknown model, no key, a local model not downloaded
             raise SearchError("failed", f"{profile.model} can't rerank here: {exc}") from exc
@@ -155,11 +167,15 @@ def rerank(
     """``documents`` in order of relevance to ``query`` with the profile's model (synchronous)."""
     from hiro_memory.knowledge.rerank import _normalize
 
+    from .ai_ask.gate import GateLimitReached
+
     started = time.monotonic()
-    compressor, calibrated = _reranker(workspace_path, profile)
+    compressor, calibrated = _reranker(workspace_path, pid, profile)
     docs = [Document(page_content=text, metadata={"_idx": i}) for i, text in enumerate(documents)]
     try:
         ordered = compressor.compress_documents(docs, query) if docs else []
+    except GateLimitReached as exc:
+        raise SearchError("failed", str(exc)) from exc  # the contract's codes: the limit's words say why
     except Exception as exc:
         raise SearchError("failed", f"{profile.model} couldn't rerank: {exc}") from exc
     results: list[dict[str, Any]] = []

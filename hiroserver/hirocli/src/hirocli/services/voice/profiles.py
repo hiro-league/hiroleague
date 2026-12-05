@@ -1,14 +1,10 @@
-"""Voice profiles as callers use them (Phase 7b): which profile speaks, a profile in one line, and counting
-what was spoken in the core's AI usage.
-"""
+"""Voice profiles as callers use them (Phase 7b): which profile speaks, and a profile in one line. What is spoken
+is counted by the AI gate where it is spoken (``engine.synthesize``)."""
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from ...domain.preferences import VoiceProfile, WorkspacePreferences
-from ..ai_usage import UsageCall, record_async
-from .engine import Clip
 from .net import VoiceError
 
 NO_PROFILE = "no_profile"
@@ -46,39 +42,3 @@ def extension_rows(prefs: WorkspacePreferences, extension_name: str) -> dict[str
         "profiles": [{"id": pid, "name": p.label, "line": line(p)} for pid, p in prefs.voice.profiles.items()],
         "uses": {k[len(prefix):]: v for k, v in prefs.voice.uses.items() if k.startswith(prefix)},
     }
-
-
-async def count(
-    workspace_path: Path,
-    clip: Clip,
-    *,
-    profile_id: str,
-    profile: VoiceProfile,
-    source: str,
-    use: str,
-    person_id: str = "",
-    label: str = "",
-) -> None:
-    """Count a paid clip in AI usage (kind speech). A clip from the cache cost nothing and isn't counted."""
-    if clip.cached:
-        return
-    await record_async(
-        workspace_path,
-        UsageCall(
-            kind="speech",
-            source=source,
-            use=use,
-            profile_id=profile_id,
-            profile_name=profile.label,
-            provider=profile.provider,
-            model=profile.model_name,
-            billing="api",
-            person_id=person_id,
-            label=label,
-            tokens_in=clip.tokens_in,
-            tokens_out=clip.tokens_out,
-            ms=int(clip.took_s * 1000),
-            cost=clip.cost_usd or 0.0,
-            unpriced=int(clip.cost_usd is None),
-        ),
-    )

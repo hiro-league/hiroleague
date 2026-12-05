@@ -113,8 +113,8 @@ def job_profile_ref(prefs: Any, job: str) -> str | None:
     return value or None
 
 
-# The jobs a call counted in AI usage under each use (``services/ai_usage/from_ledger``) may come from. The chat's
-# own calls aren't here: a chat turn runs on its character's profile, which the turn files them under itself.
+# The jobs a call of each use may come from: the AI gate files a graph model's calls under the profile of its chain
+# that runs the model (``services/knowledge/graph_factory``). The chat's own models carry their profile.
 USAGE_JOBS: dict[str, tuple[str, ...]] = {
     "memory": ("memory",),
     "knowledge": ("knowledge", "rewrite"),

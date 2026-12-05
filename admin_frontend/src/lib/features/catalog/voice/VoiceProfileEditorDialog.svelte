@@ -51,7 +51,8 @@
     model: 'google:gemini-3.8-flash-tts',
     voice: 'kore',
     voice_label: 'Kore',
-    style: ''
+    style: '',
+    max_cost_day: null
   };
   // The profile being edited. UI kit step 5, rule 1 (every editor with Save asks before its changes are lost):
   // leaving the page while the dialog is open with edits asks first; a closed dialog never does.
@@ -173,6 +174,10 @@
 
         <Field label="Speaking style" for="{uid}-style" hint="Tone, pace, accent and emotion, in plain words. It is never read aloud.">
           <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder="e.g. Warm and calm, medium pace, a slight smile in the voice." />
+        </Field>
+
+        <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, this profile's clips are refused until midnight. Empty = no limit.">
+          <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={d.max_cost_day} />
         </Field>
       </div>
 

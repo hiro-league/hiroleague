@@ -28,6 +28,7 @@ from hiro_commons.log import Logger
 
 from ..domain.people import get_person
 from ..services import fakes, voice
+from ..services.ai_ask.gate import Payer, spending
 from ..services.voice.engine import encode
 from ..services.voice.kit import MAX_CHARS, Speech
 from .ai_for_extensions import _caller_name, refuse_undeclared
@@ -67,17 +68,18 @@ async def handle_voice_speak(params: dict[str, Any], ctx: RequestContext) -> dic
     use_key = f"{name}:{use}" if use else None
     try:
         pid, profile = voice.pick(prefs, use_key=use_key, profile_id=profile_id)
-        clip = await voice.speak(ctx.workspace_path, profile, text, cache_mb=prefs.voice.clip_cache_mb)
+        # Through the AI gate: within the voice profile's limit, counted for this app (a cached clip is free).
+        with spending(source=name, person_id=person_id, label=label):
+            clip = await voice.speak(
+                ctx.workspace_path, profile, text, Payer(use or "speak", "voice", pid, profile.label),
+                cache_mb=prefs.voice.clip_cache_mb,
+            )
     except voice.NoVoiceProfile as exc:
         raise RequestRefused(VOICE_ERROR_NO_PROFILE, exc.message) from exc
     except voice.VoiceError as exc:
         code = VOICE_ERROR_INVALID if exc.status == 400 else VOICE_ERROR_FAILED
         log.warning(f"⚠️ Voice not spoken — {name} · {use or profile_id}", error=exc.message)
         raise RequestRefused(code, exc.message) from exc
-    await voice.count(
-        ctx.workspace_path, clip, profile_id=pid, profile=profile, source=name, use=use or "speak",
-        person_id=person_id, label=label,
-    )
     log.info(
         f"✅ Voice spoken — {name} · {use or 'own pick'} · {profile.label}",
         seconds=round(clip.seconds, 1),

@@ -416,6 +416,10 @@ class GraphitiLLMClient(LLMClient):
             return self._spec_for(model_size)
         return await asyncio.to_thread(self._spec_source, model_size)
 
+    def forget_models(self) -> None:
+        """Drop the models built so far: the next call builds each again (its caller's key changed, say)."""
+        self._cache.clear()
+
     def _model_for(self, spec: GraphitiModelSpec) -> BaseChatModel:
         # Keyed by the spec's values: a spec source hands a new spec object on every call.
         key = (spec.model_id, repr(spec.tuning))

@@ -55,7 +55,7 @@ from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph.after_turn import after_turn
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
-from ..services.ai_usage.from_ledger import usage_person, usage_profile
+from ..services.ai_ask.gate import begin_spending, chat_model_for, end_spending, usage_person
 from ..tools import rights
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from hiro_memory.tracing import langsmith_run_id
@@ -719,8 +719,9 @@ class AgentManager:
         person_token = usage_person.set(str(routing_metadata.get(PERSON_ID_METADATA_KEY) or ""))
         # Permissions phase 4: every tool Hiro runs in this turn is held to that person's rights
         acting_token = rights.begin(acting)
-        # Phase 7b step 5: the turn's chat calls are filed under the AI profile its model came from.
-        profile_token = usage_profile.set((llm_entry.profile_id, llm_entry.profile_name))
+        # A person's turn: its limits were checked when it started (the resolve above), so the AI gate lets every call
+        # of the turn run and a turn that started finishes; each is still counted (services/ai_ask/gate.py).
+        spend_token = begin_spending(turn=True)
         # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
@@ -823,7 +824,7 @@ class AgentManager:
                 current_run.reset(run_token)
             usage_person.reset(person_token)
             rights.end(acting_token)
-            usage_profile.reset(profile_token)
+            end_spending(spend_token)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             log.fineinfo(
@@ -868,8 +869,6 @@ class AgentManager:
         return to_langchain_list(tools)
 
     def _get_or_compile(self, llm_entry, system_prompt: str):
-        from ..domain.model_factory import create_chat_model
-
         key = self._compile_key(llm_entry, system_prompt)
         compiled = self._compiled_cache.get(key)
         if compiled is not None:
@@ -883,15 +882,8 @@ class AgentManager:
             temperature=llm_entry.temperature,
             max_tokens=llm_entry.max_tokens,
         )
-        model = create_chat_model(
-            llm_entry.model_id,
-            workspace_path=self._ctx.workspace_path,
-            temperature=llm_entry.temperature,
-            max_tokens=llm_entry.max_tokens,
-            thinking=getattr(llm_entry, "thinking", None),
-            num_ctx=getattr(llm_entry, "num_ctx", None),
-            credential_store=self._credentials,
-        )
+        # Through the AI gate: each call is counted under the turn's AI profile.
+        model = chat_model_for(self._ctx.workspace_path, llm_entry, "chat", credential_store=self._credentials)
         # Tools are bound into the compiled graph once and memoized; per-turn enable/disable is a
         # runtime decision (state["tools_enabled"]) handled in call_model, not a recompile.
         if self._lc_agent_tools is None:
@@ -1007,7 +999,6 @@ class AgentManager:
             CHAT_CHANNEL_ID_METADATA_KEY,
             resolve_chat_channel_from_metadata,
         )
-        from ..domain.model_factory import create_chat_model
         from ..domain.preferences import resolve_character_llm
         from hiro_memory.replies import normalize_reply_content
 
@@ -1032,15 +1023,9 @@ class AgentManager:
             if limits.stopped:
                 raise RuntimeError(f"{ch.name}'s AI limit is used: {limits.words()}")
             raise RuntimeError(f"{ch.name} has no chat model set")
-        model = create_chat_model(
-            llm_entry.model_id,
-            workspace_path=self._ctx.workspace_path,
-            temperature=llm_entry.temperature,
-            max_tokens=llm_entry.max_tokens,
-            thinking=getattr(llm_entry, "thinking", None),
-            num_ctx=getattr(llm_entry, "num_ctx", None),
-            credential_store=self._credentials,
-        )
+        # Through the AI gate: counted under the character's AI profile, spent as the caller says (notify: the app
+        # that asked, for the person told).
+        model = chat_model_for(self._ctx.workspace_path, llm_entry, "notify", credential_store=self._credentials)
         t0 = time.perf_counter()
         try:
             reply = await model.ainvoke(
@@ -1199,7 +1184,8 @@ class AgentManager:
         return load_preferences(self._ctx.workspace_path)
 
     async def _handle_providers_changed(self, event: DomainEvent) -> None:
-        """Refresh credential metadata from disk, drop compiled graphs, rebuild STT/Vision/memory.
+        """Refresh credential metadata from disk, drop compiled graphs, rebuild STT; vision and memory take the
+        new key from their next call (``_memory_after_key_change``).
 
         ``CredentialStore`` publishes ``PROVIDERS_CHANGED`` after every credentials index
         write so admin/CLI mutations propagate without restarting HiroServer.
@@ -1219,7 +1205,7 @@ class AgentManager:
                 self._vision.invalidate_workspace_credentials()
 
             stt_ok = await self._attach_new_stt_service(context="providers change")
-            memory_ok = await self._attach_new_memory_service(context="providers change")
+            memory_ok = await self._memory_after_key_change()
             if stt_ok and memory_ok:
                 log.info(
                     "Providers change applied - services rebound; vision cache cleared",
@@ -1238,6 +1224,25 @@ class AgentManager:
                     stt_ok=stt_ok,
                     memory_ok=memory_ok,
                 )
+
+    async def _memory_after_key_change(self) -> bool:
+        """A provider key changed: memory takes the new key from its next call, and is never closed for it.
+
+        Fix: a key change rebuilt memory, closing the old service at once, while a memory save could still be writing
+        through it. Nothing memory holds needs a rebuild for a key: its embedder and reranker build their client again
+        when the keys change (``gate._Rebuilt``), and its chat models are only dropped here, so the next call builds
+        them with the new key while a save in progress finishes with the model it has. With no memory yet (a new
+        install before its key), it is built now.
+        """
+        if self._memory is None:
+            return await self._attach_new_memory_service(context="providers change")
+        forget = getattr(self._memory, "forget_models", None)
+        if callable(forget):
+            forget()
+        if self._graph is not None and self._graph.services.memory_retrieval_models is not None:
+            self._graph.services.memory_retrieval_models.clear()
+        log.fineinfo("Memory takes the new key from its next call - HiroServer", context="providers change")
+        return True
 
     async def _attach_new_stt_service(self, *, context: str) -> bool:
         """Build ``STTService`` from current prefs + credentials; swap onto graph."""

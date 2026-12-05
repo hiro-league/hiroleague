@@ -60,7 +60,7 @@ class FakeSTT:
     def is_available(self) -> bool:
         return self._mode != "unavailable"
 
-    async def transcribe(self, body: str, *, mime_type: str) -> TranscriptionResult:
+    async def transcribe(self, body: str, *, mime_type: str, audio_seconds: float | None = None) -> TranscriptionResult:
         if self._mode == "fail":
             raise RuntimeError("stt boom")
         return TranscriptionResult(
@@ -94,7 +94,7 @@ class FakeVoiceEngine:
         self._seconds = seconds
         self.calls: list[tuple[Any, str]] = []
 
-    async def synthesize(self, workspace_path: Any, profile: Any, text: str) -> Speech:
+    async def synthesize(self, workspace_path: Any, profile: Any, text: str, payer: Any = None) -> Speech:
         self.calls.append((profile, text))
         if self._mode == "fail":
             raise RuntimeError("tts boom")

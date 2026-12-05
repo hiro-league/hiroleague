@@ -21,6 +21,7 @@ from hiro_memory.knowledge.embedding_backends import (
 
 if TYPE_CHECKING:
     from hirocli.domain.credential_store import CredentialStore
+    from hirocli.services.ai_ask.gate import Payer
 
 log = Logger.get("SVC.KNOWLEDGE.EMBED")
 
@@ -116,12 +117,15 @@ def resolve_knowledge_embedder(
     workspace_path: Path,
     model_id: str | None,
     *,
+    payer: "Payer",
     credential_store: CredentialStore | None = None,
 ) -> EmbeddingBackend:
     """Build the active knowledge embedder from a resolved model id.
 
     No forced default: an empty ``model_id`` yields an ``UnconfiguredEmbedder`` (raises on use)
-    rather than silently falling back to a built-in model.
+    rather than silently falling back to a built-in model. A catalog model goes through the AI gate
+    (``GatedEmbedder``): each call is checked against ``payer``'s embedding profile and counted, and its
+    client is built at first use (again after a key change); a provider not set up says so at use.
     """
     resolved = (model_id or "").strip()
     if not resolved:
@@ -132,25 +136,19 @@ def resolve_knowledge_embedder(
             catalog_embedding_dimensions,
             create_embedding_model,
         )
+        from hirocli.services.ai_ask.gate import GatedEmbedder
 
-        try:
+        dimension = catalog_embedding_dimensions(resolved)
+
+        def build() -> CatalogEmbeddingsBackend:
             embeddings = create_embedding_model(
                 resolved,
                 workspace_path=workspace_path,
                 credential_store=credential_store,
             )
-        except ValueError as exc:
-            # The model can't be built here (its provider isn't set up: a fresh workspace, or an environment copy
-            # with AI off). The server still starts; indexing and searching say why until the provider is added.
-            reason = f"The knowledge embedder {resolved} can't be used: {exc}"
-            log.warning("⚠️ Knowledge embedder not available — indexing and search are off", model=resolved,
-                        reason=str(exc))
-            return UnconfiguredEmbedder(reason)
-        return CatalogEmbeddingsBackend(
-            embeddings,
-            model_id=resolved,
-            dimension=catalog_embedding_dimensions(resolved),
-        )
+            return CatalogEmbeddingsBackend(embeddings, model_id=resolved, dimension=dimension)
+
+        return GatedEmbedder(workspace_path, payer, resolved, dimension, build)
 
     # Local FastEmbed lane: sentence-transformers/* ids (the local-embedder registry uses these).
     if resolved.startswith("sentence-transformers/"):

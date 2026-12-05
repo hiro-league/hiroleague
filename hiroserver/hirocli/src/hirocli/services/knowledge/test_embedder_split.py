@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from hirocli.domain.preferences import WorkspacePreferences
+from hirocli.services.ai_ask.gate import Payer
 from hirocli.services.knowledge.embedder import UnconfiguredEmbedder, resolve_knowledge_embedder
 from hirocli.services.knowledge.embedder_registry import (
     get_local_embedder,
@@ -23,7 +24,7 @@ from hiro_memory.graph.graph_index_marker import (
 
 
 def test_no_forced_default_returns_unconfigured(tmp_path: Path) -> None:
-    embedder = resolve_knowledge_embedder(tmp_path, None)
+    embedder = resolve_knowledge_embedder(tmp_path, None, payer=Payer("knowledge"))
     assert isinstance(embedder, UnconfiguredEmbedder)
     # Using it fails fast (indexing blocked) rather than silently picking a model.
     with pytest.raises(RuntimeError, match="No embedding profile picked"):
@@ -32,7 +33,7 @@ def test_no_forced_default_returns_unconfigured(tmp_path: Path) -> None:
 
 def test_unknown_embedder_id_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Unknown embedder model"):
-        resolve_knowledge_embedder(tmp_path, "not-a-real:model")
+        resolve_knowledge_embedder(tmp_path, "not-a-real:model", payer=Payer("knowledge"))
 
 
 def test_local_embedder_registry_lists_minilm() -> None:

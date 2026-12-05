@@ -83,17 +83,10 @@ class MemoryRetrievalModelCache:
             return self._model, self._model_id
 
         try:
-            from hirocli.domain.model_factory import create_chat_model
+            from hirocli.services.ai_ask.gate import chat_model_for
 
-            model = create_chat_model(
-                spec.model_id,
-                workspace_path=workspace_path,
-                temperature=spec.temperature,
-                max_tokens=spec.max_tokens,
-                thinking=spec.thinking,
-                num_ctx=spec.num_ctx,
-                credential_store=credential_store,
-            )
+            # Through the AI gate: each recall call counted under the memory job's profile.
+            model = chat_model_for(workspace_path, spec, "memory", credential_store=credential_store)
         except Exception:
             log.warning("⚠️ memory — retrieval model unavailable", exc_info=True)
             self.clear()

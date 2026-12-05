@@ -42,6 +42,17 @@ def _service_name(workspace_id: str, provider_id: str) -> str:
     return f"hiroleague:{workspace_id}:{provider_id}"
 
 
+# How many times this process wrote a credentials index. The AI gate's long-lived clients (an embedder, a reranker)
+# compare it at each call and build again with the current key when it moved, so a saved key is used from the next
+# call without rebuilding the services that hold them (services/ai_ask/gate.py).
+_providers_generation = 0
+
+
+def providers_generation() -> int:
+    """This process's count of credential changes (see ``_providers_generation``)."""
+    return _providers_generation
+
+
 def _publish_providers_changed(workspace_path: Path, *, reason: str) -> None:
     """Notify runtime that the credentials index was written (secrets metadata changed).
 
@@ -51,6 +62,8 @@ def _publish_providers_changed(workspace_path: Path, *, reason: str) -> None:
     """
     from .events import DomainEvent, DomainEventType, get_domain_event_bus
 
+    global _providers_generation
+    _providers_generation += 1
     get_domain_event_bus().publish(
         DomainEvent(
             type=DomainEventType.PROVIDERS_CHANGED,

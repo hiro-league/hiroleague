@@ -276,6 +276,10 @@ export type Size = string | null;
 export type StylePrefix = string;
 export type StyleSuffix = string;
 export type Seed = number | null;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD = number | null;
 export type Name = string;
 /**
  * Catalog id, provider:model
@@ -312,6 +316,10 @@ export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
 /**
+ * USD a day
+ */
+export type CostPerDayUSD1 = number | null;
+/**
  * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
  */
 export type HiroSVoice = string | null;
@@ -321,9 +329,17 @@ export type HiroSVoice = string | null;
 export type KeepSpokenClipsUpToMB = number;
 export type Name1 = string;
 export type Model3 = string;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD2 = number | null;
 export type Name2 = string;
 export type Model4 = string;
 export type Device = string | null;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD3 = number | null;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -593,6 +609,7 @@ export interface ImageProfile {
   style_prefix: StylePrefix;
   style_suffix: StyleSuffix;
   seed: Seed;
+  max_cost_day: CostPerDayUSD;
 }
 /**
  * ``prefs.ai``: the profiles and which profile each extension use asks.
@@ -661,6 +678,7 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
+  max_cost_day: CostPerDayUSD1;
 }
 export interface Uses1 {
   [k: string]: string | null;
@@ -681,6 +699,7 @@ export interface Profiles2 {
 export interface EmbeddingProfile2 {
   label: Name1;
   model: Model3;
+  max_cost_day: CostPerDayUSD2;
 }
 export interface Uses2 {
   [k: string]: string | null;
@@ -702,6 +721,7 @@ export interface RerankProfile {
   label: Name2;
   model: Model4;
   device: Device;
+  max_cost_day: CostPerDayUSD3;
 }
 export interface Uses3 {
   [k: string]: string | null;

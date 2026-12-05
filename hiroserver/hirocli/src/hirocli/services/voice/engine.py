@@ -11,6 +11,9 @@ A voice profile (or an unsaved draft) plus text in, a ready-to-send OGG/Opus cli
   spoken once with Flash-Lite and kept).
 
 Gemini is the one voice provider; its key comes from the core's providers (Catalog → Providers): ``google``.
+
+Every clip spoken goes through the AI gate (``synthesize``, ``sample``): checked against its voice profile's limit
+(``max_cost_day``) before, counted in AI usage after. A clip from the cache is free and isn't counted.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from hiro_commons.log import Logger
 from ...domain.credential_store import CredentialStore
 from ...domain.preferences import VoiceProfile
 from ...domain.workspace import workspace_id_for_path
+from ..ai_ask.gate import GateLimitReached, Payer, check, record
 from . import audio, gemini_speech
 from .kit import MAX_CHARS, Speech
 from .net import VoiceError
@@ -86,14 +90,36 @@ def api_key(workspace_path: Path, provider: str) -> str:
     return key
 
 
-async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str) -> Speech:
+async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str, payer: Payer) -> Speech:
+    """Speak ``text`` with ``profile`` through the AI gate: ``payer`` names the voice profile whose limit holds and
+    the use (a refused clip is a VoiceError 429 with the limit's words)."""
     said = text.strip()
     if not said:
         raise VoiceError("Nothing to say", 400)
     if len(said) > MAX_CHARS:
         raise VoiceError(f"Too long: {len(said)} characters, the limit is {MAX_CHARS}", 400)
+    try:
+        check(workspace_path, payer, "api")
+    except GateLimitReached as exc:
+        raise VoiceError(str(exc), 429) from exc
     key = api_key(workspace_path, profile.provider)
-    return await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=profile.style)
+    started = time.monotonic()
+    try:
+        speech = await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=profile.style)
+    except Exception:
+        record(workspace_path, payer, kind="speech", model_id=profile.model, billing="api",
+               ms=int((time.monotonic() - started) * 1000), result="failed")
+        raise
+    _count(workspace_path, payer, profile.model, speech, started)
+    return speech
+
+
+def _count(workspace_path: Path, payer: Payer, model_id: str, speech: Speech, started: float) -> None:
+    record(
+        workspace_path, payer, kind="speech", model_id=model_id, billing="api",
+        tokens_in=speech.tokens_in, tokens_out=speech.tokens_out, ms=int((time.monotonic() - started) * 1000),
+        cost=speech.cost_usd,
+    )
 
 
 async def encode(speech: Speech, took: float = 0.0) -> Clip:
@@ -108,9 +134,9 @@ async def encode(speech: Speech, took: float = 0.0) -> Clip:
 # --- Try it ---------------------------------------------------------------------------------------
 
 
-async def try_it(workspace_path: Path, profile: VoiceProfile, text: str) -> Clip:
+async def try_it(workspace_path: Path, profile: VoiceProfile, text: str, payer: Payer) -> Clip:
     started = time.monotonic()
-    speech = await synthesize(workspace_path, profile, text)
+    speech = await synthesize(workspace_path, profile, text, payer)
     clip = await encode(speech, time.monotonic() - started)
     log.info(
         f"✅ Voice tried — {profile.label} · {profile.model} · {profile.voice}",
@@ -140,8 +166,8 @@ def _cache_key(profile: VoiceProfile, text: str) -> str:
     return hashlib.sha256(json.dumps([said, text.strip()], sort_keys=True).encode()).hexdigest()
 
 
-async def speak(workspace_path: Path, profile: VoiceProfile, text: str, *, cache_mb: int) -> Clip:
-    """Say ``text`` with ``profile``: from the cache when the same words were said in the same voice."""
+async def speak(workspace_path: Path, profile: VoiceProfile, text: str, payer: Payer, *, cache_mb: int) -> Clip:
+    """Say ``text`` with ``profile``: from the cache when the same words were said in the same voice (free)."""
     folder = clips_dir(workspace_path)
     key = _cache_key(profile, text)
     ogg_path, meta_path = folder / f"{key}.ogg", folder / f"{key}.json"
@@ -150,7 +176,7 @@ async def speak(workspace_path: Path, profile: VoiceProfile, text: str, *, cache
         if hit is not None:
             return hit
     started = time.monotonic()
-    speech = await synthesize(workspace_path, profile, text)
+    speech = await synthesize(workspace_path, profile, text, payer)
     clip = await encode(speech, time.monotonic() - started)
     if cache_mb > 0:
         await asyncio.to_thread(_write_cached, folder, ogg_path, meta_path, clip, profile, text, cache_mb)
@@ -245,7 +271,7 @@ def _sample_path(workspace_path: Path, voice_id: str) -> Path:
 
 
 async def sample(workspace_path: Path, voice_id: str) -> tuple[bytes, Clip | None]:
-    """A short OGG sample of a Gemini voice, and the clip when it was just paid for (to count it)."""
+    """A short OGG sample of a Gemini voice, and the clip when it was just paid for (counted by the gate here)."""
     path = _sample_path(workspace_path, voice_id)
     if path.exists():
         return path.read_bytes(), None
@@ -262,7 +288,10 @@ async def sample(workspace_path: Path, voice_id: str) -> tuple[bytes, Clip | Non
         if info is None:
             raise VoiceError(f"Gemini has no voice {voice_id!r}", 404)
         lang = (info["language"] or "en").split("-")[0]
+        started = time.monotonic()
         speech = await gemini_speech.speak(SAMPLE_TEXT.get(lang, SAMPLE_TEXT["en"]), api_key=key, model=SAMPLE_MODEL, voice=voice_id)
+        # No voice profile: a sample is counted, never limited.
+        _count(workspace_path, Payer("voice_samples", ""), f"google:{SAMPLE_MODEL}", speech, started)
         clip = paid = await encode(speech)
     remember_sample(workspace_path, voice_id, clip.ogg)
     return clip.ogg, paid

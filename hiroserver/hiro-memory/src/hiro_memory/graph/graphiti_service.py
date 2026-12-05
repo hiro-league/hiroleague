@@ -896,6 +896,13 @@ class GraphitiMemoryService:
                 exc_info=True,
             )
 
+    def forget_models(self) -> None:
+        """Drop the chat models the LLM client built: the next call builds them again from the caller's builder
+        (which reads the caller's keys then). The service, its driver and any write in progress are untouched."""
+        forget = getattr(self._graphiti.llm_client, "forget_models", None)
+        if callable(forget):
+            forget()
+
     async def close(self) -> None:
         """Release the Graphiti client + Kuzu driver. Safe to call multiple times."""
         if self._closed:
