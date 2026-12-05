@@ -349,6 +349,17 @@ async def _main(
     comm_manager.attach_agent_manager(agent_manager)
     ctx.agent_manager = agent_manager
 
+    # --- The scheduler, and the parts it wakes (Hiro Row 1 - Mind A) ---
+    from hirocli.runtime.scheduler import Scheduler
+    from hirocli.services.reminders.keeper import ReminderKeeper
+    from hirocli.domain.reminders import KEEPER
+
+    scheduler = Scheduler(workspace_path, stop_event)
+    reminder_keeper = ReminderKeeper(workspace_path)
+    scheduler.register(KEEPER, reminder_keeper.wake)
+    await reminder_keeper.prepare()
+    ctx.scheduler = scheduler
+
     _register_signal_handlers(stop_event)
 
     log.info(
@@ -385,6 +396,8 @@ async def _main(
         ("loop watch", run_loop_stall_sentinel()),
         # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
         ("AI background", run_ai_background(ctx)),
+        # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper at each person's next look
+        ("scheduler", scheduler.run()),
         # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
         ("upgrades", _resume_upgrades(workspace_path)),
     ]

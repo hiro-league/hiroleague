@@ -1,11 +1,15 @@
-"""The reminder agent (Hiro Row 1 - Mind A): the reminder system's own AI. It writes a reminder from Hiro's note, and
-tells a new one from one the person already has.
+"""The reminder agent (Hiro Row 1 - Mind A): the reminder system's own AI. It writes a reminder from Hiro's note,
+tells a new one from one the person already has, and reads a person's reminders again at their next look.
 
-One AI call, the "Reminder agent" job (``reminders.agent_profile``, falling back to Hiro's chat profile), through the
-AI gate, with structured output. It is given the person, now, the note, what Hiro asks (add or change) and the
-person's open reminders nearest the note; it reads no memory and no conversation. Its answer is one of four outcomes
-(:class:`AgentAnswer`); what it means for the store is ``service.py``'s.
+One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, falling back to Hiro's chat profile),
+through the AI gate, with structured output, and the one editable prompt (``reminders.agent_prompt``):
 
+- **add or change** (:func:`ask`): given the person, now, the note, what Hiro asks and the person's open reminders
+  nearest the note; its answer is one of four outcomes (:class:`AgentAnswer`).
+- **a next look** (:func:`look`): given the person, now, and each reminder whose look has arrived with its words, its
+  fields and its record; its answer is one outcome per reminder (:class:`LookAnswer`).
+
+It reads no memory and no conversation. What its answers mean for the store is ``service.py``'s and ``keeper.py``'s.
 A call that can't be made (no profile, a limit used, the provider failing) or an answer that can't be read is a
 :class:`ReminderAgentError` with words for a person; nothing is kept.
 """
@@ -17,18 +21,19 @@ import json
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from pydantic import BaseModel, Field, ValidationError
 
-from ...domain.reminders import Reminder, ReminderFields
+from ...domain.reminders import LOOK_MOMENTS, Closing, LookOutcome, Reminder, ReminderFields, ReminderRecord
 
 log = Logger.get("REMINDERS.AGENT")
 
 Outcome = Literal["added", "already_there", "changed", "not_sure"]
 Command = Literal["add", "change"]
+Answer = TypeVar("Answer", bound=BaseModel)
 
 
 class AgentAnswer(BaseModel):
@@ -38,6 +43,27 @@ class AgentAnswer(BaseModel):
     reminder_id: int | None = Field(default=None, description="The id of the reminder it means, or null")
     reminder: ReminderFields | None = Field(default=None, description="The whole reminder, for added and changed")
     question: str = Field(default="", description="For not_sure: the one short question Hiro asks the person")
+
+
+class LookItem(BaseModel):
+    """What the reminder agent decided about one reminder at a next look."""
+
+    reminder_id: int = Field(description="The id of the reminder")
+    outcome: LookOutcome = Field(description="nothing_yet, check_in, changed or over")
+    next_look: str = Field(default="", description="When to read it again, YYYY-MM-DD HH:MM in the house's time, at "
+                                                   "one of the look moments; empty = never again")
+    check_in_at: str = Field(default="", description="For check_in: when to say it, YYYY-MM-DD HH:MM in the house's "
+                                                     "time")
+    check_in_note: str = Field(default="", description="For check_in: what Hiro would ask or say, in a sentence")
+    reminder: ReminderFields | None = Field(default=None, description="For changed: the whole reminder as it is now")
+    closing: Closing | None = Field(default=None, description="For over: done, or dropped when it lost its point")
+    why: str = Field(default="", description="In a few words, why")
+
+
+class LookAnswer(BaseModel):
+    """What the reminder agent decided at a next look: one item for each reminder it was given."""
+
+    reminders: list[LookItem] = Field(default_factory=list, description="One item per reminder given")
 
 
 class ReminderAgentError(Exception):
@@ -53,12 +79,17 @@ def _reminder_view(r: Reminder) -> dict[str, Any]:
     return r.model_dump(exclude={"user_id", "created_at", "updated_at", "closed_at"}, exclude_defaults=False)
 
 
+def _moments_line() -> str:
+    return "Moments for a next look: " + ", ".join(LOOK_MOMENTS) + " (the house's time)"
+
+
 def context_text(*, person: str, now: datetime, command: Command, note: str, reminders: list[Reminder],
                  target: int | None = None) -> str:
     """What the agent is told, besides its prompt: who, when, the note, what Hiro asks, and their open reminders."""
     lines = [
         f"The person: {person}",
         f"Now: {now.strftime('%A %Y-%m-%d %H:%M')} (the house's time)",
+        _moments_line(),
         f"What Hiro asks: {command}" + (f" the reminder with id {target}" if target is not None else ""),
         "",
         "The note:",
@@ -70,8 +101,34 @@ def context_text(*, person: str, now: datetime, command: Command, note: str, rem
     return "\n".join(lines)
 
 
-def _structured_model(workspace_path: Path) -> Any:
-    """The job's model, through the AI gate, asked for :class:`AgentAnswer` (blocking: run it off the loop).
+def _record_view(record: ReminderRecord) -> dict[str, str]:
+    view = {"what": record.what, "when": record.created_at, "by": record.by_whom}
+    if record.moment:
+        view["moment"] = record.moment
+    if record.detail:
+        view["detail"] = record.detail
+    return view
+
+
+def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, list[ReminderRecord]]]) -> str:
+    """What the agent is told at a next look: who, when, and each reminder whose look has arrived, with its record."""
+    lines = [
+        f"The person: {person}",
+        f"Now: {now.strftime('%A %Y-%m-%d %H:%M')} (the house's time)",
+        _moments_line(),
+        "What is asked: look",
+        "",
+        "The reminders to read again:",
+    ]
+    for reminder, records in reminders:
+        view = _reminder_view(reminder)
+        view["record"] = [_record_view(r) for r in records]
+        lines.append(json.dumps(view, ensure_ascii=False))
+    return "\n".join(lines)
+
+
+def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> Any:
+    """The job's model, through the AI gate, asked for ``schema`` (blocking: run it off the loop).
     ReminderAgentError when the job has no model to run now."""
     from ...domain.credential_store import CredentialStore
     from ...domain.model_factory import with_structured_output_compat
@@ -99,40 +156,40 @@ def _structured_model(workspace_path: Path) -> Any:
         log.warning("⚠️ Reminders: the reminder agent's model can't be built", model=resolved.model_id,
                     profile=resolved.profile_id, error=str(exc))
         raise ReminderAgentError("Reminders are off: the reminder agent's model can't be used.") from exc
-    return with_structured_output_compat(model, AgentAnswer, include_raw=True), resolved.model_id
+    return with_structured_output_compat(model, schema, include_raw=True), resolved.model_id
 
 
-def _parsed(result: Any) -> AgentAnswer:
+def _parsed(result: Any, schema: type[Answer]) -> Answer:
     """The answer out of a structured call's result (``include_raw``: a dict with ``parsed``); ValueError when there
     is none to read."""
     parsed = result.get("parsed") if isinstance(result, dict) else result
     if parsed is None:
         raise ValueError(f"no structured answer ({type(result.get('parsing_error')).__name__ if isinstance(result, dict) else 'none'})")
-    if isinstance(parsed, AgentAnswer):
+    if isinstance(parsed, schema):
         return parsed
-    return AgentAnswer.model_validate(parsed)
+    return schema.model_validate(parsed)
 
 
-async def ask(workspace_path: Path, *, person: str, command: Command, note: str, reminders: list[Reminder],
-              now: datetime, target: int | None = None) -> AgentAnswer:
-    """The agent's answer about ``note``; ReminderAgentError when there is none (logged here, once)."""
+async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person: str, command: str,
+                count: int) -> tuple[Answer, str, int]:
+    """One call of the agent: its prompt and ``text``, answered as ``schema``. Answers it, the model and the time it
+    took (ms); ReminderAgentError when there is none (logged here, once)."""
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     prompt = preferences_runtime_for(workspace_path).current.reminders.agent_prompt
-    text = context_text(person=person, now=now, command=command, note=note, reminders=reminders, target=target)
-    with story.step("reminders.agent", area="REMINDERS", line=False, command=command, compared=len(reminders)):
+    with story.step("reminders.agent", area="REMINDERS", line=False, command=command, compared=count):
         try:
             # Off the loop: resolving reads AI usage for a profile's limits, and building sets a provider client up
-            model, model_id = await asyncio.to_thread(_structured_model, workspace_path)
+            model, model_id = await asyncio.to_thread(_structured_model, workspace_path, schema)
         except ReminderAgentError as exc:
             log.warning(f"⚠️ Reminders: nothing kept for {person} — {exc.words}", command=command)
             raise
         started = time.perf_counter()
         try:
             result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text)])
-            answer = _parsed(result)
+            answer = _parsed(result, schema)
         except (ValueError, ValidationError) as exc:
             log.warning(f"⚠️ Reminders: the reminder agent's answer can't be read — nothing kept for {person}",
                         command=command, model=model_id, error_type=type(exc).__name__,
@@ -143,7 +200,27 @@ async def ask(workspace_path: Path, *, person: str, command: Command, note: str,
                         command=command, model=model_id, error_type=type(exc).__name__, error=str(exc),
                         elapsed_ms=int((time.perf_counter() - started) * 1000))
             raise ReminderAgentError("The reminder agent couldn't be reached, so nothing was kept.") from exc
+    return answer, model_id, int((time.perf_counter() - started) * 1000)
+
+
+async def ask(workspace_path: Path, *, person: str, command: Command, note: str, reminders: list[Reminder],
+              now: datetime, target: int | None = None) -> AgentAnswer:
+    """The agent's answer about ``note``; ReminderAgentError when there is none (logged here, once)."""
+    text = context_text(person=person, now=now, command=command, note=note, reminders=reminders, target=target)
+    answer, model_id, elapsed_ms = await _call(workspace_path, AgentAnswer, text, person=person, command=command,
+                                               count=len(reminders))
     log.info(f"Reminders: the reminder agent answered {answer.outcome} for {person}", command=command,
-             model=model_id, reminder_id=answer.reminder_id, compared=len(reminders),
-             elapsed_ms=int((time.perf_counter() - started) * 1000))
+             model=model_id, reminder_id=answer.reminder_id, compared=len(reminders), elapsed_ms=elapsed_ms)
+    return answer
+
+
+async def look(workspace_path: Path, *, person: str, reminders: list[tuple[Reminder, list[ReminderRecord]]],
+               now: datetime) -> LookAnswer:
+    """The agent's reading of the reminders whose next look has arrived; ReminderAgentError when there is none
+    (logged here, once)."""
+    text = look_text(person=person, now=now, reminders=reminders)
+    answer, model_id, elapsed_ms = await _call(workspace_path, LookAnswer, text, person=person, command="look",
+                                               count=len(reminders))
+    log.info(f"Reminders: the reminder agent read {len(reminders)} reminder(s) again for {person}", command="look",
+             model=model_id, answered=len(answer.reminders), elapsed_ms=elapsed_ms)
     return answer

@@ -22,7 +22,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from datetime import date as Date
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 from pydantic import BaseModel, Field, field_validator
 
+from . import wake_ups
 from .data_store import data_db_path, ensure_data_db
 
 log = Logger.get("REMINDERS")
@@ -59,6 +60,18 @@ def _real_date(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def house_to_utc(value: str) -> str:
+    """A moment as UTC ISO ("" stays ""). A moment with no zone ("2026-12-08 08:00", as the reminder agent writes it)
+    is the house's. ValueError when it isn't a moment."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    try:
+        return utc_iso(parse_iso8601_utc(value))
+    except ValueError:
+        return utc_iso(datetime.fromisoformat(value).astimezone())  # no zone: the server's own (the house's)
 
 
 class Repeat(BaseModel):
@@ -128,14 +141,7 @@ class ReminderFields(BaseModel):
     @field_validator("next_look")
     @classmethod
     def _utc(cls, value: str) -> str:
-        """UTC ISO. A moment with no zone ("2026-12-08 08:00", as the reminder agent writes it) is the house's."""
-        value = (value or "").strip()
-        if not value:
-            return ""
-        try:
-            return utc_iso(parse_iso8601_utc(value))
-        except ValueError:
-            return utc_iso(datetime.fromisoformat(value).astimezone())  # no zone: the server's own (the house's)
+        return house_to_utc(value)
 
 
 class Reminder(ReminderFields):
@@ -146,6 +152,9 @@ class Reminder(ReminderFields):
     status: Status = "open"
     # A setting changed on the page that the words don't say yet: the reminder agent brings them in line
     words_behind: bool = False
+    # A check-in the reminder agent planned at a next look: when (UTC ISO) and what it would say ("" = none)
+    check_in_at: str = ""
+    check_in_note: str = ""
     created_at: str = ""
     updated_at: str = ""
     closed_at: str = ""
@@ -193,6 +202,8 @@ def _from_row(row: sqlite3.Row) -> Reminder:
     data["repeat"] = json.loads(data["repeat"]) if data["repeat"] else None
     data["follow_up"] = bool(data["follow_up"])
     data["words_behind"] = bool(data.get("words_behind", 0))
+    data["check_in_at"] = data.get("check_in_at") or ""
+    data["check_in_note"] = data.get("check_in_note") or ""
     return Reminder.model_validate(data)
 
 
@@ -202,6 +213,82 @@ def _record(conn: sqlite3.Connection, reminder_id: int, what: str, by_whom: str,
         "INSERT INTO reminder_records (reminder_id, what, moment, by_whom, detail, created_at) VALUES (?,?,?,?,?,?)",
         (reminder_id, what, moment, by_whom, detail, utc_iso(utc_now())),
     )
+
+
+# -- next looks: the reminder keeper's wake-ups ----------------------------------------------------------------------
+
+# The scheduler's part that keeps the reminders (services/reminders/keeper.py), and the moments of the house's day a
+# next look falls on, so the looks of one morning are read in one AI call (the reminder agent is told them).
+KEEPER = "reminders"
+LOOK_MOMENTS = ("08:00", "13:00", "19:00")
+
+
+def look_purpose(user_id: int) -> str:
+    """What a person's next-look wake-up is for: one per person, at their earliest next look."""
+    return f"look:{user_id}"
+
+
+def user_of_look(purpose: str) -> int | None:
+    """The chat user a next-look wake-up is for, or None when ``purpose`` is not one."""
+    kind, _, user = purpose.partition(":")
+    return int(user) if kind == "look" and user.isdigit() else None
+
+
+def next_moment(now: datetime) -> datetime:
+    """The first of the look moments after ``now``, in the house's time (the server's own zone)."""
+    local = now.astimezone()
+    for days in (0, 1):
+        day = local.date() + timedelta(days=days)
+        for moment in LOOK_MOMENTS:
+            hour, minute = (int(x) for x in moment.split(":"))
+            at = datetime(day.year, day.month, day.day, hour, minute).astimezone()
+            if at > local:
+                return at
+    raise AssertionError("a look moment is always found within a day")  # LOOK_MOMENTS is never empty
+
+
+def _moment(value: str) -> datetime | None:
+    return parse_iso8601_utc(value) if value else None
+
+
+def _plan_look_in(conn: sqlite3.Connection, user_id: int) -> None:
+    """Set the person's next-look wake-up at their earliest next look (open reminders Hiro follows up), or remove it
+    when they have none. Inside the transaction that changed their reminders, so the two never disagree."""
+    rows = conn.execute(
+        "SELECT next_look FROM reminders WHERE user_id = ? AND status = 'open' AND follow_up = 1 AND next_look != ''",
+        (user_id,),
+    ).fetchall()
+    looks = [m for m in (_moment(r["next_look"]) for r in rows) if m is not None]
+    if looks:
+        wake_ups.set_in(conn, KEEPER, look_purpose(user_id), min(looks))
+    else:
+        wake_ups.remove_in(conn, KEEPER, look_purpose(user_id))
+
+
+def plan_look(workspace_path: Path, user_id: int) -> None:
+    """Set (or remove) a person's next-look wake-up from their reminders as they are now."""
+    with _connect(workspace_path) as conn:
+        _plan_look_in(conn, user_id)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+
+
+def plan_all_looks(workspace_path: Path) -> int:
+    """Every person's next-look wake-up set again from their reminders (the keeper's start: reminders kept before the
+    scheduler existed, or a list that drifted). Answers how many people have one."""
+    with _connect(workspace_path) as conn:
+        users = {int(r["user_id"]) for r in conn.execute("SELECT DISTINCT user_id FROM reminders").fetchall()}
+        for row in conn.execute("SELECT purpose FROM wake_ups WHERE part = ?", (KEEPER,)).fetchall():
+            user = user_of_look(row["purpose"])
+            if user is not None:
+                users.add(user)
+        for user in sorted(users):
+            _plan_look_in(conn, user)
+        planned = conn.execute("SELECT COUNT(*) FROM wake_ups WHERE part = ? AND purpose LIKE 'look:%'",
+                               (KEEPER,)).fetchone()[0]
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    return int(planned)
 
 
 def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: str, detail: str = "") -> Reminder:
@@ -218,7 +305,9 @@ def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: 
         )
         rid = int(cur.lastrowid or 0)
         _record(conn, rid, "added", by_whom, detail)
+        _plan_look_in(conn, user_id)
         conn.commit()
+    wake_ups.tell(workspace_path)
     reminder = get(workspace_path, rid)
     assert reminder is not None
     return reminder
@@ -239,7 +328,9 @@ def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by
         if not done:
             raise ReminderError("That reminder doesn't exist any more.")
         _record(conn, reminder_id, "changed", by_whom, detail)
+        _plan_look_in(conn, _owner_in(conn, reminder_id))
         conn.commit()
+    wake_ups.tell(workspace_path)
     reminder = get(workspace_path, reminder_id)
     assert reminder is not None
     return reminder
@@ -259,7 +350,9 @@ def close(workspace_path: Path, reminder_id: int, how: Closing, *, by_whom: str,
                 raise ReminderError("That reminder doesn't exist any more.")
             raise ReminderError(f"That reminder is already {exists['status']}.")
         _record(conn, reminder_id, how, by_whom, detail)
+        _plan_look_in(conn, _owner_in(conn, reminder_id))
         conn.commit()
+    wake_ups.tell(workspace_path)
     reminder = get(workspace_path, reminder_id)
     assert reminder is not None
     return reminder
@@ -277,6 +370,12 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
     settings_new = fields.model_dump(exclude={"prompt", "next_look"}) != was.model_dump(exclude={"prompt", "next_look"})
     row = _to_row(fields)
     row["words_behind"] = 0 if words_new else int(before.words_behind or settings_new)
+    if row["words_behind"] and fields.follow_up and status == "open":
+        # The words are brought in line at a next look: the next look moment, unless one is set sooner
+        soonest = next_moment(utc_now())
+        planned = _moment(row["next_look"])
+        if planned is None or planned > soonest:
+            row["next_look"] = utc_iso(soonest)
     now = utc_iso(utc_now())
     closing = status in ("done", "dropped")
     row["status"] = status
@@ -289,10 +388,16 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
             _record(conn, reminder_id, "reopened" if status == "open" else status, by_whom)
         if words_new or settings_new:
             _record(conn, reminder_id, "changed", by_whom)
+        _plan_look_in(conn, before.user_id)
         conn.commit()
+    wake_ups.tell(workspace_path)
     after = get(workspace_path, reminder_id)
     assert after is not None
     return after
+
+
+def _owner_in(conn: sqlite3.Connection, reminder_id: int) -> int:
+    return int(conn.execute("SELECT user_id FROM reminders WHERE id = ?", (reminder_id,)).fetchone()["user_id"])
 
 
 def get(workspace_path: Path, reminder_id: int) -> Reminder | None:
@@ -376,17 +481,96 @@ def records(workspace_path: Path, reminder_id: int) -> list[ReminderRecord]:
 def delete(workspace_path: Path, reminder_id: int) -> bool:
     """Delete a reminder and its records; False when it didn't exist."""
     with _connect(workspace_path) as conn:
+        owner = conn.execute("SELECT user_id FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
         gone = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,)).rowcount
+        if owner is not None:
+            _plan_look_in(conn, int(owner["user_id"]))
         conn.commit()
+    if gone:
+        wake_ups.tell(workspace_path)
     return bool(gone)
+
+
+# -- a next look ---------------------------------------------------------------------------------------------------
+
+LookOutcome = Literal["nothing_yet", "check_in", "changed", "over"]
+
+
+def due_for_look(workspace_path: Path, user_id: int, now: datetime) -> list[Reminder]:
+    """The person's reminders whose next look has arrived, and no others: open, followed up, the earliest first."""
+    due = [r for r in of_user(workspace_path, user_id, ["open"])
+           if r.follow_up and r.next_look and parse_iso8601_utc(r.next_look) <= now]
+    return sorted(due, key=lambda r: r.next_look)
+
+
+def apply_look(workspace_path: Path, seen: Reminder, outcome: LookOutcome, *, next_look: str = "",
+               check_in_at: str = "", check_in_note: str = "", fields: ReminderFields | None = None,
+               closing: Closing = "done", why: str = "") -> Reminder | None:
+    """Keep what the reminder agent decided about one reminder at a next look, as one write that checks again: None
+    (nothing written) when the reminder changed since it was read, or is no longer open, so a person's edit made while
+    the agent thought always wins. ``next_look`` and ``check_in_at`` are UTC ISO ("" = none).
+
+    - ``nothing_yet``: only its next look moves (no record: nothing about it changed).
+    - ``check_in``: the moment and words of a check-in, and its next look; recorded "check_in" at that moment.
+    - ``changed``: its words and fields rewritten (``fields``, its next look with them); recorded "changed".
+    - ``over``: closed as done or dropped; recorded so.
+    The person's next-look wake-up is set again in the same write."""
+    now = utc_iso(utc_now())
+    with _connect(workspace_path) as conn:
+        still = conn.execute("SELECT 1 FROM reminders WHERE id = ? AND updated_at = ? AND status = 'open'",
+                             (seen.id, seen.updated_at)).fetchone()
+        if still is None:
+            return None
+        if outcome == "nothing_yet":
+            conn.execute("UPDATE reminders SET next_look = ? WHERE id = ?", (next_look, seen.id))
+        elif outcome == "check_in":
+            conn.execute("UPDATE reminders SET check_in_at = ?, check_in_note = ?, next_look = ?, updated_at = ? "
+                         "WHERE id = ?", (check_in_at, check_in_note, next_look, now, seen.id))
+            _record(conn, seen.id, "check_in", "agent", check_in_note, moment=check_in_at)
+        elif outcome == "changed":
+            assert fields is not None
+            row = _to_row(fields)
+            row["words_behind"] = 0
+            sets = ", ".join(f"{name} = ?" for name in row)
+            conn.execute(f"UPDATE reminders SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 (fixed names)
+                         (*row.values(), now, seen.id))
+            _record(conn, seen.id, "changed", "agent", why)
+        else:
+            conn.execute("UPDATE reminders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?",
+                         (closing, now, now, seen.id))
+            _record(conn, seen.id, closing, "agent", why)
+        _plan_look_in(conn, seen.user_id)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    return get(workspace_path, seen.id)
+
+
+def put_off_looks(workspace_path: Path, seen: Iterable[Reminder], until: datetime) -> int:
+    """Move the next look of reminders a look couldn't read (its AI call failed, or the agent left one out) to
+    ``until``, each only when it hasn't changed since it was read. Answers how many moved."""
+    moved = 0
+    users: set[int] = set()
+    with _connect(workspace_path) as conn:
+        for r in seen:
+            moved += conn.execute(
+                "UPDATE reminders SET next_look = ? WHERE id = ? AND updated_at = ? AND next_look = ? "
+                "AND status = 'open'", (utc_iso(until), r.id, r.updated_at, r.next_look),
+            ).rowcount
+            users.add(r.user_id)
+        for user in users:
+            _plan_look_in(conn, user)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    return moved
 
 
 # -- words for people ----------------------------------------------------------------------------------------------
 
 _DID = {"added": "Kept", "changed": "Changed", "done": "Marked done", "dropped": "Cancelled", "paused": "Paused",
         "reopened": "Opened again", "sent": "Brought up", "failed": "Not sent: the message failed", "held": "Held",
-        "answered": "Answered"}
-_BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner"}
+        "answered": "Answered", "check_in": "A check-in planned"}
+_BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner",
+       "agent": "by the reminder agent, looking again"}
 
 
 def history_words(record: ReminderRecord) -> str:

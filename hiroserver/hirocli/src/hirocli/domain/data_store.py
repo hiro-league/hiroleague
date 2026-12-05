@@ -121,6 +121,8 @@ _DDL = [
         follow_up    INTEGER NOT NULL DEFAULT 1,
         next_look    TEXT NOT NULL DEFAULT '',
         words_behind INTEGER NOT NULL DEFAULT 0,
+        check_in_at  TEXT NOT NULL DEFAULT '',
+        check_in_note TEXT NOT NULL DEFAULT '',
         created_at   TEXT NOT NULL DEFAULT '',
         updated_at   TEXT NOT NULL DEFAULT '',
         closed_at    TEXT NOT NULL DEFAULT ''
@@ -140,6 +142,24 @@ _DDL = [
         created_at  TEXT NOT NULL DEFAULT ''
     )
     """,
+    # Hiro Row 1 - Mind A, the scheduler: the set times of every part that needs one (``domain/wake_ups.py``). One row
+    # per part and what it is for (unique together): its time (UTC), how often it repeats (seconds, 0 = once) and a
+    # version each change moves, so a run that ends removes it only when nobody set it again meanwhile. Kept until
+    # its work is recorded as done.
+    """
+    CREATE TABLE IF NOT EXISTS wake_ups (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        part        TEXT NOT NULL,
+        purpose     TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        every_s     INTEGER NOT NULL DEFAULT 0,
+        version     INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL DEFAULT '',
+        updated_at  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
+    "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
     "CREATE INDEX IF NOT EXISTS idx_reminders_user_status ON reminders(user_id, status)",
     "CREATE INDEX IF NOT EXISTS idx_reminder_records_reminder ON reminder_records(reminder_id, created_at)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_records_sent ON reminder_records(reminder_id, moment) "
@@ -192,6 +212,9 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("message_attachments", "created_at",   "TEXT NOT NULL DEFAULT ''"),
     # reminders: a setting changed on the page, and the reminder agent hasn't brought the words in line yet
     ("reminders", "words_behind", "INTEGER NOT NULL DEFAULT 0"),
+    # reminders: a check-in the reminder agent planned at a next look (when, UTC, and what it would say)
+    ("reminders", "check_in_at", "TEXT NOT NULL DEFAULT ''"),
+    ("reminders", "check_in_note", "TEXT NOT NULL DEFAULT ''"),
     # memory_ingest_cursors
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),
