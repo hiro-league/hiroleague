@@ -42,6 +42,21 @@ HIRO_USE_LABELS = {
     "voice_notes": "Voice notes",
     "image_generation": "Image generation",
     "embeddings": "Embeddings",
+    "notify": "Notices",
+    "voice_samples": "Voice samples",
+    "design_voice": "Designing a voice",
+    "speak": "Speaking",
+    "embed": "Search",
+    "rerank": "Search ranking",
+}
+
+# Where each kind of call's profile is named: a voice profile and an AI profile may share an id.
+_PROFILE_SECTIONS = {
+    "question": lambda prefs: prefs.ai.profiles,
+    "speech": lambda prefs: prefs.voice.profiles,
+    "embedding": lambda prefs: prefs.embedding.profiles,
+    "rerank": lambda prefs: prefs.rerank.profiles,
+    "image": lambda prefs: prefs.image_profiles,
 }
 
 NO_PROFILE = "No profile"
@@ -60,7 +75,9 @@ class _Names:
     """The current names of what rows point at, read once per page load."""
 
     def __init__(self, workspace_path: Path, prefs: WorkspacePreferences) -> None:
-        self.profiles = {pid: p.label for pid, p in prefs.ai.profiles.items()}
+        self.profiles = {
+            (kind, pid): p.label for kind, section in _PROFILE_SECTIONS.items() for pid, p in section(prefs).items()
+        }
         self.sources: dict[str, str] = {HIRO_SOURCE: "Hiro"}
         self.uses: dict[tuple[str, str], str] = {(HIRO_SOURCE, k): v for k, v in HIRO_USE_LABELS.items()}
         try:
@@ -84,8 +101,12 @@ class _Names:
             "hour": int(datetime.fromisoformat(r["hour"].replace("Z", "+00:00")).timestamp() * 1000),
             "kind": KIND_LABELS.get(r["kind"], r["kind"]),
             "source": self.sources.get(source, source[:1].upper() + source[1:]),
-            "use": self.uses.get((source, r["use_id"]), r["use_id"] or KIND_LABELS.get(r["kind"], r["kind"])),
-            "profile": (self.profiles.get(pid) or r["profile_name"] or pid) if pid else NO_PROFILE,
+            # An app's use it didn't declare (a search or a clip it names) reads as the core names that use.
+            "use": self.uses.get((source, r["use_id"]))
+            or HIRO_USE_LABELS.get(r["use_id"])
+            or r["use_id"]
+            or KIND_LABELS.get(r["kind"], r["kind"]),
+            "profile": (self.profiles.get((r["kind"], pid)) or r["profile_name"] or pid) if pid else NO_PROFILE,
             "provider": r["provider"],
             "model": r["model"],
             "billing": r["billing"],

@@ -216,7 +216,8 @@ describe('editsForSave', () => {
         size: '1024x1024',
         style_prefix: '',
         style_suffix: '',
-        seed: null
+        seed: null,
+        max_cost_day: null
       }
     };
     expect(diffEdits(baseline, draft)).toEqual({});

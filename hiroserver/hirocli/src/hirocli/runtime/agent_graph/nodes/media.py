@@ -196,7 +196,11 @@ class MediaNodes(NodeGroup):
 
         t0 = time.perf_counter()
         try:
-            result = await self.services.stt.transcribe(item["body"], mime_type=item["mime_type"])
+            result = await self.services.stt.transcribe(
+                item["body"],
+                mime_type=item["mime_type"],
+                audio_seconds=float(item.get("duration_ms") or 0) / 1000 or None,
+            )
         except Exception as exc:
             observe(fail={"code": "stt_failed", "message": str(exc)})
             log.error(

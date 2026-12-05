@@ -44,7 +44,8 @@ from ..services.ai_ask import AskError, extension_use_map, get_ask_runner, profi
 from ..services.ai_ask.folders import check_folder
 from ..services.ai_ask.params import ask_request_from_params, chat_request_from_params
 from ..services.ai_ask.runner import AskAnswer, AskRequest
-from ..services.ai_usage import BILLINGS, UsageCall, read_rows, record_async
+from ..services.ai_ask.gate import count_async
+from ..services.ai_usage import BILLINGS, UsageCall, read_rows
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
 
 log = Logger.get("AI.ASK")
@@ -104,7 +105,7 @@ async def _fake_answer(request: AskRequest, ctx: RequestContext) -> dict[str, An
     asked for; a conversation gets it as the model's reply, with no tool calls. Counted in AI usage at no cost, under
     the provider "fake"."""
     words = json.dumps(fakes.from_schema(request.schema)) if request.schema else fakes.text()
-    await record_async(ctx.workspace_path, UsageCall(
+    await count_async(ctx.workspace_path, UsageCall(
         kind="question", source=request.source, use=request.use_id, profile_id=fakes.PROVIDER,
         profile_name=fakes.PROFILE_NAME, provider=fakes.PROVIDER, model=fakes.MODEL, billing="local",
         person_id=request.person_id, label=request.label))

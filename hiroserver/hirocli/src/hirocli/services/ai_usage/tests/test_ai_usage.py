@@ -1,4 +1,4 @@
-"""Phase 7b: AI usage — the hourly store, Hiro's calls from the graph ledger, and the page's rows."""
+"""Phase 7b: AI usage — the hourly store and the page's rows (Hiro's calls are counted by the gate: test_gate.py)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from hirocli.domain.preferences import AiPreferences, WorkspacePreferences
-from hirocli.services.ai_usage.from_ledger import usage_call_from_ledger_row
 from hirocli.services.ai_usage.store import UsageCall, profile_usage, read_rows, record, record_strict
 from hirocli.services.ai_usage.view import page_rows
 
@@ -55,44 +54,6 @@ def test_limits_read_todays_answered_questions_of_the_profile_only(tmp_path: Pat
     seen = profile_usage(tmp_path, "cam", now=NOW)
     assert (seen.asks_today, seen.asks_this_hour) == (2, 2)
     assert seen.cost_today == pytest.approx(0.15)
-
-
-def _ledger_row(**kw: object) -> dict[str, object]:
-    return {"row_kind": "node", "run_id": "chat-m1", "node": "call_model", "status": "ok", "provider": "google",
-            "model": "gemini-3.8-flash", "input_tokens": "1200", "output_tokens": "80", "elapsed_ms": "900",
-            "cost_usd": "0.0012", **kw}
-
-
-@pytest.mark.parametrize(
-    ("node", "run_id", "kind", "use"),
-    [
-        ("call_model", "chat-m1", "question", "chat"),
-        ("memory_recall", "chat-m1", "question", "memory"),
-        ("graphiti_ingest/episode", "chat-m1", "question", "graph"),
-        ("knowledge/embed_query", "knowledge-k1", "embedding", "knowledge"),
-        ("knowledge/rerank", "chat-m1", "rerank", "knowledge"),
-        ("knowledge/call_model", "chat-m1", "question", "knowledge"),
-        ("tts", "chat-m1", "speech", "voice_replies"),
-        ("stt", "chat-m1", "transcription", "voice_notes"),
-        ("call_model", "knowledge-k1", "question", "knowledge"),
-    ],
-)
-def test_a_ledger_node_row_is_counted_under_hiro_with_its_kind_and_use(node: str, run_id: str, kind: str, use: str) -> None:
-    call = usage_call_from_ledger_row(_ledger_row(node=node, run_id=run_id))
-    assert call is not None
-    assert (call.source, call.kind, call.use, call.billing, call.result) == ("hiro", kind, use, "api", "ok")
-    assert (call.tokens_in, call.tokens_out, call.ms) == (1200, 80, 900)
-    assert call.cost == pytest.approx(0.0012)
-
-
-def test_run_rows_children_decisions_count_nothing_and_errors_are_failed() -> None:
-    assert usage_call_from_ledger_row(_ledger_row(row_kind="run")) is None
-    assert usage_call_from_ledger_row(_ledger_row(_no_fold=True)) is None
-    assert usage_call_from_ledger_row(_ledger_row(model="")) is None
-    failed = usage_call_from_ledger_row(_ledger_row(status="error", cost_usd=""))
-    assert failed is not None and (failed.result, failed.cost) == ("failed", 0.0)
-    local = usage_call_from_ledger_row(_ledger_row(provider="lm_studio", model="qwen3-8b"))
-    assert local is not None and local.billing == "local"
 
 
 def test_page_rows_read_names_and_keep_a_deleted_profiles_name(tmp_path: Path) -> None:
@@ -207,55 +168,16 @@ def test_imported_asks_of_today_count_toward_the_profiles_limits(tmp_path: Path)
     assert row["unpriced"] == 1  # B2: HomeHiro's unpriced count comes along
 
 
-def test_graph_llm_calls_are_counted_without_the_ledger(tmp_path: Path) -> None:
-    """B1: with observability off (or outside an ingest episode) the graph's calls are counted directly."""
-    from hirocli.services.ai_usage.from_ledger import count_graph_llm_usage
-    from hiro_memory.graph.graphiti_adapters import GraphitiLLMUsage
-
-    usage = GraphitiLLMUsage(
-        model_id="google:gemini-3.8-flash", model_size="medium", input_tokens=1000, output_tokens=100,
-        operation="extract_nodes", elapsed_ms=800.0,
+def test_each_kind_of_call_is_named_from_its_own_kind_of_profile(tmp_path: Path) -> None:
+    """A voice profile and an AI profile may share an id: each row reads the name of its own kind."""
+    record_strict(tmp_path, _call(source="hiro", use="chat", profile_id="door"), NOW)
+    record_strict(tmp_path, _call(kind="speech", source="home", use="speak", profile_id="door"), NOW)
+    prefs = WorkspacePreferences.model_validate(
+        {
+            "ai": {"profiles": {"door": {"label": "Door questions", "model": "google:gemini-3.8-flash"}}},
+            "voice": {"profiles": {"door": {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck"}}},
+        }
     )
-    count_graph_llm_usage(tmp_path, usage)  # no running loop: written here
-    (row,) = read_rows(tmp_path, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))
-    assert (row["source"], row["use_id"], row["kind"], row["provider"], row["model"]) == (
-        "hiro", "graph", "question", "google", "gemini-3.8-flash",
-    )
-    assert (row["tokens_in"], row["tokens_out"], row["ms"]) == (1000, 100, 800)
-    assert row["cost"] > 0  # priced from the catalog
-
-
-def test_a_chat_turns_calls_carry_the_senders_person() -> None:
-    """B6: the agent manager sets the turn's person (a WhatsApp number in the family list)."""
-    from hirocli.services.ai_usage.from_ledger import usage_person
-
-    token = usage_person.set("mia")
-    try:
-        call = usage_call_from_ledger_row(_ledger_row())
-    finally:
-        usage_person.reset(token)
-    assert call is not None and call.person_id == "mia"
-    assert usage_call_from_ledger_row(_ledger_row()).person_id == ""  # type: ignore[union-attr]
-
-
-def test_a_chat_turns_own_calls_carry_its_ai_profile_only() -> None:
-    """Phase 7b step 5: the chat turn's AI profile is filed on the chat's own rows; other jobs'
-    rows inside the turn (memory, knowledge, speech…) are left without a profile."""
-    from hirocli.services.ai_usage.from_ledger import usage_profile
-
-    token = usage_profile.set(("hiro-chat", "Hiro's chat"))
-    try:
-        chat = usage_call_from_ledger_row(_ledger_row())
-        memory = usage_call_from_ledger_row(_ledger_row(node="memory_recall"))
-        speech = usage_call_from_ledger_row(_ledger_row(node="tts", model="gemini-3.8-flash-tts", provider="google"))
-    finally:
-        usage_profile.reset(token)
-    assert chat is not None and (chat.use, chat.profile_id, chat.profile_name) == ("chat", "hiro-chat", "Hiro's chat")
-    assert memory is not None and memory.profile_id == ""
-    assert speech is not None and (speech.kind, speech.profile_id) == ("speech", "")
-    assert usage_call_from_ledger_row(_ledger_row()).profile_id == ""  # type: ignore[union-attr]
-
-
-def test_ledger_models_lose_the_provider_prefix_and_an_unpriced_api_call_is_marked() -> None:
-    call = usage_call_from_ledger_row(_ledger_row(model="google:gemini-3.8-flash", cost_usd=""))
-    assert call is not None and (call.provider, call.model, call.unpriced) == ("google", "gemini-3.8-flash", 1)
+    rows = {r["kind"]: r for r in page_rows(tmp_path, prefs, NOW - timedelta(hours=1), NOW + timedelta(hours=1))}
+    assert (rows["Question"]["profile"], rows["Speech"]["profile"]) == ("Door questions", "Door alert")
+    assert rows["Speech"]["use"] == "Speaking"  # an app's use it didn't declare reads as the core names it

@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from hiro_memory.knowledge.models import KnowledgeAnswerComparison
 
     from hirocli.domain.preferences import WorkspacePreferences
+    from hirocli.services.ai_ask.gate import Payer
 
 log = Logger.get("SVC.KNOWLEDGE")
 
@@ -135,7 +136,7 @@ class KnowledgeService(KnowledgeIndex):
         use_wal_file(self.db_path)  # readers and one writer at once (domain/db.py, use_wal)
         self._tasks: dict[str, asyncio.Task[None]] = {}
         # Cached reranker compressor (model load is expensive — keyed by model/top_n/device).
-        self._reranker_key: tuple[str, int, str] | None = None
+        self._reranker_key: tuple[str, int, str, str] | None = None
         self._reranker_compressor: Any | None = None
         self._reranker_calibrated: bool = True
         # In-flight local-reranker downloads (killable spawn processes), keyed by model_id, and
@@ -162,10 +163,13 @@ class KnowledgeService(KnowledgeIndex):
         from hirocli.domain.preferences import resolve_knowledge_embedder_model
         from hirocli.services.knowledge.embedder import resolve_knowledge_embedder
 
+        from hirocli.services.ai_ask.gate import profile_payer
+
         prefs = self.workspace_prefs()
         return resolve_knowledge_embedder(
             self.workspace_path,
             resolve_knowledge_embedder_model(prefs),
+            payer=profile_payer(prefs, "embedding", prefs.knowledge.embedder_profile, "knowledge"),
         )
 
     def _default_sparse_embedder_for_workspace(self) -> SparseEmbeddingBackend:
@@ -355,6 +359,7 @@ class KnowledgeService(KnowledgeIndex):
         *,
         model_id: str,
         top_n: int,
+        payer: "Payer",
         device: str | None = None,
         workspace_id: str | None = None,
     ) -> list[KnowledgeSearchHit]:
@@ -370,7 +375,7 @@ class KnowledgeService(KnowledgeIndex):
 
         from hirocli.services.knowledge.reranker import resolve_reranker
 
-        key = (model_id, int(top_n), device or "")
+        key = (model_id, int(top_n), device or "", payer.profile_id)
         if self._reranker_key != key or self._reranker_compressor is None:
             compressor, calibrated = await asyncio.to_thread(
                 resolve_reranker,
@@ -379,6 +384,7 @@ class KnowledgeService(KnowledgeIndex):
                 workspace_id=workspace_id,
                 top_n=int(top_n),
                 device=device,
+                payer=payer,
             )
             self._reranker_compressor = compressor
             self._reranker_calibrated = calibrated

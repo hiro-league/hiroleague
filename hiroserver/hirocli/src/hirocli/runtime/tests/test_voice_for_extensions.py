@@ -31,13 +31,14 @@ from hiro_channel_sdk.extension import (
 )
 from hirocli.domain.config import Config
 from hirocli.domain.extensions import list_paired_extensions, start_extension_pairing
-from hirocli.domain.preferences import VoiceProfile, WorkspacePreferences
+from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.request_handler import CALLER_DEVICE, CALLER_EXTENSION, RequestHandler
 from hirocli.runtime.tests.test_ai_for_extensions import _free_port, _Sink, _wait_for
 from hirocli.runtime.uses_for_extensions import USES_REQUEST_HANDLERS
 from hirocli.runtime.voice_for_extensions import VOICE_REQUEST_HANDLERS
+from hirocli.services.ai_ask import gate
 from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import engine
 from hirocli.services.voice.kit import Speech
@@ -71,11 +72,13 @@ def test_an_extension_speaks_with_its_uses_profile_from_the_cache_the_second_tim
 ) -> None:
     said: list[tuple[str, str]] = []
 
-    async def fake_synthesize(path: Path, profile: VoiceProfile, text: str) -> Speech:
-        said.append((profile.voice, text))
+    # Google's side is faked; the AI gate counts the clip as it would a real one.
+    async def fake_speak(text: str, *, api_key: str, model: str, voice: str, style: str) -> Speech:
+        said.append((voice, text))
         return Speech(_tone(0.4), 24000, 0.4, 0.0015, False, tokens_in=6)
 
-    monkeypatch.setattr(engine, "synthesize", fake_synthesize)
+    monkeypatch.setattr(engine.gemini_speech, "speak", fake_speak)
+    monkeypatch.setattr(engine, "api_key", lambda path, provider: "test-key")
 
     async def scenario() -> None:
         workspace = tmp_path / "ws"
@@ -109,6 +112,7 @@ def test_an_extension_speaks_with_its_uses_profile_from_the_cache_the_second_tim
         assert said == [("puck", "Someone is at the door")]
 
         # Only the paid clip is counted: speech, from home, its use and label.
+        gate.flush()
         rows = read_rows(workspace, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))
         assert [(r["kind"], r["source"], r["use_id"], r["label"], r["requests"]) for r in rows] == [
             ("speech", "home", "speak", "Front door", 1)

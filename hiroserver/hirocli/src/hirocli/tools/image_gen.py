@@ -9,6 +9,7 @@ profile > ``llm.default_image_gen``).
 from __future__ import annotations
 
 import base64
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -109,13 +110,18 @@ class GenerateImageTool(Tool):
             steps=kwargs.get("steps"),
             seed=kwargs.get("seed"),
         )
-        result = service.generate_sync(
-            final_prompt,
-            model=resolved.model_id.split(":", 1)[1],
-            steps=resolved.steps,
-            size=resolved.size,
-            seed=resolved.seed,
-        )
+        started = time.monotonic()
+        try:
+            result = service.generate_sync(
+                final_prompt,
+                model=resolved.model_id.split(":", 1)[1],
+                steps=resolved.steps,
+                size=resolved.size,
+                seed=resolved.seed,
+            )
+        except Exception:
+            _count_failed(workspace_path, resolved, started)
+            raise
         return _to_tool_result(workspace_path, result, resolved, final_prompt)
 
     async def execute_async(self, **kwargs: Any) -> Any:
@@ -142,13 +148,18 @@ class GenerateImageTool(Tool):
             steps=kwargs.get("steps"),
             seed=kwargs.get("seed"),
         )
-        result = await service.generate(
-            final_prompt,
-            model=resolved.model_id.split(":", 1)[1],
-            steps=resolved.steps,
-            size=resolved.size,
-            seed=resolved.seed,
-        )
+        started = time.monotonic()
+        try:
+            result = await service.generate(
+                final_prompt,
+                model=resolved.model_id.split(":", 1)[1],
+                steps=resolved.steps,
+                size=resolved.size,
+                seed=resolved.seed,
+            )
+        except Exception:
+            _count_failed(workspace_path, resolved, started)
+            raise
         return _to_tool_result(workspace_path, result, resolved, final_prompt)
 
 
@@ -194,31 +205,43 @@ def _prepare(
             "Image-generation service unavailable for this workspace. "
             "Check the cloudflare API token and account id."
         )
+    from ..services.ai_ask.gate import check
+
+    check(workspace_path, _payer(prefs, resolved), "api")  # GateLimitReached: the image profile's limit is used
     return service, resolved, compose_image_prompt(resolved, prompt)
+
+
+def _payer(prefs: Any, resolved: Any) -> Any:
+    from ..services.ai_ask.gate import profile_payer
+
+    return profile_payer(prefs, "image", resolved.profile_id, "image_generation")
+
+
+def _count_failed(workspace_path: Path, resolved: Any, started: float) -> None:
+    from ..domain.preferences import load_preferences
+    from ..services.ai_ask.gate import record
+
+    record(workspace_path, _payer(load_preferences(workspace_path), resolved), kind="image", model_id=resolved.model_id,
+           billing="api", ms=int((time.monotonic() - started) * 1000), result="failed")
 
 
 def _to_tool_result(workspace_path: Path, result, resolved, final_prompt: str) -> GenerateImageResult:
     from ..domain.model_catalog import get_model_catalog
-    from ..services.ai_usage import HIRO_SOURCE, UsageCall, record
+    from ..domain.preferences import load_preferences
+    from ..services.ai_ask.gate import record
 
     estimate = get_model_catalog().estimate_image_gen_cost(
         model_id=resolved.model_id, steps=result.steps,
     )
-    # Phase 7b: every image made is counted in the core's AI usage (record never raises).
-    provider, _, model = resolved.model_id.partition(":")
+    # Through the AI gate: every image made is counted under its image profile (record never raises).
     record(
         workspace_path,
-        UsageCall(
-            kind="image",
-            source=HIRO_SOURCE,
-            use="image_generation",
-            profile_id=resolved.profile_id or "",  # an image profile; profile_usage reads questions only
-            profile_name=resolved.profile_id or "",
-            provider=provider,
-            model=model,
-            ms=int(result.elapsed_ms or 0),
-            cost=float(estimate.estimated_total or 0.0) if estimate.pricing_available else 0.0,
-        ),
+        _payer(load_preferences(workspace_path), resolved),
+        kind="image",
+        model_id=resolved.model_id,
+        billing="api",
+        ms=int(result.elapsed_ms or 0),
+        cost=float(estimate.estimated_total or 0.0) if estimate.pricing_available else None,
     )
     return GenerateImageResult(
         image_base64=base64.b64encode(result.image_bytes).decode("ascii"),

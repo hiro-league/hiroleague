@@ -1,47 +1,147 @@
-"""An AI profile's limits (Phase 7a), read from the core's AI usage (Phase 7b: ``services/ai_usage``).
+"""A profile's limits (Phase 7a), read from the core's AI usage (Phase 7b: ``services/ai_usage``).
 
 ``max_cost_day`` (USD over the home's day; API models) and ``max_per_hour`` (asks in the current
 clock hour; plan and local models). The home's day is the server machine's local day (the core has
 no separate home time zone). The counts themselves live in ``ai_calls`` (``ai_usage.store``).
 
-The same limits hold for an app's asks (``runner.py``) and for Hiro's own jobs (``JobLimits``, handed to the job
-resolvers in ``domain/preferences/resolvers.py``): a profile at its limit is passed over for its fallback.
+The same limits hold for an app's asks (``runner.py``), for Hiro's own jobs (``JobLimits``, handed to the job
+resolvers in ``domain/preferences/resolvers.py``) and for every call the gate counts (``gate.py``): a profile at its
+limit is passed over for its fallback, or its call is refused. AI profiles hold both limits; voice, embedding, rerank
+and image profiles hold ``max_cost_day``.
+
+``UsageMeter`` keeps what each profile spent in memory, so a limit read before a call costs nothing: it reads
+``ai_calls`` once, then adds each call the gate counts, and reads again after ``METER_REFRESH_S`` (calls other
+processes counted: the CLI, an import) or when the hour or the day turns.
 """
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from hiro_commons.log import Logger
 
-from ...domain.preferences import AiProfile
-from ..ai_usage.store import ProfileUsage, hour_start, profile_usage
+from ..ai_usage.store import ProfileUsage, UsageCall, hour_key, hour_start, local_day_start, profile_usage
 
 log = Logger.get("AI.LIMITS")
 
 AskKind = str  # "api" | "local" | "plan"
+
+# The kinds of profile, and the calls of each that its limits read (ai_calls.kind).
+PROFILE_KINDS: dict[str, tuple[str, ...]] = {
+    "ai": ("question",),
+    "voice": ("speech",),
+    "embedding": ("embedding",),
+    "rerank": ("rerank",),
+    "image": ("image",),
+}
+METER_REFRESH_S = 30.0
+
+# Waits for the counts already handed to the gate's writer (``gate.flush``), so a read of ai_calls holds them: the
+# gate sets it. Fix: a read right after a count could miss it while the writer had not written it yet.
+_settle_counts: Callable[[], None] | None = None
+
+
+def settle_counts_before_reads(settle: Callable[[], None]) -> None:
+    global _settle_counts
+    _settle_counts = settle
 
 # The profiles each of Hiro's jobs passes over now, by (workspace, job, profile id): a profile at its limit is said
 # once when the job starts passing it over and once when it answers the job again, not on every call.
 _PASSED_OVER: set[tuple[str, str, str]] = set()
 
 
-def why_limited(
-    profile: AiProfile, kind: AskKind, usage: ProfileUsage, now: datetime | None = None
-) -> str | None:
-    """Why the profile can't ask now, in words; None when it can."""
+def why_limited(profile: Any, kind: AskKind, usage: ProfileUsage, now: datetime | None = None) -> str | None:
+    """Why the profile can't ask now, in words; None when it can. ``profile``: any kind of profile; one without
+    ``max_per_hour`` (a voice, embedding, rerank or image profile) has the day's dollars only."""
     now = now or datetime.now(UTC)
-    if kind == "api" and profile.max_cost_day is not None and usage.cost_today >= profile.max_cost_day:
-        return f"its ${profile.max_cost_day:g} for today is used (again after midnight)"
-    if kind in ("plan", "local") and profile.max_per_hour is not None and usage.asks_this_hour >= profile.max_per_hour:
+    max_cost_day = getattr(profile, "max_cost_day", None)
+    max_per_hour = getattr(profile, "max_per_hour", None)
+    if kind == "api" and max_cost_day is not None and usage.cost_today >= max_cost_day:
+        return f"its ${max_cost_day:g} for today is used (again after midnight)"
+    if kind in ("plan", "local") and max_per_hour is not None and usage.asks_this_hour >= max_per_hour:
         again = (hour_start(now) + timedelta(hours=1)).astimezone()
-        return f"its {profile.max_per_hour} asks this hour are used (again at {_clock(again)})"
+        return f"its {max_per_hour} asks this hour are used (again at {_clock(again)})"
     return None
 
 
-def has_limits(profile: AiProfile) -> bool:
-    return profile.max_cost_day is not None or profile.max_per_hour is not None
+def has_limits(profile: Any) -> bool:
+    return getattr(profile, "max_cost_day", None) is not None or getattr(profile, "max_per_hour", None) is not None
+
+
+@dataclass
+class _Seen:
+    read_at: float
+    day: str
+    hour: str
+    usage: ProfileUsage
+
+
+class UsageMeter:
+    """What each profile of one workspace spent today and asked this hour (module notes). Thread-safe."""
+
+    def __init__(self, workspace_path: Path) -> None:
+        self._workspace_path = workspace_path
+        self._lock = threading.Lock()
+        self._seen: dict[tuple[str, str], _Seen] = {}
+
+    def seen(self, profile_kind: str, profile_id: str, now: datetime | None = None) -> ProfileUsage:
+        """The profile's usage now. Reads ``ai_calls`` (a short SQLite read) only when it holds nothing fresh."""
+        now = now or datetime.now(UTC)
+        day, hour = hour_key(local_day_start(now)), hour_key(now)
+        key = (profile_kind, profile_id)
+        with self._lock:
+            held = self._seen.get(key)
+            if held is not None and held.day == day and held.hour == hour and time.monotonic() - held.read_at < METER_REFRESH_S:
+                return held.usage
+        if _settle_counts is not None:
+            _settle_counts()
+        usage = profile_usage(self._workspace_path, profile_id, now, kinds=PROFILE_KINDS[profile_kind])
+        with self._lock:
+            self._seen[key] = _Seen(time.monotonic(), day, hour, usage)
+        return usage
+
+    def add(self, profile_kind: str, call: UsageCall) -> None:
+        """A call the gate counts, added to what its profile spent (read again later from ``ai_calls``)."""
+        if not call.profile_id or call.result == "failed" or profile_kind not in PROFILE_KINDS:
+            return
+        with self._lock:
+            held = self._seen.get((profile_kind, call.profile_id))
+            if held is None:
+                return  # nothing held: the next read takes it from ai_calls
+            held.usage = ProfileUsage(
+                asks_today=held.usage.asks_today + call.requests,
+                cost_today=held.usage.cost_today + float(call.cost or 0.0),
+                asks_this_hour=held.usage.asks_this_hour + call.requests,
+            )
+
+
+_METERS: dict[str, UsageMeter] = {}
+_METERS_LOCK = threading.Lock()
+
+
+def meter_for(workspace_path: Path) -> UsageMeter:
+    """The workspace's meter in this process."""
+    try:
+        key = str(workspace_path.resolve())
+    except OSError:
+        key = str(workspace_path)
+    with _METERS_LOCK:
+        meter = _METERS.get(key)
+        if meter is None:
+            meter = _METERS[key] = UsageMeter(workspace_path)
+        return meter
+
+
+def forget_meters() -> None:
+    """Drop every meter (tests: each starts from ai_calls)."""
+    with _METERS_LOCK:
+        _METERS.clear()
 
 
 class JobLimits:
@@ -58,12 +158,12 @@ class JobLimits:
         self.job = job
         self.passed_over: list[str] = []
 
-    def __call__(self, profile_id: str, profile: AiProfile, kind: AskKind) -> str | None:
+    def __call__(self, profile_id: str, profile: Any, kind: AskKind) -> str | None:
         """Why ``profile`` can't run this job now, in words; None when it can."""
         if not has_limits(profile):
             return None
         try:
-            seen = profile_usage(self._workspace_path, profile_id)
+            seen = meter_for(self._workspace_path).seen("ai", profile_id)
         except Exception as exc:  # a limit we can't read must not stop Hiro's work (as an app's ask); it's logged
             log.error(f"❌ AI usage unreadable — {profile.label}", job=self.job, error=str(exc), exc_info=True)
             return None

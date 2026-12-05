@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -282,7 +283,7 @@ class VoiceDesignTool(Tool):
         gender: str | None = None,
         workspace: str | None = None,
     ) -> VoiceDesignResult:
-        from ..services.ai_usage import HIRO_SOURCE, UsageCall, record_async
+        from ..services.ai_ask.gate import Payer, record, spending
         from ..services.voice import VoiceError, gemini_speech
         from ..services.voice.engine import encode, keep, remember_sample
         from ..services.voice.kit import Speech
@@ -295,14 +296,14 @@ class VoiceDesignTool(Tool):
             raise VoiceError("Say who is speaking in 10 to 2,000 characters.", 400)
         if gender and gender not in ("female", "male"):
             raise VoiceError("gender must be female or male.", 400)
+        started = time.monotonic()
         voice, (pcm, rate), cost = await gemini_speech.design(_gemini_key(path), name, description, language or None, gender or None)
+        # Through the AI gate: counted (no voice profile yet, so no limit), the voice's name as its label.
+        with spending(label=name):
+            record(path, Payer("design_voice", ""), kind="speech", model_id=f"google:{gemini_speech.DESIGN_MODEL}",
+                   billing="api", ms=int((time.monotonic() - started) * 1000), cost=cost)
         clip = keep(await encode(Speech(pcm, rate, len(pcm) / 2 / rate, cost, True)))
         remember_sample(path, voice["id"], clip.ogg)
-        await record_async(
-            path,
-            UsageCall(kind="speech", source=HIRO_SOURCE, use="design_voice", provider="google",
-                      model=gemini_speech.DESIGN_MODEL, label=name, cost=cost or 0.0, unpriced=int(cost is None)),
-        )
         log.info(f"✅ Voice designed — {name}", voice_id=voice["id"], cost=cost)
         return VoiceDesignResult(voice=voice, clip=_clip_out(clip))
 
@@ -394,8 +395,11 @@ class VoiceTryTool(Tool):
 
         _wid, path = _workspace(workspace)
         pid, profile = await asyncio.to_thread(_tried_profile, path, profile_id, draft)
-        clip = await voice.try_it(path, profile, text)
-        await voice.count(path, clip, profile_id="" if pid == DRAFT_ID else pid, profile=profile, source="hiro", use="try_it")
+        from ..services.ai_ask.gate import Payer
+
+        # Through the AI gate: a saved profile within its limit; a draft has none. Counted as Try it.
+        payer = Payer("try_it", "voice", "" if pid == DRAFT_ID else pid, profile.label)
+        clip = await voice.try_it(path, profile, text, payer)
         return VoiceTryResult(clip=_clip_out(clip))
 
 

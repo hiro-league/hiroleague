@@ -308,7 +308,7 @@ def test_a_kids_ask_to_the_home_is_for_the_kid(family: SimpleNamespace) -> None:
     person, and the app answers by that person's rights."""
     from hiro_channel_sdk.constants import FOR_PERSON
 
-    from hirocli.services.ai_usage.from_ledger import usage_person
+    from hirocli.services.ai_ask.gate import usage_person
     from hirocli.tools.extension_state import _for_whom
 
     token = usage_person.set(family.mark.person_id)

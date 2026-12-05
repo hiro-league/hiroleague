@@ -8,6 +8,7 @@ bytes (the control server's ``PUT /packages``) and is named by its id.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 from hiro_commons.log import Logger
 
 from ..domain import installs
-from ..domain.hiro_home import app_folder
+from ..domain.hiro_home import AppFolder, app_folder
 from ..domain.packages import PackageRefused
 from ..domain.workspace import resolve_workspace
 from ..runtime import stories
@@ -76,8 +77,19 @@ def install_row(row: installs.Install) -> dict[str, Any]:
         "key": row.key, "title": row.title, "version": row.version, "port": row.port, "state": row.state,
         "step": row.step, "service": row.service, "running": app_system.is_running(row.service),
         "folder": str(folder.root), "data": str(folder.data), "installed_at": row.installed_at,
-        "approved": [i.model_dump() for i in row.consent],
+        "approved": [i.model_dump() for i in row.consent], "command": row.command,
+        "repair": repair_command(row, folder),
     }
+
+
+def repair_command(row: installs.Install, folder: AppFolder) -> str:
+    """The command that runs the system part again for an app whose account isn't in the layout it makes today (Linux:
+    the app in the core's group); "" when there is nothing to repair."""
+    from .. import app_system
+
+    if sys.platform != "linux" or not row.account or not app_system.linux_in_core_group(folder.data, row.account):
+        return ""
+    return f"hiro extension repair {row.key}"
 
 
 class ExtensionInstallSheetTool(Tool):

@@ -96,6 +96,19 @@ def _logs_stay_out_of_real_workspaces():
                     "(tmp_path) instead.")
 
 
+@pytest.fixture(autouse=True)
+def _ai_counts_stay_with_their_test():
+    """After every test: the AI gate's counts are written (into that test's folder), and no test reads another's
+    usage from the in-memory meter."""
+    yield
+    import sys
+
+    gate = sys.modules.get("hirocli.services.ai_ask.gate")
+    if gate is not None:  # only tests that used the gate pay for this
+        gate.flush()
+        sys.modules["hirocli.services.ai_ask.usage"].forget_meters()
+
+
 def pytest_configure(config) -> None:
     """In a pytest-xdist worker, ignore SIGINT, as scripts/run-tests.sh does for the main process.
 

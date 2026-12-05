@@ -85,6 +85,10 @@ export type InstallRow = {
   data: string;
   installed_at: string;
   approved: { permission: string; subject: string }[];
+  /** The program its service runs. */
+  command: string;
+  /** The administrator command that puts its account in the layout an install makes today ("" when it is). */
+  repair: string;
 };
 
 export type ExtensionListData = {

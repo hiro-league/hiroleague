@@ -12,7 +12,8 @@
   ``busy`` at once — never passed to the fallback (a busy plan must not turn into paid calls);
 - runs at most ``at_once`` asks per profile together (an in-process semaphore), and one ask at a
   time per local server (they share the PC's GPU);
-- counts every ask in the core's AI usage (Phase 7b, ``ai_usage``): an answered one for the profile
+- counts every ask in the core's AI usage (Phase 7b, ``ai_usage``, through the gate's ``count``, so the profile's
+  meter sees it at once): an answered one for the profile
   that answered (``ok``, or ``fell back`` when an earlier profile was passed over), an unanswered one
   as ``failed`` for the use's profile; with the person and label the asker sent. Busy and Try it on a
   draft aren't counted.
@@ -43,8 +44,9 @@ from hiro_commons.logging_foundation import story
 from ...domain.credential_store import CredentialStore
 from ...domain.preferences import AI_MAX_FALLBACKS, AiProfile, LocalServerSettings, WorkspacePreferences
 from ...domain.workspace import workspace_id_for_path
-from ..ai_usage import HIRO_SOURCE, UsageCall, profile_usage, record_async
+from ..ai_usage import HIRO_SOURCE, UsageCall
 from . import local_servers, usage
+from .gate import count_async
 from .errors import AskError, ProviderFailed
 from .providers import ChatModelProvider, ProviderCall, ProviderResult, answer_on_plan, elapsed_ms
 from .targets import AskTarget, resolve_target
@@ -216,7 +218,7 @@ class AskRunner:
                 request, pid, profiles[pid], first.get("provider", ""), first.get("model", ""), first.get("billing", ""), "failed"
             )
             # The time every profile tried took (as HomeHiro's usage counted it).
-            await record_async(self._workspace_path, replace(failed, ms=_tries_ms(walk)))
+            await count_async(self._workspace_path, replace(failed, ms=_tries_ms(walk)))
         log.warning(
             f"⚠️ AI ask not answered — {request.who or 'someone'} · {request.use or pid} · {code}",
             notes=walk.notes,
@@ -251,7 +253,7 @@ class AskRunner:
             return None
         if pid != DRAFT_PROFILE_ID:
             try:
-                seen_usage = await asyncio.to_thread(profile_usage, self._workspace_path, pid)
+                seen_usage = await asyncio.to_thread(usage.meter_for(self._workspace_path).seen, "ai", pid)
             except Exception as exc:  # a limit we can't read must not stop the ask; it's logged
                 log.error(f"❌ AI usage unreadable — {label}", error=str(exc), exc_info=True)
                 seen_usage = None
@@ -309,12 +311,12 @@ class AskRunner:
             raise AskError(AI_ERROR_BUSY, exc.message, notes=walk.notes, tries=walk.tries) from exc
         ms = elapsed_ms(started)
         if pid != DRAFT_PROFILE_ID:
-            # Answered after passing over earlier profiles = "fell back" (record_async never raises).
+            # Answered after passing over earlier profiles = "fell back" (counting never raises).
             call = _usage_call(
                 request, pid, profile, target.provider_id, result.model or target.model_name, target.kind,
                 "fell back" if walk.tries else "ok",
             )
-            await record_async(
+            await count_async(
                 self._workspace_path,
                 replace(
                     call,

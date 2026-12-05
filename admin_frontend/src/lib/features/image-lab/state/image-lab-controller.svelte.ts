@@ -137,7 +137,9 @@ export function createImageLabController() {
           size: null,
           style_prefix: stylePrefix,
           style_suffix: styleSuffix,
-          seed
+          seed,
+          // The Lab doesn't edit the daily limit: overwriting a recipe keeps the one it has.
+          max_cost_day: profiles[id]?.max_cost_day ?? null
         }
       });
       notify('success', `Saved recipe "${id}".`);

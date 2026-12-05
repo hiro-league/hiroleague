@@ -12,14 +12,13 @@ too (Phase 7b step 5): the graph's tts node calls ``engine.synthesize`` and ``au
 
 from .engine import Clip, cache_stats, kept, sample, speak, try_it
 from .net import VoiceError
-from .profiles import NoVoiceProfile, count, extension_rows, line, pick
+from .profiles import NoVoiceProfile, extension_rows, line, pick
 
 __all__ = [
     "Clip",
     "NoVoiceProfile",
     "VoiceError",
     "cache_stats",
-    "count",
     "extension_rows",
     "kept",
     "line",

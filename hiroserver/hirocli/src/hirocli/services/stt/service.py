@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from hiro_commons.log import Logger
 
@@ -56,7 +58,14 @@ class STTService:
         self,
         providers: list[STTProvider] | None = None,
         default_model: str | None = None,
+        *,
+        workspace_path: Path | None = None,
+        catalog_providers: dict[str, str] | None = None,
     ) -> None:
+        # The AI gate counts each transcription in this workspace's AI usage (none: a test, nothing counted), under
+        # the catalog's provider id for each provider's name ("gemini" speaks for the catalog's "google").
+        self._workspace_path = workspace_path
+        self._catalog_providers = dict(catalog_providers or {})
         # Keep accepted providers visible so factory tests can verify credential injection.
         self.providers: list[STTProvider] = []
         self._model_to_provider: dict[str, STTProvider] = {}
@@ -111,9 +120,13 @@ class STTService:
         *,
         model: str | None = None,
         mime_type: str = "audio/mp4",
+        audio_seconds: float | None = None,
         **kwargs: object,
     ) -> TranscriptionResult:
         """Transcribe audio and return the transcript + usage metadata.
+
+        ``audio_seconds``: the clip's length when the caller knows it, for a model priced by the second (counted
+        in AI usage by the gate; not sent to the provider).
 
         ``source`` may be:
           - A URL (``http://`` or ``https://``)
@@ -157,9 +170,15 @@ class STTService:
         )
         audio_bytes = _resolve_audio_bytes(source)
         log.debug("Audio bytes resolved", byte_count=len(audio_bytes))
-        result = await provider.transcribe(
-            audio_bytes, model=effective_model, mime_type=mime_type, **kwargs,
-        )
+        started = time.monotonic()
+        try:
+            result = await provider.transcribe(
+                audio_bytes, model=effective_model, mime_type=mime_type, **kwargs,
+            )
+        except Exception:
+            self._count(provider, effective_model, started, audio_seconds, None, failed=True)
+            raise
+        self._count(provider, effective_model, started, audio_seconds, result)
         log.info(
             "Transcribe result",
             model=effective_model,
@@ -167,6 +186,39 @@ class STTService:
             is_empty=not result.text.strip(),
         )
         return result
+
+    def _count(
+        self,
+        provider: STTProvider,
+        model: str,
+        started: float,
+        audio_seconds: float | None,
+        result: TranscriptionResult | None,
+        *,
+        failed: bool = False,
+    ) -> None:
+        """One transcription through the AI gate: counted (no profile: speech-to-text has none, so no limit)."""
+        if self._workspace_path is None:
+            return
+        from ..ai_ask.gate import Payer, record
+
+        catalog_id = f"{self._catalog_providers.get(provider.name, provider.name)}:{model}"
+        usage = (result.usage_metadata if result is not None else None) or {}
+        audio_tokens, output_tokens = int(usage.get("audio_tokens") or 0), int(usage.get("output_tokens") or 0)
+        cost: float | None = 0.0
+        if not failed:
+            from ...domain.model_catalog import get_model_catalog
+
+            estimate = get_model_catalog().estimate_stt_usage_cost(
+                provider_id=catalog_id.partition(":")[0], model_id=catalog_id,
+                audio_seconds=float(audio_seconds or 0.0), audio_tokens=audio_tokens, output_tokens=output_tokens,
+            )
+            cost = estimate.estimated_total if estimate.pricing_available else None
+        record(
+            self._workspace_path, Payer("voice_notes", ""), kind="transcription", model_id=catalog_id,
+            tokens_in=audio_tokens, tokens_out=output_tokens, ms=int((time.monotonic() - started) * 1000),
+            cost=cost, result="failed" if failed else "ok",
+        )
 
     def transcribe_sync(self, source: str, **kwargs: object) -> "TranscriptionResult":
         """Synchronous wrapper — safe to call from a tool or non-async context.

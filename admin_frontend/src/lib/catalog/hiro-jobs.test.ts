@@ -144,7 +144,7 @@ describe("Hiro's jobs (Phase 7b step 5)", () => {
       }))
     ).toBe('OpenAI · GPT · thinking: model default');
     expect(
-      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '' })
+      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '', max_cost_day: null })
     ).toBe('google · gemini-3.8-flash-tts · Kore');
   });
 });

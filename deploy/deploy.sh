@@ -36,6 +36,10 @@
 # Needs: uv, node + npm, curl; the sudoers line and the root helper from the deploy guide
 #   (hiro-docs mintdocs/build/local-build/server-deploy.mdx).
 set -euo pipefail
+# Fix: the push hook runs this with the login's umask (002 on Ubuntu), which left the releases, their Python and the
+# channels writable by the deploy user's group, so an account in that group could change the core's code (Simone,
+# Dec 5, 2026). What the deploy makes is writable by the deploy user alone, and readable by all.
+umask 022
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HIRO_HOME="${HIRO_HOME:-/opt/hiroleague}"
@@ -163,6 +167,13 @@ switch_current() {  # $1 = release folder; atomic: a new link renamed over the o
   ln -sfn "$1" "${CURRENT}.new"
   mv -Tf "${CURRENT}.new" "$CURRENT"
 }
+
+# The core's code, writable by the deploy user alone: the releases, their Python, uv and the channels, as earlier
+# deploys left them too (made under the login's group-writable umask). Only what this user owns: a dedicated service
+# user's own files in the channels (its uv cache) stay its own.
+if ! find "${HIRO_HOME}/releases" "${HIRO_HOME}/python" "${HIRO_HOME}/bin" "$CHANNELS" -user "$(id -u)"      -perm /022 ! -type l -exec chmod go-w {} +; then
+  say "warning: some of the core's code in ${HIRO_HOME} may still be writable by others (see find's words above)"
+fi
 
 # --- First deploy: no service yet -------------------------------------------------------------
 if ! "$SYSTEMCTL" cat "$UNIT" >/dev/null 2>&1; then

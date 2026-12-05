@@ -11,7 +11,6 @@ own copy holds them and its next save keeps them. With no core running, the file
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from pathlib import Path
 from threading import RLock
@@ -32,6 +31,7 @@ from hirocli.domain.preferences import (
     save_preferences,
 )
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
+from hirocli.domain.workspace_server_client import STARTING_CORE_WAIT_S, core_runs_elsewhere
 from hirocli.domain.preferences.io import check_embedder_transition
 
 log = Logger.get("PREFERENCES")
@@ -41,7 +41,6 @@ T = TypeVar("T")
 # The tool the core runs a handed-over change with (tools/preferences.py), and how long a change waits for the port
 # of a core that is starting (its pid is written before its port listens).
 UPDATE_TOOL = "preferences_update"
-PORT_WAIT_S = 30.0
 
 
 class PreferencePathError(ValueError):
@@ -214,16 +213,6 @@ def _cleaned(edits: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
-def core_runs_elsewhere(workspace_path: Path) -> bool:
-    """A core runs for this workspace, in another process than this one."""
-    from hiro_commons.process import is_running, read_pid
-
-    from hirocli.constants import PID_FILENAME
-
-    pid = read_pid(workspace_path, PID_FILENAME)
-    return pid is not None and pid != os.getpid() and is_running(pid)
-
-
 def _hand_to_core(workspace_path: Path, edits: dict[str, Any]) -> None:
     """The change, made by the running core (its one writer). A core that is starting gets a while to open its port.
     Its refusal (an unknown path, a value that doesn't validate) is raised in its words."""
@@ -231,7 +220,7 @@ def _hand_to_core(workspace_path: Path, edits: dict[str, Any]) -> None:
 
     paths = sorted(edits)
     try:
-        post_invoke_sync(workspace_path, UPDATE_TOOL, {"edits": to_jsonable_python(edits)}, wait_seconds=PORT_WAIT_S)
+        post_invoke_sync(workspace_path, UPDATE_TOOL, {"edits": to_jsonable_python(edits)}, wait_seconds=STARTING_CORE_WAIT_S)
     except RuntimeError as exc:  # the words of a refusal, a core not answering or a token it can't read
         raise PreferencePathError(f"The running Hiro didn't take the change: {exc}") from exc
     log.info("✅ Preferences handed to the running core — its one writer", paths=paths)

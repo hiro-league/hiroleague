@@ -2,7 +2,8 @@
 
 The engine (``hiro_memory.graph``) reads no preferences and builds no models: this factory resolves
 the model tiers from their AI profiles, the shared knowledge embedder and the graph reranker, and
-hands them in, with the core's AI-usage counting.
+hands them in. Each is made by the AI gate (``services/ai_ask/gate.py``), which checks and counts every call;
+the engine's own usage hooks only trace (the ledger's Graph Runs rows).
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from hiro_memory.graph.ingest_ledger import (
 from hiro_memory.graph.ledger_tracer import record_rerank_usage
 from graphiti_core.llm_client.config import ModelSize
 
-from hirocli.domain.model_factory import build_chat_model_from_tuning, with_structured_output_compat
+from hirocli.domain.model_factory import with_structured_output_compat
 from hirocli.domain.preferences import (
     ModelTuning,
     ResolvedModel,
@@ -39,8 +40,8 @@ from hirocli.domain.preferences import (
     resolve_graphiti_extraction_model,
     resolve_graphiti_small_model,
 )
+from hirocli.services.ai_ask.gate import GateLimitReached, Payer, chat_model, profile_payer
 from hirocli.services.ai_ask.usage import JobLimits
-from hirocli.services.ai_usage.from_ledger import count_graph_llm_usage
 
 if TYPE_CHECKING:
     from graphiti_core.cross_encoder.client import CrossEncoderClient
@@ -54,7 +55,7 @@ log = Logger.get("SVC.KNOWLEDGE.GRAPH.GRAPHITI")
 _RERANK_CANDIDATE_CAP = 512
 
 
-class GraphLimitReached(RuntimeError):
+class GraphLimitReached(GateLimitReached):
     """Every AI profile the graph's job could run on is at its limit: the call is refused, and the work that
     asked it stops. A memory window isn't marked as stored, so a later turn or the idle sweep tries it again."""
 
@@ -123,31 +124,35 @@ def graph_limit_words(workspace_path: Path) -> str | None:
     return limits.words() if resolved is None and limits.stopped else None
 
 
-def _graph_usage_sink(workspace_path: Path, observe: bool) -> UsageSink:
-    """The graph LLM client's usage hook (Phase 7b): inside an ingest episode with observability on, the
-    episode's ledger row carries the call (and AI usage counts that row); otherwise AI usage counts the
-    call itself, so the observability tier never hides what the graph costs."""
-    return partial(_on_graph_usage, workspace_path, observe)
+def _graph_usage_sink(observe: bool) -> UsageSink | None:
+    """The graph LLM client's usage hook: inside an ingest episode with observability on, the episode's ledger row
+    traces the call. Counting is the gate's (``_model_builder``), so the observability tier never hides a cost."""
+    return partial(_on_graph_usage) if observe else None
 
 
-def _on_graph_usage(workspace_path: Path, observe: bool, usage: GraphitiLLMUsage) -> None:
-    if observe and current_ingest_episode.get() is not None:
+def _on_graph_usage(usage: GraphitiLLMUsage) -> None:
+    if current_ingest_episode.get() is not None:
         record_episode_llm_usage(usage)
-        return
-    count_graph_llm_usage(workspace_path, usage)
 
 
 def _model_builder(
     workspace_path: Path, workspace_id: str | None, credential_store: "CredentialStore | None"
 ) -> Any:
+    """The graph's chat models, made by the AI gate: each call counted under the AI profile of the graph's chain that
+    runs that model (the same model may sit in two profiles: the first of the chain's)."""
+    from hirocli.domain.preferences.jobs import profile_for_call
+    from hirocli.runtime.preferences_runtime import preferences_runtime_for
+
     def build(spec: GraphitiModelSpec) -> Any:
-        return build_chat_model_from_tuning(
+        found = profile_for_call(preferences_runtime_for(workspace_path).current, "graph", spec.model_id)
+        payer = Payer("graph", "ai", *(found or ("", "")))
+        return chat_model(
+            workspace_path,
             spec.model_id,
-            workspace_path=workspace_path,
-            workspace_id=workspace_id,
+            payer,
             tuning=spec.tuning,
+            workspace_id=workspace_id,
             credential_store=credential_store,
-            callbacks=[],
         )
 
     return build
@@ -209,7 +214,10 @@ def build_graph_service(
             "Profiles → Uses before building the graph."
         )
     backend = resolve_knowledge_embedder(
-        workspace_path, embedder_model_id, credential_store=credential_store
+        workspace_path,
+        embedder_model_id,
+        payer=profile_payer(prefs, "embedding", prefs.graph.embedder_profile, "graph"),
+        credential_store=credential_store,
     )
 
     # Observability tier gates every usage sink: at ``off`` we wire NONE of them, so the
@@ -234,9 +242,7 @@ def build_graph_service(
         # Route per-call usage into the active ingest episode (no-op outside
         # ingest, so retrieval/memory paths are unaffected). An explicit
         # ``on_usage`` still overrides for callers that want their own sink.
-        # Phase 7b: AI usage counts every graph LLM call whatever the observability tier (it is
-        # tracing detail, not counting); see _graph_usage_sink.
-        on_usage=on_usage or _graph_usage_sink(workspace_path, observe),
+        on_usage=on_usage or _graph_usage_sink(observe),
     )
     embedder = GraphitiEmbedderClient(
         backend, on_embed=record_episode_embed if observe else None
@@ -266,6 +272,7 @@ def build_graph_service(
                     top_n=_RERANK_CANDIDATE_CAP,  # rank ALL candidates; SearchConfig.limit cuts
                     device=reranker_profile.device if reranker_profile is not None else None,
                     credential_store=credential_store,
+                    payer=profile_payer(prefs, "rerank", graph.reranker.profile, "graph"),
                 )
                 # Report rerank usage into the active recall accumulator so the ``rerank``
                 # ledger node carries model + processed tokens and prices via the catalog

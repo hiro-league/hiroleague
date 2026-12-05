@@ -90,7 +90,7 @@ async def test_knowledge_graph_writes_ledger_rows_for_standalone_run(
             return AIMessage(content="Ledger answer.")
 
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_args, **_kwargs: FakeModel(),
     )
     monkeypatch.setattr(
@@ -160,7 +160,7 @@ async def test_knowledge_graph_nests_under_parent_run_without_aggregate_row(
             return AIMessage(content="Nested answer.")
 
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_args, **_kwargs: FakeModel(),
     )
     monkeypatch.setattr(
@@ -232,7 +232,7 @@ async def test_service_answer_writes_standalone_run_row(
             return AIMessage(content="Service answer.")
 
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_args, **_kwargs: FakeModel(),
     )
     monkeypatch.setattr(

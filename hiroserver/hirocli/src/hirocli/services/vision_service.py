@@ -4,8 +4,9 @@ Model: the "Reading pictures" job's AI profile (``llm.vision_profile``, Phase 7b
 the ``IMAGE_VISION_MODEL`` env var and the hard-coded 0.7 / 4096 tuning). No profile → vision is off
 (logged once). Default prompt: generic description (override with ``IMAGE_ANALYSIS_PROMPT`` env var).
 
-The model is built via ``create_chat_model()`` from the resolved profile (its fallback chain walked,
-first available model wins); it is rebuilt when the resolved profile changes.
+The model is made by the AI gate (``ai_ask.gate.chat_model_for``) from the resolved profile (its fallback chain
+walked, first available model wins), so each call is counted under it; it is rebuilt when the resolved profile
+changes.
 
 Two interfaces:
   - async describe(source, prompt?)  — for the adapter pipeline and async callers
@@ -160,18 +161,15 @@ class VisionService:
         key = (resolved.profile_id, resolved.model_id, resolved.temperature, resolved.max_tokens,
                resolved.thinking, resolved.num_ctx)
         if self._model is None or key != self._model_key:
-            from ..domain.model_factory import create_chat_model
+            from .ai_ask.gate import chat_model_for
 
             store, wid = self._workspace_credential_store()  # type: ignore[misc]  # _resolved checked it
             try:
-                self._model = create_chat_model(
-                    resolved.model_id,
-                    workspace_path=self._workspace_path,  # type: ignore[arg-type]
+                self._model = chat_model_for(
+                    self._workspace_path,  # type: ignore[arg-type]
+                    resolved,
+                    "vision",
                     workspace_id=wid,
-                    temperature=resolved.temperature,
-                    max_tokens=resolved.max_tokens,
-                    thinking=resolved.thinking,
-                    num_ctx=resolved.num_ctx,
                     credential_store=store,
                 )
             except ValueError as exc:

@@ -154,7 +154,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
       "size": null,
       "style_prefix": "",
       "style_suffix": "",
-      "seed": null
+      "seed": null,
+      "max_cost_day": null
     }
   },
   "ai": {
