@@ -95,10 +95,10 @@ def wording_on(workspace_path: Path) -> bool:
 
 def due_event(r: Reminder, moment: Moment, now: datetime, *, person: str, wording: bool) -> Event:
     """The due reminder (or early alert) one of a reminder's moments sends: the person chose its time, so it passes
-    the gate. Late, it says so; it loses its value at the reminder's time (an alert) or some hours after (its time)."""
+    the gate when they asked for the reminder. The character is told when it was due and the time now, and judges
+    whether a delay is worth saying; it loses its value at the reminder's time (an alert) or some hours after."""
     when = when_words(r)
     why = "Early alert" if moment.alert_min else "Due reminder"
-    late = now - moment.at > store.LATE_AFTER
     if moment.alert_min:
         lead = before_words(moment.alert_min)
         plain = f"Reminder: {r.title}, in {lead} ({when})"
@@ -110,19 +110,19 @@ def due_event(r: Reminder, moment: Moment, now: datetime, *, person: str, wordin
         instruction = f"Remind them now of this reminder of theirs: {r.title} ({when}). What it is about, in full: " \
                       f"{r.prompt}"
         loses_value_at = moment.at + store.DUE_KEEPS_VALUE
-    if late:
-        said = human_datetime(moment.at, now)
-        plain += f". This is late: it was due {said}."
-        instruction += f"\nThis is late: it was due {said}, and you couldn't bring it up then. Say so."
+    # No fixed rule for "late": whether the time between matters depends on the reminder, so the character judges it
+    instruction += (f"\nThis was due to be sent {human_datetime(moment.at, now)}; it is now {human_datetime(now, now)}. "
+                    "If the time between matters for this reminder, say so in your own way.")
     carries = {USER: r.user_id, REMINDER_ID: r.id, MOMENT: stamp(moment.at), TEXT: plain, INSTRUCTION: instruction,
                ABOUT: r.title, WHY: why}
     return DUE_REMINDER.event(for_person=person, sending_id=f"reminder:{r.id}:{stamp(moment.at)}", carries=carries,
-                              pressing=r.importance, loses_value_at=loses_value_at, wording=wording and r.follow_up)
+                              pressing=r.importance, loses_value_at=loses_value_at, wording=wording and r.follow_up,
+                              explicit=r.asked_by == "person")
 
 
 def check_in_event(r: Reminder, at: datetime, *, person: str, wording: bool) -> Event:
     """The check-in the reminder agent planned: Hiro chose its moment, so it is held to the limits (unless the
-    reminder's importance is strong). It loses its value a day after its moment."""
+    reminder's importance is strong and the person asked for it). It loses its value a day after its moment."""
     note = r.check_in_note or f"How is it going with {r.title}?"
     instruction = (f"Check in with them about a reminder of theirs. What to ask or say: {note}\n"
                    f"The reminder: {r.title} ({when_words(r)}). In full: {r.prompt}")
@@ -130,7 +130,7 @@ def check_in_event(r: Reminder, at: datetime, *, person: str, wording: bool) -> 
                ABOUT: r.title, WHY: "Reminder check-in"}
     return REMINDER_CHECK_IN.event(for_person=person, sending_id=f"check_in:{r.id}:{stamp(at)}", carries=carries,
                                    pressing=r.importance, loses_value_at=at + store.CHECK_IN_KEEPS_VALUE,
-                                   wording=wording)
+                                   wording=wording, explicit=r.asked_by == "person")
 
 
 def person_name(workspace_path: Path, user_id: int) -> str:

@@ -1166,36 +1166,36 @@
         },
         "gap_hours": {
           "default": 4.0,
-          "description": "The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.",
+          "description": "The least time between two messages Hiro starts to one person. One that comes sooner waits. 0 = no gap.",
           "maximum": 48,
           "minimum": 0,
           "step": 0.5,
-          "title": "Gap between messages Hiro starts, in hours",
+          "title": "Gap between messages Hiro starts, in hours (per person)",
           "type": "number"
         },
         "most_per_day": {
           "default": 8,
-          "description": "Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "description": "Counted for each person, the ones they answered included. Once reached, check-ins wait for the next day. 0 = no limit.",
           "maximum": 100,
           "minimum": 0,
-          "title": "Most messages Hiro starts in a day",
+          "title": "Most messages Hiro starts in a day (per person)",
           "type": "integer"
         },
         "most_unanswered": {
           "default": 3,
-          "description": "Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.",
+          "description": "Messages Hiro started to one person that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.",
           "maximum": 100,
           "minimum": 0,
-          "title": "Most left unanswered in a day",
+          "title": "Most left unanswered in a day (per person)",
           "type": "integer"
         },
         "most_spent": {
           "default": 0.2,
-          "description": "The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "description": "The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.",
           "maximum": 100,
           "minimum": 0,
           "step": 0.01,
-          "title": "Most spent on them in a day, in dollars",
+          "title": "Most spent on them in a day, in dollars (per person)",
           "type": "number"
         }
       },

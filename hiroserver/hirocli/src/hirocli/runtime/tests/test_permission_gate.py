@@ -1,7 +1,8 @@
 """The permission gate's rules (Hiro Row 1 - Mind A, phase 6): in order, the first answer decides, and each reads an
 event's facts and the limits, never its kind by name.
 
-- An event that lost its value is dropped; a moment the person chose passes; strong importance passes.
+- An event that lost its value is dropped; a moment the person chose passes; strong importance passes. Both only for
+  what the person asked for or agreed to: what Hiro thought of by itself (an implicit reminder) is held to the limits.
 - Each of the six limits holds a moment Hiro chose: Hiro starts nothing (drop), quiet hours, the gap, the most in a day,
   the most unanswered, the most spent (wait, until the moment the rule ends).
 - A person's message passes on its facts alone: nothing is read for it.
@@ -88,6 +89,12 @@ def test_a_due_reminder_passes_in_quiet_hours_and_at_every_limit(ws: Path) -> No
     assert (verdict.answer, verdict.rule) == (PASS, "person_chose")
 
 
+def test_an_implicit_reminder_is_held_to_the_limits_even_at_its_own_time(ws: Path) -> None:
+    gate = _gate(ws, starts_nothing=True)
+    verdict = gate.judge(DUE_REMINDER.event(for_person="", sending_id="d", explicit=False), utc_now())
+    assert (verdict.answer, verdict.rule) == (DROP, "starts_nothing")
+
+
 def test_an_event_that_lost_its_value_is_dropped_first(ws: Path) -> None:
     now = utc_now()
     event = DUE_REMINDER.event(for_person="", sending_id="d", loses_value_at=now - timedelta(minutes=1))
@@ -99,6 +106,16 @@ def test_strong_importance_passes_where_a_limit_would_hold(ws: Path) -> None:
     gate = _gate(ws, starts_nothing=True)
     assert gate.judge(_check_in(pressing="strong"), utc_now()).rule == "strong_importance"
     assert gate.judge(_check_in(pressing="medium"), utc_now()).answer == DROP
+
+
+def test_strong_importance_passes_nothing_hiro_thought_of_by_itself(ws: Path) -> None:
+    verdict = _gate(ws, starts_nothing=True).judge(_check_in(pressing="strong", explicit=False), utc_now())
+    assert (verdict.answer, verdict.rule) == (DROP, "starts_nothing")
+
+
+def test_explicit_survives_the_waiting_list() -> None:
+    event = _check_in(pressing="strong", explicit=False)
+    assert Event.from_json(event.to_json()).explicit is False
 
 
 def test_hiro_starts_nothing_drops_a_check_in(ws: Path) -> None:

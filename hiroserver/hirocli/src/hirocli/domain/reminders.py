@@ -303,8 +303,9 @@ def plan_all_looks(workspace_path: Path) -> int:
 # The records that settle a moment, and the one that counts a failed try
 SETTLED = ("sent", "failed", "not_sent", "held")
 TRIED = "tried"
-# A due reminder sent this long after its moment says it is late; one sent this long after is not sent at all
-LATE_AFTER = timedelta(minutes=10)
+# How long a moment stays worth sending when it couldn't go at its time (Hiro was off, or the gate held it). These
+# stand in until the aspects ("what time does to it") judge it for each reminder.
+# A due reminder sent this long after its moment is not sent at all
 DUE_KEEPS_VALUE = timedelta(hours=12)
 # A check-in that couldn't reach the person within this of its moment is dropped
 CHECK_IN_KEEPS_VALUE = timedelta(hours=24)

@@ -171,7 +171,11 @@ class PersonChose:
     reads_limits: bool = False
 
     def judge(self, event: Event, limits: LimitsPreferences, now: datetime, started: StartedToday) -> Verdict | None:
-        return Verdict(PASS, self.name, "the person chose its moment") if event.chosen_by == CHOSEN_BY_PERSON else None
+        # Only what the person asked for or agreed to: the limits are about Hiro's own initiative (an implicit reminder
+        # is Hiro's, whoever its time follows from)
+        if event.chosen_by == CHOSEN_BY_PERSON and event.explicit:
+            return Verdict(PASS, self.name, "the person chose its moment")
+        return None
 
 
 @dataclass(frozen=True)
@@ -181,7 +185,10 @@ class StrongImportance:
     reads_limits: bool = False
 
     def judge(self, event: Event, limits: LimitsPreferences, now: datetime, started: StartedToday) -> Verdict | None:
-        return Verdict(PASS, self.name, "its importance is strong") if event.pressing == "strong" else None
+        # Strong importance passes only what the person asked for or agreed to, never what Hiro thought of by itself
+        if event.pressing == "strong" and event.explicit:
+            return Verdict(PASS, self.name, "its importance is strong, and the person asked for it")
+        return None
 
 
 @dataclass(frozen=True)

@@ -7,8 +7,8 @@ moments, through the event hub and the permission gate, to delivery.
   check-in is held to the limits (in the gate's waiting list, never in the reminder), unless its importance is strong.
 - The same moment of the same reminder is never sent twice; a send that fails is tried again after a wait that grows,
   then recorded failed.
-- A reminder due while Hiro was off is sent when it is back and says it is late; one that lost its value is not sent,
-  and its record says so.
+- A reminder due while Hiro was off is sent when it is back, and the character is told when it was due and the time
+  now (no fixed rule says "late"); one that lost its value is not sent, and its record says so.
 - Each is the story ``core.reminder_due``, titled with the reminder, the person and what became of it.
 
 Delivery is a stand-in that answers what each test scripts: nothing is worded or sent.
@@ -34,11 +34,11 @@ from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
 from hirocli.domain.reminders import KEEPER, ReminderFields, check_in_purpose, due_purpose
-from hirocli.runtime.delivery import TEXT
+from hirocli.runtime.delivery import INSTRUCTION, TEXT
 from hirocli.runtime.event_hub import DELIVERY, DUE_REMINDER, FAILED, REMINDER_CHECK_IN, SENT, Event, EventHub
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.preferences_runtime import preferences_runtime_for
-from hirocli.services.reminders.keeper import MOST_TRIES, ReminderKeeper
+from hirocli.services.reminders.keeper import MOST_TRIES, ReminderKeeper, due_event
 
 OPEN = LimitsPreferences(quiet_from="00:00", quiet_to="00:00", gap_hours=0, most_per_day=0, most_unanswered=0,
                          most_spent=0)
@@ -182,6 +182,14 @@ def test_a_plain_reminder_and_wording_off_ask_for_no_wording(ws: Path) -> None:
     assert [e.wants_wording for e in delivery.events] == [False, False]
 
 
+def test_a_reminder_hiro_kept_by_itself_goes_to_the_gate_as_implicit(ws: Path) -> None:
+    date, time, moment = _at(1, "15:00")
+    asked = _add(ws, "Rent", date=date, time=time)
+    kept = _add(ws, "Results", date=date, time=time, asked_by="hiro")
+    events = [due_event(r, store.Moment(at=moment, alert_min=0), utc_now(), person="", wording=True) for r in (asked, kept)]
+    assert [e.explicit for e in events] == [True, False]
+
+
 def test_a_send_that_fails_is_tried_again_then_recorded_failed(ws: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="REMINDERS.KEEPER")
     date, time, moment = _at(1, "15:00")
@@ -202,7 +210,7 @@ def test_a_send_that_fails_is_tried_again_then_recorded_failed(ws: Path, caplog:
                                                                      "times"
 
 
-def test_a_reminder_due_while_hiro_was_off_says_it_is_late(ws: Path) -> None:
+def test_a_reminder_due_while_hiro_was_off_tells_the_character_when_it_was_due(ws: Path) -> None:
     now = utc_now()
     moment = (now - timedelta(hours=1)).replace(second=0, microsecond=0)
     local = moment.astimezone()
@@ -211,7 +219,9 @@ def test_a_reminder_due_while_hiro_was_off_says_it_is_late(ws: Path) -> None:
     assert _wake(ws, due_purpose(r.id)) == moment  # passed while off: it runs once, at start
     keeper, delivery, _, _ = _keeper(ws)
     asyncio.run(keeper.bring_up(r.id))
-    assert "This is late: it was due" in delivery.events[0].carries[TEXT]
+    carries = delivery.events[0].carries
+    assert "late" not in carries[TEXT]  # the plain words give its time; the character judges a delay
+    assert "This was due to be sent" in carries[INSTRUCTION] and "it is now" in carries[INSTRUCTION]
     assert len(_records(ws, r.id, "sent")) == 1
 
 

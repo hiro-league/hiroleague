@@ -298,21 +298,21 @@ export type QuietHoursStart = string;
  */
 export type QuietHoursEnd = string;
 /**
- * The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.
+ * The least time between two messages Hiro starts to one person. One that comes sooner waits. 0 = no gap.
  */
-export type GapBetweenMessagesHiroStartsInHours = number;
+export type GapBetweenMessagesHiroStartsInHoursPerPerson = number;
 /**
- * Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.
+ * Counted for each person, the ones they answered included. Once reached, check-ins wait for the next day. 0 = no limit.
  */
-export type MostMessagesHiroStartsInADay = number;
+export type MostMessagesHiroStartsInADayPerPerson = number;
 /**
- * Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.
+ * Messages Hiro started to one person that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.
  */
-export type MostLeftUnansweredInADay = number;
+export type MostLeftUnansweredInADayPerPerson = number;
 /**
- * The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. 0 = no limit.
+ * The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.
  */
-export type MostSpentOnThemInADayInDollars = number;
+export type MostSpentOnThemInADayInDollarsPerPerson = number;
 /**
  * Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way.
  */
@@ -667,10 +667,10 @@ export interface LimitsPreferences {
   starts_nothing: DonTStartConversations;
   quiet_from: QuietHoursStart;
   quiet_to: QuietHoursEnd;
-  gap_hours: GapBetweenMessagesHiroStartsInHours;
-  most_per_day: MostMessagesHiroStartsInADay;
-  most_unanswered: MostLeftUnansweredInADay;
-  most_spent: MostSpentOnThemInADayInDollars;
+  gap_hours: GapBetweenMessagesHiroStartsInHoursPerPerson;
+  most_per_day: MostMessagesHiroStartsInADayPerPerson;
+  most_unanswered: MostLeftUnansweredInADayPerPerson;
+  most_spent: MostSpentOnThemInADayInDollarsPerPerson;
 }
 /**
  * Where a message Hiro starts is sent.

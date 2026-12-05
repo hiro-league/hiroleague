@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from hiro_channel_sdk import extension as extension_sdk
 from hiro_channel_sdk.extension import (
     STATUS_CONNECTED,
     STATUS_NOT_PAIRED,
@@ -59,7 +60,17 @@ def _core(workspace: Path, port: int, core_name: str = "hiro") -> tuple[Extensio
     return ExtensionManager(ctx, handler), ctx  # type: ignore[arg-type]
 
 
-async def _wait_for(predicate: Any, timeout: float = 5.0) -> None:
+@pytest.fixture(autouse=True)
+def _short_reconnect_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client that failed a few tries waits 1, 2, 4, 8, 16 s between them: under the full check, where every core
+    runs a test at once, it slept through the whole wait below (seen twice, December 5, 2026). Its tries stay a second
+    apart here, so a client that can connect does so within the wait."""
+    monkeypatch.setattr(extension_sdk, "RECONNECT_BACKOFF_MAX", 1.0)
+
+
+# Long enough for the full check's load; a condition met returns at once, so a passing test is no slower and a broken
+# one still fails
+async def _wait_for(predicate: Any, timeout: float = 30.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:

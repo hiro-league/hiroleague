@@ -52,22 +52,22 @@ class LimitsPreferences(BaseModel):
         ge=0,
         le=48,
         step=0.5,
-        title="Gap between messages Hiro starts, in hours",
-        description="The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.",
+        title="Gap between messages Hiro starts, in hours (per person)",
+        description="The least time between two messages Hiro starts to one person. One that comes sooner waits. 0 = no gap.",
     )
     most_per_day: int = Field(
         default=DEFAULT_MOST_PER_DAY,
         ge=0,
         le=100,
-        title="Most messages Hiro starts in a day",
-        description="Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.",
+        title="Most messages Hiro starts in a day (per person)",
+        description="Counted for each person, the ones they answered included. Once reached, check-ins wait for the next day. 0 = no limit.",
     )
     most_unanswered: int = Field(
         default=DEFAULT_MOST_UNANSWERED,
         ge=0,
         le=100,
-        title="Most left unanswered in a day",
-        description="Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the "
+        title="Most left unanswered in a day (per person)",
+        description="Messages Hiro started to one person that got no answer. Once this many are unanswered, check-ins wait for the "
         "next day. 0 = no limit.",
     )
     most_spent: float = pref_field(
@@ -75,8 +75,8 @@ class LimitsPreferences(BaseModel):
         ge=0,
         le=100,
         step=0.01,
-        title="Most spent on them in a day, in dollars",
-        description="The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. "
+        title="Most spent on them in a day, in dollars (per person)",
+        description="The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. "
         "0 = no limit.",
     )
 

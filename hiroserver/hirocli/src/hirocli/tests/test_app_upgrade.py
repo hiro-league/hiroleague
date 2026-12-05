@@ -7,6 +7,7 @@ import io
 import logging
 import os
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,13 @@ def _current(version: str) -> bool:
 def test_the_pure_rules() -> None:
     assert app_upgrade.newer("0.1.10", "0.1.9") and not app_upgrade.newer("0.1.0", "0.1.0")
     assert app_upgrade.stamp().startswith("pre-deploy-")
+
+
+def test_a_copy_made_after_another_always_sorts_after_it_even_in_the_same_clock_tick() -> None:
+    now = datetime(2026, 12, 5, 16, 51, 46, 882162, tzinfo=UTC)
+    first = app_upgrade.stamp(now)
+    assert app_upgrade.stamp(now, after=first) > first
+    assert app_upgrade.stamp(now + timedelta(seconds=1), after=first) == app_upgrade.stamp(now + timedelta(seconds=1))
     assert app_upgrade.predeploy_module(manifest("0.1.1")) == "hello.predeploy"
     assert app_upgrade.predeploy_module(manifest("0.1.1", predeploy="")) is None
     with pytest.raises(app_upgrade.UpgradeFailed, match="runs nothing else"):

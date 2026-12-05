@@ -61,8 +61,8 @@ MOST_TRIES = 5
 
 @dataclass(frozen=True)
 class Event:
-    """One thing that reached Hiro. The gate's rules read its facts (who chose the moment, how pressing it is, when it
-    loses its value); its route reads what it carries."""
+    """One thing that reached Hiro. The gate's rules read its facts (who chose the moment, whether the person asked for
+    it, how pressing it is, when it loses its value); its route reads what it carries."""
 
     kind: str
     for_person: str
@@ -72,6 +72,9 @@ class Event:
     pressing: str | None = None
     loses_value_at: datetime | None = None
     wants_wording: bool = False
+    # The person asked for it or agreed to it (an explicit reminder); False: Hiro thought of it (an implicit one), so it
+    # never passes the limits on its moment or its importance
+    explicit: bool = True
 
     def to_json(self) -> str:
         """The event as the waiting list keeps it (what it carries must be plain values)."""
@@ -79,7 +82,7 @@ class Event:
             "kind": self.kind, "for_person": self.for_person, "chosen_by": self.chosen_by,
             "sending_id": self.sending_id, "carries": dict(self.carries), "pressing": self.pressing,
             "loses_value_at": utc_iso(self.loses_value_at) if self.loses_value_at else "",
-            "wants_wording": self.wants_wording,
+            "wants_wording": self.wants_wording, "explicit": self.explicit,
         })
 
     @classmethod
@@ -89,7 +92,7 @@ class Event:
         return cls(kind=data["kind"], for_person=data["for_person"], chosen_by=data["chosen_by"],
                    sending_id=data["sending_id"], carries=data.get("carries") or {}, pressing=data.get("pressing"),
                    loses_value_at=parse_iso8601_utc(lost) if lost else None,
-                   wants_wording=bool(data.get("wants_wording")))
+                   wants_wording=bool(data.get("wants_wording")), explicit=bool(data.get("explicit", True)))
 
 
 @dataclass(frozen=True)
@@ -108,18 +111,19 @@ class EventKind:
 
     def event(self, *, for_person: str, sending_id: str, carries: Mapping[str, Any] | None = None,
               pressing: str | None = None, loses_value_at: datetime | None = None,
-              wording: bool | None = None) -> Event:
+              wording: bool | None = None, explicit: bool = True) -> Event:
         """An event of this kind, with the facts its declaration gives. ``wording`` False turns the declared wording
-        off for this one (a plain reminder, or wording turned off in the settings)."""
+        off for this one (a plain reminder, or wording turned off in the settings). ``explicit`` False: Hiro thought of
+        it, nobody asked for it."""
         return Event(kind=self.name, for_person=for_person, chosen_by=self.chosen_by, sending_id=sending_id,
                      carries=dict(carries or {}), pressing=pressing, loses_value_at=loses_value_at,
-                     wants_wording=self.wording if wording is None else self.wording and wording)
+                     wants_wording=self.wording if wording is None else self.wording and wording, explicit=explicit)
 
 
 # A person's message: they chose its moment, and Hiro replies in a conversation turn (no wording is asked for)
 PERSON_MESSAGE = EventKind("person_message", "a person's message", CONVERSATION_TURN, CHOSEN_BY_PERSON, wording=False)
-# A due reminder, or one of its early alerts: the person set its time (an alert follows from it), so it always passes;
-# delivered in the character's words unless it is a plain one
+# A due reminder, or one of its early alerts: the person set its time (an alert follows from it), so it always passes
+# when they asked for the reminder (an implicit one is held to the limits); delivered in the character's words unless it is a plain one
 DUE_REMINDER = EventKind("due_reminder", "a due reminder", DELIVERY, CHOSEN_BY_PERSON, wording=True)
 # A reminder check-in: the reminder agent chose its moment at a next look, so it is held to the limits
 REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVERY, CHOSEN_BY_HIRO, wording=True)

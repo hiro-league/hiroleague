@@ -22,7 +22,9 @@ _CHANGE = ToolRight("reminders", "change", THEIRS)
 _NOTE_HELP = (
     "A short note for the reminder agent, who writes the reminder: what it is about; every time, date, place and "
     "person in full (\"Tuesday December 8 at 3 PM\", never \"then\" or \"it\"); why it matters, when the person said "
-    "so; and whether the person asked for it, agreed to it, or it is your own idea."
+    "so; and whether the person asked for it, agreed to it, or it is your own idea. When the person names a day but "
+    "no time, choose a suitable time from what you know of them and the conversation, put it in the note, and tell "
+    "them that time in your reply so they can change it."
 )
 
 
