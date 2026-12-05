@@ -8,6 +8,7 @@ const person = (person_id: string, role_ids: string[]): Person => ({
   name: person_id.toUpperCase(),
   calls_them: '',
   whatsapp: '',
+  whatsapp_reminders: true,
   role_id: role_ids[0],
   role_ids,
   sign_in: null,

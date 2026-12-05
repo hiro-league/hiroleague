@@ -1,14 +1,13 @@
-"""The permission gate's limits and where Hiro's messages go (``prefs.limits``, ``prefs.delivery``; Hiro Row 1 - Mind A).
+"""The permission gate's limits (``prefs.limits``; Hiro Row 1 - Mind A).
 
 The limits hold what Hiro starts on its own (a reminder check-in, later plan B's own topics): a moment a person chose
-(their message, a due reminder) always passes, and so does an event whose importance is strong. Each limit is one rule
+(their message, a due reminder they asked for) always passes, and so does an event whose importance is strong, when
+the person asked for it. Where a person's messages go is theirs, on their card (the People page). Each limit is one rule
 of the gate (``runtime/permission_gate.py``) with one setting here; Michel set the defaults (December 5, 2026). One set
 for the house, applied to each person: the counts are each person's. A limit of 0 is off. The owner's to change.
 """
 
 from __future__ import annotations
-
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -23,8 +22,6 @@ DEFAULT_GAP_HOURS = 4.0
 DEFAULT_MOST_PER_DAY = 8
 DEFAULT_MOST_UNANSWERED = 3
 DEFAULT_MOST_SPENT = 0.20
-
-SendTo = Literal["both", "whatsapp", "app"]
 
 
 class LimitsPreferences(BaseModel):
@@ -76,17 +73,7 @@ class LimitsPreferences(BaseModel):
         le=100,
         step=0.01,
         title="Most spent on them in a day, in dollars (per person)",
-        description="The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. "
-        "0 = no limit.",
+        description="The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for "
+        "the next day. 0 = no limit.",
     )
 
-
-class DeliveryPreferences(BaseModel):
-    """Where a message Hiro starts is sent."""
-
-    send_to: SendTo = Field(
-        default="both",
-        title="Send Hiro's messages to",
-        description="Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or "
-        "both. It is kept in their conversation either way.",
-    )

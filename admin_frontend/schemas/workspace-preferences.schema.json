@@ -363,27 +363,6 @@
         "preferred_answering_language"
       ]
     },
-    "DeliveryPreferences": {
-      "description": "Where a message Hiro starts is sent.",
-      "properties": {
-        "send_to": {
-          "default": "both",
-          "description": "Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way.",
-          "enum": [
-            "both",
-            "whatsapp",
-            "app"
-          ],
-          "title": "Send Hiro's messages to",
-          "type": "string"
-        }
-      },
-      "title": "DeliveryPreferences",
-      "type": "object",
-      "required": [
-        "send_to"
-      ]
-    },
     "EmbeddingPreferences": {
       "description": "``prefs.embedding``: the embedding profiles and which profile each extension's embedding use asks with.",
       "properties": {
@@ -1934,9 +1913,6 @@
     "limits": {
       "$ref": "#/$defs/LimitsPreferences"
     },
-    "delivery": {
-      "$ref": "#/$defs/DeliveryPreferences"
-    },
     "image_profiles": {
       "additionalProperties": {
         "$ref": "#/$defs/ImageProfile"
@@ -1972,7 +1948,6 @@
     "channels",
     "reminders",
     "limits",
-    "delivery",
     "image_profiles",
     "ai",
     "voice",

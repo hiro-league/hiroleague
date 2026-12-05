@@ -166,9 +166,6 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "most_unanswered": 3,
     "most_spent": 0.2
   },
-  "delivery": {
-    "send_to": "both"
-  },
   "image_profiles": {
     "image_playground": {
       "label": "Playground",

@@ -22,7 +22,6 @@ export type PreferencePath =
   | 'chat.tools_enabled'
   | 'chat.tools_off'
   | 'chat.turn_time_limit_s'
-  | 'delivery.send_to'
   | 'embedding.profiles'
   | 'embedding.uses'
   | 'graph.backend'

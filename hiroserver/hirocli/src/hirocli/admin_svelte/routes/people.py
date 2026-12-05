@@ -48,6 +48,7 @@ class PersonBody(BaseModel):
     role_ids: list[str]  # every role they hold (Permissions phase 1)
     calls_them: str = ""
     whatsapp: str = ""
+    whatsapp_reminders: bool = True
 
 
 class PersonPatch(BaseModel):
@@ -55,6 +56,7 @@ class PersonPatch(BaseModel):
     role_ids: list[str] | None = None
     calls_them: str | None = None
     whatsapp: str | None = None
+    whatsapp_reminders: bool | None = None
 
 
 class SignInBody(BaseModel):
@@ -101,7 +103,7 @@ async def add_person(body: PersonBody, workspace_id: SelectedWorkspaceIdDep) -> 
         "add the person",
         lambda: PersonAddTool().execute(
             name=body.name, role_ids=body.role_ids, calls_them=body.calls_them, whatsapp=body.whatsapp,
-            workspace=workspace_id,
+            whatsapp_reminders=body.whatsapp_reminders, workspace=workspace_id,
         ),
     )
 
@@ -116,6 +118,7 @@ async def update_person(person_id: str, body: PersonPatch, workspace_id: Selecte
             role_ids=body.role_ids,
             calls_them=body.calls_them,
             whatsapp=body.whatsapp,
+            whatsapp_reminders=body.whatsapp_reminders,
             workspace=workspace_id,
         ),
     )

@@ -8,12 +8,13 @@ Given an event that passed the gate, it:
 2. **Words it** in the character's voice when the event asks for it (one AI call, spent as :data:`USE_STARTED` for
    the person, which the gate's most-spent limit reads back). When the character can't write (no model, its limit
    used, the call failed), the plain words go instead, with a warning: a due reminder never waits on the AI.
-3. **Sends it** where the setting says (``prefs.delivery.send_to``): WhatsApp, the chat of the device app, or both.
-   WhatsApp follows the place's switchboard: a test environment's fake WhatsApp only logs the send.
-4. **Keeps it** in the person's General conversation, marked ``started_by_hiro`` (the chat shows the mark; the gate
-   counts these), and in Hiro's own thread, so the person's answer is a normal turn that sees what Hiro sent.
+3. **Sends it** to the core's chat always: kept in the person's General conversation, marked ``started_by_hiro``
+   (the chat shows the mark; the gate counts these), and sent to their device app's chat. Kept in Hiro's own thread
+   too, so the person's answer is a normal turn that sees what Hiro sent.
+4. **Sends it on WhatsApp too** when the person chose to have reminders there (their card on the People page) and has
+   a number. WhatsApp follows the place's switchboard: a test environment's fake WhatsApp only logs the send.
 
-It answers sent when at least one place took the message, else failed (nothing kept). What it carries
+It answers sent when the core's chat kept it, or WhatsApp took it; else failed. What it carries
 (:data:`TEXT`, :data:`INSTRUCTION`, :data:`ABOUT`, :data:`WHY`, :data:`USER`) is set by the part that sends the event.
 """
 
@@ -67,13 +68,17 @@ def already_sent(workspace_path: Path, sending_id: str) -> bool:
 
 
 def _recipient(workspace_path: Path, person_id: str) -> tuple[str, str]:
-    """(what Hiro calls them, their WhatsApp number): the person's, or the owner's for the seeded chat user (blocking)."""
+    """(what Hiro calls them, the WhatsApp number its reminders go to, "" for none): the person's, or the owner's for
+    the seeded chat user (blocking). A person who chose not to have reminders on WhatsApp has none here. Every kind
+    delivered today is a reminder (a due one or a check-in); a kind of another sort brings its own choice."""
     from ..domain.people import get_person, list_people
     from ..domain.talkers import owner_person
 
     person = get_person(workspace_path, person_id) if person_id else owner_person(list_people(workspace_path))
     if person is None:
         return "you", ""
+    if not person.whatsapp_reminders:
+        return person.hiro_calls_them, ""
     return person.hiro_calls_them, "".join(ch for ch in (person.whatsapp or "") if ch.isdigit())
 
 
@@ -91,7 +96,6 @@ class Delivery:
     async def deliver(self, event: Event) -> str:
         """Word, send and keep one event; answers sent or failed."""
         from ..domain.conversation_channel import person_conversation
-        from .preferences_runtime import preferences_runtime_for
 
         path = self._path
         if await asyncio.to_thread(already_sent, path, event.sending_id):
@@ -102,17 +106,17 @@ class Delivery:
         conversation = await asyncio.to_thread(person_conversation, path, user_id)
         name, number = await asyncio.to_thread(_recipient, path, event.for_person)
         words, worded = await self._words(event, int(conversation.id), name)
-        send_to = preferences_runtime_for(path).current.delivery.send_to
         reached: list[str] = []
-        if send_to in ("both", "whatsapp") and await self._whatsapp(number, words, name, event):
+        if number and await self._whatsapp(number, words, name, event):
             reached.append("whatsapp")
-        if send_to in ("both", "app") and await self._app(int(conversation.id), words, event):
+        # The core's chat always: the device app's chat gets it, and the conversation keeps it
+        if await self._app(int(conversation.id), words, event):
             reached.append("app")
-        if not reached:
-            log.warning(f"⚠️ Delivery: not sent to {name} — no place took it", sending_id=event.sending_id,
-                        send_to=send_to)
+        kept = await self._keep(event, int(conversation.id), words, reached)
+        if not kept and "whatsapp" not in reached:
+            log.warning(f"⚠️ Delivery: not sent to {name} — the core's chat couldn't keep it",
+                        sending_id=event.sending_id)
             return FAILED
-        await self._keep(event, int(conversation.id), words, reached)
         log.info(f"⬆️ Delivery: {str(carries.get(WHY) or 'a message').lower()} sent to {name} — "
                  f"{' and '.join(reached)}", sending_id=event.sending_id, worded=worded, chars=len(words),
                  sent_to=reached)
@@ -139,10 +143,6 @@ class Delivery:
         return written, True
 
     async def _whatsapp(self, number: str, words: str, name: str, event: Event) -> bool:
-        if not number:
-            log.warning(f"⚠️ Delivery: not sent on WhatsApp — {name} has no WhatsApp number",
-                        sending_id=event.sending_id)
-            return False
         mode = switchboard.mode("whatsapp")
         if mode == switchboard.FAKE:
             # A test environment's stand-in: the send is only logged
@@ -188,9 +188,9 @@ class Delivery:
         return {"kind": event.kind, "why": str(event.carries.get(WHY) or ""),
                 "about": str(event.carries.get(ABOUT) or "")}
 
-    async def _keep(self, event: Event, conversation_id: int, words: str, reached: list[str]) -> None:
-        """Kept in the conversation and in Hiro's thread. Best effort: the message went out, so a failure here is
-        logged, never reported as a failed send."""
+    async def _keep(self, event: Event, conversation_id: int, words: str, reached: list[str]) -> bool:
+        """Kept in the conversation (the core's chat) and in Hiro's thread; answers whether the conversation kept it.
+        Hiro's thread is best effort."""
         from ..domain.conversation_channel import notify_conversation_channel_changed, update_last_message_at
         from ..domain.message_store import save_message
 
@@ -202,14 +202,14 @@ class Delivery:
             await asyncio.to_thread(update_last_message_at, path, conversation_id)
             await asyncio.to_thread(notify_conversation_channel_changed, path, conversation_id)
         except Exception:
-            log.error("❌ Delivery: sent, but not kept in the conversation", sending_id=event.sending_id,
-                      exc_info=True)
-            return
+            log.error("❌ Delivery: not kept in the conversation", sending_id=event.sending_id, exc_info=True)
+            return False
         agent = self._ctx.agent_manager
         if agent is not None:
             # Not awaited: it waits for a turn the conversation may be in
             tasks.keep(self._add_to_thread(agent, conversation_id, words, event.sending_id),
                        name=f"started-to-thread-{conversation_id}")
+        return True
 
     @staticmethod
     async def _add_to_thread(agent: Any, conversation_id: int, words: str, sending_id: str) -> None:

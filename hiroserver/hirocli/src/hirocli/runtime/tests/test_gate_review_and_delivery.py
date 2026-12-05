@@ -7,7 +7,8 @@
 - A change of the limits makes the gate review at once.
 - A held event whose send fails is tried again later, a set number of times, then settled failed.
 - Delivery stops a second copy by its sending id, words the message in the character's voice (or the plain words when
-  the character can't), sends where the setting says, and keeps it in the conversation marked as started by Hiro.
+  the character can't), keeps it in the core's chat marked as started by Hiro, and sends it on WhatsApp too when the
+  person chose that.
 
 The character's model and the channels are stand-ins: nothing beyond this computer is reached.
 """
@@ -46,7 +47,6 @@ from hirocli.runtime.event_hub import (
     EventHub,
 )
 from hirocli.runtime.permission_gate import STARTED_KEY, PermissionGate, limits_changed
-from hirocli.runtime.preferences_runtime import preferences_runtime_for
 
 pytestmark = pytest.mark.asyncio
 
@@ -282,7 +282,6 @@ async def _settle_tasks() -> None:
 async def test_delivery_words_sends_to_the_app_and_keeps_it_marked(ws: Path) -> None:
     agent = _Agent()
     delivery, frames, _channels = _delivery(ws, agent)
-    preferences_runtime_for(ws).change(lambda p: setattr(p.delivery, "send_to", "app"))
     assert await delivery.deliver(_due(ws)) == SENT
     await _settle_tasks()
     assert "Remind them of the dentist." in agent.instructions[0]
@@ -298,7 +297,6 @@ async def test_delivery_words_sends_to_the_app_and_keeps_it_marked(ws: Path) -> 
 async def test_delivery_stops_a_second_copy_by_its_sending_id(ws: Path) -> None:
     agent = _Agent()
     delivery, frames, _ = _delivery(ws, agent)
-    preferences_runtime_for(ws).change(lambda p: setattr(p.delivery, "send_to", "app"))
     await delivery.deliver(_due(ws))
     assert await delivery.deliver(_due(ws)) == SENT
     assert len(frames) == 1 and len(_kept(ws)) == 1 and len(agent.instructions) == 1
@@ -308,7 +306,6 @@ async def test_delivery_sends_the_plain_words_when_the_character_cant(
         ws: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="DELIVERY")
     delivery, frames, _ = _delivery(ws, _Agent(fail=True))
-    preferences_runtime_for(ws).change(lambda p: setattr(p.delivery, "send_to", "app"))
     assert await delivery.deliver(_due(ws)) == SENT
     assert frames[0].content[0].body == "Reminder: Dentist (Today, 3:00 PM)"
     [line] = [r for r in caplog.records if "couldn't word it" in r.getMessage()]
@@ -318,30 +315,49 @@ async def test_delivery_sends_the_plain_words_when_the_character_cant(
 async def test_a_plain_reminder_is_sent_with_no_ai_call(ws: Path) -> None:
     agent = _Agent()
     delivery, frames, _ = _delivery(ws, agent)
-    preferences_runtime_for(ws).change(lambda p: setattr(p.delivery, "send_to", "app"))
     await delivery.deliver(_due(ws, wording=False))
     assert agent.instructions == [] and frames[0].content[0].body.startswith("Reminder: Dentist")
 
 
-async def test_delivery_on_whatsapp_follows_the_switchboard(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hirocli.domain.people import add_person
+async def test_delivery_reaches_the_core_chat_always_and_whatsapp_by_the_persons_choice(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.domain.people import add_person, update_person
 
     owner = add_person(ws, name="Michel", whatsapp="+20 100 000 0000", role_id="owner")
     with sqlite3.connect(str(data_db_path(ws))) as conn:  # the seeded chat user is the owner's
         conn.execute("UPDATE users SET person_id = ? WHERE id = ?", (owner.person_id, get_default_user_id(ws)))
         conn.commit()
-    preferences_runtime_for(ws).change(lambda p: setattr(p.delivery, "send_to", "whatsapp"))
     delivery, frames, channels = _delivery(ws, _Agent())
-    event = _due(ws)
-    event = Event(**{**event.__dict__, "for_person": owner.person_id})
+    event = Event(**{**_due(ws).__dict__, "for_person": owner.person_id})
     monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.REAL)
     assert await delivery.deliver(event) == SENT
-    assert channels.calls == [{"to": "201000000000", "text": "Hey! The dentist is in an hour."}] and frames == []
-    # A test environment's WhatsApp off: no place takes it, and nothing is kept
-    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.OFF)
+    assert channels.calls == [{"to": "201000000000", "text": "Hey! The dentist is in an hour."}] and len(frames) == 1
+    assert _kept(ws)[0]["metadata"]["sent_to"] == ["whatsapp", "app"]
+    # No reminders on WhatsApp, their choice: the core's chat only
+    update_person(ws, owner.person_id, whatsapp_reminders=False)
     other = Event(**{**event.__dict__, "sending_id": "reminder:8:x"})
-    assert await delivery.deliver(other) == FAILED
-    assert [k["id"] for k in _kept(ws)] == [event.sending_id]
+    assert await delivery.deliver(other) == SENT
+    assert len(channels.calls) == 1 and len(frames) == 2
+    # A test environment's WhatsApp off changes nothing for the core's chat
+    update_person(ws, owner.person_id, whatsapp_reminders=True)
+    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.OFF)
+    third = Event(**{**event.__dict__, "sending_id": "reminder:9:x"})
+    assert await delivery.deliver(third) == SENT
+    assert [k["id"] for k in _kept(ws)] == [event.sending_id, other.sending_id, third.sending_id]
+
+
+async def test_delivery_fails_when_the_core_chat_cant_keep_it_and_nothing_else_took_it(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    from hirocli.domain import message_store
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    caplog.set_level(logging.WARNING, logger="DELIVERY")
+    monkeypatch.setattr(message_store, "save_message", refuse)
+    delivery, _frames, _ = _delivery(ws, _Agent())
+    assert await delivery.deliver(_due(ws)) == FAILED
+    assert any(r.levelno == logging.WARNING and "couldn't keep it" in r.getMessage() for r in caplog.records)
 
 
 async def test_an_event_keeps_its_facts_in_the_waiting_list() -> None:

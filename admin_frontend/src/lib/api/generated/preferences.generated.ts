@@ -313,10 +313,6 @@ export type MostLeftUnansweredInADayPerPerson = number;
  * The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.
  */
 export type MostSpentOnThemInADayInDollarsPerPerson = number;
-/**
- * Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way.
- */
-export type SendHiroSMessagesTo = "both" | "whatsapp" | "app";
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -404,7 +400,6 @@ export interface WorkspacePreferences {
   channels: ChannelsPreferences;
   reminders: RemindersPreferences;
   limits: LimitsPreferences;
-  delivery: DeliveryPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -671,12 +666,6 @@ export interface LimitsPreferences {
   most_per_day: MostMessagesHiroStartsInADayPerPerson;
   most_unanswered: MostLeftUnansweredInADayPerPerson;
   most_spent: MostSpentOnThemInADayInDollarsPerPerson;
-}
-/**
- * Where a message Hiro starts is sent.
- */
-export interface DeliveryPreferences {
-  send_to: SendHiroSMessagesTo;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

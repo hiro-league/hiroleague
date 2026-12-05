@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRAPH,
   DEFAULT_KNOWLEDGE,
-  DEFAULT_DELIVERY,
   DEFAULT_LIMITS,
   DEFAULT_REMINDERS,
   type WorkspacePreferences
@@ -92,8 +91,7 @@ function makeDraft(): WorkspacePreferences {
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     reminders: { ...DEFAULT_REMINDERS },
-    limits: { ...DEFAULT_LIMITS },
-    delivery: { ...DEFAULT_DELIVERY }
+    limits: { ...DEFAULT_LIMITS }
   };
 }
 

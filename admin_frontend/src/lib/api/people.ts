@@ -8,6 +8,8 @@ export type Person = {
   calls_them: string;
   /** Digits with the country code; "" = none. */
   whatsapp: string;
+  /** Hiro's reminders reach them on WhatsApp too (Hiro's chat always has them). */
+  whatsapp_reminders: boolean;
   /** The first of role_ids, in the roles' order: what an app that knows one role reads. */
   role_id: string;
   /** Every role they hold, in the roles' order (Owner first); their rights add up. */
@@ -36,6 +38,7 @@ export type PersonFields = {
   role_ids: string[];
   calls_them: string;
   whatsapp: string;
+  whatsapp_reminders: boolean;
 };
 
 export async function listPeople() {

@@ -989,19 +989,6 @@
     "min": 0,
     "max": 100
   },
-  "delivery.send_to": {
-    "path": "delivery.send_to",
-    "nullable": false,
-    "type": "string",
-    "default": "both",
-    "enum": [
-      "both",
-      "whatsapp",
-      "app"
-    ],
-    "title": "Send Hiro's messages to",
-    "description": "Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way."
-  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,

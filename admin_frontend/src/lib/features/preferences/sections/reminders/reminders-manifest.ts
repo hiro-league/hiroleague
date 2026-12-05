@@ -14,15 +14,10 @@ export const REMINDERS_MANIFEST: PrefTabManifest = {
       id: 'remindersLimits',
       title: 'Limits on messages Hiro starts',
       description:
-        'What the permission gate holds a reminder check-in to. Your messages and due reminders always pass, and so does a check-in about a reminder whose importance is strong.',
+        'What the permission gate holds a reminder check-in to. Your messages and due reminders always pass, and so does a check-in about a reminder you asked for whose importance is strong.',
       bodyId: PREFERENCES_SECTION_BODY_IDS.remindersLimits,
       collapsible: true,
       body: [
-        {
-          kind: 'select',
-          path: 'delivery.send_to',
-          options: { both: 'WhatsApp and the device app', whatsapp: 'WhatsApp', app: 'The device app' }
-        },
         { kind: 'toggle', path: 'limits.starts_nothing' },
         {
           kind: 'grid',

@@ -151,13 +151,12 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   // the shared Memory (graph-engine) tab, not the Agent tab — a longer-prefix override of `memory`.
   { prefix: 'memory.retrieval', tab: 'graph-engine' },
   { prefix: 'chat', tab: 'agent' },
-  // Hiro Row 1 - Mind A: the reminders, the gate's limits and delivery on the Reminders and limits tab; the reminder
+  // Hiro Row 1 - Mind A: the reminders and the gate's limits on the Reminders and limits tab; the reminder
   // agent's AI profile and prompt on the Agent tab's Reminders card, beside Hiro's other jobs
   { prefix: 'reminders', tab: 'reminders' },
   { prefix: 'reminders.agent_profile', tab: 'agent' },
   { prefix: 'reminders.agent_prompt', tab: 'agent' },
   { prefix: 'limits', tab: 'reminders' },
-  { prefix: 'delivery', tab: 'reminders' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.
   { prefix: 'graph.backend', tab: 'knowledge' },
