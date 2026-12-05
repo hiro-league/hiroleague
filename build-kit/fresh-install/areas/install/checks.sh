@@ -47,8 +47,14 @@ uses_kept() {
   state uses "${p:--}" "$@"
 }
 
-# people_has <name>: the family list holds that person (a read: it runs in its own process either way)
-people_has() { hiro people list | tee /dev/stderr | tr -s ' \n' ' ' | grep -q "$1"; }
+# people_has <name>: the family list holds that person (a read: it runs in its own process either way). Echoed, never
+# `tee /dev/stderr`: that opens the step's log again from its start and writes over what the step said before
+people_has() {
+  local out
+  out="$(hiro people list 2>&1)"
+  echo "$out"
+  echo "$out" | tr -s ' \n' ' ' | grep -q "$1"
+}
 people_lacks() { ! people_has "$1"; }
 
 # devices_pids: the devices part's processes the core started (a process whose parent is another of them is its
