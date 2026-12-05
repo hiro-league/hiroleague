@@ -1,6 +1,6 @@
 // A person's reminders as their page shows them: each one the reminder in words (which the reminder agent writes) and
 // its settings, in the groups the design gives them (shown here as the panel's tabs: Details, Schedule, Follow-up, History).
-// Here: how the list is grouped, how a setting reads, and what a save leaves. Pure: no Svelte.
+// Here: how the list is grouped, how a setting reads, and how it is filtered and sorted. Pure: no Svelte.
 import { clock, day, dayOf, shortDate, weekday } from '$kit/format/time';
 
 export type Standing = 'open' | 'done' | 'dropped' | 'paused';
@@ -299,30 +299,4 @@ export function sortSections(sections: Section[], by: SortBy): Section[] {
       .sort((a, b) => WEIGHT_ORDER[a.r.weight] - WEIGHT_ORDER[b.r.weight] || a.i - b.i)
       .map(({ r }) => r)
   }));
-}
-
-/** The settings the words are written from: everything but the words themselves and what Hiro keeps of its own. */
-function settingsOf(r: Reminder) {
-  const { words: _w, record: _r, nextLook: _n, wordsBehind: _b, ...rest } = r;
-  return JSON.stringify(rest);
-}
-
-/**
- * What a save on the page leaves. A changed setting marks the words for the agent to bring in line; new words clear
- * that. A change of status goes in its history. With "Hiro follows up" off it has no next look.
- */
-export function saved(before: Reminder, edited: Reminder, now: number): Reminder {
-  const wordsChanged = edited.words !== before.words;
-  const settingsChanged = settingsOf(edited) !== settingsOf(before);
-  let record = before.record;
-  if (edited.standing !== before.standing) {
-    const said = edited.standing === 'open' ? 'Reopened on this page' : `Marked ${STANDING_LABEL[edited.standing].toLowerCase()} on this page`;
-    record = [...record, { at: now, text: said }];
-  }
-  return {
-    ...edited,
-    record,
-    nextLook: edited.followsUp ? edited.nextLook : null,
-    wordsBehind: wordsChanged ? false : before.wordsBehind || settingsChanged
-  };
 }

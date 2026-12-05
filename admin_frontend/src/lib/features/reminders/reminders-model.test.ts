@@ -9,7 +9,6 @@ import {
   nthDay,
   organise,
   repeatText,
-  saved,
   whenText,
   type Reminder
 } from './reminders-model';
@@ -117,28 +116,6 @@ describe('how a setting reads', () => {
     expect(lineDate(reminder('c', { date: '2026-12-09' }), 'upcoming', NOW)).toBe('Wed, Dec 9');
     expect(lineDate(reminder('d', { deadline: '2026-12-04' }), 'upcoming', NOW)).toBe('Before tomorrow');
     expect(lineDate(reminder('e', { deadline: '2026-12-08' }), 'upcoming', NOW)).toBe('Before Tue, Dec 8');
-  });
-});
-
-describe('saved', () => {
-  it('marks the words behind when a setting changes, and clears it when the words change', () => {
-    const before = reminder('a', { date: '2026-12-04' });
-    const moved = saved(before, { ...before, date: '2026-12-05' }, NOW);
-    expect(moved.wordsBehind).toBe(true);
-    const rewritten = saved(moved, { ...moved, words: 'New words.' }, NOW);
-    expect(rewritten.wordsBehind).toBe(false);
-  });
-
-  it('puts a change of where it stands on the record', () => {
-    const before = reminder('a');
-    const done = saved(before, { ...before, standing: 'done' }, NOW);
-    expect(done.record).toEqual([{ at: NOW, text: 'Marked done on this page' }]);
-    expect(saved(done, { ...done, standing: 'open' }, NOW).record.at(-1)?.text).toBe('Reopened on this page');
-  });
-
-  it('drops the next look when Hiro no longer follows up', () => {
-    const before = reminder('a', { nextLook: NOW + 1000 });
-    expect(saved(before, { ...before, followsUp: false }, NOW).nextLook).toBeNull();
   });
 });
 

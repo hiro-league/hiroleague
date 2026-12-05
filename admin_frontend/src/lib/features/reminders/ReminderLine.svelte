@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: one reminder as a calm line, as Things lists them: a tick box that marks it done (or open again), the
+  // One reminder as a calm line, as Things lists them: a tick box that marks it done (or open again), the
   // title, small tags for what it has (a repeat, early alerts, a person, a place, Hiro's idea, a plain one, a strong
   // one), and its date at the right. A click on the line opens it in the side panel.
   //

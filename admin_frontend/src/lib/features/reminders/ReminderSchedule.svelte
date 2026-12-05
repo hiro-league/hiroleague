@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: the Schedule tab of a reminder's panel, in one column: its date, time (or a part of the day), deadline,
+  // The Schedule tab of a reminder's panel, in one column: its date, time (or a part of the day), deadline,
   // early alerts and repeat. Each is switched on or off, and shows its options only while it is on.
   //
   // Built from: this folder's SwitchBlock and RepeatOptions; the UI kit's DateField, Segmented and PickSelect; the

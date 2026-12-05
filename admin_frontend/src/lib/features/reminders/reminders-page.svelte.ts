@@ -1,24 +1,21 @@
-// mockup: the Your reminders page. The list, its filters and sorting, and the one reminder open in the side panel.
-// The reminders are mock data (mock-reminders.ts) kept in this page only: a save changes the list here and nothing
-// else.
+// The Your reminders page: the person's reminders from the core, their filters and sorting, and the one reminder open
+// in the side panel. A save goes to the core, which answers the reminder as saved (its history, and whether its words
+// are behind its settings).
+import { editReminder, listReminders, type ReminderData, type ReminderStatus } from '$lib/api/reminders';
+import { errorMessage } from '$kit/api/client';
 import { Draft } from '$kit/state/draft.svelte';
-import { mockReminders } from './mock-reminders';
-import {
-  filterReminders,
-  organise,
-  saved,
-  sortSections,
-  type Filters,
-  type Reminder,
-  type SortBy
-} from './reminders-model';
+import { Resource } from '$kit/state/resource.svelte';
+import { toast } from '$kit/ui/toast.svelte';
+import { fieldsOf, reminderOf } from './reminders-data';
+import { filterReminders, organise, sortSections, type Filters, type Reminder, type SortBy } from './reminders-model';
 
 /** How long a ticked line stays where it is before it moves. */
 const SETTLE_MS = 1500;
 
 export class RemindersPage {
   readonly now = Date.now();
-  reminders = $state<Reminder[]>(mockReminders(this.now));
+  readonly list = new Resource(listReminders);
+  readonly reminders = $derived((this.list.data?.reminders ?? []).map(reminderOf));
 
   filters = $state<Filters>({ when: [], importance: [], query: '' });
   sortBy = $state<SortBy>('date');
@@ -29,10 +26,7 @@ export class RemindersPage {
   editing = $state(false);
   readonly form = new Draft<Reminder | null>(null, {
     guard: false,
-    save: (edited) => {
-      if (!edited) return Promise.resolve();
-      return Promise.resolve(this.keep(edited));
-    }
+    save: async (edited) => (edited ? this.keep(edited) : undefined)
   });
 
   open = (reminder: Reminder) => {
@@ -59,8 +53,11 @@ export class RemindersPage {
       return;
     }
     this.settling[reminder.id] = setTimeout(() => {
-      delete this.settling[reminder.id];
-      this.keep({ ...reminder, standing: done ? 'done' : 'open' });
+      const settled = () => delete this.settling[reminder.id];
+      this.keep({ ...reminder, standing: done ? 'done' : 'open' }, settled).catch((e) => {
+        settled();
+        toast.error(errorMessage(e));
+      });
     }, SETTLE_MS);
   };
 
@@ -68,12 +65,19 @@ export class RemindersPage {
     this.filters = { when: [], importance: [], query: '' };
   };
 
-  /** Writes an edited reminder into the list, as a save leaves it. */
-  private keep(edited: Reminder): Reminder | undefined {
-    const before = this.reminders.find((r) => r.id === edited.id);
-    if (!before) return undefined;
-    const after = saved(before, edited, this.now);
-    this.reminders = this.reminders.map((r) => (r.id === after.id ? after : r));
-    return after;
+  /** Saves an edited reminder and puts the core's answer in the list; resolves with it as saved. `answered` runs as the
+   * answer goes in, so a ticked line moves in the same step. */
+  private async keep(edited: Reminder, answered?: () => void): Promise<Reminder> {
+    const before = this.#data(edited.id);
+    if (!before) throw new Error('This reminder is no longer in the list. Reload the page.');
+    const answer = await editReminder(before.id, fieldsOf(edited, before), edited.standing as ReminderStatus);
+    const all = this.list.data?.reminders ?? [];
+    answered?.();
+    this.list.set({ reminders: all.map((r) => (r.id === answer.id ? answer : r)) });
+    return reminderOf(answer);
+  }
+
+  #data(id: string): ReminderData | undefined {
+    return this.list.data?.reminders.find((r) => String(r.id) === id);
   }
 }

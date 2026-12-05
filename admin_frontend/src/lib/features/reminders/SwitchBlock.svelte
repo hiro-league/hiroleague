@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: one setting that is switched on or off, with its options under it only while it is on (a reminder's date,
+  // One setting that is switched on or off, with its options under it only while it is on (a reminder's date,
   // time, deadline, early alerts, repeat): its name, a help tip when it needs one, what it is set to, and the switch.
   //
   // Built from: shadcn-svelte's Switch and the UI kit's HelpTip. New: the block (closest: the kit's PanelRow, a name and

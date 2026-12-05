@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: one reminder in a wide side panel, in tabs, each one column: Details (the title, the reminder prompt,
+  // One reminder in a wide side panel, in tabs, each one column: Details (the title, the reminder prompt,
   // importance, status, a related person and place), Schedule (date, time, deadline, early alerts, repeat), Follow-up
   // (who added it, whether Hiro follows up, the next look) and History (when it was brought up, and what you said).
   // A changed setting marks the prompt for Hiro to rewrite.

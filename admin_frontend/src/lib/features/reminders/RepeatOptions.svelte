@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: the options of a reminder's repeat, under its Repeat row: every so many hours, days, weeks, months or
+  // The options of a reminder's repeat, under its Repeat row: every so many hours, days, weeks, months or
   // years (with chosen weekdays, or a day or weekday of the month), or a count in a week; counted from the date or from
   // when you did it; when it ends; and skipping the next time.
   //

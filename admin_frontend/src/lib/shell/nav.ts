@@ -30,8 +30,8 @@ export const navItems: NavItem[] = [
   { group: 'Communication', label: 'Chat channels', path: '/chats', icon: 'message', features: ['conversations'] },
   { group: 'Operations', label: 'Knowledge', path: '/knowledge', icon: 'database', ledger: 'knowledge', features: ['knowledge'] },
   { group: 'Operations', label: 'Memories', path: '/memories', icon: 'brain', features: ['memories'] },
-  // mockup (Hiro Row 1 - Mind A): a person's reminders. In plan A they are the owner's alone.
-  { group: 'Operations', label: 'Reminders', path: '/reminders', icon: 'bell', features: [], ownerOnly: true },
+  // Hiro Row 1 - Mind A: the person's own reminders. In plan A they are the owner's alone.
+  { group: 'Operations', label: 'Reminders', path: '/reminders', icon: 'bell', features: ['reminders'], ownerOnly: true },
   { group: 'Operations', label: 'Image Lab', path: '/image-lab', icon: 'image', ledger: 'image_lab', features: ['ai.images'] },
   { group: 'Configuration', label: 'Providers/Models', path: '/catalog', icon: 'book', features: ['ai.providers', 'ai.profiles'] },
   { group: 'Configuration', label: 'Settings', path: '/preferences', icon: 'settings', features: ['settings'] },

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: the list's filters, in the page header's row under the title: quick filters on time (Today, This week,
+  // The list's filters, in the page header's row under the title: quick filters on time (Today, This week,
   // This month, No date) and on importance, a search in the titles and prompts, and the sorting. Each group of quick
   // filters has All: picked while none of the others is, and a click on it clears the group. The others can be picked
   // together, and show what any of them holds.
