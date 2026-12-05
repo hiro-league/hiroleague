@@ -39,6 +39,8 @@
   import { kindLabel, type StoryStep } from './kinds';
   import { isPageArea, partLabel } from './parts';
   import { duration } from './story-format';
+  // mockup (Hiro Row 1 - Mind A): the plan's new stories open from mock data.
+  import { isMockStory, mockMindStory } from './mock-mind-stories';
 
   type Props = { storyId: string; onClose: () => void; notify: Notify };
   let { storyId, onClose, notify }: Props = $props();
@@ -61,8 +63,8 @@
     loading = true;
     failure = null;
     // Permissions phase 2: a story's graph run shows what Hiro recalled about people: only with Graph runs
-    const runsFor = can(who.me, 'logs.runs') ? getGraphRunsByStory(asked).catch(() => ({ run_ids: [] as string[] })) : Promise.resolve({ run_ids: [] as string[] });
-    Promise.all([getLogStory(asked), runsFor])
+    const runsFor = !isMockStory(asked) && can(who.me, 'logs.runs') ? getGraphRunsByStory(asked).catch(() => ({ run_ids: [] as string[] })) : Promise.resolve({ run_ids: [] as string[] });
+    Promise.all([isMockStory(asked) ? Promise.resolve(mockMindStory(asked)) : getLogStory(asked), runsFor])
       .then(async ([s, runs]) => {
         if (asked !== storyId) return;
         story = s;

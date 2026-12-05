@@ -30,9 +30,14 @@ export const navItems: NavItem[] = [
   { group: 'Communication', label: 'Chat channels', path: '/chats', icon: 'message', features: ['conversations'] },
   { group: 'Operations', label: 'Knowledge', path: '/knowledge', icon: 'database', ledger: 'knowledge', features: ['knowledge'] },
   { group: 'Operations', label: 'Memories', path: '/memories', icon: 'brain', features: ['memories'] },
+  // mockup (Hiro Row 1 - Mind A): a person's reminders. In plan A they are the owner's alone.
+  { group: 'Operations', label: 'Reminders', path: '/reminders', icon: 'bell', features: [], ownerOnly: true },
   { group: 'Operations', label: 'Image Lab', path: '/image-lab', icon: 'image', ledger: 'image_lab', features: ['ai.images'] },
   { group: 'Configuration', label: 'Providers/Models', path: '/catalog', icon: 'book', features: ['ai.providers', 'ai.profiles'] },
   { group: 'Configuration', label: 'Settings', path: '/preferences', icon: 'settings', features: ['settings'] },
   { group: 'Configuration', label: 'Logs', path: '/logs', icon: 'list', features: ['logs', 'logs.runs', 'logs.usage'] },
+  // mockup (Hiro Row 1 - Mind A): watching events go through the event hub and the gate, with the scheduler's wake-ups
+  // and the reminder agent's looks, for debugging. Opened with the same feature as Graph runs.
+  { group: 'Configuration', label: 'Events', path: '/events', icon: 'workflow', features: ['logs.runs'] },
   { group: 'Configuration', label: 'UI kit', path: '/ui-kit', icon: 'palette', ledger: 'ui_kit', features: ['settings'] }
 ];
