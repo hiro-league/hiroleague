@@ -26,6 +26,7 @@ from hirocli.domain.talkers import talking_numbers
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime.chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, writer_of
 from hirocli.runtime.device_targeting import DeviceTargeting
+from hirocli.runtime.event_hub import CONVERSATION_TURN, EventHub
 from hirocli.runtime.inbound_pipeline import InboundPipeline
 from hirocli.runtime.outbound_pipeline import _device_targets
 from hirocli.runtime.request_handler import (
@@ -102,9 +103,15 @@ def _ctx(path: Path) -> SimpleNamespace:
     return SimpleNamespace(workspace_path=path, device_names=SimpleNamespace(resolve=lambda device_id: device_id))
 
 
+def _hub_to(run: Any) -> EventHub:
+    """A hub whose conversation turn route hands the message to `run`, as the communication manager's does."""
+    hub = EventHub()
+    hub.route(CONVERSATION_TURN, lambda event: run(event.carries["message"], inbound_pk=event.carries["inbound_pk"]))
+    return hub
+
 def _receive(path: Path, msg: UnifiedMessage, **kw: Any) -> _Run:
     out = _Run()
-    pipeline = InboundPipeline(_ctx(path), out.run, out.emit)
+    pipeline = InboundPipeline(_ctx(path), _hub_to(out.run), out.emit)
     asyncio.run(pipeline.receive(msg.model_dump(mode="json"), **kw))
     return out
 
