@@ -74,6 +74,9 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/chat-channels/{channel_id}/messages", "conversations", methods=GET),
     R("/api/chat-channels", "conversations", "memories", "logs.runs", methods=GET),
     R("/api/chat-channels", "conversations"),
+    # The reminders page: the signed-in person's own reminders (Hiro Row 1 - Mind A)
+    R("/api/reminders", "reminders", methods=GET),
+    R("/api/reminders/{reminder_id}", "reminders"),
     # Memories: the graph's routes sit under /api/knowledge/graph, before the knowledge base's
     R("/api/knowledge/graph/export", "memories", action=SEE),
     R("/api/knowledge/graph/groups", "memories"),

@@ -285,3 +285,48 @@ def test_a_person_without_the_right_is_never_offered_the_reminders_tool(ws: Path
 
     nobody = Acting(person_id="p-x", name="X", user_id=9, owner=False, workspace_path=ws, roles={"kid": []})
     assert not may_use(nobody, ReminderAddTool()) and not may_use(nobody, ReminderFindTool())
+
+
+# -- the page: list and edit ---------------------------------------------------------------------------------------
+
+
+def test_the_page_lists_the_persons_own_reminders_with_their_history_and_not_hiros_quiet_ones(ws: Path) -> None:
+    from hirocli.tools.reminders import ReminderListTool
+
+    user = get_default_user_id(ws)
+    kept = store.add(ws, user, _fields(date=_future()), by_whom="hiro")
+    store.add(ws, user, _fields("How did the exam go", asked_by="hiro"), by_whom="hiro")
+    listed = ReminderListTool().execute(workspace_path=ws).reminders
+    assert [r["title"] for r in listed] == ["Dentist"]
+    assert listed[0]["id"] == kept.id and listed[0]["history"][0]["text"] == "Kept by Hiro, from your conversation"
+
+
+def test_a_setting_changed_on_the_page_marks_the_words_behind_and_new_words_clear_it(ws: Path) -> None:
+    from hirocli.tools.reminders import ReminderEditTool
+
+    user = get_default_user_id(ws)
+    kept = store.add(ws, user, _fields(date=_future(), time="15:00"), by_whom="hiro")
+    edit = ReminderEditTool()
+    moved = edit.execute(kept.id, {**kept.model_dump(), "time": "16:00"}, "open", workspace_path=ws)
+    assert moved.outcome == "changed" and moved.reminder is not None and moved.reminder["words_behind"] is True
+    rewritten = edit.execute(kept.id, {**moved.reminder, "prompt": "Dentist at 4 PM."}, "open", workspace_path=ws)
+    assert rewritten.reminder is not None and rewritten.reminder["words_behind"] is False
+    done = edit.execute(kept.id, rewritten.reminder, "done", workspace_path=ws)
+    assert done.reminder is not None and done.reminder["status"] == "done" and done.reminder["closed_at"]
+    assert [h["text"] for h in done.reminder["history"]][-1] == "Marked done on this page"
+    again = edit.execute(kept.id, done.reminder, "open", workspace_path=ws)
+    assert again.reminder is not None and again.reminder["closed_at"] == ""
+    assert again.reminder["history"][-1]["text"] == "Opened again on this page"
+
+
+def test_an_edit_the_page_cant_save_says_why_in_words(ws: Path) -> None:
+    from hirocli.tools.reminders import ReminderEditTool
+
+    user = get_default_user_id(ws)
+    kept = store.add(ws, user, _fields(date=_future()), by_whom="hiro")
+    bad = ReminderEditTool().execute(kept.id, {**kept.model_dump(), "time": "25:00"}, "open", workspace_path=ws)
+    assert bad.outcome == "not_kept" and bad.message.startswith("Not saved: time")
+    theirs = _chat_user(ws, "lina")
+    other = store.add(ws, theirs, _fields("Lina's", date=_future()), by_whom="hiro")
+    refused = ReminderEditTool().execute(other.id, other.model_dump(), "done", workspace_path=ws)
+    assert refused.outcome == "not_kept" and store.get(ws, other.id).status == "open"  # type: ignore[union-attr]

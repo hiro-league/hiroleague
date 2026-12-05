@@ -144,6 +144,8 @@ class Reminder(ReminderFields):
     id: int
     user_id: int
     status: Status = "open"
+    # A setting changed on the page that the words don't say yet: the reminder agent brings them in line
+    words_behind: bool = False
     created_at: str = ""
     updated_at: str = ""
     closed_at: str = ""
@@ -190,6 +192,7 @@ def _from_row(row: sqlite3.Row) -> Reminder:
     data["early_alerts"] = json.loads(data["early_alerts"] or "[]")
     data["repeat"] = json.loads(data["repeat"]) if data["repeat"] else None
     data["follow_up"] = bool(data["follow_up"])
+    data["words_behind"] = bool(data.get("words_behind", 0))
     return Reminder.model_validate(data)
 
 
@@ -223,8 +226,10 @@ def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: 
 
 def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by_whom: str,
            detail: str = "") -> Reminder:
-    """Write a reminder's words and fields as ``fields`` holds them, with its record "changed"."""
+    """Write a reminder's words and fields as ``fields`` holds them, with its record "changed". The words are the
+    agent's, so they are in line with the fields again."""
     row = _to_row(fields)
+    row["words_behind"] = 0
     sets = ", ".join(f"{name} = ?" for name in row)
     with _connect(workspace_path) as conn:
         done = conn.execute(
@@ -258,6 +263,36 @@ def close(workspace_path: Path, reminder_id: int, how: Closing, *, by_whom: str,
     reminder = get(workspace_path, reminder_id)
     assert reminder is not None
     return reminder
+
+
+def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status: Status, *, by_whom: str) -> Reminder:
+    """A person's own edit of a reminder (the page): its words, fields and status as given. A changed setting with
+    the same words marks the words behind, for the reminder agent to bring in line; new words clear the mark. A change
+    of status is recorded as what it is (done, dropped, paused, reopened), any other change as "changed"."""
+    before = get(workspace_path, reminder_id)
+    if before is None:
+        raise ReminderError("That reminder doesn't exist any more.")
+    was = ReminderFields.model_validate(before.model_dump(include=set(ReminderFields.model_fields)))
+    words_new = fields.prompt != was.prompt
+    settings_new = fields.model_dump(exclude={"prompt", "next_look"}) != was.model_dump(exclude={"prompt", "next_look"})
+    row = _to_row(fields)
+    row["words_behind"] = 0 if words_new else int(before.words_behind or settings_new)
+    now = utc_iso(utc_now())
+    closing = status in ("done", "dropped")
+    row["status"] = status
+    row["closed_at"] = (before.closed_at or now) if closing else ""
+    sets = ", ".join(f"{name} = ?" for name in row)
+    with _connect(workspace_path) as conn:
+        conn.execute(f"UPDATE reminders SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 (fixed names)
+                     (*row.values(), now, reminder_id))
+        if status != before.status:
+            _record(conn, reminder_id, "reopened" if status == "open" else status, by_whom)
+        if words_new or settings_new:
+            _record(conn, reminder_id, "changed", by_whom)
+        conn.commit()
+    after = get(workspace_path, reminder_id)
+    assert after is not None
+    return after
 
 
 def get(workspace_path: Path, reminder_id: int) -> Reminder | None:
@@ -347,6 +382,19 @@ def delete(workspace_path: Path, reminder_id: int) -> bool:
 
 
 # -- words for people ----------------------------------------------------------------------------------------------
+
+_DID = {"added": "Kept", "changed": "Changed", "done": "Marked done", "dropped": "Cancelled", "paused": "Paused",
+        "reopened": "Opened again", "sent": "Brought up", "failed": "Not sent: the message failed", "held": "Held",
+        "answered": "Answered"}
+_BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner"}
+
+
+def history_words(record: ReminderRecord) -> str:
+    """One record as a person reads it: "Kept by Hiro, from your conversation", "Marked done on this page"."""
+    did = _DID.get(record.what, record.what.capitalize())
+    by = _BY.get(record.by_whom, "")
+    return f"{did} {by}".strip()
+
 
 _PARTS = {"morning": "in the morning", "afternoon": "in the afternoon", "evening": "in the evening",
           "night": "at night"}

@@ -184,3 +184,77 @@ class ReminderFindTool(Tool):
                                about_person=about_person or "",
                                state=wanted if wanted in ("open", "closed", "all") else "open")  # type: ignore[arg-type]
         return ReminderFindResult(lines=found.lines, reminders=found.reminders)
+
+
+@dataclass
+class ReminderListResult:
+    """The person's reminders, each with its history in words (``history``: ``{at, text}``, the oldest first)."""
+
+    reminders: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _with_history(path: Path, reminder: Any) -> dict[str, Any]:
+    from ..domain import reminders as store
+
+    return {**reminder.model_dump(),
+            "history": [{"at": r.created_at, "text": store.history_words(r)} for r in store.records(path, reminder.id)]}
+
+
+class ReminderListTool(Tool):
+    """The reminders page's list: every reminder of the person, open and closed, with its history. Not one of Hiro's
+    tools (Hiro finds with ``reminder_find``)."""
+
+    name = "reminder_list"
+    right = _SEE
+    description = "List the person's reminders, open and closed, each with its words, fields and history"
+    params = {
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, workspace: str | None = None, *, workspace_path: Path | None = None,
+                acting: Acting | None = None) -> ReminderListResult:
+        from ..domain import reminders as store
+
+        path = _resolve(workspace, workspace_path)
+        user_id, _person, _by = _who(acting, path)
+        mine = [r for r in store.of_user(path, user_id) if r.asked_by == "person"]  # Hiro's quiet ones aren't shown
+        return ReminderListResult(reminders=[_with_history(path, r) for r in mine])
+
+
+class ReminderEditTool(Tool):
+    """The reminders page's save: the person's own edit of one reminder, its words, fields and status, with no AI. A
+    changed setting marks the words for the reminder agent to bring in line."""
+
+    name = "reminder_edit"
+    right = _CHANGE
+    description = "Save the person's own edit of one reminder: its words, its fields and its status"
+    params = {
+        "reminder_id": ToolParam(int, "The reminder's id"),
+        "reminder": ToolParam(dict, "Its words and fields, as reminder_list gives them"),
+        "status": ToolParam(str, "open, done, dropped or paused"),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, reminder_id: int, reminder: dict[str, Any], status: str, workspace: str | None = None, *,
+                workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
+        from pydantic import ValidationError
+
+        from ..domain import reminders as store
+        from ..domain.reminders import ReminderError, ReminderFields
+        from ..services.reminders.service import owned
+
+        path = _resolve(workspace, workspace_path)
+        user_id, _person, _by = _who(acting, path)
+        if status not in ("open", "done", "dropped", "paused"):
+            return ReminderNoteResult("not_kept", f"Status is open, done, dropped or paused, not {status!r}.")
+        try:
+            owned(path, user_id, int(reminder_id))
+            fields = ReminderFields.model_validate({k: v for k, v in reminder.items() if k in ReminderFields.model_fields})
+            saved = store.edit(path, int(reminder_id), fields, status, by_whom="page")  # type: ignore[arg-type]
+        except ValidationError as exc:
+            first = exc.errors()[0]
+            where = ".".join(str(p) for p in first.get("loc", ())) or "a field"
+            return ReminderNoteResult("not_kept", f"Not saved: {where}: {first.get('msg', 'not valid')}.")
+        except ReminderError as exc:
+            return ReminderNoteResult("not_kept", str(exc))
+        return ReminderNoteResult("changed", f"Saved: {store.short_line(saved)}.", _with_history(path, saved))

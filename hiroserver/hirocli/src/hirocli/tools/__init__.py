@@ -140,6 +140,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderChangeTool": ".reminders",
     "ReminderCloseTool": ".reminders",
     "ReminderFindTool": ".reminders",
+    "ReminderListTool": ".reminders",
+    "ReminderEditTool": ".reminders",
     # people (Phase 6)
     "OwnerSignInTool": ".people",
     "PeopleListTool": ".people",
@@ -338,7 +340,14 @@ def all_tools() -> list[Tool]:
     )
     from .extension_state import ExtensionStateTool
     from .notify import NotifyTool
-    from .reminders import ReminderAddTool, ReminderChangeTool, ReminderCloseTool, ReminderFindTool
+    from .reminders import (
+        ReminderAddTool,
+        ReminderChangeTool,
+        ReminderCloseTool,
+        ReminderEditTool,
+        ReminderFindTool,
+        ReminderListTool,
+    )
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .people import (
         OwnerSignInTool,
@@ -501,6 +510,8 @@ def all_tools() -> list[Tool]:
         ReminderChangeTool(),
         ReminderCloseTool(),
         ReminderFindTool(),
+        ReminderListTool(),
+        ReminderEditTool(),
         OwnerSignInTool(),
         PeopleListTool(),
         PersonAddTool(),
@@ -668,7 +679,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from .extension_state import ExtensionStateTool  # noqa: F401
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
-    from .reminders import ReminderAddTool, ReminderChangeTool, ReminderCloseTool, ReminderFindTool  # noqa: F401
+    from .reminders import (  # noqa: F401
+        ReminderAddTool,
+        ReminderChangeTool,
+        ReminderCloseTool,
+        ReminderEditTool,
+        ReminderFindTool,
+        ReminderListTool,
+    )
     from .people import (  # noqa: F401
         OwnerSignInTool,
         PeopleListTool,

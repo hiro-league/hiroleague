@@ -79,7 +79,7 @@ def _note_day(date_hint: str | None, now: datetime) -> tuple[Date, bool]:
     return now.date(), False
 
 
-def _owned(workspace_path: Path, user_id: int, reminder_id: int) -> Reminder:
+def owned(workspace_path: Path, user_id: int, reminder_id: int) -> Reminder:
     """The person's reminder; ReminderError when it is missing or someone else's (it answers as missing)."""
     reminder = store.get(workspace_path, reminder_id)
     if reminder is None or reminder.user_id != user_id:
@@ -146,7 +146,7 @@ async def change_note(workspace_path: Path, user_id: int, reminder_id: int, *, p
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     try:
-        target = await asyncio.to_thread(_owned, workspace_path, user_id, reminder_id)
+        target = await asyncio.to_thread(owned, workspace_path, user_id, reminder_id)
     except ReminderError as exc:
         return NoteResult("not_kept", str(exc))
     now = _now()
@@ -177,7 +177,7 @@ async def change_note(workspace_path: Path, user_id: int, reminder_id: int, *, p
 def close_reminder(workspace_path: Path, user_id: int, reminder_id: int, how: Closing, *, by_whom: str) -> NoteResult:
     """Close one of the person's reminders as done or dropped (cancelled). No AI."""
     try:
-        _owned(workspace_path, user_id, reminder_id)
+        owned(workspace_path, user_id, reminder_id)
         closed = store.close(workspace_path, reminder_id, how, by_whom=by_whom)
     except ReminderError as exc:
         return NoteResult("not_kept", str(exc))

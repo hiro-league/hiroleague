@@ -120,6 +120,7 @@ _DDL = [
         asked_by     TEXT NOT NULL DEFAULT 'person',
         follow_up    INTEGER NOT NULL DEFAULT 1,
         next_look    TEXT NOT NULL DEFAULT '',
+        words_behind INTEGER NOT NULL DEFAULT 0,
         created_at   TEXT NOT NULL DEFAULT '',
         updated_at   TEXT NOT NULL DEFAULT '',
         closed_at    TEXT NOT NULL DEFAULT ''
@@ -189,6 +190,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("message_attachments", "duration_ms",  "INTEGER"),
     ("message_attachments", "metadata",     "TEXT NOT NULL DEFAULT '{}'"),
     ("message_attachments", "created_at",   "TEXT NOT NULL DEFAULT ''"),
+    # reminders: a setting changed on the page, and the reminder agent hasn't brought the words in line yet
+    ("reminders", "words_behind", "INTEGER NOT NULL DEFAULT 0"),
     # memory_ingest_cursors
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),
