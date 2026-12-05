@@ -33,6 +33,14 @@ def quick_notice(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def quiet_after_a_slow_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a test whose misses share one notice: a quiet longer than the row's write between two misses. A fix: at
+    0.05 s, the lab's Windows 11 VM wrote the sweep's first row slower than that, and its two misses got two notices
+    (the product waits 3 s)."""
+    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 1.0)
+
+
+@pytest.fixture
 def workspace(tmp_path: Path) -> SimpleNamespace:
     """No family list yet, so a paired device writes as the owner, in the seeded General."""
     get_default_user_id(tmp_path)
@@ -198,7 +206,8 @@ async def _quiet() -> None:
         await asyncio.wait_for(asyncio.gather(*notices), timeout=30)
 
 
-def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog) -> None:
+def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog,
+                                                                          quiet_after_a_slow_write) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT.MISSED")
     agent = _Agent(workspace)
     held = utc_now() - timedelta(hours=3)
@@ -255,7 +264,7 @@ def test_a_message_hiro_isnt_ready_for_within_its_window_is_reported(workspace, 
 # -- the start's sweep -----------------------------------------------------------------------------------------------
 
 
-def test_the_start_reports_what_the_last_stop_left_unanswered(workspace) -> None:
+def test_the_start_reports_what_the_last_stop_left_unanswered(workspace, quiet_after_a_slow_write) -> None:
     async def scenario() -> list[UnifiedMessage]:
         path = workspace.path
         received = await persist_inbound(path, _from_device(workspace.general.id, msg_id="waiting"))
