@@ -51,9 +51,9 @@ persists on Save.
 - **Readable while the server runs** (no lock): the Graph Runs ledger `<workspace>/logs/graph.log` (CSV), the
   per-stage retrieval traces `<workspace>/logs/retrieval_trace/*.jsonl` (the recall agent's in `retrieval_trace/agent/`)
   and the ingest traces `<workspace>/logs/ingest_trace/*.jsonl`. Live settings are in `<workspace>/preferences.json`.
-- **The memory eval** (its corpora, runs and results) is EvalHiro's (`../evalhiro`). The core serves it `ai.embed`,
-  `ai.rerank`, `memory.settings` and `knowledge.settings`, and shares the memory library (`hiroserver/hiro-memory`)
-  with it.
+- **The memory eval** (its corpora, runs and results) is EvalHiro's (`../evalhiro`). The core serves it `ai.chat`,
+  `ai.embed`, `ai.rerank`, `memory.settings` and `knowledge.settings`, and shares the memory library
+  (`hiroserver/hiro-memory`) with it.
 
 ## Architecture
 
