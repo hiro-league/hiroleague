@@ -195,6 +195,10 @@ def register(extension_app: typer.Typer, console: Console) -> None:
                 state = row["state"] + (f": {row['step']}" if row["state"] == "failed" else "")
                 table.add_row(row["key"], row["version"], str(row["port"] or "—"), state, running, row["data"])
             console.print(table)
+            for row in installed:
+                if row["repair"]:
+                    console.print(f"[yellow]{row['title']} runs in the core's group: give it its own with one "
+                                  f"administrator step:[/yellow] {row['repair']}")
         if not result.extensions:
             console.print("[dim]No extensions yet. Pair an app with `hiro extension add`.[/dim]")
             return

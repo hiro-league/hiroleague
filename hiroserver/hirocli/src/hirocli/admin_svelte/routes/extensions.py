@@ -113,6 +113,8 @@ class InstallRow(BaseModel):
     data: str
     installed_at: str
     approved: list[dict[str, str]]
+    command: str = ""  # the program its service runs
+    repair: str = ""  # the administrator command that puts its account in today's layout; "" when it is
 
 
 class ExtensionList(BaseModel):

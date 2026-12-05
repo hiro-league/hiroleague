@@ -3,6 +3,7 @@ text: nothing here touches the system."""
 
 from __future__ import annotations
 
+import struct
 from pathlib import PurePosixPath
 
 import pytest
@@ -47,12 +48,79 @@ def test_a_job_carries_no_account_folder_or_service_of_its_own() -> None:
     assert INSTALL == "install"
 
 
-def test_the_linux_unit_runs_the_app_as_its_account_with_its_env_file() -> None:
-    unit = app_system.linux_unit(app(), "michelhabib")
-    assert "User=hiro-example-hello" in unit and "Group=michelhabib" in unit
+def test_the_linux_unit_runs_the_app_as_its_account_in_its_own_group_with_its_env_file() -> None:
+    unit = app_system.linux_unit(app())
+    # Its own group, never the core's: an app in the core's group could write the core's code (Dec 5, 2026)
+    assert "User=hiro-example-hello" in unit and "Group=hiro-example-hello" in unit
     assert "EnvironmentFile=/opt/hiroleague/apps/example.hello/app.env" in unit
     assert "ExecStart=/opt/hiroleague/apps/example.hello/current/bin/example-hello" in unit
     assert "UMask=0007" in unit
+
+
+def _entries(acl: bytes) -> list[tuple[int, int, int]]:
+    """An ACL's (tag, rights, id) entries, as the kernel reads them."""
+    version, body = struct.unpack("<I", acl[:4])[0], acl[4:]
+    assert version == 2 and len(body) % 8 == 0
+    return [struct.unpack("<HHI", body[i:i + 8]) for i in range(0, len(body), 8)]
+
+
+NO_ID = 0xFFFFFFFF
+CORE, APP = 1000, 995
+
+
+def test_an_acl_is_the_kernels_layout_sorted_by_tag_with_a_mask_beside_named_accounts() -> None:
+    assert _entries(app_system.acl_bytes(7, 5, 0)) == [(0x01, 7, NO_ID), (0x04, 5, NO_ID), (0x20, 0, NO_ID)]
+    assert _entries(app_system.acl_bytes(6, 6, 0, {CORE: 6})) == [
+        (0x01, 6, NO_ID), (0x02, 6, CORE), (0x04, 6, NO_ID), (0x10, 6, NO_ID), (0x20, 0, NO_ID)]
+
+
+def test_a_folder_of_the_apps_data_is_setgid_and_both_accounts_change_it_and_what_is_made_in_it() -> None:
+    e = app_system.shared_entry(True, 0o40755, APP, CORE, APP)
+    assert (e.owner, e.mode) == (APP, 0o2770)
+    assert (0x02, 7, CORE) in _entries(e.access) and (0x10, 7, NO_ID) in _entries(e.access)
+    assert e.default is not None and (0x02, 7, CORE) in _entries(e.default)  # inherited by what either makes there
+    assert (0x20, 0, NO_ID) in _entries(e.default)  # others: nothing
+
+
+def test_a_file_gives_the_core_what_its_group_had_and_an_apps_secret_stays_its_own() -> None:
+    db = app_system.shared_entry(False, 0o100660, APP, CORE, APP)
+    assert db.mode is None and db.default is None
+    assert (0x02, 6, CORE) in _entries(db.access) and (0x10, 6, NO_ID) in _entries(db.access)
+    secret = app_system.shared_entry(False, 0o100600, APP, CORE, APP)
+    assert (0x02, 0, CORE) in _entries(secret.access)
+
+
+def test_what_the_core_made_stays_its_own_and_anything_else_becomes_the_apps() -> None:
+    backup = app_system.shared_entry(False, 0o100644, CORE, CORE, APP)
+    assert backup.owner == CORE and not any(tag == 0x02 for tag, _, _ in _entries(backup.access))
+    kept = app_system.shared_entry(False, 0o100660, 4242, CORE, APP)  # an earlier account's uid, from kept data
+    assert kept.owner == APP
+
+
+def test_an_app_in_the_cores_group_is_offered_a_repair_on_linux_only(tmp_path, monkeypatch) -> None:
+    from hirocli.domain import installs
+    from hirocli.domain.hiro_home import app_folder
+    from hirocli.tools import extension_install
+
+    row = installs.Install(key="example.hello", kind="app", title="Hello", version="0.1.0", previous_version="",
+                           port=9000, service="hiro-example-hello", account="hiro-example-hello", state="running",
+                           step="", home=str(tmp_path), installed_at="", updated_at="", command="example-hello")
+    folder = app_folder(row.key, tmp_path)
+    in_core_group = {"yes": True}
+    monkeypatch.setattr(app_system, "linux_in_core_group", lambda data, account: in_core_group["yes"])
+    monkeypatch.setattr(extension_install.sys, "platform", "linux")
+    assert extension_install.repair_command(row, folder) == "hiro extension repair example.hello"
+    in_core_group["yes"] = False
+    assert extension_install.repair_command(row, folder) == ""
+    in_core_group["yes"] = True
+    monkeypatch.setattr(extension_install.sys, "platform", "darwin")
+    assert extension_install.repair_command(row, folder) == ""
+
+
+def test_the_core_group_check_says_no_when_it_cant_tell(tmp_path) -> None:
+    pytest.importorskip("pwd")
+    assert app_system.linux_in_core_group(tmp_path / "missing", "hiro-example-hello") is False
+    assert app_system.linux_in_core_group(tmp_path, "no-such-account-here") is False
 
 
 def test_the_polkit_rule_names_one_unit_one_account_and_three_verbs() -> None:

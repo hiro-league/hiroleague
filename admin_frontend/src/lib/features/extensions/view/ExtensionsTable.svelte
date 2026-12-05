@@ -97,7 +97,11 @@
                 {/if}
               </span>
               <span>
-                {#if left.length}
+                {#if installed?.repair}
+                  <button type="button" onclick={() => inst.openRepair(row)} title="It runs in the core's group: one administrator step gives it its own">
+                    <Badge variant="outline" class="border-warning/50 text-warning">Repair</Badge>
+                  </button>
+                {:else if left.length}
                   <button type="button" onclick={() => ctrl.openSetup(row)} title={left.map((l) => l.title).join(', ')}>
                     <Badge variant="outline" class="border-warning/50 text-warning">{left.length} to set</Badge>
                   </button>
