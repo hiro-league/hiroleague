@@ -47,6 +47,15 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'chat.max_messages' }
           ]
         },
+        // The limits on one turn, and how old a message may be to be answered (advanced: shown with "Show advanced settings").
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'number', path: 'chat.max_tool_rounds' },
+            { kind: 'number', path: 'chat.turn_time_limit_s' },
+            { kind: 'number', path: 'chat.answer_window_min' }
+          ]
+        },
         // Toggles stacked in the left column so chat instructions fills the right column.
         {
           kind: 'grid',
@@ -55,7 +64,6 @@ export const AGENT_MANIFEST: PrefTabManifest = {
               kind: 'column',
               fields: [
                 { kind: 'toggle', path: 'chat.cite_sources' },
-                { kind: 'toggle', path: 'chat.tools_enabled' }
               ]
             },
             {
@@ -65,6 +73,24 @@ export const AGENT_MANIFEST: PrefTabManifest = {
               ariaLabel: 'Chat answering instructions (markdown)',
               editorLabel: 'Instructions markdown editor'
             }
+          ]
+        }
+      ]
+    },
+    {
+      kind: 'card',
+      id: 'agentTools',
+      title: 'Tools',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentTools,
+      collapsible: true,
+      body: [
+        // Left: the main switch (dimmed while no tool needs it), then the tools it turns on. Right: the tools used
+        // with agent tools on or off (App status). Each tool's switch writes chat.tools_off.
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
+            { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
           ]
         }
       ]

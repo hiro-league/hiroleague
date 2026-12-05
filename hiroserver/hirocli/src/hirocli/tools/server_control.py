@@ -256,9 +256,12 @@ def graceful_http_stop(http_port: int, pid: int, workspace_path: Path, timeout: 
     import time
     import urllib.request
 
+    from ..domain.workspace_server_client import control_headers
+
     try:
         url = f"http://127.0.0.1:{http_port}/_shutdown"
-        req = urllib.request.Request(url, method="POST", data=b"")
+        # The control port's token; a terminal that can't read it falls back to stopping the process, as before
+        req = urllib.request.Request(url, method="POST", data=b"", headers=control_headers(workspace_path))
         urllib.request.urlopen(req, timeout=5)
     except Exception as exc:
         log.debug("Graceful shutdown request failed — the caller falls back to stopping the process", http_port=http_port, error=str(exc))

@@ -7,7 +7,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from hiro_commons import files
 from hiro_commons.constants.storage import PREFERENCES_FILENAME
+from pydantic import ValidationError
 
 from ..events import DomainEvent, DomainEventType, get_domain_event_bus
 from .defaults import PROMPT_DEFAULTS
@@ -49,11 +51,15 @@ def load_preferences(workspace_path: Path) -> WorkspacePreferences:
     f = preferences_file(workspace_path)
     if f.exists():
         text = f.read_text(encoding="utf-8")
-        # A file older than v5 is converted once: v3 → v4 (AI profiles for Hiro's jobs), then v4 → v5
-        # (embedding and reranker profiles); a v5 file validates exactly as before.
-        if '"version"' not in text or _raw_version(text) < 5:
+        # A file older than v6 is converted once: v3 → v4 (AI profiles for Hiro's jobs), v4 → v5
+        # (embedding and reranker profiles), then v5 → v6 (voices on Gemini); a v6 file validates as before.
+        if '"version"' not in text or _raw_version(text) < 6:
             return _load_converting(workspace_path, text)
-        return WorkspacePreferences.model_validate_json(text)
+        try:
+            return WorkspacePreferences.model_validate_json(text)
+        except ValidationError as exc:
+            # A broken file is an error that is shown, never a reset to defaults the next save would write over it.
+            raise files.BrokenFileError(f, _first_error(exc)) from exc
     # Missing file: use structural defaults and persist so the workspace always has a real prefs file.
     prefs = WorkspacePreferences()
     save_preferences(workspace_path, prefs)
@@ -67,32 +73,43 @@ def load_preferences(workspace_path: Path) -> WorkspacePreferences:
     return prefs
 
 
+def _first_error(exc: ValidationError) -> str:
+    errors = exc.errors()
+    if not errors:
+        return str(exc)
+    where = ".".join(str(p) for p in errors[0].get("loc", ()))
+    return f"{where}: {errors[0].get('msg')}" if where else str(errors[0].get("msg"))
+
+
 def _raw_version(text: str) -> int:
     """The raw file's ``version`` (0 when unreadable; validation then reports the real problem)."""
     try:
         data = json.loads(text)
-        return int(data.get("version") or 0) if isinstance(data, dict) else 5
+        return int(data.get("version") or 0) if isinstance(data, dict) else 6
     except (ValueError, TypeError, AttributeError):
-        return 5  # not JSON: let model_validate_json raise its usual error
+        return 6  # not JSON: let model_validate_json raise its usual error
 
 
 def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
-    """The one-time conversions, oldest first: v3 → v4 (``convert_v4``) when older than v4, then v4 → v5
-    (``convert_v5``). Converted and validated in memory, then saved as v5 and logged once per step; on any
-    failure ``preferences.json`` is left as it was."""
+    """The one-time conversions, oldest first: v3 → v4 (``convert_v4``) when older than v4, v4 → v5
+    (``convert_v5``) when older than v5, then v5 → v6 (``convert_v6``). Converted and validated in memory, then
+    saved as v6 and logged once per step; on any failure ``preferences.json`` is left as it was."""
     from .convert_v4 import convert_preferences_v3_to_v4, needs_conversion, write_converted_characters
-    from .convert_v5 import convert_preferences_v4_to_v5
+    from .convert_v5 import convert_preferences_v4_to_v5, needs_search_conversion
+    from .convert_v6 import convert_preferences_v5_to_v6
 
     data = json.loads(text)
-    summary_v4 = None
+    summary_v4 = summary_v5 = None
     try:
         if needs_conversion(data):
             data, summary_v4 = convert_preferences_v3_to_v4(workspace_path, data)
-        data, summary_v5 = convert_preferences_v4_to_v5(workspace_path, data)
+        if needs_search_conversion(data):
+            data, summary_v5 = convert_preferences_v4_to_v5(workspace_path, data)
+        data, summary_v6 = convert_preferences_v5_to_v6(data)
         prefs = WorkspacePreferences.model_validate(data)
     except Exception as exc:
         logger.error(
-            "❌ Preferences conversion failed — workspace · to v5 (preferences.json left as it was)",
+            "❌ Preferences conversion failed — workspace · to v6 (preferences.json left as it was)",
             extra={"error": str(exc), "workspace_path": str(workspace_path.resolve())},
             exc_info=True,
         )
@@ -110,22 +127,26 @@ def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
                 "workspace_path": str(workspace_path.resolve()),
             },
         )
+    if summary_v5 is not None:
+        logger.info(
+            "✅ Preferences converted — workspace · v4 → v5 (embedding and reranker profiles) · %s",
+            summary_v5.line(),
+            extra={"workspace_path": str(workspace_path.resolve())},
+        )
     logger.info(
-        "✅ Preferences converted — workspace · v4 → v5 (embedding and reranker profiles) · %s",
-        summary_v5.line(),
-        extra={"workspace_path": str(workspace_path.resolve())},
+        "✅ Preferences converted — workspace · v5 → v6 (voices on Gemini) · %s",
+        summary_v6.line(),
+        extra={"voice_profiles_moved": summary_v6.moved, "workspace_path": str(workspace_path.resolve())},
     )
     return prefs
 
 
 def _write_preferences_file(workspace_path: Path, prefs: WorkspacePreferences) -> None:
-    """Dump ``prefs`` to preferences.json (prompts at their default pruned, see below)."""
-    workspace_path.mkdir(parents=True, exist_ok=True)
+    """Dump ``prefs`` to preferences.json (prompts at their default pruned, see below), saved safely: a new file
+    swapped in, the previous one kept as preferences.json.bak (``hiro_commons.files``)."""
     data = prefs.model_dump(mode="json")
     _prune_default_prompts(data)
-    preferences_file(workspace_path).write_text(
-        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8",
-    )
+    files.write_text(preferences_file(workspace_path), json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def _prune_default_prompts(data: dict[str, Any]) -> None:

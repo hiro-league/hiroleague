@@ -19,6 +19,7 @@ from hirocli.services.ai_ask import providers as providers_mod
 from hirocli.services.ai_ask import runner as runner_mod
 from hirocli.services.ai_ask.runner import AskRunner
 from hirocli.services.ai_ask.usage import why_limited
+from hirocli.services.ai_ask.usage import forget_meters
 from hirocli.services.ai_usage.store import ProfileUsage, UsageCall, profile_usage, read_rows, record_strict
 from hirocli.services.plans.kinds import PLAN_KINDS, Answered
 from hirocli.services.plans.provider import PlanToolProvider
@@ -30,6 +31,8 @@ SCHEMA = {"type": "object", "properties": {"seen": {"type": "boolean"}}, "requir
 def _spent(path: Path, profile_id: str, cost: float | None, now: datetime | None = None) -> None:
     """One answered ask of ``profile_id`` in AI usage (Phase 7b: ``ai_calls``)."""
     record_strict(path, UsageCall(kind="question", source="home", use="ask", profile_id=profile_id, cost=cost or 0.0), now)
+    # Written behind the meter's back (as another process would): the meter reads it again now, not in 30 s.
+    forget_meters()
 
 
 class FakeStore:

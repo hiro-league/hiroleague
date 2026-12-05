@@ -3,7 +3,7 @@
     "path": "version",
     "nullable": false,
     "type": "integer",
-    "default": 5,
+    "default": 6,
     "title": "Version",
     "readOnly": true
   },
@@ -727,8 +727,8 @@
     "nullable": false,
     "type": "integer",
     "default": 6,
-    "title": "Max retained messages",
-    "description": "Conversation history window kept per turn (short-term context for the reply + memory/knowledge retrieval).",
+    "title": "Conversation messages kept",
+    "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.",
     "min": 1,
     "max": 100
   },
@@ -747,12 +747,117 @@
     "default": false,
     "title": "Enable agent tools in chat"
   },
+  "chat.tools_off": {
+    "path": "chat.tools_off",
+    "nullable": false,
+    "type": "array",
+    "title": "Tools turned off",
+    "description": "Hiro's tools switched off: Hiro never uses them.",
+    "writeWhole": true
+  },
+  "chat.max_tool_rounds": {
+    "path": "chat.max_tool_rounds",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "Tool rounds per turn",
+    "description": "How many times one answer may use tools before Hiro answers with what it has.",
+    "advanced": true,
+    "min": 1,
+    "max": 50
+  },
+  "chat.turn_time_limit_s": {
+    "path": "chat.turn_time_limit_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 120,
+    "title": "Time limit per answer (s)",
+    "description": "Seconds Hiro may take to reply before the turn is stopped and the person is told.",
+    "advanced": true,
+    "min": 10,
+    "max": 1800
+  },
+  "chat.answer_window_min": {
+    "path": "chat.answer_window_min",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "Answer messages sent within (min)",
+    "description": "An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
+    "advanced": true,
+    "min": 1,
+    "max": 1440
+  },
   "chat.preferred_answering_language": {
     "path": "chat.preferred_answering_language",
     "nullable": false,
     "type": "string",
     "default": "en",
     "title": "Preferred Answering Language"
+  },
+  "channels.send_time_limit_s": {
+    "path": "channels.send_time_limit_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "Reply hand-over limit (s)",
+    "description": "A reply a channel doesn't take in this time is not sent again, since it may have arrived.",
+    "advanced": true,
+    "min": 1,
+    "max": 600
+  },
+  "channels.restart_first_s": {
+    "path": "channels.restart_first_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 1,
+    "title": "Restart: first wait (s)",
+    "description": "The devices channel and the gateway. The wait doubles at each restart in a row.",
+    "advanced": true,
+    "min": 1,
+    "max": 3600
+  },
+  "channels.restart_longest_s": {
+    "path": "channels.restart_longest_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 60,
+    "title": "Restart: longest wait (s)",
+    "advanced": true,
+    "min": 1,
+    "max": 86400
+  },
+  "channels.slow_restart_first_s": {
+    "path": "channels.slow_restart_first_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "WhatsApp restart: first wait (s)",
+    "description": "A channel that logs in to an outside service at each start, such as WhatsApp.",
+    "advanced": true,
+    "min": 1,
+    "max": 3600
+  },
+  "channels.slow_restart_longest_s": {
+    "path": "channels.slow_restart_longest_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 600,
+    "title": "WhatsApp restart: longest wait (s)",
+    "advanced": true,
+    "min": 1,
+    "max": 86400
+  },
+  "channels.restarts_before_giving_up": {
+    "path": "channels.restarts_before_giving_up",
+    "nullable": false,
+    "type": "integer",
+    "default": 5,
+    "title": "Restarts before giving up",
+    "description": "Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+    "advanced": true,
+    "min": 1,
+    "max": 100
   },
   "image_profiles": {
     "path": "image_profiles",

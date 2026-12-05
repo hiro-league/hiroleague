@@ -23,6 +23,7 @@ from hiro_channel_sdk.extension import ExtensionRequestError
 
 from hirocli.admin.features.extensions.service import ExtensionService
 from hirocli.domain import approvals, core_version
+from hirocli.domain.config import PartState
 from hirocli.domain.extensions import KIND_CHANNEL
 from hirocli.runtime.approval_effects import after_approval
 from hirocli.tools.extension import ExtensionApprovalTool, ExtensionApproveTool
@@ -75,6 +76,9 @@ class ExtensionRow(BaseModel):
     # A channel with an account (pairing): whether it is linked now, and to which account.
     linked: bool | None
     account: str
+    # A channel's program, as the core keeps it going: restarting after it stopped, or stopped when the core gave up
+    # (runtime/part_health.py); None while the core doesn't run it
+    part: PartState | None = None
     # Permissions phase 8: an app never answered (it gets nothing it asks for), and an app with something that waits
     pending: bool = False
     waits: bool = False
@@ -109,6 +113,8 @@ class InstallRow(BaseModel):
     data: str
     installed_at: str
     approved: list[dict[str, str]]
+    command: str = ""  # the program its service runs
+    repair: str = ""  # the administrator command that puts its account in today's layout; "" when it is
 
 
 class ExtensionList(BaseModel):
@@ -149,6 +155,7 @@ async def list_extensions(request: Request, workspace_id: SelectedWorkspaceIdDep
     manager = _live_manager(request, workspace_path)
     live = manager.snapshot(kind=None) if manager is not None else {}
     statuses = getattr(request.app.state.ctx, "channel_status", {}) if manager is not None else {}
+    ctx_parts = getattr(request.app.state.ctx, "part_health", None) if manager is not None else None
     extensions = []
     views = await run_in_threadpool(_approval_views, workspace_path, [e["extension_id"] for e in listed.data or []
                                                                       if e["kind"] != KIND_CHANNEL])
@@ -166,6 +173,8 @@ async def list_extensions(request: Request, workspace_id: SelectedWorkspaceIdDep
                 **(core_version.of_extension(conn["info"]) if conn and conn["info"].get("version") else {}),
                 "linked": (status.get("state") in _LINKED_STATES) if ext["pairing"] and manager is not None else None,
                 "account": str(status.get("account") or ""),
+                "part": (ctx_parts.of(ext["name"]) if ctx_parts is not None and ext["kind"] == KIND_CHANNEL
+                         else None),
                 "pending": bool(approval and approval.pending),
                 "waits": bool(approval and approval.waits),
                 "waiting_count": sum(1 for i in approval.items if i.waiting) if approval else 0,

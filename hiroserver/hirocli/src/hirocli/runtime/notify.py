@@ -33,6 +33,7 @@ from hiro_channel_sdk.constants import (
 from hiro_commons.log import Logger
 
 from ..domain.people import get_person
+from ..services.ai_ask.gate import spending
 from .extension_manager import ChannelCallError
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
 from .whatsapp_for_extensions import (
@@ -137,9 +138,11 @@ async def _body(server_ctx: ServerContext, who: Recipient, text: str, style: str
         from ..domain.conversation_channel import resolve_default_channel
 
         channel_id = int(resolve_default_channel(server_ctx.workspace_path).id)
-    written, _character = await agent.write_as_character(
-        channel_id, _WRITE_INSTRUCTION.format(name=who.name, text=text)
-    )
+    # The AI gate files the writing under the person told, and under who asked (an app, else Hiro), for "notify".
+    with spending(use="notify", person_id=who.person_id):
+        written, _character = await agent.write_as_character(
+            channel_id, _WRITE_INSTRUCTION.format(name=who.name, text=text)
+        )
     return written
 
 
@@ -196,15 +199,16 @@ async def handle_notify(params: dict[str, Any], ctx: RequestContext) -> dict[str
     gate("whatsapp", WHATSAPP_ERROR_FAILED)  # a test environment's switchboard
     try:
         recipients = await asyncio.to_thread(parse_recipients, params.get("to"), Path(ctx.server_ctx.workspace_path))
-        results = await notify(
-            ctx.server_ctx,
-            recipients,
-            medium=str(params.get("medium") or NOTIFY_MEDIUM_WHATSAPP),
-            text=str(params.get("text") or ""),
-            style=str(params.get("style") or NOTIFY_STYLE_EXACT),
-            asked_by=sender_label(ctx),
-            media=media_of(params),
-        )
+        with spending(source=sender_label(ctx)):  # the app pays for what Hiro writes for it
+            results = await notify(
+                ctx.server_ctx,
+                recipients,
+                medium=str(params.get("medium") or NOTIFY_MEDIUM_WHATSAPP),
+                text=str(params.get("text") or ""),
+                style=str(params.get("style") or NOTIFY_STYLE_EXACT),
+                asked_by=sender_label(ctx),
+                media=media_of(params),
+            )
     except NotifyInvalid as exc:
         raise RequestRefused("invalid_params", str(exc)) from exc
     return {"results": [asdict(r) for r in results]}

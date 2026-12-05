@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import keyring
+from hiro_commons import files
 from hiro_commons.log import Logger
 from keyring.errors import PasswordDeleteError
 from pydantic import BaseModel, Field
@@ -41,6 +42,17 @@ def _service_name(workspace_id: str, provider_id: str) -> str:
     return f"hiroleague:{workspace_id}:{provider_id}"
 
 
+# How many times this process wrote a credentials index. The AI gate's long-lived clients (an embedder, a reranker)
+# compare it at each call and build again with the current key when it moved, so a saved key is used from the next
+# call without rebuilding the services that hold them (services/ai_ask/gate.py).
+_providers_generation = 0
+
+
+def providers_generation() -> int:
+    """This process's count of credential changes (see ``_providers_generation``)."""
+    return _providers_generation
+
+
 def _publish_providers_changed(workspace_path: Path, *, reason: str) -> None:
     """Notify runtime that the credentials index was written (secrets metadata changed).
 
@@ -50,6 +62,8 @@ def _publish_providers_changed(workspace_path: Path, *, reason: str) -> None:
     """
     from .events import DomainEvent, DomainEventType, get_domain_event_bus
 
+    global _providers_generation
+    _providers_generation += 1
     get_domain_event_bus().publish(
         DomainEvent(
             type=DomainEventType.PROVIDERS_CHANGED,
@@ -124,19 +138,16 @@ class CredentialStore:
             return ProvidersDocument()
         try:
             return ProvidersDocument.model_validate_json(path.read_text(encoding="utf-8"))
-        except Exception:
-            logger.exception(
-                "❌ Failed to load the credentials index — workspace · resetting empty document",
-            )
-            return ProvidersDocument()
+        except ValueError as exc:  # pydantic's ValidationError, for bad JSON too
+            # Never an empty index: every provider would look unset, and the next save would write over the real one.
+            broken = files.BrokenFileError(path, str(exc).splitlines()[0])
+            logger.error(f"❌ Credentials index unreadable — {broken}")
+            raise broken from exc
 
     def _save_doc(self) -> None:
+        # Saved safely: a new file swapped in, the previous one kept (hiro_commons.files). No secret is in it.
         path = self.providers_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            self._doc.model_dump_json(indent=2),
-            encoding="utf-8",
-        )
+        files.write_text(path, self._doc.model_dump_json(indent=2))
         self._providers_mtime_ns = _providers_file_mtime_ns(path)
         _publish_providers_changed(self._workspace_path, reason="credential_store_save")
 
@@ -341,39 +352,44 @@ class CredentialStore:
         self._save_doc()
         return True
 
-    def import_detected_env_keys(self) -> int:
-        """Configure providers for which a catalog env var is set (setup / scan-env).
-
-        Skips providers that are already configured. Returns count of newly stored keys.
-        """
+    def detected_env_keys(self) -> list[tuple[str, str, str, str | None]]:
+        """The keys this process's environment holds for providers not configured yet: (provider id, the env
+        variable, its key, the account id an account-id provider also needs), the first variable set per provider."""
         cat = get_model_catalog()
-        imported = 0
+        found: list[tuple[str, str, str, str | None]] = []
         for p in cat.list_providers():
             if not p.credential_env_keys or self.is_configured(p.id):
                 continue
-            for env_name in p.credential_env_keys:
-                val = os.environ.get(env_name)
-                if not val:
-                    continue
-                try:
-                    # Account-id-requiring providers (Cloudflare) import both values from env.
-                    self.set_api_key(p.id, val, account_id=self._account_id_from_env(p.id))
-                    imported += 1
-                except RuntimeError:
-                    logger.warning(
-                        "⚠️ Env key found but keyring store failed — HiroServer · provider · %s",
-                        p.id,
-                        env_key=env_name,
-                    )
-                except ValueError as exc:
-                    # e.g. API token in env but the required account id is not — skip, don't crash scan-env.
-                    logger.warning(
-                        "⚠️ Env key found but provider config incomplete — HiroServer · provider · %s",
-                        p.id,
-                        env_key=env_name,
-                        error=str(exc),
-                    )
-                break
+            env_name = next((name for name in p.credential_env_keys if os.environ.get(name)), None)
+            if env_name:
+                found.append((p.id, env_name, os.environ[env_name], self._account_id_from_env(p.id)))
+        return found
+
+    def import_detected_env_keys(self) -> int:
+        """Configure providers for which a catalog env var is set (setup, with no core running yet).
+
+        Skips providers that are already configured. Returns count of newly stored keys.
+        """
+        imported = 0
+        for provider_id, env_name, val, account_id in self.detected_env_keys():
+            try:
+                # Account-id-requiring providers (Cloudflare) import both values from env.
+                self.set_api_key(provider_id, val, account_id=account_id)
+                imported += 1
+            except RuntimeError:
+                logger.warning(
+                    "⚠️ Env key found but keyring store failed — HiroServer · provider · %s",
+                    provider_id,
+                    env_key=env_name,
+                )
+            except ValueError as exc:
+                # e.g. API token in env but the required account id is not — skip, don't crash scan-env.
+                logger.warning(
+                    "⚠️ Env key found but provider config incomplete — HiroServer · provider · %s",
+                    provider_id,
+                    env_key=env_name,
+                    error=str(exc),
+                )
         return imported
 
     def get_api_key(self, provider_id: str) -> str | None:

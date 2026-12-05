@@ -194,3 +194,44 @@ def test_request_methods_are_extensions_only() -> None:
     callers = {name: who for name, _, who in _REGISTERED_HANDLERS}
     assert callers["ai.ask"] == frozenset({CALLER_EXTENSION})
     assert callers["ai.profiles"] == frozenset({CALLER_EXTENSION})
+    assert callers["ai.usage"] == frozenset({CALLER_EXTENSION})
+
+
+def test_ai_usage_answers_every_askers_questions_per_hour(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from hirocli.runtime.ai_for_extensions import handle_ai_usage
+    from hirocli.services.ai_usage.store import UsageCall, record_strict
+
+    at = datetime(2026, 11, 27, 10, 15, tzinfo=UTC)
+    plan = dict(kind="question", provider="claude-code", model="claude-opus-5-5", billing="plan")
+    # two people's asks of one use in one hour add up; the person and the label stay in the core
+    record_strict(tmp_path, UsageCall(source="study", use="tutor", person_id="p1", tokens_in=100, estimate=1.5, **plan), at)
+    record_strict(tmp_path, UsageCall(source="study", use="tutor", person_id="p2", tokens_in=50, estimate=0.5, **plan), at)
+    record_strict(tmp_path, UsageCall(source="code", use="review", kind="question", billing="api", cost=2.0), at)
+    record_strict(tmp_path, UsageCall(source="home", kind="speech", billing="api", cost=0.1), at)  # not a question
+    ctx = SimpleNamespace(workspace_path=tmp_path)
+
+    def ask(**params: Any) -> dict[str, Any]:
+        return asyncio.run(handle_ai_usage({"start": "2026-11-26T09:00:00Z", "end": "2026-12-03T09:00:00Z", **params}, ctx))  # type: ignore[arg-type]
+
+    [row] = ask(billing="plan")["rows"]
+    assert row | {"hour": "2026-11-27T10:00:00Z"} == row
+    assert (row["source"], row["use"], row["model"], row["requests"], row["tokens_in"], row["estimate"]) == (
+        "study", "tutor", "claude-opus-5-5", 2, 150, 2.0)
+    assert {r["source"] for r in ask()["rows"]} == {"study", "code"}
+
+
+@pytest.mark.parametrize("params", [
+    {"start": "yesterday", "end": "2026-12-03T09:00:00Z"},
+    {"start": "2026-12-03T09:00:00Z", "end": "2026-11-26T09:00:00Z"},
+    {"start": "2026-01-01T00:00:00Z", "end": "2026-12-03T09:00:00Z"},
+    {"start": "2026-11-26T09:00:00Z", "end": "2026-12-03T09:00:00Z", "billing": "free"},
+])
+def test_ai_usage_refuses_a_span_it_cant_read(tmp_path: Path, params: dict[str, Any]) -> None:
+    from hirocli.runtime.ai_for_extensions import handle_ai_usage
+    from hirocli.runtime.request_handler import RequestRefused
+
+    with pytest.raises(RequestRefused) as refused:
+        asyncio.run(handle_ai_usage(params, SimpleNamespace(workspace_path=tmp_path)))  # type: ignore[arg-type]
+    assert refused.value.code == "invalid"

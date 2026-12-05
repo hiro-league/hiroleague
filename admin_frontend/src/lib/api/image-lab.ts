@@ -22,6 +22,7 @@ export type ImageProfile = {
   style_prefix: string;
   style_suffix: string;
   seed: number | null;
+  max_cost_day?: number | null; // USD a day; null = no limit
 };
 
 export type ImageLabOptions = {

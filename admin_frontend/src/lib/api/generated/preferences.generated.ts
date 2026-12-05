@@ -228,12 +228,46 @@ export type MinRelevance = number;
 export type LargeNodeTypeWarningThreshold = number;
 export type ChatInstructions = string;
 /**
- * Conversation history window kept per turn (short-term context for the reply + memory/knowledge retrieval).
+ * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.
  */
-export type MaxRetainedMessages = number;
+export type ConversationMessagesKept = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
 export type EnableAgentToolsInChat = boolean;
+/**
+ * Hiro's tools switched off: Hiro never uses them.
+ */
+export type ToolsTurnedOff = string[];
+/**
+ * How many times one answer may use tools before Hiro answers with what it has.
+ */
+export type ToolRoundsPerTurn = number;
+/**
+ * Seconds Hiro may take to reply before the turn is stopped and the person is told.
+ */
+export type TimeLimitPerAnswerS = number;
+/**
+ * An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.
+ */
+export type AnswerMessagesSentWithinMin = number;
 export type PreferredAnsweringLanguage = string;
+/**
+ * A reply a channel doesn't take in this time is not sent again, since it may have arrived.
+ */
+export type ReplyHandOverLimitS = number;
+/**
+ * The devices channel and the gateway. The wait doubles at each restart in a row.
+ */
+export type RestartFirstWaitS = number;
+export type RestartLongestWaitS = number;
+/**
+ * A channel that logs in to an outside service at each start, such as WhatsApp.
+ */
+export type WhatsAppRestartFirstWaitS = number;
+export type WhatsAppRestartLongestWaitS = number;
+/**
+ * Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.
+ */
+export type RestartsBeforeGivingUp = number;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -242,6 +276,10 @@ export type Size = string | null;
 export type StylePrefix = string;
 export type StyleSuffix = string;
 export type Seed = number | null;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD = number | null;
 export type Name = string;
 /**
  * Catalog id, provider:model
@@ -277,7 +315,10 @@ export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
-export type Speed = number;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD1 = number | null;
 /**
  * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
  */
@@ -288,9 +329,17 @@ export type HiroSVoice = string | null;
 export type KeepSpokenClipsUpToMB = number;
 export type Name1 = string;
 export type Model3 = string;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD2 = number | null;
 export type Name2 = string;
 export type Model4 = string;
 export type Device = string | null;
+/**
+ * USD a day
+ */
+export type CostPerDayUSD3 = number | null;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -303,6 +352,7 @@ export interface WorkspacePreferences {
   knowledge: KnowledgePreferences;
   graph: GraphPreferences;
   chat: ChatPreferences;
+  channels: ChannelsPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -518,10 +568,25 @@ export interface GraphViewPreferences {
  */
 export interface ChatPreferences {
   instructions: ChatInstructions;
-  max_messages: MaxRetainedMessages;
+  max_messages: ConversationMessagesKept;
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
+  tools_off: ToolsTurnedOff;
+  max_tool_rounds: ToolRoundsPerTurn;
+  turn_time_limit_s: TimeLimitPerAnswerS;
+  answer_window_min: AnswerMessagesSentWithinMin;
   preferred_answering_language: PreferredAnsweringLanguage;
+}
+/**
+ * The channel parts: the hand-over of a reply, and restarting a part that stopped.
+ */
+export interface ChannelsPreferences {
+  send_time_limit_s: ReplyHandOverLimitS;
+  restart_first_s: RestartFirstWaitS;
+  restart_longest_s: RestartLongestWaitS;
+  slow_restart_first_s: WhatsAppRestartFirstWaitS;
+  slow_restart_longest_s: WhatsAppRestartLongestWaitS;
+  restarts_before_giving_up: RestartsBeforeGivingUp;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;
@@ -544,6 +609,7 @@ export interface ImageProfile {
   style_prefix: StylePrefix;
   style_suffix: StyleSuffix;
   seed: Seed;
+  max_cost_day: CostPerDayUSD;
 }
 /**
  * ``prefs.ai``: the profiles and which profile each extension use asks.
@@ -612,7 +678,7 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
-  speed: Speed;
+  max_cost_day: CostPerDayUSD1;
 }
 export interface Uses1 {
   [k: string]: string | null;
@@ -633,6 +699,7 @@ export interface Profiles2 {
 export interface EmbeddingProfile2 {
   label: Name1;
   model: Model3;
+  max_cost_day: CostPerDayUSD2;
 }
 export interface Uses2 {
   [k: string]: string | null;
@@ -654,6 +721,7 @@ export interface RerankProfile {
   label: Name2;
   model: Model4;
   device: Device;
+  max_cost_day: CostPerDayUSD3;
 }
 export interface Uses3 {
   [k: string]: string | null;

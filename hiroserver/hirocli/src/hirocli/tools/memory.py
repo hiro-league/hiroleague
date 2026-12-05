@@ -81,7 +81,6 @@ class MemoryListTool(Tool):
     runtime = True
     # Memory/knowledge tools are not exposed to the chat agent; they ran from chat
     # graphs because they only have a value here. Keep off the agent surface.
-    agent_default = False
     name = "memory_list"
     right = ToolRight("memories", "see", THEIRS)
     description = "List long-term memories for the current user, optionally scoped to a character"
@@ -129,7 +128,6 @@ class MemoryListTool(Tool):
 
 class MemoryClearTool(Tool):
     runtime = True
-    agent_default = False
     name = "memory_clear"
     right = ToolRight("memories", "change", THEIRS)
     description = "Delete long-term memories for the current user, optionally scoped to a character"

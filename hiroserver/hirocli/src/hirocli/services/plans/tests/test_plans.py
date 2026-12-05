@@ -1,7 +1,8 @@
 """Phase 7a Part B: plan tools — parsers, the strict schema, lines, sign-in and an ask against fake tools.
 
 The fake tools are small Python scripts standing in for ``claude`` / ``codex`` (``cli.command`` is pointed at
-them), so nothing here needs Node, npm, the real tools or a plan.
+them), and the fake npm one standing in for ``npm install`` (``updates.npm_command`` is pointed at it), so
+nothing here needs Node, npm, the real tools or a plan.
 """
 
 from __future__ import annotations
@@ -9,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -65,6 +68,59 @@ if args[:2] == ["login", "--device-auth"]:
 if args[:2] == ["login", "status"]:
     print("Logged in using ChatGPT", file=sys.stderr)
 '''
+
+
+# As npm does it: what is installed at the prefix goes first, and the new packages are there only at the end.
+FAKE_NPM = r'''
+import json, os, shutil, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+gives = json.loads((here / "npm.json").read_text("utf-8"))
+prefix = Path(sys.argv[sys.argv.index("--prefix") + 1])
+modules = prefix / "node_modules" if os.name == "nt" else prefix / "lib" / "node_modules"
+shutil.rmtree(modules, ignore_errors=True)
+(here / "npm-running").touch()
+while (here / "npm-hold").exists():
+    time.sleep(0.02)
+if gives.get("fail"):
+    print("npm error network", file=sys.stderr)
+    sys.exit(1)
+for package, version in gives["versions"].items():
+    (modules / package).mkdir(parents=True)
+    (modules / package / "package.json").write_text(json.dumps({"version": version}), "utf-8")
+'''
+
+
+@pytest.fixture
+def fake_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """npm as a script in its own folder (returned): ``_npm_gives`` says what its next run installs."""
+    npm = tmp_path / "npm"
+    npm.mkdir()
+    (npm / "npm.py").write_text(FAKE_NPM, encoding="utf-8")
+    monkeypatch.setattr(updates, "npm_command", lambda folder: [sys.executable, str(npm / "npm.py"), "--prefix", str(folder)])
+    return npm
+
+
+def _npm_gives(npm: Path, claude: str, codex: str, *, fail: bool = False, hold: bool = False) -> None:
+    """What the fake npm's next run installs. ``hold``: it waits, mid-run, until ``npm-hold`` is removed."""
+    (npm / "npm.json").write_text(
+        json.dumps({"versions": {CLAUDE.package: claude, CODEX.package: codex}, "fail": fail}), encoding="utf-8"
+    )
+    (npm / "npm-running").unlink(missing_ok=True)
+    if hold:
+        (npm / "npm-hold").touch()
+
+
+def _until(happened: Callable[[], bool]) -> None:
+    for _ in range(500):
+        if happened():
+            return
+        time.sleep(0.02)
+    raise AssertionError("it didn't happen within 10 s")
+
+
+def _installed(ws: Path, folder: str = "tools") -> dict[str, str]:
+    return updates.installed_versions(cli.plans_dir(ws) / folder)
 
 
 @pytest.fixture
@@ -260,3 +316,126 @@ def test_the_environment_keeps_nothing_of_the_cores(tmp_path: Path, monkeypatch:
     monkeypatch.setenv("GOOGLE_API_KEY", "secret")
     env = cli.environment(tmp_path, CODEX)
     assert "GOOGLE_API_KEY" not in env and env["CODEX_HOME"].endswith("codex") and env["DISABLE_AUTOUPDATER"] == "1"
+
+
+def test_an_update_installs_beside_the_tools_and_takes_their_place(fake_npm: Path, tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    first = updates.updater.update(ws, background=False)
+    assert first.ok and first.versions == {"claude_code": "1.0.0", "codex": "2.0.0"}
+    assert first.message == "Claude Code 1.0.0 installed; Codex 2.0.0 installed"
+    _npm_gives(fake_npm, "1.0.1", "2.0.0")
+    second = updates.updater.update(ws, background=False)
+    assert second.ok and second.message == "Claude Code 1.0.0 → 1.0.1; Codex 2.0.0 (no change)"
+    assert [p.name for p in cli.plans_dir(ws).iterdir()] == ["tools"]  # nothing left beside the tools
+
+
+def test_the_tools_stay_in_place_while_npm_runs(fake_npm: Path, tmp_path: Path) -> None:
+    """The nightly update once emptied the tools' folder for the minutes npm ran, and asks found no tool."""
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    _npm_gives(fake_npm, "1.0.1", "2.0.1", hold=True)
+    assert updates.updater.update(ws, background=True).running
+    _until((fake_npm / "npm-running").exists)
+    assert _installed(ws) == {"claude_code": "1.0.0", "codex": "2.0.0"}  # still there, mid-run
+    (fake_npm / "npm-hold").unlink()
+    _until(lambda: not updates.updater.state(ws).running)
+    assert _installed(ws) == {"claude_code": "1.0.1", "codex": "2.0.1"}
+
+
+def test_new_tools_take_their_place_only_once_no_tool_runs(fake_npm: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="PLANS")
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    _npm_gives(fake_npm, "1.0.1", "2.0.0")
+    cli.in_use.enter(ws, CLAUDE)  # a run in flight
+    try:
+        updates.updater.update(ws, background=True)
+        _until(lambda: len(_installed(ws, updates.NEW)) == 2)  # npm is done
+        time.sleep(0.2)
+        assert _installed(ws)["claude_code"] == "1.0.0" and updates.updater.state(ws).running  # and waits
+    finally:
+        cli.in_use.leave(ws)
+    _until(lambda: not updates.updater.state(ws).running)
+    assert _installed(ws)["claude_code"] == "1.0.1" and updates.updater.state(ws).ok
+    assert "waiting for the running tools to end" in caplog.text
+
+
+def test_a_run_waits_while_new_tools_are_put_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with cli.in_use.idle(tmp_path, 1) as idle:
+        assert idle
+        run = threading.Thread(target=cli.in_use.enter, args=(tmp_path, CLAUDE))
+        run.start()
+        run.join(0.2)
+        assert run.is_alive()  # held back
+    run.join(5)
+    assert not run.is_alive() and cli.in_use.busy(tmp_path)  # it runs now
+    with cli.in_use.idle(tmp_path, 0.05) as idle:
+        assert not idle  # no moment for new tools while it runs
+    cli.in_use.leave(tmp_path)
+    monkeypatch.setattr(cli, "SWAP_WAIT", 0.05)  # held longer than a run waits: words, so the walk moves on
+    with cli.in_use.idle(tmp_path, 1), pytest.raises(cli.PlanToolError, match="Codex is being updated"):
+        cli.in_use.enter(tmp_path, CODEX)
+    assert not cli.in_use.busy(tmp_path)
+
+
+def test_a_started_tool_holds_the_tools_until_its_program_ends(fake_tools: Path) -> None:
+    signins = SignIns()
+    signins.begin(fake_tools, CLAUDE)  # the fake waits for its code
+    with cli.in_use.idle(fake_tools, 0.05) as idle:
+        assert not idle
+    signins.drop(fake_tools, CLAUDE)
+    with cli.in_use.idle(fake_tools, 10) as idle:
+        assert idle
+
+
+def test_a_failed_update_leaves_the_tools_as_they_were(
+    fake_npm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="PLANS")
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    _npm_gives(fake_npm, "1.0.1", "2.0.0", fail=True)
+    failed = updates.updater.update(ws, background=False)
+    assert failed.ok is False and failed.message.startswith("npm failed (exit code 1): npm error network")
+    assert failed.versions == {"claude_code": "1.0.0", "codex": "2.0.0"}
+    assert [r.levelname for r in caplog.records if "Plan tools update failed" in r.getMessage()] == ["WARNING"]
+    # Tools that never pause: the new versions aren't put in place, and nothing is left beside the tools.
+    monkeypatch.setattr(updates, "IDLE_WAIT", 0.05)
+    _npm_gives(fake_npm, "1.0.1", "2.0.0")
+    cli.in_use.enter(ws, CODEX)
+    try:
+        busy = updates.updater.update(ws, background=False)
+    finally:
+        cli.in_use.leave(ws)
+    assert busy.ok is False and "weren't put in place" in busy.message
+    assert busy.versions == {"claude_code": "1.0.0", "codex": "2.0.0"}
+    assert [p.name for p in cli.plans_dir(ws).iterdir()] == ["tools"]
+
+
+def test_tools_left_under_their_old_name_come_back(fake_npm: Path, tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    tools = cli.tools_folder(ws)
+    tools.rename(tools.with_name(updates.OLD))  # a run cut between its two renames
+    _npm_gives(fake_npm, "1.0.0", "2.0.0", fail=True)
+    updates.updater.update(ws, background=False)
+    assert _installed(ws) == {"claude_code": "1.0.0", "codex": "2.0.0"}
+
+
+def test_new_tools_take_their_place_though_a_file_of_the_tools_is_open(fake_npm: Path, tmp_path: Path) -> None:
+    """Windows refuses to rename a folder while a file in it is open, as the admin has while it reads the versions."""
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    _npm_gives(fake_npm, "1.0.1", "2.0.0")
+    with (cli.tools_folder(ws) / "updates.json").open(encoding="utf-8"):
+        updates.updater.update(ws, background=True)
+        _until((fake_npm / "npm-running").exists)  # npm ends a moment later, and the renames are tried
+        time.sleep(0.3)
+    _until(lambda: not updates.updater.state(ws).running)
+    assert updates.updater.state(ws).ok and _installed(ws)["claude_code"] == "1.0.1"

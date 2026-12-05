@@ -78,6 +78,11 @@ DEPLOY = {"hiroleague": CORE, **{a.repo: PACKAGE if a.deploy == "package" else A
 NO_HOOK = (AICAM, DOCS)
 # Where each deploy is checked on Simone (127.0.0.1 there): the core's /status, each app's /api/health
 CORE_HEALTH = "http://127.0.0.1:18080/status"
+# /status answers only a call with the live workspace's control token (new at each start), handed to curl on its
+# standard input: never a command's argument on Simone (safety.md)
+CORE_HEALTH_CURL = ("printf 'header = \"Authorization: Bearer %s\"\\n' "
+                    "\"$(cat ~/.local/share/hiro/workspaces/default/run/control.token 2>/dev/null)\" "
+                    f"| curl -fsS --max-time 5 -K - {CORE_HEALTH}")
 # What runs: the core's release folder (<time>-<commit>, deploy/deploy.sh) behind this link; each app's container (named
 # as its repo, compose.yaml) runs an image labelled with its commit (the build kit's and CodeHiro's Dockerfile)
 CORE_CURRENT = "/opt/hiroleague/current"
@@ -937,7 +942,7 @@ def verify(out: Out, task: str, f: Facts, r: Result, since: int) -> None:
     elif kind == DOCS:
         script = f'git --git-dir="$HOME/{bare_name(f.repo)}.git" rev-parse refs/heads/main'
     elif kind == CORE:
-        script = (f"curl -fsS --max-time 5 {CORE_HEALTH} | grep -q '\"running\": *true' && echo ANSWERS || echo SILENT;"
+        script = (f"{CORE_HEALTH_CURL} | grep -q '\"running\": *true' && echo ANSWERS || echo SILENT;"
                   f" journalctl -u hiro --since @{since} --no-pager -o cat 2>/dev/null | tail -n 2000")
     else:
         # An app's own log: its container's, or a packaged app's service's (hiro-<key>, the core names it so)

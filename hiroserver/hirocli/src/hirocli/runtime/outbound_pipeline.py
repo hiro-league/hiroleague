@@ -96,55 +96,70 @@ class OutboundPipeline:
             )
 
     async def run(self) -> None:
-        """Continuously drain the queue and dispatch to the sink."""
+        """Continuously drain the queue and dispatch to the sink. One message that fails is logged and the next goes on:
+        a failed send once ended this, the core's one sender for every channel, until a restart (Michel, Dec 3, 2026)."""
         while True:
             msg = await self.queue.get()
             try:
-                # Re-open scope here: the queue hop breaks the asyncio task context.
-                # Outbound direction: device_id is the recipient.
-                # Events with ref_id (transcript, voiced) carry the original msg_id.
-                (
-                    _out_device_id,
-                    _out_msg_id,
-                    _out_method,
-                    _out_text_preview,
-                    _out_traffic_class,
-                    _out_traffic_subclass,
-                ) = unified_message_log_scope(msg, direction="outbound")
-                with message_story.hop("server.send", msg.routing.metadata, _out_msg_id, area="OUTBOUND"), log_scope(
-                    device_id=_out_device_id,
-                    msg_id=_out_msg_id,
-                    method=_out_method,
-                    text_preview=_out_text_preview,
-                    traffic_class=_out_traffic_class,
-                    traffic_subclass=_out_traffic_subclass,
-                ):
-                    try:
-                        targets = await _device_targets(self._ctx, msg)
-                    except Exception as exc:
-                        # One frame whose devices can't be read never stops the queue; it goes to no device
-                        log.error(f"❌ {LOG_OUT} Not sent — its devices couldn't be read", **comm_extras(msg, error=str(exc)),
-                                  exc_info=True)
-                        continue
-
-                    # See ``enqueue`` — same rationale: avoid duplicate INFO per hop.
-                    log.fineinfo(
-                        f"{LOG_OUT} Dispatching — {self._routing_tag(msg)}",
-                        **comm_extras(
-                            msg,
-                            channel=msg.routing.channel,
-                            items=len(msg.content),
-                        ),
-                    )
-                    if targets is None:
-                        await self._sink.send_to_channel(msg.routing.channel, msg.model_dump(mode="json"))
-                        continue
-                    # One frame per device of the conversation's person
-                    for device_id in targets:
-                        if device_id == msg.routing.sender_id:
-                            continue  # a device's own message, mirrored: it has it already
-                        frame = msg.model_dump(mode="json")
-                        frame["routing"]["recipient_id"] = device_id
-                        await self._sink.send_to_channel(msg.routing.channel, frame)
+                await self._dispatch(msg)
+            except Exception as exc:
+                log.error(f"❌ {LOG_OUT} Not sent — the message failed; the next goes on",
+                          **comm_extras(msg, error=str(exc)), exc_info=True)
             finally:
                 self.queue.task_done()
+
+    async def _dispatch(self, msg: UnifiedMessage) -> None:
+        """Send one message to its channel: as it is, or one frame per device of its conversation's person."""
+        # Re-open scope here: the queue hop breaks the asyncio task context.
+        # Outbound direction: device_id is the recipient.
+        # Events with ref_id (transcript, voiced) carry the original msg_id.
+        (
+            _out_device_id,
+            _out_msg_id,
+            _out_method,
+            _out_text_preview,
+            _out_traffic_class,
+            _out_traffic_subclass,
+        ) = unified_message_log_scope(msg, direction="outbound")
+        with message_story.hop("server.send", msg.routing.metadata, _out_msg_id, area="OUTBOUND"), log_scope(
+            device_id=_out_device_id,
+            msg_id=_out_msg_id,
+            method=_out_method,
+            text_preview=_out_text_preview,
+            traffic_class=_out_traffic_class,
+            traffic_subclass=_out_traffic_subclass,
+        ):
+            try:
+                targets = await _device_targets(self._ctx, msg)
+            except Exception as exc:
+                # One frame whose devices can't be read never stops the queue; it goes to no device
+                log.error(f"❌ {LOG_OUT} Not sent — its devices couldn't be read", **comm_extras(msg, error=str(exc)),
+                          exc_info=True)
+                return
+
+            # See ``enqueue`` — same rationale: avoid duplicate INFO per hop.
+            log.fineinfo(
+                f"{LOG_OUT} Dispatching — {self._routing_tag(msg)}",
+                **comm_extras(
+                    msg,
+                    channel=msg.routing.channel,
+                    items=len(msg.content),
+                ),
+            )
+            if targets is None:
+                await self._send(msg, msg.model_dump(mode="json"))
+                return
+            # One frame per device of the conversation's person
+            for device_id in targets:
+                if device_id == msg.routing.sender_id:
+                    continue  # a device's own message, mirrored: it has it already
+                frame = msg.model_dump(mode="json")
+                frame["routing"]["recipient_id"] = device_id
+                await self._send(msg, frame)
+
+    async def _send(self, msg: UnifiedMessage, frame: dict) -> None:
+        """One frame to the sink: a frame that fails is logged, and its message's other frames still go."""
+        try:
+            await self._sink.send_to_channel(msg.routing.channel, frame)
+        except Exception as exc:
+            log.error(f"❌ {LOG_OUT} Not sent — a frame failed", **comm_extras(msg, error=str(exc)), exc_info=True)

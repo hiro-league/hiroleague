@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from typing import Any
@@ -195,7 +196,11 @@ class MediaNodes(NodeGroup):
 
         t0 = time.perf_counter()
         try:
-            result = await self.services.stt.transcribe(item["body"], mime_type=item["mime_type"])
+            result = await self.services.stt.transcribe(
+                item["body"],
+                mime_type=item["mime_type"],
+                audio_seconds=float(item.get("duration_ms") or 0) / 1000 or None,
+            )
         except Exception as exc:
             observe(fail={"code": "stt_failed", "message": str(exc)})
             log.error(
@@ -264,7 +269,8 @@ class MediaNodes(NodeGroup):
         item: ImageItem = sub_state["image_item"]
         inbound_id = sub_state.get("inbound_id", "")
         observe(input=_image_item_preview(item))
-        if self.services.vision is None or not self.services.vision.is_available():
+        # Off the loop: whether it can run reads AI usage for its profile's limits.
+        if self.services.vision is None or not await asyncio.to_thread(self.services.vision.is_available):
             observe(
                 decision=("skipped_unsupported", "vision_unavailable"),
                 skipped="vision_unavailable",

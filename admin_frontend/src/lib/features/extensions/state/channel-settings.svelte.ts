@@ -13,6 +13,7 @@ import {
   type ChannelStatus
 } from '$lib/api/extensions';
 import { channelNeedsRepair, channelStatusMessage } from '../shared/channel-status-message';
+import { partLine } from '../shared/extension-rows';
 import { draftValue, fieldsFromSchema, parseDraftValue, secretIsSet, type FieldSpec } from '../shared/schema-form';
 
 export type ChannelSettings = ReturnType<typeof createChannelSettings>;
@@ -73,7 +74,9 @@ export function createChannelSettings(name: string, notify: Notify) {
     }
   );
 
-  const linked = $derived(['connected', 'paired', 'ready'].includes(status?.state ?? ''));
+  // Its program restarting, or stopped after the core gave up: the account's last state is stale then.
+  const partDown = $derived(partLine(status?.part));
+  const linked = $derived(!partDown && ['connected', 'paired', 'ready'].includes(status?.state ?? ''));
   const pairingKind = $derived(String((capabilities?.pairing as string) ?? ''));
   const actions = $derived(((capabilities?.actions as string[]) ?? []).filter(Boolean));
 
@@ -154,6 +157,9 @@ export function createChannelSettings(name: string, notify: Notify) {
     },
     get linked() {
       return linked;
+    },
+    get partDown() {
+      return partDown;
     },
     get needsRepair() {
       return channelNeedsRepair(status?.state);

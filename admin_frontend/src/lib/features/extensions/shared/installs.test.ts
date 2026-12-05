@@ -5,7 +5,7 @@ import { compareVersions, installAsRow, installLine, setupHref, unpairedInstalls
 const hello: InstallRow = {
   key: 'example.hello', title: 'Hello', version: '0.1.0', port: 8190, state: 'running', step: '',
   service: 'hiro-example-hello', running: true, folder: '/opt/hiroleague/apps/example.hello',
-  data: '/opt/hiroleague/apps/example.hello/data', installed_at: '', approved: []
+  data: '/opt/hiroleague/apps/example.hello/data', installed_at: '', approved: [], command: 'example-hello', repair: ''
 };
 const offer = (version: string, key = 'example.hello'): PackageOffer =>
   ({ file: `${key}-${version}-py3-none-any.whl`, key, title: 'Hello', version, offer: 'upgrade', command: '', notes: [] });

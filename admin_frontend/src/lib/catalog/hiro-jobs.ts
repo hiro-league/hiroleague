@@ -128,11 +128,10 @@ export function aiProfileLine(profile: AiProfile, namer: ModelNamer = rawModelNa
   return parts.join(' · ');
 }
 
-/** "Google · Gemini 3.8 Flash TTS · Kore · 1.1×". */
+/** "Google · Gemini 3.8 Flash TTS · Kore". */
 export function voiceProfileLine(profile: VoiceProfile, namer: ModelNamer = rawModelNamer): string {
   const { provider, model } = namer(profile.model);
   const parts = [provider, model, profile.voice_label || profile.voice].filter(Boolean);
-  if (profile.speed && profile.speed !== 1) parts.push(`${profile.speed}×`);
   return parts.join(' · ');
 }
 

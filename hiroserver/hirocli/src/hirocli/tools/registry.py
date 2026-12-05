@@ -7,11 +7,15 @@ Synchronous ``invoke()`` remains for offline callers but refuses async-only tool
 
 CLI commands and offline code that target workspace-scoped tools keep calling
 ``tool.execute()`` on imported instances directly when appropriate.
+
+The server's registry holds every call to :func:`port_policy`, its one check point: what a call through the control
+port may run.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +41,38 @@ class ToolNotFoundError(Exception):
 
 class ToolAsyncOnlyError(Exception):
     """Tool must be awaited via invoke_async(); sync invoke() is unsupported."""
+
+
+class ToolRefusedHere(Exception):
+    """A tool this caller may not run: ``words`` for the person, ``reason`` for the log (``not_on_port``,
+    ``names_writer``)."""
+
+    def __init__(self, words: str, reason: str) -> None:
+        super().__init__(words)
+        self.words = words
+        self.reason = reason
+
+
+# Called before a registry call runs a tool: raises ToolRefusedHere to refuse it.
+PolicyFn = Callable[[Tool, dict[str, Any]], None]
+
+
+def port_policy(tool: Tool, params: dict[str, Any]) -> None:
+    """What a call through the control port may run. The port's callers (the ``hiro`` command, the admin for another
+    workspace) act as the owner, so a tool kept off ``http`` (setting the owner's password, the service) runs only in
+    the ``hiro`` command's own process; and nobody writes a message as someone else (the admin names its signed-in
+    person in-process)."""
+    if "http" not in type(tool).surfaces:
+        raise ToolRefusedHere(
+            f"{tool.name} can't be run through Hiro's control port: run its `hiro` command on this machine.",
+            "not_on_port",
+        )
+    writer = type(tool).writer_param
+    if writer and params.get(writer):
+        raise ToolRefusedHere(
+            f"{tool.name} through Hiro's control port is written as the owner: it can't name another writer.",
+            "names_writer",
+        )
 
 
 class ToolExecutionError(Exception):
@@ -79,6 +115,12 @@ class ToolRegistry:
         for tool in tools:
             self.register(tool)
 
+    def get(self, tool_name: str) -> Tool:
+        """The registered instance (its runtime attached), for an in-process caller that runs it itself."""
+        if tool_name not in self._tools:
+            raise ToolNotFoundError(f"Unknown tool: '{tool_name}'.")
+        return self._tools[tool_name]
+
     def names(self) -> list[str]:
         """Return all registered tool names."""
         return list(self._tools.keys())
@@ -87,27 +129,24 @@ class ToolRegistry:
         """Return registered tools in deterministic name order (for stable agent binding).
 
         When *surface* is given, only tools whose ``surfaces`` class attribute
-        contains that string are returned (e.g. ``surface="agent"``).
+        contains that string are returned (e.g. ``surface="http"``).
         """
         items = [self._tools[k] for k in sorted(self._tools.keys())]
         if surface is None:
             return items
         return [t for t in items if surface in type(t).surfaces]
 
-    def agent_tools(self) -> list[Tool]:
-        """Return tools that are agent-surfaced and enabled by default (always-on ones included)."""
-        return [
-            t for t in self.tool_instances(surface="agent")
-            if type(t).agent_default or type(t).agent_always
-        ]
+    def hiro_tools(self) -> list[Tool]:
+        """Hiro's tools, in name order: the ones available to Hiro, when tools are on or always."""
+        return [t for t in self.tool_instances() if type(t).available_to_hiro != "never"]
 
-    def agent_always_tool_names(self) -> frozenset[str]:
-        """Names of the always-on agent tools: offered even when tools are off for a turn."""
-        return frozenset(t.name for t in self.tool_instances(surface="agent") if type(t).agent_always)
+    def hiro_always_tool_names(self) -> frozenset[str]:
+        """Names of Hiro's tools available always: a turn gets them with tools off too."""
+        return frozenset(t.name for t in self.hiro_tools() if type(t).available_to_hiro == "always")
 
-    def agent_live_tool_names(self) -> frozenset[str]:
-        """Names of the agent tools whose results are live: older reads are shown as out of date."""
-        return frozenset(t.name for t in self.tool_instances(surface="agent") if type(t).agent_live)
+    def hiro_live_tool_names(self) -> frozenset[str]:
+        """Names of Hiro's tools whose results are live: older reads are shown as out of date."""
+        return frozenset(t.name for t in self.hiro_tools() if type(t).agent_live)
 
     def schema(self) -> list[dict[str, Any]]:
         """Return a JSON-serialisable schema for all registered tools."""
@@ -132,10 +171,9 @@ class ToolRegistry:
         if tool_name not in self._tools:
             raise ToolNotFoundError(f"Unknown tool: '{tool_name}'. Available: {self.names()}")
 
-        if self._policy is not None:
-            self._policy(tool_name, params or {})
-
         tool = self._tools[tool_name]
+        if self._policy is not None:
+            self._policy(tool, params or {})
         safe_params = {k: v for k, v in (params or {}).items() if k in tool.params}
 
         if callable(getattr(tool, "execute_async", None)):
@@ -155,10 +193,9 @@ class ToolRegistry:
         if tool_name not in self._tools:
             raise ToolNotFoundError(f"Unknown tool: '{tool_name}'. Available: {self.names()}")
 
-        if self._policy is not None:
-            self._policy(tool_name, params or {})
-
         tool = self._tools[tool_name]
+        if self._policy is not None:
+            self._policy(tool, params or {})
         safe_params = {k: v for k, v in (params or {}).items() if k in tool.params}
 
         exec_async = getattr(tool, "execute_async", None)
@@ -171,7 +208,3 @@ class ToolRegistry:
             raise ToolExecutionError(tool_name, exc) from exc
 
         return InvokeResult(tool_name=tool_name, result=result)
-
-
-# Type alias for the optional policy callable.
-PolicyFn = "Callable[[str, dict[str, Any]], None]"

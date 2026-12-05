@@ -69,6 +69,7 @@ def create_stt_service(
 
     default_model: str | None = None
     providers: list[STTProvider] = []
+    catalog_providers: dict[str, str] = {}
 
     if stt_model_id is not None:
         spec = get_model_catalog().get_model(stt_model_id)
@@ -86,5 +87,11 @@ def create_stt_service(
                 key = store.get_api_key(spec.provider_id) if store else None
                 # Workspace timeout/retry policy (llm.request_timeout_s / max_retries).
                 providers = [cls(api_key=key, policy=ProviderCallPolicy.from_prefs(prefs))]
+                catalog_providers = {p.name: spec.provider_id for p in providers}
 
-    return STTService(providers=providers, default_model=default_model)
+    return STTService(
+        providers=providers,
+        default_model=default_model,
+        workspace_path=workspace_path,
+        catalog_providers=catalog_providers,
+    )

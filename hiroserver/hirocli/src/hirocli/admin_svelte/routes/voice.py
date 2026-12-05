@@ -120,19 +120,10 @@ async def voice_sample(voice_id: str, workspace_id: SelectedWorkspaceIdDep) -> R
     if path is None:
         return Response(status_code=404)
     try:
-        ogg, paid = await sample(path, voice_id)
+        ogg, _paid = await sample(path, voice_id)
     except VoiceError as exc:
         return Response(exc.message, status_code=exc.status, media_type="text/plain")
-    if paid is not None:
-        from hirocli.services.ai_usage import HIRO_SOURCE, UsageCall, record_async
-        from hirocli.services.voice.engine import SAMPLE_MODEL
-
-        await record_async(
-            path,
-            UsageCall(kind="speech", source=HIRO_SOURCE, use="voice_samples", provider="google", model=SAMPLE_MODEL,
-                      tokens_in=paid.tokens_in, tokens_out=paid.tokens_out, cost=paid.cost_usd or 0.0,
-                      unpriced=int(paid.cost_usd is None)),
-        )
+    # A sample just paid for (``paid``) is counted by the AI gate where it is spoken (engine.sample).
     return Response(ogg, media_type="audio/ogg", headers={"Cache-Control": "private, max-age=86400"})
 
 

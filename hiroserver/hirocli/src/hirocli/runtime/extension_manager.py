@@ -34,6 +34,8 @@ import asyncio
 import hmac
 import json
 import secrets
+import subprocess
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -92,7 +94,7 @@ from hiro_channel_sdk.log_scope_fields import (
 )
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
-from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME, MAX_WRONG_PAIRING_CODES
 from hiro_commons.constants.network import DEFAULT_LOCALHOST
 from hiro_commons.constants.timing import DEFAULT_PING_INTERVAL_SECONDS
 from hiro_commons.keys import load_public_key_b64
@@ -101,7 +103,9 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.nonces import generate_nonce
 from hiro_commons.signing import verify_signature
 
+from ..domain.channel_catalog import restarts_slowly
 from ..domain.channel_config import list_enabled_channels, load_channel_config
+from ..domain.preferences.models_channels import ChannelsPreferences
 from ..domain.talkers import talking_numbers
 from ..domain import approvals, installs
 from ..domain.install_consent import at_pairing, left_off
@@ -123,6 +127,7 @@ from ..domain.extensions import (
 from ..domain.pairing import paired_device_ids
 from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
 from .extension_starter import ExtensionStarter
+from .part_health import RestartWaits, Restarts
 from .request_handler import CALLER_CHANNEL, CALLER_EXTENSION, RequestHandler
 
 if TYPE_CHECKING:
@@ -133,10 +138,6 @@ log = Logger.get("EXTENSIONS")
 
 _QUIET_METHODS = frozenset({METHOD_LOGS_SEND})  # answered with no line of their own (see _answer)
 
-# After this many wrong pairing codes the admin's code is dropped; the admin must
-# show a new one. Codes are short, so this keeps guessing pointless.
-_MAX_WRONG_CODES = 5
-
 # How long a started extension may take to start on its settings (WhatsApp starts its bridge), and to answer a status.
 _CONFIGURE_TIMEOUT_SECONDS = 60.0
 _STATUS_TIMEOUT_SECONDS = 5.0
@@ -144,6 +145,9 @@ _STOP_TIMEOUT_SECONDS = 2.0
 
 # How long the core waits for a plugin's own method (a WhatsApp send uploads a picture and may retry once).
 CHANNEL_CALL_TIMEOUT_SECONDS = 45.0
+
+# How often a started plugin's process is looked at, to start it again when it stopped on its own.
+_WATCH_EVERY_S = 1.0
 
 # Routine relayed events — the plugin and its handler already log the transition that owns them.
 _FINEINFO_EVENTS = frozenset({"gateway_disconnected", "device_connected", "device_disconnected"})
@@ -222,6 +226,11 @@ class ExtensionManager:
         # One start at a time: a start runs in a thread, so an activate during the first start can't start a second
         # process of the same plugin.
         self._starting = asyncio.Lock()
+        # A plugin that stops on its own is started again (Michel, Dec 3, 2026): its restarts in a row, and its turn,
+        # which switching it on or off moves on, so a watch or a restart of an earlier turn leaves it alone (a plugin
+        # the core asks to stop ends by itself, before the core lets go of its process).
+        self._restarts: dict[str, Restarts] = {}
+        self._turns: dict[str, int] = {}
 
     def set_chat_handler(self, handler: ChatHandler) -> None:
         """Where relayed chat goes (CommunicationManager.receive); set once both exist."""
@@ -411,8 +420,28 @@ class ExtensionManager:
             with log_scope(traffic_class=TRAFFIC_CLASS_INFRA_TRANSPORT, traffic_subclass="not_connected"):
                 log.warning(f"⚠️ {LOG_OUT} Cannot send to ({channel_name}) — not connected")
             return
-        await conn.ws.send(json.dumps(message))
+        # One failed hand-over is logged and the sender goes on: it once raised, and ended the core's one sender for
+        # every channel until a restart (Michel, Dec 3, 2026).
+        limit = self._channel_prefs().send_time_limit_s
+        try:
+            await asyncio.wait_for(conn.ws.send(json.dumps(message)), timeout=limit)
+        except ConnectionClosed as exc:
+            log.warning(f"⚠️ {LOG_OUT} Not sent — the ({channel_name}) channel's connection closed", error=str(exc))
+            return
+        except TimeoutError:
+            # Not sent again: it may have arrived (Michel, Dec 3, 2026). The plugin stopped reading, so its connection
+            # is closed: what follows fails at once instead of waiting too, and the plugin signs in again.
+            log.warning(f"⚠️ {LOG_OUT} Not sent — the ({channel_name}) channel didn't take it in {limit} s; not sent "
+                        "again, since it may have arrived; its connection is closed", channel=channel_name)
+            tasks.keep(self._close_stuck(conn), name=f"extension-close-{conn.name}")
+            return
         _log_sent(channel_name, message, self._device_label)
+
+    async def _close_stuck(self, conn: _Connection) -> None:
+        try:
+            await conn.ws.close(reason="it didn't take a reply in time")
+        except ConnectionClosed as exc:
+            log.debug(f"Connection already closed — {conn.name}", error=str(exc))
 
     async def broadcast(self, message: dict[str, Any]) -> None:
         for conn in [c for c in self._connections.values() if c.relays_chat]:
@@ -477,7 +506,8 @@ class ExtensionManager:
     # -- starting and stopping the ones the core runs -------------------------
 
     async def activate(self, channel_name: str) -> None:
-        """Start a configured channel plugin live. No-op if it already runs."""
+        """Start a configured channel plugin live. No-op if it already runs. Switched on, a plugin the core gave up
+        restarting gets a fresh count of restarts."""
         async with self._starting:
             if self._starter.running(channel_name):
                 log.info(f"Extension already running — {channel_name}")
@@ -485,21 +515,102 @@ class ExtensionManager:
             cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, channel_name)
             if cfg is None:
                 raise ValueError(f"Channel '{channel_name}' is not configured.")
-            await self._start(cfg)
+            self._new_turn(channel_name)
+            await self._launch(cfg)
 
-    async def _start(self, cfg: ChannelConfig) -> None:
+    def _new_turn(self, name: str) -> int:
+        """Switched on or off: a waiting restart or a watch of the turn before leaves the plugin alone."""
+        self._turns[name] = self._turns.get(name, 0) + 1
+        self._restarts.pop(name, None)
+        return self._turns[name]
+
+    async def _start(self, cfg: ChannelConfig) -> bool:
         """Start one plugin's process, in a thread: on a fresh Windows, starting a never-run .exe waits for Defender's
-        scan inside CreateProcess, which held the loop 10 s at the core's first start (the lab, Nov 30, 2026)."""
-        await asyncio.to_thread(self._starter.start, cfg, self._new_start_code(cfg.name))
+        scan inside CreateProcess, which held the loop 10 s at the core's first start (the lab, Nov 30, 2026). Its
+        process is watched: one that stops on its own is started again. False when it couldn't start."""
+        proc = await asyncio.to_thread(self._starter.start, cfg, self._new_start_code(cfg.name))
+        if proc is None:
+            return False
+        self._ctx.part_health.running(cfg.name)
+        turn = self._turns.get(cfg.name, 0)
+        tasks.keep(self._watch(cfg.name, proc, turn), name=f"extension-watch-{cfg.name}")
+        return True
+
+    async def _launch(self, cfg: ChannelConfig) -> None:
+        """Start a plugin; one that couldn't start is tried again as one that stopped (its command may be back)."""
+        if not await self._start(cfg):
+            turn = self._turns.get(cfg.name, 0)
+            tasks.keep(self._start_again(cfg.name, turn, 0.0, None, "it couldn't start"),
+                       name=f"extension-restart-{cfg.name}")
+
+    async def _watch(self, name: str, proc: subprocess.Popen[bytes], turn: int) -> None:
+        """Wait for a plugin's process to end. Polled (cheap, no thread held for the plugin's life); one that ended on
+        its own, not stopped by the core, is started again."""
+        started = time.monotonic()
+        while proc.poll() is None:
+            try:
+                await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=_WATCH_EVERY_S)
+                return  # the server stops: it stops its plugins itself
+            except TimeoutError:
+                pass
+        if self._ctx.stop_event.is_set() or self._turns.get(name, 0) != turn or self._starter.current(name) is not proc:
+            return  # the core stopped it (switched off), or started another
+        ran_s = time.monotonic() - started
+        await asyncio.to_thread(self._starter.ended, name, proc)
+        await self._start_again(name, turn, ran_s, proc.returncode, "it stopped on its own")
+
+    async def _start_again(self, name: str, turn: int, ran_s: float, exit_code: int | None, reason: str) -> None:
+        """Start a plugin that stopped (or couldn't start) again, after a wait that grows at each restart in a row;
+        give up after the restarts the settings allow (Michel, Dec 3, 2026). The core never exits for it."""
+        restarts = self._restarts.setdefault(name, Restarts())
+        while True:
+            waits = RestartWaits.of(self._channel_prefs(), slow=restarts_slowly(name))
+            wait = restarts.after_stop(ran_s, waits)
+            if wait is None:
+                # The devices channel can't be switched off: only a restart of Hiro tries it again
+                again = "restart Hiro" if name == MANDATORY_CHANNEL_NAME else (
+                    "switch it off and on again in the admin, or restart Hiro")
+                log.warning(f"⚠️ Extension keeps stopping — {name}: not started again after {waits.allowed} restarts "
+                            f"in a row; {again}", reason=reason, exit_code=exit_code)
+                self._ctx.part_health.stopped(name, reason=f"gave up after {waits.allowed} restarts in a row",
+                                              restarts=restarts.in_a_row, exit_code=exit_code)
+                return
+            log.warning(f"⚠️ Extension down — {name} ({reason}): starting it again in {wait:.0f} s (restart "
+                        f"{restarts.in_a_row} of {waits.allowed})", exit_code=exit_code)
+            self._ctx.part_health.restarting(name, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=wait,
+                                             reason=reason, exit_code=exit_code)
+            try:
+                await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=wait)
+                return  # the server stops
+            except TimeoutError:
+                pass
+            async with self._starting:
+                if self._turns.get(name, 0) != turn or self._starter.running(name):
+                    return  # switched off or on meanwhile: that turn has it
+                cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, name)
+                if cfg is None or not cfg.enabled:
+                    self._ctx.part_health.gone(name)
+                    return
+                if await self._start(cfg):
+                    log.info(f"🔌 Extension started again — {name}", restart=restarts.in_a_row)
+                    return
+            ran_s, exit_code, reason = 0.0, None, "it couldn't start"
+
+    def _channel_prefs(self) -> ChannelsPreferences:
+        prefs = getattr(self._ctx, "preferences", None)
+        return prefs.current.channels if prefs is not None else ChannelsPreferences()
 
     async def deactivate(self, channel_name: str) -> None:
         """Stop a running channel plugin live: ``extension.stop``, then close its connection so nothing more it sends
         reaches chat, then end its process (a tree kill by its recorded pid covers a previous server's process)."""
+        # A new turn first: the plugin ends by itself on extension.stop, and its watch must not start it again.
+        self._new_turn(channel_name)
         self._start_codes.pop(channel_name, None)
         conn = self._channel(channel_name)
         if conn is not None:
             await self._stop_connection(conn)
         self._starter.terminate(channel_name)
+        self._ctx.part_health.gone(channel_name)
         log.info(f"🔌 Extension stopped — {channel_name}")
 
     async def _start_enabled(self) -> None:
@@ -512,7 +623,7 @@ class ExtensionManager:
             return
         async with self._starting:
             for cfg in channels:
-                await self._start(cfg)
+                await self._launch(cfg)
 
     async def _stop_started(self) -> None:
         for conn in [c for c in self._connections.values() if c.started_by_core]:
@@ -705,7 +816,7 @@ class ExtensionManager:
         session = await asyncio.to_thread(load_extension_pairing, workspace)
         if session is None or not hmac.compare_digest(session.code, code):
             self._wrong_codes += 1
-            if session is not None and self._wrong_codes >= _MAX_WRONG_CODES:
+            if session is not None and self._wrong_codes >= MAX_WRONG_PAIRING_CODES:
                 await asyncio.to_thread(clear_extension_pairing, workspace)
                 self._wrong_codes = 0
                 log.warning("⚠️ Too many wrong extension pairing codes — the code was dropped")

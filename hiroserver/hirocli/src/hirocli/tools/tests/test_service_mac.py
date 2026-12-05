@@ -53,7 +53,7 @@ def mac_as_root(monkeypatch, mac):
 
     def fake_door(user, home):
         calls.append(("front_door", user.name))
-        return door.FrontDoorSetup(admin=door.mac_admin(home), program="caddy", service=door.MAC_LABEL,
+        return door.FrontDoorSetup(admin=door.socket_admin(home), program="caddy", service=door.MAC_LABEL,
                                    account=user.name)
 
     monkeypatch.setattr(door, "install_mac", fake_door)

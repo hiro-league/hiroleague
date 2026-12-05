@@ -58,6 +58,12 @@ def _status_for(request: Request, name: str) -> dict[str, Any] | None:
     return dict(getattr(ctx, "channel_status", {}).get(name, {}))
 
 
+def _part_of(ctx: Any, name: str) -> dict[str, Any] | None:
+    health = getattr(ctx, "part_health", None)
+    part = health.of(name) if health is not None else None
+    return part.model_dump() if part is not None else None
+
+
 # ---------------------------------------------------------------------------
 # Live status / pairing / descriptor
 # ---------------------------------------------------------------------------
@@ -76,6 +82,8 @@ async def channel_status(name: str, request: Request) -> Any:
             "has_qr": bool(st.get("qr")),
             "enabled": bool(cfg.enabled) if cfg is not None else False,
             "state_at": st.get("state_at"),
+            # Its program, as the core keeps it going: restarting, or stopped after the core gave up (part_health)
+            "part": _part_of(ctx, name),
             # Diagnostic detail for terminal states (reason/code/expire/message).
             "detail": st.get("detail", {}),
             # §5.2 — capability descriptor drives the pairing pane / action buttons.

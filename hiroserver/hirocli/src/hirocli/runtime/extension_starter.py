@@ -111,7 +111,12 @@ class ExtensionStarter:
         proc = self._processes.get(name)
         return proc is not None and proc.poll() is None
 
-    def start(self, cfg: ChannelConfig, pairing_code: str) -> None:
+    def current(self, name: str) -> subprocess.Popen[bytes] | None:
+        """The process this server started for `name` and still holds; None once the core stopped it."""
+        return self._processes.get(name)
+
+    def start(self, cfg: ChannelConfig, pairing_code: str) -> subprocess.Popen[bytes] | None:
+        """Start the plugin's process: it, or None when it couldn't start (logged here)."""
         workspace = self._ctx.workspace_path
         folder = key_dir(workspace, cfg.name)
         folder.mkdir(parents=True, exist_ok=True)
@@ -138,17 +143,27 @@ class ExtensionStarter:
             if out is not None:
                 out.close()
             log.error(f"❌ Extension's command not found — {cfg.name}", cmd=cmd[0], hint=f"hiro extension install {cfg.name}")
-            return
+            return None
         except Exception as exc:
             if out is not None:
                 out.close()
             log.error(f"❌ Couldn't start extension — {cfg.name}", error=str(exc), exc_info=True)
-            return
+            return None
         self._processes[cfg.name] = proc
         self._jobs[cfg.name] = job
         if out is not None:
             self._outputs[cfg.name] = out
         write_channel_pid(workspace, cfg.name, proc.pid)
+        return proc
+
+    def ended(self, name: str, proc: subprocess.Popen[bytes]) -> None:
+        """`proc` ended on its own: let go of it, and end what is left of its tree (a child it started, in its job).
+        Nothing happens when the core already let go of it (it stopped it, or started another)."""
+        if self._processes.get(name) is not proc:
+            return
+        self._end(name, at_shutdown=False)
+        remove_channel_pid(self._ctx.workspace_path, name)
+        self._close_output(name)
 
     def kill_previous(self, name: str) -> None:
         pid = read_channel_pid(self._ctx.workspace_path, name)

@@ -318,6 +318,14 @@ def grant_read(path: Path, *, service_id: str) -> None:
     _run_ok([ICACLS, str(path), "/grant", f"{account}:(OI)(CI)RX"], f"Letting the service read {path}")
 
 
+def grant_change(path: Path, *, service_id: str) -> None:
+    """Let another service change what ``path`` holds, beside the rights it already has: a folder two services share
+    (the front door's admin socket, which the core opens: Windows asks for write access to connect to a unix socket).
+    What the folder already holds takes the grant too."""
+    account = f"{VIRTUAL_ACCOUNT_DOMAIN}\\{validate_id(service_id)}"
+    _run_ok([ICACLS, str(path), "/grant", f"{account}:(OI)(CI)M"], f"Letting the service {service_id} use {path}")
+
+
 def lock_file(path: Path, *, service_id: str) -> None:
     """A secrets file: SYSTEM and administrators in full, the service may read it, nobody else."""
     account = f"{VIRTUAL_ACCOUNT_DOMAIN}\\{validate_id(service_id)}"

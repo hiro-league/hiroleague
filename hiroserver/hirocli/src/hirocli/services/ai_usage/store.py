@@ -156,23 +156,28 @@ def add_rows(workspace_path: Path, rows: list[tuple[str, UsageCall]]) -> int:
     return len(rows)
 
 
-def profile_usage(workspace_path: Path, profile_id: str, now: datetime | None = None) -> ProfileUsage:
+def profile_usage(
+    workspace_path: Path, profile_id: str, now: datetime | None = None, *, kinds: tuple[str, ...] = ("question",)
+) -> ProfileUsage:
     """What a profile answered today (the server's local day) and this hour — what its limits read.
 
     Failed calls don't count: they cost nothing and a profile that keeps failing must not run out.
-    Questions only: an image or voice profile's id is another kind of profile.
+    ``kinds``: the calls of this kind of profile — an AI profile's are questions; a voice profile's speech, an
+    embedding profile's embeddings… (an image or voice profile's id is another kind of profile's).
     """
     now = now or datetime.now(UTC)
+    marks = ", ".join("?" * len(kinds))
     ensure_db(workspace_path)
     with sqlite3.connect(str(db_path(workspace_path))) as conn:
         today = conn.execute(
             "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0) FROM ai_calls "
-            "WHERE profile_id = ? AND hour >= ? AND result != 'failed' AND kind = 'question'",
-            (profile_id, hour_key(local_day_start(now))),
+            f"WHERE profile_id = ? AND hour >= ? AND result != 'failed' AND kind IN ({marks})",
+            (profile_id, hour_key(local_day_start(now)), *kinds),
         ).fetchone()
         hour = conn.execute(
-            "SELECT COALESCE(SUM(requests), 0) FROM ai_calls WHERE profile_id = ? AND hour = ? AND result != 'failed' AND kind = 'question'",
-            (profile_id, hour_key(now)),
+            "SELECT COALESCE(SUM(requests), 0) FROM ai_calls "
+            f"WHERE profile_id = ? AND hour = ? AND result != 'failed' AND kind IN ({marks})",
+            (profile_id, hour_key(now), *kinds),
         ).fetchone()
     return ProfileUsage(asks_today=int(today[0]), cost_today=float(today[1]), asks_this_hour=int(hour[0]))
 

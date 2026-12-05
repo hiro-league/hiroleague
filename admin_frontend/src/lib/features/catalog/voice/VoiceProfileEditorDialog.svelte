@@ -2,9 +2,8 @@
   /**
    * Voice profile editor (Phase 7b): everything HomeHiro's TTS editor had, shaped like the core's AI
    * profile editor — Name; a Model group with the admin's shared provider → model picker (the catalog's
-   * speech models); the Voice (OpenAI's voices, or Gemini's studio voices, voice library and our own
-   * voices, each with a sample); the speaking style; speed (OpenAI only, with a reset); and Try it on the
-   * right. A profile whose designed voice Google no longer has says so. Designing a voice happens inside
+   * speech models: Gemini's, the one voice provider); the Voice (Gemini's studio voices, voice library and our own
+   * voices, each with a sample); the speaking style; and Try it on the right. A profile whose designed voice Google no longer has says so. Designing a voice happens inside
    * the Voice section (My voices), as in HomeHiro. Saved through the preferences API (`voice.profiles`).
    */
   import { untrack } from 'svelte';
@@ -21,8 +20,6 @@
   import Field from '$kit/ui/field.svelte';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import Notice from '$kit/ui/notice.svelte';
-  import PickSelect from '$kit/ui/pick-select.svelte';
-  import SliderField from '$kit/ui/slider-field.svelte';
   import type { VoiceProfileFields, VoiceProfileRow } from '$lib/api/voice';
   import GeminiVoicePicker from './GeminiVoicePicker.svelte';
   import VoiceTryIt from './VoiceTryIt.svelte';
@@ -55,7 +52,7 @@
     voice: 'kore',
     voice_label: 'Kore',
     style: '',
-    speed: 1
+    max_cost_day: null
   };
   // The profile being edited. UI kit step 5, rule 1 (every editor with Save asks before its changes are lost):
   // leaving the page while the dialog is open with edits asks first; a closed dialog never does.
@@ -64,7 +61,7 @@
     {
       guard: () => open,
       save: async (fields) => {
-        const id = await ctrl.save(editingId, { ...fields, speed: fields.model.startsWith('openai:') ? fields.speed : 1 });
+        const id = await ctrl.save(editingId, fields);
         open = false;
         onsaved?.(id);
       }
@@ -99,8 +96,6 @@
     });
   });
   const dirty = $derived(form.dirty);
-  const isOpenAi = $derived(d.model.startsWith('openai:'));
-  const openAiVoices = $derived(ctrl.catalog?.openai_voices ?? []);
   const current = $derived(ctrl.profiles.find((p) => p.id === editingId) ?? null);
   // The saved voice is gone at Google (designed voices expire after a year) and wasn't changed yet.
   const voiceGone = $derived(current?.voice_ok === false && d.voice === current.voice);
@@ -151,14 +146,7 @@
             emptyText="No model picked yet."
             clearTitle="Clear the model"
             onSelect={(id) => {
-              if (!id) return;
-              const toOpenAi = id.startsWith('openai:');
-              // A provider change resets the voice to that provider's default (sage / Kore).
-              if (toOpenAi !== isOpenAi) {
-                d.voice = toOpenAi ? 'sage' : 'kore';
-                d.voice_label = toOpenAi ? 'sage' : 'Kore';
-              }
-              d.model = id;
+              if (id) d.model = id;
             }}
           />
         </Section>
@@ -172,48 +160,25 @@
               <TriangleAlert size={15} /> Gemini no longer has this voice (designed voices expire after a year). Pick another.
             </p>
           {/if}
-          {#if isOpenAi}
-            <PickSelect
-              class="h-8 w-full text-sm sm:w-1/2"
-              label="Voice"
+          {#key opened}
+            <GeminiVoicePicker
               value={d.voice}
-              options={openAiVoices.map((v) => ({ value: v, label: v }))}
-              onchange={(v) => {
-                d.voice = v;
-                d.voice_label = v;
+              designLanguages={ctrl.catalog?.design_languages ?? []}
+              onpick={(v) => {
+                d.voice = v.id;
+                d.voice_label = v.label;
               }}
             />
-          {:else}
-            {#key opened}
-              <GeminiVoicePicker
-                value={d.voice}
-                designLanguages={ctrl.catalog?.design_languages ?? []}
-                onpick={(v) => {
-                  d.voice = v.id;
-                  d.voice_label = v.label;
-                }}
-              />
-            {/key}
-          {/if}
+          {/key}
         </Section>
 
         <Field label="Speaking style" for="{uid}-style" hint="Tone, pace, accent and emotion, in plain words. It is never read aloud.">
           <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder="e.g. Warm and calm, medium pace, a slight smile in the voice." />
         </Field>
 
-        {#if isOpenAi}
-          <SliderField
-            label="Speed"
-            hint="0.25× to 4×."
-            value={d.speed}
-            onchange={(v) => (d.speed = v)}
-            min={0.25}
-            max={4}
-            step={0.05}
-            reset={1}
-            format={(v) => `${v.toFixed(2)}×`}
-          />
-        {/if}
+        <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, this profile's clips are refused until midnight. Empty = no limit.">
+          <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={d.max_cost_day} />
+        </Field>
       </div>
 
       <div class="grid content-start self-start lg:sticky lg:top-0">

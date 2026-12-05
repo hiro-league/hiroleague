@@ -42,10 +42,9 @@ class FakeCommManager:
         self,
         data: dict[str, Any],
         *,
-        await_message_flow: bool = False,
         person_id: str | None = None,
     ) -> None:
-        self.calls.append({"data": data, "await_message_flow": await_message_flow, "person_id": person_id})
+        self.calls.append({"data": data, "person_id": person_id})
 
 
 class EchoTool(Tool):
@@ -100,7 +99,6 @@ async def test_registry_invoke_async_uses_execute_async_when_present(tmp_path: P
 
     assert len(fake.calls) == 1
     call = fake.calls[0]
-    assert call["await_message_flow"] is True
 
     routing = call["data"]["routing"]
     assert routing["channel"] == MANDATORY_CHANNEL_NAME

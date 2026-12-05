@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from hiro_commons import process
 
@@ -46,3 +47,25 @@ def test_wait_for_pid_error_includes_stderr_tail(tmp_path) -> None:
     assert "line 5" in message
     assert "line 44" in message
     assert "line 0" not in message
+
+
+def _posix_kill(monkeypatch, answers: dict[int, type[OSError] | None]) -> None:
+    """`os.kill(pid, 0)` as POSIX answers it, on any system: nothing (ours), PermissionError (another account's) or
+    ProcessLookupError (gone)."""
+    def kill(pid: int, sig: int) -> None:
+        error = answers[pid]
+        if error is not None:
+            raise error(pid)
+
+    monkeypatch.setattr(process, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(process.os, "kill", kill)
+
+
+def test_another_accounts_process_is_running(monkeypatch) -> None:
+    # The lab (Ubuntu, Dec 5, 2026): a service core read as "not running" from a person's terminal, so their `hiro`
+    # command wrote beside it
+    _posix_kill(monkeypatch, {10: None, 11: PermissionError, 12: ProcessLookupError})
+
+    assert process.is_running(10)
+    assert process.is_running(11)
+    assert not process.is_running(12)

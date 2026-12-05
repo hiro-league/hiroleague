@@ -233,7 +233,7 @@ def test_extension_state_asks_for_the_person_chatting_when_the_core_knows_them()
     """Unified communication, phase 3: the app answers by that person's rights; no person = the core asks for itself."""
     from hiro_channel_sdk.constants import FOR_PERSON
 
-    from hirocli.services.ai_usage.from_ledger import usage_person
+    from hirocli.services.ai_ask.gate import usage_person
 
     extensions = FakeExtensions({"ext-1": HOME})
     asyncio.run(_tool(extensions).execute_async())
@@ -259,7 +259,7 @@ def test_the_person_chatting_reaches_the_tool_the_way_hiros_agent_runs_it() -> N
 
     from hiro_channel_sdk.constants import FOR_PERSON
 
-    from hirocli.services.ai_usage.from_ledger import usage_person
+    from hirocli.services.ai_ask.gate import usage_person
     from hirocli.tools.langchain_adapter import to_langchain
     from hirocli.tools.rights import Acting, acting_as
 

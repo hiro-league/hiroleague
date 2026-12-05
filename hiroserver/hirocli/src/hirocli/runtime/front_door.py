@@ -5,17 +5,24 @@ keeps what it loaded in its own autosave and brings it back after a restart (``c
 door serves through every core restart and deploy. Where the API listens comes from the core's service
 (``HIRO_FRONT_DOOR``, set by ``hiro service install``); a core without it, a dev core or one whose machine has no
 front door yet, never touches any Caddy.
+
+The API listens on a unix socket on every system, which only Caddy's and the core's accounts may open; the core
+reaches it with the standard library's HTTP client over ``runtime/unix_socket.py`` (Python on Windows has no unix
+sockets of its own), in a thread.
 """
 
 from __future__ import annotations
 
+import asyncio
+import http.client
+import json
 import os
 import time
 
-import httpx
 from hiro_commons.log import Logger
 
 from ..domain.front_door import ENV_FRONT_DOOR, AdminAddress, FrontDoorAddressError, parse_admin
+from . import unix_socket
 
 log = Logger.get("FRONT_DOOR")
 
@@ -30,46 +37,78 @@ class FrontDoorError(RuntimeError):
     """Caddy didn't take the configuration; the message is for people (Caddy keeps what it had)."""
 
 
+class _SocketConnection(http.client.HTTPConnection):
+    """HTTP/1.1 over a unix socket: the host is a name only (Caddy checks no Host on a socket)."""
+
+    def __init__(self, path: str, timeout: float) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._path = path
+
+    def connect(self) -> None:
+        self.sock = unix_socket.connect(self._path, self.timeout)
+
+
 class FrontDoor:
-    """Caddy's admin API, over its unix socket (Linux, Mac) or its loopback port (Windows)."""
+    """Caddy's admin API, over its unix socket."""
 
     def __init__(self, admin: AdminAddress, *, http_port: int = 80, bind: str = "") -> None:
         self.admin = admin
         self.http_port = http_port
         self.bind = bind
 
-    def _client(self) -> httpx.AsyncClient:
-        transport = httpx.AsyncHTTPTransport(uds=self.admin.socket) if self.admin.socket else None
-        return httpx.AsyncClient(base_url=self.admin.base_url, transport=transport, timeout=LOAD_TIMEOUT_S)
+    def _post(self, path: str, body: bytes, content_type: str) -> tuple[int, bytes]:
+        """One call to the admin API (blocking: run in a thread); (status, body)."""
+        connection = _SocketConnection(self.admin.socket, LOAD_TIMEOUT_S)
+        try:
+            connection.request("POST", path, body=body, headers={"Content-Type": content_type})
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
+
+    def _away(self, exc: Exception) -> FrontDoorError:
+        return FrontDoorError(
+            f"The front door (Caddy) isn't answering on {self.admin.caddy}: is its service running? "
+            f"({type(exc).__name__})"
+        )
 
     async def load(self, caddyfile: str) -> None:
         """Make ``caddyfile`` Caddy's whole configuration; raises FrontDoorError with Caddy's reason."""
         started = time.monotonic()
-        try:
-            async with self._client() as client:
-                response = await client.post("/load", content=caddyfile.encode("utf-8"),
-                                             headers={"Content-Type": "text/caddyfile"})
-        except httpx.HTTPError as exc:
-            raise FrontDoorError(
-                f"The front door (Caddy) isn't answering on {self.admin.caddy}: is its service running? "
-                f"({type(exc).__name__})"
-            ) from exc
+        status, body = 0, b""
+        for attempt in (1, 2):
+            try:
+                status, body = await asyncio.to_thread(self._post, "/load", caddyfile.encode("utf-8"),
+                                                       "text/caddyfile")
+                break
+            except ConnectionError as exc:
+                # Caddy restarts its admin API at each load, and on Windows (2.11.9, Dec 2026) the next connection
+                # can land on the old listener, which drops it unanswered; the one after is answered. A load is the
+                # whole configuration, so sending it again changes nothing else.
+                if attempt == 2:
+                    raise self._away(exc) from exc
+                log.debug("Front door — Caddy dropped the call while its admin API restarted; sent again",
+                          error=type(exc).__name__)
+            except (OSError, http.client.HTTPException) as exc:
+                raise self._away(exc) from exc
         elapsed_ms = int((time.monotonic() - started) * 1000)
-        if response.status_code >= 300:
-            raise FrontDoorError(f"The front door (Caddy) refused the names: {_reason(response)}")
+        if status >= 300:
+            raise FrontDoorError(f"The front door (Caddy) refused the names: {_reason(status, body)}")
         if elapsed_ms > SLOW_S * 1000:
             log.warning(f"⚠️ Front door — Caddy was slow to take the names: {elapsed_ms} ms", elapsed_ms=elapsed_ms)
         else:
             log.debug("Front door — Caddy took the names", elapsed_ms=elapsed_ms)
 
 
-def _reason(response: httpx.Response) -> str:
+def _reason(status: int, body: bytes) -> str:
     """Caddy's own words for a refusal (``{"error": "..."}``), cut short."""
+    text = body.decode("utf-8", errors="replace")
     try:
-        said = str(response.json().get("error") or "")
+        answer = json.loads(text)
+        said = str(answer.get("error") or "") if isinstance(answer, dict) else text
     except ValueError:
-        said = response.text
-    return (said.strip() or f"status {response.status_code}")[:400]
+        said = text
+    return (said.strip() or f"status {status}")[:400]
 
 
 def from_environment() -> tuple[FrontDoor | None, str]:

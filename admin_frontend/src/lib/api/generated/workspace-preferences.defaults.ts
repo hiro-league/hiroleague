@@ -3,7 +3,7 @@
 import type { WorkspacePreferences } from './preferences.generated';
 
 export const DEFAULT_WORKSPACE_PREFERENCES = {
-  "version": 5,
+  "version": 6,
   "llm": {
     "chat_profile": null,
     "vision_profile": null,
@@ -131,7 +131,19 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "max_messages": 6,
     "cite_sources": false,
     "tools_enabled": false,
+    "tools_off": [],
+    "max_tool_rounds": 10,
+    "turn_time_limit_s": 120,
+    "answer_window_min": 10,
     "preferred_answering_language": "en"
+  },
+  "channels": {
+    "send_time_limit_s": 30,
+    "restart_first_s": 1,
+    "restart_longest_s": 60,
+    "slow_restart_first_s": 30,
+    "slow_restart_longest_s": 600,
+    "restarts_before_giving_up": 5
   },
   "image_profiles": {
     "image_playground": {
@@ -142,7 +154,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
       "size": null,
       "style_prefix": "",
       "style_suffix": "",
-      "seed": null
+      "seed": null,
+      "max_cost_day": null
     }
   },
   "ai": {

@@ -178,7 +178,8 @@ class SetupTool(Tool):
         ctrl.ensure_default_preferences(workspace_path)
 
         from ..domain.credential_store import CredentialStore
-        from ..domain.onboarding_defaults import apply_onboarding_defaults_to_preferences
+        from ..domain.onboarding_defaults import fill_onboarding_defaults
+        from ..runtime.preferences_runtime import preferences_runtime_for
 
         providers_imported = 0
         if not skip_env_import:
@@ -194,8 +195,8 @@ class SetupTool(Tool):
                 )
             # Phase 3c: fill empty default_* slots from catalog (non-interactive — no prompt).
             ordered = [m.provider_id for m in cred_store.list_configured()]
-            applied = apply_onboarding_defaults_to_preferences(
-                workspace_path, entry.id, ordered,
+            applied = preferences_runtime_for(workspace_path).change(
+                lambda prefs: fill_onboarding_defaults(prefs, workspace_path, entry.id, ordered),
             )
             if applied:
                 from hiro_commons.log import Logger
@@ -460,6 +461,7 @@ class StatusTool(Tool):
                     http_host=config.http_host,
                     http_port=config.http_port,
                     admin_port=config.admin_port,
+                    parts={name: part.model_dump() for name, part in state.parts.items()} if running else {},
                 )
             )
         return StatusResult(workspaces=entries)

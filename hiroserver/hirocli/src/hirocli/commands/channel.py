@@ -20,6 +20,7 @@ from rich.table import Table
 
 from ..domain.channel_config import load_channel_config
 from ..domain.workspace import WorkspaceError, resolve_workspace
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
 # import cheap on fast paths like ``hiro start``.
@@ -102,7 +103,8 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         log.info("hiro channel setup", channel=name, command=resolved_command, enabled=enable)
 
         try:
-            result = ChannelSetupTool().execute(
+            result = run_tool(
+                ChannelSetupTool(),
                 channel_name=name,
                 command=resolved_command,
                 enabled=enable,
@@ -145,11 +147,13 @@ def register(channel_app: typer.Typer, console: Console) -> None:
 
         try:
             if unset:
-                result = ChannelConfigSetTool().execute(
+                result = run_tool(
+                    ChannelConfigSetTool(),
                     channel_name=name, key=unset, value=None, workspace=workspace
                 )
             elif set_key is not None:
-                result = ChannelConfigSetTool().execute(
+                result = run_tool(
+                    ChannelConfigSetTool(),
                     channel_name=name, key=set_key, value=value, workspace=workspace
                 )
             else:
@@ -186,7 +190,7 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         log.info("hiro channel enable", channel=name)
 
         try:
-            result = ChannelEnableTool().execute(channel_name=name, workspace=workspace)
+            result = run_tool(ChannelEnableTool(), channel_name=name, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -205,7 +209,7 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         log.info("hiro channel disable", channel=name)
 
         try:
-            result = ChannelDisableTool().execute(channel_name=name, workspace=workspace)
+            result = run_tool(ChannelDisableTool(), channel_name=name, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -228,7 +232,7 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         log.info("hiro channel remove", channel=name)
 
         try:
-            result = ChannelRemoveTool().execute(channel_name=name, workspace=workspace)
+            result = run_tool(ChannelRemoveTool(), channel_name=name, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -250,7 +254,10 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         config = load_config(workspace_path)
         url = f"http://{config.http_host}:{config.http_port}/channels"
         try:
-            with urllib.request.urlopen(url, timeout=3) as resp:  # noqa: S310
+            from ..domain.workspace_server_client import control_headers
+
+            request = urllib.request.Request(url, headers=control_headers(workspace_path))
+            with urllib.request.urlopen(request, timeout=3) as resp:  # noqa: S310
                 data = json.loads(resp.read())
         except Exception as exc:
             console.print(

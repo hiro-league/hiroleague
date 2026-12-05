@@ -37,7 +37,7 @@ def test_the_device_message_is_one_story_through_the_gateway_and_the_plugin(tmp_
     monkeypatch.delenv(foundation.LEVELS_SETTING, raising=False)
     foundation.setup(tmp_path, name="gateway", service="gateway", console=False)
     desktop = _Socket()
-    monkeypatch.setattr(relay, "_registry", {"plugin-desktop": desktop, "dev-x": _Socket()})
+    monkeypatch.setattr(relay, "_registry", {"plugin-desktop": [desktop], "dev-x": [_Socket()]})
     monkeypatch.setattr(relay, "_device_roles", {"plugin-desktop": AUTH_ROLE_DESKTOP, "dev-x": "device"})
 
     asyncio.run(relay.relay_message("dev-x", _device_frame()))

@@ -57,7 +57,7 @@ def test_resolve_thread_character_uses_chat_channel_metadata(tmp_path) -> None:
     )
 
     ctx = SimpleNamespace(workspace_path=tmp_path)
-    mgr = AgentManager(ctx, SimpleNamespace())
+    mgr = AgentManager(ctx, SimpleNamespace(enqueue_outbound=None))  # nothing is sent here
 
     assert mgr._resolve_thread_character(inbound) == (
         str(channel.id),
@@ -81,7 +81,8 @@ def test_trim_chat_history_drops_orphaned_tool_exchange_prefix() -> None:
         HumanMessage(content="What is 8 x 7?"),
     ]
 
-    keep = _trim_chat_history(messages, limit=5)
+    # Tool messages don't count toward the window: 2 seen messages leave room for the last exchange only.
+    keep = _trim_chat_history(messages, limit=2)
 
     assert keep == [
         messages[-1],

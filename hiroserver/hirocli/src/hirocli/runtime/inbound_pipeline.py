@@ -3,20 +3,21 @@
 The extension manager's chat handler lands here. ``receive()`` returns
 immediately in all cases:
 
-  - ``message`` → emits the immediate ``message.received`` ack, then hands
-    the message to the AgentManager via the ``run_message`` callback.
+  - ``message`` → saves it, emits the immediate ``message.received`` ack, then
+    hands the message to the AgentManager via the ``run_message`` callback.
   - ``request`` → dispatched to ``RequestHandler.handle`` in a background task;
     the returned response is enqueued by the task wrapper.
   - ``event``   → dispatched to ``EventHandler.handle`` in a background task.
   - unknown     → routing-error response is enqueued and the message is dropped.
 
-The pipeline owns no message-flow state; the agent graph + outbound subscribers
-own all post-validation work.
+The pipeline owns no message-flow state; once the message is kept, the agent
+graph + outbound subscribers own all later work.
 """
 
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
@@ -31,9 +32,11 @@ from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
 from hiro_commons.log import Logger, log_scope
 
+from ..domain.message_store import persist_inbound
 from .chat_writer import NotAllowed, conversation_for, stamp, writer_of
 from .comm_log import LOG_IN, comm_extras, comm_kind, comm_peer_label
 from .envelope_factory import EnvelopeFactory
+from .missed_messages import within_window
 
 if TYPE_CHECKING:
     from .event_handler import EventHandler
@@ -47,6 +50,8 @@ log = Logger.get("INBOUND")
 # Callback signature: dispatch a validated inbound ``message`` to the agent.
 # Implemented by ``CommunicationManager._dispatch_to_agent``.
 RunMessage = Callable[..., Awaitable[None]]
+# What saving a message gives when a message with its id is kept already (_keep)
+_ALREADY_KEPT = object()
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
 
@@ -84,15 +89,13 @@ class InboundPipeline:
         self,
         data: dict[str, Any],
         *,
-        await_message_flow: bool = False,
         person_id: str | None = None,
     ) -> None:
         """Validate the raw dict, check who wrote it, and dispatch by type.
 
-        ``await_message_flow=True`` blocks ``message`` payloads until the
-        inbound-persistence subscriber finishes. Other message types ignore
-        the flag. ``person_id`` is the writer an in-process sender hands in (the
-        admin's signed-in person; "" for the owner, the command line's).
+        A chat ``message`` is in the database when this returns, so an in-process sender's next read sees it.
+        ``person_id`` is the writer an in-process sender hands in (the admin's signed-in person; "" for the owner,
+        the command line's).
         """
         try:
             msg = UnifiedMessage.model_validate(data)
@@ -126,24 +129,25 @@ class InboundPipeline:
             device_id=_dev, msg_id=_mid, method=_meth,
             text_preview=_pv, traffic_class=_tc, traffic_subclass=_tsc,
         ):
-            await self._dispatch(msg, await_message_flow=await_message_flow)
+            await self._dispatch(msg)
 
-    async def _dispatch(
-        self,
-        msg: UnifiedMessage,
-        *,
-        await_message_flow: bool,
-    ) -> None:
+    async def _dispatch(self, msg: UnifiedMessage) -> None:
         match msg.message_type:
             case _ if msg.message_type == MESSAGE_TYPE_MESSAGE:
-                # Immediate delivery ack so the device shows a tick before
-                # the graph even starts.
-                await self._emit(EnvelopeFactory.ack_event(msg))
+                # Kept first, then the tick: the tick meant "delivered" while the row was written only at the turn's
+                # ingest, so a turn that failed or a restart in between lost a message the device showed delivered
+                # (the architecture review of December 1, 2026). The tick still comes before the graph starts.
+                inbound_pk = await self._keep(msg)
+                # The tick says whether Hiro will answer: one sent too long ago is kept and reported as missed
+                answering = within_window(msg, self._answer_window_min())
+                await self._emit(EnvelopeFactory.ack_event(msg, answering=answering))
                 log.fineinfo(
                     f"{LOG_IN} message acked — {self._routing_tag(msg)}",
                     **comm_extras(msg, channel=msg.routing.channel),
                 )
-                await self._run_message(msg, await_persisted=await_message_flow)
+                if inbound_pk is _ALREADY_KEPT:
+                    return  # its tick again (the sender wasn't sure it arrived), never a second turn
+                await self._run_message(msg, inbound_pk=inbound_pk)
 
             case _ if msg.message_type == MESSAGE_TYPE_REQUEST:
                 await self._dispatch_request(msg)
@@ -167,6 +171,44 @@ class InboundPipeline:
                         msg, f"Unknown message_type: {msg.message_type}",
                     )
                 )
+
+    def _answer_window_min(self) -> int:
+        prefs_runtime = getattr(self._ctx, "preferences", None)
+        if prefs_runtime is not None:
+            return int(prefs_runtime.current.chat.answer_window_min)
+        from ..domain.preferences import load_preferences
+
+        return int(load_preferences(self._ctx.workspace_path).chat.answer_window_min)
+
+    async def _keep(self, msg: UnifiedMessage) -> int | None | object:
+        """Save a chat message and its voice files: its row's id; ``_ALREADY_KEPT`` when a message with its id is kept
+        already; None when it could not be saved. A failed save still gets its tick and its answer, as before: the
+        person is never left without a reply."""
+        try:
+            return await persist_inbound(self._ctx.workspace_path, msg)
+        except sqlite3.IntegrityError as exc:
+            if "external_id" not in str(exc):
+                log.error(
+                    f"❌ {LOG_IN} Could not save the message — answering it anyway · {self._routing_tag(msg)}",
+                    **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
+                    exc_info=True,
+                )
+                return None
+            # The same id again: a device resends a message it isn't sure arrived, and WhatsApp may hand one over
+            # twice after a reconnect. The first copy is kept and answered; this one only gets its tick (it was
+            # answered a second time, a second paid turn).
+            log.info(
+                f"{LOG_IN} Message already kept (same id) — its tick again, no second answer · {self._routing_tag(msg)}",
+                **comm_extras(msg, channel=msg.routing.channel),
+            )
+            return _ALREADY_KEPT
+        except Exception as exc:
+            log.error(
+                f"❌ {LOG_IN} Could not save the message — answering it anyway · {self._routing_tag(msg)}",
+                **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
+                exc_info=True,
+            )
+            return None
 
     async def _dispatch_request(self, msg: UnifiedMessage) -> None:
         if self._request_handler is None:

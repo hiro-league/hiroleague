@@ -23,7 +23,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     seed_default_characters(tmp_path)
     fake = _FakeCtx(tmp_path)
     monkeypatch.setattr(http_server, "_ctx", lambda _request: fake)
-    return TestClient(http_server.app)
+    monkeypatch.setattr(http_server.app.state, "control_token", "tok")
+    return TestClient(http_server.app, headers={"Authorization": "Bearer tok"})
 
 
 def test_list_characters(client: TestClient) -> None:

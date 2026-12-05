@@ -613,6 +613,26 @@ def db_path(workspace_path: Path) -> Path:
     return workspace_path / DB_DIR / WORKSPACE_DB_FILENAME
 
 
+def use_wal(conn: sqlite3.Connection) -> None:
+    """Readers and one writer at once: SQLite's write-ahead log, set where each of the core's databases is made ready
+    at start (workspace.db, data.db, knowledge.db), as the apps' kit does. Before, a long read made a write wait, and
+    past the busy wait (Python's 5 s on every connection, kept) the write failed with "database is locked"; only
+    workspace.db had the mode, set as a side effect by the chat's LangGraph checkpointer. The mode stays in the file,
+    so every connection uses it. Its -wal and -shm files go with the database: the nightly backup copies the stopped
+    workspace whole, and the deploy and hiro-work copy with SQLite's backup."""
+    conn.execute("PRAGMA journal_mode=WAL")
+
+
+def use_wal_file(path: Path) -> None:
+    """``use_wal`` for a database the core opens through a library of its own (the knowledge catalog)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        use_wal(conn)
+    finally:
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # Synchronous interface — used by domain functions and CLI commands
 # ---------------------------------------------------------------------------
@@ -638,6 +658,7 @@ def ensure_db(workspace_path: Path) -> None:
     # isolation_level=None: each statement commits by itself, and the copy runs its own transaction.
     conn = sqlite3.connect(str(db_path(workspace_path)), isolation_level=None)
     try:
+        use_wal(conn)
         for ddl in _DDL:
             conn.execute(ddl)
         _add_missing_columns(conn)

@@ -1,6 +1,6 @@
 """Voices from HiroLeague: the app speaks through the core, and lists its voice profiles for the pickers.
 
-The core keeps the voice profiles (model, voice, speaking style, speed), Gemini's designed voices and the spoken-clip
+The core keeps the voice profiles (model, voice, speaking style), Gemini's designed voices and the spoken-clip
 cache, and speaks for the app (`voice.speak`): text in, an OGG/Opus clip out (HomeHiro plays it on the camera speakers,
 talker.py). The app declares its voice use (`Extension.voice_uses`, HomeHiro's `speak`): the core's admin, or the
 app's page, picks the profile it speaks with by default; a pick of its own (an alert, a Speak node) wins. An app with no

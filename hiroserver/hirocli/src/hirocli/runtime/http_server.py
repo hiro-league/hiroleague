@@ -17,6 +17,10 @@ Endpoints:
   POST /metrics/configure  — runtime toggle and tuning
   POST /_shutdown          — trigger graceful server shutdown
   POST /_restart           — trigger graceful restart (shutdown + respawn)
+
+Every request carries this start's control token (``Authorization: Bearer``, ``domain/control_token.py``): what can't
+read the workspace folder is refused. A tool runs here only when it is on the ``http`` surface, and no caller names a
+message's writer (``tools/registry.py``'s ``port_policy``).
 """
 
 from __future__ import annotations
@@ -27,20 +31,22 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from hiro_commons.log import Logger
 from hiro_commons.process import is_running, read_pid
 from pydantic import BaseModel
 
+from ..domain import control_token
 from ..domain.config import load_state
+from ..domain.workspace_server_client import error_name, is_expected
 from ..domain.character import (
     list_public_character_summaries,
     public_character_profile,
     resolve_character_photo_file_for_http,
 )
 from ..constants import APP_NAME, PID_FILENAME
-from ..tools.registry import ToolAsyncOnlyError, ToolExecutionError, ToolNotFoundError
+from ..tools.registry import ToolAsyncOnlyError, ToolExecutionError, ToolNotFoundError, ToolRefusedHere
 from .asgi import ShutdownCancellationGuard
 
 if TYPE_CHECKING:
@@ -48,12 +54,27 @@ if TYPE_CHECKING:
 
 log = Logger.get("HTTP")
 
-app = FastAPI(title=APP_NAME, version="0.1.0", docs_url=None, redoc_url=None)
+
+def require_control_token(request: Request) -> None:
+    """Every route: the caller shows this start's control token, or is refused (an app on the machine, another
+    account, a web page that reached 127.0.0.1)."""
+    expected = request.app.state.control_token
+    if not control_token.matches(expected or "", request.headers.get(control_token.AUTH_HEADER)):
+        log.warning("⚠️ A call to the control port without its token was refused", path=request.url.path)
+        raise HTTPException(
+            status_code=401,
+            detail="Hiro's control port needs its token: use the `hiro` command, as the account that runs Hiro.",
+        )
+
+
+app = FastAPI(title=APP_NAME, version="0.1.0", docs_url=None, redoc_url=None,
+              dependencies=[Depends(require_control_token)])
 
 # Defaults — overwritten by server_process.py before the server starts.
 # ctx holds the ServerContext; tool_registry, channel_info_provider, and
-# metrics_collector are runtime services wired separately.
+# metrics_collector are runtime services wired separately; control_token is this start's (None refuses every call).
 app.state.ctx = None
+app.state.control_token = None
 app.state.tool_registry = None
 app.state.channel_info_provider = None
 app.state.metrics_collector = None
@@ -94,6 +115,8 @@ async def get_status(request: Request) -> JSONResponse:
             "ws_connected": state.ws_connected,
             "last_connected": state.last_connected,
             "gateway_url": state.gateway_url,
+            # Each part that can stop on its own, and its health (runtime/part_health.py)
+            "parts": ctx.part_health.snapshot(),
         }
     )
 
@@ -181,14 +204,24 @@ async def invoke_tool(body: InvokeRequest, request: Request) -> JSONResponse:
         invoke_result = await registry.invoke_async(body.tool, body.params)
     except ToolNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ToolRefusedHere as exc:
+        log.warning("⚠️ A tool was refused on the control port", tool=body.tool, reason=exc.reason)
+        raise HTTPException(status_code=403, detail=exc.words) from exc
     except ToolAsyncOnlyError as exc:
         # Defensive: invoke_async accepts both sync + async tools, so this should
         # not normally reach here. Raised if a future code path bypasses the
         # async dispatcher — surface as 400 instead of an opaque 500.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ToolExecutionError as exc:
+        if is_expected(exc.cause):
+            # The tool's "no" in words (a person unknown, a role in use): the caller raises it again in its class
+            # and prints it (workspace_server_client.run_tool), as when the tool runs in the hiro command itself.
+            log.warning("⚠️ A tool refused a call on the control port", tool=body.tool, error=str(exc.cause),
+                        error_type=error_name(exc.cause))
+            return JSONResponse({"detail": str(exc.cause), "error": error_name(exc.cause)}, status_code=422)
         log.error("Tool execution error", tool=body.tool, error=str(exc.cause), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        # A bug: its traceback is in the log, the caller gets words (house rule 1.5.4)
+        raise HTTPException(status_code=500, detail=f"{body.tool} failed: something went wrong in Hiro.") from exc
 
     result = invoke_result.result
     if hasattr(result, "__dataclass_fields__"):

@@ -12,7 +12,7 @@ from types import MappingProxyType
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, create_channel
 from hirocli.domain.data_store import ensure_data_db
-from hirocli.domain.message_store import list_message_history
+from hirocli.domain.message_store import list_message_history, persist_inbound
 from hirocli.runtime.agent_graph import (
     GRAPH_INGEST_COMPLETED,
     GRAPH_LLM_USAGE,
@@ -64,7 +64,8 @@ async def test_graph_events_patch_compact_agent_metadata(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,
@@ -207,7 +208,8 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,
@@ -255,10 +257,12 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
             "size": len(audio_bytes),
             "duration_ms": 1000,
             "audio_b64": base64.b64encode(audio_bytes).decode(),
-            "provider": "openai",
-            "model": "tts-1",
-            "voice": "sage",
+            "provider": "google",
+            "model": "gemini-3.8-flash-tts",
+            "voice": "kore",
             "input_characters": 1_000,
+            "input_text_tokens": 100,
+            "output_audio_tokens": 200,
         },
     )
     await sub.dispatch(
@@ -276,7 +280,7 @@ async def test_tts_cost_accumulates_with_existing_llm_cost(tmp_path) -> None:
     agent = by_id["reply-tts-cost"]["metadata"]["agent"]
     assert agent["cost"] == {
         "currency": "USD",
-        "estimated_total": 0.015003,  # tts-1 $0.015 + gpt-6-luna $0.000003
+        "estimated_total": 0.001853,  # Gemini Flash TTS $0.00185 + gpt-6-luna $0.000003
         "pricing_available": True,
     }
 
@@ -341,7 +345,8 @@ async def test_graph_run_failed_sets_friendly_error_metadata(tmp_path) -> None:
         emit_outbound=emit,
     )
 
-    sub.begin_run(inbound.routing.id)
+    # The inbound pipeline saves the message before its tick; the run starts with its row
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     await sub.dispatch(
         inbound,
         GRAPH_INGEST_COMPLETED,

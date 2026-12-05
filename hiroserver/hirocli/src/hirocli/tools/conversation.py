@@ -127,7 +127,6 @@ class MessageSendTool(Tool):
     signed-in person's (Permissions phase 3), into a conversation of their own."""
 
     runtime = True
-    agent_default = False
     name = "message_send"
     description = (
         "Send a text or audio message into one of the owner's own conversation channels. "
@@ -146,9 +145,10 @@ class MessageSendTool(Tool):
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
         "person_id": ToolParam(str, "The person writing: the admin's signed-in person (default: the owner)", required=False),
     }
-    # Permissions phase 3: whoever calls it names the writer, so Hiro never gets it (the command line and the control
-    # server act as the owner already)
+    # Permissions phase 3: whoever calls it names the writer, so Hiro never gets it. Only the admin names one, in-process
+    # (its signed-in person); the control port refuses a writer, so the command line writes as the owner.
     surfaces = frozenset({"cli", "http"})
+    writer_param = "person_id"
 
     def attach_runtime(self, ctx: Any) -> None:
         # Reason: runtime-scoped tools need the server's CommunicationManager; set on register.
@@ -176,8 +176,9 @@ class MessageSendTool(Tool):
         disable_tools: bool = False,
         person_id: str = "",
     ) -> MessageSendResult:
-        """``person_id`` is the writer, handed in by the admin (its signed-in person); "" is the owner (the command
-        line, the control server). Hiro never has this tool, so nobody speaks as someone else through it."""
+        """``person_id`` is the writer, handed in by the admin in-process (its signed-in person); "" is the owner (the
+        command line, through the control port, which refuses a writer). Hiro never has this tool, so nobody speaks as
+        someone else through it."""
         from ..runtime.chat_writer import NotAllowed, conversation_for, writer_of  # lazy: tools stay below runtime
 
         rt = getattr(self, "_runtime", None)
@@ -301,9 +302,8 @@ class MessageSendTool(Tool):
             raise ValueError(f"Not sent: {exc.reason}.") from exc
 
         payload = envelope.model_dump(mode="json")
-        # await_message_flow=True so persistence + agent enqueue finish before we
-        # return — the Admin UI's immediate /messages refresh then sees the row.
-        await rt.comm_manager.receive(payload, await_message_flow=True, person_id=person_id)
+        # The message is saved before receive() returns, so the Admin UI's immediate /messages refresh sees the row.
+        await rt.comm_manager.receive(payload, person_id=person_id)
         return MessageSendResult(message_id=msg_id, channel_id=channel_id)
 
 
@@ -449,7 +449,6 @@ class ConversationChannelUpdateTool(Tool):
 
 
 class ConversationChannelDeleteTool(Tool):
-    agent_default = False
     name = "conversation_channel_delete"
     right = ToolRight("conversations", "change", BY_RECORD)
     description = "Delete a conversation channel and all messages in it"
@@ -474,7 +473,6 @@ class ConversationChannelDeleteTool(Tool):
 
 
 class ConversationChannelClearMessagesTool(Tool):
-    agent_default = False
     name = "conversation_channel_clear_messages"
     right = ToolRight("conversations", "change", BY_RECORD)
     description = (

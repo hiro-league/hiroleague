@@ -23,7 +23,9 @@ import contextlib
 import hashlib
 import inspect
 import time
+import uuid
 from collections import OrderedDict
+from collections.abc import Hashable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.log_scope_fields import (
@@ -32,10 +34,15 @@ from hiro_channel_sdk.log_scope_fields import (
 from hiro_channel_sdk import message_story
 from hiro_commons.logging_foundation import story
 from hiro_channel_sdk.models import UnifiedMessage
+from hiro_commons import tasks
+from hiro_commons.one_at_a_time import OneAtATime
 from hiro_commons.log import Logger, log_scope
+from hiro_commons.timestamps import utc_now
 
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from .agent_graph import (
+    GRAPH_ERROR,
+    GRAPH_REPLY_COMPLETED,
     GRAPH_RUN_COMPLETED,
     GRAPH_RUN_FAILED,
     AgentServices,
@@ -44,7 +51,11 @@ from .agent_graph import (
 )
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
-from ..services.ai_usage.from_ledger import usage_person, usage_profile
+from ..domain.message_store import FAILED, patch_message_metadata
+from .agent_graph.after_turn import after_turn
+from .missed_messages import MissedMessages, age_s
+from ..services.ai_ask.usage import JobLimits
+from ..services.ai_ask.gate import begin_spending, chat_model_for, end_spending, usage_person
 from ..tools import rights
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from hiro_memory.tracing import langsmith_run_id
@@ -76,6 +87,16 @@ log = Logger.get("AGENT")
 # (one indexed query for stale cursors) and keeps the ~12h idle threshold meaningfully timely.
 _IDLE_SWEEP_INTERVAL_S = 3600.0
 
+# The graph's steps in one turn besides its rounds of tools (two steps each): intake, recall, context, the reply,
+# voice and memory, with room to spare. An explicit backstop under LangGraph's own (about 10,000): the cap on tool
+# rounds (chat.max_tool_rounds) is what ends a looping turn; this ends a graph that loops some other way.
+_TURN_STEPS_BESIDES_TOOLS = 30
+
+# What the person reads when a turn is stopped at its time limit (chat.turn_time_limit_s).
+TIME_LIMIT_WORDS = "This took longer than I'm allowed for one answer, so I stopped. Please try again, or ask for less at once."
+# What a tool call left unanswered by a stopped turn reads as in the history (so the next turn's history is whole).
+TIME_LIMIT_TOOL_RESULT = "Not run: the turn was stopped at its time limit."
+
 # Keep the public helpers the old test surface imports.
 __all__ = [
     "AgentManager",
@@ -88,6 +109,29 @@ def _reply_content_type(content: Any) -> str:
     if isinstance(content, list):
         return f"list[{len(content)}]"
     return type(content).__name__
+
+
+def _conversation_of(msg: UnifiedMessage) -> Hashable:
+    """The conversation a message's turn belongs to (the inbound check stamped it), the key of its line."""
+    from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, parse_chat_channel_id
+
+    try:
+        return parse_chat_channel_id((msg.routing.metadata or {}).get(CHAT_CHANNEL_ID_METADATA_KEY))
+    except ValueError:
+        return f"{msg.routing.channel}:{msg.routing.sender_id}"
+
+
+def _close_run(accumulator: RunAccumulator, run_id: str, run_row: dict[str, str]) -> None:
+    """Write the turn's run row and let its ledger place go."""
+    accumulator.sink.write_run_row(accumulator, **run_row)
+    accumulator.sink.evict_run(run_id)
+
+
+async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAccumulator, run_id: str,
+                           run_row: dict[str, str]) -> None:
+    """Close the turn's run record once the work it left (its memory step) has ended, however it ended."""
+    await asyncio.gather(*pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
+    _close_run(accumulator, run_id, run_row)
 
 
 def _message_input_preview(msg: UnifiedMessage) -> str:
@@ -106,6 +150,34 @@ def _update_text_preview(chunk: Any, field: str) -> str:
         if isinstance(value, dict) and value.get(field):
             return _preview(str(value.get(field) or ""))
     return ""
+
+
+def _reply_is_out(event_name: str, payload: dict[str, Any]) -> bool:
+    """Whether this graph event means the person has their reply (or the canned words for an empty one): the turn's
+    time limit stops counting there, since the memory step after the reply runs on for minutes."""
+    if event_name == GRAPH_REPLY_COMPLETED:
+        return True
+    return event_name == GRAPH_ERROR and payload.get("node") == "memory_out"
+
+
+def _time_limit_closing(messages: list[Any]) -> list[Any]:
+    """What a turn stopped at its time limit adds to its conversation's history, so the next turn reads it whole:
+    a result for every tool call it left unanswered, then the words the person read. Nothing when the history already
+    ends with a reply (the turn was stopped before its question was added)."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    if not messages:
+        return []
+    last = messages[-1]
+    out: list[Any] = []
+    if isinstance(last, AIMessage) and last.tool_calls:
+        out = [
+            ToolMessage(content=TIME_LIMIT_TOOL_RESULT, tool_call_id=str(call.get("id") or call.get("name") or ""))
+            for call in last.tool_calls
+        ]
+    elif not isinstance(last, (HumanMessage, ToolMessage)):
+        return []
+    return [*out, AIMessage(content=TIME_LIMIT_WORDS)]
 
 
 def _preview(value: str) -> str:
@@ -143,15 +215,34 @@ def acting_for_turn(workspace_path: Path, routing_metadata: dict[str, Any], user
     )
 
 
-def tools_offered(registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool) -> list[str]:
-    """The tools a turn offers the model: Hiro's (the always-on ones alone when tools are off for the turn), kept to
-    those its person may use."""
+def tools_offered(
+    registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool, tools_off: Iterable[str] = ()
+) -> list[str]:
+    """The tools a turn offers the model, in name order: Hiro's tools (with tools off for the turn, those available
+    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's is ignored),
+    kept to those its person may use."""
     if registry is None:
         return []
+    off = frozenset(tools_off)
     return [
-        t.name for t in registry.agent_tools()
-        if (tools_enabled or type(t).agent_always) and may_use(acting, t)
+        t.name for t in registry.hiro_tools()
+        if t.name not in off
+        and (tools_enabled or type(t).available_to_hiro == "always")
+        and may_use(acting, t)
     ]
+
+
+async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:
+    """The descriptions built from live state for this turn's tools (App status names the apps connected), by name;
+    a tool that has none keeps its own."""
+    if registry is None:
+        return {}
+    out: dict[str, str] = {}
+    for name in offered:
+        text = await registry.get(name).turn_description()
+        if text is not None:
+            out[name] = text
+    return out
 
 
 class AgentManager:
@@ -181,6 +272,13 @@ class AgentManager:
         # Serialize PROVIDERS_CHANGED handling — burst admin writes were racing
         # cache clears and service swaps.
         self._providers_change_lock = asyncio.Lock()
+        # Set once the graph is built: a message that arrives while the core starts waits for it (within its window)
+        self._ready = asyncio.Event()
+        # One turn at a time per conversation (handle), Hiro's own sends into a conversation too (add_sent_message)
+        self._turns = OneAtATime()
+        # Messages not answered in time, and their notice; the start's sweep looks at what came before this start
+        self.missed = MissedMessages(ctx, comm_manager.enqueue_outbound)
+        self._started_at = utc_now()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -301,6 +399,9 @@ class AgentManager:
                 "✅ AgentManager started — workspace · graph runner ready",
                 db=db,
             )
+            self._ready.set()
+            # What the last stop left unanswered is reported once Hiro is ready, as the channels are up by then
+            tasks.keep(self.missed.sweep(self._started_at), name="missed-messages-sweep")
             # Backstop for windowed memory ingestion: an hourly sweep flushes conversations idle
             # beyond memory.extraction.idle_flush_hours (a user who never returns to trigger a normal
             # flush). Lives for the server's lifetime alongside the stop-event wait.
@@ -308,6 +409,7 @@ class AgentManager:
             try:
                 await self._ctx.stop_event.wait()
             finally:
+                self._ready.clear()
                 sweep_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await sweep_task
@@ -368,21 +470,34 @@ class AgentManager:
         self,
         msg: UnifiedMessage,
         *,
-        persisted_event: asyncio.Event | None = None,
+        inbound_pk: int | None = None,
     ) -> None:
-        """Run the graph for a single inbound message.
+        """Run the graph for a single inbound message, already saved as the row ``inbound_pk`` (None when its save
+        failed: the turn still answers). A message too old to answer, or one Hiro was not ready for within its window,
+        is marked missed instead, and its conversation is told.
 
-        ``persisted_event`` is set as soon as the inbound persistence
-        subscriber finishes (used by synthetic injectors that need the row
-        visible in the DB before returning — e.g. the ``message_send`` tool).
-        """
+        A conversation answers one message at a time, in the order they came: two turns at once each saved Hiro's
+        history, and the last to finish dropped the other's message and answer (the architecture review of December
+        1, 2026). Messages arrive in order per channel (the extension manager reads a channel's frames one by one), and
+        each takes its place in its conversation's line before its first wait."""
+        key = _conversation_of(msg)
+        if self._turns.busy(key):
+            log.info(
+                f"⏳ Message waits for the answer before it — {comm_peer_label(msg, self._ctx)}",
+                msg_id=msg.routing.id,
+            )
+        async with self._turns.hold(key):
+            await self._handle_in_turn(msg, inbound_pk)
+
+    async def _handle_in_turn(self, msg: UnifiedMessage, inbound_pk: int | None) -> None:
+        if not await self._answerable(msg):
+            await self.missed.miss(msg, inbound_pk)
+            return
         if self._graph is None:
             log.warning(
                 "⚠️ Graph not ready — message dropped",
                 msg_id=msg.routing.id,
             )
-            if persisted_event is not None:
-                persisted_event.set()
             return
 
         # Re-open log scope: this runs in a task spawned by InboundPipeline.
@@ -402,7 +517,7 @@ class AgentManager:
                     # (Permissions phase 3: the inbound check wrote the writer on the message)
                     who = str(msg.routing.metadata.get(PERSON_NAME_METADATA_KEY) or "") or comm_peer_label(msg, self._ctx)
                     story.named(stories.CHAT_TURN.name, title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
-                    await self._handle_inner(msg, persisted_event=persisted_event)
+                    await self._handle_inner(msg, inbound_pk=inbound_pk)
             except Exception as exc:
                 log.error(
                     f"❌ graph run failed — {comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}",
@@ -410,15 +525,40 @@ class AgentManager:
                     **comm_extras(msg),
                     exc_info=True,
                 )
-                if persisted_event is not None and not persisted_event.is_set():
-                    # Unblock callers that were waiting on persistence.
-                    persisted_event.set()
+
+    async def _turn_never_ran(self, inbound_pk: int | None, code: str, words: str) -> None:
+        """A turn that ended before its graph ran (the person got a short reply saying why): its row says so, or the
+        next start would report the message as missed."""
+        if inbound_pk is None:
+            return
+        await patch_message_metadata(self._ctx.workspace_path, inbound_pk, {
+            "agent": {"status": FAILED, "current_step": None, "error": {"code": code, "message": words}},
+        })
+
+    async def _answerable(self, msg: UnifiedMessage) -> bool:
+        """Whether the message is still young enough to answer (``chat.answer_window_min``), waiting for Hiro while
+        the core starts: at most until the message leaves its window."""
+        left = int(self._current_preferences().chat.answer_window_min) * 60 - age_s(msg)
+        if left <= 0:
+            return False
+        if self._ready.is_set():
+            return True
+        log.info(
+            f"⏳ Hiro is starting — the message waits for it · {comm_peer_label(msg, self._ctx)}",
+            msg_id=msg.routing.id,
+            wait_up_to_s=round(left),
+        )
+        try:
+            await asyncio.wait_for(self._ready.wait(), timeout=left)
+        except TimeoutError:
+            return False
+        return True
 
     async def _handle_inner(
         self,
         msg: UnifiedMessage,
         *,
-        persisted_event: asyncio.Event | None,
+        inbound_pk: int | None,
     ) -> None:
         from ..domain.character import effective_character_system_prompt
         from ..domain.preferences import (
@@ -443,28 +583,36 @@ class AgentManager:
         acting = await asyncio.to_thread(acting_for_turn, self._ctx.workspace_path, msg.routing.metadata, data_user_id)
         # Per-message knowledge toggle (default on); the fan-out edge skips retrieval when off.
         knowledge_enabled = routing_uses_knowledge(msg.routing.metadata) and acting.reach(KNOWLEDGE_SEE) != "no"
-        # Tools kill-switch: global preference AND the per-chat opt-out. Either off => only the always-on tools.
+        # Tools on for the turn: the main switch AND no per-message opt-out. Off => only the tools available always.
         tools_enabled = bool(prefs.chat.tools_enabled) and routing_tools_enabled(
             msg.routing.metadata
         )
-        offered = tools_offered(self._tool_registry, acting, tools_enabled)
+        offered = tools_offered(self._tool_registry, acting, tools_enabled, prefs.chat.tools_off)
+        descriptions = await turn_descriptions(self._tool_registry, offered)
         if not acting.owner:
             log.fineinfo(f"{LOG_IN} tools for {acting.name} — {len(offered)} offered", tools=offered)
 
         ch = self._load_character_for_channel(character_id)
         system_prompt = effective_character_system_prompt(ch)
         # Phase 7b step 5: the character's AI profiles (in order, each with its fallbacks), else
-        # the chat job's profile (llm.chat_profile).
-        llm_entry = resolve_character_llm(
+        # the chat job's profile (llm.chat_profile). A profile at its limit is passed over for its fallback, as for
+        # an app's ask; the limits read AI usage, so the walk runs off the loop.
+        limits = JobLimits(self._ctx.workspace_path, "chat")
+        llm_entry = await asyncio.to_thread(
+            resolve_character_llm,
             ch.ai_profiles,
             prefs,
             self._ctx.workspace_path,
             credential_store=self._credentials,
+            limits=limits,
         )
         if llm_entry is None:
-            await self._send_no_llm_reply(msg)
-            if persisted_event is not None:
-                persisted_event.set()
+            if limits.stopped:
+                await self._send_limit_reply(msg, limits)
+                await self._turn_never_ran(inbound_pk, "ai_limit_used", "Hiro's AI limit was used; it said so.")
+            else:
+                await self._send_no_llm_reply(msg)
+                await self._turn_never_ran(inbound_pk, "no_chat_model", "No chat model is set; Hiro said so.")
             return
 
         try:
@@ -477,8 +625,7 @@ class AgentManager:
                 exc_info=True,
             )
             await self._send_build_failed_reply(msg)
-            if persisted_event is not None:
-                persisted_event.set()
+            await self._turn_never_ran(inbound_pk, "agent_build_failed", "Hiro could not start; it said so.")
             return
 
         log.info(
@@ -506,6 +653,10 @@ class AgentManager:
             "knowledge_enabled": knowledge_enabled,
             "tools_enabled": tools_enabled,
             "tools_offered": offered,
+            "tool_descriptions": descriptions,
+            # The limits on this turn: rounds of tools before the last answer, counted from 0
+            "max_tool_rounds": int(prefs.chat.max_tool_rounds),
+            "tool_rounds": 0,
             "routing_metadata": dict(msg.routing.metadata or {}),
             "inbound_envelope": msg.model_dump(mode="json"),
             "transcripts": [],
@@ -524,15 +675,14 @@ class AgentManager:
             ],
             "metadata": {"ledger_run_id": ledger_run_id},
             "configurable": {"thread_id": thread_id, "run_id": ledger_run_id},
+            "recursion_limit": 2 * int(prefs.chat.max_tool_rounds) + _TURN_STEPS_BESIDES_TOOLS,
         }
+        # The time the turn has for its reply (chat.turn_time_limit_s); it stops counting once the reply is out.
+        time_limit_s = float(prefs.chat.turn_time_limit_s)
+        deadline = asyncio.timeout(time_limit_s)
 
-        # Register per-run state slot for the subscriber. ``persisted_event``
-        # is signaled by the subscriber once persist_inbound completes.
-        self._comm.graph_subscriber.begin_run(msg.routing.id)
-        if persisted_event is not None:
-            self._comm.graph_subscriber.attach_persisted_event(
-                msg.routing.id, persisted_event,
-            )
+        # Register per-run state slot for the subscriber, with the message's saved row.
+        self._comm.graph_subscriber.begin_run(msg, inbound_pk)
 
         routing_metadata = dict(msg.routing.metadata or {})
         input_preview = _message_input_preview(msg)
@@ -569,39 +719,47 @@ class AgentManager:
         person_token = usage_person.set(str(routing_metadata.get(PERSON_ID_METADATA_KEY) or ""))
         # Permissions phase 4: every tool Hiro runs in this turn is held to that person's rights
         acting_token = rights.begin(acting)
-        # Phase 7b step 5: the turn's chat calls are filed under the AI profile its model came from.
-        profile_token = usage_profile.set((llm_entry.profile_id, llm_entry.profile_name))
+        # A person's turn: its limits were checked when it started (the resolve above), so the AI gate lets every call
+        # of the turn run and a turn that started finishes; each is still counted (services/ai_ask/gate.py).
+        spend_token = begin_spending(turn=True)
+        # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
+        pending_after: list[asyncio.Task[Any]] = []
+        after_token = after_turn.set(pending_after)
         t0 = time.perf_counter()
         try:
-            async for stream_mode, chunk in compiled.astream(
-                initial_state,
-                config=config,
-                stream_mode=["updates", "custom"],
-            ):
-                if stream_mode == "custom":
-                    event_name = chunk.get("event")
-                    payload = chunk.get("payload") or {}
-                    if isinstance(event_name, str):
-                        if event_name == GRAPH_RUN_COMPLETED:
-                            terminal_status = "completed"
-                            terminal_decision = "completed"
-                            terminal_detail = "text_reply"
-                            terminal_error = ""
-                        elif event_name == GRAPH_RUN_FAILED:
-                            terminal_status = "failed"
-                            terminal_decision = "failed"
-                            terminal_detail = str(
-                                payload.get("code") or "reply_generation_failed"
+            async with deadline:
+                async for stream_mode, chunk in compiled.astream(
+                    initial_state,
+                    config=config,
+                    stream_mode=["updates", "custom"],
+                ):
+                    if stream_mode == "custom":
+                        event_name = chunk.get("event")
+                        payload = chunk.get("payload") or {}
+                        if isinstance(event_name, str):
+                            if _reply_is_out(event_name, payload):
+                                # The person has the reply: the time limit is for the reply (the memory step runs on)
+                                deadline.reschedule(None)
+                            if event_name == GRAPH_RUN_COMPLETED:
+                                terminal_status = "completed"
+                                terminal_decision = "completed"
+                                terminal_detail = "text_reply"
+                                terminal_error = ""
+                            elif event_name == GRAPH_RUN_FAILED:
+                                terminal_status = "failed"
+                                terminal_decision = "failed"
+                                terminal_detail = str(
+                                    payload.get("code") or "reply_generation_failed"
+                                )
+                                terminal_error = terminal_detail
+                            await self._comm.graph_subscriber.dispatch(
+                                msg, event_name, payload,
                             )
-                            terminal_error = terminal_detail
-                        await self._comm.graph_subscriber.dispatch(
-                            msg, event_name, payload,
-                        )
-                elif stream_mode == "updates":
-                    input_preview = input_preview or _update_text_preview(chunk, "user_text")
-                    output_preview = output_preview or _update_text_preview(chunk, "reply_text")
-                # ``updates`` chunks are useful for fineinfo only; per-node
-                # human-first lines are emitted by the nodes themselves.
+                    elif stream_mode == "updates":
+                        input_preview = input_preview or _update_text_preview(chunk, "user_text")
+                        output_preview = output_preview or _update_text_preview(chunk, "reply_text")
+                    # ``updates`` chunks are useful for fineinfo only; per-node
+                    # human-first lines are emitted by the nodes themselves.
         except asyncio.CancelledError:
             terminal_status = "cancelled"
             terminal_decision = "cancelled"
@@ -611,49 +769,68 @@ class AgentManager:
         except Exception as exc:
             terminal_status = "failed"
             terminal_decision = "failed"
-            terminal_detail = "reply_generation_failed"
-            terminal_error = _error_slug(exc)
-            log.error(
-                "❌ graph failed — %s · %s",
-                peer, comm_kind(msg),
-                error=str(exc), exc_info=True,
-            )
-            await self._comm.graph_subscriber.dispatch(
-                msg,
-                GRAPH_RUN_FAILED,
-                {
-                    "inbound_id": msg.routing.id,
-                    "chat_channel_id": channel_id,
-                    "code": "reply_generation_failed",
-                    "message": "I couldn't finish generating a reply.",
-                },
-            )
-        finally:
-            if accumulator is not None:
-                accumulator.sink.write_run_row(
-                    accumulator,
-                    status=terminal_status,
-                    error_code=terminal_error,
-                    decision_kind=terminal_decision,
-                    decision_detail=terminal_detail,
-                    input_preview=input_preview,
-                    output_preview=output_preview,
+            if isinstance(exc, TimeoutError) and deadline.expired():
+                # Expected: the turn is stopped at its time limit. The person is told, and the history is left whole.
+                terminal_detail = terminal_error = "time_limit"
+                log.warning(
+                    f"⏱️ Turn stopped at its time limit — {peer} · {comm_kind(msg)} · {time_limit_s:g} s",
+                    **comm_extras(
+                        msg,
+                        thread_id=thread_id,
+                        limit_s=time_limit_s,
+                        elapsed_ms=int((time.perf_counter() - t0) * 1000),
+                    ),
                 )
-                accumulator.sink.evict_run(ledger_run_id)
+                await self._close_turn_at_time_limit(compiled, msg, thread_id, channel_id)
+            else:
+                terminal_detail = "reply_generation_failed"
+                terminal_error = _error_slug(exc)
+                log.error(
+                    "❌ graph failed — %s · %s",
+                    peer, comm_kind(msg),
+                    error=str(exc), exc_info=True,
+                )
+                await self._comm.graph_subscriber.dispatch(
+                    msg,
+                    GRAPH_RUN_FAILED,
+                    {
+                        "inbound_id": msg.routing.id,
+                        "chat_channel_id": channel_id,
+                        "code": "reply_generation_failed",
+                        "message": "I couldn't finish generating a reply.",
+                    },
+                )
+        finally:
+            after_turn.reset(after_token)
+            if accumulator is not None:
+                run_row = {
+                    "status": terminal_status,
+                    "error_code": terminal_error,
+                    "decision_kind": terminal_decision,
+                    "decision_detail": terminal_detail,
+                    "input_preview": input_preview,
+                    "output_preview": output_preview,
+                }
+                if pending_after:
+                    # The run's record closes once its memory step is done, as when that step ran inside the turn:
+                    # Graphiti's rows nest under the run and its totals count them
+                    tasks.keep(
+                        _close_run_after(pending_after, accumulator, ledger_run_id, run_row),
+                        name=f"close-run-{ledger_run_id}",
+                    )
+                else:
+                    _close_run(accumulator, ledger_run_id, run_row)
             if run_token is not None:
                 current_run.reset(run_token)
             usage_person.reset(person_token)
             rights.end(acting_token)
-            usage_profile.reset(profile_token)
+            end_spending(spend_token)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             log.fineinfo(
                 f"graph done — {peer} · {comm_kind(msg)} · {elapsed_ms}ms",
                 **comm_extras(msg, thread_id=thread_id, elapsed_ms=elapsed_ms),
             )
-            if persisted_event is not None and not persisted_event.is_set():
-                # Defensive: never leave a synchronous caller blocked.
-                persisted_event.set()
 
     # ------------------------------------------------------------------
     # Helpers
@@ -675,25 +852,23 @@ class AgentManager:
         )
 
     def _langchain_tools_for_agent(self) -> list[Any]:
-        """Agent-surfaced, default-enabled Hiro tools as LangChain StructuredTools."""
+        """Hiro's tools (the commands available to Hiro) as LangChain StructuredTools."""
         reg = self._tool_registry
         if reg is None:
             return []
         from ..tools.langchain_adapter import to_langchain_list
 
-        tools = reg.agent_tools()
+        tools = reg.hiro_tools()
         log.info(
-            "✅ Agent tools bound — HiroServer",
+            "✅ Hiro's tools bound — HiroServer",
             count=len(tools),
             total=len(reg.tool_instances()),
             names=[t.name for t in tools],
-            always_on=sorted(reg.agent_always_tool_names()),
+            always=sorted(reg.hiro_always_tool_names()),
         )
         return to_langchain_list(tools)
 
     def _get_or_compile(self, llm_entry, system_prompt: str):
-        from ..domain.model_factory import create_chat_model
-
         key = self._compile_key(llm_entry, system_prompt)
         compiled = self._compiled_cache.get(key)
         if compiled is not None:
@@ -707,15 +882,8 @@ class AgentManager:
             temperature=llm_entry.temperature,
             max_tokens=llm_entry.max_tokens,
         )
-        model = create_chat_model(
-            llm_entry.model_id,
-            workspace_path=self._ctx.workspace_path,
-            temperature=llm_entry.temperature,
-            max_tokens=llm_entry.max_tokens,
-            thinking=getattr(llm_entry, "thinking", None),
-            num_ctx=getattr(llm_entry, "num_ctx", None),
-            credential_store=self._credentials,
-        )
+        # Through the AI gate: each call is counted under the turn's AI profile.
+        model = chat_model_for(self._ctx.workspace_path, llm_entry, "chat", credential_store=self._credentials)
         # Tools are bound into the compiled graph once and memoized; per-turn enable/disable is a
         # runtime decision (state["tools_enabled"]) handled in call_model, not a recompile.
         if self._lc_agent_tools is None:
@@ -726,7 +894,7 @@ class AgentManager:
                 model=model,
                 tools=self._lc_agent_tools,
                 # Live tools' older results reach the model as out of date (Tool.agent_live).
-                live_tool_names=reg.agent_live_tool_names() if reg is not None else frozenset(),
+                live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=llm_entry.model_id,
                 system_prompt=_with_profile_instructions(system_prompt, llm_entry),
                 temperature=llm_entry.temperature,
@@ -804,12 +972,14 @@ class AgentManager:
             return False
         compiled = self._get_or_compile(llm_entry, effective_character_system_prompt(ch))
         # Written as if the graph's last node ran, so the thread is left finished
-        # (nothing pending) and the next turn starts from the top as usual.
-        await compiled.aupdate_state(
-            {"configurable": {"thread_id": thread_id}},
-            {"messages": [AIMessage(content=text)]},
-            as_node="finalize",
-        )
+        # (nothing pending) and the next turn starts from the top as usual. It waits for a turn the conversation is in:
+        # written during one, it was overwritten by that turn's last save.
+        async with self._turns.hold(chat_channel_id):
+            await compiled.aupdate_state(
+                {"configurable": {"thread_id": thread_id}},
+                {"messages": [AIMessage(content=text)]},
+                as_node="finalize",
+            )
         log.info("✅ Sent message added to Hiro's thread", thread_id=thread_id, character_id=character_id)
         return True
 
@@ -829,7 +999,6 @@ class AgentManager:
             CHAT_CHANNEL_ID_METADATA_KEY,
             resolve_chat_channel_from_metadata,
         )
-        from ..domain.model_factory import create_chat_model
         from ..domain.preferences import resolve_character_llm
         from hiro_memory.replies import normalize_reply_content
 
@@ -841,23 +1010,22 @@ class AgentManager:
                 )
             )
         ch = self._load_character_for_channel(character_id)
-        llm_entry = resolve_character_llm(
+        limits = JobLimits(self._ctx.workspace_path, "chat")
+        llm_entry = await asyncio.to_thread(
+            resolve_character_llm,
             ch.ai_profiles,
             self._current_preferences(),
             self._ctx.workspace_path,
             credential_store=self._credentials,
+            limits=limits,
         )
         if llm_entry is None:
+            if limits.stopped:
+                raise RuntimeError(f"{ch.name}'s AI limit is used: {limits.words()}")
             raise RuntimeError(f"{ch.name} has no chat model set")
-        model = create_chat_model(
-            llm_entry.model_id,
-            workspace_path=self._ctx.workspace_path,
-            temperature=llm_entry.temperature,
-            max_tokens=llm_entry.max_tokens,
-            thinking=getattr(llm_entry, "thinking", None),
-            num_ctx=getattr(llm_entry, "num_ctx", None),
-            credential_store=self._credentials,
-        )
+        # Through the AI gate: counted under the character's AI profile, spent as the caller says (notify: the app
+        # that asked, for the person told).
+        model = chat_model_for(self._ctx.workspace_path, llm_entry, "notify", credential_store=self._credentials)
         t0 = time.perf_counter()
         try:
             reply = await model.ainvoke(
@@ -912,6 +1080,67 @@ class AgentManager:
             comm_peer_label(msg, self._ctx),
         )
 
+    async def _close_turn_at_time_limit(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int) -> None:
+        """A turn stopped at its time limit ends cleanly: the person reads that it took too long (a reply, kept in the
+        conversation), the run is marked failed, and Hiro's history is left whole for the next turn.
+
+        LangGraph starts the next turn from the last step it saved, so what the stopped step was doing is dropped; the
+        saved history may still end with a tool call that has no result, which the next turn's model call would refuse.
+        ``_time_limit_closing`` adds that result and the words, written as the graph's last node (as
+        ``append_sent_message`` does), so nothing is left pending. The memory step never runs before the reply, so a
+        stopped turn leaves its memory window waiting for the next one."""
+        reply_id = f"reply-{uuid.uuid4()}"  # as memory_out names a reply
+        await self._comm.graph_subscriber.dispatch(
+            msg,
+            GRAPH_REPLY_COMPLETED,
+            {
+                "inbound_id": msg.routing.id,
+                "chat_channel_id": channel_id,
+                "thread_id": thread_id,
+                "reply_id": reply_id,
+                "reply_text": TIME_LIMIT_WORDS,
+            },
+        )
+        await self._comm.graph_subscriber.dispatch(
+            msg,
+            GRAPH_RUN_FAILED,
+            {
+                "inbound_id": msg.routing.id,
+                "chat_channel_id": channel_id,
+                "code": "time_limit",
+                "message": TIME_LIMIT_WORDS,
+            },
+        )
+        thread = {"configurable": {"thread_id": thread_id}}
+        try:
+            snapshot = await compiled.aget_state(thread)
+            closing = _time_limit_closing(list((snapshot.values or {}).get("messages") or []))
+            if closing:
+                await compiled.aupdate_state(thread, {"messages": closing}, as_node="finalize")
+        except Exception as exc:
+            # The person has their words; a history left with an unanswered tool call fails the next turn, so say it.
+            log.error(
+                "❌ History not closed after the time limit — the next turn may fail",
+                thread_id=thread_id,
+                error=str(exc),
+                exc_info=True,
+            )
+
+    async def _send_limit_reply(self, msg: UnifiedMessage, limits: JobLimits) -> None:
+        """Every AI profile the turn could run on is at its limit: the person reads which, and when it frees."""
+        from .graph_event_subscriber import _build_reply_envelope
+
+        reply = _build_reply_envelope(
+            msg,
+            f"I can't answer right now: my AI limit is used ({limits.words()}).",
+            reply_id="",
+        )
+        await self._comm.enqueue_outbound(reply)
+        log.info(
+            f"⬆️ Fallback reply enqueued — {comm_peer_label(msg, self._ctx)} · ai_limit",
+            passed_over=limits.passed_over,
+        )
+
     async def _send_build_failed_reply(self, msg: UnifiedMessage) -> None:
         from .graph_event_subscriber import _build_reply_envelope
 
@@ -955,7 +1184,8 @@ class AgentManager:
         return load_preferences(self._ctx.workspace_path)
 
     async def _handle_providers_changed(self, event: DomainEvent) -> None:
-        """Refresh credential metadata from disk, drop compiled graphs, rebuild STT/Vision/memory.
+        """Refresh credential metadata from disk, drop compiled graphs, rebuild STT; vision and memory take the
+        new key from their next call (``_memory_after_key_change``).
 
         ``CredentialStore`` publishes ``PROVIDERS_CHANGED`` after every credentials index
         write so admin/CLI mutations propagate without restarting HiroServer.
@@ -975,7 +1205,7 @@ class AgentManager:
                 self._vision.invalidate_workspace_credentials()
 
             stt_ok = await self._attach_new_stt_service(context="providers change")
-            memory_ok = await self._attach_new_memory_service(context="providers change")
+            memory_ok = await self._memory_after_key_change()
             if stt_ok and memory_ok:
                 log.info(
                     "Providers change applied - services rebound; vision cache cleared",
@@ -994,6 +1224,25 @@ class AgentManager:
                     stt_ok=stt_ok,
                     memory_ok=memory_ok,
                 )
+
+    async def _memory_after_key_change(self) -> bool:
+        """A provider key changed: memory takes the new key from its next call, and is never closed for it.
+
+        Fix: a key change rebuilt memory, closing the old service at once, while a memory save could still be writing
+        through it. Nothing memory holds needs a rebuild for a key: its embedder and reranker build their client again
+        when the keys change (``gate._Rebuilt``), and its chat models are only dropped here, so the next call builds
+        them with the new key while a save in progress finishes with the model it has. With no memory yet (a new
+        install before its key), it is built now.
+        """
+        if self._memory is None:
+            return await self._attach_new_memory_service(context="providers change")
+        forget = getattr(self._memory, "forget_models", None)
+        if callable(forget):
+            forget()
+        if self._graph is not None and self._graph.services.memory_retrieval_models is not None:
+            self._graph.services.memory_retrieval_models.clear()
+        log.fineinfo("Memory takes the new key from its next call - HiroServer", context="providers change")
+        return True
 
     async def _attach_new_stt_service(self, *, context: str) -> bool:
         """Build ``STTService`` from current prefs + credentials; swap onto graph."""

@@ -127,7 +127,11 @@ class TTSNodes(NodeGroup):
         profile = resolved.profile
         t0 = time.perf_counter()
         try:
-            speech = await engine.synthesize(self.services.workspace_path, profile, text)
+            from ....services.ai_ask.gate import Payer
+
+            # Through the AI gate: counted as the turn's voice reply under its voice profile.
+            payer = Payer("voice_replies", "voice", resolved.profile_id, profile.label)
+            speech = await engine.synthesize(self.services.workspace_path, profile, text, payer)
             mp3 = await asyncio.to_thread(audio.to_mp3, speech.pcm, speech.rate)
         except Exception as exc:
             observe(fail={"code": "tts_failed", "message": str(exc)})

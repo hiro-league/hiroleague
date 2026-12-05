@@ -1,7 +1,5 @@
-"""Always-on agent tools (Phase 5): offered to Hiro even when tools are off for the turn.
-
-``chat.tools_enabled`` off (or the per-message opt-out) used to leave Hiro with no tools at
-all; Hiro's own read-only abilities (reading what extensions know) stay on.
+"""Hiro's tools available always: offered to Hiro even when tools are off for the turn (``chat.tools_enabled`` off, or
+the per-message opt-out). Reading the apps' status is one: read-only and safe.
 """
 
 from __future__ import annotations
@@ -48,5 +46,5 @@ def test_tools_off_with_none_always_on_is_the_plain_model() -> None:
 def test_reading_extensions_is_hiros_always_on_tool() -> None:
     registry = ToolRegistry()
     registry.register_all(all_tools())
-    assert registry.agent_always_tool_names() == frozenset({"extension_state"})
-    assert "extension_state" in {t.name for t in registry.agent_tools()}
+    assert registry.hiro_always_tool_names() == frozenset({"extension_state"})
+    assert "extension_state" in {t.name for t in registry.hiro_tools()}

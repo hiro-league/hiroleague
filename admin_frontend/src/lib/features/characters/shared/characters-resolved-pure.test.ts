@@ -74,12 +74,12 @@ describe('voiceCollapsedSummary', () => {
         source: 'hiro',
         profile_id: 'hiro-voice',
         label: "Hiro's voice",
-        model: 'openai:gpt-4o-mini-tts',
-        voice: 'sage',
+        model: 'google:gemini-3.8-flash-tts',
+        voice: 'kore',
         style: ''
       }
     });
-    expect(voiceCollapsedSummary(payload)).toBe("Hiro's voice · openai:gpt-4o-mini-tts · sage");
+    expect(voiceCollapsedSummary(payload)).toBe("Hiro's voice · google:gemini-3.8-flash-tts · kore");
   });
 });
 

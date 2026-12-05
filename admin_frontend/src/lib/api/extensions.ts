@@ -44,6 +44,8 @@ export type ExtensionRow = {
   /** A channel with an account: whether it is linked now (null when it has none, or the server isn't here). */
   linked: boolean | null;
   account: string;
+  /** A channel's program as the core keeps it going (restarting, or stopped when it gave up); null while not run. */
+  part?: PartHealth | null;
   /** Permissions phase 8: an app never answered (it gets nothing it asks for). */
   pending: boolean;
   /** An app with something that waits for the owner's yes, and how many items. */
@@ -83,6 +85,10 @@ export type InstallRow = {
   data: string;
   installed_at: string;
   approved: { permission: string; subject: string }[];
+  /** The program its service runs. */
+  command: string;
+  /** The administrator command that puts its account in the layout an install makes today ("" when it is). */
+  repair: string;
 };
 
 export type ExtensionListData = {
@@ -195,6 +201,17 @@ export type ChannelCapabilities = {
   state_machine?: string[];
 };
 
+/** A part of the core that can stop on its own, as the core keeps it going (runtime/part_health.py). */
+export type PartHealth = {
+  state: 'running' | 'restarting' | 'stopped';
+  since: string;
+  reason: string;
+  restarts: number;
+  restarts_allowed: number;
+  next_at: string | null;
+  exit_code: number | null;
+};
+
 export type ChannelStatus = {
   state: string;
   account: string;
@@ -203,6 +220,7 @@ export type ChannelStatus = {
   state_at: string | null;
   detail?: Record<string, unknown>;
   capabilities?: ChannelCapabilities | null;
+  part?: PartHealth | null;
 };
 
 export type ChannelPairing = { kind: string; qr_svg: string; qr_at: string | null };

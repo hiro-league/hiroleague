@@ -14,14 +14,24 @@ every few seconds for what is waiting (GET /api/work/asks/next, with the Work ke
     preset-remove <name>   hiro-work preset remove <name>
 
 in a tab of the environment's own window (hiro-envN), so its output shows there; the servers' events then reach the
-card. Work › Hiro-Audit's Run audit is the one other ask:
+card. Work › Hiro-Audit's Run audit and the Claude usage page's two buttons are the other asks:
 
     audit                  claude "/hiro-doc-audit" in env0's hiro-docs, in a tab of the hiro-audit window
+    usage                  python usage.py: this PC's Claude usage, collected and sent (no window)
+    usage-analysis         claude "/hiro-usage-analysis", in a tab of the hiro-usage window
 
-an interactive Claude session that audits what changed since the last run and records its report (audit.py); Michel
-answers it there. Only these pass, with an environment 0 to 9 and the server names hiro-work knows; anything else is
-refused and logged. One helper at a time (C:\hiro\run\relay.pid; a number another program took after a reboot doesn't
-count, other_helper). Its log is C:\hiro\logs\relay.log, which says why a helper didn't start. Standard library only.
+the first an interactive Claude session that audits what changed since the last run and records its report (audit.py);
+Michel answers it there. The usage is also collected once a day by itself (usage.due), and the analysis is a Claude
+session that reads the page's numbers and records what it writes (usage.py --show, --analysis). Only these pass, with an
+environment 0 to 9 and the server names hiro-work knows; anything else is refused and logged. One helper at a time
+(C:\hiro\run\relay.pid; a number another program took after a reboot doesn't count, other_helper). Its log is
+C:\hiro\logs\relay.log, which says why a helper didn't start, and why it stopped. Standard library only.
+
+It runs with no console (pythonw), so nothing it doesn't log is ever seen: each part of a round runs guarded
+(Helper.part), and an error nobody expected is logged with its traceback, once until that part works again, while the
+helper goes on; an exit is logged with its reason, and a crash in native code with its stack (faulthandler). A Windows
+scheduled task for this user starts it every 10 minutes (--revive), so one that stopped all the same is back soon,
+and CodeHiro's pages say when it hasn't asked for a while.
 
 Every minute it also says which repos each environment has changed (hiro_work.changed_repos): a "changes" event for
 each environment whose list differs from the last one said (all of them when it starts), so the card can dim a reserved repo
@@ -36,14 +46,17 @@ with each listed item's size, when that differs from the last one said and at le
 and Work › Data. The lists are read again each time, so a merge's new lists count at once.
 
     pythonw relay.py              run (what the Startup shortcut starts)
+    pythonw relay.py --revive     run unless a helper runs, saying nothing then (what the scheduled task starts)
     python relay.py --install     a shortcut in this Windows user's Startup folder ("Hiro League work relay": starts it
-                                  at logon, no admin needed; Settings, Apps, Startup can switch it off), started now too
-    python relay.py --uninstall   removes the shortcut and stops the helper
+                                  at logon, no admin needed; Settings, Apps, Startup can switch it off) and the
+                                  scheduled task of the same name (every 10 minutes); started now too
+    python relay.py --uninstall   removes both and stops the helper
 """
 
 from __future__ import annotations
 
 import contextlib
+import faulthandler
 import json
 import os
 import re
@@ -51,14 +64,17 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hiro_work as hw  # noqa: E402
 import ship  # noqa: E402
+import usage  # noqa: E402
 
 LAUNCHER = Path(r"C:\hiro\bin\hiro-work.cmd")
 AUDIT_DIR = hw.ROOT / "env0" / "hiro-docs"  # where the audit's Claude session starts (the audit doc lives there)
@@ -67,8 +83,9 @@ PID = hw.RUN / "relay.pid"
 URL = ship.URL.rsplit("/events", 1)[0] + "/asks/next"  # http://code.hiro.local/api/work/asks/next
 EVERY_S = 3
 CHANGES_EVERY_S = 60  # how often each environment's changed repos are looked at
-DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists
+DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists, and the daily usage looked at
 SIZES_EVERY_S = 3600  # how often env0's sizes are said when nothing else changed
+REVIVE_EVERY_MIN = 10  # how often the scheduled task starts a helper that stopped
 NAME = "Hiro League work relay"
 SHORTCUT = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / (
     NAME + ".lnk")
@@ -172,9 +189,33 @@ def run_audit() -> bool:
     return True
 
 
+def collect_usage() -> bool:
+    """This PC's Claude usage, collected and sent in the background (usage.py, its output in usage.log)."""
+    log("runs: usage.py")
+    out = open(hw.LOGS / "usage.log", "a", encoding="utf-8")  # noqa: SIM115 - the child keeps it
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen([sys.executable, str(Path(usage.__file__).resolve())], stdin=subprocess.DEVNULL, stdout=out,
+                     stderr=subprocess.STDOUT, creationflags=flags if os.name == "nt" else 0)
+    out.close()
+    return True
+
+
+def run_usage_analysis() -> bool:
+    """The usage analysis, in Claude: a tab that stays open after it (cmd /k), where Michel reads it."""
+    log("runs: claude /hiro-usage-analysis")
+    wt = [shutil.which("wt.exe") or "wt.exe", "-w", "hiro-usage", "new-tab", "--title", "usage analysis", "-d",
+          str(hw.ROOT), "cmd", "/k", claude(), "/hiro-usage-analysis"]
+    subprocess.Popen(wt, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    return True
+
+
+# Asks that carry nothing else: whatever else they hold is ignored
+ALONE = {"audit": run_audit, "usage": collect_usage, "usage-analysis": run_usage_analysis}
+
+
 def run(ask: dict) -> bool:
-    if ask.get("verb") == "audit":
-        return run_audit()  # an audit ask carries nothing else: whatever else it holds is ignored
+    if ask.get("verb") in ALONE:
+        return ALONE[ask["verb"]]()
     try:
         if ask.get("verb") in DATA_VERBS:
             verb, env, args = check_data(ask)
@@ -260,12 +301,13 @@ def started_at(pid: int) -> float | None:
         k32.CloseHandle(handle)
 
 
-def other_helper() -> int | None:
+def other_helper(quiet: bool = False) -> int | None:
     """The process of another helper that runs now, else None. Each outcome but "no record" is said in the log.
 
     The record (relay.pid) outlives a reboot, and Windows gives its number to another process soon after: a number
     that is alive is the helper's only when that process started before the record was written, so a helper started
-    at logon never takes that stranger for a helper and stops."""
+    at logon never takes that stranger for a helper and stops. *quiet* (the scheduled task's start, every few minutes)
+    leaves out "another helper runs", its usual outcome."""
     import deploy  # the lock's process check (alive), shared with the deploy
 
     try:
@@ -282,49 +324,107 @@ def other_helper() -> int | None:
     if began is not None and began > written + 1:  # a second's slack: the times come from two clocks' roundings
         log(f"process {pid} of the last helper's record runs, but started after the record: another program's")
         return None
-    log(f"not started: another helper runs (process {pid})")
+    if not quiet:
+        log(f"not started: another helper runs (process {pid})")
     return pid
 
 
-def serve() -> int:
-    PID.parent.mkdir(parents=True, exist_ok=True)
-    if other_helper() is not None:
-        return 0  # one helper at a time
-    PID.write_text(str(os.getpid()), encoding="utf-8")
-    log(f"started (process {os.getpid()}), asking {URL}")
-    down = False
-    said: dict[int, dict] = {}
-    said_drift: list[dict] | None = None
-    looked = drifted = said_drift_at = 0.0
-    while True:
-        if time.monotonic() - looked >= CHANGES_EVERY_S:
-            looked = time.monotonic()
+class Helper:
+    """The helper's rounds, and what it keeps between them: what it said last, when it last looked, which parts fail."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self.said: dict[int, dict] = {}
+        self.said_drift: list[dict] | None = None
+        self.looked = self.drifted = self.said_drift_at = 0.0
+        self.failing: dict[str, str] = {}  # a part that fails now -> its error, said once until it works again
+
+    def part(self, what: str, fn: Callable[[], None]) -> None:
+        """One part of a round. An error nobody expected is logged with its traceback (once, until the part works again)
+        and the helper goes on: it has no console, so an error not logged here is never seen, and one bad round must
+        never stop it."""
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001 - logged with its traceback: see above
+            error = f"{type(exc).__name__}: {exc}"
+            if self.failing.get(what) != error:
+                self.failing[what] = error
+                log(f"{what} failed, tried again at the next round:\n{traceback.format_exc().rstrip()}")
+            return
+        if self.failing.pop(what, None) is not None:
+            log(f"{what} works again")
+
+    def once(self) -> None:
+        if time.monotonic() - self.looked >= CHANGES_EVERY_S:
+            self.looked = time.monotonic()
+            self.part("changed repos", self.look_changes)
+        if time.monotonic() - self.drifted >= DRIFT_EVERY_S:
+            self.drifted = time.monotonic()
+            self.part("copy lists", self.look_drift)
+            self.part("daily usage", self.look_usage)
+        self.part("CodeHiro's asks", self.take_asks)
+
+    def look_changes(self) -> None:
+        try:
+            self.said = changes(self.said)
+        except (OSError, hw.Stop, ValueError) as exc:  # a repo git can't read now: said, and tried next minute
+            log(f"changed repos not read: {exc}")
+
+    def look_drift(self) -> None:
+        try:
+            self.said_drift, self.said_drift_at = drift(self.said_drift, self.said_drift_at)
+        except (OSError, ValueError) as exc:  # a list hiro-work can't read (ListError is one): said, tried later
+            log(f"copy lists not compared: {exc}")
+
+    def look_usage(self) -> None:
+        if usage.due():
             try:
-                said = changes(said)
-            except (OSError, hw.Stop, ValueError) as exc:  # a repo git can't read now: said, and tried next minute
-                log(f"changed repos not read: {exc}")
-        if time.monotonic() - drifted >= DRIFT_EVERY_S:
-            drifted = time.monotonic()
-            try:
-                said_drift, said_drift_at = drift(said_drift, said_drift_at)
-            except (OSError, ValueError) as exc:  # a list hiro-work can't read (ListError is one): said, tried later
-                log(f"copy lists not compared: {exc}")
+                collect_usage()
+            except OSError as exc:  # Python couldn't start: said, tried at the next look
+                log(f"usage not collected: {exc}")
+
+    def take_asks(self) -> None:
         try:
             key = ship.KEY_FILE.read_text(encoding="utf-8").strip()
             for ask in fetch(key):
                 run(ask)
-            if down:
+            if self.down:
                 log("CodeHiro answers again")
-                down = False
+                self.down = False
         except (OSError, urllib.error.URLError, ValueError) as exc:
-            if not down:
+            if not self.down:
                 log(f"CodeHiro can't be asked now: {exc}")
-                down = True
+                self.down = True
+
+
+def serve(revive: bool = False) -> int:
+    PID.parent.mkdir(parents=True, exist_ok=True)
+    if other_helper(quiet=revive) is not None:
+        return 0  # one helper at a time
+    PID.write_text(str(os.getpid()), encoding="utf-8")
+    log(f"started (process {os.getpid()}){' by the scheduled task' if revive else ''}, asking {URL}")
+    helper = Helper()
+    while True:
+        helper.once()
         time.sleep(EVERY_S)
 
 
+def run_logged(revive: bool = False) -> int:
+    """serve(), its end logged with the reason, and a crash in native code with its stack: with no console, both would
+    be lost."""
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    crashes = open(LOG, "a", encoding="utf-8")  # noqa: SIM115 - kept open for faulthandler until the process ends
+    faulthandler.enable(crashes)
+    try:
+        return serve(revive)
+    except BaseException as exc:  # the helper's end: logged, then let go on as it was
+        log(f"stopped ({type(exc).__name__}):\n{traceback.format_exc().rstrip()}")
+        raise
+
+
 def install() -> None:
-    """A Startup shortcut for this Windows user (a logon task needs an administrator), and the helper started now."""
+    """A Startup shortcut for this Windows user (a logon task needs an administrator), the scheduled task that starts a
+    helper that stopped (every few minutes, this user only: no administrator either), and the helper started now."""
     quiet = Path(sys.executable).with_name("pythonw.exe")
     python = quiet if quiet.exists() else Path(sys.executable)
     me = Path(__file__).resolve()
@@ -333,13 +433,17 @@ def install() -> None:
               f"$s.Arguments = {q(f'"{me}"')}; $s.WorkingDirectory = {q(me.parent)}; "
               f"$s.Description = {q(NAME)}; $s.Save()")
     subprocess.run(["powershell", "-NoProfile", "-Command", script], check=True, capture_output=True, text=True)
+    subprocess.run(["schtasks", "/Create", "/F", "/TN", NAME, "/SC", "MINUTE", "/MO", str(REVIVE_EVERY_MIN),
+                    "/TR", f'"{python}" "{me}" --revive'], check=True, capture_output=True, text=True)
     subprocess.Popen([str(python), str(me)], cwd=me.parent,
                      creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    print(f"'{NAME}': {SHORTCUT} starts it at logon, and it runs now. Its log: {LOG}")
+    print(f"'{NAME}': {SHORTCUT} starts it at logon, the scheduled task of the same name every {REVIVE_EVERY_MIN} minutes"
+          f" when it stopped, and it runs now. Its log: {LOG}")
 
 
 def uninstall() -> None:
     SHORTCUT.unlink(missing_ok=True)
+    subprocess.run(["schtasks", "/Delete", "/F", "/TN", NAME], capture_output=True, check=False)  # none there: nothing to remove
     if PID.exists() and PID.read_text(encoding="utf-8").strip().isdigit():
         subprocess.run(["taskkill", "/PID", PID.read_text(encoding="utf-8").strip(), "/F"], capture_output=True)
         PID.unlink(missing_ok=True)
@@ -353,10 +457,10 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--uninstall"]:
         uninstall()
         return 0
-    if argv:
+    if argv not in ([], ["--revive"]):
         print(__doc__)
         return 2
-    return serve()
+    return run_logged(revive=argv == ["--revive"])
 
 
 if __name__ == "__main__":

@@ -11,9 +11,9 @@ from hirocli.domain.available_models import AvailableModelsService
 from hirocli.domain.credential_store import CredentialStore
 from hirocli.domain.model_catalog import ModelCatalog, clear_model_catalog_cache
 from hirocli.domain.onboarding_defaults import (
-    apply_onboarding_defaults_to_preferences,
     apply_suggested_defaults,
     compute_suggested_defaults,
+    fill_onboarding_defaults,
 )
 from hirocli.domain.preferences import WorkspacePreferences
 
@@ -136,7 +136,7 @@ def test_apply_sets_chat_default_only(
     assert (profile.model, profile.preset, profile.temperature, profile.max_tokens) == ("a:chat1", "chat", 0.3, 2048)
 
 
-def test_apply_onboarding_defaults_to_preferences_persists(
+def test_onboarding_defaults_are_saved_through_the_preferences_one_writer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cat = _minimal_catalog(tmp_path)
@@ -156,8 +156,9 @@ def test_apply_onboarding_defaults_to_preferences_persists(
         _test_secrets={("hiroleague:wid:a", "api_key"): "k"},
     )
     store.set_api_key("a", "x")
-    # Use bundled prefs path
-    applied = apply_onboarding_defaults_to_preferences(ws, "wid", ["a"])
+    from hirocli.runtime.preferences_runtime import preferences_runtime_for
+
+    applied = preferences_runtime_for(ws).change(lambda prefs: fill_onboarding_defaults(prefs, ws, "wid", ["a"]))
     assert applied
     from hirocli.domain.preferences import load_preferences
 
@@ -166,7 +167,7 @@ def test_apply_onboarding_defaults_to_preferences_persists(
     assert prefs2.ai.profiles["hiro-chat"].model == "a:chat1"
 
 
-@pytest.mark.parametrize("provider", ["google", "openai"])
+@pytest.mark.parametrize("provider", ["google"])  # Gemini is the one provider that recommends a speech model
 def test_a_key_never_picks_hiros_voice(tmp_path: Path, provider: str) -> None:
     """Spoken replies wait until the person sets them up: with the catalog as shipped, a key of a provider that
     recommends a speech model picks Hiro's chat and listening, and no voice."""

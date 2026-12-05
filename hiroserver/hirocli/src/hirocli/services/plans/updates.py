@@ -7,6 +7,10 @@ admin presses Update (``plan_update``). The tools' own updaters stay off (cli.py
 and shown on the admin. npm (and Node.js, which runs the tools) must be on PATH; without it the run fails with
 a clear message and nothing else changes.
 
+The tools are never taken away while they may be asked: npm installs the new versions in a folder beside the
+tools (``tools-new``), and that folder takes the tools' place at a moment no tool runs (``cli.in_use``), which a
+run starting just then waits for. A run that fails, or tools that never pause, leave the tools as they were.
+
 The nightly run only happens in a workspace that uses plan tools: one whose tools folder exists (installed
 once by Update) or with an AI profile on a plan tool, so a fresh workspace never downloads ~500 MB unasked.
 """
@@ -17,6 +21,7 @@ import json
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -30,7 +35,10 @@ from .kinds import PLAN_KINDS
 log = Logger.get("PLANS")
 
 UPDATE_HOUR = 4  # local time: after this, once a day
-TIMEOUT = 15 * 60  # seconds for one npm run (about 500 MB the first time)
+TIMEOUT = 15 * 60  # seconds for one npm run (about 800 MB)
+IDLE_WAIT = 60 * 60.0  # seconds the new tools wait for a moment no tool runs
+NEW, OLD = "tools-new", "tools-old"  # beside the tools: what npm installs, and the tools it replaces
+RENAME_WAIT = 5.0  # seconds a refused rename is tried again
 _STATE_FILE = "updates.json"
 
 
@@ -93,6 +101,56 @@ def installed_versions(folder: Path) -> dict[str, str]:
     return found
 
 
+def npm_command(folder: Path) -> list[str]:
+    """npm installing both tools into ``folder``."""
+    npm = shutil.which("npm")
+    if not npm:
+        raise cli.NotInstalled("npm isn't on PATH where the core runs: install Node.js 20+ (it brings npm).")
+    if shutil.which("node") is None:
+        raise cli.NotInstalled("Node.js isn't on PATH where the core runs: install Node.js 20+.")
+    return [
+        npm, "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
+        *(f"{k.package}@latest" for k in PLAN_KINDS.values()),
+    ]
+
+
+def rename(src: Path, dst: Path) -> None:
+    """Rename a folder. Windows refuses while any program has a file in it open (the admin reading the
+    versions, a virus scanner), so a refusal is tried again for RENAME_WAIT seconds."""
+    deadline = time.monotonic() + RENAME_WAIT
+    while True:
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
+def put_in_place(folder: Path, new: Path, old: Path) -> None:
+    """``new`` takes the tools' place; the tools it replaces wait in ``old``. Two renames, so no half-written
+    tools are ever seen. On an ``OSError`` the tools are back as they were."""
+    had = folder.exists()
+    if had:
+        rename(folder, old)
+    try:
+        rename(new, folder)
+    except OSError:
+        if had:
+            rename(old, folder)
+        raise
+
+
+def tidy(folder: Path, new: Path, old: Path) -> None:
+    """Remove what an update leaves beside the tools. Tools left under their old name (a run cut between its
+    two renames) come back first."""
+    if old.exists() and not folder.exists():
+        rename(old, folder)
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 class Updater:
     """npm runs per workspace, one at a time each. Thread-safe."""
 
@@ -150,34 +208,49 @@ class Updater:
 
     def _install(self, workspace_path: Path) -> None:
         folder = cli.tools_folder(workspace_path)
-        folder.mkdir(parents=True, exist_ok=True)
+        # Fix: npm installed into the tools' own folder, which emptied it for the minutes it ran, and asks then
+        # found no tool. It installs beside them now, and the new copy takes their place while none runs.
+        new, old = folder.with_name(NEW), folder.with_name(OLD)
         before = installed_versions(folder)
         ok, message = True, ""
-        cache = folder / ".npm-cache"  # its own, emptied after each run: npm's usual one would grow every night
+        cache = new / ".npm-cache"  # its own, gone with each run: npm's usual one would grow every night
         try:
-            npm = shutil.which("npm")
-            if not npm:
-                raise cli.NotInstalled("npm isn't on PATH where the core runs: install Node.js 20+ (it brings npm).")
-            if shutil.which("node") is None:
-                raise cli.NotInstalled("Node.js isn't on PATH where the core runs: install Node.js 20+.")
-            cmd = [
-                npm, "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
-                *(f"{k.package}@latest" for k in PLAN_KINDS.values()),
-            ]
+            tidy(folder, new, old)  # what a run that was cut short left
+            new.mkdir(parents=True)
+            cmd = npm_command(new)
             env = {**cli.base_environment(), "npm_config_cache": str(cache), "npm_config_update_notifier": "false"}
             log.info("⬇️ Plan tools update started", folder=str(folder))
             p = subprocess.run(
                 cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=TIMEOUT, env=env,
             )
+            missing = [k.name for k in PLAN_KINDS.values() if k.id not in installed_versions(new)]
             if p.returncode != 0:
                 ok, message = False, f"npm failed (exit code {p.returncode}): {(p.stderr or p.stdout).strip()[-400:]}"
+            elif missing:
+                ok, message = False, f"npm ended without installing {' and '.join(missing)}."
+            else:
+                shutil.rmtree(cache, ignore_errors=True)
+                if cli.in_use.busy(workspace_path):
+                    log.info("⏳ Plan tools update is waiting for the running tools to end")
+                with cli.in_use.idle(workspace_path, IDLE_WAIT) as idle:
+                    if idle:
+                        put_in_place(folder, new, old)
+                    else:
+                        names = " or ".join(k.name for k in PLAN_KINDS.values())
+                        ok, message = False, (
+                            f"{names} ran without a pause for {IDLE_WAIT / 60:.0f} min, so the new versions "
+                            "weren't put in place. The next nightly update tries again."
+                        )
         except subprocess.TimeoutExpired:
             ok, message = False, f"npm didn't finish within {TIMEOUT // 60} min."
         except (cli.NotInstalled, OSError) as exc:
             ok, message = False, str(exc)
         finally:
-            shutil.rmtree(cache, ignore_errors=True)
+            try:
+                tidy(folder, new, old)
+            except OSError as exc:
+                log.warning("⚠️ Couldn't tidy after the plan tools update", error=str(exc), folder=str(folder))
         after = installed_versions(folder)
         if ok:
             message = changes(before, after)

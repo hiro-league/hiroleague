@@ -48,4 +48,4 @@ def test_nothing_changes_without_live_tools() -> None:
 def test_reading_extensions_is_a_live_tool() -> None:
     registry = ToolRegistry()
     registry.register_all(all_tools())
-    assert registry.agent_live_tool_names() == LIVE
+    assert registry.hiro_live_tool_names() == LIVE

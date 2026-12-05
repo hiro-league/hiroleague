@@ -21,6 +21,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py`` import cheap.
 
@@ -223,7 +224,7 @@ def register(ai_app: typer.Typer, uses_app: typer.Typer, console: Console) -> No
         from ..tools.ai import AiProfileRestoreDefaultTool
 
         try:
-            result = AiProfileRestoreDefaultTool().execute(profile_id=profile_id, workspace=workspace)
+            result = run_tool(AiProfileRestoreDefaultTool(), profile_id=profile_id, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -239,7 +240,7 @@ def register(ai_app: typer.Typer, uses_app: typer.Typer, console: Console) -> No
         from ..tools.ai import AiUsesSetTool
 
         try:
-            result = AiUsesSetTool().execute(key=key, profile_id=profile_id, workspace=workspace)
+            result = run_tool(AiUsesSetTool(), key=key, profile_id=profile_id, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -254,7 +255,7 @@ def register(ai_app: typer.Typer, uses_app: typer.Typer, console: Console) -> No
         from ..tools.ai import AiUsesForgetTool
 
         try:
-            result = AiUsesForgetTool().execute(key=key, workspace=workspace)
+            result = run_tool(AiUsesForgetTool(), key=key, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

@@ -1,6 +1,6 @@
 /**
  * Catalog → Profiles → Voice profiles (Phase 7b): the voice profiles, what a profile can use (models,
- * OpenAI's voices, sound tags), the extensions' voice uses, and the family members a take can be sent to.
+ * sound tags), the extensions' voice uses, and the family members a take can be sent to.
  *
  * Profiles are saved through the preferences API (`voice.profiles.<id>`), like AI profiles; deleting one
  * writes the whole map and clears the uses that pointed at it.
@@ -45,7 +45,7 @@ export const fieldsOf = (r: VoiceProfileRow): VoiceProfileFields => ({
   voice: r.voice,
   voice_label: r.voice_label,
   style: r.style,
-  speed: r.speed
+  max_cost_day: r.max_cost_day ?? null
 });
 
 export class VoiceController {
@@ -57,7 +57,7 @@ export class VoiceController {
   error = $state<string | null>(null);
   /** Phase 7b step 5: the voice profile Hiro speaks its replies with (null = none). */
   hiroProfile = $state<string | null>(null);
-  /** The catalog's speech models (Google and OpenAI) for the editor's model picker. Loaded here, like the AI
+  /** The catalog's speech models (Gemini's: the one voice provider) for the editor's model picker. Loaded here, like the AI
    *  controller's chat models: the Catalog page's own model list only loads on its Models tab and follows that
    *  tab's filters, so the picker was empty when the page opened on Profiles. */
   speechModels = $state<CatalogModelRow[]>([]);
@@ -83,7 +83,7 @@ export class VoiceController {
       listCatalogModels({ model_kind: 'tts' }).catch(() => null)
     ]);
     if (speech)
-      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && /^(google|openai):/.test(m.id));
+      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && m.id.startsWith('google:'));
     this.speechModelsLoaded = true;
     if (prefs) this.hiroProfile = prefs.preferences.voice?.hiro_profile ?? null;
     this.loading = false;
@@ -97,7 +97,10 @@ export class VoiceController {
   /** Save a profile (new: `id` null → an id from its name). Resolves with its id; a refused save throws. */
   save = async (id: string | null, fields: VoiceProfileFields): Promise<string> => {
     const pid = id ?? voiceProfileId(fields.label, new Set(this.profiles.map((p) => p.id)));
-    await patchPreferences({ [`voice.profiles.${pid}`]: fields });
+    // An empty or non-positive limit is no limit (the backend wants > 0 or null).
+    const max = fields.max_cost_day;
+    const limit = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : null;
+    await patchPreferences({ [`voice.profiles.${pid}`]: { ...fields, max_cost_day: limit } });
     await this.load();
     return pid;
   };

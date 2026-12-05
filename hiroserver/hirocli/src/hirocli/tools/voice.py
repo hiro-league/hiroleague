@@ -4,7 +4,7 @@ Voice profiles themselves are created, changed and deleted through the preferenc
 (``voice.profiles``, like ``ai.profiles``); these tools read them, and work with voices:
 
 - ``voice_profiles_list`` — the profiles, each with whether its voice still exists at Google;
-- ``voice_catalog`` — the speech models, OpenAI's voices, Gemini's sound tags, the length limit, which keys are set;
+- ``voice_catalog`` — Gemini's speech models and sound tags, the length limit, which keys are set;
 - ``voice_voices`` — Gemini's voices (studio, library, ours), filtered, with the languages and their counts;
 - ``voice_design`` / ``voice_add`` / ``voice_delete`` — our own Gemini voices;
 - ``voice_try`` — Try it: speak a text with a saved profile or a draft (kept a while for the page);
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,7 +85,6 @@ class VoiceProfilesResult:
 @dataclass
 class VoiceCatalogResult:
     models: list[dict[str, Any]] = field(default_factory=list)
-    openai_voices: list[str] = field(default_factory=list)
     common_tags: list[str] = field(default_factory=list)
     tag_groups: dict[str, list[str]] = field(default_factory=dict)
     max_chars: int = 0
@@ -144,7 +144,7 @@ class VoiceClipCacheResult:
 class VoiceProfilesListTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "voice_profiles_list"
-    description = "List the voice profiles: model, voice, style, speed, what uses each, and whether its voice still exists"
+    description = "List the voice profiles: model, voice, style, what uses each, and whether its voice still exists"
     params = {"workspace": ToolParam(str, "Workspace name (default: registry default)", required=False)}
 
     def execute(self, workspace: str | None = None) -> VoiceProfilesResult:
@@ -178,14 +178,14 @@ class VoiceProfilesListTool(Tool):
 class VoiceCatalogTool(Tool):
     surfaces = frozenset({"http"})
     name = "voice_catalog"
-    description = "What a voice profile can use: speech models (with whether the provider's key is set), OpenAI's voices, sound tags"
+    description = "What a voice profile can use: Gemini's speech models (with whether its key is set), sound tags"
     params = {"workspace": ToolParam(str, "Workspace name (default: registry default)", required=False)}
 
     def execute(self, workspace: str | None = None) -> VoiceCatalogResult:
         from ..domain.credential_store import CredentialStore
         from ..domain.model_catalog import get_model_catalog
         from ..domain.preferences import VOICE_PROVIDERS
-        from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS, openai_voices
+        from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS
 
         wid, path = _workspace(workspace)
         store = CredentialStore(path, wid)
@@ -198,7 +198,6 @@ class VoiceCatalogTool(Tool):
                 )
         return VoiceCatalogResult(
             models=models,
-            openai_voices=openai_voices(),
             common_tags=list(COMMON_TAGS),
             tag_groups={k: list(v) for k, v in TAG_GROUPS.items()},
             max_chars=MAX_CHARS,
@@ -284,7 +283,7 @@ class VoiceDesignTool(Tool):
         gender: str | None = None,
         workspace: str | None = None,
     ) -> VoiceDesignResult:
-        from ..services.ai_usage import HIRO_SOURCE, UsageCall, record_async
+        from ..services.ai_ask.gate import Payer, record, spending
         from ..services.voice import VoiceError, gemini_speech
         from ..services.voice.engine import encode, keep, remember_sample
         from ..services.voice.kit import Speech
@@ -297,14 +296,14 @@ class VoiceDesignTool(Tool):
             raise VoiceError("Say who is speaking in 10 to 2,000 characters.", 400)
         if gender and gender not in ("female", "male"):
             raise VoiceError("gender must be female or male.", 400)
+        started = time.monotonic()
         voice, (pcm, rate), cost = await gemini_speech.design(_gemini_key(path), name, description, language or None, gender or None)
+        # Through the AI gate: counted (no voice profile yet, so no limit), the voice's name as its label.
+        with spending(label=name):
+            record(path, Payer("design_voice", ""), kind="speech", model_id=f"google:{gemini_speech.DESIGN_MODEL}",
+                   billing="api", ms=int((time.monotonic() - started) * 1000), cost=cost)
         clip = keep(await encode(Speech(pcm, rate, len(pcm) / 2 / rate, cost, True)))
         remember_sample(path, voice["id"], clip.ogg)
-        await record_async(
-            path,
-            UsageCall(kind="speech", source=HIRO_SOURCE, use="design_voice", provider="google",
-                      model=gemini_speech.DESIGN_MODEL, label=name, cost=cost or 0.0, unpriced=int(cost is None)),
-        )
         log.info(f"✅ Voice designed — {name}", voice_id=voice["id"], cost=cost)
         return VoiceDesignResult(voice=voice, clip=_clip_out(clip))
 
@@ -396,8 +395,11 @@ class VoiceTryTool(Tool):
 
         _wid, path = _workspace(workspace)
         pid, profile = await asyncio.to_thread(_tried_profile, path, profile_id, draft)
-        clip = await voice.try_it(path, profile, text)
-        await voice.count(path, clip, profile_id="" if pid == DRAFT_ID else pid, profile=profile, source="hiro", use="try_it")
+        from ..services.ai_ask.gate import Payer
+
+        # Through the AI gate: a saved profile within its limit; a draft has none. Counted as Try it.
+        payer = Payer("try_it", "voice", "" if pid == DRAFT_ID else pid, profile.label)
+        clip = await voice.try_it(path, profile, text, payer)
         return VoiceTryResult(clip=_clip_out(clip))
 
 

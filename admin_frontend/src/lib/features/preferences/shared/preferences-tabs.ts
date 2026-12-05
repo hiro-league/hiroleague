@@ -133,6 +133,8 @@ export const VISIBLE_PREFERENCE_TABS: { id: PreferenceTabId; label: string }[] =
 const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   { prefix: 'llm', tab: 'models' },
   { prefix: 'media', tab: 'models' },
+  // A part that fails restarts: the General tab's Channels card.
+  { prefix: 'channels', tab: 'models' },
   // Phase 7b: the spoken-clip cache size (General → Spoken clips) and Hiro's own voice (General →
   // Default models); voice.profiles / voice.uses are the Catalog's.
   { prefix: 'voice.clip_cache_mb', tab: 'models' },

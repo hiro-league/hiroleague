@@ -103,6 +103,22 @@ envs = "copy"
 why = "the AI providers and their keys: env0's own; emptied in env1..env9 unless the task has real AI (below)"
 
 [[item]]
+path = "*.json.bak"
+kind = "file"
+live = "own"
+envs = "none"
+optional = true
+why = "the config's and the settings' copy from before their last save (hiro_commons.files): for putting one back by hand, never copied"
+
+[[item]]
+path = "credentials/credentials_index.json.bak"
+kind = "file"
+live = "own"
+envs = "none"
+optional = true
+why = "the AI providers' copy from before their last save (hiro_commons.files): for putting it back by hand, never copied"
+
+[[item]]
 path = "setup/found_keys.json"
 kind = "file"
 live = "own"
