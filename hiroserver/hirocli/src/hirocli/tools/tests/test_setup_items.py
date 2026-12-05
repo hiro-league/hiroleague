@@ -109,9 +109,11 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
 
     from hirocli.commands import setup as setup_cmd
     from hirocli.commands.app import app
+    from hirocli.domain import workspace_server_client
 
     monkeypatch.setattr(setup_cmd, "_workspace", lambda console, workspace: ("wid", running.workspace_path))
-    monkeypatch.setattr(setup_cmd, "_running", lambda path: False)  # no server: the core's items, here
+    # No server: the core's items, here
+    monkeypatch.setattr(workspace_server_client, "run_tool", lambda tool, **params: tool.execute(**params))
     asked: list[str] = []
 
     def answer(console: Any, f: dict[str, Any], options: list[dict[str, Any]]) -> str:

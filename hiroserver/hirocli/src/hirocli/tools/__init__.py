@@ -61,6 +61,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "CharacterUpdateTool": ".character",
     "CharacterUploadPhotoTool": ".character",
     # channel
+    "ChannelConfigSetTool": ".channel",
     "ChannelDisableTool": ".channel",
     "ChannelEnableTool": ".channel",
     "ChannelInstallTool": ".channel",
@@ -279,6 +280,7 @@ def all_tools() -> list[Tool]:
     )
     from .ai_plans import PlanSignInTool, PlanSignOutTool, PlanStatusTool, PlanTestTool, PlanUpdateTool
     from .channel import (
+        ChannelConfigSetTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,
@@ -511,6 +513,7 @@ def all_tools() -> list[Tool]:
         ChannelEnableTool(),
         ChannelDisableTool(),
         ChannelRemoveTool(),
+        ChannelConfigSetTool(),  # `hiro channel config --set`, run by the running core (its one writer)
         ConversationChannelListTool(),
         ConversationChannelCreateTool(),
         ConversationChannelUpdateTool(),
@@ -596,6 +599,7 @@ def all_tools() -> list[Tool]:
 # making them runtime-imported. The actual runtime resolution is __getattr__.
 if TYPE_CHECKING:  # pragma: no cover
     from .channel import (  # noqa: F401
+        ChannelConfigSetTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,

@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 log = Logger.get("CLI.AI")
 
@@ -48,7 +49,7 @@ def _wait_signed_in(console: Console, tool: str, workspace: str | None) -> None:
     deadline = time.monotonic() + _SIGN_IN_WAIT_S
     try:
         while time.monotonic() < deadline:
-            out = PlanSignInTool().execute(tool=tool, action="state", workspace=workspace)
+            out = run_tool(PlanSignInTool(), tool=tool, action="state", workspace=workspace)
             if out.state != "waiting":
                 if out.state == "done":
                     console.print("[green]Signed in.[/green]")
@@ -58,10 +59,10 @@ def _wait_signed_in(console: Console, tool: str, workspace: str | None) -> None:
                 return
             time.sleep(_POLL_S)
     except KeyboardInterrupt:
-        PlanSignInTool().execute(tool=tool, action="cancel", workspace=workspace)
+        run_tool(PlanSignInTool(), tool=tool, action="cancel", workspace=workspace)
         console.print("[yellow]Sign-in stopped.[/yellow]")
         raise typer.Exit(1) from None
-    PlanSignInTool().execute(tool=tool, action="cancel", workspace=workspace)
+    run_tool(PlanSignInTool(), tool=tool, action="cancel", workspace=workspace)
     console.print("[yellow]Not finished within 15 minutes; start again.[/yellow]")
     raise typer.Exit(1)
 
@@ -111,12 +112,12 @@ def register(plan_app: typer.Typer, local_app: typer.Typer, console: Console) ->
 
         log.info("hiro ai plan sign-in", tool=tool)
         try:
-            out = PlanSignInTool().execute(tool=tool, action="start", workspace=workspace)
+            out = run_tool(PlanSignInTool(), tool=tool, action="start", workspace=workspace)
             for _ in range(15):  # the link shows after a moment
                 if out.link or out.state != "waiting":
                     break
                 time.sleep(1)
-                out = PlanSignInTool().execute(tool=tool, action="state", workspace=workspace)
+                out = run_tool(PlanSignInTool(), tool=tool, action="state", workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             _fail(console, exc)
         except Exception as exc:  # NotInstalled / PlanToolError: the tool can't run here
@@ -131,7 +132,7 @@ def register(plan_app: typer.Typer, local_app: typer.Typer, console: Console) ->
         if out.takes_code:
             code = typer.prompt("Paste the code the page shows")
             try:
-                PlanSignInTool().execute(tool=tool, action="code", code=code, workspace=workspace)
+                run_tool(PlanSignInTool(), tool=tool, action="code", code=code, workspace=workspace)
             except SignInRefused as exc:
                 _fail(console, exc)
         _wait_signed_in(console, tool, workspace)
@@ -145,7 +146,7 @@ def register(plan_app: typer.Typer, local_app: typer.Typer, console: Console) ->
         from ..tools.ai_plans import PlanSignOutTool
 
         try:
-            out = PlanSignOutTool().execute(tool=tool, workspace=workspace)
+            out = run_tool(PlanSignOutTool(), tool=tool, workspace=workspace)
         except Exception as exc:  # unknown tool, not installed, tool failed
             log.warning("hiro ai plan sign-out failed", tool=tool, error=str(exc), exc_info=True)
             _fail(console, exc)
@@ -160,7 +161,8 @@ def register(plan_app: typer.Typer, local_app: typer.Typer, console: Console) ->
 
         console.print("[dim]Running npm (the first install downloads about 500 MB)…[/dim]")
         try:
-            out = PlanUpdateTool().execute(wait=True, workspace=workspace)
+            # npm's first install downloads about 500 MB: the core is given as long as the install takes
+            out = run_tool(PlanUpdateTool(), wait=True, workspace=workspace, timeout_seconds=1800.0)
         except WorkspaceError as exc:
             _fail(console, exc)
         u = out.updates
@@ -223,7 +225,8 @@ def register(plan_app: typer.Typer, local_app: typer.Typer, console: Console) ->
         from ..tools.ai import LocalServerSetTool
 
         try:
-            r = LocalServerSetTool().execute(
+            r = run_tool(
+                LocalServerSetTool(),
                 provider_id=provider_id, base_url=base_url, unload_idle_min=unload_idle_min,
                 context=context, batch=batch, workspace=workspace,
             )

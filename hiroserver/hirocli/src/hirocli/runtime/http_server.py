@@ -39,6 +39,7 @@ from pydantic import BaseModel
 
 from ..domain import control_token
 from ..domain.config import load_state
+from ..domain.workspace_server_client import error_name, is_expected
 from ..domain.character import (
     list_public_character_summaries,
     public_character_profile,
@@ -212,8 +213,15 @@ async def invoke_tool(body: InvokeRequest, request: Request) -> JSONResponse:
         # async dispatcher — surface as 400 instead of an opaque 500.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ToolExecutionError as exc:
+        if is_expected(exc.cause):
+            # The tool's "no" in words (a person unknown, a role in use): the caller raises it again in its class
+            # and prints it (workspace_server_client.run_tool), as when the tool runs in the hiro command itself.
+            log.warning("⚠️ A tool refused a call on the control port", tool=body.tool, error=str(exc.cause),
+                        error_type=error_name(exc.cause))
+            return JSONResponse({"detail": str(exc.cause), "error": error_name(exc.cause)}, status_code=422)
         log.error("Tool execution error", tool=body.tool, error=str(exc.cause), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        # A bug: its traceback is in the log, the caller gets words (house rule 1.5.4)
+        raise HTTPException(status_code=500, detail=f"{body.tool} failed: something went wrong in Hiro.") from exc
 
     result = invoke_result.result
     if hasattr(result, "__dataclass_fields__"):

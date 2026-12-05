@@ -24,6 +24,7 @@ from ..domain.onboarding_defaults import (
 )
 from ..domain.preferences import load_preferences
 from ..domain.workspace import WorkspaceError, resolve_workspace
+from ..domain.workspace_server_client import run_tool
 from ..runtime.preferences_runtime import preferences_runtime_for
 
 logger = logging.getLogger(__name__)
@@ -378,7 +379,8 @@ def register(provider_app: typer.Typer, console: Console) -> None:
         from ..tools.provider import ProviderAddApiKeyTool
 
         try:
-            result = ProviderAddApiKeyTool().execute(
+            result = run_tool(
+                ProviderAddApiKeyTool(),
                 provider_id=provider_id,
                 api_key=key,
                 workspace=workspace,
@@ -421,7 +423,8 @@ def register(provider_app: typer.Typer, console: Console) -> None:
         from ..tools.provider import ProviderRemoveTool
 
         try:
-            result = ProviderRemoveTool().execute(
+            result = run_tool(
+                ProviderRemoveTool(),
                 provider_id=provider_id, workspace=workspace
             )
         except WorkspaceError as exc:
@@ -498,8 +501,21 @@ def register(provider_app: typer.Typer, console: Console) -> None:
                 except WorkspaceError as exc:
                     console.print(f"[red]{exc}[/red]")
                     raise typer.Exit(1) from exc
+            from ..tools.provider import ProviderAddApiKeyTool
+
             before_ids = {p.provider_id for p in store.list_configured()}
-            n = store.import_detected_env_keys()
+            n = 0
+            # Found in this terminal's environment, stored by the running core when one runs (its keyring, its
+            # account: a service core reads its own), else here.
+            for provider_id, env_name, key, account_id in store.detected_env_keys():
+                try:
+                    run_tool(ProviderAddApiKeyTool(), provider_id=provider_id, api_key=key, account_id=account_id,
+                             workspace=entry.id)
+                    n += 1
+                except (ValueError, RuntimeError, WorkspaceError) as exc:  # a keyring refusal, an incomplete config
+                    logger.warning("⚠️ Provider: a key found in the environment wasn't stored",
+                                   extra={"provider": provider_id, "env_key": env_name, "error": str(exc)})
+                    console.print(f"[yellow]{provider_id}: not imported[/yellow] ({exc})")
             console.print(f"[green]Imported[/green] {n} provider credential(s) from the environment.")
             new_ordered = [
                 p.id
@@ -568,7 +584,8 @@ def register(provider_app: typer.Typer, console: Console) -> None:
         from ..tools.provider import ProviderSetEndpointTool
 
         try:
-            result = ProviderSetEndpointTool().execute(
+            result = run_tool(
+                ProviderSetEndpointTool(),
                 provider_id=provider_id,
                 base_url=base_url,
                 workspace=workspace,
