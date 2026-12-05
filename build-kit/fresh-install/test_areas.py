@@ -1,18 +1,21 @@
-"""The upgrade, onboarding and e2e areas' helpers, which run inside a throwaway machine: typing a password at a
-terminal (typed.py), the admin asked as its page asks it (admin.py), the household read before and after an upgrade
-(household.py), the browser's walk called step by step (browser.py: its calls and what it prints; the walk itself runs
-only in a machine, where Playwright is). On this computer only: the admin is a fake on 127.0.0.1, the questions a small Python program."""
+"""The areas' helpers, which run inside a throwaway machine: typing a password at a terminal (typed.py), the admin
+asked as its page asks it (admin.py), the household read before and after an upgrade (household.py), the browser's
+walk called step by step (browser.py: its calls and what it prints; the walk itself runs only in a machine, where
+Playwright is), what the install area reads of an install (install/state.py). On this computer only: the admin and the
+core's control port are fakes on 127.0.0.1, the questions a small Python program."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
+import struct
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -31,6 +34,7 @@ def _load(path: Path):
 admin = _load(AREAS / "onboarding" / "admin.py")
 household = _load(AREAS / "upgrade" / "household.py")
 browser = _load(AREAS / "e2e" / "browser.py")  # Playwright is imported only by a walk: none here
+state = _load(AREAS / "install" / "state.py")  # the core is imported only to find its workspace: none here
 
 # Asks for a password twice, hidden, as `hiro people owner` does (getpass: a terminal only)
 ASKS = """
@@ -216,3 +220,136 @@ def test_a_step_after_the_sign_in_needs_its_session(monkeypatch, tmp_path, capsy
     monkeypatch.setenv("E2E_STATE", str(tmp_path / "session.json"))
     assert browser.main(["hirofresh", "providers"]) == 1
     assert "the sign-in step comes first" in capsys.readouterr().out
+
+
+# --- install/state.py: what the install area reads of an install ----------------------------------------------------
+
+class _FakeControlPort(BaseHTTPRequestHandler):
+    """The core's control port: every route needs this start's token; setup_link is refused on the port."""
+
+    token = "this-start-s-token"
+    seen: ClassVar[list[tuple[str, str, str]]] = []
+
+    def _answer(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _allowed(self) -> bool:
+        return self.headers.get("Authorization") == f"Bearer {self.token}"
+
+    def do_GET(self) -> None:
+        self.seen.append(("GET", self.path, self.headers.get("Authorization") or ""))
+        if not self._allowed():
+            self._answer(401, {"detail": "Hiro's control port needs its token."})
+        else:
+            self._answer(200, {"running": True})
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+        self.seen.append(("POST", self.path, json.dumps(body)))
+        if not self._allowed():
+            self._answer(401, {"detail": "Hiro's control port needs its token."})
+        elif body.get("tool") == "setup_link":
+            self._answer(403, {"detail": "A setup link is made in the admin, never on the control port."})
+        else:
+            self._answer(200, {"tool": body.get("tool"), "result": {}})
+
+    def log_message(self, *_args) -> None:
+        return
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    """A workspace as the core leaves it: its config naming its port, its token, its settings."""
+    _FakeControlPort.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeControlPort)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    ws = tmp_path / "default"
+    (ws / "run").mkdir(parents=True)
+    (ws / "config.json").write_text(json.dumps({"http_host": "127.0.0.1", "http_port": server.server_address[1]}))
+    (ws / "run" / "control.token").write_text(_FakeControlPort.token + "\n")
+    yield ws
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_control_port_is_asked_with_no_token_a_wrong_one_or_this_start_s(workspace, capsys) -> None:
+    assert state.port(workspace, 401, "none", "GET", "/status")
+    assert state.port(workspace, 401, "wrong", "GET", "/status")
+    assert state.port(workspace, 200, "right", "GET", "/status")
+    assert not state.port(workspace, 200, "none", "GET", "/status")
+    sent = [auth for _, _, auth in _FakeControlPort.seen]
+    assert sent == ["", f"Bearer {state.WRONG_TOKEN}", "Bearer this-start-s-token", ""]
+    assert "this-start-s-token" not in capsys.readouterr().out  # the token is sent, never printed
+
+
+def test_a_tool_s_call_is_named_without_json_to_quote(workspace) -> None:
+    assert state.port(workspace, 403, "right", "POST", "/invoke", "tool:setup_link")
+    assert _FakeControlPort.seen[-1] == ("POST", "/invoke", json.dumps({"tool": "setup_link", "params": {}}))
+
+
+def test_ready_waits_for_the_port_and_gives_up_at_its_limit(workspace, tmp_path) -> None:
+    assert state.ready(workspace, 5, every_s=0.1)
+    started = tmp_path / "starting"
+    started.mkdir()  # a core that never wrote its config: not ready, said in words
+    assert not state.ready(started, 0.3, every_s=0.1)
+
+
+def _prefs(ws, ai: dict) -> None:
+    # The core writes its settings with a BOM on Windows
+    (ws / "preferences.json").write_text(json.dumps({"version": 4, "ai": ai}), encoding="utf-8-sig")
+
+
+def test_ai_uses_are_kept_only_when_each_points_at_the_profile(workspace, capsys) -> None:
+    _prefs(workspace, {"profiles": {"hiro-chat": {}, "hiro-vision": {}},
+                       "uses": {"lab:one": "hiro-chat", "lab:two": "hiro-chat", "lab:none": None}})
+    assert state.profile(workspace) == "hiro-chat"
+    assert state.uses(workspace, "hiro-chat", ["lab:one", "lab:two"])
+    assert not state.uses(workspace, "hiro-chat", ["lab:one", "lab:three"])
+    assert not state.uses(workspace, "hiro-vision", ["lab:one"])
+    assert state.uses(workspace, None, ["lab:none"])
+    assert "lab:three: not kept" in capsys.readouterr().out
+
+
+def test_an_install_with_no_ai_profile_names_none(workspace) -> None:
+    _prefs(workspace, {"uses": {}})
+    assert state.profile(workspace) == ""
+
+
+def test_the_databases_journal_is_read_from_their_headers(tmp_path) -> None:
+    import sqlite3
+
+    db = tmp_path / "db"
+    db.mkdir()
+    for name in state.DATABASES:
+        con = sqlite3.connect(db / name)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE t (x)")
+        con.commit()
+        con.close()
+    assert state.wal(tmp_path)
+    con = sqlite3.connect(db / "knowledge.db")
+    con.execute("PRAGMA journal_mode=DELETE")
+    con.close()
+    assert state.journal(db / "knowledge.db") == "rollback"
+    assert not state.wal(tmp_path)
+    (db / "data.db").write_bytes(b"not sqlite at all, but long enough")
+    assert state.journal(db / "data.db") == "not a database"
+
+
+def _acl(*entries: tuple[int, int, int]) -> bytes:
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *e) for e in entries)
+
+
+def test_an_acl_gives_the_core_rwx_only_with_a_mask_that_lets_it() -> None:
+    owner, group, other, mask = (0x01, 7, 0xFFFFFFFF), (0x04, 7, 0xFFFFFFFF), (0x20, 0, 0xFFFFFFFF), 0x10
+    core = 1000
+    assert state.acl_gives(_acl(owner, (state.ACL_USER, 7, core), group, (mask, 7, 0xFFFFFFFF), other), core)
+    assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, core), group, (mask, 5, 0xFFFFFFFF), other), core)
+    assert not state.acl_gives(_acl(owner, (state.ACL_USER, 5, core), group, (mask, 7, 0xFFFFFFFF), other), core)
+    assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, 1001), group, (mask, 7, 0xFFFFFFFF), other), core)
