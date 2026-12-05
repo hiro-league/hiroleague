@@ -2,6 +2,52 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.12 · build 14 - Sat, Dec 5, 2026, 3:08 PM
+
+### Core
+
+#### Added
+
+- Hiro answers a message only while it is young (Settings › Agent, advanced, 10 minutes by default): messages that waited longer, such as those WhatsApp holds while the server is off, are not answered, and their conversation gets one notice of what was missed.
+- A turn of Hiro has a cap on its tool rounds and a time limit (Settings › Agent › Chat Settings, advanced): a turn that runs past them ends with a short answer instead of running on.
+- Settings › Agent › Tools: a switch for each tool Hiro can use, and a main switch for all of them.
+- Voice, embedding, rerank and image AI profiles take a daily dollar limit, and every AI call, Hiro's own jobs included, counts toward its profile's limit on the AI usage page.
+- The status (the Extensions page, `hiro status`) shows the health of each channel part and the gateway; a part that keeps crashing shows as stopped, with why.
+- Settings › General › Channels: how long a send to a channel may take and how often a stopped channel part is started again.
+
+#### Changed
+
+- Gemini is the one voice provider: OpenAI retires its voice models on January 6, 2027, so a voice profile on an OpenAI model moves to Gemini's recommended speech model with the voice Kore, keeping its name and style. The Speed setting is gone.
+- A change made with the `hiro` command while the server runs is made by the server itself, at once: a revoked phone is cut off, a removed person leaves the channels, and a new provider key is used without a restart.
+- A conversation runs one turn at a time, in the order its messages arrived, and the next message no longer waits for the previous turn's memory step.
+- On Linux, each app the server installs runs in a group of its own and can't change the server's files. An app installed before keeps working; `hiro extension list` and the Extensions page flag it, and `hiro extension repair <app>` (run with sudo) moves it to its own group.
+- **Breaking:** On Windows, the front door's admin is reached through a private socket: run `hiro service install` again, as administrator, on each Windows machine that runs the service.
+
+#### Fixed
+
+- A chat message is saved before its tick goes out, so a message is never lost when the server stops or restarts; messages the last stop left unanswered are reported once at the next start.
+- While the server starts, a new message waits for Hiro instead of being dropped.
+- A message sent again by a phone is answered once.
+- One failed send to WhatsApp or the devices channel no longer stops every later reply until a restart, and a crashed channel part is started again by itself.
+- A setting changed with the `hiro` command is no longer undone by the server's next save, and the databases no longer answer "database is locked" under load.
+- Two browser tabs of the web app both work: the second tab is no longer refused and retried forever.
+- A settings file, the workspace list or the stored keys' index that can't be read is shown as an error naming the file and its kept copy, never silently emptied; each save keeps the previous file as a copy.
+- A `hiro` command run by another account on Linux or macOS now says it can't read the server's token, instead of crashing beside the running server.
+- A saved provider key no longer interrupts a memory save in progress.
+- The summary of a settings conversion appears in the server's log.
+
+#### Security
+
+- The server's control port refuses any request without the workspace's token, written anew at each start and readable only by the server's account; tools meant for the command line only, such as the owner's password and the setup link, can't be run through it.
+- A device's pairing code stops working after five wrong tries, as an app's already does.
+- An app can no longer claim the server's own ports as its site name.
+
+### Channel SDK
+
+#### Fixed
+
+- An app keeps its key when the core refuses it for a reason the SDK doesn't know, shows the core's words and tries again; only "not paired" and a bad signature erase the key.
+
 ## Hiro League 0.3.11 · build 13 - Sat, Dec 5, 2026, 2:33 AM
 
 ### Core
