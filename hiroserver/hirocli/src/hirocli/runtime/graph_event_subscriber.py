@@ -117,11 +117,11 @@ class GraphEventSubscriber:
         # fires after reply.completed). Cleared when the graph finishes.
         self._run_state: dict[str, dict[str, Any]] = {}
 
-        # Order matters: persist BEFORE mirror so the canonical row exists
-        # before the broadcast goes out (matches prior PostAdaptHook order).
+        # The inbound row is saved before the message's tick (the inbound pipeline), so it exists before the mirror
+        # goes out; ingest marks it as being answered.
         self._handlers: dict[str, list[Handler]] = {
             GRAPH_INGEST_COMPLETED: [
-                self._persist_inbound,
+                self._mark_inbound_processing,
                 self._mirror_user_message,
             ],
             # Persist transcript BEFORE emitting the live event so that any
@@ -147,22 +147,20 @@ class GraphEventSubscriber:
     # Public surface
     # ------------------------------------------------------------------
 
-    def begin_run(self, inbound_id: str) -> None:
-        """Allocate per-run state. Called by ``AgentManager.handle``."""
-        run = self._run_state.setdefault(inbound_id, {})
+    def begin_run(self, inbound: UnifiedMessage, inbound_pk: int | None) -> None:
+        """Allocate per-run state, with the inbound message's saved row (None when its save failed). Called by
+        ``AgentManager.handle``."""
+        run = self._run_state.setdefault(inbound.routing.id, {})
         run["started_perf"] = time.perf_counter()
-
-    def attach_persisted_event(
-        self,
-        inbound_id: str,
-        event: asyncio.Event,
-    ) -> None:
-        """Register an ``asyncio.Event`` to set once inbound persistence finishes.
-
-        Used by synthetic injectors (``message_send`` tool) that must block
-        until the row is in the DB before returning their HTTP response.
-        """
-        self._run_state.setdefault(inbound_id, {})["persisted"] = event
+        if inbound_pk is None:
+            return
+        # Row PK + the text portion of the body, so the STT subscriber can backfill the transcript without losing
+        # any user-typed text.
+        run["inbound_msg_pk"] = int(inbound_pk)
+        run["inbound_text_body"] = "\n".join(
+            item.body for item in inbound.content
+            if item.content_type == CONTENT_TYPE_TEXT and item.body
+        )
 
     def end_run(self, inbound_id: str) -> None:
         """Drop per-run state once the graph finishes (success or failure)."""
@@ -239,43 +237,19 @@ class GraphEventSubscriber:
                 error=str(exc),
             )
 
-    async def _persist_inbound(
+    async def _mark_inbound_processing(
         self,
         inbound: UnifiedMessage,
         payload: dict[str, Any],
         emit: EmitOutbound,
     ) -> None:
-        """Persist the inbound message + audio attachments. Non-fatal on error."""
-        try:
-            from ..domain.message_store import persist_inbound
-
-            inbound_pk = await persist_inbound(self._ctx.workspace_path, inbound)
-        except Exception as exc:
-            log.warning(
-                "⚠️ persist_inbound failed (non-fatal) — %s",
-                comm_peer_label(inbound, self._ctx),
-                error=str(exc),
-            )
-            return
-        # Stash row PK + the text portion of the body so the STT subscriber
-        # can backfill the transcript without losing any user-typed text.
+        """The saved inbound row says its turn has started: status, character and model."""
         inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
-        run = self._run_state.setdefault(inbound_id, {})
-        run["inbound_msg_pk"] = int(inbound_pk)
-        run["inbound_text_body"] = "\n".join(
-            item.body for item in inbound.content
-            if item.content_type == CONTENT_TYPE_TEXT and item.body
-        )
         agent = self._agent_meta(inbound_id)
         agent["status"] = "processing"
         agent["character_id"] = str(payload.get("character_id") or "")
         agent["model_id"] = str(payload.get("model_id") or "")
         await self._patch_agent_metadata(inbound_id)
-        # Mark persistence done so synchronous senders (message_send tool)
-        # can release as soon as the row is in the DB.
-        evt: asyncio.Event | None = run.get("persisted")
-        if evt is not None:
-            evt.set()
 
     async def _mirror_user_message(
         self,
@@ -307,7 +281,7 @@ class GraphEventSubscriber:
     ) -> None:
         """Backfill the persisted message body + attachment transcript metadata.
 
-        Inbound persistence runs at ingest time, before STT, so the saved row
+        The inbound row is saved before the message's tick, before STT, so the saved row
         has an empty body for audio-only messages. Once STT completes for a
         slot, we update both the attachment row's metadata and the message
         body so that any client reloading via ``messages.history`` (notably
@@ -581,7 +555,9 @@ class GraphEventSubscriber:
         agent["reply_id"] = reply_id
         # Knowledge citations (only present when chat.cite_sources is on) ride alongside
         # the agent snapshot so a source-list UI can render them; the [n] in the text maps to ref.
-        metadata: dict[str, Any] = {"agent": agent}
+        # The reply names its message: messages that arrive while Hiro answers are saved before this reply, so memory
+        # pairs them by this, not by time (services/memory/windowed_ingest.py)
+        metadata: dict[str, Any] = {"agent": agent, "in_reply_to": inbound_id}
         knowledge_sources = payload.get("knowledge_sources")
         if knowledge_sources:
             metadata["knowledge_sources"] = knowledge_sources

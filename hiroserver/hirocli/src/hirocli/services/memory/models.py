@@ -52,11 +52,16 @@ class MemoryRetrievalModelCache:
         without memory rather than raising. ``model_id`` is the prefixed ``provider:model`` id, threaded
         to the loop so its LLM cost prices onto the recall ledger node.
         """
+        from hirocli.services.ai_ask.usage import JobLimits
+
+        # A profile at its limit is passed over for its fallback, as for an app's ask (JobLimits reads AI usage:
+        # the recall node calls this off the event loop).
+        limits = JobLimits(workspace_path, "memory")
         try:
             from hirocli.domain.preferences import resolve_memory_retrieval_llm
 
             spec = resolve_memory_retrieval_llm(
-                prefs, workspace_path, credential_store=credential_store
+                prefs, workspace_path, credential_store=credential_store, limits=limits
             )
         except Exception:
             log.warning("⚠️ memory — retrieval model spec unavailable", exc_info=True)
@@ -65,7 +70,10 @@ class MemoryRetrievalModelCache:
         if spec is None:
             # No model configured/available — drop any stale entry and degrade.
             self.clear()
-            log.warning("⚠️ memory — no chat model for the retrieval loop; recall skipped this turn")
+            if limits.stopped:
+                log.warning("⚠️ memory — recall skipped this turn: its AI limit is used", passed_over=limits.passed_over)
+            else:
+                log.warning("⚠️ memory — no chat model for the retrieval loop; recall skipped this turn")
             return None, ""
 
         # Phase 7b step 5: the AI profile and its context window are part of the key (num_ctx now
@@ -75,17 +83,10 @@ class MemoryRetrievalModelCache:
             return self._model, self._model_id
 
         try:
-            from hirocli.domain.model_factory import create_chat_model
+            from hirocli.services.ai_ask.gate import chat_model_for
 
-            model = create_chat_model(
-                spec.model_id,
-                workspace_path=workspace_path,
-                temperature=spec.temperature,
-                max_tokens=spec.max_tokens,
-                thinking=spec.thinking,
-                num_ctx=spec.num_ctx,
-                credential_store=credential_store,
-            )
+            # Through the AI gate: each recall call counted under the memory job's profile.
+            model = chat_model_for(workspace_path, spec, "memory", credential_store=credential_store)
         except Exception:
             log.warning("⚠️ memory — retrieval model unavailable", exc_info=True)
             self.clear()

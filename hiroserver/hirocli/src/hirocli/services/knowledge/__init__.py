@@ -35,10 +35,13 @@ def create_knowledge_service(
 
         provider = _snapshot_provider
 
+    from hirocli.services.ai_ask.gate import profile_payer
+
     effective_prefs = provider() if provider is not None else load_preferences(workspace_path)
     embedder = resolve_knowledge_embedder(
         workspace_path,
         resolve_knowledge_embedder_model(effective_prefs),
+        payer=profile_payer(effective_prefs, "embedding", effective_prefs.knowledge.embedder_profile, "knowledge"),
         credential_store=credential_store,
     )
     return KnowledgeService(workspace_path, embedder=embedder, prefs_provider=provider)

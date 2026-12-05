@@ -41,7 +41,7 @@ describe('pricingNum', () => {
 
 describe('ttsUsdPer1kCatalogEstimate', () => {
   it('prefers catalog estimated_usd_per_1k_chars_speech when present', () => {
-    const row = model({ id: 't', provider_id: 'openai', display_name: 'T', model_kind: 'tts' });
+    const row = model({ id: 't', provider_id: 'google', display_name: 'T', model_kind: 'tts' });
     expect(
       ttsUsdPer1kCatalogEstimate(row, { estimated_usd_per_1k_chars_speech: 0.042 })
     ).toBe(0.042);
@@ -52,24 +52,14 @@ describe('ttsUsdPer1kCatalogEstimate', () => {
     expect(ttsUsdPer1kCatalogEstimate(row, { output_per_1m_tokens: 5000 })).toBe(5);
   });
 
-  it('uses OpenAI token assumptions when both input and output are set', () => {
-    const row = model({ id: 't', provider_id: 'openai', display_name: 'T', model_kind: 'tts' });
+  it("uses Gemini's audio token assumptions when both input and output are set", () => {
+    const row = model({ id: 't', provider_id: 'google', display_name: 'T', model_kind: 'tts' });
     const est = ttsUsdPer1kCatalogEstimate(row, {
       input_per_1m_tokens: 1_000_000,
       output_per_1m_tokens: 1_000_000
     });
-    // textTokPer1k=250; input/1M + 6*output/1M = 250 + 1500 = 1750
-    expect(est).toBeCloseTo(1750, 5);
-  });
-
-  it('uses generic audio token assumptions for non-OpenAI providers', () => {
-    const row = model({ id: 't', provider_id: 'elevenlabs', display_name: 'T', model_kind: 'tts' });
-    const est = ttsUsdPer1kCatalogEstimate(row, {
-      input_per_1m_tokens: 1_000_000,
-      output_per_1m_tokens: 1_000_000
-    });
-    expect(est).not.toBeNull();
-    expect(est!).toBeGreaterThan(0);
+    // 250 text tokens + (1000 / 14) * 25 audio tokens per 1k characters
+    expect(est).toBeCloseTo(250 + (1000 / 14) * 25, 5);
   });
 
   it('returns null when pricing is insufficient', () => {

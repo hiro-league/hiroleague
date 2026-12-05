@@ -5,10 +5,15 @@ start and stop through the one right that part gives it (the design's §6 and §
 checks its job (domain/system_job.py), finds the account the core runs as from the core's own service, and on
 install makes, for the app ``hiro-<key, dashed>``:
 
-- **Linux:** the account; ``<home>/apps/<key>`` (the core's, readable by all), its ``data/`` (the app's, in the core's
-  group, setgid, so both may write what either makes there: the unit's ``UMask=0007``); the unit
-  ``/etc/systemd/system/hiro-<..>.service`` (``EnvironmentFile=`` app.env, read by systemd as root); a polkit rule that
-  lets the core's account start, stop and restart that one unit. Enabled, not started.
+- **Linux:** the account and its own group (never the core's: an app in the core's group could write whatever the
+  core's account made group-writable, its code included); ``<home>/apps/<key>`` (the core's, readable by all), its
+  ``data/`` (the app's, in the app's group, setgid), which both may change: a POSIX ACL entry gives the core's account
+  the rights the app's group has, on everything in it, and the folder's default entries pass that to what either makes
+  there (as on the Mac; written as the kernel's extended attributes, so no ``acl`` package is needed); the unit
+  ``/etc/systemd/system/hiro-<..>.service`` (``Group=`` the app's own, ``UMask=0007``, ``EnvironmentFile=`` app.env, read
+  by systemd as root); a polkit rule that lets the core's account start, stop and restart that one unit. Enabled, not
+  started; one that runs is restarted, so it runs in its own group. Run again on an installed app (``hiro extension
+  repair``), it puts the app in that layout.
 - **Windows:** the service under WinSW (its virtual account ``NT SERVICE\\hiro-<..>``) from ``apps\\<key>\\service``;
   the folder for the core (change) and the app (read; ``data\\`` change); the service's permissions let the core's
   account start and stop it. Not started.
@@ -32,6 +37,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 from collections.abc import Callable
@@ -128,13 +134,14 @@ def polkit_rule(service: str, core_user: str) -> str:
     )
 
 
-def linux_unit(app: AppSystem, core_group: str) -> str:
+def linux_unit(app: AppSystem) -> str:
+    """The app's unit: its account, in its own group (``useradd --user-group`` names it as the account)."""
     folder = app.folder
     spec = ServiceSpec(
         name=app.service,
         description=f"Hiro League app {app.key}",
         user=app.account,
-        group=core_group,
+        group=app.account,
         exec_args=[str(PurePosixPath(folder.current.as_posix()) / "bin" / app.command)],
         env_file=Path(folder.env_file.as_posix()),
         umask="0007",
@@ -152,13 +159,91 @@ def linux_core_user() -> str:
     return user
 
 
+# POSIX ACLs as the kernel's extended attributes (linux/posix_acl_xattr.h): a version, then (tag, rights, id) entries
+# sorted by tag, then id. Written directly so the system part needs no `acl` package (Debian's minimal installs have
+# none); `getfacl` reads them as any other.
+ACL_ACCESS = "system.posix_acl_access"
+ACL_DEFAULT = "system.posix_acl_default"
+_ACL_VERSION = 2
+_ACL_USER_OBJ, _ACL_USER, _ACL_GROUP_OBJ, _ACL_MASK, _ACL_OTHER = 0x01, 0x02, 0x04, 0x10, 0x20
+_ACL_NO_ID = 0xFFFFFFFF
+
+
+def acl_bytes(owner: int, group: int, other: int, users: dict[int, int] | None = None) -> bytes:
+    """One ACL: the owner's, the group's and others' rights (0 to 7), and named accounts' (uid -> rights). With named
+    accounts it has a mask, the group's rights, as `chmod` keeps it: what a named account gets is limited by it."""
+    entries = [(_ACL_USER_OBJ, owner, _ACL_NO_ID)]
+    entries += [(_ACL_USER, rights, uid) for uid, rights in sorted((users or {}).items())]
+    entries.append((_ACL_GROUP_OBJ, group, _ACL_NO_ID))
+    if users:
+        entries.append((_ACL_MASK, group, _ACL_NO_ID))
+    entries.append((_ACL_OTHER, other, _ACL_NO_ID))
+    return struct.pack("<I", _ACL_VERSION) + b"".join(struct.pack("<HHI", *e) for e in entries)
+
+
+@dataclass(frozen=True)
+class SharedEntry:
+    """What one path in an app's data folder becomes: its owner (the group is always the app's), its mode when it
+    changes (folders), its ACL and, for a folder, the default ACL what is made in it inherits."""
+
+    owner: int
+    mode: int | None
+    access: bytes
+    default: bytes | None
+
+
+def shared_entry(is_dir: bool, st_mode: int, st_uid: int, core_uid: int, app_uid: int) -> SharedEntry:
+    """One path of an app's data folder in the layout both accounts share. What the core's account made stays its own;
+    the rest is the app's (a new account has a new uid: data a remove without --purge kept stays the old one's).
+    The core's account gets what the group has on the app's things, as it did through a shared group: a folder all of
+    it (rwx), a file its group's rights (an app's secret, 0600, stays its own). A folder is setgid, so what is made in
+    it stays in the app's group, which reaches the core's account's things."""
+    owner = core_uid if st_uid == core_uid else app_uid
+    if is_dir:
+        named = {} if owner == core_uid else {core_uid: 7}
+        return SharedEntry(owner, 0o2770, acl_bytes(7, 7, 0, named), acl_bytes(7, 7, 0, {core_uid: 7}))
+    user, group, other = (st_mode >> 6) & 7, (st_mode >> 3) & 7, st_mode & 7
+    named = {} if owner == core_uid else {core_uid: group}
+    return SharedEntry(owner, None, acl_bytes(user, group, other, named), None)
+
+
+def share_data(data: Path, core_uid: int, app_uid: int, app_gid: int) -> int:
+    """The app's data folder and everything in it, shared by the app's and the core's accounts (shared_entry); links
+    are given to the app and left without an ACL (a link has none). Returns how many paths it set."""
+    count = 0
+    for path in (data, *data.rglob("*")):
+        st = path.lstat()
+        if stat.S_ISLNK(st.st_mode):
+            os.chown(path, app_uid, app_gid, follow_symlinks=False)
+            continue
+        entry = shared_entry(stat.S_ISDIR(st.st_mode), st.st_mode, st.st_uid, core_uid, app_uid)
+        os.chown(path, entry.owner, app_gid)
+        os.setxattr(path, ACL_ACCESS, entry.access)  # type: ignore[attr-defined]  # Linux only
+        if entry.default is not None:
+            os.setxattr(path, ACL_DEFAULT, entry.default)  # type: ignore[attr-defined]
+        if entry.mode is not None:
+            path.chmod(entry.mode)  # after the ACL: setgid, and the mask kept at the group's rwx
+        count += 1
+    return count
+
+
+def linux_in_core_group(data: Path, account: str) -> bool:
+    """Whether an installed app's data is in another group than its account's own: the layout where the app ran in the
+    core's group, which the system part changes when it runs again (``hiro extension repair``). Read by the core,
+    with no admin rights; False when it can't tell (no folder, no account)."""
+    import pwd
+
+    try:
+        return data.stat().st_gid != pwd.getpwnam(account).pw_gid
+    except (KeyError, OSError):  # not made, or removed: the install's state says so, not this
+        return False
+
+
 def install_linux(app: AppSystem) -> SystemDone:
-    import grp
     import pwd
 
     core_user = linux_core_user()
     core = pwd.getpwnam(core_user)
-    core_group = grp.getgrgid(core.pw_gid).gr_name
     folder = app.folder
     try:
         pwd.getpwnam(app.account)
@@ -167,23 +252,29 @@ def install_linux(app: AppSystem) -> SystemDone:
               "--shell", "/usr/sbin/nologin", "--comment", f"Hiro League app {app.key}", app.account],
              f"Creating the account {app.account}")
     account = pwd.getpwnam(app.account)
+    if account.pw_gid == core.pw_gid:
+        # Fix: an account in the core's group could write the core's code (Simone, Dec 5, 2026); `--user-group` gives
+        # each app its own, so one with the core's is not ours to change
+        raise JobRefused(f"{app.account} is in the core's own group: give it a group of its own first.")
     apps = folder.home / APPS
     for path in (apps, folder.root, folder.releases):
         path.mkdir(parents=True, exist_ok=True)
         os.chown(path, core.pw_uid, core.pw_gid)
         path.chmod(0o755)
     folder.data.mkdir(parents=True, exist_ok=True)
-    # Its data folder and, when an earlier install's data was kept (remove without --purge), everything in it: a new
-    # account has a new uid, and the files would stay the old one's
-    for path in (folder.data, *folder.data.rglob("*")):
-        os.chown(path, account.pw_uid, core.pw_gid, follow_symlinks=False)
-    folder.data.chmod(0o2770)  # setgid: what either makes there stays in the core's group
-    _write(Path(str(linux_unit_path(app.service))), linux_unit(app, core_group))
+    try:
+        shared = share_data(folder.data, core.pw_uid, account.pw_uid, account.pw_gid)
+    except OSError as exc:  # a file system without ACLs (EOPNOTSUPP): the core couldn't reach the app's data
+        raise ServiceError(f"Could not share {folder.data} between {app.account} and {core_user}: {exc}. The Hiro "
+                           f"home must be on a file system with ACLs (ext4, xfs, btrfs).") from exc
+    _write(Path(str(linux_unit_path(app.service))), linux_unit(app))
     _write(Path(str(polkit_rule_path(app.service))), polkit_rule(app.service, core_user))
     _run(["systemctl", "daemon-reload"], "Reloading systemd")
     _run(["systemctl", "enable", f"{app.service}.service"], f"Enabling {app.service}")
+    # One that runs (the step run again on an installed app) takes its new group only from a new start
+    _run(["systemctl", "try-restart", f"{app.service}.service"], f"Restarting {app.service}")
     log.info("✅ An app's account and service made — HiroServer · extension", key=app.key, service=app.service,
-             core=core_user)
+             core=core_user, shared_paths=shared)
     return SystemDone(action=INSTALL, key=app.key, service=f"{app.service}.service", account=app.account,
                       core_account=core_user, folder=str(folder.root))
 

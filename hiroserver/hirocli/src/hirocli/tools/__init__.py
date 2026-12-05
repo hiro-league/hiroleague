@@ -61,6 +61,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "CharacterUpdateTool": ".character",
     "CharacterUploadPhotoTool": ".character",
     # channel
+    "ChannelConfigSetTool": ".channel",
     "ChannelDisableTool": ".channel",
     "ChannelEnableTool": ".channel",
     "ChannelInstallTool": ".channel",
@@ -92,6 +93,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "VoiceVoicesTool": ".voice",
     "VoiceImportHomeHiroTool": ".voice",
     "AiUsesForgetTool": ".ai",
+    # preferences (the running core, their one writer)
+    "PreferencesUpdateTool": ".preferences",
     "AiUsesListTool": ".ai",
     "AiUsesRefreshTool": ".ai",
     "AiUsesSetTool": ".ai",
@@ -247,6 +250,7 @@ def all_tools() -> list[Tool]:
     Imports happen inside the function so listing the registry is the only
     code path that pays the full transitive import cost.
     """
+    from .preferences import PreferencesUpdateTool
     from .ai import (
         AiProfileRestoreDefaultTool,
         AiProfilesListTool,
@@ -276,6 +280,7 @@ def all_tools() -> list[Tool]:
     )
     from .ai_plans import PlanSignInTool, PlanSignOutTool, PlanStatusTool, PlanTestTool, PlanUpdateTool
     from .channel import (
+        ChannelConfigSetTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,
@@ -473,6 +478,7 @@ def all_tools() -> list[Tool]:
         VoiceVoicesTool(),
         VoiceImportHomeHiroTool(),
         AiUsesListTool(),
+        PreferencesUpdateTool(),
         AiUsesSetTool(),
         AiUsesForgetTool(),
         AiUsesRefreshTool(),
@@ -507,6 +513,7 @@ def all_tools() -> list[Tool]:
         ChannelEnableTool(),
         ChannelDisableTool(),
         ChannelRemoveTool(),
+        ChannelConfigSetTool(),  # `hiro channel config --set`, run by the running core (its one writer)
         ConversationChannelListTool(),
         ConversationChannelCreateTool(),
         ConversationChannelUpdateTool(),
@@ -592,6 +599,7 @@ def all_tools() -> list[Tool]:
 # making them runtime-imported. The actual runtime resolution is __getattr__.
 if TYPE_CHECKING:  # pragma: no cover
     from .channel import (  # noqa: F401
+        ChannelConfigSetTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,

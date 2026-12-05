@@ -26,9 +26,9 @@ class _TrackingSTT(FakeSTT):
         self.tag = tag
         self.transcribe_calls = 0
 
-    async def transcribe(self, body: str, *, mime_type: str):
+    async def transcribe(self, body: str, *, mime_type: str, audio_seconds: float | None = None):
         self.transcribe_calls += 1
-        return await super().transcribe(body, mime_type=mime_type)
+        return await super().transcribe(body, mime_type=mime_type, audio_seconds=audio_seconds)
 
 
 @pytest.mark.asyncio

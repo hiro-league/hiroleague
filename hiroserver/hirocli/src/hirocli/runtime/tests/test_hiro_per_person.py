@@ -291,7 +291,12 @@ def test_the_turns_story_is_titled_with_its_person(monkeypatch: pytest.MonkeyPat
     async def inner(_msg: UnifiedMessage, **_: Any) -> None:
         pass
 
+    async def answerable(_msg: UnifiedMessage) -> bool:
+        return True  # young, and Hiro is ready
+
     manager._handle_inner = inner  # type: ignore[method-assign]
+    manager._answerable = answerable  # type: ignore[method-assign]
+    manager._turns = am.OneAtATime()
     msg = _whatsapp("201000000002", "what's for dinner?")
     msg.routing.metadata["person_name"] = "Mona"
     asyncio.run(manager.handle(msg))
@@ -397,11 +402,10 @@ def test_each_turn_is_offered_the_tools_its_writer_may_use(family: SimpleNamespa
     as_owner = am.acting_for_turn(family.path, owner.routing.metadata, owner_user)
     as_mona = am.acting_for_turn(family.path, mona.routing.metadata, mona_user)
     assert as_mona.person_id == family.mona.person_id and not as_mona.owner and as_owner.owner
-    every = {t.name for t in registry.agent_tools()}
+    every = {t.name for t in registry.hiro_tools()}
     assert set(am.tools_offered(registry, as_owner, tools_enabled=True)) == every
     mona_tools = set(am.tools_offered(registry, as_mona, tools_enabled=True))
-    assert "extension_state" in mona_tools and "message_history" in mona_tools
-    assert "log_tail" not in mona_tools and "people_list" not in mona_tools
+    assert mona_tools == {"extension_state"}  # Hiro's one tool, which talking to Hiro reaches
 
 
 def test_a_change_to_people_or_roles_pushes_the_list_again(family: SimpleNamespace) -> None:

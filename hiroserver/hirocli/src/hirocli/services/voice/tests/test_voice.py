@@ -15,13 +15,17 @@ from pydantic import ValidationError
 
 from hirocli.domain.preferences import VoiceProfile, WorkspacePreferences
 from hirocli.services import voice
+from hirocli.services.ai_ask import gate
+from hirocli.services.ai_ask.gate import Payer, spending
 from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import audio, engine
-from hirocli.services.voice.kit import Speech, strip_tags
+from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.net import VoiceError
 
 GEMINI = {"label": "Hiro's voice", "model": "google:gemini-3.8-flash-tts", "voice": "kore", "style": "Warm."}
-OPENAI = {"label": "Door alert", "model": "openai:gpt-4o-mini-tts", "voice": "sage", "speed": 1.1}
+DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
+# A clip with no profile to limit it (a draft tried in the admin, say).
+PAYER = Payer("try_it")
 
 
 def _tone(seconds: float = 0.5, rate: int = 24000) -> bytes:
@@ -37,8 +41,10 @@ def _prefs(**voice_prefs: object) -> WorkspacePreferences:
 
 
 def test_a_profile_needs_a_catalog_speech_model_and_uses_point_at_profiles() -> None:
-    p = _prefs(profiles={"hiro": GEMINI, "door": OPENAI}, uses={"home:speak": "door"})
-    assert (p.voice.profiles["door"].provider, p.voice.profiles["door"].model_name) == ("openai", "gpt-4o-mini-tts")
+    p = _prefs(profiles={"hiro": GEMINI, "door": DOOR}, uses={"home:speak": "door"})
+    assert (p.voice.profiles["door"].provider, p.voice.profiles["door"].model_name) == (
+        "google", "gemini-3.8-flash-lite-tts"
+    )
     assert p.voice.clip_cache_mb == 200
     with pytest.raises(ValidationError, match="not a speech model"):
         _prefs(profiles={"x": {**GEMINI, "model": "google:gemini-3.8-flash"}})
@@ -46,8 +52,14 @@ def test_a_profile_needs_a_catalog_speech_model_and_uses_point_at_profiles() -> 
         _prefs(profiles={"hiro": GEMINI}, uses={"home:speak": "gone"})
     with pytest.raises(ValidationError, match="must be lowercase"):
         _prefs(profiles={"Hiro Voice": GEMINI})
-    with pytest.raises(ValidationError):
-        VoiceProfile.model_validate({**OPENAI, "speed": 5})
+
+
+
+def test_gemini_is_the_one_voice_provider() -> None:
+    # OpenAI's speech models retire on January 6, 2027: a profile can't name one, so nothing reaches OpenAI.
+    for model in ("openai:gpt-4o-mini-tts", "openai:tts-1", "openai:tts-1-hd"):
+        with pytest.raises(ValidationError, match="the core speaks with google models"):
+            VoiceProfile.model_validate({**GEMINI, "model": model})
 
 
 # ── Audio ───────────────────────────────────────────────────────────────────────────────────────
@@ -61,27 +73,18 @@ def test_pcm_becomes_an_ogg_opus_voice_note_with_its_waveform() -> None:
     assert audio.pcm_seconds(pcm) == pytest.approx(0.5)
 
 
-def test_openai_doesnt_hear_geminis_sound_tags() -> None:
-    assert strip_tags("Hello <sigh> there <3 <laugh>") == "Hello there <3"
-
-
 # ── Which profile speaks ─────────────────────────────────────────────────────────────────────────
 
 
 def test_a_named_profile_wins_over_the_uses_and_none_is_no_profile() -> None:
-    prefs = _prefs(profiles={"hiro": GEMINI, "door": OPENAI}, uses={"home:speak": "door", "home:story": None})
+    prefs = _prefs(profiles={"hiro": GEMINI, "door": DOOR}, uses={"home:speak": "door", "home:story": None})
     assert voice.pick(prefs, use_key="home:speak", profile_id=None)[0] == "door"
     assert voice.pick(prefs, use_key="home:speak", profile_id="hiro")[0] == "hiro"
     with pytest.raises(voice.NoVoiceProfile):
         voice.pick(prefs, use_key="home:story", profile_id=None)
     with pytest.raises(voice.NoVoiceProfile):
         voice.pick(prefs, use_key=None, profile_id="gone")
-    assert voice.line(prefs.voice.profiles["door"]) == "OpenAI · gpt-4o-mini-tts · sage · 1.1×"
-
-
-def test_an_openai_voice_must_be_one_of_openais() -> None:
-    with pytest.raises(VoiceError, match="no voice"):
-        engine.check(VoiceProfile.model_validate({**OPENAI, "voice": "kore"}))
+    assert voice.line(prefs.voice.profiles["door"]) == "Google · gemini-3.8-flash-lite-tts · Puck"
 
 
 # ── The clip cache ───────────────────────────────────────────────────────────────────────────────
@@ -92,15 +95,15 @@ def test_the_same_words_in_the_same_voice_come_from_the_cache_and_count_what_the
 ) -> None:
     said: list[str] = []
 
-    async def fake_synthesize(path: Path, profile: VoiceProfile, text: str) -> Speech:
+    async def fake_synthesize(path: Path, profile: VoiceProfile, text: str, payer: Payer) -> Speech:
         said.append(text)
         return Speech(_tone(0.3), 24000, 0.3, 0.002, True, tokens_in=10, tokens_out=200)
 
     monkeypatch.setattr(engine, "synthesize", fake_synthesize)
     profile = VoiceProfile.model_validate(GEMINI)
-    first = asyncio.run(engine.speak(tmp_path, profile, "Someone is at the door", cache_mb=10))
-    again = asyncio.run(engine.speak(tmp_path, profile, "  Someone is at the door ", cache_mb=10))
-    other = asyncio.run(engine.speak(tmp_path, profile.model_copy(update={"style": "Brisk."}), "Someone is at the door", cache_mb=10))
+    first = asyncio.run(engine.speak(tmp_path, profile, "Someone is at the door", PAYER, cache_mb=10))
+    again = asyncio.run(engine.speak(tmp_path, profile, "  Someone is at the door ", PAYER, cache_mb=10))
+    other = asyncio.run(engine.speak(tmp_path, profile.model_copy(update={"style": "Brisk."}), "Someone is at the door", PAYER, cache_mb=10))
     assert said == ["Someone is at the door", "Someone is at the door"]  # the restyled one is said again
     assert (first.cached, again.cached, other.cached) == (False, True, False)
     assert again.ogg == first.ogg and again.cost_usd == 0.0
@@ -110,49 +113,91 @@ def test_the_same_words_in_the_same_voice_come_from_the_cache_and_count_what_the
 
 
 def test_a_cache_of_zero_keeps_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_synthesize(path: Path, profile: VoiceProfile, text: str) -> Speech:
+    async def fake_synthesize(path: Path, profile: VoiceProfile, text: str, payer: Payer) -> Speech:
         return Speech(_tone(0.2), 24000, 0.2, 0.001, True)
 
     monkeypatch.setattr(engine, "synthesize", fake_synthesize)
     profile = VoiceProfile.model_validate(GEMINI)
-    asyncio.run(engine.speak(tmp_path, profile, "Hi", cache_mb=0))
-    assert asyncio.run(engine.speak(tmp_path, profile, "Hi", cache_mb=0)).cached is False
+    asyncio.run(engine.speak(tmp_path, profile, "Hi", PAYER, cache_mb=0))
+    assert asyncio.run(engine.speak(tmp_path, profile, "Hi", PAYER, cache_mb=0)).cached is False
     assert engine.cache_stats(tmp_path)["clips"] == 0
 
 
 def test_too_long_or_empty_text_is_refused_before_any_call(tmp_path: Path) -> None:
     profile = VoiceProfile.model_validate(GEMINI)
     with pytest.raises(VoiceError, match="Nothing to say"):
-        asyncio.run(engine.synthesize(tmp_path, profile, "   "))
+        asyncio.run(engine.synthesize(tmp_path, profile, "   ", PAYER))
     with pytest.raises(VoiceError, match="Too long"):
-        asyncio.run(engine.synthesize(tmp_path, profile, "a" * 4097))
+        asyncio.run(engine.synthesize(tmp_path, profile, "a" * 4097, PAYER))
 
 
 def test_no_key_says_where_to_add_it(tmp_path: Path) -> None:
     with pytest.raises(VoiceError, match="Catalog → Providers") as info:
-        asyncio.run(engine.synthesize(tmp_path, VoiceProfile.model_validate(GEMINI), "Hello"))
+        asyncio.run(engine.synthesize(tmp_path, VoiceProfile.model_validate(GEMINI), "Hello", PAYER))
     assert info.value.status == 400
 
 
 # ── Counting ─────────────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_paid_clip_is_counted_as_speech_and_a_cached_one_isnt(tmp_path: Path) -> None:
-    profile = VoiceProfile.model_validate(OPENAI)
-    paid = engine.Clip(b"OggS", 1.0, b"", 0.003, False, took_s=1.2, tokens_in=5)
-    asyncio.run(voice.count(tmp_path, paid, profile_id="door", profile=profile, source="home", use="speak", label="Front door"))
-    asyncio.run(voice.count(tmp_path, engine.Clip(b"OggS", 1.0, b"", 0.0, True, cached=True), profile_id="door",
-                            profile=profile, source="home", use="speak"))
-    unpriced = engine.Clip(b"OggS", 1.0, b"", None, False)
-    asyncio.run(voice.count(tmp_path, unpriced, profile_id="door", profile=profile, source="home", use="speak"))
-    rows = read_rows(tmp_path, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))
-    by_label = {r["label"]: r for r in rows}
-    row = by_label["Front door"]
-    assert (row["kind"], row["source"], row["use_id"], row["profile_id"], row["provider"], row["model"]) == (
-        "speech", "home", "speak", "door", "openai", "gpt-4o-mini-tts",
+def _fake_google(monkeypatch: pytest.MonkeyPatch, cost: float | None) -> list[str]:
+    """Google's side faked (a key and a clip); the AI gate counts as it would a real clip."""
+    said: list[str] = []
+
+    async def speak(text: str, *, api_key: str, model: str, voice: str, style: str) -> Speech:
+        said.append(text)
+        return Speech(_tone(0.2), 24000, 0.2, cost, cost is not None, tokens_in=5)
+
+    monkeypatch.setattr(engine.gemini_speech, "speak", speak)
+    monkeypatch.setattr(engine, "api_key", lambda path, provider: "test-key")
+    return said
+
+
+def _live(monkeypatch: pytest.MonkeyPatch, prefs: WorkspacePreferences) -> None:
+    monkeypatch.setattr(
+        "hirocli.runtime.preferences_runtime.preferences_runtime_for", lambda wp: type("R", (), {"current": prefs})()
     )
-    assert (row["requests"], row["ms"], row["cost"]) == (1, 1200, pytest.approx(0.003))
-    assert by_label[""]["unpriced"] == 1 and by_label[""]["requests"] == 1  # the cached clip added nothing
+
+
+def test_a_paid_clip_is_counted_as_speech_and_a_cached_one_isnt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = VoiceProfile.model_validate(DOOR)
+    _fake_google(monkeypatch, 0.003)
+    door = Payer("speak", "voice", "door", "Door alert")
+    with spending(source="home", label="Front door"):
+        asyncio.run(engine.speak(tmp_path, profile, "Someone is at the door", door, cache_mb=10))
+        asyncio.run(engine.speak(tmp_path, profile, "Someone is at the door", door, cache_mb=10))  # cached
+    gate.flush()
+    (row,) = read_rows(tmp_path, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))
+    assert (row["kind"], row["source"], row["use_id"], row["profile_id"], row["provider"], row["model"]) == (
+        "speech", "home", "speak", "door", "google", "gemini-3.8-flash-lite-tts",
+    )
+    assert (row["label"], row["requests"], row["cost"]) == ("Front door", 1, pytest.approx(0.003))  # the cached one added nothing
+
+
+def test_an_unpriced_clip_is_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_google(monkeypatch, None)
+    asyncio.run(engine.synthesize(tmp_path, VoiceProfile.model_validate(DOOR), "Hello", PAYER))
+    gate.flush()
+    (row,) = read_rows(tmp_path, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) + timedelta(hours=1))
+    assert (row["unpriced"], row["requests"]) == (1, 1)
+
+
+def test_a_voice_profile_past_its_dollars_for_the_day_is_refused_until_midnight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _fake_google(monkeypatch, 0.6)
+    prefs = WorkspacePreferences.model_validate({"voice": {"profiles": {"door": {**DOOR, "max_cost_day": 1.0}}}})
+    _live(monkeypatch, prefs)
+    door = Payer("speak", "voice", "door", "Door alert")
+    profile = prefs.voice.profiles["door"]
+    asyncio.run(engine.synthesize(tmp_path, profile, "One", door))
+    asyncio.run(engine.synthesize(tmp_path, profile, "Two", door))  # $1.20 now: the next one is refused
+    with pytest.raises(VoiceError, match=r"Door alert: its \$1 for today is used") as info:
+        asyncio.run(engine.synthesize(tmp_path, profile, "Three", door))
+    assert info.value.status == 429 and said == ["One", "Two"]
+    # Another profile, or none, isn't held by Door alert's limit.
+    asyncio.run(engine.synthesize(tmp_path, profile, "Four", PAYER))
+    assert said[-1] == "Four"
 
 
 # ── The speak request's params ───────────────────────────────────────────────────────────────────
@@ -186,6 +231,11 @@ def test_homehiros_tts_profiles_become_voice_profiles_with_their_old_ids(tmp_pat
         ])
     plan = read_plan(db)
     assert set(plan.profiles) == {"hh-a1", "hh-b2"}
-    assert (plan.profiles["hh-a1"]["model"], plan.profiles["hh-a1"]["speed"]) == ("openai:gpt-4o-mini-tts", 1.15)
+    # An OpenAI profile moves to Gemini (OpenAI's voices retire on January 6, 2027), keeping its name and style.
+    door = plan.profiles["hh-a1"]
+    assert (door["label"], door["model"], door["voice"], door["style"]) == (
+        "Door alert", "google:gemini-3.8-flash-tts", "kore", "Brisk."
+    )
+    assert "speed" not in door
     assert (plan.profiles["hh-b2"]["model"], plan.profiles["hh-b2"]["voice"]) == ("google:gemini-3.8-flash-tts", "voice_abc")
-    assert any("Broken" in n for n in plan.notes) and any("2025-12-15" in n for n in plan.notes)
+    assert any("Broken" in n for n in plan.notes) and any("Door alert: moved to Gemini" in n for n in plan.notes)

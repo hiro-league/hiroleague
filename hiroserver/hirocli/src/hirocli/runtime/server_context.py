@@ -21,6 +21,7 @@ from hiro_commons.log import Logger
 from hirocli.domain.config import Config, resolve_log_dir
 from hirocli.domain.pairing import get_device_name
 from hirocli.runtime.device_targeting import DeviceTargeting
+from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.preference_reactor import PreferenceReactor
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime, register_live_preferences
 
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from hirocli.runtime.extension_manager import ExtensionManager
     from hirocli.runtime.agent_manager import AgentManager
     from hirocli.runtime.knowledge_manager import KnowledgeManager
+    from hirocli.tools.registry import ToolRegistry
 
 
 class DeviceNameResolver:
@@ -90,11 +92,16 @@ class ServerContext:
     # Set by the composition root; lets an extension's WhatsApp send to the owner
     # land in Hiro's own thread too, so Hiro knows it when the owner replies.
     agent_manager: "AgentManager | None" = field(default=None, init=False)
+    # Set by the composition root: the tools, for the admin's in-process call as its signed-in person (the chat's send)
+    tool_registry: "ToolRegistry | None" = field(default=None, init=False)
 
     # Live per-channel UI state (e.g. WhatsApp QR string + connection status),
     # written by channel event handlers and read by admin routes. Keyed by channel
     # name. Ephemeral — not persisted.
     channel_status: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    # The parts that can stop on their own (a channel's program, the gateway, a server part) and their health, as the
+    # status shows it (runtime/part_health.py).
+    part_health: PartHealth = field(init=False)
 
     # Mutable restart state — set by /_restart endpoint, read by shutdown handler.
     restart_requested: bool = field(default=False, init=False)
@@ -105,6 +112,7 @@ class ServerContext:
         self.log_dir = resolve_log_dir(self.workspace_path, self.config)
         self.device_names = DeviceNameResolver(self.workspace_path)
         self.device_targeting = DeviceTargeting(self.workspace_path)
+        self.part_health = PartHealth(self.workspace_path)
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
         # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it
         self.preferences.follow_saves()

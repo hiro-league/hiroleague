@@ -331,3 +331,68 @@ async def test_cross_encoder_falls_back_to_input_order_on_error() -> None:
     ranked = await xenc.rank("q", ["x", "y", "z"])
     # Input order preserved (defensive, never aborts the search).
     assert [p for p, _ in ranked] == ["x", "y", "z"]
+
+
+@pytest.mark.asyncio
+async def test_a_spec_source_picks_each_calls_model_and_each_model_is_built_once() -> None:
+    """The owner's ``spec_source`` is asked before every call (the core walks an AI profile's limits there): a call
+    runs on the spec it gives, its usage names that model, and a model is built once per spec."""
+    usages: list = []
+    built: list[str] = []
+    fakes = {
+        "openai:gpt-medium": _FakeChat(parsed=_Foo(name="m")),
+        "openai:gpt-spare": _FakeChat(parsed=_Foo(name="spare")),
+    }
+    picks = iter(["openai:gpt-medium", "openai:gpt-spare", "openai:gpt-spare"])
+
+    def build(spec: GraphitiModelSpec):
+        built.append(spec.model_id)
+        return fakes[spec.model_id]
+
+    client = GraphitiLLMClient(
+        medium=GraphitiModelSpec("openai:gpt-medium", _tuning()),
+        model_builder=build,
+        on_usage=usages.append,
+        spec_source=lambda size: GraphitiModelSpec(next(picks), _tuning()),
+    )
+
+    outs = [await client._generate_response(_msgs(), response_model=_Foo) for _ in range(3)]
+
+    assert outs == [{"name": "m"}, {"name": "spare"}, {"name": "spare"}]
+    assert [u.model_id for u in usages] == ["openai:gpt-medium", "openai:gpt-spare", "openai:gpt-spare"]
+    assert built == ["openai:gpt-medium", "openai:gpt-spare"]
+
+
+@pytest.mark.asyncio
+async def test_a_spec_source_that_refuses_stops_the_call() -> None:
+    class Refused(RuntimeError):
+        pass
+
+    def refuse(size: ModelSize) -> GraphitiModelSpec:
+        raise Refused("the graph's AI limit is used")
+
+    model = _FakeChat(parsed=_Foo(name="m"))
+    client = GraphitiLLMClient(
+        medium=GraphitiModelSpec("openai:gpt-medium", _tuning()),
+        model_builder=lambda spec: model,
+        spec_source=refuse,
+    )
+    with pytest.raises(Refused):
+        await client._generate_response(_msgs(), response_model=_Foo)
+
+
+def test_forget_models_builds_each_model_again_at_the_next_call() -> None:
+    """The caller's keys changed: the models built so far are dropped, and the next call builds its model again."""
+    built: list[str] = []
+    fake = _FakeChat(parsed=_Foo(name="m"))
+    client = GraphitiLLMClient(
+        medium=GraphitiModelSpec("openai:gpt-medium", _tuning()),
+        model_builder=lambda spec: built.append(spec.model_id) or fake,
+    )
+    spec = GraphitiModelSpec("openai:gpt-medium", _tuning())
+    client._model_for(spec)
+    client._model_for(spec)
+    assert built == ["openai:gpt-medium"]
+    client.forget_models()
+    client._model_for(spec)
+    assert built == ["openai:gpt-medium", "openai:gpt-medium"]

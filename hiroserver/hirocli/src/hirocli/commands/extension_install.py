@@ -26,6 +26,7 @@ from hiro_commons.log import Logger
 from rich.console import Console
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 if TYPE_CHECKING:
     from ..domain.packages import Package
@@ -117,9 +118,10 @@ def _does(job: dict[str, Any]) -> str:
     return "This makes an account and a service:"
 
 
-def run_system_step(console: Console, job: dict[str, Any]) -> dict[str, Any]:
+def run_system_step(console: Console, job: dict[str, Any], does: str = "") -> dict[str, Any]:
     """The one administrator step, `hiro extension system <job>`: sudo on Linux and Mac (the terminal asks for the
-    password), Windows' prompt otherwise. Returns what it did; _Stop when it was declined or failed."""
+    password), Windows' prompt otherwise; ``does`` says what it does when the job's action doesn't (a repair). Returns
+    what it did; _Stop when it was declined or failed."""
     from hiro_commons.systemd_service import ServiceError
 
     from ..linux_service import hiro_executable
@@ -132,7 +134,7 @@ def run_system_step(console: Console, job: dict[str, Any]) -> dict[str, Any]:
         if sys.platform == "win32":
             from hiro_commons.winsw_service import ElevationRefused, is_admin, run_elevated
 
-            console.print(f"[yellow]{_does(job)}[/yellow] Windows will ask (one prompt).")
+            console.print(f"[yellow]{does or _does(job)}[/yellow] Windows will ask (one prompt).")
             try:
                 code = subprocess.run(args, check=False).returncode if is_admin() else run_elevated(args)  # noqa: S603
             except ElevationRefused as exc:
@@ -140,7 +142,7 @@ def run_system_step(console: Console, job: dict[str, Any]) -> dict[str, Any]:
             except ServiceError as exc:
                 raise _Stop(str(exc)) from exc
         else:
-            console.print(f"[yellow]{_does(job)}[/yellow] sudo asks for your password.")
+            console.print(f"[yellow]{does or _does(job)}[/yellow] sudo asks for your password.")
             command = args if os.geteuid() == 0 else ["sudo", *args]
             code = subprocess.run(command, check=False).returncode  # noqa: S603 — this program, a fixed job file
         try:
@@ -220,6 +222,22 @@ def install(console: Console, package: Path, *, approve: bool, all_optional: boo
         console.print(f"Open it at [bold]{address}[/bold]. Its data: {row['data']}")
 
 
+def repair_installed(console: Console, workspace: str | None, key: str) -> None:
+    """Run the administrator step again for an installed app whose account isn't in the layout it makes today (Linux:
+    the app in the core's group): its own group, its data shared with the core, its service started again."""
+    from ..tools.extension_install import ExtensionInstallsTool
+
+    row = next((r for r in ExtensionInstallsTool().execute(workspace=workspace).installs if r["key"] == key), None)
+    if row is None:
+        raise _Stop(f"No app {key} is installed by this core (see `hiro extension list`).")
+    if not row["repair"]:
+        console.print(f"{row['title']}'s account and service are as an install makes them: nothing to repair.")
+        return
+    done = run_system_step(console, {"action": "install", "key": key, "command": row["command"]},
+                           does="This gives the app's account its own group and shares its data with the core:")
+    console.print(f"[green]Repaired[/green] {row['title']}: it runs in its own group ({done['service']}).")
+
+
 def remove_installed(console: Console, workspace_path: Path, workspace_id: str, key: str, *, purge: bool) -> None:
     """Remove an app the core installed: the administrator step first (its service, the core's right on it, its
     account; with purge its folder and data), then the core forgets it (record, names, grants, picks, releases)."""
@@ -230,11 +248,7 @@ def remove_installed(console: Console, workspace_path: Path, workspace_id: str, 
     console.print(f"[green]Removed[/green] {what} ({done['service']}).")
     if done.get("kept"):
         console.print(f"[yellow]{done['kept']}[/yellow]")
-    params = {"key": key, "workspace": workspace_id}
-    if _core_running(workspace_path):
-        result = _invoke(workspace_path, "extension_install_forget", params)
-    else:
-        result = asdict(ExtensionInstallForgetTool().execute(**params))
+    result = asdict(run_tool(ExtensionInstallForgetTool(), key=key, workspace=workspace_id))
     removed = result.get("removed") or {}
     if removed.get("site_name"):
         console.print(f"Its name {removed['site_name']} is free again.")
@@ -254,14 +268,9 @@ def channel_step(console: Console, tool: str, name: str, params: dict[str, Any],
     home for a service core, and the core stops and starts the plugin around it), or here when the core is stopped. True when it was done."""
     from ..tools import extension_install as tools
 
-    workspace_path, workspace_id = _workspace(workspace)
-    params = {"channel_name": name, "workspace": workspace_id, **params}
-    if _core_running(workspace_path):
-        result = _invoke(workspace_path, tool, params, timeout=1800.0)
-    else:
-        found = next(t for t in (tools.ExtensionChannelInstallTool, tools.ExtensionChannelUpgradeTool,
-                                 tools.ExtensionChannelRemoveTool) if t.name == tool)
-        result = asdict(found().execute(**params))
+    found = next(t for t in (tools.ExtensionChannelInstallTool, tools.ExtensionChannelUpgradeTool,
+                             tools.ExtensionChannelRemoveTool) if t.name == tool)
+    result = asdict(run_tool(found(), channel_name=name, workspace=workspace, timeout_seconds=1800.0, **params))
     if result["refused"] and not result["gone"]:
         console.print(f"[red]{result['words']}[/red]")
         return False
@@ -356,6 +365,20 @@ def register(extension_app: typer.Typer, console: Console) -> None:
             console.print(f"[red]{result['words']}[/red]")
             raise typer.Exit(1)
         console.print(f"[green]{key} {result['step']}.[/green]")
+
+    @extension_app.command("repair")
+    def extension_repair(
+        key: str = typer.Argument(..., help="The installed app's key (see `hiro extension list`)."),
+        workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
+    ) -> None:
+        """Put an installed app's account and service in the layout an install makes today (one administrator step):
+        on Linux, an app the list says to repair still runs in the core's group."""
+        log.info("hiro extension repair", key=key)
+        try:
+            repair_installed(console, workspace, key)
+        except (_Stop, WorkspaceError, RuntimeError, OSError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
 
     @extension_app.command("start")
     def extension_start(

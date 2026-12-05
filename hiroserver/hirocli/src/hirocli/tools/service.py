@@ -175,7 +175,6 @@ class InstallStepsTool(Tool):
     terminal reads the service as the install does."""
 
     surfaces = frozenset({"cli", "http"})
-    agent_default = False
     name = "install_steps"
     description = (
         "List the core's install steps (service registered, Hiro started, front door up, name announced, gateway "

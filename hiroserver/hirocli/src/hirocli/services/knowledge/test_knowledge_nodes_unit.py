@@ -78,7 +78,7 @@ async def test_rewrite_query_node_parse_failure(tmp_path: Path, monkeypatch: pyt
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     monkeypatch.setattr(
@@ -116,7 +116,7 @@ async def test_rewrite_query_node_no_structured_output(
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": []})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     nodes = _nodes(tmp_path)
@@ -146,7 +146,7 @@ async def test_rewrite_query_node_call_failed(tmp_path: Path, monkeypatch: pytes
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_a, **_k: _BoomModel(),
     )
     monkeypatch.setattr(
@@ -187,7 +187,7 @@ async def test_rewrite_query_node_success(tmp_path: Path, monkeypatch: pytest.Mo
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.create_chat_model",
+        "hirocli.services.knowledge.graph_wiring.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     monkeypatch.setattr(

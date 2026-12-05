@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
 # import cheap on fast paths like ``hiro start``.
@@ -42,7 +43,8 @@ def register(device_app: typer.Typer, console: Console) -> None:
         log.info("hiro device add", ttl_seconds=ttl_seconds, code_length=code_length)
 
         try:
-            result = DeviceAddTool().execute(
+            result = run_tool(
+                DeviceAddTool(),
                 workspace=workspace,
                 ttl_seconds=ttl_seconds,
                 code_length=code_length,
@@ -110,7 +112,7 @@ def register(device_app: typer.Typer, console: Console) -> None:
 
         log.info("hiro device assign", device_id=device_id, person_id=person)
         try:
-            result = DeviceAssignTool().execute(device_id=device_id, person_id=person, workspace=workspace)
+            result = run_tool(DeviceAssignTool(), device_id=device_id, person_id=person, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -129,7 +131,7 @@ def register(device_app: typer.Typer, console: Console) -> None:
         log.info("hiro device revoke", device_id=device_id)
 
         try:
-            result = DeviceRevokeTool().execute(device_id=device_id, workspace=workspace)
+            result = run_tool(DeviceRevokeTool(), device_id=device_id, workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

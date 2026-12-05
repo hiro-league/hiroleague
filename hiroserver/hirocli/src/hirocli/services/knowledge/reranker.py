@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from langchain_core.documents.compressor import BaseDocumentCompressor
 
     from hirocli.domain.credential_store import CredentialStore
+    from hirocli.services.ai_ask.gate import Payer
 
 
 def resolve_reranker(
@@ -33,12 +34,15 @@ def resolve_reranker(
     top_n: int = 8,
     device: str | None = None,
     credential_store: "CredentialStore | None" = None,
+    payer: "Payer",
 ) -> tuple["BaseDocumentCompressor", bool]:
     """Return ``(compressor, scores_calibrated)`` for the active reranker.
 
     ``scores_calibrated`` tells ``rerank_hits`` whether the backend already emits [0,1] scores
-    (pass-through) or raw logits (sigmoid). Local registry is checked first; otherwise the id is
-    a cloud catalog model. Raises if the id is unknown / unconfigured / not downloaded.
+    (pass-through) or raw logits (sigmoid). Local registry is checked first (a local model is free and
+    calls no provider); otherwise the id is a cloud catalog model, through the AI gate (``GatedReranker``):
+    each call checked against ``payer``'s rerank profile and counted. Raises if the id is unknown /
+    unconfigured / not downloaded.
     """
     spec = get_local_reranker(model_id)
     if spec is not None:
@@ -51,13 +55,19 @@ def resolve_reranker(
         return compressor, spec.scores_calibrated
 
     from hirocli.domain.model_factory import create_reranker
+    from hirocli.services.ai_ask.gate import GatedReranker
 
-    compressor = create_reranker(
-        model_id,
-        workspace_path=workspace_path,
-        workspace_id=workspace_id,
-        top_n=top_n,
-        credential_store=credential_store,
-    )
+    def build() -> "BaseDocumentCompressor":
+        return create_reranker(
+            model_id,
+            workspace_path=workspace_path,
+            workspace_id=workspace_id,
+            top_n=top_n,
+            credential_store=credential_store,
+        )
+
+    # Built now, so an unknown model or a provider not set up raises here as before (its callers degrade).
+    compressor = GatedReranker(workspace_path, payer, model_id, build)
+    compressor.prime()
     # Cohere / Voyage return a normalized relevance_score in [0, 1].
     return compressor, True

@@ -25,8 +25,7 @@ class NotifyTool(Tool):
     """Tell people something on WhatsApp, as given or in the character's words."""
 
     runtime = True
-    surfaces = frozenset({"agent", "http"})
-    agent_default = False
+    surfaces = frozenset({"http"})
     name = "notify"
     right = OWNER_ONLY
     description = (

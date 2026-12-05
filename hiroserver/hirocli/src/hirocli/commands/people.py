@@ -18,6 +18,7 @@ from rich.table import Table
 
 from ..domain.people import PeopleError
 from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool
 
 # Tool imports happen inside each command body to keep ``commands/app.py``
 # import cheap on fast paths like ``hiro start``.
@@ -96,7 +97,8 @@ def register(people_app: typer.Typer, console: Console) -> None:
         log.info("hiro people add", role=role)
         result = _run(
             console,
-            lambda: PersonAddTool().execute(
+            lambda: run_tool(
+                PersonAddTool(),
                 name=name, role_ids=role, calls_them=calls_them, whatsapp=whatsapp, workspace=workspace
             ),
         )
@@ -119,7 +121,8 @@ def register(people_app: typer.Typer, console: Console) -> None:
         log.info("hiro people update", role=role)
         result = _run(
             console,
-            lambda: PersonUpdateTool().execute(
+            lambda: run_tool(
+                PersonUpdateTool(),
                 person=person, name=name, role_ids=role or None, calls_them=calls_them, whatsapp=whatsapp,
                 workspace=workspace,
             ),
@@ -135,7 +138,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         from ..tools.people import PersonRemoveTool
 
         log.info("hiro people remove")
-        _run(console, lambda: PersonRemoveTool().execute(person=person, workspace=workspace))
+        _run(console, lambda: run_tool(PersonRemoveTool(), person=person, workspace=workspace))
         console.print("[green]Removed.[/green]")
 
     @people_app.command("sign-in")
@@ -186,7 +189,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Add a role."""
         from ..tools.people import RoleAddTool
 
-        result = _run(console, lambda: RoleAddTool().execute(name=name, workspace=workspace))
+        result = _run(console, lambda: run_tool(RoleAddTool(), name=name, workspace=workspace))
         console.print(f"[green]Added role[/green] [bold]{result.role['name']}[/bold] ({result.role['role_id']}).")
 
     @people_app.command("role-rename")
@@ -198,7 +201,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Rename a role (not Owner)."""
         from ..tools.people import RoleRenameTool
 
-        _run(console, lambda: RoleRenameTool().execute(role_id=role_id, name=name, workspace=workspace))
+        _run(console, lambda: run_tool(RoleRenameTool(), role_id=role_id, name=name, workspace=workspace))
         console.print("[green]Renamed.[/green]")
 
     @people_app.command("role-admin")
@@ -210,7 +213,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Give a role every permission in HiroLeague's own features (--off: none, only the apps). Owner has them all."""
         from ..tools.people import RoleAdminTool
 
-        _run(console, lambda: RoleAdminTool().execute(role_id=role_id, admin=not off, workspace=workspace))
+        _run(console, lambda: run_tool(RoleAdminTool(), role_id=role_id, admin=not off, workspace=workspace))
         console.print("[green]Every core permission taken away.[/green]" if off else "[green]Every core permission given.[/green]")
 
     @people_app.command("role-remove")
@@ -221,7 +224,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Remove a role nobody has (not Owner)."""
         from ..tools.people import RoleRemoveTool
 
-        _run(console, lambda: RoleRemoveTool().execute(role_id=role_id, workspace=workspace))
+        _run(console, lambda: run_tool(RoleRemoveTool(), role_id=role_id, workspace=workspace))
         console.print("[green]Removed.[/green]")
 
     # Phase 9a: what each role may do, per source (HiroLeague and each extension).
@@ -258,7 +261,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
 
         result = _run(
             console,
-            lambda: RoleRightsTool().execute(role_id=role_id, source=source, rights=list(rights or []), workspace=workspace),
+            lambda: run_tool(RoleRightsTool(), role_id=role_id, source=source, rights=list(rights or []), workspace=workspace),
         )
         console.print(f"[green]Saved.[/green] {result.role['name']} in {source}.")
 
@@ -271,7 +274,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Set the one line on what a role is for."""
         from ..tools.people import RoleSaysTool
 
-        _run(console, lambda: RoleSaysTool().execute(role_id=role_id, says=says, workspace=workspace))
+        _run(console, lambda: run_tool(RoleSaysTool(), role_id=role_id, says=says, workspace=workspace))
         console.print("[green]Saved.[/green]")
 
 

@@ -243,9 +243,13 @@ def _pid_exists(pid: int) -> bool:
             return False
     try:
         os.kill(pid, 0)
-        return True
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        # A fix: the process exists, it belongs to another account (a service core seen from a person's terminal).
+        # Read as "not running", that terminal's `hiro` command made its change itself beside the running core.
+        return True
+    return True
 
 
 def is_running(pid: int | None, create_time: float | None = None) -> bool:

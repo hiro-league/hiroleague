@@ -21,7 +21,7 @@ from hiro_memory.knowledge.graph_session import GraphitiSession, open_graphiti_s
 from hiro_memory.knowledge.settings import KnowledgeSettings
 
 from hirocli.domain.model_catalog import get_model_catalog
-from hirocli.domain.model_factory import create_chat_model, with_structured_output_compat
+from hirocli.domain.model_factory import with_structured_output_compat
 from hirocli.domain.preferences import (
     ResolvedModel,
     resolve_knowledge_answering_llm,
@@ -30,6 +30,8 @@ from hirocli.domain.preferences import (
     resolve_knowledge_rewrite_llm,
 )
 from hirocli.runtime.agent_graph.events import GRAPH_LLM_USAGE
+from hirocli.services.ai_ask.gate import chat_model_for, profile_payer
+from hirocli.services.ai_ask.usage import JobLimits
 from hirocli.runtime.agent_graph.graph_kit import emit
 
 if TYPE_CHECKING:
@@ -57,15 +59,8 @@ def _knowledge_model(
     structured_output: bool = True,
 ) -> KnowledgeModel:
     def build():
-        return create_chat_model(
-            resolved.model_id,
-            workspace_path=workspace_path,
-            workspace_id=workspace_id,
-            temperature=resolved.temperature,
-            max_tokens=resolved.max_tokens,
-            thinking=resolved.thinking,
-            num_ctx=resolved.num_ctx,
-        )
+        # Through the AI gate: each call counted under the profile that runs it (the knowledge's or the rewrite's).
+        return chat_model_for(workspace_path, resolved, "knowledge", workspace_id=workspace_id)
 
     return KnowledgeModel(
         model_id=resolved.model_id,
@@ -116,12 +111,18 @@ def knowledge_graph_config(
     this build's snapshot."""
     workspace_path = Path(workspace_path)
 
+    # Each step resolves its job when it runs: a profile at its limit is passed over for its fallback, as for an
+    # app's ask (the engine calls these off the event loop, since the limits read AI usage).
     def answering_model() -> KnowledgeModel | None:
-        resolved = resolve_knowledge_answering_llm(prefs, workspace_path, workspace_id=workspace_id)
+        resolved = resolve_knowledge_answering_llm(
+            prefs, workspace_path, workspace_id=workspace_id, limits=JobLimits(workspace_path, "knowledge")
+        )
         return _knowledge_model(resolved, workspace_path, workspace_id) if resolved is not None else None
 
     def rewrite_model() -> KnowledgeModel | None:
-        resolved = resolve_knowledge_rewrite_llm(prefs, workspace_path, workspace_id=workspace_id)
+        resolved = resolve_knowledge_rewrite_llm(
+            prefs, workspace_path, workspace_id=workspace_id, limits=JobLimits(workspace_path, "rewrite")
+        )
         if resolved is None:
             return None
         return _knowledge_model(
@@ -137,12 +138,15 @@ def knowledge_graph_config(
         if profile is None or not profile.model:
             return None
 
+        payer = profile_payer(prefs, "rerank", prefs.knowledge.retrieval.reranker.profile, "knowledge")
+
         async def rerank(query: str, hits: list, top_n: int) -> list:
             return await service.rerank_hits(
                 query,
                 hits,
                 model_id=profile.model,
                 top_n=top_n,
+                payer=payer,
                 device=profile.device,
                 workspace_id=workspace_id,
             )

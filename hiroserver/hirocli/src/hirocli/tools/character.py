@@ -180,7 +180,6 @@ class CharacterGetTool(Tool):
 
 
 class CharacterCreateTool(Tool):
-    agent_default = False
     name = "character_create"
     right = ToolRight("assistant.characters", "change")
     description = "Create a new character with its own folder under characters/<id>/"
@@ -244,7 +243,6 @@ class CharacterCreateTool(Tool):
 
 
 class CharacterUpdateTool(Tool):
-    agent_default = False
     name = "character_update"
     right = ToolRight("assistant.characters", "change")
     description = "Update an existing character; only provided fields are changed"
@@ -300,7 +298,6 @@ class CharacterUpdateTool(Tool):
 
 
 class CharacterDeleteTool(Tool):
-    agent_default = False
     name = "character_delete"
     right = ToolRight("assistant.characters", "change")
     description = "Delete a character folder and its workspace.db row (cannot delete the default)"

@@ -91,6 +91,13 @@ def _patch_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 "credential_env_keys": [],
                 "metadata_updated_at": "2026-01-01",
             },
+            {
+                "id": "google",
+                "display_name": "Google",
+                "hosting": "cloud",
+                "credential_env_keys": ["GOOGLE_API_KEY"],
+                "metadata_updated_at": "2026-01-01",
+            },
         ],
         "models": [
             {
@@ -180,7 +187,7 @@ def test_load_preferences_missing_file_persists_defaults(tmp_path: Path) -> None
     assert not preferences_file(ws).exists()
     prefs = load_preferences(ws)
     assert preferences_file(ws).is_file()
-    assert prefs.version == 5
+    assert prefs.version == 6
     assert prefs.media.input.voice is True
     assert prefs.chat.max_messages == 6
 
@@ -543,7 +550,6 @@ def _voice_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "models": [
             {"id": "openai:gpt-test", "provider_id": "openai", "display_name": "G", "model_kind": "chat"},
             {"id": "openai:stt-one", "provider_id": "openai", "display_name": "STT", "model_kind": "stt"},
-            {"id": "openai:tts-one", "provider_id": "openai", "display_name": "TTS One", "model_kind": "tts"},
             {"id": "google:tts-g", "provider_id": "google", "display_name": "TTS G", "model_kind": "tts"},
         ],
     }
@@ -560,14 +566,13 @@ def test_resolve_character_voice_first_profile_with_a_key_then_hiro(
     """Phase 7b step 5: the character's voice profiles (first whose provider has a key), else Hiro's."""
     _fixture_workspace(tmp_path, monkeypatch)
     _voice_catalog(tmp_path, monkeypatch)
-    _key(tmp_path, "openai")
     prefs = WorkspacePreferences.model_validate(
         {
             "voice": {
                 "profiles": {
                     "g": {"label": "G", "model": "google:tts-g", "voice": "kore"},
-                    "o": {"label": "O", "model": "openai:tts-one", "voice": "sage", "style": "calm"},
-                    "hiro-voice": {"label": "Hiro's voice", "model": "openai:tts-one", "voice": "ash"},
+                    "o": {"label": "O", "model": "google:tts-g", "voice": "puck", "style": "calm"},
+                    "hiro-voice": {"label": "Hiro's voice", "model": "google:tts-g", "voice": "charon"},
                 },
                 "hiro_profile": "hiro-voice",
             }
@@ -575,9 +580,12 @@ def test_resolve_character_voice_first_profile_with_a_key_then_hiro(
     )
     from hirocli.domain.preferences import resolve_character_voice
 
-    r = resolve_character_voice(["ghost", "g", "o"], prefs, tmp_path)
+    # No key for Gemini: no voice at all, not even Hiro's.
+    assert resolve_character_voice(["o"], prefs, tmp_path) is None
+    _key(tmp_path, "google")
+    r = resolve_character_voice(["ghost", "o", "g"], prefs, tmp_path)
     assert r is not None and (r.profile_id, r.source, r.profile.style) == ("o", "character", "calm")
-    r = resolve_character_voice(["g"], prefs, tmp_path)
+    r = resolve_character_voice([], prefs, tmp_path)
     assert r is not None and (r.profile_id, r.source) == ("hiro-voice", "hiro")
     prefs.voice.hiro_profile = None
     assert resolve_character_voice([], prefs, tmp_path) is None
@@ -602,6 +610,13 @@ def test_build_policy_snapshot_and_channel_list_voice_capabilities(
                 "credential_env_keys": ["OPENAI_API_KEY"],
                 "metadata_updated_at": "2026-01-01",
             },
+            {
+                "id": "google",
+                "display_name": "Google",
+                "hosting": "cloud",
+                "credential_env_keys": ["GOOGLE_API_KEY"],
+                "metadata_updated_at": "2026-01-01",
+            },
         ],
         "models": [
             {
@@ -617,8 +632,8 @@ def test_build_policy_snapshot_and_channel_list_voice_capabilities(
                 "model_kind": "stt",
             },
             {
-                "id": "openai:tts-one",
-                "provider_id": "openai",
+                "id": "google:tts-one",
+                "provider_id": "google",
                 "display_name": "TTS",
                 "model_kind": "tts",
             },
@@ -632,11 +647,12 @@ def test_build_policy_snapshot_and_channel_list_voice_capabilities(
 
     wid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     CredentialStore(tmp_path, wid, _test_secrets={}).set_api_key("openai", "sk")
+    CredentialStore(tmp_path, wid, _test_secrets={}).set_api_key("google", "g")
 
     prefs = WorkspacePreferences.model_validate(
         {
             "llm": {"default_stt": "openai:stt-one"},
-            "voice": {"profiles": {"v1": {"label": "V1", "model": "openai:tts-one", "voice": "sage"}}},
+            "voice": {"profiles": {"v1": {"label": "V1", "model": "google:tts-one", "voice": "kore"}}},
         }
     )
     prefs.media = MediaPreferences(input=ModalityFlags(voice=True), output=ModalityFlags(voice=True))

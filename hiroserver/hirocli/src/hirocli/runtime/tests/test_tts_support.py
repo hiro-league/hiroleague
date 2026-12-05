@@ -9,23 +9,12 @@ from hirocli.runtime.agent_graph.nodes.tts_support import (
     REPLY_AUDIO_MEDIA_TYPE,
     build_tts_attachment_and_payload,
     build_tts_usage,
-    metered_text,
 )
 from hirocli.services.voice.kit import Speech
 
 
 def _profile(provider: str = "google", model: str = "gemini-3.8-flash-tts", style: str = "warm tone"):
     return SimpleNamespace(provider=provider, model_name=model, voice="kore", style=style)
-
-
-def test_metered_text_prefixes_openai_mini_tts_with_instructions() -> None:
-    assert (
-        metered_text("openai", "gpt-4o-mini-tts", "Speak warmly", "hello")
-        == "Speak warmly\nhello"
-    )
-    assert metered_text("openai", "gpt-4o-mini-tts", None, "hello") == "hello"
-    assert metered_text("openai", "tts-1", "Speak warmly", "hello") == "hello"
-    assert metered_text("fake", "gpt-4o-mini-tts", "Speak warmly", "hello") == "hello"
 
 
 def test_build_tts_usage_reads_the_speech_tokens() -> None:
@@ -36,16 +25,6 @@ def test_build_tts_usage_reads_the_speech_tokens() -> None:
     assert usage["tts_audio_tokens"] == 370
     assert usage["tts_audio_seconds"] == 1.5
     assert usage["input_tokens"] > 0
-
-
-def test_build_tts_usage_openai_estimate_shape() -> None:
-    # OpenAI reports no usage: services/voice estimates text tokens, no audio tokens.
-    speech = Speech(b"", 24000, 0.8, None, False, tokens_in=3)
-    usage = build_tts_usage(speech, provider="openai", model="gpt-4o-mini-tts", style="calm", text="spoken")
-
-    assert usage["tts_text_tokens"] == 3
-    assert usage["tts_audio_tokens"] is None
-    assert usage["tts_audio_seconds"] == 0.8
 
 
 def test_build_tts_attachment_and_payload() -> None:

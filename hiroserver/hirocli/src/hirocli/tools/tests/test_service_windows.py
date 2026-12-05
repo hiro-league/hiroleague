@@ -61,7 +61,7 @@ def elevated(monkeypatch, windows):
 
     def fake_door(home, core_python):
         calls.append(("front_door", home, core_python))
-        return door.FrontDoorSetup(admin=door.WINDOWS_ADMIN, program=str(home / "caddy" / "caddy.exe"),
+        return door.FrontDoorSetup(admin=door.socket_admin(home), program=str(home / "caddy" / "caddy.exe"),
                                    service="hiro-caddy", account=r"NT SERVICE\hiro-caddy",
                                    firewall=[door.RULE_CADDY, door.RULE_NAMES])
 
@@ -71,6 +71,8 @@ def elevated(monkeypatch, windows):
         lambda spec, folder, *, downloads: calls.append(("register", spec, folder, downloads)),
     )
     monkeypatch.setattr(service_windows, "grant_read", lambda path, *, service_id: calls.append(("grant_read", path)))
+    monkeypatch.setattr(door, "allow_core_windows",
+                        lambda home, service_id: calls.append(("allow_core", home, service_id)))
     monkeypatch.setattr(
         service_windows, "lock_folder",
         lambda path, *, service_id, service_rights: calls.append(("lock_data", path, service_id, service_rights)),
@@ -176,7 +178,7 @@ def test_install_registers_then_locks_the_data_then_starts(elevated) -> None:
     steps = [c[0] for c in elevated]
     assert steps == [
         "disk", "disk", "lock_program", "release", "uv", "cpp_runtime", "front_door", "register", "grant_read",
-        "lock_data", "lock_data", "secrets", "lock_secrets", "start",
+        "allow_core", "lock_data", "lock_data", "secrets", "lock_secrets", "start",
     ]
     assert elevated[3] == ("release", r"C:\hiro\env4\hiroleague\hiroserver\hiroleague")
     # The service core's own uv, in the home: it installs a channel with it before any app is installed.
@@ -186,15 +188,17 @@ def test_install_registers_then_locks_the_data_then_starts(elevated) -> None:
     assert result.cpp_runtime.startswith("installed now")
     # The front door's firewall rule for names follows the release's own Python; the core is given its address.
     assert elevated[6] == ("front_door", HOME, HOME / "python" / "cpython-3.12" / "python.exe")
-    assert elevated[7][1].environment["HIRO_FRONT_DOOR"] == "127.0.0.1:18079"
+    assert elevated[7][1].environment["HIRO_FRONT_DOOR"] == f"unix/{(HOME / 'caddy' / 'run' / 'admin.sock').as_posix()}"
     # Its WinSW goes through the machine's downloads folder, where each app's service then finds it
     assert elevated[7][3] == HOME / "cache" / "downloads"
     # The account exists only once registered, so it is given the program and the data after, and it starts last.
     assert elevated[8] == ("grant_read", HOME)
-    assert elevated[9] == ("lock_data", HOME / "data", "hiro", "M")
+    # The front door's admin socket: the core's account may open it once that account exists, before it starts
+    assert elevated[9] == ("allow_core", HOME, "hiro")
+    assert elevated[10] == ("lock_data", HOME / "data", "hiro", "M")
     # Its channels' programs go in the home, which it may change: never its account's own profile (Nov 27, 2026)
-    assert elevated[10] == ("lock_data", HOME / "channels", "hiro", "M")
-    assert elevated[12] == ("lock_secrets", HOME / "hiro.env")
+    assert elevated[11] == ("lock_data", HOME / "channels", "hiro", "M")
+    assert elevated[13] == ("lock_secrets", HOME / "hiro.env")
     assert result.front_door == "hiro-caddy" and result.firewall == [door.RULE_CADDY, door.RULE_NAMES]
     assert result.manager == "winsw"
     assert result.user == r"NT SERVICE\hiro"

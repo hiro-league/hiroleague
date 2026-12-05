@@ -16,7 +16,8 @@ export type VoiceProfileFields = {
   voice: string;
   voice_label: string;
   style: string;
-  speed: number;
+  /** USD a day; past it the profile's clips are refused until midnight. null = no limit. */
+  max_cost_day: number | null;
 };
 
 /** One row of `GET /voice/profiles`. */
@@ -24,7 +25,7 @@ export type VoiceProfileRow = VoiceProfileFields & {
   id: string;
   provider: string;
   line: string;
-  /** Google still has the voice; null when not checked (OpenAI, or the list unreadable). */
+  /** Google still has the voice; null when not checked (the list unreadable). */
   voice_ok: boolean | null;
   used_by: string[]; // voice use keys, "home:speak"
 };
@@ -44,7 +45,6 @@ export type GeminiVoice = {
 
 export type VoiceCatalog = {
   models: { id: string; provider: string; name: string; key_set: boolean }[];
-  openai_voices: string[];
   common_tags: string[];
   tag_groups: Record<string, string[]>;
   max_chars: number;

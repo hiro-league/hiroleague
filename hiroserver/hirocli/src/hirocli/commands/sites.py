@@ -4,7 +4,6 @@ front door at once; with none running, the core serves it at its next start."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Optional
 
 import typer
@@ -21,20 +20,12 @@ _WORKSPACE_HELP = "Workspace name (default: registry default)."
 
 def _change(tool_name: str, params: dict[str, Any], workspace: str | None) -> tuple[Any, bool]:
     """Run the change in the running core when there is one, else here; (the result, it was live)."""
-    from hiro_commons.process import is_running, read_pid
+    from ..domain.workspace_server_client import run_tool_where
+    from ..tools.sites import SitesAddTool, SitesRemoveTool
 
-    from ..constants import PID_FILENAME
-    from ..domain.workspace import resolve_workspace
-    from ..domain.workspace_server_client import post_invoke_sync
-    from ..tools.sites import SitesAddTool, SitesChangeResult, SitesRemoveTool
-
-    entry, _ = resolve_workspace(workspace)
-    workspace_path = Path(entry.path)
-    if is_running(read_pid(workspace_path, PID_FILENAME)):
-        out = post_invoke_sync(workspace_path, tool_name, {**params, "workspace": entry.id})
-        return SitesChangeResult(**out), True
     tool = SitesAddTool() if tool_name == "sites_add" else SitesRemoveTool()
-    return tool.execute(**params, workspace=workspace), False
+    ran = run_tool_where(tool, **params, workspace=workspace)
+    return ran.result, ran.live
 
 
 def register(sites_app: typer.Typer, console: Console) -> None:

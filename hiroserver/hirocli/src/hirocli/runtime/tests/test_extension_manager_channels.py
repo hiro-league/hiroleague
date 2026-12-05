@@ -33,6 +33,7 @@ from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.config import Config
 from hirocli.domain.extensions import KIND_APP, KIND_CHANNEL, list_paired_extensions, start_extension_pairing
 from hirocli.runtime.extension_manager import ChannelCallError, ExtensionManager
+from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.request_handler import RequestHandler
 
 CHANNELS_ONLY = frozenset({KIND_CHANNEL})
@@ -94,6 +95,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, list[dict[str, 
         stop_event=asyncio.Event(),
         device_names=SimpleNamespace(resolve=lambda device_id: device_id),
         log_dir=workspace / "logs",
+        part_health=PartHealth(workspace),
     )
     manager = ExtensionManager(ctx, RequestHandler(ctx))  # type: ignore[arg-type]
     chat: list[dict[str, Any]] = []
@@ -295,9 +297,10 @@ class _Starter:
     def running(self, name: str) -> bool:
         return any(started == name for started, _ in self.started)
 
-    def start(self, cfg: ChannelConfig, pairing_code: str) -> None:
+    def start(self, cfg: ChannelConfig, pairing_code: str) -> SimpleNamespace:
         time.sleep(self.takes_s)  # CreateProcess waiting for a scan of a never-run .exe
         self.started.append((cfg.name, threading.get_ident()))
+        return SimpleNamespace(poll=lambda: None, returncode=None)  # a process that runs on
 
 
 def test_a_plugin_starts_off_the_loop_and_two_activates_start_it_once(tmp_path: Path) -> None:

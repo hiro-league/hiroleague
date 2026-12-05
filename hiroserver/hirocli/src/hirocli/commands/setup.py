@@ -16,11 +16,9 @@ from typing import Any, Optional
 import typer
 from hiro_channel_sdk.offers import FIELD_SECRET, PICKED_KINDS, SETUP_NEEDED
 from hiro_commons.log import Logger
-from hiro_commons.process import is_running, read_pid
 from rich.console import Console
 from rich.table import Table
 
-from ..constants import PID_FILENAME
 from ..domain.workspace import WorkspaceError, resolve_workspace
 
 log = Logger.get("CLI.SETUP")
@@ -38,23 +36,16 @@ def _workspace(console: Console, workspace: str | None) -> tuple[str, Path]:
     return entry.id, Path(entry.path)
 
 
-def _running(path: Path) -> bool:
-    return is_running(read_pid(path, PID_FILENAME))
-
-
-def _call(console: Console, path: Path, tool: str, params: dict[str, Any]) -> dict[str, Any]:
+def _call(console: Console, tool: str, params: dict[str, Any]) -> dict[str, Any]:
     """The setup tool, through the running Hiro when it runs (so its apps answer too), else here."""
     from dataclasses import asdict
 
-    from ..domain.workspace_server_client import post_invoke_sync
+    from ..domain.workspace_server_client import run_tool
     from ..services.setup.core_items import SetupError
     from ..tools.setup_items import SetupFillTool, SetupListTool
 
     try:
-        if _running(path):
-            return post_invoke_sync(path, tool, params)
-        local = SetupListTool() if tool == "setup_list" else SetupFillTool()
-        return asdict(local.execute(**params))
+        return asdict(run_tool(SetupListTool() if tool == "setup_list" else SetupFillTool(), **params))
     except (SetupError, WorkspaceError, RuntimeError) as exc:  # their words are for people
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1) from exc
@@ -167,7 +158,7 @@ def register(setup_app: typer.Typer, console: Console) -> None:
         if ctx.invoked_subcommand is not None:
             return
         wid, path = _workspace(console, workspace)
-        _print_list(console, _call(console, path, "setup_list", {"workspace": wid}))
+        _print_list(console, _call(console, "setup_list", {"workspace": wid}))
 
     @setup_app.command("fill")
     def setup_fill(
@@ -178,7 +169,7 @@ def register(setup_app: typer.Typer, console: Console) -> None:
     ) -> None:
         """Fill one setup item: each value is checked, and saved only when every check passes."""
         wid, path = _workspace(console, workspace)
-        found = _find(console, _call(console, path, "setup_list", {"workspace": wid}), item, app)
+        found = _find(console, _call(console, "setup_list", {"workspace": wid}), item, app)
         if not found["fields"]:
             console.print(f"{found['title']} is set on its page in the admin: {found['link']['path']}")
             raise typer.Exit(1)
@@ -192,7 +183,7 @@ def register(setup_app: typer.Typer, console: Console) -> None:
                 continue  # nothing to pick for what was given (a provider with no listening model)
             values[f["key"]] = _ask(console, f, options)
         log.info("hiro setup fill", item=item, app=app or CORE)  # never the values
-        out = _call(console, path, "setup_fill", {"item": item, "values": values, "app": app, "workspace": wid})
+        out = _call(console, "setup_fill", {"item": item, "values": values, "app": app, "workspace": wid})
         if not out["saved"]:
             label = fields.get(out["field"], {}).get("label", out["field"])
             console.print(f"[red]Not saved.[/red] {label}: {out['fix']}")

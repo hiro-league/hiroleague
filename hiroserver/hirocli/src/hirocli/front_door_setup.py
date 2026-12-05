@@ -11,8 +11,10 @@ that it brings back its last configuration by itself (``--resume``, its autosave
 - **Linux:** account ``hiro-caddy``; admin API on ``/run/hiro-caddy/admin.sock``, which the core's account opens
   through the ``hiro-caddy`` group the setup adds it to; port 80 through ``CAP_NET_BIND_SERVICE`` in Caddy's unit
   alone; no firewall rule. avahi, which announces the names on the LAN, installed with apt when it's missing.
-- **Windows:** account ``NT SERVICE\\hiro-caddy`` under WinSW; admin API on ``127.0.0.1:18079`` (Caddy takes no
-  socket on Windows); port 80 needs no right; firewall rules for TCP 80 (caddy.exe) and UDP 5353 (the core's Python).
+- **Windows:** account ``NT SERVICE\\hiro-caddy`` under WinSW; admin API on a unix socket in the Hiro home
+  (``caddy\\run\\admin.sock``), whose folder only Caddy's account, the core's (``NT SERVICE\\hiro``), SYSTEM and the
+  administrators may open; port 80 needs no right; firewall rules for TCP 80 (caddy.exe) and UDP 5353 (the core's
+  Python).
 - **Mac (untried):** the core's account; admin API on an owner-only socket in the Hiro home; port 80 needs no root
   since Mojave; no firewall rule.
 """
@@ -20,6 +22,7 @@ that it brings back its last configuration by itself (``--resume``, its autosave
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import shutil
 import subprocess
@@ -32,6 +35,7 @@ from hiro_commons.systemd_service import ServiceError, ServiceUser, quote_exec_a
 
 from .caddy_release import CADDY_VERSION, fetch_caddy
 from .domain.front_door import initial_config, parse_admin
+from .runtime.unix_socket import SUN_PATH_MAX, too_long
 
 log = Logger.get("CLI.FRONT_DOOR")
 
@@ -240,7 +244,6 @@ def uninstall_linux() -> bool:
 # Windows: under WinSW like the core, its own virtual account, two firewall rules
 # ---------------------------------------------------------------------------
 
-WINDOWS_ADMIN = "127.0.0.1:18079"  # below the workspaces' ports (18080 and up)
 RULE_CADDY = "Hiro League front door (Caddy, TCP 80)"
 RULE_NAMES = "Hiro League names (the core, UDP 5353)"
 
@@ -261,8 +264,9 @@ def install_windows(home: Path, core_python: Path) -> FrontDoorSetup:
 
     caddy_home = home / "caddy"
     program = fetch_caddy(caddy_home, downloads=shared_downloads(home))
+    admin = socket_admin(home)
     initial = caddy_home / "initial.json"
-    _write(initial, initial_config(parse_admin(WINDOWS_ADMIN)))
+    _write(initial, initial_config(parse_admin(admin)))
     spec = WinswSpec(
         id=SERVICE,
         name=DESCRIPTION,
@@ -278,16 +282,45 @@ def install_windows(home: Path, core_python: Path) -> FrontDoorSetup:
     # The account exists from here on: it reads its program and its WinSW (home\service), as the core's account does,
     # and only it (and administrators) touch its state. The data folder and secrets file keep their own permissions.
     grant_read(home, service_id=SERVICE)
-    for folder in (caddy_home / "config", caddy_home / "data", caddy_home / "logs"):
+    # run\ holds the admin socket: the core's account is let in once it exists (allow_core_windows)
+    for folder in (caddy_home / "config", caddy_home / "data", caddy_home / "logs", caddy_home / "run"):
         folder.mkdir(parents=True, exist_ok=True)
         lock_folder(folder, service_id=SERVICE, service_rights="M")
+    _forget_other_admin(caddy_home / "config", admin)
     _netsh_rule(RULE_CADDY, program, "TCP", 80)
     _netsh_rule(RULE_NAMES, core_python, "UDP", 5353)
     start_service(SERVICE)
     log.info("✅ Front door installed — HiroServer · service", service=SERVICE, version=CADDY_VERSION,
              python=str(core_python))
-    return FrontDoorSetup(admin=WINDOWS_ADMIN, program=str(program), service=SERVICE,
+    return FrontDoorSetup(admin=admin, program=str(program), service=SERVICE,
                           account=spec.account, firewall=[RULE_CADDY, RULE_NAMES])
+
+
+def allow_core_windows(home: Path, core_service_id: str) -> None:
+    """Let the core's account open Caddy's admin socket (Windows asks for write access to connect), once its service
+    exists: the socket Caddy already made takes the grant too."""
+    from hiro_commons.winsw_service import grant_change
+
+    grant_change(home / "caddy" / "run", service_id=core_service_id)
+
+
+def _forget_other_admin(config_home: Path, admin: str) -> None:
+    """Caddy resumes its autosave before ``initial.json``: an autosave whose admin API listens on another address
+    would keep the API where the core doesn't look. It goes (Caddy's service is stopped here), and the core loads the
+    names again at its start."""
+    autosave = config_home / "caddy" / "autosave.json"
+    try:
+        listen = json.loads(autosave.read_text(encoding="utf-8")).get("admin", {}).get("listen")
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, AttributeError) as exc:  # unreadable: start from initial.json, said in the log
+        log.warning("⚠️ Front door — Caddy's autosave can't be read; it starts from its first configuration",
+                    error=str(exc))
+        listen = None
+    if listen != admin:
+        autosave.unlink(missing_ok=True)
+        log.info("Front door — Caddy's autosave had another admin address; the core loads the names again",
+                 had=str(listen), now=admin)
 
 
 def uninstall_windows() -> bool:
@@ -308,9 +341,17 @@ def uninstall_windows() -> bool:
 MAC_LABEL = "com.hiroleague.caddy"
 
 
-def mac_admin(home: Path) -> str:
-    # Owner-only, Caddy's default: Caddy runs as the core's own account here.
-    return f"unix/{(home / 'caddy' / 'run' / 'admin.sock').as_posix()}"
+def socket_admin(home: Path) -> str:
+    """Caddy's admin socket in the Hiro home (Windows, Mac), written with forward slashes (Caddy takes them on
+    Windows too). Its folder keeps others out: on a Mac the core's own account alone (Caddy runs as it, and the socket
+    is owner-only, Caddy's default); on Windows Caddy's account and the core's."""
+    path = (home / "caddy" / "run" / "admin.sock").as_posix()
+    if too_long(path):
+        raise ServiceError(
+            f"The Hiro home's path is too long for the front door's socket ({path}: at most {SUN_PATH_MAX - 1} "
+            "characters). Install Hiro in a shorter folder."
+        )
+    return f"unix/{path}"
 
 
 def install_mac(core_user: ServiceUser, home: Path) -> FrontDoorSetup:
@@ -322,7 +363,7 @@ def install_mac(core_user: ServiceUser, home: Path) -> FrontDoorSetup:
 
     caddy_home = home / "caddy"
     program = fetch_caddy(caddy_home, downloads=shared_downloads(home))
-    admin = mac_admin(home)
+    admin = socket_admin(home)
     initial = caddy_home / "initial.json"
     _write(initial, initial_config(parse_admin(admin)))
     for folder in (caddy_home / "config", caddy_home / "data", caddy_home / "run", caddy_home / "logs"):

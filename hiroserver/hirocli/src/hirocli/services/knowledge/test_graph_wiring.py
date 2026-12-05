@@ -11,6 +11,7 @@ from hiro_memory.testing import FakeKnowledgeRetriever, knowledge_hit
 
 import hirocli.services.knowledge.graph_wiring as graph_wiring_module
 from hirocli.domain.preferences import ResolvedModel, WorkspacePreferences
+from hirocli.services.ai_ask.gate import Payer
 from hirocli.services.knowledge.graph_wiring import knowledge_graph_config, knowledge_settings
 
 
@@ -78,28 +79,19 @@ def test_rewrite_model_reports_structured_output_from_the_catalog(
     assert model.structured_output is expected
 
 
-def test_answering_model_builds_through_the_model_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_answering_model_builds_through_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple] = []
-    monkeypatch.setattr(graph_wiring_module, "resolve_knowledge_answering_llm", lambda *_a, **_k: _resolved())
+    resolved = _resolved()
+    monkeypatch.setattr(graph_wiring_module, "resolve_knowledge_answering_llm", lambda *_a, **_k: resolved)
     monkeypatch.setattr(
-        graph_wiring_module, "create_chat_model", lambda model_id, **kwargs: calls.append((model_id, kwargs)) or "m"
+        graph_wiring_module,
+        "chat_model_for",
+        lambda ws, spec, use, **kwargs: calls.append((ws, spec, use, kwargs)) or "m",
     )
     config = knowledge_graph_config(FakeKnowledgeRetriever(), WorkspacePreferences(), tmp_path, workspace_id="ws")
     model = config.answering_model()
     assert model is not None and model.build() == "m"
-    assert calls == [
-        (
-            "google:gemini-3-flash-preview",
-            {
-                "workspace_path": tmp_path,
-                "workspace_id": "ws",
-                "temperature": 0.0,
-                "max_tokens": 1024,
-                "thinking": "low",
-                "num_ctx": None,
-            },
-        )
-    ]
+    assert calls == [(tmp_path, resolved, "knowledge", {"workspace_id": "ws"})]
 
 
 @pytest.mark.asyncio
@@ -122,7 +114,14 @@ async def test_reranker_comes_from_the_rerank_profile(tmp_path: Path) -> None:
     assert reranker is not None and reranker.model_id == "local:ms-marco-multibert-l-12"
     await reranker.rerank("q", [knowledge_hit()], 4)
     assert calls == [
-        {"query": "q", "model_id": "local:ms-marco-multibert-l-12", "top_n": 4, "device": "cpu", "workspace_id": "ws"}
+        {
+            "query": "q",
+            "model_id": "local:ms-marco-multibert-l-12",
+            "top_n": 4,
+            "payer": Payer("knowledge", "rerank", "r", "R"),
+            "device": "cpu",
+            "workspace_id": "ws",
+        }
     ]
 
 

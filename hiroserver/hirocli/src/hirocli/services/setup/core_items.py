@@ -39,9 +39,10 @@ from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
-from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences, save_preferences
+from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences
 from ...domain.preferences.jobs import preset_profile, unique_profile_id
 from ...domain.preferences.resolvers import resolve_graphiti_embedder_model
+from ...runtime.preferences_runtime import preferences_runtime_for
 from .key_check import CHECKS, check_key
 
 log = Logger.get("SETUP")
@@ -113,11 +114,14 @@ def _save_owner(ctx: Context, values: dict[str, str]) -> SetupSaved:
         words = str(exc)
         field = "password" if "password" in words.lower() else "sign_in" if "sign" in words.lower() else "name"
         return refused(field, words)
-    prefs = load_preferences(ctx.path)
-    if not prefs.memory.user_name:  # set once: memory keeps everything it learns under this name
-        prefs.memory.user_name = values["name"]
-        save_preferences(ctx.path, prefs)
+    # Through the preferences' one writer (the running core's copy, under its lock): a save made meanwhile is kept.
+    preferences_runtime_for(ctx.path).change(lambda prefs: _name_memory(prefs, values["name"]))
     return SetupSaved(saved=True, done=True)
+
+
+def _name_memory(prefs: WorkspacePreferences, name: str) -> None:
+    if not prefs.memory.user_name:  # set once: memory keeps everything it learns under this name
+        prefs.memory.user_name = name
 
 
 # --- the AI key, with Hiro's chat model and memory's model picked from it ---------------------------------------------
@@ -234,7 +238,23 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
     item). None leaves that one as it is. The one save for the AI item (``hiro setup``) and the welcome wizard's
     models screen. Memory's model is picked once: a memory that has one keeps it (the caller checks first,
     ``memory_locked``)."""
-    prefs = load_preferences(ctx.path)
+    # One change through the preferences' one writer (the running core's copy, under its lock): a save made between
+    # this read and this write is kept.
+    said, listen, memory_on = preferences_runtime_for(ctx.path).change(
+        lambda prefs: _set_models_on(prefs, chat, listen, memory))
+    words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
+    words += "."
+    if not listen:
+        words += " It won't understand voice messages for now."
+    if not memory_on:
+        words += " Memory is off for now."
+    return f"{words} You can change these on the Catalog page."
+
+
+def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
+                   memory: str | None) -> tuple[list[str], str, bool]:
+    """``set_models``' change, made on ``prefs``: (what was set, in words; the listening model now, '' = off; memory
+    on)."""
     _pick_chat(prefs, chat)
     said = [f"Hiro chats with {_model_name(chat)}"]
     if listen is not None:
@@ -253,14 +273,7 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
         said.append(f"remembers with {_model_name(memory)}")
     elif memory_on:
         said.append(f"remembers with {_model_name(resolve_graphiti_embedder_model(prefs) or memory or '')}")
-    save_preferences(ctx.path, prefs)
-    words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
-    words += "."
-    if not listen:
-        words += " It won't understand voice messages for now."
-    if not memory_on:
-        words += " Memory is off for now."
-    return f"{words} You can change these on the Catalog page."
+    return said, listen, memory_on
 
 
 def memory_locked(ctx: Context) -> str | None:

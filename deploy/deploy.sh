@@ -24,6 +24,8 @@
 #   HIRO_HOME           [/opt/hiroleague] where releases are installed; readable by the service's user
 #   HIRO_SERVICE        [hiro] the systemd service (hiro.service)
 #   HIRO_HEALTH_URL     [http://127.0.0.1:18080/status] the server's /status (first workspace's port)
+#   HIRO_HEALTH_TOKEN   [~/.local/share/hiro/workspaces/default/run/control.token] that workspace's control token,
+#                       new at each start: /status answers only a call that carries it
 #   HIRO_HEALTH_TIMEOUT [240] seconds to wait for it after a start
 #   HIRO_PYTHON         [3.12] Python version uv installs into
 #   HIRO_TORCH_BACKEND  [cpu] torch's build (uv's --torch-backend): cpu, or a GPU one (auto, cu130...)
@@ -34,11 +36,16 @@
 # Needs: uv, node + npm, curl; the sudoers line and the root helper from the deploy guide
 #   (hiro-docs mintdocs/build/local-build/server-deploy.mdx).
 set -euo pipefail
+# Fix: the push hook runs this with the login's umask (002 on Ubuntu), which left the releases, their Python and the
+# channels writable by the deploy user's group, so an account in that group could change the core's code (Simone,
+# Dec 5, 2026). What the deploy makes is writable by the deploy user alone, and readable by all.
+umask 022
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HIRO_HOME="${HIRO_HOME:-/opt/hiroleague}"
 HIRO_SERVICE="${HIRO_SERVICE:-hiro}"
 HIRO_HEALTH_URL="${HIRO_HEALTH_URL:-http://127.0.0.1:18080/status}"
+HIRO_HEALTH_TOKEN="${HIRO_HEALTH_TOKEN:-${HOME}/.local/share/hiro/workspaces/default/run/control.token}"
 HIRO_HEALTH_TIMEOUT="${HIRO_HEALTH_TIMEOUT:-240}"
 HIRO_PYTHON="${HIRO_PYTHON:-3.12}"
 HIRO_TORCH_BACKEND="${HIRO_TORCH_BACKEND:-cpu}"
@@ -161,6 +168,13 @@ switch_current() {  # $1 = release folder; atomic: a new link renamed over the o
   mv -Tf "${CURRENT}.new" "$CURRENT"
 }
 
+# The core's code, writable by the deploy user alone: the releases, their Python, uv and the channels, as earlier
+# deploys left them too (made under the login's group-writable umask). Only what this user owns: a dedicated service
+# user's own files in the channels (its uv cache) stay its own.
+if ! find "${HIRO_HOME}/releases" "${HIRO_HOME}/python" "${HIRO_HOME}/bin" "$CHANNELS" -user "$(id -u)"      -perm /022 ! -type l -exec chmod go-w {} +; then
+  say "warning: some of the core's code in ${HIRO_HOME} may still be writable by others (see find's words above)"
+fi
+
 # --- First deploy: no service yet -------------------------------------------------------------
 if ! "$SYSTEMCTL" cat "$UNIT" >/dev/null 2>&1; then
   switch_current "$RELEASE_DIR"
@@ -188,7 +202,10 @@ healthy() {  # polls /status until it answers "running": true, or the timeout
   local body
   while [ "$SECONDS" -lt "$deadline" ]; do
     # Body read whole first: with pipefail, `curl | grep -q` can fail on curl's broken pipe.
-    body="$(curl -fsS --max-time 5 "$HIRO_HEALTH_URL" 2>/dev/null || true)"
+    # The control token is read at each try (the new start writes its own) and handed to curl on its standard
+    # input, never as an argument (safety.md: no secret in a command's arguments on Simone).
+    body="$(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$HIRO_HEALTH_TOKEN" 2>/dev/null || true)" \
+            | curl -fsS --max-time 5 -K - "$HIRO_HEALTH_URL" 2>/dev/null || true)"
     if [[ "$body" =~ \"running\":\ *true ]]; then
       return 0
     fi

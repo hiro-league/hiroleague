@@ -604,7 +604,7 @@ async def test_answer_skips_call_model_when_no_results(
         llm_called.append(True)
         raise AssertionError("call_model should not run when retrieval returns no hits")
 
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", fail_create_chat_model)
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", fail_create_chat_model)
     prefs = WorkspacePreferences()
     ws = tmp_path / "workspace"
     graph = KnowledgeAgentGraph(LedgerSinkRef(workspace_ledger_sink(ws))).build(
@@ -641,7 +641,7 @@ async def test_answer_prompt_honors_citation_and_language_preferences(
 
     from hirocli.domain.preferences import ResolvedModel
 
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", fake_create_chat_model)
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", fake_create_chat_model)
     monkeypatch.setattr(
         graph_wiring_module,
         "resolve_knowledge_answering_llm",
@@ -770,7 +770,7 @@ async def test_rewrite_query_skips_when_model_lacks_structured_output(
     called: list[bool] = []
     _patch_rewrite_llm(monkeypatch, structured_output=False)
     monkeypatch.setattr(
-        graph_wiring_module, "create_chat_model", lambda *_a, **_k: called.append(True)
+        graph_wiring_module, "chat_model_for", lambda *_a, **_k: called.append(True)
     )
     graph = _rewrite_nodes(tmp_path)
     state = {
@@ -796,7 +796,7 @@ async def test_rewrite_query_applies_llm_rewrite(tmp_path: Path, monkeypatch: py
             return _FakeStructured()
 
     _patch_rewrite_llm(monkeypatch)
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", lambda *_a, **_k: _FakeModel())
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", lambda *_a, **_k: _FakeModel())
     graph = _rewrite_nodes(tmp_path)
     state = {
         "rewrite": True,
@@ -824,7 +824,7 @@ async def test_rewrite_query_blank_output_falls_back_to_normalized(
             return _FakeStructured()
 
     _patch_rewrite_llm(monkeypatch)
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", lambda *_a, **_k: _FakeModel())
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", lambda *_a, **_k: _FakeModel())
     graph = _rewrite_nodes(tmp_path)
     state = {
         "rewrite": True,
@@ -859,7 +859,7 @@ async def test_rewrite_query_falls_back_when_structured_output_unparsable(
             return _FakeStructured()
 
     _patch_rewrite_llm(monkeypatch)
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", lambda *_a, **_k: _FakeModel())
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", lambda *_a, **_k: _FakeModel())
     graph = _rewrite_nodes(tmp_path)
     state = {
         "rewrite": True,
@@ -877,7 +877,7 @@ async def test_rewrite_query_falls_back_on_model_error(
         raise RuntimeError("provider down")
 
     _patch_rewrite_llm(monkeypatch)
-    monkeypatch.setattr(graph_wiring_module, "create_chat_model", boom)
+    monkeypatch.setattr(graph_wiring_module, "chat_model_for", boom)
     graph = _rewrite_nodes(tmp_path)
     state = {
         "rewrite": True,

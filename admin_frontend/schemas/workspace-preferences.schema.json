@@ -213,6 +213,73 @@
       "title": "AiProfile",
       "type": "object"
     },
+    "ChannelsPreferences": {
+      "description": "The channel parts: the hand-over of a reply, and restarting a part that stopped.",
+      "properties": {
+        "send_time_limit_s": {
+          "advanced": true,
+          "default": 30,
+          "description": "A reply a channel doesn't take in this time is not sent again, since it may have arrived.",
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Reply hand-over limit (s)",
+          "type": "integer"
+        },
+        "restart_first_s": {
+          "advanced": true,
+          "default": 1,
+          "description": "The devices channel and the gateway. The wait doubles at each restart in a row.",
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Restart: first wait (s)",
+          "type": "integer"
+        },
+        "restart_longest_s": {
+          "advanced": true,
+          "default": 60,
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "Restart: longest wait (s)",
+          "type": "integer"
+        },
+        "slow_restart_first_s": {
+          "advanced": true,
+          "default": 30,
+          "description": "A channel that logs in to an outside service at each start, such as WhatsApp.",
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "WhatsApp restart: first wait (s)",
+          "type": "integer"
+        },
+        "slow_restart_longest_s": {
+          "advanced": true,
+          "default": 600,
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "WhatsApp restart: longest wait (s)",
+          "type": "integer"
+        },
+        "restarts_before_giving_up": {
+          "advanced": true,
+          "default": 5,
+          "description": "Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Restarts before giving up",
+          "type": "integer"
+        }
+      },
+      "title": "ChannelsPreferences",
+      "type": "object",
+      "required": [
+        "send_time_limit_s",
+        "restart_first_s",
+        "restart_longest_s",
+        "slow_restart_first_s",
+        "slow_restart_longest_s",
+        "restarts_before_giving_up"
+      ]
+    },
     "ChatPreferences": {
       "description": "Chat-answering behavior (the chat model answers; not the Ask knowledge answerer).",
       "properties": {
@@ -240,6 +307,42 @@
           "title": "Enable agent tools in chat",
           "type": "boolean"
         },
+        "tools_off": {
+          "description": "Hiro's tools switched off: Hiro never uses them.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools turned off",
+          "type": "array",
+          "writeWhole": true
+        },
+        "max_tool_rounds": {
+          "advanced": true,
+          "default": 10,
+          "description": "How many times one answer may use tools before Hiro answers with what it has.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Tool rounds per turn",
+          "type": "integer"
+        },
+        "turn_time_limit_s": {
+          "advanced": true,
+          "default": 120,
+          "description": "Seconds Hiro may take to reply before the turn is stopped and the person is told.",
+          "maximum": 1800,
+          "minimum": 10,
+          "title": "Time limit per answer (s)",
+          "type": "integer"
+        },
+        "answer_window_min": {
+          "advanced": true,
+          "default": 10,
+          "description": "An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
+          "maximum": 1440,
+          "minimum": 1,
+          "title": "Answer messages sent within (min)",
+          "type": "integer"
+        },
         "preferred_answering_language": {
           "default": "en",
           "title": "Preferred Answering Language",
@@ -253,6 +356,10 @@
         "max_messages",
         "cite_sources",
         "tools_enabled",
+        "tools_off",
+        "max_tool_rounds",
+        "turn_time_limit_s",
+        "answer_window_min",
         "preferred_answering_language"
       ]
     },
@@ -303,11 +410,26 @@
           "minLength": 3,
           "title": "Model",
           "type": "string"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
         "label",
-        "model"
+        "model",
+        "max_cost_day"
       ],
       "title": "EmbeddingProfile",
       "type": "object"
@@ -568,6 +690,20 @@
           ],
           "default": null,
           "title": "Seed"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "title": "ImageProfile",
@@ -580,7 +716,8 @@
         "size",
         "style_prefix",
         "style_suffix",
-        "seed"
+        "seed",
+        "max_cost_day"
       ]
     },
     "KnowledgeAnsweringPreferences": {
@@ -1378,12 +1515,27 @@
           ],
           "default": null,
           "title": "Device"
+        },
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
         "label",
         "model",
-        "device"
+        "device",
+        "max_cost_day"
       ],
       "title": "RerankProfile",
       "type": "object"
@@ -1540,12 +1692,19 @@
           "title": "Style",
           "type": "string"
         },
-        "speed": {
-          "default": 1.0,
-          "maximum": 4.0,
-          "minimum": 0.25,
-          "title": "Speed",
-          "type": "number"
+        "max_cost_day": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "USD a day",
+          "title": "Cost per day (USD)"
         }
       },
       "required": [
@@ -1554,7 +1713,7 @@
         "voice",
         "voice_label",
         "style",
-        "speed"
+        "max_cost_day"
       ],
       "title": "VoiceProfile",
       "type": "object"
@@ -1563,7 +1722,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 5,
+      "default": 6,
       "readOnly": true,
       "title": "Version",
       "type": "integer"
@@ -1585,6 +1744,9 @@
     },
     "chat": {
       "$ref": "#/$defs/ChatPreferences"
+    },
+    "channels": {
+      "$ref": "#/$defs/ChannelsPreferences"
     },
     "image_profiles": {
       "additionalProperties": {
@@ -1618,6 +1780,7 @@
     "knowledge",
     "graph",
     "chat",
+    "channels",
     "image_profiles",
     "ai",
     "voice",

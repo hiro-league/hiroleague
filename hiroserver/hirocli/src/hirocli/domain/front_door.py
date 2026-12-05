@@ -10,15 +10,19 @@ listener included, so every load carries the same admin block: a load without on
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 
 from .site_names import DEFAULT_DOMAIN, Site
 
 # What `hiro service install` gives the core's service (HIRO_FRONT_DOOR): Caddy's admin address as Caddy writes it.
-# Linux and Mac: a unix socket only Caddy's and the core's accounts open; Windows: loopback (Caddy takes no socket
-# there, and Python has no AF_UNIX on Windows), where Caddy checks the Host of every call.
+# A unix socket on every system, in a folder only Caddy's and the core's accounts open: a loopback port would be open
+# to every program on the machine, which could point hiro.local at itself. Caddy takes a socket on Windows too, and
+# the core reaches it there through runtime/unix_socket.py.
 ENV_FRONT_DOOR = "HIRO_FRONT_DOOR"
 _UNIX = "unix/"
+# An absolute path: /run/... (Linux, Mac) or C:/... (Windows, written with forward slashes)
+_ABSOLUTE = re.compile(r"^(/.|[A-Za-z]:/.)")
 
 
 class FrontDoorAddressError(ValueError):
@@ -27,32 +31,24 @@ class FrontDoorAddressError(ValueError):
 
 @dataclass(frozen=True)
 class AdminAddress:
-    """Where Caddy's admin API listens: ``caddy`` as its admin block writes it, and how the core reaches it."""
+    """Where Caddy's admin API listens: ``caddy`` as its admin block writes it, and ``socket`` the path the core
+    connects to."""
 
     caddy: str
-    socket: str = ""  # a unix socket's path
-    host_port: str = ""  # 127.0.0.1:18079
-
-    @property
-    def base_url(self) -> str:
-        # Over a socket the host is a name only; Caddy checks a loopback listener's Host against its origins.
-        return f"http://{self.host_port}" if self.host_port else "http://localhost"
+    socket: str
 
 
 def parse_admin(text: str) -> AdminAddress:
-    """``unix//run/hiro-caddy/admin.sock|0660`` or ``127.0.0.1:18079``; anything else raises FrontDoorAddressError."""
+    """``unix//run/hiro-caddy/admin.sock|0660`` or ``unix/C:/ProgramData/HiroLeague/caddy/run/admin.sock``; anything
+    else raises FrontDoorAddressError."""
     value = (text or "").strip()
     if value.startswith(_UNIX):
         path = value[len(_UNIX):].split("|", 1)[0]
-        if path.startswith("/") and len(path) > 1:
+        if _ABSOLUTE.match(path):
             return AdminAddress(caddy=value, socket=path)
-    else:
-        host, sep, port = value.rpartition(":")
-        if sep and host in ("127.0.0.1", "localhost") and port.isdigit() and 1 <= int(port) <= 65535:
-            return AdminAddress(caddy=value, host_port=value)
     raise FrontDoorAddressError(
-        f"The front door's address “{text}” is neither a unix socket (unix//path) nor a loopback port "
-        "(127.0.0.1:port). Run `hiro service install` again."
+        f"The front door's address “{text}” isn't a unix socket (unix//path, or unix/C:/path on Windows). "
+        "Run `hiro service install` again."
     )
 
 

@@ -19,6 +19,8 @@ from hiro_commons.constants.storage import DATA_DB_FILENAME, DATA_DIR, DB_DIR, M
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import utc_iso, utc_now
 
+from .db import use_wal
+
 log = Logger.get("DATA_STORE")
 
 _initialized: set[str] = set()
@@ -198,6 +200,7 @@ def ensure_data_db(workspace_path: Path) -> None:
 
     db = str(data_db_path(workspace_path))
     with sqlite3.connect(db) as conn:
+        use_wal(conn)
         # SQLite needs foreign_keys=ON per-connection; without it the
         # ON DELETE CASCADE on message_attachments(message_pk) is a no-op.
         # Other connections (see conversation_channel.delete_channel) still
@@ -244,7 +247,12 @@ def ensure_data_db(workspace_path: Path) -> None:
 
 def _seed_defaults(conn: sqlite3.Connection, workspace_path: Path) -> None:
     """Create default user and default channel if they don't exist."""
+    from .character import default_character_id
+
     now = utc_iso(utc_now())
+    # Before the first write: seeding the characters copies folders and writes workspace.db, and data.db would stay
+    # locked for writes all that time.
+    character_id = default_character_id(workspace_path)
 
     # Default user
     conn.execute(
@@ -256,10 +264,6 @@ def _seed_defaults(conn: sqlite3.Connection, workspace_path: Path) -> None:
         "SELECT id FROM users WHERE name = ?", (_DEFAULT_USER_NAME,)
     ).fetchone()
     user_id = user_row[0]
-
-    from .character import default_character_id
-
-    character_id = default_character_id(workspace_path)
 
     # Default channel — linked to default user and default character (slug in workspace.db index)
     conn.execute(

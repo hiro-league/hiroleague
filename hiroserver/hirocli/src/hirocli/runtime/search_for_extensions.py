@@ -33,6 +33,7 @@ from ..domain.preferences import (
     resolve_knowledge_reranker_profile,
 )
 from ..services import fakes
+from ..services.ai_ask.gate import spending
 from ..services import search_profiles as search
 from .ai_for_extensions import _caller_name, refuse_undeclared
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
@@ -92,7 +93,9 @@ async def handle_ai_embed(params: dict[str, Any], ctx: RequestContext) -> dict[s
                                       fakes.PROFILE_NAME, 0))
     try:
         pid, profile = search.pick_embedding(ctx.server_ctx.preferences.current, use_key=use_key, profile_id=profile_id)
-        out = await asyncio.to_thread(search.embed, ctx.workspace_path, pid, profile, texts)
+        # The app spends (the AI gate counts each call under its use; the thread takes this context with it).
+        with spending(source=name, use=_text(params, "use", required=False).strip()):
+            out = await asyncio.to_thread(search.embed, ctx.workspace_path, pid, profile, texts)
     except search.SearchError as exc:
         log.warning(f"⚠️ Not embedded — {name} · {use_key or profile_id}", error=exc.message)
         raise RequestRefused(exc.code, exc.message) from exc
@@ -116,7 +119,8 @@ async def handle_ai_rerank(params: dict[str, Any], ctx: RequestContext) -> dict[
                                       fakes.PROFILE_NAME, 0))
     try:
         pid, profile = search.pick_rerank(ctx.server_ctx.preferences.current, use_key=use_key, profile_id=profile_id)
-        out = await asyncio.to_thread(search.rerank, ctx.workspace_path, pid, profile, query, documents, top_n)
+        with spending(source=name, use=_text(params, "use", required=False).strip()):
+            out = await asyncio.to_thread(search.rerank, ctx.workspace_path, pid, profile, query, documents, top_n)
     except search.SearchError as exc:
         log.warning(f"⚠️ Not reranked — {name} · {use_key or profile_id}", error=exc.message)
         raise RequestRefused(exc.code, exc.message) from exc

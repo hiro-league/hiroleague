@@ -4,10 +4,17 @@ configuration, and serving it: announced on the LAN and loaded into a fake Caddy
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ctypes
 import json
 import logging
+import os
+import shutil
+import socket
+import sys
+import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -43,9 +50,9 @@ from hirocli.domain.site_names import (
     served,
     taken_by_core,
 )
-from hirocli.runtime import lan_address
+from hirocli.runtime import lan_address, unix_socket
 from hirocli.runtime import site_names as runtime
-from hirocli.runtime.front_door import FrontDoor
+from hirocli.runtime.front_door import FrontDoor, FrontDoorError
 from hirocli.runtime.request_handler import RequestRefused
 from hirocli.tools import sites as sites_tools
 
@@ -232,19 +239,21 @@ def test_a_name_is_never_served_twice() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_admin_address_is_a_socket_or_a_loopback_port() -> None:
+def test_the_admin_address_is_a_socket_on_every_system() -> None:
+    """A loopback port is open to every program on the machine, which could point hiro.local at itself."""
     sock = parse_admin("unix//run/hiro-caddy/admin.sock|0660")
-    assert (sock.socket, sock.base_url) == ("/run/hiro-caddy/admin.sock", "http://localhost")
-    port = parse_admin("127.0.0.1:18079")
-    assert (port.host_port, port.base_url) == ("127.0.0.1:18079", "http://127.0.0.1:18079")
-    for bad in ("", "0.0.0.0:2019", "192.168.1.10:2019", "unix/relative.sock", "127.0.0.1:x"):
+    assert sock.socket == "/run/hiro-caddy/admin.sock"
+    windows = parse_admin("unix/C:/ProgramData/HiroLeague/caddy/run/admin.sock")
+    assert windows.socket == "C:/ProgramData/HiroLeague/caddy/run/admin.sock"
+    for bad in ("", "127.0.0.1:18079", "localhost:2019", "0.0.0.0:2019", "unix/relative.sock", "unix/C:relative",
+                "unix/"):
         with pytest.raises(FrontDoorAddressError):
             parse_admin(bad)
     assert json.loads(initial_config(sock)) == {"admin": {"listen": "unix//run/hiro-caddy/admin.sock|0660"}}
 
 
 def test_the_page_for_an_unknown_name_links_the_cores_own_admin() -> None:
-    admin = parse_admin("127.0.0.1:18079")
+    admin = parse_admin("unix/C:/ProgramData/HiroLeague/caddy/run/admin.sock")
     assert '<a href="http://hiro.local">' in render([], admin)
     named = render([], admin, domain="testpc.local")
     assert '<a href="http://testpc.local">' in named and "hiro.local" not in named
@@ -269,7 +278,7 @@ def test_every_load_is_the_whole_configuration_with_its_admin_block() -> None:
     assert "No app answers to this name" in tail and 'href="http://hiro.local"' in tail and "PAGE 404" in tail
     assert render(list(reversed(sites)), parse_admin("unix//run/hiro-caddy/admin.sock|0660")) == text
 
-    elsewhere = render(sites, parse_admin("127.0.0.1:18079"), http_port=7548, bind="127.0.0.1")
+    elsewhere = render(sites, parse_admin("unix//run/hiro-caddy/admin.sock"), http_port=7548, bind="127.0.0.1")
     assert "\thttp_port 7548\n\tdefault_bind 127.0.0.1\n}" in elsewhere
     # The Mac's socket sits under "Application Support": quoted, or Caddy splits the address at the space.
     mac = render(sites, parse_admin("unix//Library/Application Support/HiroLeague/caddy/run/admin.sock"))
@@ -277,16 +286,47 @@ def test_every_load_is_the_whole_configuration_with_its_admin_block() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Serving: announced, and loaded into the front door (a fake Caddy admin API on port 0)
+# Serving: announced, and loaded into the front door (a fake Caddy admin API on a unix socket)
 # ---------------------------------------------------------------------------
 
 
+def _listen(path: str) -> socket.socket:
+    """A listening unix socket at ``path``; on Windows bound through Winsock (Python has no AF_UNIX there)."""
+    if sys.platform != "win32":
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+    else:
+        server = socket.socket(unix_socket.AF_UNIX_WINDOWS, socket.SOCK_STREAM, 0)
+        ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)  # type: ignore[attr-defined]
+        ws2.bind.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
+        address = unix_socket._SockaddrUn(unix_socket.AF_UNIX_WINDOWS, path.encode("utf-8"))
+        if ws2.bind(server.fileno(), ctypes.byref(address), ctypes.sizeof(address)) != 0:
+            raise OSError(ctypes.get_last_error(), f"bind {path}")  # type: ignore[attr-defined]
+    server.listen(8)
+    return server
+
+
+def _accept(server: socket.socket) -> socket.socket:
+    if sys.platform != "win32":
+        return server.accept()[0]
+    ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)  # type: ignore[attr-defined]
+    ws2.accept.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+    ws2.accept.restype = ctypes.c_size_t
+    handle = ws2.accept(server.fileno(), None, None)
+    if handle == ctypes.c_size_t(-1).value:  # INVALID_SOCKET: the server was closed
+        raise OSError("closed")
+    return socket.socket(fileno=handle)
+
+
 class _FakeCaddy:
-    """A small real server speaking Caddy's admin API: POST /load answers 200, or 400 with Caddy's error shape."""
+    """A small real server speaking Caddy's admin API on a unix socket, as Caddy does on every system: POST /load
+    answers 200, or 400 with Caddy's error shape. Its folder is a short one of its own: a socket's path is at most
+    107 bytes, which a test's own folder can pass on Windows."""
 
     def __init__(self) -> None:
         self.loads: list[tuple[str, str]] = []
         self.refuse = ""
+        self.drop = 0  # the next calls closed unanswered, as Caddy's old admin listener does after a load on Windows
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -306,13 +346,39 @@ class _FakeCaddy:
             def log_message(self, *_args: Any) -> None:
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.address = f"127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.folder = tempfile.mkdtemp(prefix="hc")
+        path = os.path.join(self.folder, "a.sock").replace("\\", "/")
+        self.address = f"unix/{path}"
+        self.server = _listen(path)
+        self._handler = Handler
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn = _accept(self.server)
+            except OSError:
+                return  # closed
+            if self.drop:
+                self.drop -= 1
+                conn.close()
+                continue
+            try:
+                self._handler(conn, ("caddy", 0), None)
+                conn.shutdown(socket.SHUT_WR)  # a clean end: Windows resets a unix socket closed with data unread
+                conn.settimeout(2)
+                while conn.recv(1024):
+                    pass
+            except OSError:
+                pass  # the client went first
+            finally:
+                conn.close()
 
     def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+        with contextlib.suppress(OSError):
+            self.server.shutdown(socket.SHUT_RDWR)  # wakes a blocked accept on Linux
+        self.server.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
 
 
 @pytest.fixture
@@ -366,6 +432,23 @@ def _names(tmp_path: Path, caddy: _FakeCaddy | None, **cfg: Any) -> _Names:
     if caddy is None:
         return _Names(_ctx(tmp_path, **cfg), door_note="This machine has no front door yet.")
     return _Names(_ctx(tmp_path, **cfg), front_door=FrontDoor(parse_admin(caddy.address)))
+
+
+def test_an_app_cannot_point_a_name_at_the_cores_own_ports(tmp_path: Path) -> None:
+    """A name on the home network pointing at the control port, the admin, the socket or the gateway would put the
+    core's own port on the network."""
+    async def go() -> None:
+        names = _names(tmp_path, None)
+        cfg = names._cfg
+        for port in (cfg.http_port, cfg.admin_port, cfg.effective_extension_port(), cfg.gateway_port):
+            with pytest.raises(SiteNameError) as caught:
+                await names.claim("ext-reports", "reports.hiro.local", port)
+            assert caught.value.code == "invalid" and "core's own" in str(caught.value), port
+        assert list_claims(tmp_path) == []
+        kept = await names.claim("ext-reports", "reports.hiro.local", 8120)
+        assert kept["name"] == "reports.hiro.local"
+
+    asyncio.run(go())
 
 
 def test_claiming_announces_the_name_and_loads_the_front_door_once_per_change(tmp_path: Path, caddy) -> None:
@@ -423,9 +506,21 @@ def test_a_round_of_trying_again_that_fails_is_logged_and_the_loop_goes_on(tmp_p
                for r in caplog.records)
 
 
+def test_a_call_caddy_drops_while_its_admin_restarts_is_sent_once_more(tmp_path: Path, caddy) -> None:
+    door = FrontDoor(parse_admin(caddy.address))
+    caddy.drop = 1
+    asyncio.run(door.load("first"))
+    assert [body for _, body in caddy.loads] == ["first"]
+    caddy.drop = 2  # dropped twice: Caddy is away
+    with pytest.raises(FrontDoorError, match="isn't answering"):
+        asyncio.run(door.load("second"))
+    assert [body for _, body in caddy.loads] == ["first"]
+
+
 def test_a_front_door_away_is_said_in_words(tmp_path: Path) -> None:
     async def go() -> dict[str, Any]:
-        names = _Names(_ctx(tmp_path), front_door=FrontDoor(parse_admin("127.0.0.1:9")))  # nothing listens there
+        nowhere = parse_admin(f"unix/{(tmp_path / 'none.sock').as_posix()}")  # nothing listens there
+        names = _Names(_ctx(tmp_path), front_door=FrontDoor(nowhere))
         return await names.claim("ext-home", "home.hiro.local", 8100)
 
     answer = asyncio.run(go())

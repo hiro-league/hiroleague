@@ -64,7 +64,6 @@ def _tags(value: Any) -> list[str]:
 class KnowledgeScanFolderTool(Tool):
     runtime = True
     # Knowledge tools off the chat agent surface (see MemoryListTool rationale).
-    agent_default = False
     name = "knowledge_scan_folder"
     right = ToolRight("knowledge", "see")
     description = "Scan a folder for knowledge-ingestible files"
@@ -90,7 +89,6 @@ class KnowledgeScanFolderTool(Tool):
 
 class KnowledgeIngestTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_ingest"
     right = ToolRight("knowledge", "change")
     description = "Ingest selected markdown files into the workspace-local knowledge index"
@@ -166,7 +164,6 @@ class KnowledgeIngestTool(Tool):
 
 class KnowledgeJobStatusTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_job_status"
     right = ToolRight("knowledge", "see")
     description = "Return persisted status for a knowledge ingestion job"
@@ -191,7 +188,6 @@ class KnowledgeJobStatusTool(Tool):
 
 class KnowledgeSearchTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_search"
     right = ToolRight("knowledge", "see")
     description = "Vector-search ingested knowledge chunks"
@@ -248,7 +244,6 @@ GRAPH_TEMPORAL_VALUES = ("current", "all")
 
 class KnowledgeAnswerTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_answer"
     right = ToolRight("knowledge", "see")
     description = "Answer a question against ingested knowledge with cited sources"
@@ -363,7 +358,6 @@ class KnowledgeAnswerTool(Tool):
 
 class KnowledgeListDocumentsTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_list_documents"
     right = ToolRight("knowledge", "see")
     description = "List ingested knowledge documents"
@@ -421,7 +415,6 @@ class KnowledgeListDocumentsTool(Tool):
 
 class KnowledgeDeleteDocumentTool(Tool):
     runtime = True
-    agent_default = False
     name = "knowledge_delete_document"
     right = ToolRight("knowledge", "change")
     description = "Delete a document from the knowledge index without touching the source file"
@@ -446,7 +439,6 @@ class KnowledgeDeleteDocumentTool(Tool):
 
 class KnowledgeReingestDocumentTool(Tool):
     runtime = True
-    agent_default = False
     name = "knowledge_reingest_document"
     right = ToolRight("knowledge", "change")
     description = "Re-read and re-index an existing knowledge document"
@@ -471,7 +463,6 @@ class KnowledgeReingestDocumentTool(Tool):
 
 class KnowledgeUpdateDocumentMetadataTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_update_document_metadata"
     right = ToolRight("knowledge", "change")
     description = "Update knowledge document owner, category, and tags"
@@ -517,7 +508,6 @@ class KnowledgeUpdateDocumentMetadataTool(Tool):
 
 class KnowledgeGetDocumentTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_get_document"
     right = ToolRight("knowledge", "see")
     description = "Get one knowledge document and its vector-store chunks"
@@ -552,7 +542,6 @@ class _KnowledgeWorkspaceRuntimeTool(Tool):
     """Shared runtime wiring for workspace-scoped knowledge read tools."""
 
     runtime = True
-    agent_default = False  # knowledge tools off the chat agent surface (subclasses inherit)
     params = {
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
@@ -592,7 +581,6 @@ class KnowledgeListCategoriesTool(_KnowledgeWorkspaceRuntimeTool):
 
 class KnowledgeCreateCategoryTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_create_category"
     right = ToolRight("knowledge", "change")
     description = "Create a knowledge category or subcategory"
@@ -628,7 +616,6 @@ class KnowledgeCreateCategoryTool(Tool):
 
 class KnowledgeCreateTagTool(Tool):
     runtime = True
-    agent_default = False  # knowledge tool off the chat agent surface
     name = "knowledge_create_tag"
     right = ToolRight("knowledge", "change")
     description = "Create a knowledge tag"

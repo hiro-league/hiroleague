@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
@@ -81,6 +81,41 @@ async def get_preferences_schema() -> Any:
         return workspace_preferences_schema_payload()
     except Exception as exc:
         logger.warning("Preferences schema build failed: %s", exc, exc_info=True)
+        return api_failure(str(exc))
+
+
+class HiroToolView(BaseModel):
+    """One of Hiro's tools, for its switch in Settings (Agent → Tools) and the chat window's "Tools off" box."""
+
+    name: str
+    label: str
+    help: str
+    # "always": used with agent tools on or off; "with_tools": only while the main tools switch is on
+    available: str
+    # Not switched off in the saved settings (chat.tools_off)
+    on: bool
+
+
+def hiro_tool_views(tools_off: list[str]) -> list[HiroToolView]:
+    """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on."""
+    from hirocli.tools import all_tools
+
+    off = set(tools_off)
+    return [
+        HiroToolView(name=t.name, label=t.shown_as or t.name, help=t.shown_help,
+                     available=type(t).available_to_hiro, on=t.name not in off)
+        for t in sorted(all_tools(), key=lambda t: t.name)
+        if type(t).available_to_hiro != "never"
+    ]
+
+
+@preferences_router.get("/preferences/hiro-tools", response_model=list[HiroToolView])
+async def get_hiro_tools(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+    """Hiro's tools for their switches. Each switch saves to ``chat.tools_off``."""
+    try:
+        runtime = _preferences_runtime(request, workspace_id)
+        return hiro_tool_views(list(runtime.current.chat.tools_off))
+    except PreferencePathError as exc:
         return api_failure(str(exc))
 
 

@@ -67,16 +67,18 @@
           {/snippet}
         </SectionLabel>
         <span class="flex items-center gap-2">
-          <StatusDot tone={!enabled ? 'off' : c.linked ? 'ok' : c.needsRepair ? 'error' : 'warn'} />
+          <StatusDot tone={!enabled ? 'off' : c.partDown ? c.partDown.tone : c.linked ? 'ok' : c.needsRepair ? 'error' : 'warn'} />
           {#if !enabled}
             Off: switch it on to link its account.
+          {:else if c.partDown}
+            {c.partDown.text}
           {:else if c.linked}
             Linked{c.status?.account ? `: ${c.status.account}` : ''}
           {:else}
             Not linked <span class="text-muted-foreground">({c.status?.state ?? 'unknown'})</span>
           {/if}
         </span>
-        {#if c.needsRepair && c.repairMessage}<Notice message={c.repairMessage} />{/if}
+        {#if !c.partDown && c.needsRepair && c.repairMessage}<Notice message={c.repairMessage} />{/if}
         {#if c.qrImage}
           <div class="grid justify-items-center gap-2 rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
             <img src={c.qrImage} alt="The QR code that links {label}" class="size-52 rounded-md bg-white p-2" />

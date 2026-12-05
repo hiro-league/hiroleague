@@ -33,6 +33,7 @@ from .models_ai import (
     ai_fallback_chain,
     check_ai_model_id,
 )
+from .models_channels import ChannelsPreferences
 from .models_chat import DEFAULT_MAX_HISTORY_MESSAGES, ChatPreferences
 from .models_graph import (
     GraphObservability,
@@ -151,6 +152,8 @@ __all__ = [
     # Chat
     "DEFAULT_MAX_HISTORY_MESSAGES",
     "ChatPreferences",
+    # Channels
+    "ChannelsPreferences",
     # Root
     "WorkspacePreferences",
 ]
@@ -166,7 +169,7 @@ class WorkspacePreferences(BaseModel):
 
     # 5 = embedding and reranker profiles (``models_search``); 4 = AI profiles for Hiro's jobs. Older
     # files are converted once on load (``convert_v4``, then ``convert_v5``, from ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=5)
+    version: int = pref_field(read_only=True, default=6)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)
@@ -176,6 +179,8 @@ class WorkspacePreferences(BaseModel):
     # reads as shared, not owned by knowledge. Qdrant knowledge prefs stay under ``knowledge``.
     graph: GraphPreferences = Field(default_factory=GraphPreferences)
     chat: ChatPreferences = Field(default_factory=ChatPreferences)
+    # The channel parts: a reply's hand-over limit, and restarting a part that stopped on its own.
+    channels: ChannelsPreferences = Field(default_factory=ChannelsPreferences)
     image_profiles: dict[str, ImageProfile] = pref_field(
         save_skip=True,
         default_factory=default_image_profiles,

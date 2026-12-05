@@ -20,7 +20,7 @@ from pathlib import Path
 from .available_models import AvailableModelsService
 from .credential_store import CredentialStore
 from .model_catalog import ModelCatalog, get_model_catalog
-from .preferences import WorkspacePreferences, load_preferences, save_preferences
+from .preferences import WorkspacePreferences
 from .preferences.jobs import preset_profile, unique_profile_id
 
 # The kinds a key picks a model for. A provider's recommended speech model (tts) is left out: module notes.
@@ -112,13 +112,15 @@ def apply_suggested_defaults(
     return applied
 
 
-def apply_onboarding_defaults_to_preferences(
+def fill_onboarding_defaults(
+    prefs: WorkspacePreferences,
     workspace_path: Path,
     workspace_id: str,
     provider_ids_ordered: list[str],
 ) -> list[DefaultSuggestion]:
-    """Compute suggestions, apply to empty slots, persist preferences. Returns applied rows."""
-    prefs = load_preferences(workspace_path)
+    """Compute suggestions and write them into ``prefs``' empty slots; returns what applied. Nothing is saved here:
+    the caller saves through the preferences' one writer (``preferences_runtime_for(...).change``), so a running
+    core's next save keeps them."""
     cat = get_model_catalog()
     store = CredentialStore(workspace_path, workspace_id)
     ams = AvailableModelsService(cat, store)
@@ -127,7 +129,4 @@ def apply_onboarding_defaults_to_preferences(
     )
     if not suggestions:
         return []
-    applied = apply_suggested_defaults(prefs, suggestions)
-    if applied:
-        save_preferences(workspace_path, prefs)
-    return applied
+    return apply_suggested_defaults(prefs, suggestions)
