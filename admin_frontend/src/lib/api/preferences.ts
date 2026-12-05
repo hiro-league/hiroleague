@@ -23,6 +23,7 @@ export const DEFAULT_KNOWLEDGE = DEFAULT_WORKSPACE_PREFERENCES.knowledge;
 export const DEFAULT_GRAPH = DEFAULT_WORKSPACE_PREFERENCES.graph;
 export const DEFAULT_CHAT = DEFAULT_WORKSPACE_PREFERENCES.chat;
 export const DEFAULT_CHANNELS = DEFAULT_WORKSPACE_PREFERENCES.channels;
+export const DEFAULT_REMINDERS = DEFAULT_WORKSPACE_PREFERENCES.reminders;
 
 /** Fill nested blocks when loading older preferences.json payloads or partial API data. */
 export function normalizeWorkspacePreferences(prefs: WorkspacePreferences): WorkspacePreferences {

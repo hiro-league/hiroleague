@@ -257,6 +257,11 @@ DEFAULT_MEMORY_EXTRACTION_INSTRUCTIONS = (
 )
 PROMPT_DEFAULTS["memory.extraction.instructions"] = DEFAULT_MEMORY_EXTRACTION_INSTRUCTIONS
 
+# The reminder agent's instructions (``reminders.agent_prompt``, Hiro Row 1 - Mind A): how it writes a reminder from
+# Hiro's note and tells a new one from one that exists. Registered here for "Restore default" and pruning.
+DEFAULT_REMINDER_AGENT_PROMPT = load_prompt("reminder_agent")
+PROMPT_DEFAULTS["reminders.agent_prompt"] = DEFAULT_REMINDER_AGENT_PROMPT
+
 
 class PromptProfile(BaseModel):
     """One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is

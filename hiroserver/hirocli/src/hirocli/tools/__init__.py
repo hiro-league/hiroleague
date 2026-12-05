@@ -135,6 +135,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SitesRemoveTool": ".sites",
     # notify (Phase 5)
     "NotifyTool": ".notify",
+    # reminders (Hiro Row 1 - Mind A)
+    "ReminderAddTool": ".reminders",
+    "ReminderChangeTool": ".reminders",
+    "ReminderCloseTool": ".reminders",
+    "ReminderFindTool": ".reminders",
     # people (Phase 6)
     "OwnerSignInTool": ".people",
     "PeopleListTool": ".people",
@@ -333,6 +338,7 @@ def all_tools() -> list[Tool]:
     )
     from .extension_state import ExtensionStateTool
     from .notify import NotifyTool
+    from .reminders import ReminderAddTool, ReminderChangeTool, ReminderCloseTool, ReminderFindTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .people import (
         OwnerSignInTool,
@@ -491,6 +497,10 @@ def all_tools() -> list[Tool]:
         PlanUpdateTool(),
         PlanTestTool(),
         NotifyTool(),
+        ReminderAddTool(),
+        ReminderChangeTool(),
+        ReminderCloseTool(),
+        ReminderFindTool(),
         OwnerSignInTool(),
         PeopleListTool(),
         PersonAddTool(),
@@ -658,6 +668,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .extension_state import ExtensionStateTool  # noqa: F401
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
+    from .reminders import ReminderAddTool, ReminderChangeTool, ReminderCloseTool, ReminderFindTool  # noqa: F401
     from .people import (  # noqa: F401
         OwnerSignInTool,
         PeopleListTool,

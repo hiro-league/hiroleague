@@ -1,0 +1,186 @@
+"""The reminders tool (Hiro Row 1 - Mind A, plain reminders): add, change, done or cancel, and find, one command each,
+for Hiro in a chat, the page and the command line. The work is the reminder system's (``services/reminders``).
+
+Hiro always has them (``available_to_hiro = "always"``). Each keeps to the person it acts for (``THEIRS``): Hiro's
+turn hands its person; the command line and the admin act for the owner. Add and change hand the reminder agent a
+short note and wait for its answer; done, cancel and find are code.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .base import Tool, ToolParam
+from .rights import THEIRS, Acting, ToolRight
+
+_SEE = ToolRight("reminders", "see", THEIRS)
+_CHANGE = ToolRight("reminders", "change", THEIRS)
+
+_NOTE_HELP = (
+    "A short note for the reminder agent, who writes the reminder: what it is about; every time, date, place and "
+    "person in full (\"Tuesday December 8 at 3 PM\", never \"then\" or \"it\"); why it matters, when the person said "
+    "so; and whether the person asked for it, agreed to it, or it is your own idea."
+)
+
+
+@dataclass
+class ReminderNoteResult:
+    """What became of a note: added, already_there, changed, not_sure (ask the person ``question``) or not_kept,
+    in words to pass on, with the reminder."""
+
+    outcome: str
+    message: str
+    reminder: dict[str, Any] | None = None
+    question: str = ""
+
+
+@dataclass
+class ReminderFindResult:
+    lines: list[str] = field(default_factory=list)  # one short line per reminder, "#12 Dentist · Tue, Dec 8, 3:00 PM · open"
+    reminders: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _resolve(workspace: str | None, workspace_path: Path | None) -> Path:
+    if workspace_path is not None:
+        return workspace_path
+    from ..domain.workspace import resolve_workspace
+
+    entry, _ = resolve_workspace(workspace)
+    return Path(entry.path)
+
+
+def _who(acting: Acting | None, workspace_path: Path) -> tuple[int, str, str]:
+    """The chat user whose reminders these are, their name for the agent, and who acts: Hiro's turn for its person,
+    else the owner (the command line, the admin)."""
+    if acting is not None:
+        return acting.user_id, acting.name, "hiro"
+    from ..domain.data_store import get_default_user_id
+
+    return get_default_user_id(workspace_path), "the owner", "owner"
+
+
+class ReminderAddTool(Tool):
+    name = "reminder_add"
+    right = _CHANGE
+    available_to_hiro = "always"
+    shown_as = "Reminders: add"
+    shown_help = "Hiro keeps a reminder the person asks for."
+    description = (
+        "Keep a reminder for the person you talk to, when they ask to be reminded of something or agree when you "
+        "offer. Hand a short note; the reminder agent writes the reminder and answers what happened: added, "
+        "already_there, changed (it changed a reminder they had), not_sure (nothing kept: ask them the question, "
+        "then add or change) or not_kept (say why). Tell them what really happened."
+    )
+    params = {
+        "note": ToolParam(str, _NOTE_HELP),
+        "date": ToolParam(str, "The day the reminder is about, YYYY-MM-DD, when it has one", required=False),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, **kwargs: Any) -> ReminderNoteResult:
+        return asyncio.run(self.execute_async(**kwargs))
+
+    async def execute_async(self, note: str, date: str | None = None, workspace: str | None = None, *,
+                            workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
+        from ..services.reminders.service import add_note
+
+        path = _resolve(workspace, workspace_path)
+        user_id, person, by_whom = await asyncio.to_thread(_who, acting, path)
+        result = await add_note(path, user_id, person=person, note=note, date_hint=date, by_whom=by_whom)
+        return ReminderNoteResult(**asdict(result))
+
+
+class ReminderChangeTool(Tool):
+    name = "reminder_change"
+    right = _CHANGE
+    available_to_hiro = "always"
+    shown_as = "Reminders: change"
+    shown_help = "Hiro changes a reminder when the person says what changes."
+    description = (
+        "Change one of the person's reminders (a new day, a new time, more detail). When they name it loosely, use "
+        "reminder_find first, and ask which one when several match. Hand its id and a note of what changes; the "
+        "reminder agent rewrites it and answers changed, not_sure (ask them the question) or not_kept."
+    )
+    params = {
+        "reminder_id": ToolParam(int, "The reminder's id, from reminder_find"),
+        "note": ToolParam(str, "What changes, in full: " + _NOTE_HELP),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, **kwargs: Any) -> ReminderNoteResult:
+        return asyncio.run(self.execute_async(**kwargs))
+
+    async def execute_async(self, reminder_id: int, note: str, workspace: str | None = None, *,
+                            workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
+        from ..services.reminders.service import change_note
+
+        path = _resolve(workspace, workspace_path)
+        user_id, person, by_whom = await asyncio.to_thread(_who, acting, path)
+        result = await change_note(path, user_id, int(reminder_id), person=person, note=note, by_whom=by_whom)
+        return ReminderNoteResult(**asdict(result))
+
+
+class ReminderCloseTool(Tool):
+    name = "reminder_close"
+    right = _CHANGE
+    available_to_hiro = "always"
+    shown_as = "Reminders: done or cancel"
+    shown_help = "Hiro closes a reminder when the person says it is done, or no longer wanted."
+    description = (
+        "Close one of the person's reminders: how=done when they say it is done (\"paid it\", \"I called her\"), "
+        "how=cancel when they no longer want it. When they name it loosely, use reminder_find first."
+    )
+    params = {
+        "reminder_id": ToolParam(int, "The reminder's id, from reminder_find"),
+        "how": ToolParam(str, "done or cancel"),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, reminder_id: int, how: str, workspace: str | None = None, *,
+                workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
+        from ..services.reminders.service import close_reminder
+
+        wanted = (how or "").strip().lower()
+        if wanted not in ("done", "cancel", "cancelled", "dropped"):
+            return ReminderNoteResult("not_kept", f"how is done or cancel, not {how!r}.")
+        path = _resolve(workspace, workspace_path)
+        user_id, _person, by_whom = _who(acting, path)
+        result = close_reminder(path, user_id, int(reminder_id), "done" if wanted == "done" else "dropped",
+                                by_whom=by_whom)
+        return ReminderNoteResult(**asdict(result))
+
+
+class ReminderFindTool(Tool):
+    name = "reminder_find"
+    right = _SEE
+    available_to_hiro = "always"
+    shown_as = "Reminders: find"
+    shown_help = "Hiro finds the person's reminders by words, dates or a person."
+    description = (
+        "Find the person's reminders: by words, a range of dates, the person one is about, open (the default), "
+        "closed or all. Each comes back as one short line starting with its id."
+    )
+    params = {
+        "words": ToolParam(str, "Words each match holds, in its title, words, person or place", required=False),
+        "date_from": ToolParam(str, "The first day, YYYY-MM-DD", required=False),
+        "date_to": ToolParam(str, "The last day, YYYY-MM-DD", required=False),
+        "about_person": ToolParam(str, "The person a reminder is about", required=False),
+        "state": ToolParam(str, "open (the default), closed or all", required=False),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, words: str | None = None, date_from: str | None = None, date_to: str | None = None,
+                about_person: str | None = None, state: str | None = None, workspace: str | None = None, *,
+                workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderFindResult:
+        from ..services.reminders.service import find_reminders
+
+        path = _resolve(workspace, workspace_path)
+        user_id, _person, _by = _who(acting, path)
+        wanted = (state or "open").strip().lower()
+        found = find_reminders(path, user_id, words=words or "", date_from=date_from or "", date_to=date_to or "",
+                               about_person=about_person or "",
+                               state=wanted if wanted in ("open", "closed", "all") else "open")  # type: ignore[arg-type]
+        return ReminderFindResult(lines=found.lines, reminders=found.reminders)

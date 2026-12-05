@@ -1,5 +1,6 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
-setting, ``available_to_hiro``. Today there is one, App status (``extension_state``), available always.
+setting, ``available_to_hiro``. Today App status (``extension_state``)
+and the reminders tool (add, change, done or cancel, find: Hiro Row 1 - Mind A), each available always.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected and approved to tell Hiro,
@@ -31,7 +32,11 @@ from hirocli.tools.registry import ToolRegistry
 from hirocli.tools.rights import Acting
 
 # Hiro's tools, and when each is available: the set the code and this test agree on (the design's "Hiro's tools")
-HIROS_TOOLS: dict[str, str] = {"extension_state": "always"}
+HIROS_TOOLS: dict[str, str] = {
+    "extension_state": "always",
+    # the reminders tool (Hiro Row 1 - Mind A)
+    **dict.fromkeys(["reminder_add", "reminder_change", "reminder_close", "reminder_find"], "always"),
+}
 
 
 def _registry() -> ToolRegistry:
@@ -62,12 +67,15 @@ def test_each_of_hiros_tools_names_a_permission_a_description_and_how_the_owner_
 def test_settings_reads_hiros_tools_for_their_switches() -> None:
     from hirocli.admin_svelte.routes.preferences import hiro_tool_views
 
-    assert [v.model_dump() for v in hiro_tool_views([])] == [{
+    views = {v.name: v.model_dump() for v in hiro_tool_views([])}
+    assert set(views) == set(HIROS_TOOLS)
+    assert views["extension_state"] == {
         "name": "extension_state", "label": "App status",
         "help": "Hiro reads the live status of the connected apps, for example who is home.", "available": "always",
         "on": True,
-    }]
-    assert [v.on for v in hiro_tool_views(["extension_state"])] == [False]
+    }
+    assert views["reminder_add"]["label"] == "Reminders: add"
+    assert {v.name: v.on for v in hiro_tool_views(["extension_state"])}["extension_state"] is False
 
 
 def test_no_command_shows_on_an_agent_surface_any_more() -> None:
@@ -84,21 +92,25 @@ def test_the_registry_lists_hiros_tools_in_name_order() -> None:
 # -- the switches ------------------------------------------------------------------------------------------------------
 
 
-def test_app_status_is_in_a_turn_with_tools_on_or_off(tmp_path: Path) -> None:
+_ALWAYS = sorted(n for n, v in HIROS_TOOLS.items() if v == "always")
+
+
+def test_hiros_always_tools_are_in_a_turn_with_tools_on_or_off(tmp_path: Path) -> None:
     registry = _registry()
-    assert tools_offered(registry, _owner(tmp_path), tools_enabled=True) == ["extension_state"]
-    assert tools_offered(registry, _owner(tmp_path), tools_enabled=False) == ["extension_state"]
+    assert tools_offered(registry, _owner(tmp_path), tools_enabled=True) == _ALWAYS
+    assert tools_offered(registry, _owner(tmp_path), tools_enabled=False) == _ALWAYS
 
 
 def test_a_tool_the_owner_turned_off_is_in_no_turn(tmp_path: Path) -> None:
     registry = _registry()
     for tools_enabled in (True, False):
-        assert tools_offered(registry, _owner(tmp_path), tools_enabled, ["extension_state"]) == []
+        offered = tools_offered(registry, _owner(tmp_path), tools_enabled, ["extension_state"])
+        assert offered == [n for n in _ALWAYS if n != "extension_state"]
 
 
 def test_a_name_in_tools_off_that_isnt_one_of_hiros_tools_is_ignored(tmp_path: Path) -> None:
     registry = _registry()
-    assert tools_offered(registry, _owner(tmp_path), True, ["log_tail", "no_such_tool"]) == ["extension_state"]
+    assert tools_offered(registry, _owner(tmp_path), True, ["log_tail", "no_such_tool"]) == _ALWAYS
 
 
 def test_tools_off_is_a_setting_empty_by_default() -> None:

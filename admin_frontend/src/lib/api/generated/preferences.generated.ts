@@ -268,6 +268,15 @@ export type WhatsAppRestartLongestWaitS = number;
  * Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.
  */
 export type RestartsBeforeGivingUp = number;
+/**
+ * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
+ */
+export type ReminderAgent = string | null;
+export type ReminderAgentPrompt = string;
+/**
+ * The open reminders nearest a new note's date that the agent reads, to tell a new reminder from one that exists.
+ */
+export type RemindersANoteIsComparedWith = number;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -353,6 +362,7 @@ export interface WorkspacePreferences {
   graph: GraphPreferences;
   chat: ChatPreferences;
   channels: ChannelsPreferences;
+  reminders: RemindersPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -587,6 +597,14 @@ export interface ChannelsPreferences {
   slow_restart_first_s: WhatsAppRestartFirstWaitS;
   slow_restart_longest_s: WhatsAppRestartLongestWaitS;
   restarts_before_giving_up: RestartsBeforeGivingUp;
+}
+/**
+ * The reminder agent: its AI profile, its prompt, and how many reminders a note is compared with.
+ */
+export interface RemindersPreferences {
+  agent_profile: ReminderAgent;
+  agent_prompt: ReminderAgentPrompt;
+  compare_count: RemindersANoteIsComparedWith;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

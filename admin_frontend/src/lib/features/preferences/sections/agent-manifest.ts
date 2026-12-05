@@ -95,6 +95,31 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // The reminder agent (Hiro Row 1 - Mind A): its AI profile, its prompt, and how many reminders a note is
+    // compared with. It moves to the Reminders tab when the reminders page's mockup is wired.
+    {
+      kind: 'card',
+      id: 'agentReminders',
+      title: 'Reminders',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentReminders,
+      collapsible: true,
+      body: [
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'aiProfile', path: 'reminders.agent_profile' },
+            { kind: 'number', path: 'reminders.compare_count' }
+          ]
+        },
+        {
+          kind: 'prompt',
+          path: 'reminders.agent_prompt',
+          hint: 'How the reminder agent writes a reminder from Hiro’s note, and tells a new reminder from one the person already has. Authored in Markdown.',
+          ariaLabel: 'Reminder agent prompt (markdown)',
+          editorLabel: 'Reminder agent prompt editor'
+        }
+      ]
+    },
     {
       kind: 'card',
       id: 'agentMemory',

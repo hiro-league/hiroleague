@@ -38,6 +38,7 @@ HIRO_USE_LABELS = {
     "graph": "Graph",
     "eval": "Eval",
     "vision": "Reading pictures",
+    "reminders": "Reminders",
     "voice_replies": "Voice replies",
     "voice_notes": "Voice notes",
     "image_generation": "Image generation",

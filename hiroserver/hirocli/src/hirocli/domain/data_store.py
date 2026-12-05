@@ -97,6 +97,52 @@ _DDL = [
         updated_at       TEXT NOT NULL DEFAULT ''
     )
     """,
+    # Hiro Row 1 - Mind A, plain reminders: what each person asked Hiro to remind them of (``domain/reminders.py``).
+    # One row per reminder, its person's chat user its owner: its words (``prompt``, written by the reminder agent)
+    # and its fields, which code reads. ``date``/``time`` are the house's wall clock (a reminder's day is the day as
+    # people mean it); every other moment is UTC. Kept until its person deletes it; a closed one stays.
+    """
+    CREATE TABLE IF NOT EXISTS reminders (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        title        TEXT NOT NULL DEFAULT '',
+        prompt       TEXT NOT NULL DEFAULT '',
+        about_person TEXT NOT NULL DEFAULT '',
+        place        TEXT NOT NULL DEFAULT '',
+        date         TEXT NOT NULL DEFAULT '',
+        time         TEXT NOT NULL DEFAULT '',
+        part_of_day  TEXT NOT NULL DEFAULT '',
+        deadline     TEXT NOT NULL DEFAULT '',
+        early_alerts TEXT NOT NULL DEFAULT '[]',
+        repeat       TEXT NOT NULL DEFAULT '',
+        importance   TEXT NOT NULL DEFAULT 'medium',
+        status       TEXT NOT NULL DEFAULT 'open',
+        asked_by     TEXT NOT NULL DEFAULT 'person',
+        follow_up    INTEGER NOT NULL DEFAULT 1,
+        next_look    TEXT NOT NULL DEFAULT '',
+        created_at   TEXT NOT NULL DEFAULT '',
+        updated_at   TEXT NOT NULL DEFAULT '',
+        closed_at    TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # What happened to one reminder at one of its moments (added, changed, done, dropped; later sent, failed, held,
+    # answered). A reminder and a moment together are a sending's id: at most one "sent" for each. Kept as long as
+    # its reminder.
+    """
+    CREATE TABLE IF NOT EXISTS reminder_records (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        reminder_id INTEGER NOT NULL REFERENCES reminders(id) ON DELETE CASCADE,
+        what        TEXT NOT NULL,
+        moment      TEXT NOT NULL DEFAULT '',
+        by_whom     TEXT NOT NULL DEFAULT '',
+        detail      TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_reminders_user_status ON reminders(user_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_reminder_records_reminder ON reminder_records(reminder_id, created_at)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_records_sent ON reminder_records(reminder_id, moment) "
+    "WHERE what = 'sent'",
     "CREATE INDEX IF NOT EXISTS idx_messages_channel_ts ON messages(channel_id, created_at)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_ext_id ON messages(external_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_user_name ON channels(user_id, name)",

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_GRAPH, DEFAULT_KNOWLEDGE, type WorkspacePreferences } from '$lib/api/preferences';
+import {
+  DEFAULT_GRAPH,
+  DEFAULT_KNOWLEDGE,
+  DEFAULT_REMINDERS,
+  type WorkspacePreferences
+} from '$lib/api/preferences';
 import { applyModelIdToDraft } from './preferences-model-picker';
 
 function makeDraft(): WorkspacePreferences {
@@ -83,7 +88,8 @@ function makeDraft(): WorkspacePreferences {
     ai: { profiles: {}, uses: {}, local_servers: {}, folders: {} },
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
-    rerank: { profiles: {}, uses: {} }
+    rerank: { profiles: {}, uses: {} },
+    reminders: { ...DEFAULT_REMINDERS }
   };
 }
 

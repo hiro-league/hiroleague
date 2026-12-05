@@ -144,6 +144,8 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   // the shared Memory (graph-engine) tab, not the Agent tab — a longer-prefix override of `memory`.
   { prefix: 'memory.retrieval', tab: 'graph-engine' },
   { prefix: 'chat', tab: 'agent' },
+  // The reminder agent (Hiro Row 1 - Mind A): the Agent tab's Reminders card
+  { prefix: 'reminders', tab: 'agent' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.
   { prefix: 'graph.backend', tab: 'knowledge' },

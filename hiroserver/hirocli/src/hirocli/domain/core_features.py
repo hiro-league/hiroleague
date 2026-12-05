@@ -42,6 +42,9 @@ CORE_FEATURES: list[ExtensionFeature] = [
                      rights=[_see("Conversations and their messages", True), _change("Rename, clear and delete", True)]),
     ExtensionFeature(id="memories", name="Memories",
                      rights=[_see("What Hiro remembers", True), _change("Correct and forget", True)]),
+    # Hiro Row 1 - Mind A: each person's reminders, reached by that person only (through Hiro, or the owner's page)
+    ExtensionFeature(id="reminders", name="Reminders",
+                     rights=[_see("Their reminders", True), _change("Add, change and close reminders", True)]),
     ExtensionFeature(id="knowledge", name="Knowledge",
                      rights=[_see("The knowledge base"), _change("Add, change and remove documents")]),
     ExtensionFeature(id="ai.providers", name="Providers and models",

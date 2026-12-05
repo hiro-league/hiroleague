@@ -61,6 +61,8 @@ LOCKED: dict[str, str] = {
                      "conversation_channel_clear_messages"], "conversations.change"),
     "memory_list": "memories.see",
     "memory_clear": "memories.change",
+    "reminder_find": "reminders.see",
+    **dict.fromkeys(["reminder_add", "reminder_change", "reminder_close"], "reminders.change"),
     **dict.fromkeys(["knowledge_graph_export", "knowledge_answer", "knowledge_get_document", "knowledge_job_status",
                      "knowledge_list_categories", "knowledge_list_documents", "knowledge_list_tags",
                      "knowledge_search", "knowledge_scan_folder"], "knowledge.see"),

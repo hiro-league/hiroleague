@@ -1,0 +1,388 @@
+"""Each person's reminders and what happened to them (Hiro Row 1 - Mind A, plain reminders): the ``reminders`` and
+``reminder_records`` tables of data.db.
+
+A reminder is its words and its fields (the design's "What a reminder holds"). The words (``prompt``) are the
+reminder agent's (``services/reminders/agent.py``); the fields are what code reads: its date, time, repeat, importance,
+where it stands. The rest of the agent's judgment (how early it is worth raising, what "done" looks like, what time
+does to it) stays in the words, so changing what the agent looks for changes its prompt, never this schema.
+
+- A reminder is its person's: ``user_id`` is their chat user (``data_store.chat_user_id``), as their conversations.
+- ``date`` and ``time`` are the house's wall clock ("Tuesday at 3 PM" as people mean it, across a clock change);
+  ``next_look``, ``created_at``, ``updated_at`` and ``closed_at`` are UTC, ISO with ``Z``.
+- A repeat is stored as one JSON object (:class:`Repeat`), "" for none; early alerts as minutes before its moment.
+- Each change writes a record (``reminder_records``): what happened, who did it, and its moment for a sending.
+
+All functions are synchronous over short connections (the CLI, the admin's threads, a tool run off the loop).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Iterable
+from datetime import date as Date
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from hiro_commons.log import Logger
+from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
+from pydantic import BaseModel, Field, field_validator
+
+from .data_store import data_db_path, ensure_data_db
+
+log = Logger.get("REMINDERS")
+
+Importance = Literal["weak", "medium", "strong"]
+Status = Literal["open", "done", "dropped", "paused"]
+PartOfDay = Literal["", "morning", "afternoon", "evening", "night"]
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+AskedBy = Literal["person", "hiro"]
+# How a reminder is closed: done, or cancelled (dropped)
+Closing = Literal["done", "dropped"]
+
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _a_date(value: str) -> str:
+    value = (value or "").strip()
+    if value and (not _DATE.match(value) or not _real_date(value)):
+        raise ValueError(f"{value!r} is not a date (YYYY-MM-DD)")
+    return value
+
+
+def _real_date(value: str) -> bool:
+    try:
+        Date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+class Repeat(BaseModel):
+    """How a reminder comes round again: every so many units, on chosen weekdays, a day of the month or a weekday of
+    the month, a count in a week; counted from its date or from when it was done; with a start, an end (a date or a
+    count) and the times skipped."""
+
+    every: int = Field(default=1, ge=1, description="Every so many units")
+    unit: Literal["hour", "day", "week", "month", "year"] = Field(description="The unit it repeats by")
+    weekdays: list[Weekday] = Field(default_factory=list, description="Chosen weekdays, for a weekly repeat")
+    month_day: int | None = Field(default=None, ge=-1, le=31, description="A day of the month; -1 = its last day")
+    month_weekday: str = Field(default="", description='A weekday of the month: "1 fri" = the first Friday, "-1 mon" = '
+                                                       "the last Monday")
+    times_per_week: int | None = Field(default=None, ge=1, le=21, description="A count in a week")
+    counted_from: Literal["date", "done"] = Field(default="date", description="Counted from its date, or from when "
+                                                                              "it was done")
+    starts: str = Field(default="", description="The date it starts (YYYY-MM-DD), empty = from its date")
+    ends_on: str = Field(default="", description="The date it ends (YYYY-MM-DD), empty = never")
+    ends_after: int | None = Field(default=None, ge=1, description="It ends after this many times")
+    skip: list[str] = Field(default_factory=list, description="Dates skipped once (YYYY-MM-DD)")
+
+    check_dates = field_validator("starts", "ends_on")(_a_date)
+
+    @field_validator("skip")
+    @classmethod
+    def _skip_dates(cls, value: list[str]) -> list[str]:
+        return [_a_date(v) for v in value if (v or "").strip()]
+
+
+class ReminderFields(BaseModel):
+    """What one reminder holds, its words and its fields (the design's section 7), as the reminder agent writes it
+    and the page edits it."""
+
+    title: str = Field(min_length=1, max_length=200, description="A short title")
+    prompt: str = Field(min_length=1, description="The reminder in words: the full story")
+    about_person: str = Field(default="", description="The person it is about, as a name")
+    place: str = Field(default="", description="A place, as a word")
+    date: str = Field(default="", description="Its date, YYYY-MM-DD, the house's day; empty = none")
+    time: str = Field(default="", description="Its time, HH:MM on a 24-hour clock; empty = none")
+    part_of_day: PartOfDay = Field(default="", description="A part of the day, when it has no time")
+    deadline: str = Field(default="", description="A deadline apart from its date, YYYY-MM-DD")
+    early_alerts: list[int] = Field(default_factory=list, description="Early alerts, in minutes before its moment")
+    repeat: Repeat | None = Field(default=None, description="How it repeats; none = once")
+    importance: Importance = Field(default="medium", description="What missing it would cost")
+    asked_by: AskedBy = Field(default="person", description="The person asked for it, or Hiro kept it")
+    follow_up: bool = Field(default=True, description="Hiro follows up; off = a plain reminder")
+    next_look: str = Field(default="", description="When it is read again, UTC ISO (a moment with no zone is the "
+                                                   "house's); empty = none")
+
+    check_dates = field_validator("date", "deadline")(_a_date)
+
+    @field_validator("time")
+    @classmethod
+    def _a_time(cls, value: str) -> str:
+        value = (value or "").strip()
+        if value and not _TIME.match(value):
+            raise ValueError(f"{value!r} is not a time (HH:MM, 24-hour)")
+        return value
+
+    @field_validator("early_alerts")
+    @classmethod
+    def _alerts(cls, value: list[int]) -> list[int]:
+        if any(v <= 0 for v in value):
+            raise ValueError("an early alert is a number of minutes before, above 0")
+        return sorted(set(value), reverse=True)
+
+    @field_validator("next_look")
+    @classmethod
+    def _utc(cls, value: str) -> str:
+        """UTC ISO. A moment with no zone ("2026-12-08 08:00", as the reminder agent writes it) is the house's."""
+        value = (value or "").strip()
+        if not value:
+            return ""
+        try:
+            return utc_iso(parse_iso8601_utc(value))
+        except ValueError:
+            return utc_iso(datetime.fromisoformat(value).astimezone())  # no zone: the server's own (the house's)
+
+
+class Reminder(ReminderFields):
+    """A reminder as it is kept: its fields, whose it is and where it stands."""
+
+    id: int
+    user_id: int
+    status: Status = "open"
+    created_at: str = ""
+    updated_at: str = ""
+    closed_at: str = ""
+
+
+class ReminderRecord(BaseModel):
+    """One thing that happened to a reminder."""
+
+    id: int
+    reminder_id: int
+    what: str
+    moment: str = ""
+    by_whom: str = ""
+    detail: str = ""
+    created_at: str = ""
+
+
+class ReminderError(Exception):
+    """An expected refusal, in words for a person (a reminder that isn't theirs, one already closed)."""
+
+
+_COLUMNS = ("title", "prompt", "about_person", "place", "date", "time", "part_of_day", "deadline", "early_alerts",
+            "repeat", "importance", "asked_by", "follow_up", "next_look")
+
+
+def _connect(workspace_path: Path) -> sqlite3.Connection:
+    ensure_data_db(workspace_path)
+    conn = sqlite3.connect(str(data_db_path(workspace_path)))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")  # a deleted reminder takes its records (the cascade)
+    return conn
+
+
+def _to_row(fields: ReminderFields) -> dict[str, Any]:
+    row = fields.model_dump(include=set(_COLUMNS))
+    row["early_alerts"] = json.dumps(fields.early_alerts)
+    row["repeat"] = fields.repeat.model_dump_json() if fields.repeat else ""
+    row["follow_up"] = 1 if fields.follow_up else 0
+    return row
+
+
+def _from_row(row: sqlite3.Row) -> Reminder:
+    data = dict(row)
+    data["early_alerts"] = json.loads(data["early_alerts"] or "[]")
+    data["repeat"] = json.loads(data["repeat"]) if data["repeat"] else None
+    data["follow_up"] = bool(data["follow_up"])
+    return Reminder.model_validate(data)
+
+
+def _record(conn: sqlite3.Connection, reminder_id: int, what: str, by_whom: str, detail: str = "",
+            moment: str = "") -> None:
+    conn.execute(
+        "INSERT INTO reminder_records (reminder_id, what, moment, by_whom, detail, created_at) VALUES (?,?,?,?,?,?)",
+        (reminder_id, what, moment, by_whom, detail, utc_iso(utc_now())),
+    )
+
+
+def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: str, detail: str = "") -> Reminder:
+    """Keep a new reminder for chat user ``user_id``, with its record "added"."""
+    now = utc_iso(utc_now())
+    row = _to_row(fields)
+    names = ", ".join(row)
+    marks = ", ".join("?" for _ in row)
+    with _connect(workspace_path) as conn:
+        cur = conn.execute(
+            f"INSERT INTO reminders (user_id, {names}, status, created_at, updated_at) "  # noqa: S608 (fixed names)
+            f"VALUES (?, {marks}, 'open', ?, ?)",
+            (user_id, *row.values(), now, now),
+        )
+        rid = int(cur.lastrowid or 0)
+        _record(conn, rid, "added", by_whom, detail)
+        conn.commit()
+    reminder = get(workspace_path, rid)
+    assert reminder is not None
+    return reminder
+
+
+def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by_whom: str,
+           detail: str = "") -> Reminder:
+    """Write a reminder's words and fields as ``fields`` holds them, with its record "changed"."""
+    row = _to_row(fields)
+    sets = ", ".join(f"{name} = ?" for name in row)
+    with _connect(workspace_path) as conn:
+        done = conn.execute(
+            f"UPDATE reminders SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 (fixed names)
+            (*row.values(), utc_iso(utc_now()), reminder_id),
+        ).rowcount
+        if not done:
+            raise ReminderError("That reminder doesn't exist any more.")
+        _record(conn, reminder_id, "changed", by_whom, detail)
+        conn.commit()
+    reminder = get(workspace_path, reminder_id)
+    assert reminder is not None
+    return reminder
+
+
+def close(workspace_path: Path, reminder_id: int, how: Closing, *, by_whom: str, detail: str = "") -> Reminder:
+    """Close an open or paused reminder as done or dropped (cancelled), with its record."""
+    now = utc_iso(utc_now())
+    with _connect(workspace_path) as conn:
+        done = conn.execute(
+            "UPDATE reminders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND status IN ('open', 'paused')",
+            (how, now, now, reminder_id),
+        ).rowcount
+        if not done:
+            exists = conn.execute("SELECT status FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+            if exists is None:
+                raise ReminderError("That reminder doesn't exist any more.")
+            raise ReminderError(f"That reminder is already {exists['status']}.")
+        _record(conn, reminder_id, how, by_whom, detail)
+        conn.commit()
+    reminder = get(workspace_path, reminder_id)
+    assert reminder is not None
+    return reminder
+
+
+def get(workspace_path: Path, reminder_id: int) -> Reminder | None:
+    with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+    return _from_row(row) if row is not None else None
+
+
+def of_user(workspace_path: Path, user_id: int, statuses: Iterable[str] | None = None) -> list[Reminder]:
+    """A person's reminders, the newest change first; only those in ``statuses`` when given."""
+    query = "SELECT * FROM reminders WHERE user_id = ?"
+    args: list[Any] = [user_id]
+    wanted = list(statuses or [])
+    if wanted:
+        query += f" AND status IN ({', '.join('?' for _ in wanted)})"
+        args += wanted
+    with _connect(workspace_path) as conn:
+        rows = conn.execute(query + " ORDER BY updated_at DESC, id DESC", args).fetchall()
+    return [_from_row(r) for r in rows]
+
+
+def users_of(workspace_path: Path, reminder_id: int) -> list[int]:
+    """The chat user a reminder belongs to, as a list (none when it doesn't exist): a tool's ``record_users``."""
+    reminder = get(workspace_path, reminder_id)
+    return [reminder.user_id] if reminder is not None else []
+
+
+def nearest_open(workspace_path: Path, user_id: int, around: Date, count: int, *, dated: bool = True) -> list[Reminder]:
+    """The ``count`` open reminders a new note is compared with: those whose date is nearest ``around``, before or
+    after, then those with no date, the newest change first. ``dated=False`` (a note with no date) puts the reminders
+    with no date first."""
+    mine = of_user(workspace_path, user_id, ["open", "paused"])
+    with_date = sorted((r for r in mine if r.date), key=lambda r: abs((Date.fromisoformat(r.date) - around).days))
+    without = [r for r in mine if not r.date]
+    ordered = with_date + without if dated else without + with_date
+    return ordered[:count]
+
+
+def find(
+    workspace_path: Path,
+    user_id: int,
+    *,
+    words: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    about_person: str = "",
+    state: Literal["open", "closed", "all"] = "open",
+) -> list[Reminder]:
+    """A person's reminders that match: every word in its title, words, person or place (any case); its date within
+    the range (one with no date matches no range); its person named. Open (and paused), closed, or all; the nearest
+    date first, then those with no date."""
+    statuses = {"open": ["open", "paused"], "closed": ["done", "dropped"], "all": []}[state]
+    found = []
+    terms = [t for t in words.lower().split() if t]
+    who = about_person.strip().lower()
+    for r in of_user(workspace_path, user_id, statuses):
+        text = " ".join((r.title, r.prompt, r.about_person, r.place)).lower()
+        if any(t not in text for t in terms):
+            continue
+        if who and who not in r.about_person.lower():
+            continue
+        if (date_from or date_to) and not r.date:
+            continue
+        if date_from and r.date < date_from:
+            continue
+        if date_to and r.date > date_to:
+            continue
+        found.append(r)
+    return sorted(found, key=lambda r: (not r.date, r.date, r.time))
+
+
+def records(workspace_path: Path, reminder_id: int) -> list[ReminderRecord]:
+    """What happened to a reminder, the oldest first."""
+    with _connect(workspace_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM reminder_records WHERE reminder_id = ? ORDER BY created_at, id", (reminder_id,)
+        ).fetchall()
+    return [ReminderRecord.model_validate(dict(r)) for r in rows]
+
+
+def delete(workspace_path: Path, reminder_id: int) -> bool:
+    """Delete a reminder and its records; False when it didn't exist."""
+    with _connect(workspace_path) as conn:
+        gone = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,)).rowcount
+        conn.commit()
+    return bool(gone)
+
+
+# -- words for people ----------------------------------------------------------------------------------------------
+
+_PARTS = {"morning": "in the morning", "afternoon": "in the afternoon", "evening": "in the evening",
+          "night": "at night"}
+
+
+def when_words(r: ReminderFields, today: Date | None = None) -> str:
+    """When a reminder is, in words: "Tue, Dec 8, 3:00 PM", "Today, in the morning", "every 3 months", "no date"."""
+    parts: list[str] = []
+    if r.date:
+        day = Date.fromisoformat(r.date)
+        if r.time:
+            hour, minute = (int(x) for x in r.time.split(":"))
+            moment = datetime(day.year, day.month, day.day, hour, minute).astimezone()
+            now = datetime.combine(today, datetime.min.time()).astimezone() if today else None
+            parts.append(human_datetime(moment, now))
+        else:
+            ref = today or datetime.now().astimezone().date()  # the house's day
+            gap = (day - ref).days
+            parts.append("Today" if gap == 0 else "Tomorrow" if gap == 1 else "Yesterday" if gap == -1
+                         else day.strftime("%a, %b ") + str(day.day) + ("" if day.year == ref.year else f", {day.year}"))
+    if r.part_of_day and not r.time:
+        parts.append(_PARTS[r.part_of_day])
+    if r.repeat:
+        unit = r.repeat.unit if r.repeat.every == 1 else f"{r.repeat.every} {r.repeat.unit}s"
+        parts.append(f"every {unit}")
+    if r.deadline:
+        parts.append(f"before {r.deadline}")
+    return ", ".join(parts) if parts else "no date"
+
+
+def short_line(r: Reminder, today: Date | None = None) -> str:
+    """One reminder as one short line, for Hiro and the command line: "#12 Dentist · Tue, Dec 8, 3:00 PM · open"."""
+    bits = [f"#{r.id} {r.title}", when_words(r, today)]
+    if r.about_person:
+        bits.append(f"about {r.about_person}")
+    if r.place:
+        bits.append(f"at {r.place}")
+    bits.append(r.status)
+    return " · ".join(bits)
