@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,6 +41,15 @@ PROFILE_KINDS: dict[str, tuple[str, ...]] = {
     "image": ("image",),
 }
 METER_REFRESH_S = 30.0
+
+# Waits for the counts already handed to the gate's writer (``gate.flush``), so a read of ai_calls holds them: the
+# gate sets it. Fix: a read right after a count could miss it while the writer had not written it yet.
+_settle_counts: Callable[[], None] | None = None
+
+
+def settle_counts_before_reads(settle: Callable[[], None]) -> None:
+    global _settle_counts
+    _settle_counts = settle
 
 # The profiles each of Hiro's jobs passes over now, by (workspace, job, profile id): a profile at its limit is said
 # once when the job starts passing it over and once when it answers the job again, not on every call.
@@ -89,6 +99,8 @@ class UsageMeter:
             held = self._seen.get(key)
             if held is not None and held.day == day and held.hour == hour and time.monotonic() - held.read_at < METER_REFRESH_S:
                 return held.usage
+        if _settle_counts is not None:
+            _settle_counts()
         usage = profile_usage(self._workspace_path, profile_id, now, kinds=PROFILE_KINDS[profile_kind])
         with self._lock:
             self._seen[key] = _Seen(time.monotonic(), day, hour, usage)

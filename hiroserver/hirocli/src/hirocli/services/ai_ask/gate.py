@@ -52,7 +52,7 @@ from pydantic import ConfigDict, PrivateAttr
 from ...domain.credential_store import providers_generation
 from ..ai_usage import store
 from ..ai_usage.store import HIRO_SOURCE, UsageCall
-from .usage import PROFILE_KINDS, has_limits, meter_for, why_limited
+from .usage import PROFILE_KINDS, has_limits, meter_for, settle_counts_before_reads, why_limited
 
 if TYPE_CHECKING:
     from langchain_core.outputs import LLMResult
@@ -240,6 +240,10 @@ def flush(timeout: float = 10.0) -> None:
     with _WRITES_LOCK:
         pending = list(_WRITES)
     futures_wait(pending, timeout=timeout)
+
+
+# The meter reads ai_calls only after the counts already queued are written (short SQLite writes).
+settle_counts_before_reads(lambda: flush(timeout=2.0))
 
 
 def record(
