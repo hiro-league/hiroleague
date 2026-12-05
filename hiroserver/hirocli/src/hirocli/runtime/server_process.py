@@ -350,14 +350,28 @@ async def _main(
     ctx.agent_manager = agent_manager
 
     # --- The scheduler, and the parts it wakes (Hiro Row 1 - Mind A) ---
+    from hirocli.domain import held_events
+    from hirocli.domain.reminders import KEEPER
+    from hirocli.runtime.delivery import Delivery
+    from hirocli.runtime.event_hub import DELIVERY
+    from hirocli.runtime.permission_gate import limits_changed
     from hirocli.runtime.scheduler import Scheduler
     from hirocli.services.reminders.keeper import ReminderKeeper
-    from hirocli.domain.reminders import KEEPER
 
+    # Delivery: the hub's route for what Hiro starts (a due reminder, a check-in), after the gate
+    comm_manager.hub.route(DELIVERY, Delivery(ctx, comm_manager.enqueue_outbound).deliver)
     scheduler = Scheduler(workspace_path, stop_event)
-    reminder_keeper = ReminderKeeper(workspace_path)
+    reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
     scheduler.register(KEEPER, reminder_keeper.wake)
+    # The gate's review of what it holds, at the end of each wait, and at once when the limits change
+    scheduler.register(held_events.GATE, comm_manager.hub.review)
+    ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
     await reminder_keeper.prepare()
+    # The gate's wake-up set again from what it holds, so a held message is never left with no review
+    try:
+        await asyncio.to_thread(held_events.plan_review, workspace_path)
+    except Exception:  # the server starts all the same: the next change to the list sets it again
+        log.error("❌ Gate: the review of what it holds couldn't be planned at start", exc_info=True)
     ctx.scheduler = scheduler
 
     _register_signal_handlers(stop_event)
@@ -396,7 +410,8 @@ async def _main(
         ("loop watch", run_loop_stall_sentinel()),
         # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
         ("AI background", run_ai_background(ctx)),
-        # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper at each person's next look
+        # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
+        # gate's review
         ("scheduler", scheduler.run()),
         # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
         ("upgrades", _resume_upgrades(workspace_path)),

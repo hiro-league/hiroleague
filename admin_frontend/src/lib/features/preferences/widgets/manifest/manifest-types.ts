@@ -43,6 +43,8 @@ export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }
   | { kind: 'text'; path: PreferencePath; placeholder?: string; maxlength?: number; hint?: string }
   | { kind: 'toggle'; path: PreferencePath; hint?: string }
+  /** A time of the house's day ("HH:MM"); with `endPath`, a span from one time to the other in one box. */
+  | { kind: 'time'; path: PreferencePath; endPath?: PreferencePath; label?: string }
   | {
       kind: 'textarea';
       path: PreferencePath;
@@ -145,6 +147,8 @@ export function fieldSpecPaths(spec: PrefFieldSpec): string[] {
     case 'voiceProfile':
     case 'searchProfile':
       return [spec.path];
+    case 'time':
+      return spec.endPath ? [spec.path, spec.endPath] : [spec.path];
     case 'prompt':
       return [spec.path];
     case 'promptLibrary':

@@ -363,6 +363,27 @@
         "preferred_answering_language"
       ]
     },
+    "DeliveryPreferences": {
+      "description": "Where a message Hiro starts is sent.",
+      "properties": {
+        "send_to": {
+          "default": "both",
+          "description": "Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way.",
+          "enum": [
+            "both",
+            "whatsapp",
+            "app"
+          ],
+          "title": "Send Hiro's messages to",
+          "type": "string"
+        }
+      },
+      "title": "DeliveryPreferences",
+      "type": "object",
+      "required": [
+        "send_to"
+      ]
+    },
     "EmbeddingPreferences": {
       "description": "``prefs.embedding``: the embedding profiles and which profile each extension's embedding use asks with.",
       "properties": {
@@ -1120,6 +1141,76 @@
         "default_image_profile"
       ]
     },
+    "LimitsPreferences": {
+      "description": "The six limits of the permission gate, on the messages Hiro starts.",
+      "properties": {
+        "starts_nothing": {
+          "default": false,
+          "description": "Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time.",
+          "title": "Don't start conversations",
+          "type": "boolean"
+        },
+        "quiet_from": {
+          "default": "23:00",
+          "description": "A check-in that comes in quiet hours waits until they end. Due reminders still arrive.",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Quiet hours start",
+          "type": "string"
+        },
+        "quiet_to": {
+          "default": "07:00",
+          "description": "When quiet hours end. The same time as their start: no quiet hours.",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Quiet hours end",
+          "type": "string"
+        },
+        "gap_hours": {
+          "default": 4.0,
+          "description": "The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.",
+          "maximum": 48,
+          "minimum": 0,
+          "step": 0.5,
+          "title": "Gap between messages Hiro starts, in hours",
+          "type": "number"
+        },
+        "most_per_day": {
+          "default": 8,
+          "description": "Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Most messages Hiro starts in a day",
+          "type": "integer"
+        },
+        "most_unanswered": {
+          "default": 3,
+          "description": "Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Most left unanswered in a day",
+          "type": "integer"
+        },
+        "most_spent": {
+          "default": 0.2,
+          "description": "The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "step": 0.01,
+          "title": "Most spent on them in a day, in dollars",
+          "type": "number"
+        }
+      },
+      "title": "LimitsPreferences",
+      "type": "object",
+      "required": [
+        "starts_nothing",
+        "quiet_from",
+        "quiet_to",
+        "gap_hours",
+        "most_per_day",
+        "most_unanswered",
+        "most_spent"
+      ]
+    },
     "LocalServerSettings": {
       "description": "How the core loads models on a local server (Part B, ported from HomeHiro's ModelSetup).",
       "properties": {
@@ -1428,6 +1519,43 @@
         "file"
       ]
     },
+    "PartsOfDay": {
+      "description": "When each part of the day starts, in the house's time: a reminder \"in the morning\" is brought up when the\nmorning starts, and one with a date and no time too. Each part ends when the next starts.",
+      "properties": {
+        "morning": {
+          "default": "06:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Morning starts",
+          "type": "string"
+        },
+        "afternoon": {
+          "default": "12:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Afternoon starts",
+          "type": "string"
+        },
+        "evening": {
+          "default": "17:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Evening starts",
+          "type": "string"
+        },
+        "night": {
+          "default": "21:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Night starts",
+          "type": "string"
+        }
+      },
+      "title": "PartsOfDay",
+      "type": "object",
+      "required": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ]
+    },
     "PromptProfile": {
       "description": "One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is\ncode-owned (re-seeded from its constant on every load); the owner adds their own beside it.",
       "properties": {
@@ -1486,6 +1614,16 @@
           "minimum": 1,
           "title": "Reminders a note is compared with",
           "type": "integer"
+        },
+        "parts_of_day": {
+          "$ref": "#/$defs/PartsOfDay"
+        },
+        "wording": {
+          "advanced": true,
+          "default": true,
+          "description": "On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with \"Hiro follows up\" off is always plain.",
+          "title": "Due reminders in the character's words",
+          "type": "boolean"
         }
       },
       "title": "RemindersPreferences",
@@ -1493,7 +1631,9 @@
       "required": [
         "agent_profile",
         "agent_prompt",
-        "compare_count"
+        "compare_count",
+        "parts_of_day",
+        "wording"
       ]
     },
     "RerankPreferences": {
@@ -1791,6 +1931,12 @@
     "reminders": {
       "$ref": "#/$defs/RemindersPreferences"
     },
+    "limits": {
+      "$ref": "#/$defs/LimitsPreferences"
+    },
+    "delivery": {
+      "$ref": "#/$defs/DeliveryPreferences"
+    },
     "image_profiles": {
       "additionalProperties": {
         "$ref": "#/$defs/ImageProfile"
@@ -1825,6 +1971,8 @@
     "chat",
     "channels",
     "reminders",
+    "limits",
+    "delivery",
     "image_profiles",
     "ai",
     "voice",

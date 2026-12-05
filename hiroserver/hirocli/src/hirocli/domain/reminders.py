@@ -22,7 +22,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from datetime import date as Date
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -291,6 +291,195 @@ def plan_all_looks(workspace_path: Path) -> int:
     return int(planned)
 
 
+# -- sendings: the moments a reminder is brought up (Hiro Row 1 - Mind A, phase 6) ------------------------------------
+#
+# A reminder is brought up at its time and at each early alert before it (a due reminder: the person chose the time),
+# and at a check-in the reminder agent planned at a next look (Hiro chose it). Each has a wake-up of the keeper:
+# ``due:<id>`` at its earliest moment still to send, ``check_in:<id>`` at its check-in. They are written with every
+# change to the reminder, in the same transaction, so they always follow its fields. A moment is settled once a record
+# says what became of it (sent, failed, not sent, or held at the gate, which keeps it from then on); a moment that was
+# already past when the reminder got its time is never sent. A repeating reminder is brought up by the next phase.
+
+# The records that settle a moment, and the one that counts a failed try
+SETTLED = ("sent", "failed", "not_sent", "held")
+TRIED = "tried"
+# A due reminder sent this long after its moment says it is late; one sent this long after is not sent at all
+LATE_AFTER = timedelta(minutes=10)
+DUE_KEEPS_VALUE = timedelta(hours=12)
+# A check-in that couldn't reach the person within this of its moment is dropped
+CHECK_IN_KEEPS_VALUE = timedelta(hours=24)
+
+
+def due_purpose(reminder_id: int) -> str:
+    return f"due:{reminder_id}"
+
+
+def check_in_purpose(reminder_id: int) -> str:
+    return f"check_in:{reminder_id}"
+
+
+def sending_of(purpose: str) -> tuple[str, int] | None:
+    """("due" or "check_in", the reminder's id) for a sending's wake-up, or None when ``purpose`` is not one."""
+    kind, _, rid = purpose.partition(":")
+    return (kind, int(rid)) if kind in ("due", "check_in") and rid.isdigit() else None
+
+
+def stamp(moment: datetime) -> str:
+    """A moment as a sending's record keeps it (UTC, to the second): with the reminder, a sending's id."""
+    return wake_ups.stamp(moment)
+
+
+class Moment(BaseModel):
+    """One moment a reminder is brought up at: ``at`` (UTC), and how many minutes before its time (0 = its time)."""
+
+    at: datetime
+    alert_min: int = 0
+
+
+def _parts_of_day(workspace_path: Path) -> dict[str, str]:
+    """When each part of the day starts, as the owner set it (``prefs.reminders.parts_of_day``)."""
+    from ..runtime.preferences_runtime import preferences_runtime_for
+
+    return preferences_runtime_for(workspace_path).current.reminders.parts_of_day.model_dump()
+
+
+def its_time(r: ReminderFields, parts: dict[str, str]) -> datetime | None:
+    """A reminder's own moment (UTC), from its date: its time, else the start of its part of the day, else the start of
+    the morning (a day with no time). None with no date, and for a repeating reminder (the next phase)."""
+    if not r.date or r.repeat is not None:
+        return None
+    clock = r.time or parts.get(r.part_of_day or "morning") or parts["morning"]
+    day = Date.fromisoformat(r.date)
+    hour, minute = (int(x) for x in clock.split(":"))
+    return datetime(day.year, day.month, day.day, hour, minute).astimezone().astimezone(UTC)
+
+
+def moments(r: ReminderFields, parts: dict[str, str]) -> list[Moment]:
+    """Every moment a reminder is brought up at, the earliest first: each early alert, then its time."""
+    main = its_time(r, parts)
+    if main is None:
+        return []
+    found = [Moment(at=main - timedelta(minutes=m), alert_min=m) for m in r.early_alerts]
+    return sorted([*found, Moment(at=main)], key=lambda m: m.at)
+
+
+def _settled_in(conn: sqlite3.Connection, reminder_id: int) -> set[str]:
+    marks = ", ".join("?" for _ in SETTLED)
+    rows = conn.execute(f"SELECT moment FROM reminder_records WHERE reminder_id = ? AND what IN ({marks}) "  # noqa: S608
+                        "AND moment != ''", (reminder_id, *SETTLED)).fetchall()
+    return {stamp(parse_iso8601_utc(r["moment"])) for r in rows}
+
+
+def _pending(r: Reminder, parts: dict[str, str], settled: set[str]) -> list[Moment]:
+    """The reminder's moments still to send: not settled, and not already past when it got its time."""
+    if r.status != "open":
+        return []
+    since = parse_iso8601_utc(r.updated_at) - timedelta(minutes=1) if r.updated_at else None
+    return [m for m in moments(r, parts) if stamp(m.at) not in settled and (since is None or m.at >= since)]
+
+
+def _check_in_pending(r: Reminder, settled: set[str]) -> datetime | None:
+    if r.status != "open" or not r.follow_up or not r.check_in_at:
+        return None
+    at = parse_iso8601_utc(r.check_in_at)
+    return None if stamp(at) in settled else at
+
+
+def _plan_sendings_in(conn: sqlite3.Connection, workspace_path: Path, reminder_id: int) -> None:
+    """Set (or remove) a reminder's two sending wake-ups from its fields and records, inside the caller's
+    transaction."""
+    row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+    if row is None:
+        _unplan_sendings_in(conn, reminder_id)
+        return
+    r = _from_row(row)
+    settled = _settled_in(conn, reminder_id)
+    pending = _pending(r, _parts_of_day(workspace_path), settled)
+    if pending:
+        wake_ups.set_in(conn, KEEPER, due_purpose(reminder_id), pending[0].at)
+    else:
+        wake_ups.remove_in(conn, KEEPER, due_purpose(reminder_id))
+    check_in = _check_in_pending(r, settled)
+    if check_in is not None:
+        wake_ups.set_in(conn, KEEPER, check_in_purpose(reminder_id), check_in)
+    else:
+        wake_ups.remove_in(conn, KEEPER, check_in_purpose(reminder_id))
+
+
+def _unplan_sendings_in(conn: sqlite3.Connection, reminder_id: int) -> None:
+    wake_ups.remove_in(conn, KEEPER, due_purpose(reminder_id))
+    wake_ups.remove_in(conn, KEEPER, check_in_purpose(reminder_id))
+
+
+def plan_sendings(workspace_path: Path, reminder_id: int) -> None:
+    """Set a reminder's sending wake-ups again from what it is now (after a sending is recorded)."""
+    with _connect(workspace_path) as conn:
+        _plan_sendings_in(conn, workspace_path, reminder_id)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+
+
+def plan_all_sendings(workspace_path: Path) -> int:
+    """Every open reminder's sending wake-ups set again (the keeper's start). Answers how many reminders have one."""
+    with _connect(workspace_path) as conn:
+        ids = {int(r["id"]) for r in conn.execute("SELECT id FROM reminders WHERE status = 'open'").fetchall()}
+        for row in conn.execute("SELECT purpose FROM wake_ups WHERE part = ?", (KEEPER,)).fetchall():
+            sending = sending_of(row["purpose"])
+            if sending is not None:
+                ids.add(sending[1])
+        for rid in sorted(ids):
+            _plan_sendings_in(conn, workspace_path, rid)
+        planned = conn.execute("SELECT COUNT(DISTINCT purpose) FROM wake_ups WHERE part = ? AND (purpose LIKE 'due:%' "
+                               "OR purpose LIKE 'check_in:%')", (KEEPER,)).fetchone()[0]
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    return int(planned)
+
+
+def due_now(workspace_path: Path, reminder_id: int, now: datetime) -> tuple[Reminder, Moment] | None:
+    """The reminder and its earliest moment still to send whose time has come, or None (it changed, closed, or was
+    sent meanwhile)."""
+    with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        if row is None:
+            return None
+        r = _from_row(row)
+        pending = _pending(r, _parts_of_day(workspace_path), _settled_in(conn, reminder_id))
+    ready = [m for m in pending if m.at <= now]
+    return (r, ready[0]) if ready else None
+
+
+def check_in_now(workspace_path: Path, reminder_id: int, now: datetime) -> tuple[Reminder, datetime] | None:
+    """The reminder and its check-in's moment, when the check-in is still to send and its time has come."""
+    with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        if row is None:
+            return None
+        r = _from_row(row)
+        at = _check_in_pending(r, _settled_in(conn, reminder_id))
+    return (r, at) if at is not None and at <= now else None
+
+
+def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: datetime, detail: str = "") -> int:
+    """Record what became of one of a reminder's moments (sent, failed, not_sent, held, or a failed try), then set its
+    sending wake-ups again. A second "sent" for the same moment is not kept (its sending id). Answers how many tries
+    that moment has had."""
+    at = stamp(moment)
+    with _connect(workspace_path) as conn:
+        if conn.execute("SELECT 1 FROM reminders WHERE id = ?", (reminder_id,)).fetchone() is None:
+            return 0  # deleted meanwhile: nothing to record
+        conn.execute(
+            "INSERT OR IGNORE INTO reminder_records (reminder_id, what, moment, by_whom, detail, created_at) "
+            "VALUES (?,?,?,?,?,?)", (reminder_id, what, at, "keeper", detail, utc_iso(utc_now())),
+        )
+        tries = conn.execute("SELECT COUNT(*) FROM reminder_records WHERE reminder_id = ? AND what = ? AND moment = ?",
+                             (reminder_id, TRIED, at)).fetchone()[0]
+        _plan_sendings_in(conn, workspace_path, reminder_id)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    return int(tries)
+
+
 def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: str, detail: str = "") -> Reminder:
     """Keep a new reminder for chat user ``user_id``, with its record "added"."""
     now = utc_iso(utc_now())
@@ -306,6 +495,7 @@ def add(workspace_path: Path, user_id: int, fields: ReminderFields, *, by_whom: 
         rid = int(cur.lastrowid or 0)
         _record(conn, rid, "added", by_whom, detail)
         _plan_look_in(conn, user_id)
+        _plan_sendings_in(conn, workspace_path, rid)
         conn.commit()
     wake_ups.tell(workspace_path)
     reminder = get(workspace_path, rid)
@@ -329,6 +519,7 @@ def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by
             raise ReminderError("That reminder doesn't exist any more.")
         _record(conn, reminder_id, "changed", by_whom, detail)
         _plan_look_in(conn, _owner_in(conn, reminder_id))
+        _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
     reminder = get(workspace_path, reminder_id)
@@ -351,6 +542,7 @@ def close(workspace_path: Path, reminder_id: int, how: Closing, *, by_whom: str,
             raise ReminderError(f"That reminder is already {exists['status']}.")
         _record(conn, reminder_id, how, by_whom, detail)
         _plan_look_in(conn, _owner_in(conn, reminder_id))
+        _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
     reminder = get(workspace_path, reminder_id)
@@ -389,6 +581,7 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
         if words_new or settings_new:
             _record(conn, reminder_id, "changed", by_whom)
         _plan_look_in(conn, before.user_id)
+        _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
     after = get(workspace_path, reminder_id)
@@ -485,6 +678,7 @@ def delete(workspace_path: Path, reminder_id: int) -> bool:
         gone = conn.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,)).rowcount
         if owner is not None:
             _plan_look_in(conn, int(owner["user_id"]))
+        _unplan_sendings_in(conn, reminder_id)
         conn.commit()
     if gone:
         wake_ups.tell(workspace_path)
@@ -540,6 +734,7 @@ def apply_look(workspace_path: Path, seen: Reminder, outcome: LookOutcome, *, ne
                          (closing, now, now, seen.id))
             _record(conn, seen.id, closing, "agent", why)
         _plan_look_in(conn, seen.user_id)
+        _plan_sendings_in(conn, workspace_path, seen.id)
         conn.commit()
     wake_ups.tell(workspace_path)
     return get(workspace_path, seen.id)
@@ -568,7 +763,9 @@ def put_off_looks(workspace_path: Path, seen: Iterable[Reminder], until: datetim
 
 _DID = {"added": "Kept", "changed": "Changed", "done": "Marked done", "dropped": "Cancelled", "paused": "Paused",
         "reopened": "Opened again", "sent": "Brought up", "failed": "Not sent: the message failed", "held": "Held",
-        "answered": "Answered", "check_in": "A check-in planned"}
+        "answered": "Answered", "check_in": "A check-in planned", "not_sent": "Not sent",
+        "tried": "Tried, the message failed"}
+_WITH_WHY = ("held", "not_sent", "tried", "failed")
 _BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner",
        "agent": "by the reminder agent, looking again"}
 
@@ -576,6 +773,8 @@ _BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner
 def history_words(record: ReminderRecord) -> str:
     """One record as a person reads it: "Kept by Hiro, from your conversation", "Marked done on this page"."""
     did = _DID.get(record.what, record.what.capitalize())
+    if record.what in _WITH_WHY and record.detail:
+        return f"{did}: {record.detail}"  # what held it or stopped it ("Held: quiet hours, until 7:00 AM")
     by = _BY.get(record.by_whom, "")
     return f"{did} {by}".strip()
 

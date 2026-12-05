@@ -16,6 +16,7 @@ agent graph; outbound side effects subscribe to the graph events.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.models import UnifiedMessage
@@ -23,6 +24,7 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 
 from .event_hub import CONVERSATION_TURN, Event, EventHub
+from .permission_gate import PermissionGate, limits_of
 from .graph_event_subscriber import GraphEventSubscriber
 from .inbound_pipeline import InboundPipeline
 from .outbound_pipeline import OutboundPipeline
@@ -48,9 +50,10 @@ class CommunicationManager:
         request_handler: "RequestHandler | None" = None,
     ) -> None:
         self._ctx = ctx
-        # Every event reaches Hiro through the hub (Hiro Row 1 - Mind A, phase 3); this manager runs its conversation
-        # turn route, the one a person's message takes
-        self.hub = EventHub()
+        # Every event reaches Hiro through the hub and its permission gate (Hiro Row 1 - Mind A, phases 3 and 6); this
+        # manager runs its conversation turn route, the one a person's message takes
+        workspace = Path(ctx.workspace_path)
+        self.hub = EventHub(gate=PermissionGate(workspace, limits_of(workspace)), workspace_path=workspace)
         self.hub.route(CONVERSATION_TURN, self._turn_for)
         self._outbound = OutboundPipeline(ctx=ctx, sink=sink)
         # Subscribers attach to graph events; the AgentManager forwards

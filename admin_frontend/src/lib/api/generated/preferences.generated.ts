@@ -277,6 +277,46 @@ export type ReminderAgentPrompt = string;
  * The open reminders nearest a new note's date that the agent reads, to tell a new reminder from one that exists.
  */
 export type RemindersANoteIsComparedWith = number;
+export type MorningStarts = string;
+export type AfternoonStarts = string;
+export type EveningStarts = string;
+export type NightStarts = string;
+/**
+ * On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with "Hiro follows up" off is always plain.
+ */
+export type DueRemindersInTheCharacterSWords = boolean;
+/**
+ * Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time.
+ */
+export type DonTStartConversations = boolean;
+/**
+ * A check-in that comes in quiet hours waits until they end. Due reminders still arrive.
+ */
+export type QuietHoursStart = string;
+/**
+ * When quiet hours end. The same time as their start: no quiet hours.
+ */
+export type QuietHoursEnd = string;
+/**
+ * The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.
+ */
+export type GapBetweenMessagesHiroStartsInHours = number;
+/**
+ * Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostMessagesHiroStartsInADay = number;
+/**
+ * Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostLeftUnansweredInADay = number;
+/**
+ * The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostSpentOnThemInADayInDollars = number;
+/**
+ * Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way.
+ */
+export type SendHiroSMessagesTo = "both" | "whatsapp" | "app";
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -363,6 +403,8 @@ export interface WorkspacePreferences {
   chat: ChatPreferences;
   channels: ChannelsPreferences;
   reminders: RemindersPreferences;
+  limits: LimitsPreferences;
+  delivery: DeliveryPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -605,6 +647,36 @@ export interface RemindersPreferences {
   agent_profile: ReminderAgent;
   agent_prompt: ReminderAgentPrompt;
   compare_count: RemindersANoteIsComparedWith;
+  parts_of_day: PartsOfDay;
+  wording: DueRemindersInTheCharacterSWords;
+}
+/**
+ * When each part of the day starts, in the house's time: a reminder "in the morning" is brought up when the
+ * morning starts, and one with a date and no time too. Each part ends when the next starts.
+ */
+export interface PartsOfDay {
+  morning: MorningStarts;
+  afternoon: AfternoonStarts;
+  evening: EveningStarts;
+  night: NightStarts;
+}
+/**
+ * The six limits of the permission gate, on the messages Hiro starts.
+ */
+export interface LimitsPreferences {
+  starts_nothing: DonTStartConversations;
+  quiet_from: QuietHoursStart;
+  quiet_to: QuietHoursEnd;
+  gap_hours: GapBetweenMessagesHiroStartsInHours;
+  most_per_day: MostMessagesHiroStartsInADay;
+  most_unanswered: MostLeftUnansweredInADay;
+  most_spent: MostSpentOnThemInADayInDollars;
+}
+/**
+ * Where a message Hiro starts is sent.
+ */
+export interface DeliveryPreferences {
+  send_to: SendHiroSMessagesTo;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

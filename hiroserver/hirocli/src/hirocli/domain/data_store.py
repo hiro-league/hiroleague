@@ -158,6 +158,25 @@ _DDL = [
         updated_at  TEXT NOT NULL DEFAULT ''
     )
     """,
+    # Hiro Row 1 - Mind A, the permission gate's waiting list (``domain/held_events.py``): one event the gate holds,
+    # with its facts (JSON), the rule that held it, when it is judged again and when it loses its value. Its sending id
+    # is unique, so an event is held once. Kept until it passes or is dropped.
+    """
+    CREATE TABLE IF NOT EXISTS held_events (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        sending_id     TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        for_person     TEXT NOT NULL DEFAULT '',
+        event          TEXT NOT NULL DEFAULT '{}',
+        rule           TEXT NOT NULL DEFAULT '',
+        review_at      TEXT NOT NULL DEFAULT '',
+        loses_value_at TEXT NOT NULL DEFAULT '',
+        tries          INTEGER NOT NULL DEFAULT 0,
+        held_at        TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
     "CREATE INDEX IF NOT EXISTS idx_reminders_user_status ON reminders(user_id, status)",

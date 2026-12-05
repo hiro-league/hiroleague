@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRAPH,
   DEFAULT_KNOWLEDGE,
+  DEFAULT_DELIVERY,
+  DEFAULT_LIMITS,
   DEFAULT_REMINDERS,
   type WorkspacePreferences
 } from '$lib/api/preferences';
@@ -89,7 +91,9 @@ function makeDraft(): WorkspacePreferences {
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
-    reminders: { ...DEFAULT_REMINDERS }
+    reminders: { ...DEFAULT_REMINDERS },
+    limits: { ...DEFAULT_LIMITS },
+    delivery: { ...DEFAULT_DELIVERY }
   };
 }
 

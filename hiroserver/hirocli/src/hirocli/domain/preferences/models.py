@@ -35,6 +35,7 @@ from .models_ai import (
 )
 from .models_channels import ChannelsPreferences
 from .models_chat import DEFAULT_MAX_HISTORY_MESSAGES, ChatPreferences
+from .models_limits import DeliveryPreferences, LimitsPreferences
 from .models_reminders import RemindersPreferences
 from .models_graph import (
     GraphObservability,
@@ -186,6 +187,9 @@ class WorkspacePreferences(BaseModel):
     channels: ChannelsPreferences = Field(default_factory=ChannelsPreferences)
     # Each person's reminders: the reminder agent's AI profile and prompt, and how a note is compared.
     reminders: RemindersPreferences = Field(default_factory=RemindersPreferences)
+    # The permission gate's limits on what Hiro starts, and where Hiro's messages go (Hiro Row 1 - Mind A).
+    limits: LimitsPreferences = Field(default_factory=LimitsPreferences)
+    delivery: DeliveryPreferences = Field(default_factory=DeliveryPreferences)
     image_profiles: dict[str, ImageProfile] = pref_field(
         save_skip=True,
         default_factory=default_image_profiles,

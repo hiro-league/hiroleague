@@ -37,8 +37,6 @@
   import Loading from '$kit/ui/loading.svelte';
   import UnsavedPreferencesDialog from '$lib/features/preferences/widgets/UnsavedPreferencesDialog.svelte';
   import { toast } from '$kit/ui/toast.svelte';
-  // mockup (Hiro Row 1 - Mind A): the "Reminders and limits" tab, drawn beside the real tabs from mock values.
-  import MindSettingsMock from '$lib/features/preferences/sections/mind/MindSettingsMock.svelte';
 
   const ctrl = createPreferencesController(toast.show);
   // Global "show advanced" toggle, shared with every field gate via context (session-persisted).
@@ -73,10 +71,7 @@
   });
 
   // Per-tab result counts appear in the tab strip while a search is active (e.g. "Memory (3)").
-  // mockup: the "Reminders and limits" tab is not one of the real tabs yet; it is shown while this is on.
-  let mindTab = $state(browser && page.url.searchParams.get('tab') === 'reminders');
-
-  const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId | 'reminders'>[]>([
+  const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId>[]>([
     ...VISIBLE_PREFERENCE_TABS.map((tab) => ({
       id: tab.id,
       label: tab.label,
@@ -85,8 +80,7 @@
       // Only show a count for tabs that actually have matches (no "(0)"), in highlight yellow.
       count: search.active ? search.countsByTab[tab.id] || undefined : undefined,
       countClass: 'ml-1 font-semibold text-[#eab308]'
-    })),
-    { id: 'reminders' as const, label: 'Reminders and limits' }
+    }))
   ]);
 
   // The active tab's registry descriptor (every tab is manifest-driven, rendered via PrefManifestTab).
@@ -95,12 +89,7 @@
     PREFERENCE_TAB_REGISTRY.find((tab) => tab.id === tabPrefs.activeTab)
   );
 
-  async function switchTab(tab: PreferenceTabId | 'reminders') {
-    if (tab === 'reminders') {
-      mindTab = true;
-      return;
-    }
-    mindTab = false;
+  async function switchTab(tab: PreferenceTabId) {
     if (tab === tabPrefs.activeTab) return;
     if (ctrl.dirty) {
       if (!(await ctrl.unsaved.confirmDiscard())) return;
@@ -213,7 +202,7 @@
       <Subtabs
         ariaLabel={PREFERENCE_TABLIST_LABEL}
         tabs={subtabDescriptors}
-        active={mindTab ? 'reminders' : tabPrefs.activeTab}
+        active={tabPrefs.activeTab}
         onSelect={(id) => {
           void switchTab(id);
         }}
@@ -287,9 +276,7 @@
     </StickyBar>
   {/if}
 
-  {#if mindTab}
-    <MindSettingsMock showAdvanced={advancedVis.showAdvanced} />
-  {:else if ctrl.loading}
+  {#if ctrl.loading}
     <Loading label="Loading preferences…" />
   {:else if ctrl.error}
     <Notice message={ctrl.error} class="p-4 text-sm" />

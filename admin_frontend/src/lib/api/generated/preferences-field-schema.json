@@ -886,6 +886,122 @@
     "min": 1,
     "max": 50
   },
+  "reminders.parts_of_day.morning": {
+    "path": "reminders.parts_of_day.morning",
+    "nullable": false,
+    "type": "string",
+    "default": "06:00",
+    "title": "Morning starts"
+  },
+  "reminders.parts_of_day.afternoon": {
+    "path": "reminders.parts_of_day.afternoon",
+    "nullable": false,
+    "type": "string",
+    "default": "12:00",
+    "title": "Afternoon starts"
+  },
+  "reminders.parts_of_day.evening": {
+    "path": "reminders.parts_of_day.evening",
+    "nullable": false,
+    "type": "string",
+    "default": "17:00",
+    "title": "Evening starts"
+  },
+  "reminders.parts_of_day.night": {
+    "path": "reminders.parts_of_day.night",
+    "nullable": false,
+    "type": "string",
+    "default": "21:00",
+    "title": "Night starts"
+  },
+  "reminders.wording": {
+    "path": "reminders.wording",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Due reminders in the character's words",
+    "description": "On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with \"Hiro follows up\" off is always plain.",
+    "advanced": true
+  },
+  "limits.starts_nothing": {
+    "path": "limits.starts_nothing",
+    "nullable": false,
+    "type": "boolean",
+    "default": false,
+    "title": "Don't start conversations",
+    "description": "Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time."
+  },
+  "limits.quiet_from": {
+    "path": "limits.quiet_from",
+    "nullable": false,
+    "type": "string",
+    "default": "23:00",
+    "title": "Quiet hours start",
+    "description": "A check-in that comes in quiet hours waits until they end. Due reminders still arrive."
+  },
+  "limits.quiet_to": {
+    "path": "limits.quiet_to",
+    "nullable": false,
+    "type": "string",
+    "default": "07:00",
+    "title": "Quiet hours end",
+    "description": "When quiet hours end. The same time as their start: no quiet hours."
+  },
+  "limits.gap_hours": {
+    "path": "limits.gap_hours",
+    "nullable": false,
+    "type": "number",
+    "default": 4.0,
+    "step": 0.5,
+    "title": "Gap between messages Hiro starts, in hours",
+    "description": "The least time between two messages Hiro starts. One that comes sooner waits. 0 = no gap.",
+    "min": 0,
+    "max": 48
+  },
+  "limits.most_per_day": {
+    "path": "limits.most_per_day",
+    "nullable": false,
+    "type": "integer",
+    "default": 8,
+    "title": "Most messages Hiro starts in a day",
+    "description": "Counting the ones you answered. Once reached, check-ins wait for the next day. 0 = no limit.",
+    "min": 0,
+    "max": 100
+  },
+  "limits.most_unanswered": {
+    "path": "limits.most_unanswered",
+    "nullable": false,
+    "type": "integer",
+    "default": 3,
+    "title": "Most left unanswered in a day",
+    "description": "Messages Hiro started that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.",
+    "min": 0,
+    "max": 100
+  },
+  "limits.most_spent": {
+    "path": "limits.most_spent",
+    "nullable": false,
+    "type": "number",
+    "default": 0.2,
+    "step": 0.01,
+    "title": "Most spent on them in a day, in dollars",
+    "description": "The AI cost of wording the messages Hiro starts. Once reached, check-ins wait for the next day. 0 = no limit.",
+    "min": 0,
+    "max": 100
+  },
+  "delivery.send_to": {
+    "path": "delivery.send_to",
+    "nullable": false,
+    "type": "string",
+    "default": "both",
+    "enum": [
+      "both",
+      "whatsapp",
+      "app"
+    ],
+    "title": "Send Hiro's messages to",
+    "description": "Where a due reminder or a check-in reaches a person: WhatsApp, the chat of the device app, or both. It is kept in their conversation either way."
+  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,

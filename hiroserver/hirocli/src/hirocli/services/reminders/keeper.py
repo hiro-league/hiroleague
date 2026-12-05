@@ -10,15 +10,23 @@
   it read and what it set.
 - **When the agent fails,** nothing is lost: each reminder's look is set again for the next look moment.
 
-No AI call is made here: the agent's is the only one, and only for reminders whose look has arrived. Sending a due
-reminder or a check-in is the next phase's (the event hub, the gate, delivery).
+- **A reminder brought up** (:meth:`ReminderKeeper.bring_up`, phase 6): at its time, and at each early alert, code
+  sends a due reminder to the event hub, with no AI; at a check-in the agent planned, a reminder check-in. Each passes
+  the permission gate and goes to delivery; the keeper records what became of it at that moment (sent, held at the
+  gate, not sent, a failed try), and its wake-ups move to the next moment. A send that fails is tried again after a
+  wait that grows, :data:`MOST_TRIES` times, then recorded failed. Its story is ``core.reminder_due``, an event, titled
+  with the reminder, the person and what became of it. A check-in the gate held is settled later, at its review: the
+  hub tells :meth:`ReminderKeeper.settled`.
+
+No AI call is made here: the agent's is the only one, and only for reminders whose look has arrived. Wording what is
+brought up is delivery's, after the gate.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from hiro_commons.log import Logger
@@ -26,8 +34,22 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
 from ...domain import reminders as store
-from ...domain.reminders import Reminder, house_to_utc
+from ...domain import wake_ups
+from ...domain.reminders import KEEPER, Moment, Reminder, house_to_utc, stamp, when_words
 from ...runtime import stories
+from ...runtime.delivery import ABOUT, INSTRUCTION, TEXT, USER, WHY
+from ...runtime.event_hub import (
+    DROPPED,
+    DUE_REMINDER,
+    FAILED,
+    HELD,
+    REMINDER_CHECK_IN,
+    SENT,
+    Event,
+    EventHub,
+    EventKind,
+)
+from ...runtime.scheduler import retry_wait
 from . import agent
 from .agent import LookItem, ReminderAgentError
 
@@ -36,6 +58,79 @@ log = Logger.get("REMINDERS.KEEPER")
 # How each outcome reads in the story's title: "3 reminders read: 1 rewritten, 1 check-in planned, 1 nothing yet"
 _TITLE_WORDS = {"nothing_yet": "nothing yet", "check_in": "check-in planned", "changed": "rewritten", "over": "closed",
                 "skipped": "changed meanwhile", "left_out": "looked again later"}
+
+
+# A send that fails is tried this many times in all, then the moment is recorded failed
+MOST_TRIES = 5
+# What an event for a reminder carries beside delivery's: which reminder, and which of its moments (UTC, to the second)
+REMINDER_ID = "reminder_id"
+MOMENT = "moment"
+# How each outcome reads in a story's title and a record
+_BECAME = {SENT: "sent", HELD: "held", DROPPED: "not sent", FAILED: "not sent, the message failed"}
+_RECORDED = {SENT: "sent", HELD: "held", DROPPED: "not_sent", FAILED: "failed"}
+
+
+def before_words(minutes: int) -> str:
+    """An early alert's lead in words: "1 day", "2 hours", "30 minutes", "1 hour 30 minutes"."""
+    days, rest = divmod(minutes, 1440)
+    hours, mins = divmod(rest, 60)
+    parts = [f"{n} {unit}{'' if n == 1 else 's'}" for n, unit in ((days, "day"), (hours, "hour"), (mins, "minute"))
+             if n]
+    return " ".join(parts)
+
+
+def person_of(workspace_path: Path, user_id: int) -> str:
+    """The person a chat user is ("" for the seeded user before its owner talks: the owner)."""
+    from ...domain.data_store import person_of_chat_user
+
+    return person_of_chat_user(workspace_path, user_id)
+
+
+def wording_on(workspace_path: Path) -> bool:
+    """Whether what is brought up is worded by the character (``prefs.reminders.wording``)."""
+    from ...runtime.preferences_runtime import preferences_runtime_for
+
+    return preferences_runtime_for(workspace_path).current.reminders.wording
+
+
+def due_event(r: Reminder, moment: Moment, now: datetime, *, person: str, wording: bool) -> Event:
+    """The due reminder (or early alert) one of a reminder's moments sends: the person chose its time, so it passes
+    the gate. Late, it says so; it loses its value at the reminder's time (an alert) or some hours after (its time)."""
+    when = when_words(r)
+    why = "Early alert" if moment.alert_min else "Due reminder"
+    late = now - moment.at > store.LATE_AFTER
+    if moment.alert_min:
+        lead = before_words(moment.alert_min)
+        plain = f"Reminder: {r.title}, in {lead} ({when})"
+        instruction = (f"Remind them of this reminder of theirs, which is in {lead}: {r.title} ({when}). "
+                       f"What it is about, in full: {r.prompt}")
+        loses_value_at = moment.at + timedelta(minutes=moment.alert_min)
+    else:
+        plain = f"Reminder: {r.title} ({when})"
+        instruction = f"Remind them now of this reminder of theirs: {r.title} ({when}). What it is about, in full: " \
+                      f"{r.prompt}"
+        loses_value_at = moment.at + store.DUE_KEEPS_VALUE
+    if late:
+        said = human_datetime(moment.at, now)
+        plain += f". This is late: it was due {said}."
+        instruction += f"\nThis is late: it was due {said}, and you couldn't bring it up then. Say so."
+    carries = {USER: r.user_id, REMINDER_ID: r.id, MOMENT: stamp(moment.at), TEXT: plain, INSTRUCTION: instruction,
+               ABOUT: r.title, WHY: why}
+    return DUE_REMINDER.event(for_person=person, sending_id=f"reminder:{r.id}:{stamp(moment.at)}", carries=carries,
+                              pressing=r.importance, loses_value_at=loses_value_at, wording=wording and r.follow_up)
+
+
+def check_in_event(r: Reminder, at: datetime, *, person: str, wording: bool) -> Event:
+    """The check-in the reminder agent planned: Hiro chose its moment, so it is held to the limits (unless the
+    reminder's importance is strong). It loses its value a day after its moment."""
+    note = r.check_in_note or f"How is it going with {r.title}?"
+    instruction = (f"Check in with them about a reminder of theirs. What to ask or say: {note}\n"
+                   f"The reminder: {r.title} ({when_words(r)}). In full: {r.prompt}")
+    carries = {USER: r.user_id, REMINDER_ID: r.id, MOMENT: stamp(at), TEXT: note, INSTRUCTION: instruction,
+               ABOUT: r.title, WHY: "Reminder check-in"}
+    return REMINDER_CHECK_IN.event(for_person=person, sending_id=f"check_in:{r.id}:{stamp(at)}", carries=carries,
+                                   pressing=r.importance, loses_value_at=at + store.CHECK_IN_KEEPS_VALUE,
+                                   wording=wording)
 
 
 def person_name(workspace_path: Path, user_id: int) -> str:
@@ -65,25 +160,104 @@ def _ahead(value: str, now: datetime, *, fallback: datetime | None) -> str:
 class ReminderKeeper:
     """The reminder system's part of the scheduler, for one workspace."""
 
-    def __init__(self, workspace_path: Path) -> None:
+    def __init__(self, workspace_path: Path, hub: EventHub | None = None) -> None:
         self._workspace_path = workspace_path
+        self._hub = hub
+        if hub is not None:
+            for kind in (DUE_REMINDER, REMINDER_CHECK_IN):
+                hub.on_settled(kind.name, self.settled)
 
     async def prepare(self) -> None:
-        """Every person's next-look wake-up set again from their reminders, before the scheduler runs."""
+        """Every person's next-look wake-up, and every reminder's sending wake-ups, set again from the reminders,
+        before the scheduler runs."""
         try:
             planned = await asyncio.to_thread(store.plan_all_looks, self._workspace_path)
-        except Exception:  # the server starts all the same: each change to a reminder sets its person's look again
-            log.error("❌ Reminders: the next looks couldn't be planned at start", exc_info=True)
+            sendings = await asyncio.to_thread(store.plan_all_sendings, self._workspace_path)
+        except Exception:  # the server starts all the same: each change to a reminder sets its wake-ups again
+            log.error("❌ Reminders: the wake-ups couldn't be planned at start", exc_info=True)
             return
-        log.info(f"Reminders: next looks planned for {planned} person(s)", people=planned)
+        log.info(f"Reminders: next looks planned for {planned} person(s), {sendings} moment(s) to bring up",
+                 people=planned, sendings=sendings)
 
     async def wake(self, purpose: str) -> None:
         """The scheduler's call: ``purpose`` is what the wake-up is for."""
         user_id = store.user_of_look(purpose)
-        if user_id is None:
+        if user_id is not None:
+            await self.look(user_id)
+            return
+        sending = store.sending_of(purpose)
+        if sending is None:
             log.warning("⚠️ Reminders: a wake-up the keeper doesn't know — dropped", purpose=purpose)
             return
-        await self.look(user_id)
+        what, reminder_id = sending
+        await (self.bring_up(reminder_id) if what == "due" else self.check_in(reminder_id))
+
+    # -- bringing a reminder up -------------------------------------------------------------------------------------
+
+    async def bring_up(self, reminder_id: int, now: datetime | None = None) -> None:
+        """A reminder's moment has come (its time, or an early alert): its due reminder goes to the hub."""
+        path = self._workspace_path
+        now = now or utc_now()
+        found = await asyncio.to_thread(store.due_now, path, reminder_id, now)
+        if found is None:  # changed, closed or sent meanwhile: its wake-ups follow what it is now
+            await asyncio.to_thread(store.plan_sendings, path, reminder_id)
+            return
+        r, moment = found
+        person = await asyncio.to_thread(person_of, path, r.user_id)
+        event = due_event(r, moment, now, person=person, wording=await asyncio.to_thread(wording_on, path))
+        await self._send(r, event, moment.at, store.due_purpose(r.id), DUE_REMINDER)
+
+    async def check_in(self, reminder_id: int, now: datetime | None = None) -> None:
+        """A check-in the reminder agent planned has come: it goes to the hub, where the limits hold it."""
+        path = self._workspace_path
+        now = now or utc_now()
+        found = await asyncio.to_thread(store.check_in_now, path, reminder_id, now)
+        if found is None:
+            await asyncio.to_thread(store.plan_sendings, path, reminder_id)
+            return
+        r, at = found
+        person = await asyncio.to_thread(person_of, path, r.user_id)
+        event = check_in_event(r, at, person=person, wording=await asyncio.to_thread(wording_on, path))
+        await self._send(r, event, at, store.check_in_purpose(r.id), REMINDER_CHECK_IN)
+
+    async def _send(self, r: Reminder, event: Event, moment: datetime, purpose: str, kind: EventKind) -> None:
+        """Hand one event to the hub in its own named story, and record what became of it."""
+        path = self._workspace_path
+        if self._hub is None:
+            log.warning("⚠️ Reminders: nothing can be brought up — the hub isn't running", reminder_id=r.id)
+            return
+        name = await asyncio.to_thread(person_name, path, r.user_id)
+        why = str(event.carries[WHY])
+        with stories.started(stories.REMINDER_DUE, "reminders.due", area="REMINDERS",
+                             title=f"{why}: {r.title} for {name}", reminder_id=r.id, event_kind=kind.name):
+            outcome = await self._hub.receive(event)
+            if outcome.what != FAILED:
+                await asyncio.to_thread(store.record_sending, path, r.id, _RECORDED.get(outcome.what, "sent"),
+                                        moment, outcome.words if outcome.what != SENT else "")
+                story.retitle(f"{why}: {r.title} for {name}: {_BECAME.get(outcome.what, outcome.what)}"
+                              + (f", {outcome.words}" if outcome.what in (HELD, DROPPED) else ""))
+                return
+            tries = await asyncio.to_thread(store.record_sending, path, r.id, store.TRIED, moment,
+                                            "the message didn't reach any place")
+            if tries >= MOST_TRIES:
+                await asyncio.to_thread(store.record_sending, path, r.id, "failed", moment,
+                                        f"tried {tries} times")
+                log.warning(f"⚠️ Reminders: \"{r.title}\" not sent after {tries} tries — recorded failed",
+                            reminder_id=r.id, tries=tries, sending_id=event.sending_id)
+                story.retitle(f"{why}: {r.title} for {name}: failed after {tries} tries")
+                return
+            again = utc_now() + retry_wait(tries)
+            await asyncio.to_thread(wake_ups.set_wake_up, path, KEEPER, purpose, again)
+            log.warning(f"⚠️ Reminders: \"{r.title}\" not sent — tried again {human_datetime(again)}",
+                        reminder_id=r.id, tries=tries, sending_id=event.sending_id)
+            story.retitle(f"{why}: {r.title} for {name}: not sent, tried again {human_datetime(again)}")
+
+    async def settled(self, event: Event, what: str, words: str) -> None:
+        """The hub's call for an event the gate held, once a review settled it: sent, failed or dropped."""
+        reminder_id = int(event.carries[REMINDER_ID])
+        moment = parse_iso8601_utc(str(event.carries[MOMENT]))
+        await asyncio.to_thread(store.record_sending, self._workspace_path, reminder_id,
+                                _RECORDED.get(what, "sent"), moment, words if what != SENT else "")
 
     async def look(self, user_id: int, now: datetime | None = None) -> None:
         """A person's next look: the reminder agent reads their reminders whose look has arrived, and the keeper keeps

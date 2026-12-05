@@ -4,7 +4,6 @@
   import { ArrowDown, MessageCircle, MessagesSquare } from '@lucide/svelte';
   import ChatMessageBubble from '$lib/features/chat-channels/messages/ChatMessageBubble.svelte';
   // mockup (Hiro Row 1 - Mind A): how a message Hiro started is marked.
-  import StartedByHiroMock from '$lib/features/chat-channels/messages/StartedByHiroMock.svelte';
   import ChatComposerOptions from '$lib/features/chat-channels/messages/ChatComposerOptions.svelte';
   import ChatMessageComposer from '$lib/features/chat-channels/messages/ChatMessageComposer.svelte';
   import { who } from '$kit/state/who.svelte';
@@ -193,7 +192,6 @@
                     showAgentToolsUi={ctrl.showAgentToolsUi}
                   />
                 {/each}
-                <StartedByHiroMock />
                 {#if agentTyping}
                   <div
                     class="flex w-full justify-start"
