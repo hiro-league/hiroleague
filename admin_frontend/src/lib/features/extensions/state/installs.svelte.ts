@@ -95,6 +95,17 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
           : `No package waits to be installed: put one in ${packages.data?.folder ?? "the Hiro home's packages folder"}.`
       };
     },
+    /** The administrator command that gives an installed app's account its own group (Linux: it runs in the core's). */
+    openRepair: (row: ExtensionRow) => {
+      const info = installOf(row);
+      if (!info?.repair) return;
+      copied = '';
+      command = {
+        title: `Repair ${row.label}`,
+        lines: [info.repair],
+        note: `${row.label} runs in the core's group, so it could change the core's files. This gives it a group of its own and restarts it.`
+      };
+    },
     openRemove: async (row: ExtensionRow) => {
       copied = '';
       try {
