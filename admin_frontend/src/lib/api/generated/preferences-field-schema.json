@@ -727,8 +727,8 @@
     "nullable": false,
     "type": "integer",
     "default": 6,
-    "title": "Max retained messages",
-    "description": "Conversation history window kept per turn (short-term context for the reply + memory/knowledge retrieval).",
+    "title": "Conversation messages kept",
+    "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.",
     "min": 1,
     "max": 100
   },
