@@ -228,9 +228,9 @@ export type MinRelevance = number;
 export type LargeNodeTypeWarningThreshold = number;
 export type ChatInstructions = string;
 /**
- * Conversation history window kept per turn (short-term context for the reply + memory/knowledge retrieval).
+ * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.
  */
-export type MaxRetainedMessages = number;
+export type ConversationMessagesKept = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
 export type EnableAgentToolsInChat = boolean;
 /**
@@ -552,7 +552,7 @@ export interface GraphViewPreferences {
  */
 export interface ChatPreferences {
   instructions: ChatInstructions;
-  max_messages: MaxRetainedMessages;
+  max_messages: ConversationMessagesKept;
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
   tools_off: ToolsTurnedOff;

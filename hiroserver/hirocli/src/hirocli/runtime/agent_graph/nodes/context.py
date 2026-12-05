@@ -3,7 +3,7 @@
 Split out of the old monolithic ``ConversationNodes`` (review §1.5). Owns the three
 stateless nodes that prepare the chat-history side of the turn:
 
-- ``trim_history`` — bound the chat suffix to ``chat.max_messages``
+- ``trim_history`` — keep the latest whole exchanges within ``chat.max_messages`` seen messages
 - ``context_build`` — append the new user turn to the trimmed history
 - ``compose_context`` — assemble the ephemeral ``turn_context`` (memory + knowledge + citation)
   injected at ``call_model`` time
@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from hiro_commons.log import Logger
-from langchain_core.messages import AnyMessage, HumanMessage, RemoveMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import StreamWriter
 
@@ -37,14 +37,38 @@ from ..state import GraphState
 log = Logger.get("AGENT.GRAPH")
 
 
+def _seen(message: AnyMessage) -> bool:
+    """A message the person sees: theirs, or Hiro's reply (an AI message that calls no tool)."""
+    if isinstance(message, HumanMessage):
+        return True
+    return isinstance(message, AIMessage) and not message.tool_calls
+
+
 def _trim_chat_history(messages: list[AnyMessage], limit: int) -> list[AnyMessage]:
-    """Return a bounded chat suffix that does not start inside a tool exchange."""
-    if limit <= 0:
+    """Keep the latest whole exchanges whose seen messages fit in ``limit``.
+
+    An exchange runs from a person's message to the next one: Hiro's tool calls, their results
+    and Hiro's reply. Only the person's messages and Hiro's replies count toward ``limit``; the
+    history is cut only between exchanges, and the newest exchange is always kept.
+
+    Reason: the window used to count every message, tool calls and results included, then drop
+    messages from the front until a person's message led. One turn with three tool calls filled
+    a window of 6 by itself, its own person's message fell off, and the history was left empty.
+    Leftovers before the first person's message (from a history trimmed the old way) are still
+    dropped: a tool result whose call is gone breaks the AI call.
+    """
+    starts = [index for index, message in enumerate(messages) if isinstance(message, HumanMessage)]
+    if not starts:
         return []
-    keep = list(messages[-limit:])
-    while keep and not isinstance(keep[0], HumanMessage):
-        keep.pop(0)
-    return keep
+    keep_from = starts[-1]
+    seen = sum(1 for message in messages[keep_from:] if _seen(message))
+    for start, end in zip(reversed(starts[:-1]), reversed(starts[1:]), strict=True):
+        count = sum(1 for message in messages[start:end] if _seen(message))
+        if seen + count > limit:
+            break
+        seen += count
+        keep_from = start
+    return list(messages[keep_from:])
 
 
 class ContextNodes(NodeGroup):
@@ -55,7 +79,10 @@ class ContextNodes(NodeGroup):
         self._assembler = ContextAssembler()
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
-        """Trim chat history to the latest ``chat.max_messages`` turns.
+        """Trim chat history to the latest whole exchanges within ``chat.max_messages``.
+
+        Only the person's messages and Hiro's replies count; tool calls and results ride with
+        their exchange (``_trim_chat_history``).
 
         Runs *before* the parallel memory + knowledge branches so both consume the same
         trimmed window (knowledge's history-aware query rewrite must see exactly what
