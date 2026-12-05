@@ -77,7 +77,7 @@ flowchart TB
 
     subgraph brain[Agent & knowledge]
         am[AgentManager<br/>owns the chat graph]
-        graph[[Chat Agent Graph<br/>LangGraph]]
+        chatgraph[[Chat Agent Graph<br/>LangGraph]]
         km[KnowledgeManager → KnowledgeService]
         mem[MemoryService]
         media[STT · Vision · TTS · ImageGen]
@@ -94,9 +94,9 @@ flowchart TB
 
     chan <-->|UnifiedMessage| comm
     comm --> inb --> am
-    am --> graph
-    graph -->|graph events| ges --> outb --> comm
-    graph --> km & mem & media
+    am --> chatgraph
+    chatgraph -->|graph events| ges --> outb --> comm
+    chatgraph --> km & mem & media
     am --> tools
     http --> tools
     adminui --> tools
@@ -107,7 +107,7 @@ flowchart TB
     metrics -.samples.-> chan
 
     style ctx fill:#475569,color:#fff
-    style graph fill:#2563eb,color:#fff
+    style chatgraph fill:#2563eb,color:#fff
     style bus fill:#7c3aed,color:#fff
 ```
 
@@ -190,18 +190,18 @@ flowchart TD
     kret --> ctxb[context_build]
     msearch --> ctxb
 
-    ctxb --> compose[compose_context] --> call[call_model]
+    ctxb --> compose[compose_context] --> callmodel[call_model]
 
-    call -->|should_continue: tools| tools
-    tools --> call
-    call -->|should_continue: done| mout[memory_out]
+    callmodel -->|should_continue: tools| tools
+    tools --> callmodel
+    callmodel -->|should_continue: done| mout[memory_out]
 
     mout -->|tts_gate| tts
     mout -->|tts_gate skip| final[finalize]
     mfail -->|tts_gate| tts
     tts --> final --> done([END])
 
-    style call fill:#2563eb,color:#fff
+    style callmodel fill:#2563eb,color:#fff
     style kret fill:#0d9488,color:#fff
     style msearch fill:#0d9488,color:#fff
 ```
