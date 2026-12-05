@@ -230,8 +230,10 @@ inside a renamed `context_build` — is the lighter Phase-1 option, promoted to 
 ```
 
 - Reserve for **persona** (fixed) and **response** (`max_tokens`).
-- **History**: token-windowed. Today `trim_history` is *count*-based (`memory.max_messages`); it
-  converges into this budget later (token-aware, possibly summarized).
+- **History**: token-windowed. Today `trim_history` is *count*-based (`chat.max_messages`): it keeps
+  the latest whole exchanges, counting only the person's messages and Hiro's replies (tool calls and
+  results ride with their exchange); it converges into this budget later (token-aware, possibly
+  summarized).
 - **Retrieved context**: fill by `priority` until the remaining budget is spent; trim the last block
   or drop low-priority ones.
 

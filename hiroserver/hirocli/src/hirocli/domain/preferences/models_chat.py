@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 from .defaults import DEFAULT_CHAT_INSTRUCTIONS, pref_field
 
-# Conversation-history window kept per turn (short-term context for trim_history). Lives under
+# Conversation-history window kept per turn (short-term context for trim_history), counted in the
+# person's messages and Hiro's replies only: tool calls and results don't count. Lives under
 # ``chat`` (it feeds the chat answer + memory/knowledge retrieval), not under ``memory``.
 DEFAULT_MAX_HISTORY_MESSAGES = 6
 
@@ -23,8 +24,11 @@ class ChatPreferences(BaseModel):
         default=DEFAULT_MAX_HISTORY_MESSAGES,
         ge=1,
         le=100,
-        title="Max retained messages",
-        description="Conversation history window kept per turn (short-term context for the reply + memory/knowledge retrieval).",
+        title="Conversation messages kept",
+        description=(
+            "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply "
+            "and for memory and knowledge. Tool steps don't count, and whole exchanges are kept."
+        ),
     )
     # When on, chat instructs the model to cite knowledge inline as [n] AND surfaces the source list
     # to the client (citation bridge on graph.reply.completed). Moved here from knowledge.chat.
