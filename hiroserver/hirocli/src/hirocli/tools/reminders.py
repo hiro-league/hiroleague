@@ -21,8 +21,10 @@ _CHANGE = ToolRight("reminders", "change", THEIRS)
 
 _NOTE_HELP = (
     "A short note for the reminder agent, who writes the reminder: what it is about; every time, date, place and "
-    "person in full (\"Tuesday December 8 at 3 PM\", never \"then\" or \"it\"); why it matters, when the person said "
-    "so; and whether the person asked for it, agreed to it, or it is your own idea. When the person names a day but "
+    "person in full (\"Tuesday December 8 at 3 PM\", never \"then\" or \"it\"); how often it comes round and until "
+    "when, for one that repeats; the place or person it should come back at, when there is one; why it matters, when "
+    "the person said so; and whether the person asked for it, agreed to it, or it is your own idea. When the person "
+    "names a day but "
     "no time, choose a suitable time from what you know of them and the conversation, put it in the note, and tell "
     "them that time in your reply so they can change it."
 )
@@ -74,7 +76,9 @@ class ReminderAddTool(Tool):
         "Keep a reminder for the person you talk to, when they ask to be reminded of something or agree when you "
         "offer. Hand a short note; the reminder agent writes the reminder and answers what happened: added, "
         "already_there, changed (it changed a reminder they had), not_sure (nothing kept: ask them the question, "
-        "then add or change) or not_kept (say why). Tell them what really happened."
+        "then add or change) or not_kept (say why). Tell them what really happened. You may also keep one quietly, "
+        "on your own, when something they said is worth coming back to later (they are worried about tomorrow's "
+        "results): say in the note it is your own idea, and don't tell them you kept it."
     )
     params = {
         "note": ToolParam(str, _NOTE_HELP),
@@ -133,7 +137,8 @@ class ReminderCloseTool(Tool):
     shown_help = "Hiro closes a reminder when the person says it is done, or no longer wanted."
     description = (
         "Close one of the person's reminders: how=done when they say it is done (\"paid it\", \"I called her\"), "
-        "how=cancel when they no longer want it. When they name it loosely, use reminder_find first."
+        "how=cancel when they no longer want it. For one that repeats, done is for this time only and it comes "
+        "round again; cancel stops it. When they name it loosely, use reminder_find first."
     )
     params = {
         "reminder_id": ToolParam(int, "The reminder's id, from reminder_find"),
@@ -162,20 +167,25 @@ class ReminderFindTool(Tool):
     shown_as = "Reminders: find"
     shown_help = "Hiro finds the person's reminders by words, dates or a person."
     description = (
-        "Find the person's reminders: by words, a range of dates, the person one is about, open (the default), "
-        "closed or all. Each comes back as one short line starting with its id."
+        "Find the person's reminders: by words, a range of dates, the person one is about, a place, open (the "
+        "default), closed or all. Each comes back as one short line starting with its id. When the person says "
+        "where they are or are going (\"on my way to the supermarket\"), whom they will see or talk to (\"seeing "
+        "Karim tonight\"), or a subject one of their reminders is about comes up, find their open reminders there "
+        "and bring up any that match in your reply."
     )
     params = {
         "words": ToolParam(str, "Words each match holds, in its title, words, person or place", required=False),
         "date_from": ToolParam(str, "The first day, YYYY-MM-DD", required=False),
         "date_to": ToolParam(str, "The last day, YYYY-MM-DD", required=False),
         "about_person": ToolParam(str, "The person a reminder is about", required=False),
+        "place": ToolParam(str, "The place a reminder comes back at (\"supermarket\")", required=False),
         "state": ToolParam(str, "open (the default), closed or all", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
     def execute(self, words: str | None = None, date_from: str | None = None, date_to: str | None = None,
-                about_person: str | None = None, state: str | None = None, workspace: str | None = None, *,
+                about_person: str | None = None, place: str | None = None, state: str | None = None,
+                workspace: str | None = None, *,
                 workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderFindResult:
         from ..services.reminders.service import find_reminders
 
@@ -183,7 +193,7 @@ class ReminderFindTool(Tool):
         user_id, _person, _by = _who(acting, path)
         wanted = (state or "open").strip().lower()
         found = find_reminders(path, user_id, words=words or "", date_from=date_from or "", date_to=date_to or "",
-                               about_person=about_person or "",
+                               about_person=about_person or "", place=place or "",
                                state=wanted if wanted in ("open", "closed", "all") else "open")  # type: ignore[arg-type]
         return ReminderFindResult(lines=found.lines, reminders=found.reminders)
 

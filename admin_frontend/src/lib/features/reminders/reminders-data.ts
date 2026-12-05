@@ -104,6 +104,8 @@ export function fieldsOf(r: Reminder, before: ReminderData): ReminderFieldsData 
     asked_by: before.asked_by,
     follow_up: r.followsUp,
     // Nothing on the page sets the next look; with "Hiro follows up" off there is none
-    next_look: r.followsUp ? before.next_look : ''
+    next_look: r.followsUp ? before.next_look : '',
+    // The reminder agent's reading of how long it stays worth saying: nothing on the page changes it
+    stays_worth: before.stays_worth
   };
 }

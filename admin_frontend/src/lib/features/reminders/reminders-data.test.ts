@@ -36,6 +36,7 @@ function data(more: Partial<ReminderData> = {}): ReminderData {
     asked_by: 'person',
     follow_up: true,
     next_look: '2026-12-07T06:00:00Z',
+    stays_worth: 90,
     status: 'open',
     words_behind: false,
     created_at: '2026-12-05T10:00:00Z',
@@ -75,6 +76,7 @@ describe('fieldsOf', () => {
     expect(fields.early_alerts).toEqual([90, 60]);
     expect(fields.repeat).toEqual(before.repeat);
     expect(fields.next_look).toBe('2026-12-07T06:00:00Z');
+    expect(fields.stays_worth).toBe(90);
   });
 
   it('writes a changed repeat and early alerts, keeping what the page has no choice for', () => {

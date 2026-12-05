@@ -123,6 +123,7 @@ _DDL = [
         words_behind INTEGER NOT NULL DEFAULT 0,
         check_in_at  TEXT NOT NULL DEFAULT '',
         check_in_note TEXT NOT NULL DEFAULT '',
+        stays_worth  INTEGER NOT NULL DEFAULT 0,
         created_at   TEXT NOT NULL DEFAULT '',
         updated_at   TEXT NOT NULL DEFAULT '',
         closed_at    TEXT NOT NULL DEFAULT ''
@@ -234,6 +235,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     # reminders: a check-in the reminder agent planned at a next look (when, UTC, and what it would say)
     ("reminders", "check_in_at", "TEXT NOT NULL DEFAULT ''"),
     ("reminders", "check_in_note", "TEXT NOT NULL DEFAULT ''"),
+    # reminders: how long after its time it is still worth saying, in minutes (its aspect "what time does to it")
+    ("reminders", "stays_worth", "INTEGER NOT NULL DEFAULT 0"),
     # memory_ingest_cursors
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),

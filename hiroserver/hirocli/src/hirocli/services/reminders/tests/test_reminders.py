@@ -94,8 +94,8 @@ def test_a_reminder_keeps_its_words_and_fields_and_each_change_is_recorded(ws: P
     assert again is not None and again.time == "15:00" and again.early_alerts == [1440, 60]
     assert again.repeat is not None and again.repeat.every == 3 and again.importance == "strong"
     assert again.next_look.endswith("Z")  # a moment with no zone is the house's, kept in UTC
-    store.close(ws, kept.id, "done", by_whom="hiro")
-    assert [(r.what, r.by_whom) for r in store.records(ws, kept.id)] == [("added", "hiro"), ("done", "hiro")]
+    store.close(ws, kept.id, "dropped", by_whom="hiro")  # cancelled (done, for a repeating one, is for this time)
+    assert [(r.what, r.by_whom) for r in store.records(ws, kept.id)] == [("added", "hiro"), ("dropped", "hiro")]
     assert store.delete(ws, kept.id) and store.records(ws, kept.id) == []  # its records go with it
 
 

@@ -43,6 +43,8 @@ export type ReminderFieldsData = {
   follow_up: boolean;
   /** UTC ISO; '' for none. */
   next_look: string;
+  /** Minutes after its time it is still worth saying (the reminder agent's reading); 0 = the house's default. */
+  stays_worth: number;
 };
 
 export type ReminderData = ReminderFieldsData & {

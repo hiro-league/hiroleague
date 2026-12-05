@@ -10,6 +10,8 @@ does to it) stays in the words, so changing what the agent looks for changes its
 - ``date`` and ``time`` are the house's wall clock ("Tuesday at 3 PM" as people mean it, across a clock change);
   ``next_look``, ``created_at``, ``updated_at`` and ``closed_at`` are UTC, ISO with ``Z``.
 - A repeat is stored as one JSON object (:class:`Repeat`), "" for none; early alerts as minutes before its moment.
+  A repeating reminder's ``date`` (and ``time``) is its next time: once that time is behind it (sent, done, skipped),
+  code moves it to the one after (:func:`next_time`), as reminder apps do.
 - Each change writes a record (``reminder_records``): what happened, who did it, and its moment for a sending.
 
 All functions are synchronous over short connections (the CLI, the admin's threads, a tool run off the loop).
@@ -17,18 +19,20 @@ All functions are synchronous over short connections (the CLI, the admin's threa
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date as Date
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import wake_ups
 from .data_store import data_db_path, ensure_data_db
@@ -120,8 +124,20 @@ class ReminderFields(BaseModel):
     follow_up: bool = Field(default=True, description="Hiro follows up; off = a plain reminder")
     next_look: str = Field(default="", description="When it is read again, UTC ISO (a moment with no zone is the "
                                                    "house's); empty = none")
+    stays_worth: int = Field(default=0, ge=0, description="How long after its time it is still worth saying, in "
+                                                          "minutes (what time does to it); 0 = the house's default")
 
     check_dates = field_validator("date", "deadline")(_a_date)
+
+    @model_validator(mode="after")
+    def _month_day_from_date(self) -> ReminderFields:
+        # A monthly repeat with no day of its own keeps its date's day: its date moves each month, and a 31st that
+        # became the 30th must not stay the 30th. One counted from when it was done has no day of its own.
+        rep = self.repeat
+        if rep is not None and rep.unit == "month" and rep.month_day is None and not rep.month_weekday and self.date \
+                and rep.counted_from == "date":
+            rep.month_day = int(self.date[8:10])
+        return self
 
     @field_validator("time")
     @classmethod
@@ -177,7 +193,7 @@ class ReminderError(Exception):
 
 
 _COLUMNS = ("title", "prompt", "about_person", "place", "date", "time", "part_of_day", "deadline", "early_alerts",
-            "repeat", "importance", "asked_by", "follow_up", "next_look")
+            "repeat", "importance", "asked_by", "follow_up", "next_look", "stays_worth")
 
 
 def _connect(workspace_path: Path) -> sqlite3.Connection:
@@ -298,14 +314,25 @@ def plan_all_looks(workspace_path: Path) -> int:
 # ``due:<id>`` at its earliest moment still to send, ``check_in:<id>`` at its check-in. They are written with every
 # change to the reminder, in the same transaction, so they always follow its fields. A moment is settled once a record
 # says what became of it (sent, failed, not sent, or held at the gate, which keeps it from then on); a moment that was
-# already past when the reminder got its time is never sent. A repeating reminder is brought up by the next phase.
+# already past when the reminder got its time is never sent.
+#
+# A repeating reminder (phase 7) is brought up the same way at its next time, its ``date``: once that time is behind it
+# (settled, done, skipped, or already past when it got its time) the same write moves it to the one after
+# (:func:`_roll_in`), recorded "next_time", and its wake-ups follow. One that counts from when it was done moves only
+# when it is done. "Done" for a repeating reminder is done for this time ("done_once"); after its last time it ends.
+# A reminder Hiro kept on its own (``asked_by`` hiro) is never brought up at its time: nobody asked for it, so it comes
+# up only as a check-in the agent plans at a next look, held to the limits.
 
 # The records that settle a moment, and the one that counts a failed try
 SETTLED = ("sent", "failed", "not_sent", "held")
 TRIED = "tried"
-# How long a moment stays worth sending when it couldn't go at its time (Hiro was off, or the gate held it). These
-# stand in until the aspects ("what time does to it") judge it for each reminder.
-# A due reminder sent this long after its moment is not sent at all
+# A repeating reminder's records: done for one of its times, moved to its next time, ended after its last
+DONE_ONCE = "done_once"
+NEXT_TIME = "next_time"
+ENDED = "ended"
+# How long a moment stays worth sending when it couldn't go at its time (Hiro was off, or the gate held it).
+# A due reminder sent this long after its moment is not sent at all, unless the reminder says how long it stays worth
+# saying (``stays_worth``, the agent's reading of "what time does to it")
 DUE_KEEPS_VALUE = timedelta(hours=12)
 # A check-in that couldn't reach the person within this of its moment is dropped
 CHECK_IN_KEEPS_VALUE = timedelta(hours=24)
@@ -344,24 +371,217 @@ def _parts_of_day(workspace_path: Path) -> dict[str, str]:
     return preferences_runtime_for(workspace_path).current.reminders.parts_of_day.model_dump()
 
 
+def keeps_value(r: ReminderFields) -> timedelta:
+    """How long after its time a due reminder is still worth saying: its own reading, else the house's default."""
+    return timedelta(minutes=r.stays_worth) if r.stays_worth else DUE_KEEPS_VALUE
+
+
+def _clock(r: ReminderFields, parts: dict[str, str]) -> str:
+    """Its time, else the start of its part of the day, else the start of the morning (a day with no time)."""
+    return r.time or parts.get(r.part_of_day or "morning") or parts["morning"]
+
+
+def _fixed(r: ReminderFields) -> bool:
+    """Whether it has times code can place: a date, and no loose count in a week ("three times a week")."""
+    return bool(r.date) and not (r.repeat is not None and r.repeat.times_per_week)
+
+
 def its_time(r: ReminderFields, parts: dict[str, str]) -> datetime | None:
-    """A reminder's own moment (UTC), from its date: its time, else the start of its part of the day, else the start of
-    the morning (a day with no time). None with no date, and for a repeating reminder (the next phase)."""
-    if not r.date or r.repeat is not None:
+    """A reminder's own moment (UTC), from its date and its clock (:func:`_clock`); for a repeating one, its next time.
+    None with no date, and for a loose count in a week."""
+    if not _fixed(r):
         return None
-    clock = r.time or parts.get(r.part_of_day or "morning") or parts["morning"]
     day = Date.fromisoformat(r.date)
-    hour, minute = (int(x) for x in clock.split(":"))
+    hour, minute = (int(x) for x in _clock(r, parts).split(":"))
     return datetime(day.year, day.month, day.day, hour, minute).astimezone().astimezone(UTC)
 
 
 def moments(r: ReminderFields, parts: dict[str, str]) -> list[Moment]:
-    """Every moment a reminder is brought up at, the earliest first: each early alert, then its time."""
-    main = its_time(r, parts)
+    """Every moment a reminder is brought up at, the earliest first: each early alert, then its time. None for a
+    reminder Hiro kept on its own: it comes up only as a check-in."""
+    main = its_time(r, parts) if r.asked_by == "person" else None
     if main is None:
         return []
     found = [Moment(at=main - timedelta(minutes=m), alert_min=m) for m in r.early_alerts]
     return sorted([*found, Moment(at=main)], key=lambda m: m.at)
+
+
+# -- a repeating reminder's next time ----------------------------------------------------------------------------------
+
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+# How many of a rule's times are looked through for the next one before giving up (years of an hourly repeat)
+_MOST_STEPS = 100_000
+
+
+def _months_on(day: Date, months: int, on_day: int) -> Date:
+    """The day ``months`` after ``day``'s month, on ``on_day`` (-1 = the last day; a day the month lacks = its last)."""
+    year, month = divmod(day.month - 1 + months, 12)
+    year, month = day.year + year, month + 1
+    last = calendar.monthrange(year, month)[1]
+    return Date(year, month, last if on_day == -1 or on_day > last else on_day)
+
+
+def _nth_weekday(day: Date, months: int, spec: str) -> Date | None:
+    """A weekday of the month ``months`` after ``day``'s ("1 fri" = the first Friday, "-1 mon" = the last Monday);
+    None when that month has no such day (a fifth Friday). ValueError when ``spec`` can't be read."""
+    nth_text, weekday = spec.split()
+    nth, wanted = int(nth_text), _WEEKDAYS.index(weekday)
+    if nth == 0 or not -1 <= nth <= 5:
+        raise ValueError(f"{spec!r}: the week of the month is 1 to 5, or -1")
+    first = _months_on(day, months, 1)
+    days = [first + timedelta(days=i) for i in range(calendar.monthrange(first.year, first.month)[1])]
+    found = [d for d in days if d.weekday() == wanted]
+    if nth == -1:
+        return found[-1]
+    return found[nth - 1] if nth <= len(found) else None
+
+
+def _times_after(rep: Repeat, start: datetime) -> Iterator[datetime]:
+    """The times a rule gives after ``start`` (one of its times, the house's wall clock), in order, endlessly."""
+    day, clock, every = start.date(), start.time(), rep.every
+    if rep.unit == "hour":
+        for k in count(1):
+            yield start + timedelta(hours=k * every)
+    elif rep.unit == "day":
+        for k in count(1):
+            yield datetime.combine(day + timedelta(days=k * every), clock)
+    elif rep.unit == "week" and rep.weekdays:
+        monday = day - timedelta(days=day.weekday())
+        chosen = sorted(_WEEKDAYS.index(w) for w in rep.weekdays)
+        for week in count(0, every):
+            for weekday in chosen:
+                on = monday + timedelta(weeks=week, days=weekday)
+                if on > day:
+                    yield datetime.combine(on, clock)
+    elif rep.unit == "week":
+        for k in count(1):
+            yield datetime.combine(day + timedelta(weeks=k * every), clock)
+    elif rep.unit == "month":
+        for k in count(0, every):
+            on = (_nth_weekday(day, k, rep.month_weekday) if rep.month_weekday
+                  else _months_on(day, k, rep.month_day or day.day))
+            if on is not None and on > day:
+                yield datetime.combine(on, clock)
+    else:  # a year: its date's month and day (the 29th of February is the 28th in other years)
+        for k in count(1):
+            yield datetime.combine(_months_on(day, 12 * k * every, day.day), clock)
+
+
+def next_time(r: ReminderFields, parts: dict[str, str], after: datetime, *, done_at: datetime | None = None,
+              came_round: int = 0) -> tuple[str, str] | None:
+    """A repeating reminder's next time after ``after``, as its new (date, time); None when its repeat has ended (its
+    end date, or its count of times: ``came_round`` is how many times it moved on). From its current time, or from
+    ``done_at`` for one that counts from when it was done. Skipped dates and dates before its start are passed over.
+    ValueError when the rule can't be read or gives no time ahead."""
+    rep = r.repeat
+    if rep is None or not _fixed(r):
+        return None
+    if rep.ends_after is not None and came_round + 1 >= rep.ends_after:
+        return None
+    hour, minute = (int(x) for x in _clock(r, parts).split(":"))
+    if done_at is not None:
+        # Counted from when it was done: so many units after that day, whatever days the rule names
+        rep = rep.model_copy(update={"weekdays": [], "month_day": None, "month_weekday": ""})
+        local = done_at.astimezone().replace(tzinfo=None)
+        start = local.replace(second=0, microsecond=0) if rep.unit == "hour" else \
+            datetime.combine(local.date(), datetime.min.time()).replace(hour=hour, minute=minute)
+    else:
+        start = datetime.combine(Date.fromisoformat(r.date), datetime.min.time()).replace(hour=hour, minute=minute)
+    floor = after.astimezone().replace(tzinfo=None)
+    for steps, at in enumerate(_times_after(rep, start)):
+        if steps >= _MOST_STEPS:
+            break
+        on = at.date().isoformat()
+        if rep.ends_on and on > rep.ends_on:
+            return None
+        if at <= floor or on in rep.skip or (rep.starts and on < rep.starts):
+            continue
+        return on, (at.strftime("%H:%M") if rep.unit == "hour" else r.time)
+    raise ValueError(f"no time ahead within {_MOST_STEPS} of its times")
+
+
+def _marks_in(conn: sqlite3.Connection, reminder_id: int) -> dict[str, set[str]]:
+    """What each of a reminder's moments has been through: {its stamp: the records' whats}."""
+    marks: dict[str, set[str]] = {}
+    for row in conn.execute("SELECT what, moment FROM reminder_records WHERE reminder_id = ? AND moment != ''",
+                            (reminder_id,)).fetchall():
+        marks.setdefault(stamp(parse_iso8601_utc(row["moment"])), set()).add(row["what"])
+    return marks
+
+
+def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Reminder:
+    """A repeating reminder moved to its next time once its current one is behind it, inside the caller's
+    transaction; the reminder as it is then. Behind it: done, skipped, or (counted from its date) settled or already
+    past when it got its time. With no time after it, a time that was settled or done ends it (closed as done)."""
+    rep = r.repeat
+    main = its_time(r, parts) if rep is not None and r.status == "open" else None
+    if rep is None or main is None:
+        return r
+    marks = _marks_in(conn, r.id).get(stamp(main), set())
+    done = DONE_ONCE in marks
+    settled = bool(marks & set(SETTLED))
+    skipped = r.date in rep.skip
+    since = parse_iso8601_utc(r.updated_at) - timedelta(minutes=1) if r.updated_at else None
+    if rep.counted_from == "done":
+        behind = done or skipped  # sent but not done: it waits, and grows more pressing
+    else:
+        behind = done or skipped or settled or (since is not None and main < since)
+    if not behind:
+        return r
+    done_at = None
+    if done and rep.counted_from == "done":
+        row = conn.execute("SELECT created_at FROM reminder_records WHERE reminder_id = ? AND what = ? AND moment = ? "
+                           "ORDER BY id DESC LIMIT 1", (r.id, DONE_ONCE, stamp(main))).fetchone()
+        done_at = parse_iso8601_utc(row["created_at"]) if row else utc_now()
+    came_round = conn.execute("SELECT COUNT(*) FROM reminder_records WHERE reminder_id = ? AND what = ?",
+                              (r.id, NEXT_TIME)).fetchone()[0]
+    try:
+        following = next_time(r, parts, max(main, utc_now()), done_at=done_at, came_round=int(came_round))
+    except ValueError as exc:
+        log.warning(f"⚠️ Reminders: \"{r.title}\"'s next time can't be worked out — it stays at its last time",
+                    reminder_id=r.id, repeat=rep.model_dump_json(), error=str(exc))
+        return r
+    now = utc_iso(utc_now())
+    if following is None:
+        if done or settled:
+            conn.execute("UPDATE reminders SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?",
+                         (now, now, r.id))
+            _record(conn, r.id, ENDED, "keeper", moment=stamp(main))
+            log.info(f"Reminders: \"{r.title}\" ended — its last time passed", reminder_id=r.id)
+        return _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (r.id,)).fetchone())
+    on, clock = following
+    conn.execute("UPDATE reminders SET date = ?, time = ?, updated_at = ? WHERE id = ?", (on, clock, now, r.id))
+    moved = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (r.id,)).fetchone())
+    following_at = its_time(moved, parts)
+    _record(conn, r.id, NEXT_TIME, "keeper", day_words(following_at) if following_at else on, moment=stamp(main))
+    log.info(f"Reminders: \"{r.title}\" comes round again {when_words(moved)}", reminder_id=r.id, date=on,
+             time=clock)
+    return moved
+
+
+def _done_once_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str], by_whom: str) -> None:
+    """Record a repeating reminder done for one of its times, inside the caller's transaction: the nearer of its
+    current time and the one it last moved on from (not yet done), so "took it" just after the morning's pill is
+    that pill's, and just before it is the coming one. A loose count in a week is done now."""
+    now = utc_now()
+    main = its_time(r, parts)
+    target = main
+    if main is not None and r.repeat is not None and r.repeat.counted_from == "date":
+        row = conn.execute("SELECT moment FROM reminder_records WHERE reminder_id = ? AND what = ? ORDER BY id DESC "
+                           "LIMIT 1", (r.id, NEXT_TIME)).fetchone()
+        before = parse_iso8601_utc(row["moment"]) if row else None
+        if before is not None and DONE_ONCE not in _marks_in(conn, r.id).get(stamp(before), set()) \
+                and abs(now - before) < abs(main - now):
+            target = before
+    at = target or now
+    _record(conn, r.id, DONE_ONCE, by_whom, day_words(at) if target else "", moment=stamp(at))
+
+
+def day_words(moment: datetime) -> str:
+    """A moment as a kept record says it, with its day and never "Today" (read later, that would be wrong): "Sun, Dec
+    6, 1:28 AM", the house's time."""
+    local = moment.astimezone()
+    return f"{local:%a, %b} {local.day}, {local.strftime('%I').lstrip('0')}:{local:%M %p}"
 
 
 def _settled_in(conn: sqlite3.Connection, reminder_id: int) -> set[str]:
@@ -393,9 +613,10 @@ def _plan_sendings_in(conn: sqlite3.Connection, workspace_path: Path, reminder_i
     if row is None:
         _unplan_sendings_in(conn, reminder_id)
         return
-    r = _from_row(row)
+    parts = _parts_of_day(workspace_path)
+    r = _roll_in(conn, _from_row(row), parts)
     settled = _settled_in(conn, reminder_id)
-    pending = _pending(r, _parts_of_day(workspace_path), settled)
+    pending = _pending(r, parts, settled)
     if pending:
         wake_ups.set_in(conn, KEEPER, due_purpose(reminder_id), pending[0].at)
     else:
@@ -459,6 +680,41 @@ def check_in_now(workspace_path: Path, reminder_id: int, now: datetime) -> tuple
         r = _from_row(row)
         at = _check_in_pending(r, _settled_in(conn, reminder_id))
     return (r, at) if at is not None and at <= now else None
+
+
+def owner_of(workspace_path: Path, reminder_id: int) -> int | None:
+    """The chat user a reminder belongs to, or None when it doesn't exist."""
+    with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT user_id FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+    return int(row["user_id"]) if row is not None else None
+
+
+def due_with(workspace_path: Path, user_id: int, at: datetime, now: datetime) -> list[tuple[Reminder, Moment]]:
+    """The person's reminders with a moment still to send at ``at`` exactly, whose time has come (``at`` <= ``now``):
+    the ones brought up together, as one message. The earliest made first."""
+    parts = _parts_of_day(workspace_path)
+    found: list[tuple[Reminder, Moment]] = []
+    with _connect(workspace_path) as conn:
+        for row in conn.execute("SELECT * FROM reminders WHERE user_id = ? AND status = 'open' ORDER BY id",
+                                (user_id,)).fetchall():
+            r = _from_row(row)
+            found += [(r, m) for m in _pending(r, parts, _settled_in(conn, r.id))
+                      if stamp(m.at) == stamp(at) and m.at <= now][:1]
+    return found
+
+
+def check_ins_with(workspace_path: Path, user_id: int, at: datetime, now: datetime) -> list[Reminder]:
+    """The person's reminders with a check-in still to send at ``at`` exactly, whose time has come: the check-ins
+    said together, as one message (the agent plans the check-ins of one look at one moment)."""
+    found: list[Reminder] = []
+    with _connect(workspace_path) as conn:
+        for row in conn.execute("SELECT * FROM reminders WHERE user_id = ? AND status = 'open' AND check_in_at != '' "
+                                "ORDER BY id", (user_id,)).fetchall():
+            r = _from_row(row)
+            when = _check_in_pending(r, _settled_in(conn, r.id))
+            if when is not None and stamp(when) == stamp(at) and when <= now:
+                found.append(r)
+    return found
 
 
 def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: datetime, detail: str = "") -> int:
@@ -529,9 +785,21 @@ def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by
 
 
 def close(workspace_path: Path, reminder_id: int, how: Closing, *, by_whom: str, detail: str = "") -> Reminder:
-    """Close an open or paused reminder as done or dropped (cancelled), with its record."""
+    """Close an open or paused reminder as done or dropped (cancelled), with its record. An open repeating reminder
+    marked done is done for this time (:func:`_done_once_in`): it stays open at its next time, until its last."""
     now = utc_iso(utc_now())
     with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        current = _from_row(row) if row is not None else None
+        if how == "done" and current is not None and current.status == "open" and current.repeat is not None:
+            _done_once_in(conn, current, _parts_of_day(workspace_path), by_whom)
+            _plan_sendings_in(conn, workspace_path, reminder_id)  # moves it to its next time
+            _plan_look_in(conn, current.user_id)
+            conn.commit()
+            wake_ups.tell(workspace_path)
+            after = get(workspace_path, reminder_id)
+            assert after is not None
+            return after
         done = conn.execute(
             "UPDATE reminders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ? AND status IN ('open', 'paused')",
             (how, now, now, reminder_id),
@@ -570,6 +838,10 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
         if planned is None or planned > soonest:
             row["next_look"] = utc_iso(soonest)
     now = utc_iso(utc_now())
+    # Ticking an open repeating reminder done is done for this time: it stays open, at its next time
+    done_once = status == "done" and before.status == "open" and fields.repeat is not None
+    if done_once:
+        status = "open"
     closing = status in ("done", "dropped")
     row["status"] = status
     row["closed_at"] = (before.closed_at or now) if closing else ""
@@ -581,6 +853,9 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
             _record(conn, reminder_id, "reopened" if status == "open" else status, by_whom)
         if words_new or settings_new:
             _record(conn, reminder_id, "changed", by_whom)
+        if done_once:
+            saved = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone())
+            _done_once_in(conn, saved, _parts_of_day(workspace_path), by_whom)
         _plan_look_in(conn, before.user_id)
         _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
@@ -638,20 +913,25 @@ def find(
     date_from: str = "",
     date_to: str = "",
     about_person: str = "",
+    place: str = "",
     state: Literal["open", "closed", "all"] = "open",
 ) -> list[Reminder]:
     """A person's reminders that match: every word in its title, words, person or place (any case); its date within
-    the range (one with no date matches no range); its person named. Open (and paused), closed, or all; the nearest
-    date first, then those with no date."""
+    the range (one with no date matches no range); its person named; its place named. Open (and paused), closed, or
+    all; the nearest date first, then those with no date."""
     statuses = {"open": ["open", "paused"], "closed": ["done", "dropped"], "all": []}[state]
     found = []
     terms = [t for t in words.lower().split() if t]
     who = about_person.strip().lower()
+    where = place.strip().lower()
     for r in of_user(workspace_path, user_id, statuses):
         text = " ".join((r.title, r.prompt, r.about_person, r.place)).lower()
         if any(t not in text for t in terms):
             continue
         if who and who not in r.about_person.lower():
+            continue
+        # Either way round: "the supermarket" finds "supermarket", and "supermarket" finds "the big supermarket"
+        if where and (not r.place or (where not in r.place.lower() and r.place.lower() not in where)):
             continue
         if (date_from or date_to) and not r.date:
             continue
@@ -765,8 +1045,9 @@ def put_off_looks(workspace_path: Path, seen: Iterable[Reminder], until: datetim
 _DID = {"added": "Kept", "changed": "Changed", "done": "Marked done", "dropped": "Cancelled", "paused": "Paused",
         "reopened": "Opened again", "sent": "Brought up", "failed": "Not sent: the message failed", "held": "Held",
         "answered": "Answered", "check_in": "A check-in planned", "not_sent": "Not sent",
-        "tried": "Tried, the message failed"}
-_WITH_WHY = ("held", "not_sent", "tried", "failed")
+        "tried": "Tried, the message failed", "done_once": "Done for this time", "next_time": "Moved to its next time",
+        "ended": "Ended: its last time passed"}
+_WITH_WHY = ("held", "not_sent", "tried", "failed", "done_once", "next_time")
 _BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner",
        "agent": "by the reminder agent, looking again"}
 

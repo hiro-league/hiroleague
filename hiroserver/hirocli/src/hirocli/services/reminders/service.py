@@ -5,7 +5,11 @@ done or cancel and find by code. The reminders tools call these, for Hiro, the p
   else answers as missing.
 - **Add and change wait for the agent's answer,** so Hiro says what really happened: added, already there, changed,
   or not sure (nothing is written, and Hiro asks). When the agent fails, nothing is written.
-- **A time already past is refused by code,** for a reminder that happens once: nothing is kept, and Hiro says so.
+- **A time already past is refused by code,** for a reminder that happens once (or a repeat that has ended): nothing
+  is kept, and Hiro says so.
+- **A reminder Hiro keeps on its own is kept quietly:** Hiro is told not to mention it, and it always has a next look,
+  where the agent plans the check-in it comes up as.
+- **Done for a repeating reminder is done for this time:** it stays open at its next time, until its last.
 """
 
 from __future__ import annotations
@@ -13,11 +17,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import date as Date
-from datetime import datetime
+from datetime import datetime, time
 from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
+from hiro_commons.timestamps import utc_iso
 
 from ...domain import reminders as store
 from ...domain.reminders import Closing, Reminder, ReminderError, ReminderFields
@@ -56,8 +61,11 @@ def _now() -> datetime:
 
 def already_past(fields: ReminderFields, now: datetime) -> bool:
     """Whether a reminder that happens once asks for a moment already gone: its day before today, or today at a time
-    already past. A repeating one is never past (its next time is ahead)."""
-    if fields.repeat is not None or not fields.date:
+    already past. A repeating one is past only when its repeat ended before today (else its next time is ahead: code
+    moves it there)."""
+    if fields.repeat is not None:
+        return bool(fields.repeat.ends_on) and fields.repeat.ends_on < now.date().isoformat()
+    if not fields.date:
         return False
     day = Date.fromisoformat(fields.date)
     if day != now.date():
@@ -89,6 +97,21 @@ def owned(workspace_path: Path, user_id: int, reminder_id: int) -> Reminder:
 
 def _past_words(fields: ReminderFields) -> str:
     return f"{store.when_words(fields)} has already passed, so no reminder was kept. Ask for another time."
+
+
+def _quietly(fields: ReminderFields, now: datetime) -> ReminderFields:
+    """A reminder Hiro kept on its own always gets a next look (it comes up only as a check-in planned there): the
+    first look moment from its day, or from now."""
+    if fields.asked_by != "hiro" or fields.next_look:
+        return fields
+    start = now
+    if fields.date:
+        start = max(now, datetime.combine(Date.fromisoformat(fields.date), time.min).astimezone())
+    return fields.model_copy(update={"next_look": utc_iso(store.next_moment(start))})
+
+
+_QUIET_WORDS = ("Kept quietly, as your own idea: don't mention it to the person. It comes up later as a check-in, at "
+                "a good moment.")
 
 
 async def add_note(workspace_path: Path, user_id: int, *, person: str, note: str, date_hint: str | None = None,
@@ -135,8 +158,10 @@ def _apply_add(workspace_path: Path, user_id: int, answer: AgentAnswer, nearby: 
         log.info(f"Reminders: \"{changed.title}\" changed", reminder_id=changed.id, by=by_whom)
         return NoteResult("changed", f"Changed the reminder the person had: {store.short_line(changed)}.",
                           changed.model_dump())
-    added = store.add(workspace_path, user_id, answer.reminder, by_whom=by_whom, detail=note)
+    added = store.add(workspace_path, user_id, _quietly(answer.reminder, now), by_whom=by_whom, detail=note)
     log.info(f"Reminders: \"{added.title}\" added", reminder_id=added.id, by=by_whom, asked_by=added.asked_by)
+    if added.asked_by == "hiro":
+        return NoteResult("added", f"{_QUIET_WORDS} ({store.short_line(added)})", added.model_dump())
     return NoteResult("added", f"Kept: {store.short_line(added)}.", added.model_dump())
 
 
@@ -181,6 +206,10 @@ def close_reminder(workspace_path: Path, user_id: int, reminder_id: int, how: Cl
         closed = store.close(workspace_path, reminder_id, how, by_whom=by_whom)
     except ReminderError as exc:
         return NoteResult("not_kept", str(exc))
+    if closed.status == "open":  # a repeating reminder, done for this time
+        log.info(f"Reminders: \"{closed.title}\" done for this time", reminder_id=closed.id, by=by_whom)
+        return NoteResult("changed", f"Done for this time; it comes round again: {store.short_line(closed)}.",
+                          closed.model_dump())
     log.info(f"Reminders: \"{closed.title}\" {'done' if how == 'done' else 'cancelled'}", reminder_id=closed.id,
              by=by_whom)
     words = "Done" if how == "done" else "Cancelled"
@@ -188,9 +217,10 @@ def close_reminder(workspace_path: Path, user_id: int, reminder_id: int, how: Cl
 
 
 def find_reminders(workspace_path: Path, user_id: int, *, words: str = "", date_from: str = "", date_to: str = "",
-                   about_person: str = "", state: Literal["open", "closed", "all"] = "open") -> FoundReminders:
+                   about_person: str = "", place: str = "",
+                   state: Literal["open", "closed", "all"] = "open") -> FoundReminders:
     """The person's reminders that match, each as one short line. No AI."""
     found = store.find(workspace_path, user_id, words=words, date_from=date_from, date_to=date_to,
-                       about_person=about_person, state=state)
+                       about_person=about_person, place=place, state=state)
     today = _now().date()
     return FoundReminders(lines=[store.short_line(r, today) for r in found], reminders=[r.model_dump() for r in found])

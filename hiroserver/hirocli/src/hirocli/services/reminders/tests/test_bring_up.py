@@ -132,13 +132,10 @@ def test_a_day_with_no_time_is_brought_up_when_its_part_of_the_day_starts(ws: Pa
     assert _wake(ws, due_purpose(later.id)) == _at(3, "08:30")[2]
 
 
-def test_no_wake_up_for_a_moment_already_past_nor_for_a_repeat_or_no_date(ws: Path) -> None:
+def test_no_wake_up_for_a_moment_already_past_nor_for_no_date(ws: Path) -> None:
     date, time, _ = _at(-1, "10:00")
     assert _wake(ws, due_purpose(_add(ws, "Past", date=date, time=time).id)) is None
     assert _wake(ws, due_purpose(_add(ws, "Someday").id)) is None
-    future, clock, _ = _at(1, "08:00")
-    weekly = _add(ws, "Pill", date=future, time=clock, repeat=store.Repeat(unit="week"))
-    assert _wake(ws, due_purpose(weekly.id)) is None
 
 
 def test_a_due_reminder_is_sent_at_its_time_in_quiet_hours_with_its_story(
@@ -186,7 +183,8 @@ def test_a_reminder_hiro_kept_by_itself_goes_to_the_gate_as_implicit(ws: Path) -
     date, time, moment = _at(1, "15:00")
     asked = _add(ws, "Rent", date=date, time=time)
     kept = _add(ws, "Results", date=date, time=time, asked_by="hiro")
-    events = [due_event(r, store.Moment(at=moment, alert_min=0), utc_now(), person="", wording=True) for r in (asked, kept)]
+    events = [due_event([(r, store.Moment(at=moment, alert_min=0))], utc_now(), person="", wording=True)
+              for r in (asked, kept)]
     assert [e.explicit for e in events] == [True, False]
 
 
