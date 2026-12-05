@@ -3,7 +3,8 @@
 # them ($PART):
 #   path      uv, the core, `hiro service install` (a LaunchDaemon), Hello's install, its three upgrades and its
 #             removal, WhatsApp's install, upgrade and removal, the phones' channel refused, the core's LAN name, the
-#             logs read for problems; then it asks for the restart
+#             logs read for problems, what every system checks once the service runs (checks.sh); then it asks for
+#             the restart
 #   restart   after fresh.py restarted the Mac: the core is back by itself, at its name
 # Each step has its time limit; the steps every other one needs (uv, the core, the service) skip the rest when they
 # fail. macOS's /usr/bin/python3 asks to install Xcode's tools, so the checks use uv's Python (PY).
@@ -40,6 +41,21 @@ core_is_back() {  # running as a new process, started once since the boot
   service_runs_once && [ -n "$now" ] && [ "$now" != "$before" ]
 }
 export -f PY hello_is service_pid service_runs_once core_is_back
+
+# The service stopped and started by launchd (checks.sh): a TERM ends it with 0, which KeepAlive leaves stopped
+core_stop() {
+  sudo launchctl kill TERM "system/$LABEL" || return 1
+  local deadline=$((SECONDS + 60))
+  while sudo launchctl print "system/$LABEL" | grep -q "state = running"; do
+    [ $SECONDS -lt $deadline ] || { echo "still running after 60 s"; return 1; }
+    sleep 1
+  done
+  echo "stopped"
+}
+core_start() { sudo launchctl kickstart "system/$LABEL" && core_ready; }
+export -f core_stop core_start
+# shellcheck source=checks.sh
+. "$BUNDLE/areas/install/checks.sh"
 
 lan_name_checks() {
   # macOS's own resolver asks mDNS for a .local name, as any program on the Mac would
@@ -85,6 +101,8 @@ if [ "$PART" = path ]; then
   group "The logs"
   check "problems in the logs" 300 sh -c "hiro logs problems --since 2h --json | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' problems"
   check "service log has no error" 300 sh -c "sudo cat '$SERVICE_LOG' | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' service"
+  # What every system checks once the service runs (after the log read: these cause warnings on purpose)
+  shared_checks
   if [ -z "$SKIP_WHY" ]; then
     service_pid >"$RESULTS/pid-before-restart"
     echo install >>"$RESULTS/restart"  # the path ends with a restart of the Mac: fresh.py does it, then the part below

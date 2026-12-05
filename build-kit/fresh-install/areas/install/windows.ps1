@@ -1,7 +1,9 @@
 # The install area on Windows (dot-sourced by run-windows.ps1, on steps.ps1): uv, the core, `hiro service install`,
 # Hello's install, its three upgrades and its removal, WhatsApp's install, upgrade and removal, the phones' channel
-# refused, a standard user's command, the core's LAN name, and the service's own log read for problems. Each step has
-# its time limit; the steps every other one needs (uv, the core, the service) skip the rest of the area when they fail.
+# refused, a standard user's commands, the core's LAN name, the service's own log read for problems, then what every
+# system checks once the service runs (as checks.sh on Linux and the Mac: the control port, changes through the core
+# and by themselves, a setting kept, a part that keeps stopping). Each step has its time limit; the steps every other
+# one needs (uv, the core, the service) skip the rest of the area when they fail.
 # The Sandbox's account is an administrator, so no prompt is asked (the prompt itself is proven on the PC).
 $Name = $env:HIRO_FRESH_NAME  # the core's own name, the machine's (machines.py): <name>.local
 $hello = 'C:\hiro-test\hello'
@@ -22,6 +24,98 @@ $script:CheckVars['serviceLogs'] = $serviceLogs
 $script:CheckVars['channels'] = $channels
 $script:CheckVars['profileTool'] = $profileTool
 $script:CheckFunctions += 'Test-Hello'
+
+# What the checks read of the install: state.py, with the core's own Python (the token read and sent there, never a
+# command's argument). Its words go to the log; the last output is whether it held
+function Invoke-State {
+    $py = Join-Path (& uv tool dir | Out-String).Trim() 'hiroleague\Scripts\python.exe'
+    $out = & $py $statePy @args 2>&1 | Out-String
+    Write-Host "> state.py $($args -join ' ')"
+    Write-Host $out
+    ($LASTEXITCODE -eq 0)
+}
+# An AI profile the install has, for a use to point at; empty when it has none
+function Get-Profile {
+    $py = Join-Path (& uv tool dir | Out-String).Trim() 'hiroleague\Scripts\python.exe'
+    (& $py $statePy profile | Out-String).Trim()
+}
+function Test-UsesKept {
+    $p = Get-Profile
+    if (-not $p) { $p = '-' }
+    Invoke-State uses $p @args
+}
+# `hiro <args>` (no quotes inside: cmd runs it): the running core made the change (its one writer), or, with the core
+# stopped, the command made it in its own process
+function Invoke-Hiro([string]$HiroArgs) {
+    $out = & cmd.exe /d /c "hiro $HiroArgs 2>&1" | Out-String
+    $code = $LASTEXITCODE
+    Write-Host "> hiro $HiroArgs"
+    Write-Host $out
+    Write-Host "exit $code"
+    @{ Code = $code; Words = ($out -replace '\s+', ' ') }
+}
+function Test-Through([string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -eq 0) -and ($r.Words -match 'made by the running core')
+}
+function Test-ByItself([string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -eq 0) -and -not ($r.Words -match 'running core')
+}
+function Test-PeopleHas([string]$Who) { (Invoke-Hiro 'people list').Words -match $Who }
+# The service stopped and started by Windows, as a person does
+function Stop-Core {
+    Stop-Service hiro -ErrorAction Stop
+    $state = (Get-Service hiro).Status
+    "state: $state"
+    $state -eq 'Stopped'
+}
+function Start-Core {
+    Start-Service hiro -ErrorAction Stop
+    Invoke-State ready 120
+}
+# The devices part's processes the core started (one whose parent is another of them is its child: a launcher's)
+function Get-DevicesPids {
+    $all = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'hiro[-_]channel[-_]devices' })
+    $ids = @($all | ForEach-Object { $_.ProcessId })
+    @($all | Where-Object { $ids -notcontains $_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
+}
+# The devices part's one process, once there is exactly one and it isn't $Not; 0 when none came within the limit
+function Wait-DevicesOne([int]$Not, [int]$Limit) {
+    $deadline = (Get-Date).AddSeconds($Limit)
+    do {
+        $p = @(Get-DevicesPids)
+        if ($p.Count -eq 1 -and $p[0] -ne $Not) { return $p[0] }
+        Start-Sleep 1
+    } while ((Get-Date) -lt $deadline)
+    Write-Host "devices processes: $($p -join ', ')"
+    return 0
+}
+# Killed six times in a row: each time one new process, after a wait that doubles from 1 s; after the sixth the core
+# gives up and `hiro status` says so
+function Test-DevicesKilledSix {
+    for ($i = 1; $i -le 6; $i++) {
+        $p = Wait-DevicesOne 0 60
+        if (-not $p) { Write-Host "no single devices process before kill $i"; return $false }
+        Write-Host "kill ${i}: devices process $p"
+        & taskkill.exe /PID $p /T /F | Out-Host
+        if ($i -eq 6) { break }
+        $new = Wait-DevicesOne $p ([int][Math]::Pow(2, $i - 1) + 30)
+        if (-not $new) { Write-Host "no single new devices process after kill $i"; return $false }
+        Write-Host "  started again: $new"
+    }
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        $r = Invoke-Hiro 'status'
+        if ($r.Words -match 'gave up after') { return (@(Get-DevicesPids).Count -eq 0) }
+        Start-Sleep 2
+    } while ((Get-Date) -lt $deadline)
+    Write-Host 'hiro status never said it gave up'
+    return $false
+}
+$script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
+$script:CheckFunctions += 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
+    'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
 
 # No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH it fails
 # ("Access is denied"); the installer then tries its second address, which hung past the limit once. A person's
@@ -90,7 +184,12 @@ Test-Check 'a standard user is told to be an administrator' 300 {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member freshperson  # Users: a standard person, who may sign in
     # Its output goes to a folder the standard user may write (not the results folder)
     $userOut = 'C:\Users\Public\fresh-user.out'
-    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& `"$($release.FullName)\bin\hiro.exe`" extension list > $userOut 2>&1"
+    $peopleOut = 'C:\Users\Public\fresh-user-people.out'
+    $hiroExe = "`"$($release.FullName)\bin\hiro.exe`""
+    # Then a change: `hiro people add`, its exit code after its words (Windows has no 0600 token to miss: the service's
+    # whole data folder admits only administrators and the service, so the person is told to be an administrator)
+    $userLine = "set HIRO_DATA_DIR=C:\ProgramData\HiroLeague\data&& $hiroExe extension list > $userOut 2>&1 & " +
+        "($hiroExe people add LabOther --role adult > $peopleOut 2>&1 && echo EXIT-0 >> $peopleOut || echo EXIT-NOT-0 >> $peopleOut)"
     "> (as freshperson) $userLine"
     # Started by the Task Scheduler as that user: Start-Process -Credential from an SSH session dies before it
     # starts (0xC0000142, no desktop of its own). A task logs on as a batch job, a right a standard user lacks:
@@ -123,6 +222,14 @@ Test-Check 'a standard user is told to be an administrator' 300 {
     # Its words wrap at the console's width ("administrator" and "terminal" on two lines): matched with the lines joined
     (($text -replace '\s+', ' ') -match 'administrator terminal')
 } | Out-Null
+Test-Check "a standard user can't add a person" 120 {
+    $text = Get-Content 'C:\Users\Public\fresh-user-people.out' -ErrorAction SilentlyContinue | Out-String
+    $text
+    $words = $text -replace '\s+', ' '
+    $written = Test-PeopleHas 'LabOther'
+    "LabOther in the family list: $written"
+    ($words -match 'administrator terminal') -and ($words -match 'EXIT-NOT-0') -and -not $written
+} | Out-Null
 
 Set-Group 'The LAN name'
 Test-Check 'core announces its address' 120 { $out = & hiro logs search 'announcing on' --json | Out-String; $out; $out -match 'announcing on' } | Out-Null
@@ -142,3 +249,41 @@ Set-Group 'The logs'
 $readLogs = 'uv run --no-project --python 3.12 python C:\hiro-test\read_logs.py'
 Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since 2h --json | $readLogs problems" | Out-Null
 Invoke-Step 'service log has no error' ok '' 300 "type `"$serviceLogs\hiro.err.log`" | $readLogs service" | Out-Null
+
+# What every system checks once the service runs (as checks.sh), after the log read: these cause warnings on purpose
+Set-Group 'The control port'
+Test-Check 'no token: 401' 60 { Invoke-State port 401 none GET /status } | Out-Null
+Test-Check 'a wrong token: 401' 60 { Invoke-State port 401 wrong GET /status } | Out-Null
+Test-Check 'its token: 200' 60 { Invoke-State port 200 right GET /status } | Out-Null
+Test-Check 'setup link refused on the port: 403' 60 { Invoke-State port 403 right POST /invoke tool:setup_link } | Out-Null
+
+Set-Group 'Changes through the running core'
+Test-Check 'people add' 120 { Test-Through 'people add LabRunning --role adult' } | Out-Null
+Test-Check 'the person is there' 60 { Test-PeopleHas 'LabRunning' } | Out-Null
+Test-Check 'people remove' 120 { Test-Through 'people remove LabRunning' } | Out-Null
+Test-Check 'the person is gone' 60 { -not (Test-PeopleHas 'LabRunning') } | Out-Null
+Test-Check 'device revoke' 120 { Test-Through 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'channel enable' 120 { Test-Through 'channel enable devices' } | Out-Null
+Test-Check 'AI use set' 120 { Test-Through "ai uses set lab:one $(Get-Profile)" } | Out-Null
+Test-Check 'a second AI use set' 120 { Test-Through "ai uses set lab:two $(Get-Profile)" } | Out-Null
+Test-Check 'both AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' } | Out-Null
+
+Set-Group 'Changes with the core stopped'
+if (-not (Test-Check 'stop the core' 120 { Stop-Core })) { Skip-Rest "the core didn't stop" }
+Test-Check 'people add, core stopped' 120 { Test-ByItself 'people add LabStopped --role adult' } | Out-Null
+Test-Check 'the person is there, core stopped' 60 { Test-PeopleHas 'LabStopped' } | Out-Null
+Test-Check 'people remove, core stopped' 120 { Test-ByItself 'people remove LabStopped' } | Out-Null
+Test-Check 'the person is gone, core stopped' 60 { -not (Test-PeopleHas 'LabStopped') } | Out-Null
+Test-Check 'device revoke, core stopped' 120 { Test-ByItself 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'channel enable, core stopped' 120 { Test-ByItself 'channel enable devices' } | Out-Null
+Test-Check 'AI use set, core stopped' 120 { Test-ByItself "ai uses set lab:three $(Get-Profile)" } | Out-Null
+Test-Check 'the three AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
+if (-not (Test-Check 'start the core' 300 { Start-Core })) { Skip-Rest "the core didn't start again" }
+Test-Check 'the three AI uses kept after the start' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
+Test-Check 'the three databases in WAL' 60 { Invoke-State wal } | Out-Null
+
+Set-Group 'A part that keeps stopping'
+Test-Check 'devices killed six times: restarted, then given up' 300 { Test-DevicesKilledSix } | Out-Null
+Test-Check 'devices back after a restart of Hiro' 300 {
+    (Stop-Core | Select-Object -Last 1) -and (Start-Core) -and ((Wait-DevicesOne 0 60) -ne 0)
+} | Out-Null

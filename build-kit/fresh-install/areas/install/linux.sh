@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The install area on a Linux machine (sourced by run-linux.sh, on steps.sh): uv, the core, `hiro service install`,
-# Hello's install, its three upgrades and its removal, WhatsApp's install, upgrade and removal, the phones' channel
-# refused, the core's LAN name, and the service's own log read for problems. Each step has its time limit; the steps
-# every other one needs (uv, the core, the service) skip the rest of the area when they fail.
+# Hello's install, its own account and rights, its three upgrades and its removal, WhatsApp's install, upgrade and
+# removal, the phones' channel refused, the core's LAN name, the service's own log read for problems, then what every
+# system checks once the service runs (checks.sh: the control port, changes through the core and by themselves,
+# another account, a setting kept, a part that keeps stopping). Each step has its time limit; the steps every other
+# one needs (uv, the core, the service) skip the rest of the area when they fail.
 NAME="${HIRO_FRESH_NAME:?the runner names the core: machines.py}"  # the core's own name, the machine's: <name>.local
 HELLO="$BUNDLE/hello"
 
@@ -17,6 +19,66 @@ print(rows)
 sys.exit(0 if ok else 1)' "$1"
 }
 export -f hello_is
+# shellcheck source=checks.sh
+. "$BUNDLE/areas/install/checks.sh"
+
+# The service stopped and started by systemd, as a person does (checks.sh)
+core_stop() { sudo systemctl stop hiro && ! systemctl is-active hiro; }
+core_start() { sudo systemctl start hiro && core_ready; }
+export -f core_stop core_start
+
+# Hello's own account and its folder (the design's §8: an app never in the core's group, its data shared by ACL)
+APP=hiro-example-hello
+APP_DATA=/opt/hiroleague/apps/example.hello/data
+export APP APP_DATA
+core_account() { systemctl show hiro -p User --value; }
+
+app_unit_is_its_own() {  # the unit runs as the app's account, in its own group
+  local u
+  u="$(systemctl show "$APP" -p User -p Group)"
+  echo "$u"
+  printf '%s
+' "$u" | grep -qx "User=$APP" && printf '%s
+' "$u" | grep -qx "Group=$APP"
+}
+
+app_only_in_its_group() { id "$APP"; [ "$(id -Gn "$APP")" = "$APP" ]; }
+
+app_data_shared() {  # setgid in the app's group, and an ACL giving the core's account rwx (access and default)
+  local mode group core
+  read -r mode group < <(stat -c '%A %G' "$APP_DATA")
+  core="$(core_account)"
+  echo "$APP_DATA: $mode $group; the core runs as $core"
+  [ "$group" = "$APP" ] && [ "${mode:6:1}" = s ] && state acl "$APP_DATA" "$(id -u "$core")"
+}
+
+app_writes_refused() {  # as the app's account: no write in the core's install, its workspace, the channels, Caddy's
+  local ws f bad=0
+  ws="$(state workspace)" || return 1
+  for f in "$(uv tool dir)/hiroleague" "$ws" /opt/hiroleague/channels /opt/hiroleague/caddy; do
+    [ -d "$f" ] || { echo "no folder $f"; bad=1; continue; }
+    if sudo -u "$APP" touch "$f/.lab-app-write" 2>&1; then
+      echo "WROTE in $f"; rm -f "$f/.lab-app-write"; bad=1
+    else
+      echo "refused in $f"
+    fi
+  done
+  [ -s "$ws/run/control.token" ] || { echo "no control token at $ws/run"; bad=1; }
+  if sudo -u "$APP" cat "$ws/run/control.token" >/dev/null 2>&1; then echo "READ the control token"; bad=1; else
+    echo "the control token is unreadable"; fi
+  return $bad
+}
+
+both_write_app_data() {  # the core's account and the app's each make a file in the app's data and add to the other's
+  echo core >"$APP_DATA/.lab-core" &&
+    sudo -u "$APP" sh -c 'echo app >"$1/.lab-app" && echo app >>"$1/.lab-core"' sh "$APP_DATA" &&
+    echo core >>"$APP_DATA/.lab-app" &&
+    ls -la "$APP_DATA" && cat "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
+  local ok=$?
+  rm -f "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
+  return $ok
+}
+export -f core_account app_unit_is_its_own app_only_in_its_group app_data_shared app_writes_refused both_write_app_data
 
 group "The core"
 step "uv" ok "" 600 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || gate "uv didn't install"
@@ -41,6 +103,11 @@ step "Hello 0.1.2 (stays)" fails "" 900 hiro extension upgrade example.hello "$H
 check "Hello still on 0.1.0" 120 hello_is 0.1.0
 step "Hello 0.1.1 (upgrades)" ok "" 900 hiro extension upgrade example.hello "$HELLO/example_hello-0.1.1-py3-none-any.whl"
 check "Hello runs 0.1.1" 120 hello_is 0.1.1
+check "Hello's unit runs as its own account" 60 app_unit_is_its_own
+check "Hello's account only in its own group" 60 app_only_in_its_group
+check "Hello's data: setgid, the core's ACL" 60 app_data_shared
+check "Hello can't write the core's folders" 60 app_writes_refused
+check "the core and Hello both write its data" 60 both_write_app_data
 step "Hello remove --purge" ok "Removed" 600 hiro extension remove example.hello --purge --yes
 check "Hello gone" 120 hello_is gone
 
@@ -61,3 +128,6 @@ check "front door answers $NAME.local" 60 sh -c "curl -s -o /dev/null -w '%{http
 group "The logs"
 check "problems in the logs" 300 sh -c "hiro logs problems --since 2h --json | python3 '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo journalctl -u hiro --no-pager | python3 '$BUNDLE/read_logs.py' service"
+
+# What every system checks once the service runs (after the log read: these cause warnings on purpose)
+shared_checks
