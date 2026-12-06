@@ -97,7 +97,9 @@ class HiroToolView(BaseModel):
 
 
 def hiro_tool_views(tools_off: list[str]) -> list[HiroToolView]:
-    """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on."""
+    """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on.
+    A tool of a feature the owner switches as a whole (reminders) has no switch of its own: it follows the feature's."""
+    from hirocli.domain.features import FEATURES
     from hirocli.tools import all_tools
 
     off = set(tools_off)
@@ -106,6 +108,8 @@ def hiro_tool_views(tools_off: list[str]) -> list[HiroToolView]:
                      available=type(t).available_to_hiro, on=t.name not in off)
         for t in sorted(all_tools(), key=lambda t: t.name)
         if type(t).available_to_hiro != "never"
+        and not ((right := type(t).right) is not None and (spec := FEATURES.get(right.feature)) is not None
+                 and spec.owner_switch)
     ]
 
 

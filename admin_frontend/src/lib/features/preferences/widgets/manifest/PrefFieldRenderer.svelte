@@ -30,6 +30,7 @@
   import HelpTip from '$kit/ui/help-tip.svelte';
   import PrefFieldRenderer from './PrefFieldRenderer.svelte';
   import SpokenClipsStats from '$lib/features/preferences/sections/SpokenClipsStats.svelte';
+  import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
@@ -38,7 +39,8 @@
   // The tools' two groups take a prop, so they are drawn by name below rather than from this record.
   type ToolGroupKey = 'alwaysTools' | 'agentTools';
   const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, ToolGroupKey>, Component<{ ctrl: PreferencesController }>> = {
-    spokenClipsStats: SpokenClipsStats // Phase 7b: what the spoken-clip cache holds and saved
+    spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
+    featureSwitches: FeatureSwitches // the owner's switches for whole features (features.off)
   };
 
   const HEADING_CLASS =

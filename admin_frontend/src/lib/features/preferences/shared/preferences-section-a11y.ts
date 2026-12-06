@@ -8,6 +8,7 @@ export const PREFERENCES_SECTION_BODY_IDS = {
   agentChatSettings: 'preferences-section-agent-chat-settings',
   agentChatInstructions: 'preferences-section-agent-chat-instructions',
   agentTools: 'preferences-section-agent-tools',
+  features: 'preferences-section-features',
   agentReminders: 'preferences-section-agent-reminders',
   // The Reminders and limits tab (Hiro Row 1 - Mind A): the gate's limits, the parts of the day, the wording
   remindersLimits: 'preferences-section-reminders-limits',

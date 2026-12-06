@@ -363,6 +363,8 @@ async def _main(
     scheduler = Scheduler(workspace_path, stop_event)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
     scheduler.register(KEEPER, reminder_keeper.wake)
+    # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
+    ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
     scheduler.register(held_events.GATE, comm_manager.hub.review)
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")

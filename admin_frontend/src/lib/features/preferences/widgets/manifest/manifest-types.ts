@@ -37,7 +37,7 @@ export type PrefOptionsSource =
   | ((draft: WorkspacePreferences) => PrefSelectOption[]);
 
 /** Bespoke FIELD blocks rendered inside a data-driven card (resolved by the field-renderer registry). */
-export type CustomFieldKey = 'spokenClipsStats' | 'alwaysTools' | 'agentTools'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
+export type CustomFieldKey = 'spokenClipsStats' | 'alwaysTools' | 'agentTools' | 'featureSwitches'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }

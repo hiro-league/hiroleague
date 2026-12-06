@@ -286,6 +286,10 @@ export type NightStarts = string;
  */
 export type DueRemindersInTheCharacterSWords = boolean;
 /**
+ * Features switched off as a whole: their pages, Hiro's tools and their background work.
+ */
+export type FeaturesTurnedOff = string[];
+/**
  * Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time.
  */
 export type DonTStartConversations = boolean;
@@ -399,6 +403,7 @@ export interface WorkspacePreferences {
   chat: ChatPreferences;
   channels: ChannelsPreferences;
   reminders: RemindersPreferences;
+  features: FeaturesPreferences;
   limits: LimitsPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
@@ -654,6 +659,12 @@ export interface PartsOfDay {
   afternoon: AfternoonStarts;
   evening: EveningStarts;
   night: NightStarts;
+}
+/**
+ * The owner's switches for whole features.
+ */
+export interface FeaturesPreferences {
+  off: FeaturesTurnedOff;
 }
 /**
  * The six limits of the permission gate, on the messages Hiro starts.

@@ -91,7 +91,8 @@ function makeDraft(): WorkspacePreferences {
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     reminders: { ...DEFAULT_REMINDERS },
-    limits: { ...DEFAULT_LIMITS }
+    limits: { ...DEFAULT_LIMITS },
+    features: { off: [] }
   };
 }
 

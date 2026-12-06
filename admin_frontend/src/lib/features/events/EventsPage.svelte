@@ -26,6 +26,7 @@
   import EventJourney from './EventJourney.svelte';
   import GateAndScheduler from './GateAndScheduler.svelte';
   import LookRounds from './LookRounds.svelte';
+  import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
 
   const c = new EventsPage();
 
@@ -33,7 +34,8 @@
     { id: 'events' as const, label: 'Events', count: c.allEvents.length },
     { id: 'held' as const, label: 'Held at the gate', count: c.held.length, countTone: 'warn' as const },
     { id: 'wakeups' as const, label: 'Wake-ups', count: c.wakeups.length },
-    { id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }
+    // The reminder agent's tab follows the reminders feature: switched off, it hides
+    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : [])
   ]);
 
   const ALL = 'all';

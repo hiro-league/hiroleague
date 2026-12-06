@@ -24,6 +24,7 @@ export type PreferencePath =
   | 'chat.turn_time_limit_s'
   | 'embedding.profiles'
   | 'embedding.uses'
+  | 'features.off'
   | 'graph.backend'
   | 'graph.custom_extraction_instructions'
   | 'graph.embedder_profile'

@@ -55,6 +55,7 @@ from hirocli.domain.setup_link import state_of as link_state
 from hirocli.services.setup.core_items import Context as SetupContext
 from hirocli.services.setup.providers import check_found
 from hirocli.tools.setup_items import SetupFillTool
+from hirocli.runtime.preferences_runtime import features_off
 from hirocli.runtime.sign_in_for_extensions import (
     CODES,
     app_entry,
@@ -278,7 +279,8 @@ async def who_am_i(request: Request) -> Any:
     workspace_path = _workspace_path(request)
     anyone = await run_in_threadpool(anyone_signs_in, workspace_path)
     role = await run_in_threadpool(get_role, workspace_path, person.role_id) if person else None
-    access = await run_in_threadpool(admin_access, workspace_path, person.role_ids) if person else None
+    off = await run_in_threadpool(features_off, workspace_path)
+    access = await run_in_threadpool(admin_access, workspace_path, person.role_ids, off) if person else None
     names = {r.role_id: r.name for r in await run_in_threadpool(list_roles, workspace_path)} if person else {}
     # The other ways to sign in the sign-in page shows: Home Assistant, while the owner has it on and it is reached
     ha = await run_in_threadpool(ha_sign_in.read, workspace_path)
@@ -294,6 +296,8 @@ async def who_am_i(request: Request) -> Any:
             "owner": bool(access and access.owner),
             "core_keys": access.keys if access else [],
             "levels": access.levels if access else {},
+            # The features the owner switched off as a whole: their pages and tabs are in nobody's menu
+            "features_off": sorted(off),
             "can_open_settings": bool(access and (access.owner or access.opens_admin)),
             "anyone_signs_in": anyone,
             # Onboarding, phase 4: the core's needed setup items left (the owner's: the admin opens the welcome

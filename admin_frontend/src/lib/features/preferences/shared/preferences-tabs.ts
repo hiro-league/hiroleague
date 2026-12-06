@@ -154,6 +154,8 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   // Hiro Row 1 - Mind A: the reminders and the gate's limits on the Reminders and limits tab; the reminder
   // agent's AI profile and prompt on the Agent tab's Reminders card, beside Hiro's other jobs
   { prefix: 'reminders', tab: 'reminders' },
+  // The owner's switches for whole features (reminders first) open the General tab
+  { prefix: 'features', tab: 'models' },
   { prefix: 'reminders.agent_profile', tab: 'agent' },
   { prefix: 'reminders.agent_prompt', tab: 'agent' },
   { prefix: 'limits', tab: 'reminders' },

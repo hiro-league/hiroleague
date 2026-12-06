@@ -6,7 +6,8 @@ export type NavItem = {
   path: string;
   icon: string;
   group: 'Core' | 'Configuration' | 'Communication' | 'Operations';
-  /** When set, the item is only shown while that ledger feature is active (see features.ts). */
+  /** When set, the item is only shown while that ledger feature is active (see features.ts). A feature the owner
+   * switches as a whole leaves the menu while switched off, and its page says so (lib/app/pages.ts). */
   ledger?: FeatureId;
   /** Permissions phase 2: the core features that open the page, any of them (core-access.ts). */
   features: readonly CoreFeature[];
@@ -31,7 +32,7 @@ export const navItems: NavItem[] = [
   { group: 'Operations', label: 'Knowledge', path: '/knowledge', icon: 'database', ledger: 'knowledge', features: ['knowledge'] },
   { group: 'Operations', label: 'Memories', path: '/memories', icon: 'brain', features: ['memories'] },
   // Hiro Row 1 - Mind A: the person's own reminders. In plan A they are the owner's alone.
-  { group: 'Operations', label: 'Reminders', path: '/reminders', icon: 'bell', features: ['reminders'], ownerOnly: true },
+  { group: 'Operations', label: 'Reminders', path: '/reminders', icon: 'bell', ledger: 'reminders', features: ['reminders'], ownerOnly: true },
   { group: 'Operations', label: 'Image Lab', path: '/image-lab', icon: 'image', ledger: 'image_lab', features: ['ai.images'] },
   { group: 'Configuration', label: 'Providers/Models', path: '/catalog', icon: 'book', features: ['ai.providers', 'ai.profiles'] },
   { group: 'Configuration', label: 'Settings', path: '/preferences', icon: 'settings', features: ['settings'] },

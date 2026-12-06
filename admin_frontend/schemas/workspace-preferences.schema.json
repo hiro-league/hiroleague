@@ -434,6 +434,25 @@
       "title": "EmbeddingProfile",
       "type": "object"
     },
+    "FeaturesPreferences": {
+      "description": "The owner's switches for whole features.",
+      "properties": {
+        "off": {
+          "description": "Features switched off as a whole: their pages, Hiro's tools and their background work.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Features turned off",
+          "type": "array",
+          "writeWhole": true
+        }
+      },
+      "title": "FeaturesPreferences",
+      "type": "object",
+      "required": [
+        "off"
+      ]
+    },
     "GraphPreferences": {
       "description": "Graphiti-backed temporal knowledge graph (the pivot from the earlier L3 graph slice).\n\n``backend`` is the master switch: ``off`` = flat Qdrant only (today); ``graphiti``\n= answer from graph facts; ``mix`` = fuse graph facts with Qdrant passages (the\nrecommended path, decision G4). Every other field is an admin-settable knob \u2014 no\nhardcoded params. See docs/knowledge-graphiti-pivot-design.md \u00a79\u201310.",
       "properties": {
@@ -1910,6 +1929,9 @@
     "reminders": {
       "$ref": "#/$defs/RemindersPreferences"
     },
+    "features": {
+      "$ref": "#/$defs/FeaturesPreferences"
+    },
     "limits": {
       "$ref": "#/$defs/LimitsPreferences"
     },
@@ -1947,6 +1969,7 @@
     "chat",
     "channels",
     "reminders",
+    "features",
     "limits",
     "image_profiles",
     "ai",

@@ -257,9 +257,18 @@ class ReminderKeeper:
             for kind in (DUE_REMINDER, REMINDER_CHECK_IN):
                 hub.on_settled(kind.name, self.settled)
 
+    async def _off(self) -> bool:
+        """Whether the owner switched reminders off: then nothing is sent and no next look runs."""
+        from ...runtime.preferences_runtime import switched_off
+
+        return await asyncio.to_thread(switched_off, self._workspace_path, "reminders")
+
     async def prepare(self) -> None:
         """Every person's next-look wake-up, and every reminder's sending wake-ups, set again from the reminders,
-        before the scheduler runs."""
+        before the scheduler runs. Nothing while reminders are switched off."""
+        if await self._off():
+            log.info("Reminders: switched off — no wake-ups planned")
+            return
         try:
             planned = await asyncio.to_thread(store.plan_all_looks, self._workspace_path)
             sendings = await asyncio.to_thread(store.plan_all_sendings, self._workspace_path)
@@ -269,8 +278,16 @@ class ReminderKeeper:
         log.info(f"Reminders: next looks planned for {planned} person(s), {sendings} moment(s) to bring up",
                  people=planned, sendings=sendings)
 
+    async def features_changed(self, _workspace_path: Path, _changes: dict[str, Any]) -> None:
+        """The owner's feature switches changed (the preference reactor): reminders switched back on plan their
+        wake-ups again from now; switched off, the wake-ups that come do nothing."""
+        await self.prepare()
+
     async def wake(self, purpose: str) -> None:
-        """The scheduler's call: ``purpose`` is what the wake-up is for."""
+        """The scheduler's call: ``purpose`` is what the wake-up is for. Nothing while reminders are switched off."""
+        if await self._off():
+            log.info("Reminders: switched off — a wake-up passed with nothing sent or read", purpose=purpose)
+            return
         user_id = store.user_of_look(purpose)
         if user_id is not None:
             await self.look(user_id)

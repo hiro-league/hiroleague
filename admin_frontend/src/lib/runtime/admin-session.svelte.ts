@@ -15,6 +15,7 @@ import {
   type SignInOffer
 } from '$lib/api/auth';
 import { registerSignedOutHandler } from './sign-in-signal';
+import { setFeaturesOff } from '$lib/shell/feature-switches.svelte';
 
 type SessionState = 'checking' | 'signed-out' | 'signed-in' | 'unreachable';
 
@@ -44,6 +45,7 @@ function createAdminSession() {
       canOpenSettings = me.can_open_settings;
       owner = me.owner;
       levels = me.levels ?? {};
+      setFeaturesOff(me.features_off ?? []);
       roleName = me.role_name;
       roleNames = me.role_names ?? [];
       offers = me.sign_in_offers ?? [];

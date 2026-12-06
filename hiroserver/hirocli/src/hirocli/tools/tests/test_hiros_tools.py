@@ -68,13 +68,13 @@ def test_settings_reads_hiros_tools_for_their_switches() -> None:
     from hirocli.admin_svelte.routes.preferences import hiro_tool_views
 
     views = {v.name: v.model_dump() for v in hiro_tool_views([])}
-    assert set(views) == set(HIROS_TOOLS)
+    # The reminders tools follow the owner's switch for the whole feature, so they have none of their own
+    assert set(views) == set(HIROS_TOOLS) - {"reminder_keep", "reminder_find"}
     assert views["extension_state"] == {
         "name": "extension_state", "label": "App status",
         "help": "Hiro reads the live status of the connected apps, for example who is home.", "available": "always",
         "on": True,
     }
-    assert views["reminder_keep"]["label"] == "Reminders: keep"
     assert {v.name: v.on for v in hiro_tool_views(["extension_state"])}["extension_state"] is False
 
 

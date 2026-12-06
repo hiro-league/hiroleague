@@ -157,6 +157,9 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     },
     "wording": true
   },
+  "features": {
+    "off": []
+  },
   "limits": {
     "starts_nothing": false,
     "quiet_from": "23:00",

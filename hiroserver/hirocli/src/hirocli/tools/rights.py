@@ -78,6 +78,10 @@ class Acting:
 
     def reach(self, right: ToolRight) -> Reach:
         """How far this person reaches for a tool's right: "all", "own" (a grant for their own things) or "no"."""
+        from ..runtime.preferences_runtime import switched_off
+
+        if right.feature and switched_off(self.workspace_path, right.feature):
+            return "no"  # a feature the owner switched off grants nothing to anyone, the owner included
         if self.owner:
             return "all"
         if right == OWNER_ONLY:

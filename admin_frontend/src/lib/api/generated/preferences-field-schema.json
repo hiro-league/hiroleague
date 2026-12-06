@@ -923,6 +923,14 @@
     "description": "On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with \"Hiro follows up\" off is always plain.",
     "advanced": true
   },
+  "features.off": {
+    "path": "features.off",
+    "nullable": false,
+    "type": "array",
+    "title": "Features turned off",
+    "description": "Features switched off as a whole: their pages, Hiro's tools and their background work.",
+    "writeWhole": true
+  },
   "limits.starts_nothing": {
     "path": "limits.starts_nothing",
     "nullable": false,

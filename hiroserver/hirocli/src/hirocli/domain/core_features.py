@@ -84,12 +84,16 @@ def feature_of(key: str) -> str:
     return plain.rpartition(".")[0]
 
 
-def admin_levels(keys: list[str], owner: bool) -> dict[str, str]:
+def admin_levels(keys: list[str], owner: bool, off: frozenset[str] = frozenset()) -> dict[str, str]:
     """Each core feature's level for the admin's pages: "use" with any action beyond ``see``, "see" with only that,
-    else "no". Only a grant for everyone's counts; the owner has every feature at "use"."""
+    else "no". Only a grant for everyone's counts; the owner has every feature at "use". A feature the owner switched
+    off (``off``) is "no" for everyone."""
     levels: dict[str, str] = {}
     held = {k for k in keys if not k.endswith(OWN)}
     for f in CORE_FEATURES:
+        if f.id in off:
+            levels[f.id] = "no"
+            continue
         if owner:
             levels[f.id] = "use"
             continue

@@ -27,6 +27,8 @@ export type AuthMe = {
   core_keys: string[];
   /** Each core feature's level for the pages (only a grant for everyone's opens one). */
   levels: Record<string, 'no' | 'see' | 'use'>;
+  /** The features the owner switched off as a whole (Settings → General → Features). */
+  features_off?: string[];
   /** Whether any page of the admin opens for them; else only the Apps card. */
   can_open_settings: boolean;
   /** False until the setup link (or `hiro people owner`) gave someone a sign-in. */
