@@ -29,7 +29,7 @@ from hirocli.domain.reminders import ReminderFields
 from hirocli.services.reminders import agent, service
 from hirocli.services.reminders.agent import AgentAnswer
 from hirocli.tools.langchain_adapter import to_langchain
-from hirocli.tools.reminders import ReminderAddTool, ReminderCloseTool, ReminderFindTool
+from hirocli.tools.reminders import ReminderFindTool, ReminderKeepTool
 from hirocli.tools.rights import Acting, acting_as
 
 
@@ -263,7 +263,7 @@ def test_hiro_keeps_a_reminder_for_the_turns_person_and_finds_only_theirs(ws: Pa
     store.add(ws, lina, _fields("Lina's dentist", date=_future()), by_whom="hiro")
     model.answers.append(AgentAnswer(outcome="added", reminder=_fields("Mark's exam", date=_future())))
     with acting_as(_person(ws, mark, "Mark")):
-        kept = _run(to_langchain(ReminderAddTool()).ainvoke({"note": "Remind me of my exam"}))
+        kept = _run(to_langchain(ReminderKeepTool()).ainvoke({"action": "add", "note": "Remind me of my exam"}))
         found = _run(to_langchain(ReminderFindTool()).ainvoke({}))
     assert kept.outcome == "added" and [r.title for r in store.of_user(ws, mark)] == ["Mark's exam"]
     assert "The person: Mark" in model.sent[0][1].content
@@ -275,16 +275,27 @@ def test_another_persons_reminder_answers_as_missing(ws: Path) -> None:
     mark, lina = _chat_user(ws, "mark"), _chat_user(ws, "lina")
     theirs = store.add(ws, lina, _fields("Lina's dentist", date=_future()), by_whom="hiro")
     with acting_as(_person(ws, mark, "Mark")):
-        result = to_langchain(ReminderCloseTool()).invoke({"reminder_id": theirs.id, "how": "done"})
+        result = _run(to_langchain(ReminderKeepTool()).ainvoke({"action": "done", "reminder_id": theirs.id}))
     assert result.outcome == "not_kept" and "no reminder" in result.message
     assert store.get(ws, theirs.id).status == "open"  # type: ignore[union-attr]
+
+
+def test_keep_says_in_words_what_an_action_lacks(ws: Path) -> None:
+    keep = to_langchain(ReminderKeepTool())
+    with acting_as(_person(ws, _chat_user(ws, "mark"), "Mark")):
+        wrong = _run(keep.ainvoke({"action": "snooze", "reminder_id": 1}))
+        no_note = _run(keep.ainvoke({"action": "add"}))
+        no_id = _run(keep.ainvoke({"action": "cancel"}))
+    assert wrong.outcome == "not_kept" and "add, change, done or cancel" in wrong.message
+    assert no_note.outcome == "not_kept" and "needs a note" in no_note.message
+    assert no_id.outcome == "not_kept" and "needs the reminder's id" in no_id.message
 
 
 def test_a_person_without_the_right_is_never_offered_the_reminders_tool(ws: Path) -> None:
     from hirocli.tools.rights import may_use
 
     nobody = Acting(person_id="p-x", name="X", user_id=9, owner=False, workspace_path=ws, roles={"kid": []})
-    assert not may_use(nobody, ReminderAddTool()) and not may_use(nobody, ReminderFindTool())
+    assert not may_use(nobody, ReminderKeepTool()) and not may_use(nobody, ReminderFindTool())
 
 
 # -- the page: list and edit ---------------------------------------------------------------------------------------

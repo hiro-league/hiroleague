@@ -136,9 +136,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     # notify (Phase 5)
     "NotifyTool": ".notify",
     # reminders (Hiro Row 1 - Mind A)
-    "ReminderAddTool": ".reminders",
-    "ReminderChangeTool": ".reminders",
-    "ReminderCloseTool": ".reminders",
+    "ReminderKeepTool": ".reminders",
     "ReminderFindTool": ".reminders",
     "ReminderListTool": ".reminders",
     "ReminderEditTool": ".reminders",
@@ -346,9 +344,7 @@ def all_tools() -> list[Tool]:
     from .extension_state import ExtensionStateTool
     from .notify import NotifyTool
     from .reminders import (
-        ReminderAddTool,
-        ReminderChangeTool,
-        ReminderCloseTool,
+        ReminderKeepTool,
         ReminderEditTool,
         ReminderFindTool,
         ReminderListTool,
@@ -512,9 +508,7 @@ def all_tools() -> list[Tool]:
         PlanUpdateTool(),
         PlanTestTool(),
         NotifyTool(),
-        ReminderAddTool(),
-        ReminderChangeTool(),
-        ReminderCloseTool(),
+        ReminderKeepTool(),
         ReminderFindTool(),
         ReminderListTool(),
         ReminderEditTool(),
@@ -690,9 +684,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
     from .reminders import (  # noqa: F401
-        ReminderAddTool,
-        ReminderChangeTool,
-        ReminderCloseTool,
+        ReminderKeepTool,
         ReminderEditTool,
         ReminderFindTool,
         ReminderListTool,

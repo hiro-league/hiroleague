@@ -1,7 +1,7 @@
-"""The reminders tool (Hiro Row 1 - Mind A, plain reminders): add, change, done or cancel, and find, one command each,
-for Hiro in a chat, the page and the command line. The work is the reminder system's (``services/reminders``).
+"""The reminders tools (Hiro Row 1 - Mind A): Hiro's two, keep (add, change, done or cancel) and find, and the page's
+two, list and edit. The work is the reminder system's (``services/reminders``).
 
-Hiro always has them (``available_to_hiro = "always"``). Each keeps to the person it acts for (``THEIRS``): Hiro's
+Hiro always has its two (``available_to_hiro = "always"``). Each keeps to the person it acts for (``THEIRS``): Hiro's
 turn hands its person; the command line and the admin act for the owner. Add and change hand the reminder agent a
 short note and wait for its answer; done, cancel and find are code.
 """
@@ -69,97 +69,58 @@ def _who(acting: Acting | None, workspace_path: Path) -> tuple[int, str, str]:
     return get_default_user_id(workspace_path), "the owner", "owner"
 
 
-class ReminderAddTool(Tool):
-    name = "reminder_add"
+class ReminderKeepTool(Tool):
+    """Add, change, done and cancel in one tool: the four change one of the person's reminders and share the note and
+    the id, so the model chooses once and reads the note's help once (Michel, Mind A review). Find stays its own tool:
+    it only reads, takes other params, and needs only the "see" right."""
+
+    name = "reminder_keep"
     right = _CHANGE
     available_to_hiro = "always"
-    shown_as = "Reminders: add"
-    shown_help = "Hiro keeps a reminder the person asks for."
+    shown_as = "Reminders: keep"
+    shown_help = "Hiro adds, changes, closes or cancels the person's reminders."
     description = (
-        "Keep a reminder for the person you talk to, when they ask to be reminded of something or agree when you "
-        "offer. Hand a short note; the reminder agent writes the reminder and answers what happened: added, "
-        "already_there, changed (it changed a reminder they had), not_sure (nothing kept: ask them the question, "
-        "then add or change) or not_kept (say why). Tell them what really happened. You may also keep one quietly, "
-        "on your own, when something they said is worth coming back to later (they are worried about tomorrow's "
-        "results): say in the note it is your own idea, and don't tell them you kept it."
+        "Keep the person's reminders. action=add when they ask to be reminded of something or agree when you offer; "
+        "you may also add one on your own when something they said is worth coming back to later, and say so in the "
+        "note. action=change when one of theirs changes (a new day, a new time, more detail); action=done when they "
+        "say it is done (for one that repeats, this time only); action=cancel when they no longer want it. Change, "
+        "done and cancel take its id: when they name it loosely, find it first, and ask which one when several match. "
+        "Add and change hand a note to the reminder agent, who writes the reminder. The answer says what happened: "
+        "added, already_there, changed, not_sure (nothing kept: ask the person its question) or not_kept (and why)."
     )
     params = {
-        "note": ToolParam(str, _NOTE_HELP),
-        "date": ToolParam(str, "The day the reminder is about, YYYY-MM-DD, when it has one", required=False),
+        "action": ToolParam(str, "add, change, done or cancel"),
+        "note": ToolParam(str, "For add and change: " + _NOTE_HELP, required=False),
+        "reminder_id": ToolParam(int, "For change, done and cancel: the reminder's id", required=False),
+        "date": ToolParam(str, "For add: the day the reminder is about, YYYY-MM-DD, when it has one", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
     def execute(self, **kwargs: Any) -> ReminderNoteResult:
         return asyncio.run(self.execute_async(**kwargs))
 
-    async def execute_async(self, note: str, date: str | None = None, workspace: str | None = None, *,
+    async def execute_async(self, action: str, note: str | None = None, reminder_id: int | None = None,
+                            date: str | None = None, workspace: str | None = None, *,
                             workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
-        from ..services.reminders.service import add_note
+        from ..services.reminders.service import add_note, change_note, close_reminder
 
+        wanted = (action or "").strip().lower()
+        if wanted not in ("add", "change", "done", "cancel"):
+            return ReminderNoteResult("not_kept", f"action is add, change, done or cancel, not {action!r}.")
+        if wanted in ("add", "change") and not (note or "").strip():
+            return ReminderNoteResult("not_kept", f"{wanted} needs a note.")
+        if wanted != "add" and reminder_id is None:
+            return ReminderNoteResult("not_kept", f"{wanted} needs the reminder's id: find it first.")
         path = _resolve(workspace, workspace_path)
         user_id, person, by_whom = await asyncio.to_thread(_who, acting, path)
-        result = await add_note(path, user_id, person=person, note=note, date_hint=date, by_whom=by_whom)
-        return ReminderNoteResult(**asdict(result))
-
-
-class ReminderChangeTool(Tool):
-    name = "reminder_change"
-    right = _CHANGE
-    available_to_hiro = "always"
-    shown_as = "Reminders: change"
-    shown_help = "Hiro changes a reminder when the person says what changes."
-    description = (
-        "Change one of the person's reminders (a new day, a new time, more detail). When they name it loosely, use "
-        "reminder_find first, and ask which one when several match. Hand its id and a note of what changes; the "
-        "reminder agent rewrites it and answers changed, not_sure (ask them the question) or not_kept."
-    )
-    params = {
-        "reminder_id": ToolParam(int, "The reminder's id, from reminder_find"),
-        "note": ToolParam(str, "What changes, in full: " + _NOTE_HELP),
-        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
-    }
-
-    def execute(self, **kwargs: Any) -> ReminderNoteResult:
-        return asyncio.run(self.execute_async(**kwargs))
-
-    async def execute_async(self, reminder_id: int, note: str, workspace: str | None = None, *,
-                            workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
-        from ..services.reminders.service import change_note
-
-        path = _resolve(workspace, workspace_path)
-        user_id, person, by_whom = await asyncio.to_thread(_who, acting, path)
-        result = await change_note(path, user_id, int(reminder_id), person=person, note=note, by_whom=by_whom)
-        return ReminderNoteResult(**asdict(result))
-
-
-class ReminderCloseTool(Tool):
-    name = "reminder_close"
-    right = _CHANGE
-    available_to_hiro = "always"
-    shown_as = "Reminders: done or cancel"
-    shown_help = "Hiro closes a reminder when the person says it is done, or no longer wanted."
-    description = (
-        "Close one of the person's reminders: how=done when they say it is done (\"paid it\", \"I called her\"), "
-        "how=cancel when they no longer want it. For one that repeats, done is for this time only and it comes "
-        "round again; cancel stops it. When they name it loosely, use reminder_find first."
-    )
-    params = {
-        "reminder_id": ToolParam(int, "The reminder's id, from reminder_find"),
-        "how": ToolParam(str, "done or cancel"),
-        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
-    }
-
-    def execute(self, reminder_id: int, how: str, workspace: str | None = None, *,
-                workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
-        from ..services.reminders.service import close_reminder
-
-        wanted = (how or "").strip().lower()
-        if wanted not in ("done", "cancel", "cancelled", "dropped"):
-            return ReminderNoteResult("not_kept", f"how is done or cancel, not {how!r}.")
-        path = _resolve(workspace, workspace_path)
-        user_id, _person, by_whom = _who(acting, path)
-        result = close_reminder(path, user_id, int(reminder_id), "done" if wanted == "done" else "dropped",
-                                by_whom=by_whom)
+        if wanted == "add":
+            result = await add_note(path, user_id, person=person, note=str(note), date_hint=date, by_whom=by_whom)
+        elif wanted == "change":
+            result = await change_note(path, user_id, int(reminder_id), person=person, note=str(note),  # type: ignore[arg-type]
+                                       by_whom=by_whom)
+        else:
+            result = await asyncio.to_thread(close_reminder, path, user_id, int(reminder_id),  # type: ignore[arg-type]
+                                             "done" if wanted == "done" else "dropped", by_whom=by_whom)
         return ReminderNoteResult(**asdict(result))
 
 

@@ -1,6 +1,6 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
 setting, ``available_to_hiro``. Today App status (``extension_state``)
-and the reminders tool (add, change, done or cancel, find: Hiro Row 1 - Mind A), each available always.
+and the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A), each available always.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected and approved to tell Hiro,
@@ -35,7 +35,7 @@ from hirocli.tools.rights import Acting
 HIROS_TOOLS: dict[str, str] = {
     "extension_state": "always",
     # the reminders tool (Hiro Row 1 - Mind A)
-    **dict.fromkeys(["reminder_add", "reminder_change", "reminder_close", "reminder_find"], "always"),
+    **dict.fromkeys(["reminder_keep", "reminder_find"], "always"),
 }
 
 
@@ -74,7 +74,7 @@ def test_settings_reads_hiros_tools_for_their_switches() -> None:
         "help": "Hiro reads the live status of the connected apps, for example who is home.", "available": "always",
         "on": True,
     }
-    assert views["reminder_add"]["label"] == "Reminders: add"
+    assert views["reminder_keep"]["label"] == "Reminders: keep"
     assert {v.name: v.on for v in hiro_tool_views(["extension_state"])}["extension_state"] is False
 
 
