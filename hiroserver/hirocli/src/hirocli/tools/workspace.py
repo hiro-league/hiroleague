@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hiro_commons import files
 from hiro_commons.keys import generate_private_key, private_key_to_pem, public_key_to_b64
 from hiro_commons.process import read_running_pid
 
@@ -201,6 +202,7 @@ class WorkspaceCreateTool(Tool):
 
 class WorkspaceRemoveTool(Tool):
     surfaces = frozenset({"cli", "http"})
+    port_refused = frozenset({"purge"})  # deletes folders: the hiro command only (Ground B)
     name = "workspace_remove"
     description = "Remove a workspace from the registry, optionally deleting its folder from disk"
     params = {
@@ -216,7 +218,7 @@ class WorkspaceRemoveTool(Tool):
         carry_out_workspace(step)
         if step.problem:
             raise WorkspaceError(f"Workspace '{entry.name}' wasn't removed: {step.problem}.")
-        return WorkspaceRemoveResult(id=entry.id, name=entry.name, purged=purge, teardown=step)
+        return WorkspaceRemoveResult(id=entry.id, name=entry.name, purged=purge and not step.folder_kept, teardown=step)
 
 
 def plan_remove(entry: WorkspaceEntry, registry: WorkspaceRegistry, *, purge: bool) -> WorkspaceTeardown:
@@ -394,12 +396,8 @@ class WorkspaceRegenerateKeyTool(Tool):
         key_path.parent.mkdir(parents=True, exist_ok=True)
 
         new_private_key = generate_private_key()
-        key_path.write_bytes(private_key_to_pem(new_private_key))
-        try:
-            key_path.chmod(0o600)
-        except OSError:
-            # Windows doesn't fully support POSIX perms via chmod.
-            pass
+        # Saved safely at 0600, no copy of the old key kept (Ground B)
+        files.write_bytes(key_path, private_key_to_pem(new_private_key), keep_previous=False, mode=0o600)
 
         public_key_b64 = public_key_to_b64(new_private_key.public_key())
         return WorkspacePublicKeyResult(

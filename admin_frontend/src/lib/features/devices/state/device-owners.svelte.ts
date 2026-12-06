@@ -5,6 +5,7 @@ import { setDevicePerson } from '$lib/api/devices';
 import { KeyedAction } from '$kit/state/keyed-action.svelte';
 import { Resource } from '$kit/state/resource.svelte';
 import type { PickOption } from '$kit/ui/pick';
+import { adminSession } from '$lib/runtime/admin-session.svelte';
 import { ownerOf, personOptions } from '../shared/device-people';
 
 export class DeviceOwners {
@@ -22,15 +23,26 @@ export class DeviceOwners {
     return this.#people.data?.people ?? [];
   }
 
-  /** Everyone a device may belong to. */
-  readonly options = $derived.by((): PickOption[] => personOptions(this.people));
+  /** Everyone a device may belong to. Ground B: only an owner pairs or gives a phone to someone else, so anyone else
+   * picks only themself (the backend refuses the rest). */
+  readonly options = $derived.by((): PickOption[] => {
+    const me = adminSession.person;
+    if (adminSession.owner || !me) return personOptions(this.people);
+    return [{ value: me.person_id, label: me.name }];
+  });
+
+  /** A phone only an owner changes or removes: an owner's own (one with no person is the owner's). */
+  locked = (personId: string): boolean =>
+    !adminSession.owner &&
+    (!personId || this.people.some((p) => p.person_id === personId && p.role_ids.includes('owner')));
 
   /** Save whose a device is. */
   pick = (deviceId: string, personId: string) =>
     void this.assign.run(deviceId, () => setDevicePerson(deviceId, personId));
 
-  /** Who the next pairing code is for: the owner until another is picked. */
+  /** Who the next pairing code is for: the owner until another is picked; anyone else's own. */
   get pairFor(): string {
+    if (!adminSession.owner) return adminSession.person?.person_id ?? '';
     return this.#pairFor || (ownerOf(this.people)?.person_id ?? '');
   }
 

@@ -63,6 +63,16 @@ CORE = [SiteName("hiro.local", CORE_ID, 18083), SiteName("gate.hiro.local", CORE
 # ---------------------------------------------------------------------------
 
 
+
+@pytest.fixture(autouse=True)
+def _no_lookup_on_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A claim asks the network whether another device answers to a one-word name: never from a test."""
+    async def nobody(name: str, own: set[str]) -> str:
+        return ""
+
+    monkeypatch.setattr("hirocli.runtime.site_names.another_device", nobody)
+
+
 def test_names_are_a_subdomain_of_hiro_local_or_one_word_local() -> None:
     assert check_name("Reports.Hiro.Local") == "reports.hiro.local"
     assert check_name("abc.local") == "abc.local"

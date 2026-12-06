@@ -179,3 +179,14 @@ def test_an_apps_sign_out_ends_the_session_here_and_comes_back_to_sign_in(family
     r = client.get("/api/auth/sign-out", params={"for": "home"})
     assert r.status_code == 303 and r.headers["location"] == "http://testserver/sign-in?for=home"  # home skipped
     assert client.get("/api/auth/me").json()["signed_in"] is False
+
+
+def test_a_code_only_for_an_app_the_persons_roles_open(family: dict[str, Any], monkeypatch) -> None:
+    # Ground B: the Apps card hid the app, but /api/auth/for/<app> still made its code (the same gate now)
+    adults_only = {**HOME_INFO, "offers": {"shows": [{**HOME_INFO["offers"]["shows"][0], "roles": ["adult"]}]}}
+    monkeypatch.setattr(family["ext"], "snapshot", lambda: {"ext-home": {"name": "home", "info": adults_only}})
+    client = family["client"]
+    _sign_in(client, "mark", "kid password")
+    r = client.get("/api/auth/for/home", params={"next": "/"})
+    assert r.status_code == 303 and r.headers["location"].startswith("/sign-in?")
+    assert "roles" in parse_qs(urlsplit(r.headers["location"]).query)["signin_error"][0]

@@ -96,9 +96,12 @@ class PlanToolProvider:
                 answered = await asyncio.to_thread(self._answer_now, call, effort)
             except (cli.PlanToolError, AnswerUnreadable) as exc:
                 status.recheck(call.workspace_path, self.kind)  # signed out? read again next time
+                # Its sign-in gone (expired, signed out): kept and said once, so System health tells the owner.
+                await asyncio.to_thread(status.note_ask_failed, call.workspace_path, self.kind, str(exc))
                 raise ProviderFailed(str(exc)) from exc
         finally:
             turn.leave()
+        await asyncio.to_thread(status.note_ask_worked, call.workspace_path, self.kind)
         return ProviderResult(
             text=answered.text,
             tokens_in=answered.tokens_in,

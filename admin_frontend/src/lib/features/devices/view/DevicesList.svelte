@@ -87,7 +87,7 @@
                     options={owners.options}
                     text={row.person_name || undefined}
                     placeholder="Nobody"
-                    disabled={owners.assign.busy(row.device_id) || owners.options.length === 0}
+                    disabled={owners.assign.busy(row.device_id) || owners.options.length === 0 || owners.locked(row.person_id)}
                     onchange={(v) => owners.pick(row.device_id, v)}
                     label="Whose device {row.device_name ?? row.device_id} is"
                   />
@@ -108,9 +108,9 @@
                   <Button
                     size="sm"
                     variant="destructive"
-                    disabled={ctrl.busy}
+                    disabled={ctrl.busy || owners.locked(row.person_id)}
                     onclick={() => ctrl.openRevoke(row)}
-                    title="Revoke device"
+                    title={owners.locked(row.person_id) ? "Only an owner can remove an owner's phone" : 'Revoke device'}
                   >
                     <Link2Off size={13} /> Revoke
                   </Button>

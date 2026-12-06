@@ -58,7 +58,7 @@ def test_a_send_is_one_event_holding_the_whole_plan(log):
         (a_plan(doc="http://example.com/x"), "Claude Doc"),
         (a_plan(design="http://example.com/x"), "design doc must be its Claude Doc"),
         (a_plan(name=" "), "name is missing"),
-        (a_plan(phases=[]), "1 to 12 phases"),
+        (a_plan(phases=[]), "1 to 16 phases"),
         (a_plan(phases=[{"name": "A", "state": "done"}]), "its state must be one of"),
         (a_plan(phases=[{"name": "A", "state": "live", "tasks": ["Not An Id"]}]), "task ids"),
         (a_plan(status="x"), "Not a plan's field: status"),

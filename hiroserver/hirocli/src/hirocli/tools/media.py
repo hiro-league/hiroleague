@@ -84,7 +84,9 @@ class TranscribeTool(Tool):
                 "Configure a provider: hiro provider add openai (or google)."
             )
 
-        result = service.transcribe_sync(source, model=model) if model else service.transcribe_sync(source)
+        # The command may name an address on purpose (its own words say so); a message never can (Ground B)
+        result = (service.transcribe_sync(source, model=model, allow_url=True) if model
+                  else service.transcribe_sync(source, allow_url=True))
         return TranscribeResult(transcript=result.text)
 
 
@@ -137,5 +139,5 @@ class DescribeImageTool(Tool):
                 "(Preferences, llm.vision_profile) whose provider is set up (`hiro provider add`)."
             )
 
-        description = service.describe_sync(source, prompt)
+        description = service.describe_sync(source, prompt, allow_url=True)  # the command's own address (Ground B)
         return DescribeImageResult(description=description)

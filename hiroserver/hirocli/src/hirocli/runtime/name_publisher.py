@@ -88,10 +88,17 @@ class AvahiPublisher:
                     await asyncio.wait_for(proc.wait(), timeout=5)
                 log.info(f"Site name no longer announced — {name}")
                 raise
+            said = (err or b"").decode(errors="replace").strip()[:300]
+            if "collision" in said.lower():
+                # Another device answers to the name: never taken from it later, when that device is off (Ground B:
+                # the restart grabbed it then, and the device's visitors went to the app)
+                log.warning(f"⚠️ Site name not announced — {name}: another device on the LAN already answers to it",
+                            error=said)
+                return
             log.warning(
                 f"⚠️ Site name publisher ended — {name} · restarting in {RESTART_PUBLISHER_S:.0f}s",
                 code=proc.returncode,
-                error=(err or b"").decode(errors="replace").strip()[:300],
+                error=said,
             )
             await asyncio.sleep(RESTART_PUBLISHER_S)
 

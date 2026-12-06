@@ -4,6 +4,9 @@ from __future__ import annotations
 
 REGISTRY_FILENAME: str = "registry.json"
 CONFIG_FILENAME: str = "config.json"
+# A workspace folder's mark: the id of the workspace that made it. A purge deletes a folder only when its mark names
+# the workspace being removed, so a workspace pointed at another folder can't delete it.
+WORKSPACE_MARK_FILENAME: str = ".hiro-workspace"
 LOGS_DIR: str = "logs"
 # Ephemeral runtime/process state (pids, session, connection state) lives together
 # under <workspace>/run/ rather than scattered across the workspace root.

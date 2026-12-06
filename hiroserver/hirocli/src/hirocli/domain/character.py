@@ -21,6 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from hiro_commons import files
 from hiro_commons.constants.storage import CHARACTERS_DIR, DEFAULT_CHARACTER_ID
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import utc_iso, utc_now
@@ -131,7 +132,10 @@ def load_character_from_disk(workspace_path: Path, character_id: str) -> Charact
     if not json_path.is_file():
         raise FileNotFoundError(f"Missing {json_path}")
 
-    raw = json.loads(json_path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(json_path.read_text(encoding="utf-8"))
+    except ValueError as exc:  # a file torn before saves were safe: said with its kept copy, never read as empty
+        raise files.BrokenFileError(json_path, str(exc)) from exc
     has_photo, photo_name = _detect_photo(cdir)
     prompt_path = cdir / PROMPT_MD_NAME
     back_path = cdir / BACKSTORY_MD_NAME
@@ -161,15 +165,13 @@ def _str_list(value: Any) -> list[str]:
 
 
 def save_character_to_disk(workspace_path: Path, character: Character) -> None:
-    """Write character.json, prompt.md, and backstory.md. Does not remove or replace photo."""
+    """Write character.json, prompt.md, and backstory.md, each saved safely (hiro_commons.files: a power cut leaves the
+    old file whole; a fix, Ground B: a torn Hiro file stopped the core). Does not remove or replace photo."""
     cdir = character_dir(workspace_path, character.id)
     cdir.mkdir(parents=True, exist_ok=True)
-    (cdir / CHARACTER_JSON_NAME).write_text(
-        json.dumps(character.json_payload(), indent=2) + "\n",
-        encoding="utf-8",
-    )
-    (cdir / PROMPT_MD_NAME).write_text(character.prompt, encoding="utf-8")
-    (cdir / BACKSTORY_MD_NAME).write_text(character.backstory, encoding="utf-8")
+    files.write_text(cdir / CHARACTER_JSON_NAME, json.dumps(character.json_payload(), indent=2) + "\n")
+    files.write_text(cdir / PROMPT_MD_NAME, character.prompt)
+    files.write_text(cdir / BACKSTORY_MD_NAME, character.backstory)
 
 
 def list_character_dirs(workspace_path: Path) -> list[str]:
@@ -243,35 +245,29 @@ def _write_inline_default_hiro_files(dest: Path) -> None:
 
 
 def _ensure_hiro_db_row(conn: sqlite3.Connection, workspace_path: Path) -> None:
-    """Insert or refresh the ``hiro`` index row from disk metadata."""
-    ch = load_character_from_disk(workspace_path, DEFAULT_CHARACTER_ID)
-    now = utc_iso(utc_now())
+    """Insert the ``hiro`` index row from disk metadata when it is missing. Seeded once: a fix (Ground B), it was read
+    from disk at every start and in every getter, so a torn character.json stopped the core in a loop; a rename updates
+    the row itself (save)."""
     folder_rel = f"{CHARACTERS_DIR}/{DEFAULT_CHARACTER_ID}"
-
     row = conn.execute(
         "SELECT id FROM characters WHERE id = ?",
         (DEFAULT_CHARACTER_ID,),
     ).fetchone()
+    if row is not None:
+        return
+    ch = load_character_from_disk(workspace_path, DEFAULT_CHARACTER_ID)
+    now = utc_iso(utc_now())
 
-    if row is None:
-        total = conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0]
-        is_default = 1 if total == 0 else 0
-        conn.execute(
-            """
-            INSERT INTO characters (id, name, is_default, folder_path, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (ch.id, ch.name, is_default, folder_rel, now, now),
-        )
-        logger.info("Seeded default character row in workspace.db", character_id=ch.id)
-    else:
-        conn.execute(
-            """
-            UPDATE characters SET name = ?, folder_path = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (ch.name, folder_rel, now, DEFAULT_CHARACTER_ID),
-        )
+    total = conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0]
+    is_default = 1 if total == 0 else 0
+    conn.execute(
+        """
+        INSERT INTO characters (id, name, is_default, folder_path, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (ch.id, ch.name, is_default, folder_rel, now, now),
+    )
+    logger.info("Seeded default character row in workspace.db", character_id=ch.id)
 
 
 def seed_default_characters(workspace_path: Path) -> None:
@@ -702,13 +698,14 @@ def replace_character_photo(
     ext = src.suffix.lower() if src.suffix else ".png"
     if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
         ext = ".png"
-    # Read bytes before removing existing photo.* — source may be the same file.
+    # Read bytes first — source may be the same file. The new photo is saved safely before the old ones go (a fix,
+    # Ground B: the old photo was deleted first, so a failed write left the character with none)
     image_bytes = src.read_bytes()
-    for p in list(cdir.glob("photo.*")):
-        if p.is_file():
-            p.unlink()
     dest_name = f"photo{ext}"
-    (cdir / dest_name).write_bytes(image_bytes)
+    files.write_bytes(cdir / dest_name, image_bytes, keep_previous=False)
+    for p in list(cdir.glob("photo.*")):
+        if p.is_file() and p.name != dest_name:
+            p.unlink()
     now = utc_iso(utc_now())
     with sqlite3.connect(str(db_path(workspace_path))) as conn:
         conn.execute(

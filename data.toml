@@ -73,6 +73,13 @@ envs = "copy"
 why = "the knowledge base's vector store: never fetched from live (env0 has its own)"
 
 [[item]]
+path = ".hiro-workspace"
+kind = "file"
+live = "own"
+envs = "none"
+why = "the workspace's mark, the id of the workspace this folder is: each place's own, written at its first start, so a copy never carries another's"
+
+[[item]]
 path = "config.json"
 kind = "file"
 live = "own"

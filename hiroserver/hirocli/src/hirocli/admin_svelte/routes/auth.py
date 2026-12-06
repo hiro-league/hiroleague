@@ -76,9 +76,12 @@ AUTH_PREFIX = "/api/auth/"
 
 HOME_ASSISTANT = "home_assistant"  # the one other way to sign in, the id its routes take
 
-# Wrong passwords: at most this many per sign-in name in the window, then wait.
+# Wrong passwords: at most this many per sign-in name, and per address, in the window, then wait. A fix (Ground B): it
+# counted per name only, so guessing across many names was never slowed, and its list never shrank.
 _MAX_FAILURES = 10
+_MAX_FAILURES_PER_ADDRESS = 30  # one address tries several names (a family's shared laptop)
 _FAILURE_WINDOW_S = 600.0
+_MAX_TRACKED = 1000  # names and addresses kept at once: the oldest go first
 _failures: dict[str, deque[float]] = defaultdict(deque)
 
 
@@ -101,12 +104,43 @@ def _over_https(request: Request) -> bool:
     return forwarded == "https" or request.url.scheme == "https"
 
 
-def _too_many_failures(name: str) -> bool:
-    now = time.monotonic()
-    tries = _failures[name]
+def client_address(request: Request) -> str:
+    """Who is trying: the browser's address. The front door (Caddy, on this machine) passes it in X-Forwarded-For;
+    from anywhere else that header is the caller's own words, so it is read only behind a loopback peer."""
+    peer = request.client.host if request.client else ""
+    if peer in ("127.0.0.1", "::1"):
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return peer
+
+
+def _recent(key: str, now: float) -> int:
+    tries = _failures.get(key)
+    if tries is None:
+        return 0
     while tries and now - tries[0] > _FAILURE_WINDOW_S:
         tries.popleft()
-    return len(tries) >= _MAX_FAILURES
+    if not tries:
+        del _failures[key]
+        return 0
+    return len(tries)
+
+
+def _too_many_failures(name: str, address: str) -> bool:
+    now = time.monotonic()
+    return _recent(f"name:{name}", now) >= _MAX_FAILURES or _recent(f"addr:{address}", now) >= _MAX_FAILURES_PER_ADDRESS
+
+
+def _count_failure(name: str, address: str) -> None:
+    now = time.monotonic()
+    for key in (f"name:{name}", f"addr:{address}"):
+        _failures[key].append(now)
+    if len(_failures) > _MAX_TRACKED:
+        for key in [k for k in list(_failures) if _recent(k, now) == 0]:
+            _failures.pop(key, None)
+        while len(_failures) > _MAX_TRACKED:  # still too many in the window: the one whose last try is oldest goes
+            del _failures[min(_failures, key=lambda k: _failures[k][-1])]
 
 
 def _public(person: Any) -> dict[str, Any]:
@@ -314,16 +348,17 @@ async def who_am_i(request: Request) -> Any:
 @auth_router.post("/auth/sign-in")
 async def sign_in(body: SignInBody, request: Request) -> JSONResponse:
     name = body.sign_in.strip().lower()
-    if _too_many_failures(name):
-        log.warning("⚠️ Admin sign-in refused — too many wrong passwords", sign_in=name)
+    address = client_address(request)
+    if _too_many_failures(name, address):
+        log.warning("⚠️ Admin sign-in refused — too many wrong passwords", sign_in=name, address=address)
         return api_failure("Too many wrong passwords. Wait a few minutes and try again.", 429)
     workspace_path = _workspace_path(request)
     person = await run_in_threadpool(check_password, workspace_path, body.sign_in, body.password)
     if person is None:
-        _failures[name].append(time.monotonic())
-        log.warning("⚠️ Admin sign-in failed — wrong name or password", sign_in=name)
+        _count_failure(name, address)
+        log.warning("⚠️ Admin sign-in failed — wrong name or password", sign_in=name, address=address)
         return api_failure("Wrong name or password.", 401)
-    _failures.pop(name, None)
+    _failures.pop(f"name:{name}", None)
     token, _expires = await run_in_threadpool(start_session, workspace_path, person.person_id)
     log.info(f"✅ Admin signed in — {person.name}", sign_in=person.sign_in)
     response = JSONResponse({"person": _public(person)})
@@ -386,6 +421,10 @@ async def sign_in_for(extension: str, request: Request, next: str = "/") -> Redi
     if site is None:
         log.warning("⚠️ Sign-in for an unknown site", extension=extension)
         return _to_sign_in_page("", "", f"No app called {extension} has a site to go back to.")
+    # The same gate as the Apps card (Ground B): a code only for an app the person's roles open
+    if not sites_for_roles([site], person.role_ids):
+        log.warning(f"⚠️ Sign-in for an app their roles don't open — {person.name} · {site.title}", extension=extension)
+        return _to_sign_in_page("", "", f"Your roles don't open {site.title}: ask the owner.")
     code = CODES.make_code(site.extension_id, person.person_id)
     log.info(f"⬆️ Signed-in browser sent back — {person.name} · {site.title}", url=site.url)
     return RedirectResponse(back_url(site, code, next), status_code=303)

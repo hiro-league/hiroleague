@@ -130,3 +130,29 @@ def test_as_someone_not_in_the_family_list_people_sign_in(client: TestClient, tm
     _named_board(tmp_path, monkeypatch, {"mode": "as", "person": "gone", "name": "Gone"})
     assert client.get("/api/auth/me").json()["signed_in"] is False
     assert client.get("/api/secret").status_code == 401
+
+
+def test_guessing_across_many_names_from_one_address_waits(client: TestClient) -> None:
+    # Ground B: the count was per name only, so a guess across names was never slowed
+    for i in range(30):
+        client.post("/api/auth/sign-in", json={"sign_in": f"someone{i}", "password": "guess"})
+    blocked = client.post("/api/auth/sign-in", json={"sign_in": "michel", "password": "correct horse"})
+    assert blocked.status_code == 429
+
+
+def test_the_list_of_failures_stays_small(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr(auth_routes, "_MAX_TRACKED", 20)
+    monkeypatch.setattr(auth_routes, "_MAX_FAILURES_PER_ADDRESS", 10_000)
+    for i in range(60):
+        client.post("/api/auth/sign-in", json={"sign_in": f"name{i}", "password": "guess"})
+    assert len(auth_routes._failures) <= 20
+
+
+def test_the_address_behind_the_front_door_is_the_browsers() -> None:
+    from starlette.requests import Request
+
+    def request(peer: str, forwarded: str) -> Request:
+        return Request({"type": "http", "client": (peer, 1), "headers": [(b"x-forwarded-for", forwarded.encode())]})
+
+    assert auth_routes.client_address(request("127.0.0.1", "192.168.1.40, 127.0.0.1")) == "192.168.1.40"
+    assert auth_routes.client_address(request("192.168.1.66", "10.0.0.1")) == "192.168.1.66"  # not ours to believe

@@ -18,6 +18,7 @@
   import { createApprovalSheet } from '../state/approval-sheet.svelte';
   import type { ExtensionsController } from '../state/extensions-controller.svelte';
   import { isInstallOnly } from '../shared/installs';
+  import { adminSession } from '$lib/runtime/admin-session.svelte';
   import type { Installs } from '../state/installs.svelte';
 
   let { ctrl, inst }: { ctrl: ExtensionsController; inst: Installs } = $props();
@@ -215,11 +216,14 @@
         <Button variant="outline" disabled={!row.connected || ctrl.testing || installOnly} onclick={() => void ctrl.testCall(row)}>
           <PlugZap size={15} /> Test call
         </Button>
-        {#if row.kind === 'app' && !installOnly}
+        {#if row.kind === 'app' && !installOnly && adminSession.owner}
+          <!-- Ground B: the owner's alone, and only once the app can't connect (a connected app still has its key) -->
           <Button
             variant="outline"
-            disabled={ctrl.busy}
-            title="For this app after it lost its key: it keeps its rights, AI picks and name"
+            disabled={ctrl.busy || row.connected}
+            title={row.connected
+              ? `${row.label} is connected, so it still has its key`
+              : 'For this app after it lost its key: it keeps its rights, AI picks and name'}
             onclick={() => void ctrl.pairAgain(row)}
           >
             <KeyRound size={15} /> Pair again

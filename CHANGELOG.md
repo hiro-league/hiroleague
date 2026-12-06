@@ -2,6 +2,70 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.14 · build 16 - Mon, Dec 7, 2026, 12:49 AM
+
+### Core
+
+#### Added
+
+- Everyone whose role opens no settings can pair their own phone from their home page with **Pair my phone**.
+
+#### Changed
+
+- A phone is paired only for the person signed in; only an owner pairs a phone for someone else, moves anyone's phone, or removes an owner's phone. The Devices page offers others only themselves and locks the owners' phones.
+- **Pair again** and the apps' address on the Extensions page are the owner's alone, and **Pair again** waits until the app is disconnected.
+- Creating and removing a workspace is the owner's alone.
+- Removing a workspace with its files deletes the folder only when it is that workspace's own; any other folder is kept, and the removal says so.
+- Removing workspaces or uninstalling with their files runs only in the `hiro` command on the machine, never through the core's control port.
+- An app can't claim a name that belongs to another device in the house, such as `homeassistant.local`, or this machine's own name.
+
+#### Fixed
+
+- A damaged character file no longer stops Hiro from starting over and over.
+- Changing a character's photo no longer loses the old photo when the save fails.
+- Another account on the machine that runs `hiro` is told it can't read Hiro's workspace, instead of a crash.
+
+#### Security
+
+- The family's files (the workspaces, the master key, the WhatsApp session) are readable only by the account that runs Hiro, on Linux and the Mac.
+- The master key and the characters are saved safely, so a crash mid-save never leaves a torn file.
+- The installer's administrator step refuses links inside Hiro's folders.
+- Channel plugins such as WhatsApp start without the AI providers' keys.
+- Voice and photo messages from phones are read only from what they carry; an address inside one is never visited.
+- The admin's and the control port's lists of their routes are no longer served.
+- Wrong passwords at the admin's sign-in are counted per address as well as per name.
+- Signing in to an app from the admin works only for an app the person's roles open.
+- Only an owner can act on a workspace other than the one the admin runs.
+
+## Hiro League 0.3.13 · build 15 - Sun, Dec 6, 2026, 4:06 PM
+
+### Core
+
+#### Added
+
+- Apps can read whether each plan tool (Claude Code, Codex) is signed in, when its sign-in ends, and whether its asks fail to sign in, so System health can warn before and when an AI profile on a plan stops working.
+- **Logs › AI usage** shows the output tokens of each call ("Tokens out each").
+
+#### Changed
+
+- Hiro's chat profile answers with up to 8,192 output tokens by default, so a model's own thinking no longer cuts a reply short.
+
+#### Fixed
+
+- A plan tool whose login has run out is now seen as failing from its first failed ask, even while it still says it is signed in.
+
+### Backend kit
+
+#### Added
+
+- `core_ai.plans()` reads each plan tool's sign-in from the core (`CorePlanTool`: `signed_in`, `ends_at`, `attention`, `failing_since`).
+
+### Channel SDK
+
+#### Added
+
+- `METHOD_AI_PLANS` (`ai.plans`), open to every paired app.
+
 ## Hiro League 0.3.12 · build 14 - Sat, Dec 5, 2026, 3:08 PM
 
 ### Core

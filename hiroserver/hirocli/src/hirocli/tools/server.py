@@ -476,6 +476,7 @@ def plan_teardown(workspace: str | None, *, purge: bool) -> WorkspaceTeardown:
 
 class TeardownTool(Tool):
     surfaces = frozenset({"cli", "http"})
+    port_refused = frozenset({"purge"})  # deletes folders: the hiro command only (Ground B)
     name = "teardown"
     description = (
         "Take a workspace down: remove the OS service that runs it, stop its server; with purge, also delete its "
@@ -502,6 +503,7 @@ class TeardownTool(Tool):
 
 class UninstallTool(Tool):
     surfaces = frozenset({"cli", "http"})
+    port_refused = frozenset({"purge"})  # deletes folders: the hiro command only (Ground B)
     name = "uninstall"
     description = (
         "Take every workspace and standalone gateway down (their services, servers; with purge their folders), "

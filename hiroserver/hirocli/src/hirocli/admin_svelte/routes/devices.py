@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin.features.devices.service import DeviceService
+from hirocli.admin.features.devices.service import Asker, DeviceService
+from hirocli.domain.talkers import is_owner
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, _api_list
 from hirocli.qr_rendering import render_qr_svg
@@ -16,8 +17,15 @@ from hirocli.qr_rendering import render_qr_svg
 devices_router = APIRouter()
 
 
+def _asker(request: Request) -> Asker:
+    """The signed-in person (the sign-in middleware keeps them on the request)."""
+    person = request.state.admin_person
+    return Asker(person_id=person.person_id, owner=is_owner(person))
+
+
 class PairingCodeRequest(BaseModel):
-    """Whose the device paired with the code will be (Permissions phase 3); none: the owner's."""
+    """Whose the device paired with the code will be (Permissions phase 3); none: the asker's own. Only an owner names
+    someone else (domain/device_rights.py)."""
 
     person_id: str | None = None
 
@@ -37,11 +45,12 @@ async def list_devices(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 @devices_router.post("/devices/pairing-code")
 async def generate_device_pairing_code(
-    workspace_id: SelectedWorkspaceIdDep, body: PairingCodeRequest | None = None
+    workspace_id: SelectedWorkspaceIdDep, request: Request, body: PairingCodeRequest | None = None
 ) -> Any:
     result = await run_in_threadpool(
         DeviceService().generate_pairing_code,
         workspace_id,
+        _asker(request),
         body.person_id if body else None,
     )
     if not result.ok or result.data is None:
@@ -57,9 +66,11 @@ async def generate_device_pairing_code(
 
 
 @devices_router.put("/devices/{device_id}/person")
-async def assign_device(device_id: str, body: DevicePersonRequest, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def assign_device(
+    device_id: str, body: DevicePersonRequest, workspace_id: SelectedWorkspaceIdDep, request: Request
+) -> Any:
     """Say whose a paired device is: it then shows and writes only that person's conversations."""
-    result = await run_in_threadpool(DeviceService().assign_device, device_id, body.person_id, workspace_id)
+    result = await run_in_threadpool(DeviceService().assign_device, device_id, body.person_id, workspace_id, _asker(request))
     return _api_data(result)
 
 
@@ -67,10 +78,12 @@ async def assign_device(device_id: str, body: DevicePersonRequest, workspace_id:
 async def revoke_device(
     device_id: str,
     workspace_id: SelectedWorkspaceIdDep,
+    request: Request,
 ) -> Any:
     result = await run_in_threadpool(
         DeviceService().revoke_device,
         device_id,
         workspace_id,
+        _asker(request),
     )
     return _api_data(result)

@@ -74,7 +74,8 @@ async def run_admin_ui(ctx: ServerContext) -> None:
 
     set_runtime_context(build_admin_context(ctx))
 
-    admin_app = FastAPI(title="Hiro Admin")
+    # No route list or docs pages: they answered without sign-in (Ground B)
+    admin_app = FastAPI(title="Hiro Admin", docs_url=None, redoc_url=None, openapi_url=None)
     admin_app.state.ctx = ctx
     # Phase 6: the admin has its own sign-in; /api needs a signed-in session (but /api/auth/*).
     admin_app.add_middleware(RequireSignIn, ctx=ctx)

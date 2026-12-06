@@ -121,6 +121,7 @@ class STTService:
         model: str | None = None,
         mime_type: str = "audio/mp4",
         audio_seconds: float | None = None,
+        allow_url: bool = False,
         **kwargs: object,
     ) -> TranscriptionResult:
         """Transcribe audio and return the transcript + usage metadata.
@@ -129,7 +130,8 @@ class STTService:
         in AI usage by the gate; not sent to the provider).
 
         ``source`` may be:
-          - A URL (``http://`` or ``https://``)
+          - A URL (``http://`` or ``https://``), only with ``allow_url`` (the transcribe command: Ground B, a voice
+            message's address made the core fetch any address on the house's network)
           - A data URI (``data:<mime>;base64,...``)
           - A raw base64-encoded string
 
@@ -168,7 +170,7 @@ class STTService:
             mime_type=mime_type,
             source_len=len(source),
         )
-        audio_bytes = _resolve_audio_bytes(source)
+        audio_bytes = _resolve_audio_bytes(source, allow_url=allow_url)
         log.debug("Audio bytes resolved", byte_count=len(audio_bytes))
         started = time.monotonic()
         try:
@@ -235,12 +237,15 @@ class STTService:
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _resolve_audio_bytes(source: str) -> bytes:
-    """Convert a source value (data URI, URL, or raw base64) to raw bytes."""
+def _resolve_audio_bytes(source: str, *, allow_url: bool = False) -> bytes:
+    """Convert a source value (data URI, URL, or raw base64) to raw bytes. A URL is fetched only with ``allow_url``:
+    phones and WhatsApp send the audio itself, so a message's address is refused (Ground B)."""
     if source.startswith("data:"):
         _header, encoded = source.split(",", 1)
         return base64.b64decode(encoded)
     if source.startswith("http://") or source.startswith("https://"):
+        if not allow_url:
+            raise ValueError("A voice message carries its audio, not an address: an address isn't fetched.")
         import urllib.request
         with urllib.request.urlopen(source, timeout=30) as resp:  # noqa: S310
             return resp.read()

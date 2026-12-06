@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from hirocli.admin.features.devices.service import DeviceService
+from hirocli.admin.features.devices.service import Asker, DeviceService
+
+OWNER = Asker(person_id="p-owner", owner=True)
+REVOKE = "hirocli.admin.features.devices.service.DeviceRevokeTool"
+OWNERS_PHONE = "hirocli.admin.features.devices.service.phone_is_an_owners"
 
 
 def test_list_devices_no_workspace() -> None:
@@ -31,7 +35,7 @@ def test_list_devices_success() -> None:
 def test_generate_pairing_tool_error() -> None:
     with patch("hirocli.admin.features.devices.service.DeviceAddTool") as T:
         T.return_value.execute.side_effect = RuntimeError("pairing failed")
-        r = DeviceService().generate_pairing_code("ws-1")
+        r = DeviceService().generate_pairing_code("ws-1", OWNER)
     assert not r.ok
 
 
@@ -43,16 +47,16 @@ def test_generate_pairing_success() -> None:
     raw.qr_payload = '{"code":"123456"}'
     with patch("hirocli.admin.features.devices.service.DeviceAddTool") as T:
         T.return_value.execute.return_value = raw
-        r = DeviceService().generate_pairing_code("ws-1")
+        r = DeviceService().generate_pairing_code("ws-1", OWNER)
     assert r.ok and r.data is not None
     assert r.data.code == "123456"
     assert r.data.qr_payload == '{"code":"123456"}'
 
 
 def test_revoke_tool_exception() -> None:
-    with patch("hirocli.admin.features.devices.service.DeviceRevokeTool") as T:
+    with patch(REVOKE) as T, patch(OWNERS_PHONE, return_value=False):
         T.return_value.execute.side_effect = ValueError("bad id")
-        r = DeviceService().revoke_device("x", "ws-1")
+        r = DeviceService().revoke_device("x", "ws-1", OWNER)
     assert not r.ok and "bad id" in (r.error or "")
 
 
@@ -60,9 +64,9 @@ def test_revoke_not_removed() -> None:
     mock_r = MagicMock()
     mock_r.removed = False
     mock_r.device_id = "x"
-    with patch("hirocli.admin.features.devices.service.DeviceRevokeTool") as T:
+    with patch(REVOKE) as T, patch(OWNERS_PHONE, return_value=False):
         T.return_value.execute.return_value = mock_r
-        r = DeviceService().revoke_device("x", "ws-1")
+        r = DeviceService().revoke_device("x", "ws-1", OWNER)
     assert not r.ok
 
 
@@ -70,7 +74,7 @@ def test_revoke_success() -> None:
     mock_r = MagicMock()
     mock_r.removed = True
     mock_r.device_id = "x"
-    with patch("hirocli.admin.features.devices.service.DeviceRevokeTool") as T:
+    with patch(REVOKE) as T, patch(OWNERS_PHONE, return_value=False):
         T.return_value.execute.return_value = mock_r
-        r = DeviceService().revoke_device("x", "ws-1")
+        r = DeviceService().revoke_device("x", "ws-1", OWNER)
     assert r.ok

@@ -1,4 +1,4 @@
-"""AI asks for extensions — the ``ai.ask``, ``ai.chat``, ``ai.profiles`` and ``ai.usage`` requests (Phase 7a).
+"""AI asks for extensions — the ``ai.ask``, ``ai.chat``, ``ai.profiles``, ``ai.usage`` and ``ai.plans`` requests (Phase 7a).
 
 An extension (HomeHiro first) asks the core's AI instead of keeping its own keys, models and
 limits: ``ai.ask`` names one of the extension's declared uses (``ExtensionInfo.uses``), and the
@@ -7,7 +7,8 @@ a copy's own pick), walking its fallbacks (services/ai_ask). ``ai.profiles`` lis
 and this extension's use → profile map for its pickers. ``ai.chat`` is ``ai.ask`` for a conversation
 whose model may call the extension's tools (EvalHiro runs Hiro's recall agent through it): the same profile
 walk, limits and AI usage. ``ai.usage`` reads that usage back, every asker's questions per hour (CodeHiro's Claude
-usage page: the apps' asks on the plan). Extensions only: the app can't spend the home's AI budget by being connected.
+usage page: the apps' asks on the plan). ``ai.plans`` says whether each plan tool's sign-in works and when it ends
+(NetHiro's System health alerts on it). Extensions only: the app can't spend the home's AI budget by being connected.
 
 Errors answer the contract's codes (``no_profile``, ``budget``, ``busy``, ``failed``, ``invalid``)
 as the response's error code, through ``RequestRefused``.
@@ -28,6 +29,7 @@ from hiro_channel_sdk.constants import (
     AI_ERROR_INVALID,
     METHOD_AI_ASK,
     METHOD_AI_CHAT,
+    METHOD_AI_PLANS,
     METHOD_AI_PROFILES,
     METHOD_AI_USAGE,
 )
@@ -46,6 +48,7 @@ from ..services.ai_ask.params import ask_request_from_params, chat_request_from_
 from ..services.ai_ask.runner import AskAnswer, AskRequest
 from ..services.ai_ask.gate import count_async
 from ..services.ai_usage import BILLINGS, UsageCall, read_rows
+from ..services.plans import ops as plan_ops
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
 
 log = Logger.get("AI.ASK")
@@ -212,9 +215,15 @@ async def handle_ai_usage(params: dict[str, Any], ctx: RequestContext) -> dict[s
     return {"rows": usage_rows(rows, billing)}
 
 
+async def handle_ai_plans(_params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    # Reading a tool's status may run it (at most every few minutes, plans/status.py): off the loop.
+    return {"tools": await asyncio.to_thread(plan_ops.health, ctx.workspace_path)}
+
+
 AI_REQUEST_HANDLERS: tuple[tuple[str, Any, frozenset[str]], ...] = (
     (METHOD_AI_ASK, handle_ai_ask, EXTENSIONS_ONLY),
     (METHOD_AI_CHAT, handle_ai_chat, EXTENSIONS_ONLY),
     (METHOD_AI_PROFILES, handle_ai_profiles, EXTENSIONS_ONLY),
     (METHOD_AI_USAGE, handle_ai_usage, EXTENSIONS_ONLY),
+    (METHOD_AI_PLANS, handle_ai_plans, EXTENSIONS_ONLY),
 )

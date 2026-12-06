@@ -207,23 +207,87 @@ def shared_entry(is_dir: bool, st_mode: int, st_uid: int, core_uid: int, app_uid
     return SharedEntry(owner, None, acl_bytes(user, group, other, named), None)
 
 
-def share_data(data: Path, core_uid: int, app_uid: int, app_gid: int) -> int:
-    """The app's data folder and everything in it, shared by the app's and the core's accounts (shared_entry); links
-    are given to the app and left without an ACL (a link has none). Returns how many paths it set."""
+# Ground B: the elevated step runs as root over folders the core's account can change, so it never follows a link
+# there. A link planted at an app's folder handed /etc to the core's account; one at its data folder handed over what
+# it pointed at. Every folder is opened from its parent's handle with O_NOFOLLOW, and changed through its handle.
+_NO_LINK = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0) | os.O_RDONLY
+
+
+def _open_folder(name: str, dir_fd: int | None, shown: Path) -> int:
+    """A folder's handle, refused when it is a link or not a folder."""
+    try:
+        return os.open(name, _NO_LINK, dir_fd=dir_fd)
+    except OSError as exc:  # ELOOP: a link; ENOTDIR: a file
+        raise JobRefused(f"{shown} is a link or not a folder: remove it, then run this again.") from exc
+
+
+def core_folders(home: Path, parts: tuple[str, ...], uid: int, gid: int) -> int:
+    """Make ``home/<parts...>`` the core account's folders, 0755, each opened from its parent's handle so no link is
+    followed, and refused when another account owns one. Returns the last folder's handle (the caller closes it)."""
+    fd = _open_folder(str(home), None, home)
+    shown = home
+    try:
+        for part in parts:
+            shown = shown / part
+            try:
+                os.mkdir(part, 0o755, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = _open_folder(part, fd, shown)
+            os.close(fd)
+            fd = child
+            owner = os.fstat(fd).st_uid
+            if owner not in (0, uid):
+                raise JobRefused(f"{shown} belongs to another account (uid {owner}): it isn't the core's to take.")
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, 0o755)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def data_folder(parent_fd: int, shown: Path) -> int:
+    """The app's data folder's handle, made when missing, refused when it is a link."""
+    try:
+        os.mkdir("data", 0o770, dir_fd=parent_fd)
+    except FileExistsError:
+        pass
+    return _open_folder("data", parent_fd, shown)
+
+
+def _share_one(fd: int, core_uid: int, app_uid: int, app_gid: int) -> None:
+    st = os.fstat(fd)
+    entry = shared_entry(stat.S_ISDIR(st.st_mode), st.st_mode, st.st_uid, core_uid, app_uid)
+    os.fchown(fd, entry.owner, app_gid)
+    os.setxattr(fd, ACL_ACCESS, entry.access)  # type: ignore[attr-defined]  # Linux only
+    if entry.default is not None:
+        os.setxattr(fd, ACL_DEFAULT, entry.default)  # type: ignore[attr-defined]
+    if entry.mode is not None:
+        os.fchmod(fd, entry.mode)  # after the ACL: setgid, and the mask kept at the group's rwx
+
+
+def share_data(data_fd: int, core_uid: int, app_uid: int, app_gid: int) -> int:
+    """The app's data folder and everything in it, shared by the app's and the core's accounts (shared_entry), walked
+    by handles (os.fwalk) and never through a link; links are given to the app and left without an ACL (a link has
+    none), and what is neither a file nor a folder (a pipe) only changes owner. Returns how many paths it set."""
     count = 0
-    for path in (data, *data.rglob("*")):
-        st = path.lstat()
-        if stat.S_ISLNK(st.st_mode):
-            os.chown(path, app_uid, app_gid, follow_symlinks=False)
-            continue
-        entry = shared_entry(stat.S_ISDIR(st.st_mode), st.st_mode, st.st_uid, core_uid, app_uid)
-        os.chown(path, entry.owner, app_gid)
-        os.setxattr(path, ACL_ACCESS, entry.access)  # type: ignore[attr-defined]  # Linux only
-        if entry.default is not None:
-            os.setxattr(path, ACL_DEFAULT, entry.default)  # type: ignore[attr-defined]
-        if entry.mode is not None:
-            path.chmod(entry.mode)  # after the ACL: setgid, and the mask kept at the group's rwx
+    for _root, dirs, files, root_fd in os.fwalk(".", dir_fd=data_fd, follow_symlinks=False):  # type: ignore[attr-defined]
+        _share_one(root_fd, core_uid, app_uid, app_gid)
         count += 1
+        for name in (*dirs, *files):
+            st = os.lstat(name, dir_fd=root_fd)
+            if stat.S_ISDIR(st.st_mode):
+                continue  # a folder (never a link: fwalk lists those apart) takes its own turn as a root
+            if not stat.S_ISREG(st.st_mode):
+                os.chown(name, app_uid, app_gid, dir_fd=root_fd, follow_symlinks=False)
+                continue
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=root_fd)
+            try:
+                _share_one(fd, core_uid, app_uid, app_gid)
+            finally:
+                os.close(fd)
+            count += 1
     return count
 
 
@@ -256,17 +320,19 @@ def install_linux(app: AppSystem) -> SystemDone:
         # Fix: an account in the core's group could write the core's code (Simone, Dec 5, 2026); `--user-group` gives
         # each app its own, so one with the core's is not ours to change
         raise JobRefused(f"{app.account} is in the core's own group: give it a group of its own first.")
-    apps = folder.home / APPS
-    for path in (apps, folder.root, folder.releases):
-        path.mkdir(parents=True, exist_ok=True)
-        os.chown(path, core.pw_uid, core.pw_gid)
-        path.chmod(0o755)
-    folder.data.mkdir(parents=True, exist_ok=True)
+    os.close(core_folders(folder.home, (APPS, app.key, "releases"), core.pw_uid, core.pw_gid))
+    root_fd = core_folders(folder.home, (APPS, app.key), core.pw_uid, core.pw_gid)
     try:
-        shared = share_data(folder.data, core.pw_uid, account.pw_uid, account.pw_gid)
+        data_fd = data_folder(root_fd, folder.data)
+    finally:
+        os.close(root_fd)
+    try:
+        shared = share_data(data_fd, core.pw_uid, account.pw_uid, account.pw_gid)
     except OSError as exc:  # a file system without ACLs (EOPNOTSUPP): the core couldn't reach the app's data
         raise ServiceError(f"Could not share {folder.data} between {app.account} and {core_user}: {exc}. The Hiro "
                            f"home must be on a file system with ACLs (ext4, xfs, btrfs).") from exc
+    finally:
+        os.close(data_fd)
     _write(Path(str(linux_unit_path(app.service))), linux_unit(app))
     _write(Path(str(polkit_rule_path(app.service))), polkit_rule(app.service, core_user))
     _run(["systemctl", "daemon-reload"], "Reloading systemd")
@@ -567,19 +633,24 @@ def install_mac(app: AppSystem) -> SystemDone:
     _mac_account(app)
     account = pwd.getpwnam(app.account)
     folder = app.folder
-    apps = folder.home / APPS
-    for path in (apps, folder.root, folder.releases):
-        path.mkdir(parents=True, exist_ok=True)
-        os.chown(path, core.pw_uid, core.pw_gid)
-        path.chmod(0o755)
+    os.close(core_folders(folder.home, (APPS, app.key, "releases"), core.pw_uid, core.pw_gid))
+    root_fd = core_folders(folder.home, (APPS, app.key), core.pw_uid, core.pw_gid)
+    try:
+        data_fd = data_folder(root_fd, folder.data)
+    finally:
+        os.close(root_fd)
     # The app reads its folder: app.env, which the core writes 0600 (the pairing code) and the app's /bin/sh sources
     _mac_acl(folder.root, mac_ace(app.account, _READS))
-    folder.data.mkdir(parents=True, exist_ok=True)
     # Its data folder and, when an earlier install's data was kept (remove without --purge), everything in it: a new
-    # account has a new uid, and the files would stay the old one's
-    for path in (folder.data, *folder.data.rglob("*")):
-        os.chown(path, account.pw_uid, account.pw_gid, follow_symlinks=False)
-    folder.data.chmod(0o770)
+    # account has a new uid, and the files would stay the old one's. Walked by handles, never through a link (Ground B)
+    try:
+        for _root, dirs, files, dir_fd in os.fwalk(".", dir_fd=data_fd, follow_symlinks=False):  # type: ignore[attr-defined]
+            os.fchown(dir_fd, account.pw_uid, account.pw_gid)
+            for name in (*dirs, *files):
+                os.chown(name, account.pw_uid, account.pw_gid, dir_fd=dir_fd, follow_symlinks=False)
+        os.fchmod(data_fd, 0o770)
+    finally:
+        os.close(data_fd)
     # Both may change what either makes there: the core copies and puts back the data in an upgrade
     _mac_acl(folder.data, mac_ace(app.account, _CHANGES), mac_ace(core_user, _CHANGES), recursive=True)
     plist = Path(str(mac_plist_path(app.service)))

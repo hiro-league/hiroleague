@@ -47,6 +47,8 @@ class Tool(ABC):
       - writer_param: the parameter naming the person a message is written as (``message_send``'s
                       ``person_id``). Only an in-process caller sets it (the admin, as its signed-in
                       person); the control port refuses it, so a caller never writes as someone else.
+      - port_refused: parameters the control port refuses when set (a purge): what deletes folders runs only in the
+                      ``hiro`` command's own process, on the machine.
       - available_to_hiro: whether the tool is one of Hiro's tools, those Hiro can use in a chat:
                       ``"never"`` (the default: it never reaches the model), ``"with_tools"`` (when tools are on
                       for the turn: ``chat.tools_enabled`` on and no per-message opt-out) or ``"always"`` (with
@@ -81,6 +83,8 @@ class Tool(ABC):
     surfaces: frozenset[str] = frozenset({"cli", "http"})
     # The parameter naming whom a message is written as: in-process callers only, refused on the control port
     writer_param: str | None = None
+    # Parameters the control port refuses when set (Ground B: a purge deletes folders, so only the hiro command runs it)
+    port_refused: frozenset[str] = frozenset()
     # Whether Hiro can use it in a chat: never (the default), when tools are on, or always
     available_to_hiro: AvailableToHiro = "never"
     # One of Hiro's tools as the owner sees it in Settings: its name and one short line

@@ -122,6 +122,22 @@ def check_name(name: str, domain: str = DEFAULT_DOMAIN) -> str:
     return clean
 
 
+# House names an app never takes, whether or not their device answers right now (Ground B): a name taken while the
+# device was off was the app's from then on, the device's own visitors sent to the app
+HOUSE_NAMES = frozenset({"homeassistant.local"})
+
+
+def check_house_name(name: str, machine: str) -> None:
+    """A one-word ``.local`` name (``abc.local``) that belongs to the house, not to an app: a known house name, or this
+    machine's own name. SiteNameError("taken"). A subdomain of the core's domain is the core's to give."""
+    if name.count(".") != 1:
+        return
+    if name in HOUSE_NAMES:
+        raise SiteNameError("taken", f"{name} is a device's name in the house: pick another name.")
+    if name == f"{machine.strip().lower()}.local":
+        raise SiteNameError("taken", f"{name} is this machine's own name: pick another name.")
+
+
 def check_port(port: object) -> int:
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise SiteNameError("invalid", "The app's port must be a number from 1 to 65535.")

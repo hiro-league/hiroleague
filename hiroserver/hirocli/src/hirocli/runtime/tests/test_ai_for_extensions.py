@@ -235,3 +235,19 @@ def test_ai_usage_refuses_a_span_it_cant_read(tmp_path: Path, params: dict[str, 
     with pytest.raises(RequestRefused) as refused:
         asyncio.run(handle_ai_usage(params, SimpleNamespace(workspace_path=tmp_path)))  # type: ignore[arg-type]
     assert refused.value.code == "invalid"
+
+
+def test_ai_plans_answers_each_plan_tools_sign_in_for_apps_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ai.plans` (NetHiro's System health): one row per plan tool, read off the loop, never its account; open to every
+    paired app on its own (APP_METHODS)."""
+    from hiro_channel_sdk.approvals import ALWAYS, APP_METHODS
+
+    from hirocli.runtime.ai_for_extensions import handle_ai_plans
+    from hirocli.services.plans import ops
+
+    rows = [{"id": "claude_code", "name": "Claude Code", "signed_in": True, "attention": False}]
+    monkeypatch.setattr(ops, "health", lambda ws: rows if ws == tmp_path else [])
+    answer = asyncio.run(handle_ai_plans({}, SimpleNamespace(workspace_path=tmp_path)))  # type: ignore[arg-type]
+    assert answer == {"tools": rows}
+    callers = {name: c for name, _fn, c in AI_REQUEST_HANDLERS}
+    assert callers["ai.plans"] == frozenset({CALLER_EXTENSION}) and APP_METHODS["ai.plans"].app == ALWAYS

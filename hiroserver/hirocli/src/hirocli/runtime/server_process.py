@@ -169,6 +169,9 @@ def _load_service_secrets() -> None:
     except EnvFileError as exc:
         log.error("❌ The service's secrets file can't be read — the server stops", path=path, reason=str(exc))
         raise SystemExit(1) from exc
+    from hirocli.runtime import service_secrets
+
+    service_secrets.LOADED.update(names)  # kept from the channel plugins' environment
     log.info("🔑 Service secrets loaded", path=path, count=len(names), names=sorted(names))
 
 
@@ -296,10 +299,13 @@ async def _main(
             tasks.keep(_announce_admin(ctx), name="announce_admin")
 
     from hirocli.domain.credential_store import CredentialStore
-    from hirocli.domain.workspace import workspace_id_for_path
+    from hirocli.domain.workspace import close_core_folders, ensure_workspace_mark, workspace_id_for_path
     from hirocli.runtime.knowledge_manager import KnowledgeManager
 
+    close_core_folders(workspace_path)  # Linux and the Mac: 0700, so no other account reads the family's files
     wid = workspace_id_for_path(workspace_path)
+    if wid is not None:
+        ensure_workspace_mark(workspace_path, wid)  # so this workspace's own purge can delete its folder
     cred_store = CredentialStore(workspace_path, wid) if wid is not None else None
     knowledge_manager = KnowledgeManager(ctx, credential_store=cred_store)
 

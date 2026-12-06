@@ -32,9 +32,11 @@ from hiro_commons.process_job import ProcessJob
 
 from ..domain.channel_catalog import channel_env
 from ..domain.channel_config import ChannelConfig
+from .service_secrets import without_secrets
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
+
 
 log = Logger.get("EXTENSIONS")
 
@@ -126,9 +128,10 @@ class ExtensionStarter:
             "--log-dir", str(self._ctx.log_dir),
             "--log-level", self._ctx.config.log_level,
         ]
-        # Its start environment: the server's, what its catalog entry sets (a library that reads the environment
-        # before the plugin's own code runs), and its pairing code.
-        env = {**os.environ, **channel_env(cfg.name), ENV_PAIRING_CODE: pairing_code}
+        # Its start environment: the server's without the core's secrets (the AI providers' keys: Ground B), what its
+        # catalog entry sets (a library that reads the environment before the plugin's own code runs), and its pairing
+        # code.
+        env = {**without_secrets(os.environ), **channel_env(cfg.name), ENV_PAIRING_CODE: pairing_code}
         self.kill_previous(cfg.name)
         log.info(f"🔌 Starting extension — {cfg.name}", cmd=cmd)
         self._close_output(cfg.name)

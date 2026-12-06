@@ -266,3 +266,23 @@ def test_the_ai_usage_is_read_back_from_the_core(fake_ai, monkeypatch):
     fake_ai.answers["ai.usage"] = ExtensionRequestError("method_not_found", "ai.usage")
     with pytest.raises(Unavailable, match="needs an update"):
         run(core_ai.usage(start, end))
+
+
+def test_the_plan_tools_sign_ins_are_read_from_the_core(fake_ai, monkeypatch):
+    """`ai.plans`: each plan tool's sign-in as the core says it; a tool the kit can't read is left out, a core older
+    than the method says it needs an update, and a core away is Unavailable."""
+    link = FakeLink(fake_ai, DictSettings())
+    monkeypatch.setattr(core_ai, "link", link)
+    claude = {"id": "claude_code", "name": "Claude Code", "signed_in": True, "problem": None,
+              "ends_at": "2027-01-05T13:45:00+00:00", "attention": True, "warn_days": 3,
+              "failing_since": "2026-12-03T04:02:00+00:00", "failing_error": "Claude Code: Failed to authenticate"}
+    fake_ai.answers["ai.plans"] = {"tools": [claude, {"id": "codex", "signed_in": "not a bool"}]}
+    [got] = run(core_ai.plans())
+    assert (got.id, got.attention, got.failing_since) == ("claude_code", True, datetime(2026, 12, 3, 4, 2, tzinfo=UTC))
+    assert fake_ai.asked[-1] == ("ai.plans", {})
+    fake_ai.answers["ai.plans"] = ExtensionRequestError("method_not_found", "ai.plans")
+    with pytest.raises(Unavailable, match="needs an update"):
+        run(core_ai.plans())
+    fake_ai.connected = False
+    with pytest.raises(Unavailable):
+        run(core_ai.plans())

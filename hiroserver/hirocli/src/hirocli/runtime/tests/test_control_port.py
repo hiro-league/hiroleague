@@ -166,3 +166,20 @@ def test_every_tool_the_hiro_command_sends_through_the_port_runs_there() -> None
     assert sent <= set(tools), sent - set(tools)
     off = sorted(n for n in sent if "http" not in type(tools[n]).surfaces)
     assert off == [], off
+
+
+def test_the_port_shows_no_list_of_its_routes(client: TestClient) -> None:
+    # Ground B: /openapi.json answered without the token, so any program on the machine read every route the port has
+    for path in ("/openapi.json", "/docs", "/redoc"):
+        assert client.get(path).status_code in (401, 404), path
+        assert client.get(path, headers=AUTH).status_code == 404, path
+
+
+def test_a_purge_never_runs_on_the_port() -> None:
+    # Ground B: what deletes folders runs only in the hiro command's own process; without purge they still run there
+    tools = {t.name: t for t in all_tools()}
+    for name in ("workspace_remove", "teardown", "uninstall"):
+        with pytest.raises(ToolRefusedHere) as refused:
+            port_policy(tools[name], {"purge": True})
+        assert refused.value.reason == "not_on_port", name
+        port_policy(tools[name], {"purge": False})

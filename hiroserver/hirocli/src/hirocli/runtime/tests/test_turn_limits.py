@@ -256,6 +256,9 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     # The next turn on the same conversation reads the history and answers.
     subscriber.events.clear()
     monkeypatch.setattr(am, "tools_offered", lambda *a: [])
+    # The lab (Sequoia on Intel, Dec 7, 2026): a slow machine's whole turn takes more than 0.3 s, so the next turn
+    # gets room; only the first one is meant to hit the limit
+    mgr._current_preferences().chat.turn_time_limit_s = 30
     await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["next turn's reply"]
 

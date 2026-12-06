@@ -96,6 +96,13 @@ class PlanKind(ABC):
     signin_args: tuple[str, ...]
     signout_args: tuple[str, ...]
     signin_days: int | None = None  # days a sign-in lasts however much it is used, when it ends by itself
+    # The words of a failed ask that say the tool's sign-in no longer works (signed out, expired, refused): status.py
+    # then keeps the tool as failing, so System health tells the owner at once instead of the asks falling back silently.
+    signin_lost: re.Pattern[str]
+
+    def lost_signin(self, said: str) -> bool:
+        """Whether a failed ask's words say the sign-in no longer works."""
+        return bool(self.signin_lost.search(plain(said)))
 
     @staticmethod
     def version(out: str) -> str | None:
@@ -145,6 +152,12 @@ class ClaudeCode(PlanKind):
     signout_args = ("auth", "logout")
     # HomeHiro's server sign-in of 2026-09-30 ended 30 days later to the minute ("OAuth session expired").
     signin_days = 30
+    # The core's own, 2026-12-03 (2.1.29x): "Failed to authenticate: this login reached its time limit and cannot be
+    # renewed. Run `claude auth login` to sign in again…"; the others are its words when signed out or refused.
+    signin_lost = re.compile(
+        r"failed to authenticate|not logged in|please run /login|oauth session expired|authentication_error|invalid api key",
+        re.IGNORECASE,
+    )
 
     def status(self, code: int, out: str, err: str) -> SignInStatus:
         try:
@@ -223,6 +236,12 @@ class Codex(PlanKind):
     status_args = ("login", "status")
     signin_args = ("login", "--device-auth")
     signout_args = ("logout",)
+    # Not yet read from a real Codex whose sign-in ended (2026-12-06): its usual words for one. `codex login status`
+    # says a signed-out Codex plainly, and a failed ask has it read again, so a miss here is still seen as signed out.
+    signin_lost = re.compile(
+        r"not logged in|codex login|log ?in again|401 unauthorized|refresh token|token (?:has |is )?expired",
+        re.IGNORECASE,
+    )
 
     def status(self, code: int, out: str, err: str) -> SignInStatus:
         text = plain(f"{out}\n{err}")  # `codex login status` says it on stderr (0.159.1, 2026-09-30)

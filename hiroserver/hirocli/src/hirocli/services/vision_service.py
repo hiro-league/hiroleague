@@ -104,7 +104,7 @@ class VisionService:
 
         return JobLimits(self._workspace_path, "vision")
 
-    async def describe(self, source: str, prompt: str | None = None) -> str:
+    async def describe(self, source: str, prompt: str | None = None, *, allow_url: bool = False) -> str:
         """Describe the image and return a text description.
 
         ``source`` may be a URL, a data URI (``data:<mime>;base64,...``),
@@ -113,6 +113,9 @@ class VisionService:
         """
         if not source:
             raise ValueError("Image source is empty")
+        if source.startswith(("http://", "https://")) and not allow_url:
+            # Ground B: a message carries its picture; an address in one is refused (only the describe command passes one)
+            raise ValueError("A photo message carries its picture, not an address: an address isn't used.")
 
         log.info("Analysing image")
         # Off the loop: the walk reads AI usage for a profile's limits, and a rebuild sets a provider client up.
@@ -138,14 +141,14 @@ class VisionService:
         log.info("Image analysis complete", chars=len(description))
         return description.strip()
 
-    def describe_sync(self, source: str, prompt: str | None = None) -> str:
+    def describe_sync(self, source: str, prompt: str | None = None, *, allow_url: bool = False) -> str:
         """Synchronous wrapper — safe to call from a tool or non-async context.
 
         Runs the async describe() in a dedicated thread so an existing
         event loop in the calling thread is not affected.
         """
         with ThreadPoolExecutor(max_workers=1) as ex:
-            future = ex.submit(asyncio.run, self.describe(source, prompt))
+            future = ex.submit(asyncio.run, self.describe(source, prompt, allow_url=allow_url))
             return future.result()
 
     def _get_model(self):

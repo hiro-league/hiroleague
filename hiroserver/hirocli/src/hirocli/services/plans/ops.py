@@ -56,6 +56,27 @@ def tool_status(workspace_path: Path, kind: PlanKind, *, fresh: bool = False) ->
     }
 
 
+def health(workspace_path: Path) -> list[dict[str, Any]]:
+    """Each tool's sign-in as an app's health check reads it (``ai.plans``): signed in, when it ends, whether it needs
+    attention (status.WARN_DAYS) and whether its asks fail to sign in. Never the account or anything secret."""
+    rows: list[dict[str, Any]] = []
+    for kind in PLAN_KINDS.values():
+        seen = status.view(workspace_path, kind)
+        lost = seen.failing
+        rows.append({
+            "id": kind.id,
+            "name": kind.name,
+            "signed_in": bool(seen.status and seen.status.signed_in),
+            "problem": seen.problem,
+            "ends_at": seen.ends_at.isoformat() if seen.ends_at else None,
+            "attention": seen.attention or lost is not None,
+            "warn_days": status.WARN_DAYS,
+            "failing_since": lost.since.isoformat() if lost else None,
+            "failing_error": lost.error if lost else None,
+        })
+    return rows
+
+
 def all_status(workspace_path: Path, tool_id: str | None = None, *, fresh: bool = False) -> dict[str, Any]:
     kinds = [plan_kind(tool_id)] if tool_id else list(PLAN_KINDS.values())
     return {
@@ -95,5 +116,8 @@ def test(workspace_path: Path, kind: PlanKind) -> dict[str, Any]:
     except ValueError as exc:
         status.recheck(workspace_path, kind)
         said = (r.err or r.out).strip()[-300:]
-        return {"id": kind.id, "ok": False, "ms": ms, "answer": None, "model": None, "error": f"{exc}: {said}".strip(": ")}
+        error = f"{exc}: {said}".strip(": ")
+        status.note_ask_failed(workspace_path, kind, error)
+        return {"id": kind.id, "ok": False, "ms": ms, "answer": None, "model": None, "error": error}
+    status.note_ask_worked(workspace_path, kind, "a test question worked")
     return {"id": kind.id, "ok": True, "ms": ms, "answer": answer.text, "model": answer.model, "error": None}
