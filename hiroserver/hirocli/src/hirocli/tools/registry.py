@@ -67,6 +67,13 @@ def port_policy(tool: Tool, params: dict[str, Any]) -> None:
             f"{tool.name} can't be run through Hiro's control port: run its `hiro` command on this machine.",
             "not_on_port",
         )
+    refused = sorted(p for p in type(tool).port_refused if params.get(p))
+    if refused:
+        raise ToolRefusedHere(
+            f"{tool.name} with {', '.join(refused)} deletes folders, so it isn't run through Hiro's control port: "
+            "run its `hiro` command on this machine.",
+            "not_on_port",
+        )
     writer = type(tool).writer_param
     if writer and params.get(writer):
         raise ToolRefusedHere(

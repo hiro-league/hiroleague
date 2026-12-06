@@ -201,6 +201,7 @@ class WorkspaceCreateTool(Tool):
 
 class WorkspaceRemoveTool(Tool):
     surfaces = frozenset({"cli", "http"})
+    port_refused = frozenset({"purge"})  # deletes folders: the hiro command only (Ground B)
     name = "workspace_remove"
     description = "Remove a workspace from the registry, optionally deleting its folder from disk"
     params = {

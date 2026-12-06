@@ -67,7 +67,7 @@ def require_control_token(request: Request) -> None:
         )
 
 
-app = FastAPI(title=APP_NAME, version="0.1.0", docs_url=None, redoc_url=None,
+app = FastAPI(title=APP_NAME, version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None,
               dependencies=[Depends(require_control_token)])
 
 # Defaults — overwritten by server_process.py before the server starts.
