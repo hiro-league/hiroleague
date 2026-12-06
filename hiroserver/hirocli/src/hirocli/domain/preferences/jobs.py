@@ -62,10 +62,12 @@ class JobPreset:
 # The old tuning presets' values, kept per job (balanced_chat, memory_extraction, knowledge_answering,
 # knowledge_rewrite, graphiti_extraction, graphiti_small).
 # Vision used a hard-coded 0.7 / 4096 in services/vision_service.py.
+# Chat's 8192: a model that thinks by default (Gemini Flash) spends nearly all of 2048 on its thinking and cuts the
+# reply short; 8192 is a first guess, watched in AI usage (tokens out per call, grouped by AI profile).
 JOB_PRESETS: dict[str, JobPreset] = {
     p.id: p
     for p in (
-        JobPreset("chat", "llm.chat_profile", "hiro-chat", "Hiro's chat", None, 0.3, 2048, None),
+        JobPreset("chat", "llm.chat_profile", "hiro-chat", "Hiro's chat", None, 0.3, 8192, None),
         JobPreset("memory", "memory.retrieval.profile", "hiro-memory", "Memory retrieval", "chat", 0.0, 8192, "low"),
         JobPreset(
             "knowledge", "knowledge.answering.profile", "hiro-knowledge", "Knowledge answering", "chat", 0.2, 1600, None
