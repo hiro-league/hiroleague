@@ -93,8 +93,15 @@ class CoreUnreachable(WorkspaceError):
 def core_runs_elsewhere(workspace_path: Path) -> bool:
     """A core runs for this workspace, in another process than this one. The process is the one that wrote the pid
     file (its start time, when the file has one): another account's process counts as running, so a pid the system
-    gave to someone else's program since must not pass for the core."""
-    pid, started = read_pid_record(workspace_path, PID_FILENAME)
+    gave to someone else's program since must not pass for the core. Another account can't look inside the
+    workspace (its folders are the core's account's only): it is told so in words, never a traceback."""
+    try:
+        pid, started = read_pid_record(workspace_path, PID_FILENAME)
+    except PermissionError as exc:
+        raise CoreUnreachable(
+            f"This terminal can't read Hiro's workspace ({workspace_path}): run the command as the account that runs "
+            "Hiro, or as an administrator."
+        ) from exc
     return pid is not None and pid != os.getpid() and is_running(pid, started)
 
 

@@ -258,6 +258,18 @@ def test_a_pid_now_given_to_another_program_is_no_core(monkeypatch: pytest.Monke
     assert not client.core_runs_elsewhere(workspace.path)
 
 
+def test_another_account_that_cant_look_inside_the_workspace_is_told_in_words(monkeypatch: pytest.MonkeyPatch,
+                                                                              workspace: _Workspace) -> None:
+    # The lab (Ubuntu and Sequoia, Dec 6, 2026): the workspace closed to the core's account made another account's
+    # `hiro people add` end in a traceback at the pid file
+    def closed(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(client, "read_pid_record", closed)
+    with pytest.raises(client.CoreUnreachable, match="can't read Hiro's workspace"):
+        client.core_runs_elsewhere(workspace.path)
+
+
 def test_a_refusal_is_raised_again_only_as_an_expected_error() -> None:
     assert type(client.CoreRefusal("No such person.", "hirocli.domain.people:PeopleError").as_raised_here()) is PeopleError
     # A bug's class, or one from elsewhere, becomes the words alone

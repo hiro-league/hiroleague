@@ -109,11 +109,11 @@ devices_back() { core_stop && core_start && devices_one "" 60 && hiro status; }
 export -f core_py state core_ready through_core by_itself set_use uses_kept people_has people_lacks devices_pids \
   devices_one devices_killed_six devices_back
 
-# other_account <words to see>: a second account that reads the core's folders but not its 0600 token, its
-# `hiro people add` refused in words, exit non-zero, nothing written. A throwaway account of this throwaway machine
-# (its password made here, never kept), in the core's own group (the Mac's staff, as every account there); the
-# folders from the home down to the data are opened to that group for the check (a home may be 0700: Debian's new
-# accounts, the Mac's Library), then put back
+# other_account <words to see>: a second account that reaches the data folder but not the workspace in it (the
+# core's account's only, 0700), its `hiro people add` refused in words, exit non-zero, nothing written. A throwaway
+# account of this throwaway machine (its password made here, never kept), in the core's own group (the Mac's staff,
+# as every account there); the folders from the home down to the data are opened to that group for the check (a home
+# may be 0700: Debian's new accounts, the Mac's Library), then put back
 other_account() {
   local data hiro out code dirs=() modes=() d i ok=0
   data="$(state data-dir)" || return 1
@@ -166,7 +166,7 @@ shared_checks() {
   check "both AI uses kept" 60 uses_kept lab:one lab:two
 
   group "Another account"
-  check "refused: can't read the token" 300 other_account "can't read Hiro's control token"
+  check "refused: can't read the workspace" 300 other_account "can't read Hiro's workspace"
 
   group "Changes with the core stopped"
   step "stop the core" ok "" 120 core_stop || gate "the core didn't stop"
