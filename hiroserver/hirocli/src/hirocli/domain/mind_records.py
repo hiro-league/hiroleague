@@ -246,6 +246,23 @@ def add_step(workspace_path: Path, sending_id: str, part_step: dict[str, Any], *
         conn.commit()
 
 
+def set_step_ai(workspace_path: Path, sending_id: str, part: str, ai: dict[str, Any] | None) -> None:
+    """The AI calls of the event's last step of ``part``, written again: a part whose work runs on after its step was
+    kept (the turn's memory step, after the reply). Nothing when the row or the step isn't there."""
+    with _connect(workspace_path) as conn:
+        row = conn.execute("SELECT steps FROM hub_events WHERE sending_id = ?", (sending_id,)).fetchone()
+        if row is None:
+            return
+        steps = json.loads(row["steps"])
+        mine = [s for s in steps if s.get("part") == part]
+        if not mine:
+            return
+        mine[-1]["ai"] = ai
+        conn.execute("UPDATE hub_events SET steps = ?, updated_at = ? WHERE sending_id = ?",
+                     (json.dumps(steps), stamp(utc_now()), sending_id))
+        conn.commit()
+
+
 def set_outcome(workspace_path: Path, sending_id: str, outcome: str) -> None:
     """How an event ended, when no part after the gate said it already (a route that answers only "sent")."""
     with _connect(workspace_path) as conn:

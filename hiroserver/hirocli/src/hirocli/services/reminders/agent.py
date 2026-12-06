@@ -2,7 +2,8 @@
 tells a new one from one the person already has, and reads a person's reminders again at their next look.
 
 One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, falling back to Hiro's chat profile),
-through the AI gate, with structured output, and the one editable prompt (``reminders.agent_prompt``):
+through the AI gate, with structured output. Its prompt is in three editable parts: the shared one
+(``reminders.agent_prompt``), then the case's own (``reminders.note_prompt`` or ``reminders.look_prompt``):
 
 - **add or change** (:func:`ask`): given the person, now, the note, what Hiro asks and the person's open reminders
   nearest the note; its answer is one of four outcomes (:class:`AgentAnswer`).
@@ -27,7 +28,15 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from pydantic import BaseModel, Field, ValidationError
 
-from ...domain.reminders import LOOK_MOMENTS, Closing, LookOutcome, Reminder, ReminderFields, ReminderRecord
+from ...domain.reminders import (
+    LOOK_MOMENTS,
+    Closing,
+    LookOutcome,
+    Reminder,
+    ReminderFields,
+    ReminderRecord,
+    utc_to_house,
+)
 
 log = Logger.get("REMINDERS.AGENT")
 
@@ -75,9 +84,24 @@ class ReminderAgentError(Exception):
         self.words = words
 
 
-def _reminder_view(r: Reminder) -> dict[str, Any]:
-    """A reminder as the agent reads it: its id, its words and its fields (not its bookkeeping)."""
-    return r.model_dump(exclude={"user_id", "created_at", "updated_at", "closed_at"}, exclude_defaults=False)
+# What the agent never reads of a reminder: its bookkeeping, and its status (it is only given open ones)
+_NEVER_READ = {"user_id", "created_at", "updated_at", "closed_at", "status"}
+# What only a next look acts on: a note's call leaves them out. The aspects are also in the reminder's words, and a
+# reminder the note changes is judged again as it is written
+_LOOK_ONLY = {"words_behind", "check_in_at", "check_in_note", "aspects"}
+# Said once in the text, since a field at its default is left out of each reminder
+_LEFT_OUT = ("A field left out of a reminder is empty or at its default (importance medium, asked_by person, "
+             "follow_up true, stays_worth 0)")
+
+
+def _reminder_view(r: Reminder, *, look: bool) -> dict[str, Any]:
+    """A reminder as the agent reads it: its id, its words and the fields that hold something, its moments in the
+    house's time as the rest of what it reads; what only a next look acts on, only at a look."""
+    view = r.model_dump(exclude=_NEVER_READ | (set() if look else _LOOK_ONLY), exclude_defaults=True)
+    for key in ("next_look", "check_in_at"):
+        if view.get(key):
+            view[key] = utc_to_house(view[key])
+    return {"id": view.pop("id"), **view}
 
 
 def _moments_line() -> str:
@@ -96,16 +120,16 @@ def context_text(*, person: str, now: datetime, command: Command, note: str, rem
         "The note:",
         note.strip(),
         "",
-        "Their open reminders:" if reminders else "Their open reminders: none",
+        f"Their open reminders ({_LEFT_OUT}):" if reminders else "Their open reminders: none",
     ]
-    lines += [json.dumps(_reminder_view(r), ensure_ascii=False) for r in reminders]
+    lines += [json.dumps(_reminder_view(r, look=False), ensure_ascii=False) for r in reminders]
     return "\n".join(lines)
 
 
 def _record_view(record: ReminderRecord) -> dict[str, str]:
-    view = {"what": record.what, "when": record.created_at, "by": record.by_whom}
+    view = {"what": record.what, "when": utc_to_house(record.created_at), "by": record.by_whom}
     if record.moment:
-        view["moment"] = record.moment
+        view["moment"] = utc_to_house(record.moment)
     if record.detail:
         view["detail"] = record.detail
     return view
@@ -123,10 +147,10 @@ def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, lis
         _moments_line(),
         "What is asked: look",
         "",
-        "The reminders to read again:",
+        f"The reminders to read again ({_LEFT_OUT}):",
     ]
     for reminder, records in reminders:
-        view = _reminder_view(reminder)
+        view = _reminder_view(reminder, look=True)
         view["record"] = [_record_view(r) for r in records]
         lines.append(json.dumps(view, ensure_ascii=False))
     return "\n".join(lines)
@@ -189,7 +213,10 @@ async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person
 
     from ...runtime.preferences_runtime import preferences_runtime_for
 
-    prompt = preferences_runtime_for(workspace_path).current.reminders.agent_prompt
+    # The shared part, then only this case's: a note's call never carries the look's instructions, nor the reverse
+    prompts = preferences_runtime_for(workspace_path).current.reminders
+    case = prompts.look_prompt if command == "look" else prompts.note_prompt
+    prompt = f"{prompts.agent_prompt.rstrip()}\n\n{case}"
     with story.step("reminders.agent", area="REMINDERS", line=False, command=command, compared=count):
         try:
             # Off the loop: resolving reads AI usage for a profile's limits, and building sets a provider client up

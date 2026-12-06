@@ -158,6 +158,8 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   { prefix: 'features', tab: 'models' },
   { prefix: 'reminders.agent_profile', tab: 'agent' },
   { prefix: 'reminders.agent_prompt', tab: 'agent' },
+  { prefix: 'reminders.note_prompt', tab: 'agent' },
+  { prefix: 'reminders.look_prompt', tab: 'agent' },
   { prefix: 'limits', tab: 'reminders' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.

@@ -134,6 +134,17 @@ async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAcc
     _close_run(accumulator, run_id, run_row)
 
 
+async def _turn_ai_after(pending: list[asyncio.Task[Any]], recorded: asyncio.Task[Any], workspace_path: Path,
+                         sending_id: str, accumulator: RunAccumulator) -> None:
+    """The turn's AI totals on its Events step, written again once the work it left (its memory step) has ended: the
+    step is kept when the reply goes out, before that step's calls are counted."""
+    from ..domain import mind_records
+
+    await asyncio.gather(recorded, *pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
+    await asyncio.to_thread(mind_records.safely, "a conversation turn's AI calls", mind_records.set_step_ai,
+                            workspace_path, sending_id, mind_records.TURN, _turn_ai(accumulator))
+
+
 # How a turn ended, as the Events page says it
 _TURN_ENDED = {"completed": "Hiro replied", "cancelled": "The turn was cancelled"}
 
@@ -869,13 +880,20 @@ class AgentManager:
                 **comm_extras(msg, thread_id=thread_id, elapsed_ms=elapsed_ms),
             )
             # The Events page: the turn's step on its message's event, and how it ended (off the loop, never fails)
-            tasks.keep(
+            recorded = tasks.keep(
                 asyncio.to_thread(
                     _record_turn, Path(self._ctx.workspace_path), msg.routing.id, started_at, elapsed_ms,
                     terminal_status, terminal_detail, input_preview, output_preview, _turn_ai(accumulator),
                 ),
                 name=f"events-turn-{msg.routing.id}",
             )
+            if pending_after and accumulator is not None:
+                # Its tokens then count the memory step too, which runs on after the reply
+                tasks.keep(
+                    _turn_ai_after(pending_after, recorded, Path(self._ctx.workspace_path), msg.routing.id,
+                                   accumulator),
+                    name=f"events-turn-ai-{msg.routing.id}",
+                )
 
     # ------------------------------------------------------------------
     # Helpers

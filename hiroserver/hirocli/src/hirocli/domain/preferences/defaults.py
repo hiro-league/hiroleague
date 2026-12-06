@@ -257,10 +257,16 @@ DEFAULT_MEMORY_EXTRACTION_INSTRUCTIONS = (
 )
 PROMPT_DEFAULTS["memory.extraction.instructions"] = DEFAULT_MEMORY_EXTRACTION_INSTRUCTIONS
 
-# The reminder agent's instructions (``reminders.agent_prompt``, Hiro Row 1 - Mind A): how it writes a reminder from
-# Hiro's note and tells a new one from one that exists. Registered here for "Restore default" and pruning.
+# The reminder agent's instructions (Hiro Row 1 - Mind A), in three parts so each call sends only its case's: the
+# shared part (``reminders.agent_prompt``: who it is and how it writes a reminder), then the note's
+# (``reminders.note_prompt``: add or change) or the next look's (``reminders.look_prompt``). Registered here for
+# "Restore default" and pruning.
 DEFAULT_REMINDER_AGENT_PROMPT = load_prompt("reminder_agent")
+DEFAULT_REMINDER_NOTE_PROMPT = load_prompt("reminder_note")
+DEFAULT_REMINDER_LOOK_PROMPT = load_prompt("reminder_look")
 PROMPT_DEFAULTS["reminders.agent_prompt"] = DEFAULT_REMINDER_AGENT_PROMPT
+PROMPT_DEFAULTS["reminders.note_prompt"] = DEFAULT_REMINDER_NOTE_PROMPT
+PROMPT_DEFAULTS["reminders.look_prompt"] = DEFAULT_REMINDER_LOOK_PROMPT
 
 
 class PromptProfile(BaseModel):

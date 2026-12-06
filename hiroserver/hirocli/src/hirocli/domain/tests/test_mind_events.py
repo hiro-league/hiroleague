@@ -3,10 +3,12 @@
 - An event's row is kept once per sending id: a retry or a review adds its judgements and steps, keeps its first moment
   and story, and a field it leaves out stays as it was.
 - A part after the gate adds its step and how the event ended; an outcome already said isn't overwritten by the hub's.
+  The turn's AI calls are written again when its memory step ends.
 - Each table keeps 30 days: a write removes what is older.
 - A record that can't be written is one WARNING line with the reason, and the part goes on.
 - The reads: a day is the house's; the events of a day newest first, named for their person; what the gate holds now,
-  with or without a record; the wake-ups that ran (and, today, what waits), with what each set off; the look rounds.
+  with or without a record; the wake-ups that ran (and, today, what waits), with what each set off, a repeating
+  reminder's coming back as its reminder does; the look rounds.
 """
 
 from __future__ import annotations
@@ -89,6 +91,19 @@ def test_a_part_after_the_gate_adds_its_step_and_the_hubs_outcome_never_overwrit
     (row,) = _rows(ws, "hub_events")
     assert row["outcome"] == "Sent to the app, in plain words"
     assert json.loads(row["steps"])[-1]["ai"]["tokens_in"] == 10
+
+
+def test_a_turns_ai_calls_are_written_again_when_its_memory_step_ends(ws: Path) -> None:
+    now = utc_now()
+    mind_records.record_event(ws, _event(now))
+    reply = {"model": "m", "tokens_in": 100, "tokens_out": 20, "cost": 0.001}
+    mind_records.add_step(ws, "s1", mind_records.step(mind_records.TURN, now, 900, [], [], reply))
+    with_memory = {**reply, "tokens_in": 4100, "tokens_out": 70}
+    mind_records.set_step_ai(ws, "s1", mind_records.TURN, with_memory)
+    mind_records.set_step_ai(ws, "unknown", mind_records.TURN, with_memory)  # no row: nothing
+    (row,) = _rows(ws, "hub_events")
+    turn = [s for s in json.loads(row["steps"]) if s["part"] == mind_records.TURN]
+    assert len(turn) == 1 and turn[0]["ai"]["tokens_in"] == 4100
 
 
 def test_each_table_keeps_thirty_days(ws: Path) -> None:
@@ -199,6 +214,17 @@ def test_the_wake_ups_that_ran_say_what_they_set_off_and_today_what_waits(ws: Pa
     waiting = [r for r in rows if r["state"] == "waiting"]
     assert [w["what"] for w in waiting] == ["Next looks for The owner"]
     assert all(r["state"] == "ran" for r in mind_events.wake_ups_of_day(ws, today - timedelta(days=1)))
+
+
+def test_a_repeating_reminders_due_wake_up_comes_back_as_its_reminder_does(ws: Path) -> None:
+    user = get_default_user_id(ws)
+    plants = reminder_store.add(ws, user, reminder_store.ReminderFields(
+        title="Water the plants", prompt="Water them.", date=(utc_now() + timedelta(days=2)).date().isoformat(),
+        repeat=reminder_store.Repeat(unit="week", every=2)), by_whom="person")
+    # Each due wake-up is set once, for the reminder's next time: the reminder says how it comes back
+    wake_ups.set_wake_up(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id), utc_now() + timedelta(days=2))
+    (row,) = [r for r in mind_events.wake_ups_of_day(ws, mind_events.house_today()) if r["state"] == "waiting"]
+    assert (row["what"], row["repeats"]) == ('Due: "Water the plants"', "Every 2 weeks")
 
 
 def test_a_days_look_rounds_newest_first(ws: Path) -> None:

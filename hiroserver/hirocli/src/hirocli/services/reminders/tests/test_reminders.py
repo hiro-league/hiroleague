@@ -1,7 +1,8 @@
 """Plain reminders (Hiro Row 1 - Mind A, phase 4): the reminders tool, the reminder agent and the store.
 
 - Add waits for the reminder agent and keeps what it decided: each of its four answers (added, already there,
-  changed, not sure); not sure and a failed call write nothing.
+  changed, not sure); not sure and a failed call write nothing. Its prompt is the shared part and the note's; it
+  reads of each reminder only the fields that hold something, and none that only a next look acts on.
 - A time already past is refused by code, for a reminder that happens once.
 - Change rewrites the reminder through the agent; done and cancel close it by code; find matches by words, dates and
   a person, each as one short line.
@@ -25,7 +26,7 @@ from hiro_commons.logging_foundation.line import ATTRIBUTES
 
 from hirocli.domain import reminders as store
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
-from hirocli.domain.reminders import ReminderFields
+from hirocli.domain.reminders import Reminder, ReminderFields, house_to_utc
 from hirocli.services.reminders import agent, service
 from hirocli.services.reminders.agent import AgentAnswer
 from hirocli.tools.langchain_adapter import to_langchain
@@ -116,6 +117,18 @@ def test_the_reminders_a_note_is_compared_with_are_the_nearest_to_its_day(ws: Pa
     assert [r.title for r in store.nearest_open(ws, user, around, 2, dated=False)] == ["Someday", "Later"]
 
 
+def test_the_agent_reads_only_the_fields_that_hold_something_and_a_note_leaves_out_what_only_a_look_acts_on() -> None:
+    kept = Reminder(id=4, user_id=1, title="Pill", prompt="Take the pill at 8.", time="08:00", importance="strong",
+                    next_look="2030-01-02 08:00", words_behind=True, check_in_note="Did you take it?",
+                    check_in_at=house_to_utc("2030-01-02 09:00"), created_at="2029-12-01T10:00:00Z")
+    note = agent._reminder_view(kept, look=False)
+    assert note == {"id": 4, "title": "Pill", "prompt": "Take the pill at 8.", "time": "08:00",
+                    "importance": "strong", "next_look": "2030-01-02 08:00"}  # its moments in the house's time
+    look = agent._reminder_view(kept, look=True)
+    assert look["words_behind"] is True and look["check_in_at"] == "2030-01-02 09:00"
+    assert "status" not in look and "created_at" not in look and "follow_up" not in look  # at its default
+
+
 # -- add: the agent's four answers -------------------------------------------------------------------------------------
 
 
@@ -127,6 +140,10 @@ def test_added_keeps_the_reminder_the_agent_wrote(ws: Path, model: _FakeModel) -
     assert store.get(ws, result.reminder["id"]) is not None
     sent = model.sent[0][1].content
     assert "The person: Misho" in sent and "What Hiro asks: add" in sent and "Remind me about the dentist" in sent
+    # The prompt is the shared part and the note's: never the next look's instructions
+    instructions = model.sent[0][0].content
+    assert "## Writing a reminder" in instructions and "## A note from Hiro" in instructions
+    assert "## At a next look" not in instructions
 
 
 def test_already_there_keeps_nothing_new(ws: Path, model: _FakeModel) -> None:

@@ -272,7 +272,9 @@ export type RestartsBeforeGivingUp = number;
  * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
  */
 export type ReminderAgent = string | null;
-export type ReminderAgentPrompt = string;
+export type ReminderAgentPromptShared = string;
+export type ReminderAgentPromptANoteFromHiro = string;
+export type ReminderAgentPromptANextLook = string;
 /**
  * The open reminders nearest a new note's date that the agent reads, to tell a new reminder from one that exists.
  */
@@ -641,11 +643,13 @@ export interface ChannelsPreferences {
   restarts_before_giving_up: RestartsBeforeGivingUp;
 }
 /**
- * The reminder agent: its AI profile, its prompt, and how many reminders a note is compared with.
+ * The reminder agent: its AI profile, its prompt (shared, then one per case), and how many reminders a note is compared with.
  */
 export interface RemindersPreferences {
   agent_profile: ReminderAgent;
-  agent_prompt: ReminderAgentPrompt;
+  agent_prompt: ReminderAgentPromptShared;
+  note_prompt: ReminderAgentPromptANoteFromHiro;
+  look_prompt: ReminderAgentPromptANextLook;
   compare_count: RemindersANoteIsComparedWith;
   parts_of_day: PartsOfDay;
   wording: DueRemindersInTheCharacterSWords;

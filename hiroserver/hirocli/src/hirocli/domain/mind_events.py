@@ -163,6 +163,17 @@ def _keeper_words(workspace_path: Path, purpose: str, name_of: Callable[[str], s
     return f"{'Due' if what == 'due' else 'Check-in'}: {title}"
 
 
+def _repeats(workspace_path: Path, part: str, purpose: str, every_s: int) -> str:
+    """How often a wake-up comes back. A reminder's due wake-up is set again for each of its times, so for one that
+    repeats it comes back as its reminder does."""
+    sending = reminder_store.sending_of(purpose) if part == reminder_store.KEEPER else None
+    if sending is not None and sending[0] == "due":
+        reminder = reminder_store.get(workspace_path, sending[1])
+        if reminder is not None and reminder.repeat is not None:
+            return reminder_store.repeat_words(reminder.repeat)
+    return repeats_words(every_s)
+
+
 def _gate_words(workspace_path: Path, purpose: str, name_of: Callable[[str], str]) -> str:
     return "Review what the gate holds" if purpose == held_events.REVIEW else purpose
 
@@ -217,7 +228,8 @@ def wake_ups_of_day(workspace_path: Path, day: date, now: datetime | None = None
     out = [{
         "id": f"ran-{r['id']}", "at": _iso(r["ran_at"]), "due_at": _iso(r["due_at"]),
         "what": _purpose_words(workspace_path, r["part"], r["purpose"], name_of), "part": r["part"],
-        "set_by": WAKE_UP_PARTS.get(r["part"], r["part"]), "repeats": repeats_words(int(r["every_s"])),
+        "set_by": WAKE_UP_PARTS.get(r["part"], r["part"]),
+        "repeats": _repeats(workspace_path, r["part"], r["purpose"], int(r["every_s"])),
         "state": "ran", "outcome": r["outcome"], "took_ms": int(r["took_ms"]),
         "set_off": r["words"] if r["outcome"] == "failed" else _set_off(r["story_id"], touched, rounds),
         "story_id": r["story_id"],
@@ -226,7 +238,8 @@ def wake_ups_of_day(workspace_path: Path, day: date, now: datetime | None = None
         "id": f"waiting-{w['part']}-{w['purpose']}", "at": _iso(stamp(parse_iso8601_utc(w["at"]))),
         "due_at": _iso(stamp(parse_iso8601_utc(w["at"]))),
         "what": _purpose_words(workspace_path, w["part"], w["purpose"], name_of), "part": w["part"],
-        "set_by": WAKE_UP_PARTS.get(w["part"], w["part"]), "repeats": repeats_words(int(w["every_s"])),
+        "set_by": WAKE_UP_PARTS.get(w["part"], w["part"]),
+        "repeats": _repeats(workspace_path, w["part"], w["purpose"], int(w["every_s"])),
         "state": "waiting", "outcome": "", "took_ms": 0, "set_off": "", "story_id": "",
     } for w in waiting]
     return out

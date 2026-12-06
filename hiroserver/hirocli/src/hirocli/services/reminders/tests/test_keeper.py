@@ -171,6 +171,10 @@ def test_a_reminders_fields_follow_what_time_changed_with_no_conversation_turn(w
     record = store.records(ws, exam.id)[-1]
     assert (record.what, record.by_whom, record.detail) == ("changed", "agent", "the exam has passed")
     assert len(model.sent) == 1  # the reminder agent's one call: no chat turn, no character
+    # The prompt is the shared part and the next look's: never the note's instructions
+    instructions = model.sent[0][0].content
+    assert "## Writing a reminder" in instructions and "## At a next look" in instructions
+    assert "## A note from Hiro" not in instructions
 
 
 def test_a_rewritten_reminder_takes_its_next_look_from_the_item_and_the_answer_form_rides_only_in_json_mode(

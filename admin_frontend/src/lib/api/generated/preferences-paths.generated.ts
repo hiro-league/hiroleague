@@ -116,6 +116,8 @@ export type PreferencePath =
   | 'reminders.agent_profile'
   | 'reminders.agent_prompt'
   | 'reminders.compare_count'
+  | 'reminders.look_prompt'
+  | 'reminders.note_prompt'
   | 'reminders.parts_of_day.afternoon'
   | 'reminders.parts_of_day.evening'
   | 'reminders.parts_of_day.morning'

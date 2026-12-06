@@ -112,12 +112,27 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           banner: switchedOffBanner('reminders'),
           fields: [
             { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'reminders.agent_profile' }] },
+            // The prompt in three parts: every call sends the shared one, then its own case's
             {
               kind: 'prompt',
               path: 'reminders.agent_prompt',
-              hint: 'How the reminder agent writes a reminder from Hiro’s note, and tells a new reminder from one the person already has. Authored in Markdown.',
-              ariaLabel: 'Reminder agent prompt (markdown)',
-              editorLabel: 'Reminder agent prompt editor'
+              hint: 'Sent with every call: who the reminder agent is and how it writes a reminder. Authored in Markdown.',
+              ariaLabel: 'Reminder agent shared prompt (markdown)',
+              editorLabel: 'Reminder agent shared prompt editor'
+            },
+            {
+              kind: 'prompt',
+              path: 'reminders.note_prompt',
+              hint: 'Added when Hiro sends a note: how the agent tells a new reminder from one the person already has. Authored in Markdown.',
+              ariaLabel: 'Reminder agent note prompt (markdown)',
+              editorLabel: 'Reminder agent note prompt editor'
+            },
+            {
+              kind: 'prompt',
+              path: 'reminders.look_prompt',
+              hint: 'Added at a next look: how the agent reads a person’s reminders again. Authored in Markdown.',
+              ariaLabel: 'Reminder agent next look prompt (markdown)',
+              editorLabel: 'Reminder agent next look prompt editor'
             }
           ]
         }

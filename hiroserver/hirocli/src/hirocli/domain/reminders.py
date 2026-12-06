@@ -78,6 +78,14 @@ def house_to_utc(value: str) -> str:
         return utc_iso(datetime.fromisoformat(value).astimezone())  # no zone: the server's own (the house's)
 
 
+def utc_to_house(value: str) -> str:
+    """A UTC ISO moment as the house's time, to the minute ("2026-12-08 08:00"), as the reminder agent reads and
+    writes its moments ("" stays "")."""
+    if not value:
+        return ""
+    return parse_iso8601_utc(value).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
 class Repeat(BaseModel):
     """How a reminder comes round again: every so many units, on chosen weekdays, a day of the month or a weekday of
     the month, a count in a week; counted from its date or from when it was done; with a start, an end (a date or a
@@ -1083,6 +1091,11 @@ _PARTS = {"morning": "in the morning", "afternoon": "in the afternoon", "evening
           "night": "at night"}
 
 
+def repeat_words(rep: Repeat) -> str:
+    """How a reminder comes round again, in words: "Every day", "Every 3 months"."""
+    return f"Every {rep.unit}" if rep.every == 1 else f"Every {rep.every} {rep.unit}s"
+
+
 def when_words(r: ReminderFields, today: Date | None = None) -> str:
     """When a reminder is, in words: "Tue, Dec 8, 3:00 PM", "Today, in the morning", "every 3 months", "no date"."""
     parts: list[str] = []
@@ -1101,8 +1114,7 @@ def when_words(r: ReminderFields, today: Date | None = None) -> str:
     if r.part_of_day and not r.time:
         parts.append(_PARTS[r.part_of_day])
     if r.repeat:
-        unit = r.repeat.unit if r.repeat.every == 1 else f"{r.repeat.every} {r.repeat.unit}s"
-        parts.append(f"every {unit}")
+        parts.append(repeat_words(r.repeat).lower())
     if r.deadline:
         parts.append(f"before {r.deadline}")
     return ", ".join(parts) if parts else "no date"
