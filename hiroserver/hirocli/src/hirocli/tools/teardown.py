@@ -39,6 +39,7 @@ class WorkspaceTeardown:
     leaves_list: bool  # its registry entry goes
     done: list[str] = field(default_factory=list)
     problem: str | None = None  # why the rest was left (a service only an administrator can remove)
+    folder_kept: str | None = None  # why a purge kept the folder (it isn't marked as this workspace's)
 
 
 @dataclass
@@ -155,8 +156,12 @@ def carry_out_workspace(w: WorkspaceTeardown) -> None:
     if was_running:
         w.done.append("server stopped")
     if w.leaves_list:
-        remove_workspace(w.id, purge=w.purge)
-        w.done.append("folder deleted, left the list" if w.purge else "left the list")
+        kept = remove_workspace(w.id, purge=w.purge)
+        if kept:
+            w.folder_kept = kept
+            w.done.append(f"left the list; {kept}")
+        else:
+            w.done.append("folder deleted, left the list" if w.purge else "left the list")
 
 
 def carry_out_gateway(g: GatewayTeardown) -> None:

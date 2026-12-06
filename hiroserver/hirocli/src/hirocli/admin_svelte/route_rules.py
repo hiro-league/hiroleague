@@ -47,6 +47,11 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # Any folder, opened on the server's own screen: the owner's
     Rule("/api/workspaces/open-folder", "owner"),
     Rule("/api/open-path", "owner"),
+    # A workspace's own actions (start, stop, setup, rename): the Server right
+    R("/api/workspaces/{workspace_id}", "server", methods=("GET", "POST", "PATCH")),
+    # Making and removing a workspace choose and delete folders on the server's disk: the owner's alone (Ground B)
+    Rule("/api/workspaces/{workspace_id}", "owner", methods=("DELETE",)),
+    Rule("/api/workspaces", "owner", methods=("POST",)),
     R("/api/workspaces", "server"),
     R("/api/install-steps", "server"),
     # Onboarding, phase 4: the welcome wizard's and the dashboard's setup (the AI providers, the models, every setup

@@ -216,7 +216,7 @@ class WorkspaceRemoveTool(Tool):
         carry_out_workspace(step)
         if step.problem:
             raise WorkspaceError(f"Workspace '{entry.name}' wasn't removed: {step.problem}.")
-        return WorkspaceRemoveResult(id=entry.id, name=entry.name, purged=purge, teardown=step)
+        return WorkspaceRemoveResult(id=entry.id, name=entry.name, purged=purge and not step.folder_kept, teardown=step)
 
 
 def plan_remove(entry: WorkspaceEntry, registry: WorkspaceRegistry, *, purge: bool) -> WorkspaceTeardown:

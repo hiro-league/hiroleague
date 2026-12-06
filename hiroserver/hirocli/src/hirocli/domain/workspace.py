@@ -43,7 +43,7 @@ from hiro_commons.constants.network import (
     PORTS_PER_SLOT,
 )
 from hiro_commons.ports import port_free
-from hiro_commons.constants.storage import REGISTRY_FILENAME
+from hiro_commons.constants.storage import CONFIG_FILENAME, REGISTRY_FILENAME, WORKSPACE_MARK_FILENAME
 
 from ..constants import APP_NAME, ENV_DATA_DIR, ENV_WORKSPACE
 from hiro_commons import files
@@ -243,16 +243,19 @@ def create_workspace(
 ) -> tuple[WorkspaceEntry, WorkspaceRegistry]:
     """Create a new workspace and add it to the registry.
 
-    Returns (entry, updated_registry).  Raises WorkspaceError if the name
-    is already taken.
+    Returns (entry, updated_registry).  Raises WorkspaceError if the name is already taken, or the folder can't be
+    this workspace's: one another workspace uses, or one that holds other files. A fix (Ground B): any folder was
+    taken, so removing the workspace with purge deleted whatever it pointed at. A folder that already holds a workspace
+    (a copy, hiro-work's environments) is taken as it is.
     """
     registry = load_registry()
 
     if _find_by_name(registry, name) is not None:
         raise WorkspaceError(f"Workspace '{name}' already exists.")
 
-    slot = next_free_slot(registry)
     workspace_path = path or default_workspace_path(name)
+    check_new_folder(registry, workspace_path)
+    slot = next_free_slot(registry)
     workspace_path.mkdir(parents=True, exist_ok=True)
 
     entry = WorkspaceEntry(
@@ -261,6 +264,7 @@ def create_workspace(
         port_slot=slot,
     )
     registry.workspaces[entry.id] = entry
+    mark_workspace(workspace_path, entry.id)
 
     if len(registry.workspaces) == 1:
         registry.default_workspace = entry.id
@@ -269,10 +273,42 @@ def create_workspace(
     return entry, registry
 
 
-def remove_workspace(ws_id: str, *, purge: bool = False) -> None:
+def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:
+    """A new workspace's folder: new, empty, or a workspace's own folder no other workspace in the list uses."""
+    target = folder.resolve()
+    for other in registry.workspaces.values():
+        if Path(other.path).resolve() == target:
+            raise WorkspaceError(f"Workspace '{other.name}' already uses {folder}.")
+    if folder.exists() and not folder.is_dir():
+        raise WorkspaceError(f"{folder} is a file, not a folder.")
+    if folder.is_dir() and any(folder.iterdir()) and not (folder / CONFIG_FILENAME).is_file():
+        raise WorkspaceError(f"{folder} already holds other files: a workspace needs a new or empty folder.")
+
+
+def workspace_mark(folder: Path) -> str | None:
+    """The id in a workspace folder's mark; None when it has none."""
+    try:
+        return (folder / WORKSPACE_MARK_FILENAME).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def mark_workspace(folder: Path, ws_id: str) -> None:
+    """Write the folder's mark: the workspace this folder is."""
+    files.write_text(folder / WORKSPACE_MARK_FILENAME, ws_id + "\n")
+
+
+def ensure_workspace_mark(folder: Path, ws_id: str) -> None:
+    """At each start: a workspace made before marks existed gets its mark, so its own purge can delete it."""
+    if workspace_mark(folder) is None:
+        mark_workspace(folder, ws_id)
+
+
+def remove_workspace(ws_id: str, *, purge: bool = False) -> str | None:
     """Remove a workspace from the registry by id.
 
-    If purge=True, also deletes the workspace folder from disk.
+    With purge, also deletes its folder, only when the folder's mark names this workspace (a fix, Ground B: the folder
+    was deleted whatever it was). Returns why a purge kept the folder; None when nothing was kept.
     Raises WorkspaceError if the workspace does not exist.
     """
     registry = load_registry()
@@ -288,10 +324,19 @@ def remove_workspace(ws_id: str, *, purge: bool = False) -> None:
 
     save_registry(registry)
 
-    if purge:
-        workspace_path = Path(entry.path)
-        if workspace_path.exists():
-            shutil.rmtree(workspace_path, ignore_errors=True)
+    if not purge:
+        return None
+    workspace_path = Path(entry.path)
+    if not workspace_path.exists():
+        return None
+    if workspace_mark(workspace_path) != ws_id:
+        log.warning(
+            f"⚠️ Workspace folder kept — {entry.name} · its folder isn't marked as this workspace's",
+            path=str(workspace_path), ws_id=ws_id,
+        )
+        return f"its folder {workspace_path} isn't marked as this workspace's, so it was kept: delete it by hand"
+    shutil.rmtree(workspace_path, ignore_errors=True)
+    return None
 
 
 def rename_workspace(ws_id: str, new_name: str) -> WorkspaceEntry:
