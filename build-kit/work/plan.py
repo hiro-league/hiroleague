@@ -92,7 +92,7 @@ CLOSED = (*KEPT, "cancelled")
 FIELDS = ("doc", "design", "about", "tasks", "needs_michel", "side_by_side", "ships", "branch")
 # How a plan ships: phase by phase into main (the default), or whole, on its own branch
 SHIPS = ("whole", "phases")
-MAX_PHASES = 12
+MAX_PHASES = 16  # a plan stays small (plans.md); this only stops a runaway send
 MAX_WORDS = 200
 TASK_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 DOC = re.compile(r"^https://claude\.ai/[\w./?=&%#-]{1,300}$")
