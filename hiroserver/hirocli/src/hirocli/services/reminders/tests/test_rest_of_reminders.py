@@ -303,7 +303,7 @@ def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up
     monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model"))
     result = asyncio.run(service.add_note(ws, get_default_user_id(ws), person="Misho", note="My own idea",
                                           by_whom="hiro"))
-    assert result.outcome == "added" and result.message.startswith("Kept quietly") and "don't mention" in result.message
+    assert result.outcome == "added" and result.message.startswith("Kept as your own idea") and "don't" not in result.message
     assert result.reminder is not None and result.reminder["next_look"]  # it comes up only from a next look
     assert _wake(ws, due_purpose(int(result.reminder["id"]))) is None
 

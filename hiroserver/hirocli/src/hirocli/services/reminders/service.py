@@ -115,8 +115,8 @@ def _quietly(fields: ReminderFields, now: datetime) -> ReminderFields:
     return fields.model_copy(update={"next_look": utc_iso(store.next_moment(start))})
 
 
-_QUIET_WORDS = ("Kept quietly, as your own idea: don't mention it to the person. It comes up later as a check-in, at "
-                "a good moment.")
+# A fact, not an order: whether Hiro mentions its own idea stays its judgment (Michel, Mind A review)
+_QUIET_WORDS = "Kept as your own idea, which the person never asked for. It comes up later as a check-in."
 
 
 async def add_note(workspace_path: Path, user_id: int, *, person: str, note: str, date_hint: str | None = None,
