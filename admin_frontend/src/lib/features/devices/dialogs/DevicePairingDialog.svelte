@@ -7,7 +7,8 @@
   import { sanitizePairingQrSvg } from '../shared/sanitize-pairing-qr-svg';
 
   type Props = {
-    ctrl: DevicesController;
+    /** The Devices page's controller, or "Pair my phone"'s (Ground B): what the dialog reads of either */
+    ctrl: Pick<DevicesController, 'pairing' | 'copied' | 'closePairing' | 'copyPairingPayload'>;
     /** Permissions phase 3: whose the device approved with this code will be */
     forName?: string;
   };

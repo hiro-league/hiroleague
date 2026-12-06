@@ -97,8 +97,8 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
     shell = {("GET", "/api/config"), ("GET", "/api/runtime/status"), ("GET", "/api/events/status")}
     signing_in = {(m, p) for m, p in reached if p.startswith("/api/auth/") or p == "/api/apps"}
     elsewhere = reached - shell - signing_in - {(m, p) for m, p in reached if p.startswith("/api/logs/")}
-    # the devices' names the Logs filters show
-    assert elsewhere == {("GET", "/api/devices")}
+    # the devices' names the Logs filters show, and a pairing code for their own phone (every signed-in person's)
+    assert elsewhere == {("GET", "/api/devices"), ("POST", "/api/devices/pairing-code")}
     assert not _allows(adult, "POST", "/api/workspaces/open-folder")  # any folder on the server's screen: the owner's
     assert not _allows(adult, "POST", "/api/logs/clear")  # logs has no change: the owner's
     assert not _allows(adult, "POST", "/api/graph-runs/tail") and not _allows(adult, "GET", "/api/ai/usage")
@@ -108,7 +108,7 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
 def test_their_own_things_open_no_admin_route() -> None:
     send = ("POST", "/api/chat-channels/{channel_id}/messages/send")
     kid = _access("conversations.see:own", "memories.see:own", "assistant.talk")
-    outside = ("/api/apps",)
+    outside = ("/api/apps", "/api/devices/pairing-code")  # the apps card, and pairing their own phone
     assert not any(_allows(kid, m, p) for m, p in EVERY_ROUTE
                    if not p.startswith("/api/auth/") and p not in outside and (m, p) != send)
     everyone = _access("conversations.see")
@@ -185,3 +185,23 @@ def test_an_adult_given_logs_see_through_the_admin(tmp_path: Path, caplog: pytes
     assert client.get("/api/unruled").status_code == 403
     me = client.get("/api/auth/me").json()
     assert me["can_open_settings"] and me["levels"]["logs"] == "see" and me["levels"]["logs.runs"] == "no"
+
+
+def test_the_devices_extensions_and_server_rights_are_refused_each_owner_grade_action() -> None:
+    """Ground B, phase 1's done-when: a chore (Devices, Extensions, Server) never reaches the owner's powers."""
+    chores = _access("devices.see", "devices.change", "extensions.see", "extensions.change", "server.see", "server.change")
+    owner_grade = [
+        ("POST", "/api/extensions/{extension_id}/pair-again"),  # hands an app's approvals to whatever redeems it
+        ("PUT", "/api/extensions/address"),  # opens the apps' port to the house
+        ("PUT", "/api/extensions/{extension_id}/approval"),
+        ("POST", "/api/workspaces"),  # chooses a folder on the server's disk
+        ("DELETE", "/api/workspaces/{workspace_id}"),  # deletes it with purge
+        ("POST", "/api/workspaces/open-folder"),
+    ]
+    for method, path in owner_grade:
+        assert not _allows(chores, method, path), (method, path)
+    # What the chores keep: a workspace's own actions, the apps list, pairing a new app, the phones list and removal
+    for method, path in [("POST", "/api/workspaces/{workspace_id}/restart"), ("GET", "/api/workspaces"),
+                         ("POST", "/api/extensions/pairing-code"), ("GET", "/api/devices"),
+                         ("DELETE", "/api/devices/{device_id}")]:
+        assert _allows(chores, method, path), (method, path)

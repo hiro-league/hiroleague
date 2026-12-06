@@ -64,8 +64,15 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/extensions/{extension_id}/approval", "owner"),
     # Installing apps: starting, stopping and upgrading an installed app run its own code: the owner's alone
     Rule("/api/extensions/installs", "owner"),
+    # Pairing an app again hands its approvals to whatever redeems the code, and the apps' address opens the apps'
+    # port to the house: the owner's alone (Ground B)
+    Rule("/api/extensions/{extension_id}/pair-again", "owner"),
+    Rule("/api/extensions/address", "owner"),
     R("/api/extensions", "extensions"),
     R("/api/channels", "extensions"),
+    # Pairing a phone: each signed-in person pairs their own; only an owner names someone else (Ground B,
+    # domain/device_rights.py)
+    Rule("/api/devices/pairing-code", "signed_in", methods=("POST",)),
     # Devices: Logs reads their names
     R("/api/devices", "devices", "logs", methods=GET),
     R("/api/devices", "devices"),

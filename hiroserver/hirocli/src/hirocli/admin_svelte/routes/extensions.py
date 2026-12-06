@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hiro_channel_sdk.constants import METHOD_EXTENSION_INFO
 from hiro_channel_sdk.extension import ExtensionRequestError
+from hiro_commons.log import Logger
 
 from hirocli.admin.features.extensions.service import ExtensionService
 from hirocli.domain import approvals, core_version
@@ -30,6 +31,8 @@ from hirocli.tools.extension import ExtensionApprovalTool, ExtensionApproveTool
 from hirocli.tools.channel import mandatory_channel
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, api_failure
+
+log = Logger.get("ADMIN.EXTENSIONS")
 
 extensions_router = APIRouter()
 
@@ -279,9 +282,17 @@ async def generate_extension_pairing_code(workspace_id: SelectedWorkspaceIdDep) 
 
 
 @extensions_router.post("/extensions/{extension_id}/pair-again")
-async def pair_extension_again(extension_id: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def pair_extension_again(extension_id: str, request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """A pairing code for one paired app that lost its key: it pairs again on its own record, keeping its rights, AI
-    picks and LAN name."""
+    picks and LAN name. Refused while the app is connected (Ground B): a code then could only hand its approvals to
+    another program."""
+    workspace_path = await run_in_threadpool(ExtensionService().workspace_path, workspace_id)
+    manager = _live_manager(request, workspace_path)
+    if manager is not None and manager.name_of(extension_id):
+        log.warning(f"⚠️ Pair again refused — {manager.name_of(extension_id)} is connected", extension_id=extension_id)
+        return api_failure(
+            f"{manager.name_of(extension_id)} is connected, so it still has its key: pair it again only once it can't connect."
+        )
     result = await run_in_threadpool(ExtensionService().pair_again_code, extension_id, workspace_id)
     if not result.ok or result.data is None:
         return _api_data(result)

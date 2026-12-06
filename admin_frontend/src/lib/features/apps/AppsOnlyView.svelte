@@ -9,6 +9,7 @@
   import { Button } from '$kit/components/ui/button/index.js';
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import AppsCard from './AppsCard.svelte';
+  import PairMyPhone from '$lib/features/devices/pair-mine/PairMyPhone.svelte';
 
   const name = $derived(adminSession.person?.name ?? '');
 </script>
@@ -34,5 +35,6 @@
       <p class="font-sans text-sm text-muted-foreground">Your apps. HiroLeague's settings aren't part of your role.</p>
     </div>
     <AppsCard />
+    <PairMyPhone />
   </main>
 </div>
