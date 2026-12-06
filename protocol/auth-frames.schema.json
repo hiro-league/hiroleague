@@ -30,6 +30,14 @@
         "type": { "const": "auth_ok" },
         "device_id": { "type": "string", "minLength": 1 }
       }
+    },
+    {
+      "type": "object",
+      "required": ["type", "reason"],
+      "properties": {
+        "type": { "const": "auth_failed" },
+        "reason": { "type": "string", "minLength": 1 }
+      }
     }
   ]
 }

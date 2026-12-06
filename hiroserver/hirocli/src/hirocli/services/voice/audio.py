@@ -64,7 +64,7 @@ def waveform(pcm: bytes) -> bytes:
 
 
 def to_mp3(pcm: bytes, rate: int = PCM_RATE) -> bytes:
-    """MP3 (mono, 128 kbps) for Hiro's voice replies to the app (Phase 7b step 5).
+    """MP3 (mono, 64 kbps) for Hiro's voice replies to the app (Phase 7b step 5).
 
     iPhones can't play OGG/Opus, so the app gets MP3 (the WhatsApp plugin turns it into a voice note
     itself). Moved here from the old ``services/tts/gemini_provider.py``; lameenc bundles LAME, so no
@@ -75,6 +75,8 @@ def to_mp3(pcm: bytes, rate: int = PCM_RATE) -> bytes:
     encoder = lameenc.Encoder()
     encoder.set_channels(1)
     encoder.set_in_sample_rate(rate)
-    encoder.set_bit_rate(128)
+    # 64 kbps: clear for speech, and half the size of the 128 it was, so a long reply stays well inside the gateway's
+    # frame limit (Ground B phase 2: a reply past the limit closed the core's link to the gateway).
+    encoder.set_bit_rate(64)
     encoder.set_quality(2)
     return encoder.encode(pcm[: len(pcm) - len(pcm) % 2]) + encoder.flush()

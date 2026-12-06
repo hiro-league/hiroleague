@@ -48,6 +48,7 @@ AUTH_FRAME_FIXTURES = [
     "valid-auth-challenge.json",
     "valid-auth-response-device.json",
     "valid-auth-ok.json",
+    "valid-auth-failed.json",
 ]
 
 PAIRING_FRAME_FIXTURES = [

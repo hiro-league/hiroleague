@@ -219,6 +219,10 @@ class ExtensionManager:
         # The codes this manager made for the extensions it starts, by name: each works once, for that name only.
         self._start_codes: dict[str, str] = {}
         self._wrong_codes = 0
+        # One code check at a time: each sign-in runs in its own task, and a check reads the code in a thread, so
+        # tries sent at once each saw the code alive and counted from the same place, getting far more than five
+        # guesses (Ground B phase 2). Under the lock, reading, comparing, counting and clearing are one step.
+        self._pairing = asyncio.Lock()
         self._listening = False
         self._listen_error: str | None = None
         connect_host = DEFAULT_LOCALHOST if self._host in ("", "0.0.0.0", "::") else self._host  # noqa: S104 — compared, not bound
@@ -805,6 +809,13 @@ class ExtensionManager:
             log.info(f"✅ Extension paired — {info.name}", kind=extension.kind, extension_id=extension.extension_id)
             return extension
 
+        async with self._pairing:
+            return await self._pair_by_code(code, info, public_key, dumped)
+
+    async def _pair_by_code(
+        self, code: str, info: ExtensionInfo, public_key: str, dumped: dict[str, Any]
+    ) -> PairedExtension:
+        """An install's code or the admin's: checked, counted and used up in one step (under ``self._pairing``)."""
         # An install's code (Installing apps, phase 5): tried before the admin's, so an installed app never uses up
         # the admin's code with wrong tries.
         workspace = self._ctx.workspace_path
@@ -1026,7 +1037,11 @@ class ExtensionManager:
         """A frame a channel plugin relays for someone else: to chat (the communication manager), as a step of the
         message's story."""
         sender_id = msg.routing.sender_id or ""
-        if conn.name == MANDATORY_CHANNEL_NAME and sender_id not in paired_device_ids(self._ctx.workspace_path):
+        # The paired list is read in a thread: every frame a phone sends passes here (Ground B phase 2, "the
+        # phone's requests hold up the core").
+        if conn.name == MANDATORY_CHANNEL_NAME and sender_id not in await asyncio.to_thread(
+            paired_device_ids, self._ctx.workspace_path
+        ):
             # A device no longer paired (removed in the admin, or past its pass): the gateway cuts it off too; this
             # holds when a gateway run elsewhere doesn't.
             log.warning(f"⚠️ {LOG_IN} Refused — {sender_id or 'unknown'} is not a paired device", channel=conn.name)
@@ -1035,6 +1050,8 @@ class ExtensionManager:
             # A device that writes is connected: the gateway announces a device only when it connects, so after the
             # core restarts this is how the core learns who is on (Permissions phase 3: replies go to them)
             self._ctx.device_targeting.connected(sender_id)
+            # A device in use keeps its pass (Ground B phase 2, Q3)
+            self._ctx.device_passes.seen(sender_id)
         device = self._device_label(sender_id) if sender_id else "unknown"
         # The resolved name rides along so downstream components can log it.
         routing_meta = data.setdefault("routing", {}).setdefault("metadata", {})

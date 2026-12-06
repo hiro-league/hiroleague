@@ -17,6 +17,10 @@ const deviceRow = (over: Partial<DeviceRow> = {}): DeviceRow => ({
   expires_at: '2027-06-19T10:00:00Z',
   person_id: 'p-owner',
   person_name: 'Misho',
+  last_seen_at: null,
+  connections: 0,
+  addresses: [],
+  elsewhere: false,
   ...over
 });
 

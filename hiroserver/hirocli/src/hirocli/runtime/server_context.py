@@ -20,6 +20,7 @@ from hiro_commons.log import Logger
 
 from hirocli.domain.config import Config, resolve_log_dir
 from hirocli.domain.pairing import get_device_name
+from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.preference_reactor import PreferenceReactor
@@ -80,6 +81,8 @@ class ServerContext:
     device_names: DeviceNameResolver = field(init=False)
     # Permissions phase 3: the connected devices, and which get a frame about a conversation (its person's)
     device_targeting: DeviceTargeting = field(init=False)
+    # Ground B phase 2: a paired device's pass is renewed while it is used
+    device_passes: DevicePasses = field(init=False)
     preferences: WorkspacePreferencesRuntime = field(init=False)
     preference_reactor: PreferenceReactor = field(init=False)
     memory_service: "MemoryService | None" = field(default=None, init=False)
@@ -99,6 +102,10 @@ class ServerContext:
     # written by channel event handlers and read by admin routes. Keyed by channel
     # name. Ephemeral — not persisted.
     channel_status: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    # Each connected device's connections through the gateway: {"connections": n, "addresses": [...]}, written by the
+    # gateway's device events (InfraEventHandlers) and shown on the Devices page. More than one address: a copy of the
+    # device's key may be in use elsewhere (Ground B phase 2). Ephemeral.
+    device_links: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
     # The parts that can stop on their own (a channel's program, the gateway, a server part) and their health, as the
     # status shows it (runtime/part_health.py).
     part_health: PartHealth = field(init=False)
@@ -112,6 +119,7 @@ class ServerContext:
         self.log_dir = resolve_log_dir(self.workspace_path, self.config)
         self.device_names = DeviceNameResolver(self.workspace_path)
         self.device_targeting = DeviceTargeting(self.workspace_path)
+        self.device_passes = DevicePasses(self.workspace_path, self.config.attestation_expires_days)
         self.part_health = PartHealth(self.workspace_path)
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
         # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it

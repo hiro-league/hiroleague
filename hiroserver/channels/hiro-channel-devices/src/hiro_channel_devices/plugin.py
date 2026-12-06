@@ -24,6 +24,7 @@ from hiro_commons.log import Logger, log_scope
 from hiro_channel_sdk import ChannelInfo, ChannelPlugin, UnifiedMessage, message_story, unified_message_log_scope
 from hiro_channel_sdk.constants import (
     AUTH_ROLE_DESKTOP,
+    GATEWAY_MAX_MESSAGE_BYTES,
     MESSAGE_TYPE_STREAM,
     RECONNECT_BACKOFF_BASE,
     RECONNECT_BACKOFF_MAX,
@@ -187,7 +188,7 @@ class DevicesChannel(ChannelPlugin):
     async def _run_gateway_connection(self, url: str) -> bool:
         """One connection to the gateway; True when it signed in (and later ended)."""
         log.info("🔌 Connecting to gateway", url=url)
-        async with websockets.connect(url, ping_interval=self._ping_interval) as ws:
+        async with websockets.connect(url, ping_interval=self._ping_interval, max_size=GATEWAY_MAX_MESSAGE_BYTES) as ws:
             await self._authenticate_with_gateway(ws)
             self._connected_once = True
             self._gateway_ws = ws
@@ -269,6 +270,10 @@ class DevicesChannel(ChannelPlugin):
         if msg_type == "device_disconnected":
             await self._handle_device_disconnected(msg)
             return
+        if msg_type == "device_connections":
+            # Another connection of a device joined or left: the core shows it, and warns of a copied key
+            await self._forward_device_event("device_connections", msg)
+            return
 
         payload = msg.get("payload")
         if not isinstance(payload, dict):
@@ -348,15 +353,25 @@ class DevicesChannel(ChannelPlugin):
         await self.emit_event("pairing_request", event_data)
 
     async def _handle_device_connected(self, msg: dict) -> None:
+        await self._forward_device_event("device_connected", msg)
+
+    async def _forward_device_event(self, event: str, msg: dict) -> None:
+        """A device's connection event from the gateway, to the core: its id, name, connections and addresses."""
         device_id = msg.get("device_id")
         if not isinstance(device_id, str) or not device_id:
-            log.warning("⚠️ Device connected event missing device_id")
+            log.warning(f"⚠️ Device event missing device_id — {event}")
             return
         event_data: dict[str, object] = {"device_id": device_id}
         device_name = msg.get("device_name")
         if isinstance(device_name, str) and device_name:
             event_data["device_name"] = device_name
-        await self.emit_event("device_connected", event_data)
+        connections = msg.get("connections")
+        if isinstance(connections, int):
+            event_data["connections"] = connections
+        addresses = msg.get("addresses")
+        if isinstance(addresses, list):
+            event_data["addresses"] = [str(a) for a in addresses]
+        await self.emit_event(event, event_data)
 
     async def _handle_device_disconnected(self, msg: dict) -> None:
         device_id = msg.get("device_id")

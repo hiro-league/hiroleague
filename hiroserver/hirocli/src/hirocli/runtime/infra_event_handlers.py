@@ -50,6 +50,11 @@ class InfraEventHandlers:
         self._resource_change_broadcaster: ResourceChangeBroadcaster | None = None
         # Wrong tries at the current device pairing code: (the code's created_at, count). A new code starts at 0.
         self._wrong_codes: tuple[datetime, int] | None = None
+        # One pairing try at a time: each try runs in its own task and reads the code in a thread, so tries sent at
+        # once each saw the code alive and counted from the same place, getting far more than five guesses, and two
+        # right ones could both pair (Ground B phase 2). Under the lock, reading, comparing, counting and pairing or
+        # clearing are one step.
+        self._pairing = asyncio.Lock()
 
     def set_extension_manager(self, manager: ExtensionManager) -> None:
         self._extensions = manager
@@ -96,6 +101,7 @@ class InfraEventHandlers:
         manager.register_event_handler("gateway_disconnected", self.handle_gateway_disconnected, _CHANNELS_ONLY)
         manager.register_event_handler("device_connected", self.handle_device_connected, _CHANNELS_ONLY)
         manager.register_event_handler("device_disconnected", self.handle_device_disconnected, _CHANNELS_ONLY)
+        manager.register_event_handler("device_connections", self.handle_device_connections, _CHANNELS_ONLY)
         # §5.4 — channels surface pairing (QR/token) + connection status generically;
         # cache the latest per channel on the shared ctx for the admin routes to read.
         manager.register_event_handler("channel.pairing", self.handle_channel_pairing, _CHANNELS_ONLY)
@@ -161,6 +167,15 @@ class InfraEventHandlers:
             )
             return
 
+        async with self._pairing:
+            await self._check_code_and_pair(request_id, pairing_code, device_public_key, device_name)
+
+    async def _check_code_and_pair(
+        self, request_id: str, pairing_code: str, device_public_key: str, device_name: str | None
+    ) -> None:
+        """Check a try against the live code and pair the device, as one step (under ``self._pairing``)."""
+        if self._extensions is None:
+            return
         workspace = self._ctx.workspace_path
         session = await asyncio.to_thread(load_pairing_session, workspace)
         if session is None:
@@ -244,6 +259,7 @@ class InfraEventHandlers:
 
     async def handle_gateway_disconnected(self, _extension_id: str, _event: str, _data: dict[str, Any]) -> None:
         mark_disconnected(self._ctx.workspace_path)
+        self._ctx.device_links.clear()
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.clear_connected_devices()
             log.fineinfo("🔌 Recipients cleared — HiroServer · gateway:down")
@@ -252,6 +268,9 @@ class InfraEventHandlers:
         device_id = data.get("device_id")
         if not isinstance(device_id, str) or not device_id:
             return
+        # A device that connects keeps its pass (Ground B phase 2, Q3)
+        self._ctx.device_passes.seen(device_id)
+        self._keep_links(device_id, data, default_connections=1)
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.handle_device_connected(device_id)
             log.fineinfo(
@@ -263,9 +282,40 @@ class InfraEventHandlers:
         device_id = data.get("device_id")
         if not isinstance(device_id, str) or not device_id:
             return
+        self._ctx.device_links.pop(device_id, None)
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.handle_device_disconnected(device_id)
             log.fineinfo(
                 f"🔌 Recipient removed — {device_id} · transport:device-down",
                 device_id=device_id,
             )
+
+    async def handle_device_connections(self, _extension_id: str, _event: str, data: dict[str, Any]) -> None:
+        """A device's connections changed while it stays connected (another joined or left). Two web tabs share one
+        device and one address; connections from two addresses mean a copy of the device's key may be in use
+        elsewhere: said as a warning, and shown on the Devices page (Ground B phase 2). Before, the gateway let the
+        copy in with only an info line of its own."""
+        device_id = data.get("device_id")
+        if not isinstance(device_id, str) or not device_id:
+            return
+        links = self._keep_links(device_id, data, default_connections=1)
+        if len(links["addresses"]) > 1:
+            log.warning(
+                f"⚠️ Device connected from {len(links['addresses'])} places at once — a copy of its key may be in use",
+                device_id=device_id,
+                connections=links["connections"],
+                addresses=", ".join(links["addresses"]),
+            )
+        else:
+            log.fineinfo("Device connections changed", device_id=device_id, connections=links["connections"])
+
+    def _keep_links(self, device_id: str, data: dict[str, Any], *, default_connections: int) -> dict[str, Any]:
+        """Keep what the gateway says of a device's connections, for the Devices page."""
+        connections = data.get("connections")
+        addresses = data.get("addresses")
+        links = {
+            "connections": connections if isinstance(connections, int) else default_connections,
+            "addresses": sorted({str(a) for a in addresses}) if isinstance(addresses, list) else [],
+        }
+        self._ctx.device_links[device_id] = links
+        return links

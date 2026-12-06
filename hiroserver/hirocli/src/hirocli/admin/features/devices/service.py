@@ -50,6 +50,14 @@ def phone_is_an_owners(workspace_id: str, device_id: str) -> bool:
     return person is not None and is_owner(person)
 
 
+def with_links(device: dict[str, Any], links: dict[str, Any] | None) -> dict[str, Any]:
+    """A device's row with its live connections through the gateway (none when it isn't connected). ``elsewhere``
+    says its connections come from more than one address: a copy of its key may be in use (Ground B phase 2)."""
+    connections = int(links.get("connections") or 0) if links else 0
+    addresses = list(links.get("addresses") or []) if links else []
+    return {**device, "connections": connections, "addresses": addresses, "elsewhere": len(addresses) > 1}
+
+
 class DeviceService:
     """Facade over device tools."""
 

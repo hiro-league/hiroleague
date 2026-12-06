@@ -143,6 +143,12 @@ class DeviceListTool(Tool):
                     # Permissions phase 3: whose it is, by name too (the Devices page needs no right to People)
                     "person_id": d.person_id,
                     "person_name": names.get(d.person_id, ""),
+                    # When it last spoke to the core; its pass was renewed then (Ground B phase 2)
+                    "last_seen_at": (
+                        d.last_seen_at.isoformat().replace("+00:00", "Z")
+                        if d.last_seen_at
+                        else None
+                    ),
                 }
                 for d in devices
             ]

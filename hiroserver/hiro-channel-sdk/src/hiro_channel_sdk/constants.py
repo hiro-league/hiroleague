@@ -44,6 +44,7 @@ WS_CLOSE_DUPLICATE_DEVICE: int = 4009
 WS_CLOSE_EXTENSION_DENIED: int = 4011    # extension sign-in or pairing refused
 WS_CLOSE_EXTENSION_REPLACED: int = 4012  # a newer connection of the same extension took over
 WS_CLOSE_EXTENSION_REMOVED: int = 4013   # the extension was removed in the core's admin
+WS_CLOSE_PAIRING_BUSY: int = 4014        # the gateway holds as many pairing tries as it takes at once
 
 # ---------------------------------------------------------------------------
 # Extensions — every program that plugs into the core: a channel plugin (the core starts it) or an app (it
@@ -341,6 +342,11 @@ EXTENSION_REQUEST_TIMEOUT_SECONDS: float = 15.0
 # Largest frame on the extension socket, both ends. An AI ask (ai.ask, Phase 7a) carries up to 60
 # pictures as base64; websockets' default of 1 MiB would close the connection on it.
 EXTENSION_MAX_MESSAGE_BYTES: int = 64 * 1024 * 1024
+# Largest frame through the gateway, both ways: the gateway's socket and the devices plugin's connection to it. A voice
+# note travels inside one frame, as base64; websockets' default of 1 MiB held about 49 s of the phone's recording, and
+# a longer spoken reply closed the core's link to the gateway, so every phone lost what was on its way (Ground B phase
+# 2). 8 MiB holds a 3-minute voice note (the app's cap) even at the old app's 128 kbps, with room for the frame.
+GATEWAY_MAX_MESSAGE_BYTES: int = 8 * 1024 * 1024
 
 # ---------------------------------------------------------------------------
 # Auth roles

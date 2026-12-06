@@ -17,6 +17,7 @@ from typing import Optional
 import typer
 import websockets
 from hiro_channel_sdk import log_setup
+from hiro_channel_sdk.constants import GATEWAY_MAX_MESSAGE_BYTES
 from hiro_commons.log import Logger
 from hiro_commons.process import is_running, read_pid, write_pid
 from rich.console import Console
@@ -140,7 +141,10 @@ async def _serve(host: str, port: int) -> None:
         signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(stop_event.set))
 
     install_quiet_handshakes()
-    async with websockets.serve(handle_connection, host, port, reuse_address=True, process_request=answer_plain_http):
+    async with websockets.serve(
+        handle_connection, host, port, reuse_address=True, process_request=answer_plain_http,
+        max_size=GATEWAY_MAX_MESSAGE_BYTES,
+    ):
         log.info(f"✅ Gateway listening at ws://{host}:{port}")
         await stop_event.wait()
         log.info("🛑 Shutting down", connected_devices=get_connected_devices())

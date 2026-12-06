@@ -20,7 +20,11 @@ describe('displayDeviceName', () => {
         paired_at: '',
         expires_at: null,
         person_id: '',
-        person_name: ''
+        person_name: '',
+        last_seen_at: null,
+        connections: 0,
+        addresses: [],
+        elsewhere: false
       })
     ).toBe('Phone');
   });
@@ -33,7 +37,11 @@ describe('displayDeviceName', () => {
         paired_at: '',
         expires_at: null,
         person_id: '',
-        person_name: ''
+        person_name: '',
+        last_seen_at: null,
+        connections: 0,
+        addresses: [],
+        elsewhere: false
       })
     ).toBe('0123456789ab...');
   });
@@ -46,7 +54,11 @@ describe('displayDeviceName', () => {
         paired_at: '',
         expires_at: null,
         person_id: '',
-        person_name: ''
+        person_name: '',
+        last_seen_at: null,
+        connections: 0,
+        addresses: [],
+        elsewhere: false
       })
     ).toBe('short-id');
   });

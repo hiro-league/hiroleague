@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from hiro_channel_sdk.constants import (
     CONTENT_TYPE_TEXT,
     EVENT_TYPE_MESSAGE_VOICED,
+    GATEWAY_MAX_MESSAGE_BYTES,
     MESSAGE_TYPE_EVENT,
 )
 from hiro_channel_sdk.log_scope_fields import (
@@ -66,6 +67,10 @@ if TYPE_CHECKING:
     from .server_context import ServerContext
 
 log = Logger.get("GRAPH_SUB")
+
+# A spoken reply's audio rides inside its frame up to this size; the rest of the frame (ids, metadata, the gateway's
+# own field) fits in the margin.
+VOICED_INLINE_MAX_BYTES = GATEWAY_MAX_MESSAGE_BYTES - 256 * 1024
 
 
 # Per-event handler signature. ``inbound`` is the original UnifiedMessage that
@@ -706,10 +711,17 @@ class GraphEventSubscriber:
                 voice=str(payload.get("voice") or ""),
             )
 
+        inline_audio = audio_inside_frame(inbound.routing.channel, audio_b64)
+        if not inline_audio:
+            log.warning(
+                "⚠️ Spoken reply too long to send inside one message — the app fetches its file instead",
+                size_mb=round(len(audio_b64) / 1024 / 1024, 1),
+                saved=bool(attachment_data.get("blob_id")),
+            )
         voiced = _build_voiced_envelope(
             inbound=inbound,
             reply_id=reply_id,
-            audio_b64=audio_b64,
+            audio_b64=inline_audio,
             media_type=media_type,
             duration_ms=duration_ms,
             attachment_data=attachment_data,
@@ -848,6 +860,16 @@ def _build_reply_envelope(
     )
 
 
+def audio_inside_frame(channel: str, audio_b64: str) -> str:
+    """The spoken reply's audio to send inside its frame: all of it, or "" when it is too long for the gateway's frame
+    limit on the devices channel. Past that limit the whole link to the gateway closed, and every phone lost what was
+    on its way (Ground B phase 2); without it inside, the app fetches the saved file by its blob id (files.get, in
+    pieces), and the text reply arrives either way. Other channels' links take far more."""
+    if channel == MANDATORY_CHANNEL_NAME and len(audio_b64) > VOICED_INLINE_MAX_BYTES:
+        return ""
+    return audio_b64
+
+
 def _build_voiced_envelope(
     *,
     inbound: UnifiedMessage,
@@ -875,7 +897,8 @@ def _build_voiced_envelope(
             type=EVENT_TYPE_MESSAGE_VOICED,
             ref_id=reply_id,
             data={
-                "audio": audio_b64,
+                # Left out when too long for one frame: the app fetches the saved file by its blob id
+                **({"audio": audio_b64} if audio_b64 else {}),
                 "mime_type": media_type,
                 "duration_ms": duration_ms,
                 **attachment_data,

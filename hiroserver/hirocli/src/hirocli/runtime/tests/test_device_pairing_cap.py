@@ -5,6 +5,7 @@ The code is 6 digits and lives 5 minutes; without a cap a program on the network
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from datetime import timedelta
 from pathlib import Path
@@ -113,3 +114,43 @@ async def test_too_many_wrong_codes_say_so_in_the_log(tmp_path: Path, caplog: py
             await _try(handlers, channel, _wrong(session.code))
     dropped = [r for r in caplog.records if "Too many wrong device pairing codes" in r.getMessage()]
     assert len(dropped) == 1 and dropped[0].levelname == "WARNING"
+
+
+@pytest.mark.asyncio
+async def test_guesses_sent_at_once_get_no_more_than_five(tmp_path: Path) -> None:
+    """Each try runs in its own task: before the lock, tries sent at once each saw the code alive and counted from the
+    same place, getting far more than five guesses (Ground B phase 2)."""
+    session = create_pairing_session()
+    save_pairing_session(tmp_path, session)
+    handlers, channel = _handlers(tmp_path)
+    wrong = _wrong(session.code)
+
+    await asyncio.gather(*(
+        handlers.handle_pairing_request(
+            "devices", "pairing_request",
+            {"request_id": f"burst{i}", "pairing_code": wrong, "device_public_key": _device_key()},
+        )
+        for i in range(30)
+    ))
+
+    reasons = [a["reason"] for a in channel.answers]
+    assert reasons.count("pairing_code_invalid_or_expired") == MAX_WRONG_PAIRING_CODES
+    assert reasons.count("no_active_pairing_session") == 30 - MAX_WRONG_PAIRING_CODES
+    assert load_pairing_session(tmp_path) is None
+
+
+@pytest.mark.asyncio
+async def test_two_right_guesses_at_once_pair_one_device(tmp_path: Path) -> None:
+    session = create_pairing_session()
+    save_pairing_session(tmp_path, session)
+    handlers, channel = _handlers(tmp_path)
+
+    await asyncio.gather(*(
+        handlers.handle_pairing_request(
+            "devices", "pairing_request",
+            {"request_id": f"right{i}", "pairing_code": session.code, "device_public_key": _device_key()},
+        )
+        for i in range(2)
+    ))
+
+    assert sorted(a["status"] for a in channel.answers) == ["approved", "rejected"]

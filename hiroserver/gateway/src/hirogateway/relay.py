@@ -46,6 +46,7 @@ from hiro_channel_sdk.constants import (
     WS_CLOSE_DESKTOP_NOT_CONNECTED,
     WS_CLOSE_DUPLICATE_DEVICE,
     WS_CLOSE_NORMAL,
+    WS_CLOSE_PAIRING_BUSY,
     WS_CLOSE_PAIRING_FIELD_MISSING,
     WS_CLOSE_PAIRING_TIMEOUT,
 )
@@ -53,7 +54,7 @@ from hiro_commons.constants.timing import DEFAULT_AUTH_TIMEOUT_SECONDS, DEFAULT_
 
 from .auth import GatewayAuthManager
 from .config import load_state, save_state
-from .constants import PAIRING_REQUEST_ID_BYTES, WS_REASON_MAX_LENGTH
+from .constants import MAX_PENDING_PAIRINGS, PAIRING_REQUEST_ID_BYTES, WS_REASON_MAX_LENGTH
 
 log = Logger.get("RELAY")
 
@@ -322,11 +323,24 @@ def _write_auth_error(reason: str) -> None:
     save_state(_instance_path, state)
 
 
+def _addresses(held: list[ServerConnection]) -> list[str]:
+    """The distinct network addresses a device's connections come from (no ports): two web tabs share one; a copy of
+    the device's key used elsewhere shows another."""
+    found: set[str] = set()
+    for ws in held:
+        remote = getattr(ws, "remote_address", None)
+        if isinstance(remote, tuple) and remote:
+            found.add(str(remote[0]))
+    return sorted(found)
+
+
 async def _notify_desktop_device_event(
     event_type: str,
     device_id: str,
     *,
     device_name: str | None = None,
+    connections: int | None = None,
+    addresses: list[str] | None = None,
 ) -> None:
     desktop_ws = await _get_desktop_ws()
     if desktop_ws is None:
@@ -338,6 +352,10 @@ async def _notify_desktop_device_event(
     }
     if device_name:
         payload["device_name"] = device_name
+    if connections is not None:
+        payload["connections"] = connections
+    if addresses is not None:
+        payload["addresses"] = addresses
 
     try:
         await desktop_ws.send(json.dumps(payload))
@@ -351,9 +369,12 @@ async def _notify_desktop_device_event(
 
 
 async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> bool:
-    """Add a connection. HiroServer hears "device_connected" at a device's first one only."""
+    """Add a connection. HiroServer hears "device_connected" at a device's first one, and "device_connections" when
+    another joins or leaves: a copy of the device's key connecting beside it is shown and warned of in the core
+    (Ground B phase 2)."""
     device_name: str | None = None
-    should_notify = False
+    first = False
+    again: tuple[int, list[str]] | None = None
     async with _registry_lock:
         held = _registry.get(device_id)
         if held:
@@ -371,27 +392,36 @@ async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> b
                 f"✅ Device connected again — {_device_label(device_id)} · {len(held)} connections",
                 device_id=device_id, role=role or "?", connections=len(held),
             )
-            return True
-        _registry[device_id] = [ws]
-        if role:
-            _device_roles[device_id] = role
-        label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-        log.info(f"✅ Device connected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
-        should_notify = role == AUTH_ROLE_DEVICE
+            if _device_roles.get(device_id) == AUTH_ROLE_DEVICE:
+                again = (len(held), _addresses(held))
+        else:
+            _registry[device_id] = [ws]
+            if role:
+                _device_roles[device_id] = role
+            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
+            log.info(f"✅ Device connected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
+            first = role == AUTH_ROLE_DEVICE
         device_name = _device_names.get(device_id)
-    if should_notify:
+    if first:
         await _notify_desktop_device_event(
             "device_connected",
             device_id,
             device_name=device_name,
+            connections=1,
+            addresses=_addresses([ws]),
+        )
+    elif again is not None:
+        await _notify_desktop_device_event(
+            "device_connections", device_id, device_name=device_name, connections=again[0], addresses=again[1],
         )
     return True
 
 
 async def unregister(device_id: str, ws: ServerConnection) -> None:
-    """Drop a connection. HiroServer hears "device_disconnected" when a device's last one goes."""
-    role = ""
+    """Drop a connection. HiroServer hears "device_connections" when a device still holds others, and
+    "device_disconnected" when its last one goes."""
     device_name: str | None = None
+    event: tuple[str, int | None, list[str] | None] | None = None
     async with _registry_lock:
         held = _registry.get(device_id)
         if held is None or ws not in held:
@@ -402,18 +432,21 @@ async def unregister(device_id: str, ws: ServerConnection) -> None:
                 f"🔌 Device connection closed — {_device_label(device_id)} · {len(held)} left",
                 device_id=device_id, connections=len(held),
             )
-            return
-        _registry.pop(device_id, None)
-        role = _device_roles.pop(device_id, "")
-        # Resolve label before evicting the name so the disconnect log still shows it.
-        label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-        device_name = _device_names.pop(device_id, None)
-        log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
-    if role == AUTH_ROLE_DEVICE:
+            if _device_roles.get(device_id) == AUTH_ROLE_DEVICE:
+                event = ("device_connections", len(held), _addresses(held))
+                device_name = _device_names.get(device_id)
+        else:
+            _registry.pop(device_id, None)
+            role = _device_roles.pop(device_id, "")
+            # Resolve label before evicting the name so the disconnect log still shows it.
+            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
+            device_name = _device_names.pop(device_id, None)
+            log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
+            if role == AUTH_ROLE_DEVICE:
+                event = ("device_disconnected", None, None)
+    if event is not None:
         await _notify_desktop_device_event(
-            "device_disconnected",
-            device_id,
-            device_name=device_name,
+            event[0], device_id, device_name=device_name, connections=event[1], addresses=event[2],
         )
 
 
@@ -611,7 +644,13 @@ async def _forward_pairing_request(ws: ServerConnection, msg: dict[str, object])
 
     request_id = secrets.token_hex(PAIRING_REQUEST_ID_BYTES)
     async with _pairing_lock:
-        _pairing_pending[request_id] = ws
+        busy = len(_pairing_pending) >= MAX_PENDING_PAIRINGS
+        if not busy:
+            _pairing_pending[request_id] = ws
+    if busy:
+        log.warning("⚠️ Pairing try refused — too many tries open at once", open=MAX_PENDING_PAIRINGS)
+        await ws.close(code=WS_CLOSE_PAIRING_BUSY, reason="too many pairing tries at once")
+        return
 
     # Forward device_name if provided — used for admin UI device list labelling.
     device_name = msg.get("device_name")
@@ -624,15 +663,18 @@ async def _forward_pairing_request(ws: ServerConnection, msg: dict[str, object])
     if isinstance(device_name, str) and device_name:
         forward_payload["device_name"] = device_name
 
-    await desktop_ws.send(json.dumps(forward_payload))
-    await ws.send(json.dumps({"type": "pairing_pending", "request_id": request_id}))
-
     try:
-        await asyncio.wait_for(ws.wait_closed(), timeout=PAIRING_WAIT_SECONDS)
-    except asyncio.TimeoutError:
+        await desktop_ws.send(json.dumps(forward_payload))
+        await ws.send(json.dumps({"type": "pairing_pending", "request_id": request_id}))
+        try:
+            await asyncio.wait_for(ws.wait_closed(), timeout=PAIRING_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            await ws.close(code=WS_CLOSE_PAIRING_TIMEOUT, reason="pairing timeout")
+    finally:
+        # Whatever ended it (an answer, a timeout, the device leaving, HiroServer gone), the try no longer counts
+        # against the cap: a try left behind would have blocked pairing for good.
         async with _pairing_lock:
             _pairing_pending.pop(request_id, None)
-        await ws.close(code=WS_CLOSE_PAIRING_TIMEOUT, reason="pairing timeout")
 
 
 async def _handle_pairing_response_from_desktop(msg: dict[str, object]) -> None:
@@ -695,6 +737,16 @@ async def _set_allowed_devices(msg: dict[str, object]) -> None:
             log.debug("Could not close the removed device's socket — already gone", device_id=did, error=str(exc))
 
 
+async def _refuse_device(ws: ServerConnection, reason: str) -> None:
+    """Tell a device why it is refused before the socket closes (``auth_failed``): the app then stops retrying and
+    asks to pair again. With only the close, it took the refusal for a dropped line and retried forever (Ground B
+    phase 2)."""
+    try:
+        await ws.send(json.dumps({"type": "auth_failed", "reason": reason}))
+    except websockets.ConnectionClosed:
+        pass  # gone already: the close that follows is all it gets
+
+
 async def handle_connection(ws: ServerConnection) -> None:
     """Handle a single WebSocket connection lifetime."""
     nonce = generate_nonce()
@@ -738,12 +790,15 @@ async def handle_connection(ws: ServerConnection) -> None:
         # Record auth errors for desktop role so the dashboard can surface them.
         if first_msg.get("auth_mode") == AUTH_ROLE_DESKTOP:
             _write_auth_error(reason)
+        else:
+            await _refuse_device(ws, reason)
         await ws.close(code=WS_CLOSE_AUTH_FAILED, reason=reason[:WS_REASON_MAX_LENGTH])
         return
 
     if role == AUTH_ROLE_DEVICE and _allowed_devices is not None and device_id not in _allowed_devices:
-        # Its pass is still signed, but HiroServer no longer lists it: it was removed in the admin.
+        # Its pass is still signed, but HiroServer no longer lists it: removed in the admin, or unused past its pass.
         log.warning(f"⚠️ Auth rejected — {handshake_name or device_id} · device no longer paired", device_id=device_id)
+        await _refuse_device(ws, "device no longer paired")
         await ws.close(code=WS_CLOSE_AUTH_FAILED, reason="device no longer paired")
         return
 

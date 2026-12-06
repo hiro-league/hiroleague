@@ -68,6 +68,8 @@ class ApprovedDevice(BaseModel):
     device_name: str | None = None
     # Permissions phase 3: the person it belongs to; it shows and writes only that person's conversations
     person_id: str = ""
+    # When it last spoke to the core: its pass was renewed then (renew_device_pass)
+    last_seen_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +164,11 @@ def load_approved_devices(workspace_path: Path) -> list[ApprovedDevice]:
                         metadata=json.loads(row["metadata"] or "{}"),
                         device_name=row["device_name"] or None,
                         person_id=row["person_id"] or "",
+                        last_seen_at=(
+                            datetime.fromisoformat(row["last_seen_at"])
+                            if row["last_seen_at"]
+                            else None
+                        ),
                     )
                 )
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
@@ -181,8 +188,9 @@ def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -
         for device in devices:
             conn.execute(
                 """
-                INSERT INTO devices (device_id, device_public_key, paired_at, expires_at, metadata, device_name, person_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO devices (device_id, device_public_key, paired_at, expires_at, metadata, device_name, person_id,
+                                     last_seen_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     device.device_id,
@@ -192,6 +200,7 @@ def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -
                     json.dumps(device.metadata),
                     device.device_name,
                     device.person_id,
+                    utc_iso(device.last_seen_at) if device.last_seen_at else None,
                 ),
             )
         conn.commit()
@@ -240,6 +249,30 @@ def revoke_approved_device(workspace_path: Path, device_id: str) -> bool:
     if removed:
         _devices_changed(workspace_path)
     return removed
+
+
+def renew_device_pass(workspace_path: Path, device_id: str, days: int, now: datetime | None = None) -> datetime | None:
+    """A paired device spoke to the core: its pass now ends ``days`` from now, and it was last seen now.
+
+    A phone's pass is renewed while it is used (Ground B, Q3): a phone in use never runs out, a copy nobody uses
+    still stops by itself, and removing a phone in the admin cuts it off at once. A device whose pass already ended,
+    or that isn't paired, isn't renewed: it must pair again. Returns the new end, or None when nothing was renewed."""
+    current = now or datetime.now(UTC)
+    ends = current + timedelta(days=days)
+    ensure_db(workspace_path)
+    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+        row = conn.execute("SELECT expires_at FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+        if row is None:
+            return None
+        # Compared as times, not as text: a stored time may carry fractions of a second.
+        if row[0] and datetime.fromisoformat(row[0]) <= current:
+            return None
+        conn.execute(
+            "UPDATE devices SET expires_at = ?, last_seen_at = ? WHERE device_id = ?",
+            (utc_iso(ends), utc_iso(current), device_id),
+        )
+        conn.commit()
+    return ends
 
 
 def paired_device_ids(workspace_path: Path) -> set[str]:

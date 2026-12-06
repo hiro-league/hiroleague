@@ -72,7 +72,11 @@ export function createLogsPageController(opts: { prefs: LogsPreferences }) {
           paired_at: '',
           expires_at: null,
           person_id: '',
-          person_name: ''
+          person_name: '',
+          last_seen_at: null,
+          connections: 0,
+          addresses: [],
+          elsewhere: false
         });
       }
     }

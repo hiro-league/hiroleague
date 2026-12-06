@@ -11,6 +11,7 @@ CLI, Agent, HTTP, Admin UI, and WebSocket requests.
 
 from __future__ import annotations
 
+import asyncio
 from time import perf_counter
 from typing import Any, Final
 
@@ -24,6 +25,7 @@ from ..domain.blob_store import (
 )
 from ..domain.character import resolve_character_photo_file_for_http
 from ..domain.files_resolver import resolve_blob_id_with_kind
+from ..domain.pairing import revoke_approved_device
 from ..tools.character import CharacterListTool
 from ..tools.conversation import (
     ConversationChannelClearMessagesTool,
@@ -61,6 +63,11 @@ from .whatsapp_for_extensions import WHATSAPP_REQUEST_HANDLERS
 log = Logger.get("REQUEST")
 
 
+# The most messages one messages.history answers: the app asks for 50 a page, and a request with no limit read a
+# whole conversation in one go (Ground B phase 2).
+HISTORY_PAGE_MAX = 200
+
+
 def _own_conversation(ctx: RequestContext, channel_id: int) -> None:
     """A device asks only about its person's conversations (Permissions phase 3): another's answers as not found."""
     from ..domain.conversation_channel import _get_channel_by_id
@@ -76,7 +83,8 @@ def _own_conversation(ctx: RequestContext, channel_id: int) -> None:
 async def handle_channels_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     del params
     tool = ConversationChannelListTool()
-    result = tool.execute(workspace_path=ctx.workspace_path)
+    # In a thread: the database read would hold up the core's loop (Ground B phase 2)
+    result = await asyncio.to_thread(tool.execute, workspace_path=ctx.workspace_path)
     own = ctx.own_user()
     # A device lists its person's conversations only, whatever their reach (Permissions phase 3)
     channels = [c for c in result.channels if own is None or c.get("user_id") == own]
@@ -97,10 +105,10 @@ async def handle_channels_clear_messages(params: dict[str, Any], ctx: RequestCon
     channel_id = params.get("channel_id")
     if channel_id is None:
         raise ValueError("channel_id is required")
-    _own_conversation(ctx, int(channel_id))
+    await asyncio.to_thread(_own_conversation, ctx, int(channel_id))
     started = perf_counter()
     tool = ConversationChannelClearMessagesTool()
-    result = tool.execute(channel_id=int(channel_id), workspace_path=ctx.workspace_path)
+    result = await asyncio.to_thread(tool.execute, channel_id=int(channel_id), workspace_path=ctx.workspace_path)
     log.info(
         "⬇️ Mutation — request:channels.clear_messages",
         channel_id=result.channel_id,
@@ -114,14 +122,20 @@ async def handle_messages_history(params: dict[str, Any], ctx: RequestContext) -
     channel_id = params.get("channel_id")
     if channel_id is None:
         raise ValueError("channel_id is required")
-    _own_conversation(ctx, int(channel_id))
+    await asyncio.to_thread(_own_conversation, ctx, int(channel_id))
     started = perf_counter()
     tool = MessageHistoryTool()
-    result = tool.execute(
+    try:
+        limit = max(1, min(int(params.get("limit") or 50), HISTORY_PAGE_MAX))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("limit must be a number") from exc
+    # In a thread: the history read would hold up the core's loop (Ground B phase 2)
+    result = await asyncio.to_thread(
+        tool.execute,
         channel_id=int(channel_id),
         after=params.get("after"),
         after_id=params.get("after_id"),
-        limit=params.get("limit", 50),
+        limit=limit,
         workspace_path=ctx.workspace_path,
     )
     # Count items whose body is a logical reference (current case: only
@@ -150,7 +164,7 @@ async def handle_messages_history(params: dict[str, Any], ctx: RequestContext) -
 async def handle_policy_get(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     del params
     tool = PolicyGetTool()
-    result = tool.execute(workspace_path=ctx.workspace_path)
+    result = await asyncio.to_thread(tool.execute, workspace_path=ctx.workspace_path)
     payload = dict(result.snapshot)
     versions = ctx.resource_versions
     if versions is not None:
@@ -165,6 +179,23 @@ async def handle_policy_get(params: dict[str, Any], ctx: RequestContext) -> dict
 
 async def handle_characters_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     del params
+    # In a thread: the list and each photo's id read the disk (Ground B phase 2)
+    rows_out = await asyncio.to_thread(_characters_with_photos, ctx)
+    payload: dict[str, Any] = {"characters": rows_out}
+    versions = ctx.resource_versions
+    if versions is not None:
+        payload["resource_sync_version"] = versions.get("characters")
+    log.fineinfo(
+        "Resource served — request:characters.list",
+        count=len(rows_out),
+        version=payload.get("resource_sync_version"),
+    )
+    return payload
+
+
+def _characters_with_photos(ctx: RequestContext) -> list[dict[str, Any]]:
+    """The characters, each with its photo's ref, blob id and media type (the photo's hash is remembered while the
+    file is unchanged, ``blob_store``)."""
     tool = CharacterListTool()
     result = tool.execute(workspace=ctx.server_ctx.workspace_name)
     rows_out: list[dict[str, Any]] = []
@@ -181,16 +212,7 @@ async def handle_characters_list(params: dict[str, Any], ctx: RequestContext) ->
                 r["photo_blob_id"] = None
                 r["photo_media_type"] = None
         rows_out.append(r)
-    payload: dict[str, Any] = {"characters": rows_out}
-    versions = ctx.resource_versions
-    if versions is not None:
-        payload["resource_sync_version"] = versions.get("characters")
-    log.fineinfo(
-        "Resource served — request:characters.list",
-        count=len(rows_out),
-        version=payload.get("resource_sync_version"),
-    )
-    return payload
+    return rows_out
 
 
 async def handle_files_head(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
@@ -204,7 +226,8 @@ async def handle_files_head(params: dict[str, Any], ctx: RequestContext) -> dict
         None,
     )
     try:
-        meta = tool.execute(
+        meta = await asyncio.to_thread(
+            tool.execute,
             ref=ref.strip(),
             workspace_path=ctx.workspace_path,
             requesting_device_id=requesting_device_id,
@@ -288,7 +311,9 @@ async def handle_files_get(params: dict[str, Any], ctx: RequestContext) -> None:
         None,
     )
     try:
-        path, media_type, kind, detail = resolve_blob_id_with_kind(
+        # In a thread: it reads the database and may hash photos (Ground B phase 2)
+        path, media_type, kind, detail = await asyncio.to_thread(
+            resolve_blob_id_with_kind,
             ctx.workspace_path,
             blob_id,
             requesting_device_id=requesting_device_id,
@@ -296,7 +321,7 @@ async def handle_files_get(params: dict[str, Any], ctx: RequestContext) -> None:
     except FileNotFoundError as exc:
         # Another person's file answers as not found, as a missing one (Permissions phase 3)
         raise RequestRefused("not_found", "No such file.") from exc
-    size = path.stat().st_size
+    size = (await asyncio.to_thread(path.stat)).st_size
     chunk_count = chunk_count_for_size(size, DEFAULT_CHUNK_SIZE)
     label, label_extras = _human_label_for_file(kind, media_type, detail)
     # Demoted to fineinfo: the stream_sender completion line below carries
@@ -335,6 +360,20 @@ async def handle_files_get(params: dict[str, Any], ctx: RequestContext) -> None:
     await emit(terminal)
 
 
+async def handle_device_unpair(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """A phone removes its own pairing (the app's Disconnect): the core stops listing it, and the gateway cuts it off.
+    Before, Disconnect cleared only the phone's key and the core still listed the phone (Ground B phase 2). Only the
+    device that asks is removed: the gateway proved who it is."""
+    del params
+    device_id = getattr(getattr(ctx.msg, "routing", None), "sender_id", None) or ""
+    if not device_id:
+        raise RequestRefused("not_found", "No device to remove.")
+    removed = await asyncio.to_thread(revoke_approved_device, ctx.workspace_path, device_id)
+    if removed:
+        log.info("📴 Device removed itself — it disconnected from the core", device_id=device_id)
+    return {"removed": removed}
+
+
 async def handle_core_info(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     """The core's name and version — an extension's first call (Phase 3's test call)."""
     del params
@@ -365,6 +404,7 @@ DEVICE_RIGHTS: Final[dict[str, DeviceRight]] = {
     "policy.get": _TALK,
     METHOD_CORE_INFO: ANY_DEVICE,
     "logs.report": ANY_DEVICE,  # the device app's own problems
+    "device.unpair": ANY_DEVICE,  # a device removes its own pairing
 }
 
 # (method, handler, who may call it). The app's methods stay devices only: a
@@ -377,6 +417,7 @@ _REGISTERED_HANDLERS: Final[tuple[tuple[str, Any, frozenset[str]], ...]] = (
     ("files.get", handle_files_get, DEVICES_ONLY),
     ("messages.history", handle_messages_history, DEVICES_ONLY),
     ("policy.get", handle_policy_get, DEVICES_ONLY),
+    ("device.unpair", handle_device_unpair, DEVICES_ONLY),
     (METHOD_CORE_INFO, handle_core_info, ALL_CALLERS),
     # Phase 4: an extension's WhatsApp messages go out through the core (extensions only).
     *WHATSAPP_REQUEST_HANDLERS,

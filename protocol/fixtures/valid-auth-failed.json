@@ -1,0 +1,4 @@
+{
+  "type": "auth_failed",
+  "reason": "device no longer paired"
+}

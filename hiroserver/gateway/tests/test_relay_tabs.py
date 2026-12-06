@@ -14,9 +14,10 @@ from hirogateway import relay
 
 
 class _Socket:
-    def __init__(self) -> None:
+    def __init__(self, address: str = "192.168.1.20") -> None:
         self.sent: list[dict] = []
         self.closed: tuple[int, str] | None = None
+        self.remote_address = (address, 50000)
 
     async def send(self, text: str) -> None:
         self.sent.append(json.loads(text))
@@ -63,7 +64,9 @@ def test_two_tabs_both_get_every_reply_and_the_core_hears_one_connection(server:
     assert tab_b.closed is None
     assert [f["payload"]["routing"]["id"] for f in tab_a.sent] == [REPLY_ID]
     assert [f["payload"]["routing"]["id"] for f in tab_b.sent] == [REPLY_ID]
-    assert _events(server) == ["device_connected"]  # once, at the first tab
+    # "connected" once, at the first tab; the second tab is a change of its connections (Ground B phase 2)
+    assert _events(server) == ["device_connected", "device_connections"]
+    assert server.sent[-1]["connections"] == 2 and server.sent[-1]["addresses"] == ["192.168.1.20"]
 
 
 def test_the_core_hears_gone_only_when_the_last_tab_closes(server: _Socket) -> None:
@@ -79,9 +82,12 @@ def test_the_core_hears_gone_only_when_the_last_tab_closes(server: _Socket) -> N
         return after_first
 
     after_first = asyncio.run(scenario())
-    assert after_first == ["device_connected"]  # one tab left: still connected
+    # one tab left: still connected, now with one connection
+    assert after_first == ["device_connected", "device_connections", "device_connections"]
+    assert server.sent[2]["connections"] == 1
     assert tab_a.sent == [] and len(tab_b.sent) == 1  # the closed tab gets nothing
-    assert _events(server) == ["device_connected", "device_disconnected"]
+    assert _events(server)[-1] == "device_disconnected"
+    assert _events(server).count("device_disconnected") == 1
     assert "web-1" not in relay._registry and "web-1" not in relay._device_roles
 
 
@@ -101,7 +107,7 @@ def test_a_reconnect_shows_each_reply_once_on_each_socket(server: _Socket) -> No
     asyncio.run(scenario())
     assert [f["payload"]["routing"]["id"] for f in old.sent] == [REPLY_ID]
     assert [f["payload"]["routing"]["id"] for f in new.sent] == [REPLY_ID, REPLY_ID]
-    assert _events(server) == ["device_connected"]
+    assert "device_disconnected" not in _events(server)
 
 
 def test_the_cores_own_connection_stays_one(server: _Socket) -> None:
@@ -121,3 +127,18 @@ def test_a_device_removed_in_the_admin_loses_every_tab(server: _Socket) -> None:
 
     asyncio.run(scenario())
     assert tab_a.closed is not None and tab_b.closed is not None
+
+
+def test_a_copy_from_another_place_is_told_with_both_addresses(server: _Socket) -> None:
+    """A copy of a device's key connecting from elsewhere (Ground B phase 2): the core hears both addresses, and warns
+    of it; before, the gateway let the copy in with only an info line of its own."""
+    phone, copy = _Socket("192.168.1.20"), _Socket("10.0.0.7")
+
+    async def scenario() -> None:
+        await relay.register("phone-1", phone, role=AUTH_ROLE_DEVICE)
+        await relay.register("phone-1", copy, role=AUTH_ROLE_DEVICE)
+
+    asyncio.run(scenario())
+    told = [f for f in server.sent if f.get("type") == "device_connections"]
+    assert told[-1]["connections"] == 2
+    assert told[-1]["addresses"] == ["10.0.0.7", "192.168.1.20"]

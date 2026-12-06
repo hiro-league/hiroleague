@@ -9,6 +9,14 @@ export type DeviceRow = {
   person_id: string;
   /** Their name, "" when they aren't in the family list. */
   person_name: string;
+  /** When it last spoke to the core (its pass was renewed then); null until it does. */
+  last_seen_at: string | null;
+  /** Its open connections through the gateway now (0 when it isn't connected). */
+  connections: number;
+  /** The addresses those connections come from. */
+  addresses: string[];
+  /** Connections from more than one address: a copy of its key may be in use elsewhere (the core decides). */
+  elsewhere: boolean;
 };
 
 export type DevicePairingData = {

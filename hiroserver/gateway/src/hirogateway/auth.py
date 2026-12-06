@@ -9,7 +9,6 @@ from hiro_commons.attestation import verify_device_attestation
 from hiro_commons.keys import load_public_key_b64, public_key_to_b64
 from hiro_commons.log import Logger
 from hiro_commons.signing import verify_signature
-from hiro_commons.timestamps import utc_now
 
 log = Logger.get("GATEWAY")
 
@@ -59,8 +58,9 @@ class GatewayAuthManager:
         except ValueError as exc:
             return AuthResult(ok=False, reason=str(exc))
 
-        if attestation.expires_at <= utc_now():
-            return AuthResult(ok=False, reason="attestation expired")
+        # The pass's signed end date isn't checked here: HiroServer renews a phone's pass while it is used (Ground B
+        # phase 2) and sends the paired devices it still lists (``allowed_devices``), which that renewal decides. The
+        # signature proves the core paired this device; the list says it still may connect.
 
         try:
             device_key = load_public_key_b64(attestation.device_public_key_b64)

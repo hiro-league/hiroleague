@@ -13,10 +13,25 @@ from typing import Iterator
 # Default raw chunk size — matches docs/file-communication-implementation.md §5.5.
 DEFAULT_CHUNK_SIZE: int = 49152
 
+# A file's hash, remembered while the file is unchanged: (resolved path, size, mtime_ns) -> hex. Every phone's
+# characters.list hashed every character photo, and files.get hashed photos until one matched, on every call
+# (Ground B phase 2). A file changed on disk gets a new size or time, so it is hashed again.
+_HASHES: dict[tuple[str, int, int], str] = {}
+_HASHES_KEPT = 512
+
 
 def sha256_hex_of_file(path: Path) -> str:
-    """Return lowercase hex sha256 of file contents."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Return lowercase hex sha256 of file contents (remembered while the file is unchanged)."""
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    known = _HASHES.get(key)
+    if known is not None:
+        return known
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if len(_HASHES) >= _HASHES_KEPT:
+        _HASHES.clear()  # a simple bound: the few files phones ask for are hashed again once
+    _HASHES[key] = digest
+    return digest
 
 
 def sha256_hex_of_bytes(data: bytes) -> str:

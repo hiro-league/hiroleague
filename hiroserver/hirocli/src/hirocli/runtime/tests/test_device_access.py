@@ -59,9 +59,10 @@ def test_pairing_and_removing_a_device_say_so(tmp_path: Path, monkeypatch) -> No
 def test_the_core_refuses_a_frame_from_a_device_no_longer_paired(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(pairing, "get_domain_event_bus", _Bus)
     upsert_approved_device(tmp_path, _device("mobile-a"))
+    renewed: list[str] = []
     ctx = SimpleNamespace(
         workspace_path=tmp_path, config=Config(), device_names=SimpleNamespace(resolve=lambda device_id: device_id),
-        device_targeting=DeviceTargeting(tmp_path),
+        device_targeting=DeviceTargeting(tmp_path), device_passes=SimpleNamespace(seen=renewed.append),
     )
     manager = ExtensionManager(ctx, None)  # type: ignore[arg-type]
     chat: list[str] = []
@@ -82,6 +83,7 @@ def test_the_core_refuses_a_frame_from_a_device_no_longer_paired(tmp_path: Path,
     relayed("devices", "mobile-gone")
     relayed("whatsapp", "someone")  # other channels have their own senders
     assert chat == ["mobile-a", "someone"]
+    assert renewed == ["mobile-a"]  # a paired device that speaks keeps its pass (Ground B phase 2)
 
 
 def test_the_gateway_hears_the_paired_devices(tmp_path: Path, monkeypatch) -> None:

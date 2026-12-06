@@ -39,7 +39,8 @@ async def send_file_as_stream(
     opaque ids (blob_id, msg_id, device_id) are appended last per the
     Human-first logging rule.
     """
-    chunks = list(iter_file_chunks(file_path, chunk_size))
+    # Read in a thread: a voice note or a photo is megabytes, and the core's loop serves everyone else meanwhile.
+    chunks = await asyncio.to_thread(lambda: list(iter_file_chunks(file_path, chunk_size)))
     if not chunks:
         chunks = [b""]
     total = len(chunks)

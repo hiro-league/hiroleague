@@ -8,10 +8,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin.features.devices.service import Asker, DeviceService
+from hirocli.admin.features.devices.service import Asker, DeviceService, with_links
 from hirocli.domain.talkers import is_owner
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, _api_list
+from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id
 from hirocli.qr_rendering import render_qr_svg
 
 devices_router = APIRouter()
@@ -35,11 +36,17 @@ class DevicePersonRequest(BaseModel):
 
 
 @devices_router.get("/devices")
-async def list_devices(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_devices(workspace_id: SelectedWorkspaceIdDep, request: Request) -> Any:
     result = await run_in_threadpool(
         DeviceService().list_devices,
         workspace_id,
     )
+    if result.ok and result.data is not None:
+        ctx = getattr(request.app.state, "ctx", None)
+        # Only the workspace this core runs has its devices' connections known here
+        hosted = ctx is not None and workspace_id == _hosting_workspace_id()
+        links = getattr(ctx, "device_links", {}) if hosted else {}
+        result.data[:] = [with_links(device, links.get(device["device_id"])) for device in result.data]
     return _api_list(result)
 
 

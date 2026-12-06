@@ -34,11 +34,14 @@ import json
 import logging
 import sqlite3
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
 
+from hiro_commons.constants.domain import DEFAULT_ATTESTATION_EXPIRY_DAYS
 from hiro_commons.constants.storage import DB_DIR, WORKSPACE_DB_FILENAME
+from hiro_commons.timestamps import utc_iso
 
 from .core_features import CORE_SOURCE, every_core_key
 
@@ -325,6 +328,9 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     # Permissions phase 3: the person the device belongs to (a device several people use belongs to a person made
     # for it). "" only before phase 3's first start, which makes those devices the owner's.
     ("devices", "person_id",         "TEXT NOT NULL DEFAULT ''"),
+    # When the device last spoke to the core (its pass is renewed then, domain/pairing.py); the Devices page shows it.
+    # NULL until it does.
+    ("devices", "last_seen_at",      "TEXT"),
     # channel_plugins
     ("channel_plugins", "enabled",       "INTEGER NOT NULL DEFAULT 1"),
     ("channel_plugins", "command",       "TEXT NOT NULL DEFAULT '[]'"),
@@ -586,6 +592,22 @@ def _give_core_to_admin_roles(conn: sqlite3.Connection) -> list[str]:
     return given
 
 
+def _renew_every_device_pass(conn: sqlite3.Connection) -> int:
+    """Once, when the devices table gains ``last_seen_at``: a phone's pass used to end 30 days after pairing, with
+    nothing to renew it, so every phone paired longer ago is refused. Now the pass is renewed each time the phone
+    speaks to the core; this gives every phone still paired a fresh pass to start from (removing a phone deletes its
+    row, so every row left is one the owner kept). Returns how many devices were renewed."""
+    ends = utc_iso(datetime.now(UTC) + timedelta(days=DEFAULT_ATTESTATION_EXPIRY_DAYS))
+    cur = conn.execute("UPDATE devices SET expires_at = ?", (ends,))
+    return max(cur.rowcount, 0)
+
+
+def _lacks_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
+    """True when ``table`` exists without ``column`` (a table not made yet lacks nothing)."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    return bool(columns) and column not in columns
+
+
 def _give_devices_to_owner(conn: sqlite3.Connection) -> int:
     """Permissions phase 3: every paired device that belongs to nobody becomes the owner's (the first person who holds
     Owner), as every conversation made before phase 3 is. A device paired since always names its person, so this
@@ -661,7 +683,9 @@ def ensure_db(workspace_path: Path) -> None:
         use_wal(conn)
         for ddl in _DDL:
             conn.execute(ddl)
+        passes_renew_once = _lacks_column(conn, "devices", "last_seen_at")
         _add_missing_columns(conn)
+        renewed = _renew_every_device_pass(conn) if passes_renew_once else 0
         copied = _copy_into_extension_records(conn)
         _add_missing_columns(conn)
         filled = _fill_person_roles(conn)
@@ -669,6 +693,8 @@ def ensure_db(workspace_path: Path) -> None:
         devices = _give_devices_to_owner(conn)
     finally:
         conn.close()
+    if renewed:
+        _log.info("Devices: %d paired device(s) got a fresh pass, renewed from now on each time they connect", renewed)
     if devices:
         _log.info("Devices: %d paired device(s) now belong to the owner (Permissions phase 3)", devices)
     if given:

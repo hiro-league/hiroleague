@@ -22,7 +22,11 @@ const device = (device_id: string, person_id: string): DeviceRow => ({
   paired_at: '',
   expires_at: null,
   person_id,
-  person_name: ''
+  person_name: '',
+  last_seen_at: null,
+  connections: 0,
+  addresses: [],
+  elsewhere: false
 });
 
 describe('device-people', () => {

@@ -8,6 +8,8 @@
   import DevicePairingDialog from '../dialogs/DevicePairingDialog.svelte';
   import DeviceRevokeDialog from '../dialogs/DeviceRevokeDialog.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
+  import StatusDot from '$kit/ui/status-dot.svelte';
+  import { dateTime } from '$kit/format/time';
   import type { DeviceOwners } from '../state/device-owners.svelte';
   import { formatDeviceTimestamp } from '../shared/devices-format';
   import type { DevicesController } from '../state/devices-controller.svelte';
@@ -15,7 +17,7 @@
   // Permissions phase 3: whose each device is (`owners`)
   let { ctrl, owners }: { ctrl: DevicesController; owners: DeviceOwners } = $props();
 
-  const DEVICE_GRID = '180px 200px 1.2fr 190px 190px 110px';
+  const DEVICE_GRID = '180px 200px 1.2fr 190px 190px 200px 110px';
   // ResourceView's shape: nothing to show yet reads as loading / failed; rows already held stay up while it reloads.
   const view = $derived({
     data: ctrl.rows.length || !(ctrl.loading || ctrl.error) ? ctrl.rows : null,
@@ -65,13 +67,14 @@
       quiet
     >
       {#snippet children()}
-        <TableShell layout="grid" minWidth={920} gridColumns={DEVICE_GRID} stickyHead>
+        <TableShell layout="grid" minWidth={1120} gridColumns={DEVICE_GRID} stickyHead>
           {#snippet headRow()}
             <span>Name</span>
             <span>Person</span>
             <span>Device ID</span>
             <span>Paired</span>
             <span>Expires</span>
+            <span>Last seen</span>
             <span>Actions</span>
           {/snippet}
           {#snippet body()}
@@ -103,6 +106,24 @@
                 </span>
                 <span class="truncate text-xs text-muted-foreground">
                   {formatDeviceTimestamp(row.expires_at)}
+                </span>
+                <!-- Ground B phase 2: when it last spoke, its connections now, and a warning when they come from
+                     more than one place (a copy of its key) -->
+                <span class="grid min-w-0 gap-0.5 text-xs">
+                  <span class="truncate text-muted-foreground">
+                    {row.last_seen_at ? dateTime(row.last_seen_at) : 'Not yet'}
+                  </span>
+                  {#if row.elsewhere}
+                    <span class="flex items-center gap-1.5 text-warning" title={row.addresses.join(', ')}>
+                      <StatusDot tone="warn" size="xs" />
+                      Connected from {row.addresses.length} places
+                    </span>
+                  {:else if row.connections > 0}
+                    <span class="flex items-center gap-1.5 text-muted-foreground">
+                      <StatusDot tone="ok" size="xs" />
+                      Connected{row.connections > 1 ? ` · ${row.connections}` : ''}
+                    </span>
+                  {/if}
                 </span>
                 <span class="flex justify-end">
                   <Button
