@@ -226,6 +226,32 @@ def test_done_just_after_it_was_brought_up_is_for_that_one(ws: Path) -> None:
     assert len(_records(ws, r.id, "next_time")) == 1  # it didn't move on again
 
 
+def test_done_late_at_night_is_for_the_time_brought_up_that_day_not_the_coming_one(ws: Path) -> None:
+    """Mind A review: "took my pill earlier" at 12:31 AM closed the coming 8 AM pill, the nearer one, and left the
+    one brought up that day with no done. Outside the coming time's part of its day, the last one is done."""
+    coming = (utc_now() + timedelta(hours=12)).replace(second=0, microsecond=0)
+    local = coming.astimezone()
+    r = _add(ws, date=local.date().isoformat(), time=local.strftime("%H:%M"), repeat=Repeat(unit="day"))
+    earlier = coming - timedelta(days=1)
+    with sqlite3.connect(str(data_db_path(ws))) as conn:  # as the keeper leaves it when it moved on from that one
+        conn.execute("INSERT INTO reminder_records (reminder_id, what, moment, by_whom, detail, created_at) "
+                     "VALUES (?, 'next_time', ?, 'keeper', '', ?)", (r.id, store.stamp(earlier), utc_iso(utc_now())))
+        conn.commit()
+    store.close(ws, r.id, "done", by_whom="hiro")
+    assert [x.moment for x in _records(ws, r.id, "done_once")] == [store.stamp(earlier)]
+
+
+def test_a_moments_part_of_the_day_is_the_night_before_until_the_morning_starts() -> None:
+    from hirocli.domain.reminders import _part_at
+
+    parts = {"morning": "06:00", "afternoon": "12:00", "evening": "17:00", "night": "21:00"}
+    day = datetime(2026, 12, 7).astimezone()
+    assert _part_at(day.replace(hour=0, minute=31), parts) == ("2026-12-06", "night")
+    assert _part_at(day.replace(hour=7, minute=50), parts) == _part_at(day.replace(hour=8), parts) == ("2026-12-07",
+                                                                                                         "morning")
+    assert _part_at(day.replace(hour=21), parts) == ("2026-12-07", "night")
+
+
 def test_one_counted_from_when_it_was_done_waits_for_done(ws: Path) -> None:
     tomorrow = _today() + timedelta(days=1)
     r = _add(ws, "AC filter", date=tomorrow.isoformat(), time="10:00",

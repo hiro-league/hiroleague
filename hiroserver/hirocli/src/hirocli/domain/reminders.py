@@ -584,9 +584,11 @@ def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Re
 
 
 def _done_once_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str], by_whom: str) -> None:
-    """Record a repeating reminder done for one of its times, inside the caller's transaction: the nearer of its
-    current time and the one it last moved on from (not yet done), so "took it" just after the morning's pill is
-    that pill's, and just before it is the coming one. A loose count in a week is done now."""
+    """Record a repeating reminder done for one of its times, inside the caller's transaction: the one it last moved
+    on from while that one has no done, unless now is already in the coming time's part of its day (the house's parts
+    of the day). So "took it" in the morning just before the morning's pill is the coming one, and "took it earlier"
+    late at night is the pill brought up that day, not tomorrow's (Mind A review: at 12:31 AM the nearer one was the
+    coming 8 AM). A loose count in a week is done now."""
     now = utc_now()
     main = its_time(r, parts)
     target = main
@@ -595,10 +597,20 @@ def _done_once_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str], 
                            "LIMIT 1", (r.id, NEXT_TIME)).fetchone()
         before = parse_iso8601_utc(row["moment"]) if row else None
         if before is not None and DONE_ONCE not in _marks_in(conn, r.id).get(stamp(before), set()) \
-                and abs(now - before) < abs(main - now):
+                and not (now < main and _part_at(now, parts) == _part_at(main, parts)):
             target = before
     at = target or now
     _record(conn, r.id, DONE_ONCE, by_whom, day_words(at) if target else "", moment=stamp(at))
+
+
+def _part_at(moment: datetime, parts: dict[str, str]) -> tuple[str, str]:
+    """The house day and part of the day a moment falls in; before the first part starts it is the night before."""
+    local = moment.astimezone()
+    clock = local.strftime("%H:%M")
+    started = [name for name, start in sorted(parts.items(), key=lambda kv: kv[1]) if start <= clock]
+    if not started:
+        return (local.date() - timedelta(days=1)).isoformat(), max(parts, key=lambda name: parts[name])
+    return local.date().isoformat(), started[-1]
 
 
 def day_words(moment: datetime) -> str:
