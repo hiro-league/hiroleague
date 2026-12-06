@@ -133,7 +133,7 @@ def test_apply_sets_chat_default_only(
     # Phase 7b step 5: a hiro-chat AI profile with the chat preset tuning, picked for Hiro's chat.
     assert prefs.llm.chat_profile == "hiro-chat"
     profile = prefs.ai.profiles["hiro-chat"]
-    assert (profile.model, profile.preset, profile.temperature, profile.max_tokens) == ("a:chat1", "chat", 0.3, 2048)
+    assert (profile.model, profile.preset, profile.temperature, profile.max_tokens) == ("a:chat1", "chat", 0.3, 8192)
 
 
 def test_onboarding_defaults_are_saved_through_the_preferences_one_writer(
