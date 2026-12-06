@@ -169,6 +169,9 @@ def _load_service_secrets() -> None:
     except EnvFileError as exc:
         log.error("❌ The service's secrets file can't be read — the server stops", path=path, reason=str(exc))
         raise SystemExit(1) from exc
+    from hirocli.runtime import service_secrets
+
+    service_secrets.LOADED.update(names)  # kept from the channel plugins' environment
     log.info("🔑 Service secrets loaded", path=path, count=len(names), names=sorted(names))
 
 
