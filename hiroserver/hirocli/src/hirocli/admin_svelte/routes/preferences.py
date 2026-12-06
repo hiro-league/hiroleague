@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.schemas import PreferencesPatchRequest
+from hirocli.domain.features import owner_off
 from hirocli.domain.preferences import (
     PREFERENCE_SECTIONS,
     PROMPT_DEFAULTS,
@@ -92,25 +93,36 @@ class HiroToolView(BaseModel):
     help: str
     # "always": used with agent tools on or off; "with_tools": only while the main tools switch is on
     available: str
-    # Not switched off in the saved settings (chat.tools_off)
+    # Not switched off in the saved settings (chat.tools_off); for a tool that follows a feature, the feature is on
     on: bool
+    # The feature whose switch it follows (Settings → General → Features), "" when it has its own switch
+    follows: str = ""
 
 
-def hiro_tool_views(tools_off: list[str]) -> list[HiroToolView]:
-    """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on.
-    A tool of a feature the owner switches as a whole (reminders) has no switch of its own: it follows the feature's."""
+def _follows(tool: Any) -> str:
+    """The feature the owner switches as a whole that this tool belongs to (its right's feature), or ""."""
     from hirocli.domain.features import FEATURES
+
+    right = type(tool).right
+    spec = FEATURES.get(right.feature) if right is not None else None
+    return spec.id if spec is not None and spec.owner_switch else ""
+
+
+def hiro_tool_views(tools_off: list[str], features_off: frozenset[str] = frozenset()) -> list[HiroToolView]:
+    """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on.
+    A tool of a feature the owner switches as a whole (reminders) has no switch of its own: it is on with the feature."""
     from hirocli.tools import all_tools
 
     off = set(tools_off)
-    return [
-        HiroToolView(name=t.name, label=t.shown_as or t.name, help=t.shown_help,
-                     available=type(t).available_to_hiro, on=t.name not in off)
-        for t in sorted(all_tools(), key=lambda t: t.name)
-        if type(t).available_to_hiro != "never"
-        and not ((right := type(t).right) is not None and (spec := FEATURES.get(right.feature)) is not None
-                 and spec.owner_switch)
-    ]
+    views = []
+    for t in sorted(all_tools(), key=lambda t: t.name):
+        if type(t).available_to_hiro == "never":
+            continue
+        follows = _follows(t)
+        on = follows not in features_off if follows else t.name not in off
+        views.append(HiroToolView(name=t.name, label=t.shown_as or t.name, help=t.shown_help,
+                                  available=type(t).available_to_hiro, on=on, follows=follows))
+    return views
 
 
 @preferences_router.get("/preferences/hiro-tools", response_model=list[HiroToolView])
@@ -118,7 +130,8 @@ async def get_hiro_tools(request: Request, workspace_id: SelectedWorkspaceIdDep)
     """Hiro's tools for their switches. Each switch saves to ``chat.tools_off``."""
     try:
         runtime = _preferences_runtime(request, workspace_id)
-        return hiro_tool_views(list(runtime.current.chat.tools_off))
+        prefs = runtime.current
+        return hiro_tool_views(list(prefs.chat.tools_off), owner_off(prefs.features.off))
     except PreferencePathError as exc:
         return api_failure(str(exc))
 

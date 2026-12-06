@@ -62,6 +62,9 @@ def test_reminders_off_takes_hiros_reminders_tools_from_every_turn_the_owners_to
     offered = tools_offered(registry, _owner(ws), tools_enabled=False)
     assert "reminder_keep" not in offered and "reminder_find" not in offered
     assert "extension_state" in offered  # only the feature's tools go
+    # an old per-tool switch left in chat.tools_off counts for nothing: the feature's switch decides
+    _switch(ws)
+    assert "reminder_keep" in tools_offered(registry, _owner(ws), tools_enabled=False, tools_off=["reminder_keep"])
 
 
 def test_reminders_off_opens_no_reminders_route_and_no_page_for_anyone() -> None:
@@ -72,10 +75,12 @@ def test_reminders_off_opens_no_reminders_route_and_no_page_for_anyone() -> None
     assert rule_allows(owner, rule_for(ADMIN_RULES, "GET", "/api/logs/stories"), "GET")
 
 
-def test_a_switchable_features_tools_have_no_switch_of_their_own() -> None:
-    names = {v.name for v in hiro_tool_views([])}
-    assert "extension_state" in names
-    assert not names & {"reminder_keep", "reminder_find"}
+def test_a_switchable_features_tools_have_no_switch_of_their_own_and_are_on_with_it() -> None:
+    views = {v.name: v for v in hiro_tool_views(["reminder_keep"])}
+    assert views["extension_state"].follows == ""
+    assert views["reminder_keep"].follows == "reminders" and views["reminder_keep"].on  # its own switch counts for nothing
+    off = {v.name: v for v in hiro_tool_views([], frozenset({"reminders"}))}
+    assert not off["reminder_keep"].on and not off["reminder_find"].on and off["extension_state"].on
 
 
 def test_reminders_off_send_nothing_plan_nothing_and_switched_on_plan_again(

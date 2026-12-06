@@ -5,6 +5,7 @@
  * with. The reminder agent's AI profile and prompt stay on the Agent tab, beside Hiro's other jobs.
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
+import { switchedOff, switchedOffBanner } from '$lib/features/preferences/shared/feature-gates';
 import type { PrefTabManifest } from '$lib/features/preferences/widgets/manifest/manifest-types';
 
 export const REMINDERS_MANIFEST: PrefTabManifest = {
@@ -59,8 +60,16 @@ export const REMINDERS_MANIFEST: PrefTabManifest = {
       bodyId: PREFERENCES_SECTION_BODY_IDS.remindersWording,
       collapsible: true,
       body: [
-        { kind: 'toggle', path: 'reminders.wording' },
-        { kind: 'grid', fields: [{ kind: 'number', path: 'reminders.compare_count' }] }
+        // Dimmed while the owner has reminders switched off as a whole (General → Features)
+        {
+          kind: 'gated',
+          disabledWhen: switchedOff('reminders'),
+          banner: switchedOffBanner('reminders'),
+          fields: [
+            { kind: 'toggle', path: 'reminders.wording' },
+            { kind: 'grid', fields: [{ kind: 'number', path: 'reminders.compare_count' }] }
+          ]
+        }
       ]
     }
   ]

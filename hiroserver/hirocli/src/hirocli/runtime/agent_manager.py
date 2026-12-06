@@ -250,13 +250,22 @@ def tools_offered(
     kept to those its person may use."""
     if registry is None:
         return []
+    from ..domain.features import FEATURES
+
     off = frozenset(tools_off)
     return [
         t.name for t in registry.hiro_tools()
-        if t.name not in off
+        # a tool of a feature the owner switches as a whole has no switch of its own: the feature's counts (may_use)
+        if (t.name not in off or _follows_a_feature(t, FEATURES))
         and (tools_enabled or type(t).available_to_hiro == "always")
         and may_use(acting, t)
     ]
+
+
+def _follows_a_feature(tool: Any, features: dict[str, Any]) -> bool:
+    right = type(tool).right
+    spec = features.get(right.feature) if right is not None else None
+    return spec is not None and spec.owner_switch
 
 
 async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:

@@ -8,6 +8,7 @@
  * doesn't surface (see the manifest test's UNEXPOSED set).
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
+import { switchedOff, switchedOffBanner } from '$lib/features/preferences/shared/feature-gates';
 import type { WorkspacePreferences } from '$lib/api/preferences';
 import {
   manifestFieldPaths,
@@ -104,13 +105,21 @@ export const AGENT_MANIFEST: PrefTabManifest = {
       bodyId: PREFERENCES_SECTION_BODY_IDS.agentReminders,
       collapsible: true,
       body: [
-        { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'reminders.agent_profile' }] },
+        // Dimmed while the owner has reminders switched off as a whole (General → Features)
         {
-          kind: 'prompt',
-          path: 'reminders.agent_prompt',
-          hint: 'How the reminder agent writes a reminder from Hiro’s note, and tells a new reminder from one the person already has. Authored in Markdown.',
-          ariaLabel: 'Reminder agent prompt (markdown)',
-          editorLabel: 'Reminder agent prompt editor'
+          kind: 'gated',
+          disabledWhen: switchedOff('reminders'),
+          banner: switchedOffBanner('reminders'),
+          fields: [
+            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'reminders.agent_profile' }] },
+            {
+              kind: 'prompt',
+              path: 'reminders.agent_prompt',
+              hint: 'How the reminder agent writes a reminder from Hiro’s note, and tells a new reminder from one the person already has. Authored in Markdown.',
+              ariaLabel: 'Reminder agent prompt (markdown)',
+              editorLabel: 'Reminder agent prompt editor'
+            }
+          ]
         }
       ]
     },
