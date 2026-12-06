@@ -62,6 +62,16 @@ _SCENARIOS = (
 
 
 @pytest.fixture(autouse=True)
+def _fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The turn's context says the time: fixed, so the composed context's size stays the same run to run
+    from datetime import UTC, datetime
+
+    from hirocli.runtime.agent_graph.nodes import context
+
+    monkeypatch.setattr(context, "house_now", lambda: datetime(2026, 12, 6, 9, 5, tzinfo=UTC))
+
+
+@pytest.fixture(autouse=True)
 def _ledger_logger_setup() -> None:
     LedgerSink._opened.clear()
     Logger.set_level("INFO")

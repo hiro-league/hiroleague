@@ -33,7 +33,7 @@ path = "db/data.db"
 kind = "database"
 live = "copy"
 envs = "copy"
-why = "Hiro's chats: users, channels, messages and their attachments, and memory's ingest cursors"
+why = "Hiro's chats: users, channels, messages and their attachments, memory's ingest cursors, each person's reminders and their records, the scheduler's wake-ups and the permission gate's waiting list"
 
 [[item]]
 path = "db/knowledge.db"

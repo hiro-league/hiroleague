@@ -97,6 +97,157 @@ _DDL = [
         updated_at       TEXT NOT NULL DEFAULT ''
     )
     """,
+    # Hiro Row 1 - Mind A, plain reminders: what each person asked Hiro to remind them of (``domain/reminders.py``).
+    # One row per reminder, its person's chat user its owner: its words (``prompt``, written by the reminder agent)
+    # and its fields, which code reads. ``date``/``time`` are the house's wall clock (a reminder's day is the day as
+    # people mean it); every other moment is UTC. Kept until its person deletes it; a closed one stays.
+    """
+    CREATE TABLE IF NOT EXISTS reminders (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        title        TEXT NOT NULL DEFAULT '',
+        prompt       TEXT NOT NULL DEFAULT '',
+        about_person TEXT NOT NULL DEFAULT '',
+        place        TEXT NOT NULL DEFAULT '',
+        date         TEXT NOT NULL DEFAULT '',
+        time         TEXT NOT NULL DEFAULT '',
+        part_of_day  TEXT NOT NULL DEFAULT '',
+        deadline     TEXT NOT NULL DEFAULT '',
+        early_alerts TEXT NOT NULL DEFAULT '[]',
+        repeat       TEXT NOT NULL DEFAULT '',
+        importance   TEXT NOT NULL DEFAULT 'medium',
+        status       TEXT NOT NULL DEFAULT 'open',
+        asked_by     TEXT NOT NULL DEFAULT 'person',
+        follow_up    INTEGER NOT NULL DEFAULT 1,
+        next_look    TEXT NOT NULL DEFAULT '',
+        words_behind INTEGER NOT NULL DEFAULT 0,
+        check_in_at  TEXT NOT NULL DEFAULT '',
+        check_in_note TEXT NOT NULL DEFAULT '',
+        stays_worth  INTEGER NOT NULL DEFAULT 0,
+        aspects      TEXT NOT NULL DEFAULT '',
+        created_at   TEXT NOT NULL DEFAULT '',
+        updated_at   TEXT NOT NULL DEFAULT '',
+        closed_at    TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # What happened to one reminder at one of its moments (added, changed, done, dropped; later sent, failed, held,
+    # answered). A reminder and a moment together are a sending's id: at most one "sent" for each. Kept as long as
+    # its reminder.
+    """
+    CREATE TABLE IF NOT EXISTS reminder_records (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        reminder_id INTEGER NOT NULL REFERENCES reminders(id) ON DELETE CASCADE,
+        what        TEXT NOT NULL,
+        moment      TEXT NOT NULL DEFAULT '',
+        by_whom     TEXT NOT NULL DEFAULT '',
+        detail      TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # Hiro Row 1 - Mind A, the scheduler: the set times of every part that needs one (``domain/wake_ups.py``). One row
+    # per part and what it is for (unique together): its time (UTC), how often it repeats (seconds, 0 = once) and a
+    # version each change moves, so a run that ends removes it only when nobody set it again meanwhile. Kept until
+    # its work is recorded as done.
+    """
+    CREATE TABLE IF NOT EXISTS wake_ups (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        part        TEXT NOT NULL,
+        purpose     TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        every_s     INTEGER NOT NULL DEFAULT 0,
+        version     INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL DEFAULT '',
+        updated_at  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # Hiro Row 1 - Mind A, the permission gate's waiting list (``domain/held_events.py``): one event the gate holds,
+    # with its facts (JSON), the rule that held it, when it is judged again and when it loses its value. Its sending id
+    # is unique, so an event is held once. Kept until it passes or is dropped.
+    """
+    CREATE TABLE IF NOT EXISTS held_events (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        sending_id     TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        for_person     TEXT NOT NULL DEFAULT '',
+        event          TEXT NOT NULL DEFAULT '{}',
+        rule           TEXT NOT NULL DEFAULT '',
+        review_at      TEXT NOT NULL DEFAULT '',
+        loses_value_at TEXT NOT NULL DEFAULT '',
+        tries          INTEGER NOT NULL DEFAULT 0,
+        held_at        TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # Hiro Row 1 - Mind A, the Events page (``domain/mind_records.py`` writes, ``domain/mind_events.py`` reads): what
+    # Hiro's parts did, for debugging. Each kept 30 days: every write removes the rows older than that.
+    # One event the hub received: its facts, what the gate did (each time it judged it: ``judgements``, JSON), where
+    # it went, how it ended, and each part's work on it (``steps``, JSON). Its sending id is unique: a retry or a
+    # review adds to its row.
+    """
+    CREATE TABLE IF NOT EXISTS hub_events (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        at            TEXT NOT NULL,
+        sending_id    TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        kind_label    TEXT NOT NULL DEFAULT '',
+        for_person    TEXT NOT NULL DEFAULT '',
+        chosen_by     TEXT NOT NULL DEFAULT '',
+        about         TEXT NOT NULL DEFAULT '',
+        pressing      TEXT NOT NULL DEFAULT '',
+        explicit      INTEGER NOT NULL DEFAULT 1,
+        wants_wording INTEGER NOT NULL DEFAULT 0,
+        verdict       TEXT NOT NULL DEFAULT '',
+        rule          TEXT NOT NULL DEFAULT '',
+        words         TEXT NOT NULL DEFAULT '',
+        route         TEXT NOT NULL DEFAULT '',
+        outcome       TEXT NOT NULL DEFAULT '',
+        story_id      TEXT NOT NULL DEFAULT '',
+        judgements    TEXT NOT NULL DEFAULT '[]',
+        steps         TEXT NOT NULL DEFAULT '[]',
+        updated_at    TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_events_sending ON hub_events(sending_id)",
+    "CREATE INDEX IF NOT EXISTS idx_hub_events_at ON hub_events(at)",
+    # One wake-up the scheduler ran (the wake-up list keeps only what waits): the part, what for, when it was due and
+    # when it ran, how it ended, and its story.
+    """
+    CREATE TABLE IF NOT EXISTS wake_up_runs (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        part      TEXT NOT NULL,
+        purpose   TEXT NOT NULL,
+        every_s   INTEGER NOT NULL DEFAULT 0,
+        due_at    TEXT NOT NULL DEFAULT '',
+        ran_at    TEXT NOT NULL,
+        took_ms   INTEGER NOT NULL DEFAULT 0,
+        outcome   TEXT NOT NULL DEFAULT '',
+        words     TEXT NOT NULL DEFAULT '',
+        story_id  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_wake_up_runs_ran ON wake_up_runs(ran_at)",
+    # One round of next looks: the reminder agent read a person's reminders whose look had come, in one AI call. Its
+    # AI call, its story, and what came of each reminder (``items``, JSON).
+    """
+    CREATE TABLE IF NOT EXISTS look_rounds (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        at         TEXT NOT NULL,
+        person     TEXT NOT NULL DEFAULT '',
+        took_ms    INTEGER NOT NULL DEFAULT 0,
+        ai         TEXT NOT NULL DEFAULT '',
+        outcome    TEXT NOT NULL DEFAULT '',
+        story_id   TEXT NOT NULL DEFAULT '',
+        items      TEXT NOT NULL DEFAULT '[]'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_look_rounds_at ON look_rounds(at)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
+    "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
+    "CREATE INDEX IF NOT EXISTS idx_reminders_user_status ON reminders(user_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_reminder_records_reminder ON reminder_records(reminder_id, created_at)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_records_sent ON reminder_records(reminder_id, moment) "
+    "WHERE what = 'sent'",
     "CREATE INDEX IF NOT EXISTS idx_messages_channel_ts ON messages(channel_id, created_at)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_ext_id ON messages(external_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_user_name ON channels(user_id, name)",
@@ -143,6 +294,15 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("message_attachments", "duration_ms",  "INTEGER"),
     ("message_attachments", "metadata",     "TEXT NOT NULL DEFAULT '{}'"),
     ("message_attachments", "created_at",   "TEXT NOT NULL DEFAULT ''"),
+    # reminders: a setting changed on the page, and the reminder agent hasn't brought the words in line yet
+    ("reminders", "words_behind", "INTEGER NOT NULL DEFAULT 0"),
+    # reminders: a check-in the reminder agent planned at a next look (when, UTC, and what it would say)
+    ("reminders", "check_in_at", "TEXT NOT NULL DEFAULT ''"),
+    ("reminders", "check_in_note", "TEXT NOT NULL DEFAULT ''"),
+    # reminders: how long after its time it is still worth saying, in minutes (its aspect "what time does to it")
+    ("reminders", "stays_worth", "INTEGER NOT NULL DEFAULT 0"),
+    # reminders: the reminder agent's judgment of its five aspects, one short line each (JSON, "" = not written yet)
+    ("reminders", "aspects", "TEXT NOT NULL DEFAULT ''"),
     # memory_ingest_cursors
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),

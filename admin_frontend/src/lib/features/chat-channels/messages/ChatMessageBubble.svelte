@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
-  import { Volume2 } from '@lucide/svelte';
+  import { BellRing, Volume2 } from '@lucide/svelte';
   import {
     historyMessageFirstAudio,
     historyMessageText,
@@ -20,6 +20,8 @@
     agentTools,
     resolveAgentMetadata,
     shouldShowAgentTelemetry,
+    startedByHiro,
+    startedByHiroWords,
     telemetryBreakdownTitle
   } from '$lib/features/chat-channels/messages/agent-message-meta';
   import { cn } from '$lib/utils';
@@ -49,6 +51,8 @@
 
   const isUser = $derived(message.sender_type === 'user');
   const textBody = $derived(historyMessageText(message));
+  // A message Hiro started on its own (a due reminder, a check-in): a line on top says so and why
+  const started = $derived(isUser ? null : startedByHiro(message));
   const audioItem = $derived(historyMessageFirstAudio(message));
   const agentMeta = $derived(resolveAgentMetadata(message, isUser, inboundAgentMetaByReplyId));
   const showAgentMeta = $derived(shouldShowAgentTelemetry(message, agentMeta, isUser, messages));
@@ -74,6 +78,15 @@
         : 'border border-border bg-secondary text-secondary-foreground dark:border-border dark:bg-secondary/40 dark:text-foreground dark:ring-1 dark:ring-border/80'
     )}
   >
+    {#if started}
+      <div class="flex flex-wrap items-center gap-1.5 text-xs text-primary">
+        <BellRing class="size-3.5" aria-hidden="true" />
+        <span class="font-medium">Started by Hiro</span>
+        {#if startedByHiroWords(started)}
+          <span class="text-muted-foreground">· {startedByHiroWords(started)}</span>
+        {/if}
+      </div>
+    {/if}
     {#if showToolsUi}
       <AgentToolStack tools={toolCalls} />
     {/if}

@@ -42,6 +42,9 @@ CORE_FEATURES: list[ExtensionFeature] = [
                      rights=[_see("Conversations and their messages", True), _change("Rename, clear and delete", True)]),
     ExtensionFeature(id="memories", name="Memories",
                      rights=[_see("What Hiro remembers", True), _change("Correct and forget", True)]),
+    # Hiro Row 1 - Mind A: each person's reminders, reached by that person only (through Hiro, or the owner's page)
+    ExtensionFeature(id="reminders", name="Reminders",
+                     rights=[_see("Their reminders", True), _change("Add, change and close reminders", True)]),
     ExtensionFeature(id="knowledge", name="Knowledge",
                      rights=[_see("The knowledge base"), _change("Add, change and remove documents")]),
     ExtensionFeature(id="ai.providers", name="Providers and models",
@@ -81,12 +84,16 @@ def feature_of(key: str) -> str:
     return plain.rpartition(".")[0]
 
 
-def admin_levels(keys: list[str], owner: bool) -> dict[str, str]:
+def admin_levels(keys: list[str], owner: bool, off: frozenset[str] = frozenset()) -> dict[str, str]:
     """Each core feature's level for the admin's pages: "use" with any action beyond ``see``, "see" with only that,
-    else "no". Only a grant for everyone's counts; the owner has every feature at "use"."""
+    else "no". Only a grant for everyone's counts; the owner has every feature at "use". A feature the owner switched
+    off (``off``) is "no" for everyone."""
     levels: dict[str, str] = {}
     held = {k for k in keys if not k.endswith(OWN)}
     for f in CORE_FEATURES:
+        if f.id in off:
+            levels[f.id] = "no"
+            continue
         if owner:
             levels[f.id] = "use"
             continue

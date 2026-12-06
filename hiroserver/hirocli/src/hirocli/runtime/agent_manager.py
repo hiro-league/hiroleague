@@ -26,6 +26,8 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable
+from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.log_scope_fields import (
@@ -71,8 +73,6 @@ from .comm_log import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from langgraph.graph.state import CompiledStateGraph
 
     from ..domain.memory import MemoryService
@@ -132,6 +132,56 @@ async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAcc
     """Close the turn's run record once the work it left (its memory step) has ended, however it ended."""
     await asyncio.gather(*pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
     _close_run(accumulator, run_id, run_row)
+
+
+async def _turn_ai_after(pending: list[asyncio.Task[Any]], recorded: asyncio.Task[Any], workspace_path: Path,
+                         sending_id: str, accumulator: RunAccumulator) -> None:
+    """The turn's AI totals on its Events step, written again once the work it left (its memory step) has ended: the
+    step is kept when the reply goes out, before that step's calls are counted."""
+    from ..domain import mind_records
+
+    await asyncio.gather(recorded, *pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
+    await asyncio.to_thread(mind_records.safely, "a conversation turn's AI calls", mind_records.set_step_ai,
+                            workspace_path, sending_id, mind_records.TURN, _turn_ai(accumulator))
+
+
+# How a turn ended, as the Events page says it
+_TURN_ENDED = {"completed": "Hiro replied", "cancelled": "The turn was cancelled"}
+
+
+def _turn_ai(accumulator: RunAccumulator | None) -> dict[str, Any] | None:
+    """The turn's AI calls as its run record adds them up (the model, the tokens, the cost); None with no record."""
+    if accumulator is None or not (accumulator.model or accumulator.input_tokens or accumulator.output_tokens):
+        return None
+    return {"model": accumulator.model, "tokens_in": accumulator.input_tokens,
+            "tokens_out": accumulator.output_tokens, "cost": round(accumulator.cost_usd, 6)}
+
+
+def _tool_rows(tools: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """One row per tool call of the turn, for the Events page: the tool's name, then what Hiro asked and what the
+    tool answered (Michel, Mind A review: the reminder system's answers were hidden from the page)."""
+    rows: list[tuple[str, str]] = []
+    for t in tools:
+        status = str(t.get("status") or "completed")
+        answer = str(t.get("result") or "") if status == "completed" else f"{status}: {t.get('error') or ''}"
+        rows.append((str(t.get("name") or "tool"), f"Asked: {t.get('args') or '{}'}\nAnswered: {answer}"))
+    return rows
+
+
+def _record_turn(workspace_path: Path, sending_id: str, at: datetime, ms: int, status: str, detail: str, said: str,
+                 reply: str, ai: dict[str, Any] | None, tools: list[dict[str, Any]] | None = None) -> None:
+    """Keep the turn's step on its message's event, its tool calls and how it ended (blocking; a failed write is one
+    warning)."""
+    from ..domain import mind_records
+
+    if status == "failed":
+        ended = "The turn stopped at its time limit" if detail == "time_limit" else f"The turn failed: {detail}"
+    else:
+        ended = _TURN_ENDED.get(status, status)
+    step = mind_records.step(mind_records.TURN, at, ms, [("Message", said)],
+                             [*_tool_rows(tools or []), ("Reply", reply), ("How it ended", ended)], ai)
+    mind_records.safely("a conversation turn", mind_records.add_step, workspace_path, sending_id, step,
+                        outcome=ended)
 
 
 def _message_input_preview(msg: UnifiedMessage) -> str:
@@ -223,13 +273,29 @@ def tools_offered(
     kept to those its person may use."""
     if registry is None:
         return []
+    from ..domain.features import FEATURES
+
     off = frozenset(tools_off)
     return [
         t.name for t in registry.hiro_tools()
-        if t.name not in off
+        # a tool of a feature the owner switches as a whole has no switch of its own: the feature's counts (may_use)
+        if (t.name not in off or _follows_a_feature(t, FEATURES))
         and (tools_enabled or type(t).available_to_hiro == "always")
         and may_use(acting, t)
     ]
+
+
+def _follows_a_feature(tool: Any, features: dict[str, Any]) -> bool:
+    right = type(tool).right
+    spec = features.get(right.feature) if right is not None else None
+    return spec is not None and spec.owner_switch
+
+
+def turn_tool_lines(registry: "ToolRegistry | None", offered: list[str]) -> list[str]:
+    """The lines the turn's offered tools add to Hiro's instructions (``Tool.in_instructions``), in offered order."""
+    if registry is None:
+        return []
+    return [line for name in offered if (line := type(registry.get(name)).in_instructions)]
 
 
 async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:
@@ -654,6 +720,7 @@ class AgentManager:
             "tools_enabled": tools_enabled,
             "tools_offered": offered,
             "tool_descriptions": descriptions,
+            "tool_lines": turn_tool_lines(self._tool_registry, offered),
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
@@ -726,6 +793,7 @@ class AgentManager:
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
         t0 = time.perf_counter()
+        started_at = utc_now()
         try:
             async with deadline:
                 async for stream_mode, chunk in compiled.astream(
@@ -825,12 +893,29 @@ class AgentManager:
             usage_person.reset(person_token)
             rights.end(acting_token)
             end_spending(spend_token)
+            tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             log.fineinfo(
                 f"graph done — {peer} · {comm_kind(msg)} · {elapsed_ms}ms",
                 **comm_extras(msg, thread_id=thread_id, elapsed_ms=elapsed_ms),
             )
+            # The Events page: the turn's step on its message's event, and how it ended (off the loop, never fails)
+            recorded = tasks.keep(
+                asyncio.to_thread(
+                    _record_turn, Path(self._ctx.workspace_path), msg.routing.id, started_at, elapsed_ms,
+                    terminal_status, terminal_detail, input_preview, output_preview, _turn_ai(accumulator),
+                    tools_used,
+                ),
+                name=f"events-turn-{msg.routing.id}",
+            )
+            if pending_after and accumulator is not None:
+                # Its tokens then count the memory step too, which runs on after the reply
+                tasks.keep(
+                    _turn_ai_after(pending_after, recorded, Path(self._ctx.workspace_path), msg.routing.id,
+                                   accumulator),
+                    name=f"events-turn-ai-{msg.routing.id}",
+                )
 
     # ------------------------------------------------------------------
     # Helpers

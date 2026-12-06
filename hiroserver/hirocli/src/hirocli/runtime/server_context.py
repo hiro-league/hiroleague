@@ -94,6 +94,8 @@ class ServerContext:
     agent_manager: "AgentManager | None" = field(default=None, init=False)
     # Set by the composition root: the tools, for the admin's in-process call as its signed-in person (the chat's send)
     tool_registry: "ToolRegistry | None" = field(default=None, init=False)
+    # Set by the composition root: the one timer over the wake-up list (runtime/scheduler.py), which parts register with
+    scheduler: Any = field(default=None, init=False)
 
     # Live per-channel UI state (e.g. WhatsApp QR string + connection status),
     # written by channel event handlers and read by admin routes. Keyed by channel

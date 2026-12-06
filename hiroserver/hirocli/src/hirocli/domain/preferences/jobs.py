@@ -41,6 +41,7 @@ JobId = Literal[
     "graph_extraction",
     "graph_small",
     "vision",
+    "reminders",
 ]
 
 
@@ -92,6 +93,10 @@ JOB_PRESETS: dict[str, JobPreset] = {
             2048, "off",
         ),
         JobPreset("vision", "llm.vision_profile", "hiro-vision", "Reading pictures", None, 0.7, 4096, None),
+        # Reasoning off, as the rewrite: the agent answers with structured JSON (Hiro Row 1 - Mind A).
+        JobPreset(
+            "reminders", "reminders.agent_profile", "hiro-reminders", "Reminder agent", "chat", 0.0, 4096, "off"
+        ),
     )
 }
 
@@ -122,6 +127,7 @@ USAGE_JOBS: dict[str, tuple[str, ...]] = {
     "knowledge": ("knowledge", "rewrite"),
     "graph": ("graph_extraction", "graph_small"),
     "vision": ("vision",),
+    "reminders": ("reminders",),
 }
 
 

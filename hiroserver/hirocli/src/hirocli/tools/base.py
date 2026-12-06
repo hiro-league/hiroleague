@@ -56,6 +56,9 @@ class Tool(ABC):
                       The set is held by ``tools/tests/test_hiros_tools.py``'s locked map.
       - shown_as, shown_help: one of Hiro's tools as the owner sees it in Settings (Agent → Tools): its name and
                       one short line, from the person's side ("App status", "Hiro reads the live status of ...").
+      - in_instructions: one line for Hiro's instructions while the turn offers the tool: when to reach for it.
+                      Only for a tool Hiro can forget to use when nothing in the person's words names it (the
+                      reminders: "took my pill" closes one); most tools have none, and cost nothing on a turn.
       - agent_live:   when True the result is only true at the moment it is read
                       (live state, e.g. who is home). Results from earlier turns
                       are shown to the model as out of date, so it reads again
@@ -87,6 +90,8 @@ class Tool(ABC):
     # One of Hiro's tools as the owner sees it in Settings: its name and one short line
     shown_as: str = ""
     shown_help: str = ""
+    # A line for Hiro's instructions while the turn offers the tool: when to reach for it ("" for none)
+    in_instructions: str = ""
     # Live result: earlier turns' results are shown to the model as out of date.
     agent_live: bool = False
     # The core permission Hiro's turn must hold to run it (None: the owner's only; the contract test refuses it)

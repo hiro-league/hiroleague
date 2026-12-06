@@ -24,7 +24,7 @@ export function shownNumber(digits: string): string {
 /** The add/edit form: a person's fields, with every role they hold (Permissions, phase 1). */
 export type PersonForm = PersonFields;
 
-const EMPTY: PersonForm = { name: '', role_ids: ['adult'], calls_them: '', whatsapp: '' };
+const EMPTY: PersonForm = { name: '', role_ids: ['adult'], calls_them: '', whatsapp: '', whatsapp_reminders: true };
 
 /**
  * People page state (Phase 6): the family list, adding and editing a person, their
@@ -88,7 +88,8 @@ export function createPeopleController(notify: Notify) {
       name: person.name,
       role_ids: [...person.role_ids],
       calls_them: person.calls_them,
-      whatsapp: shownNumber(person.whatsapp)
+      whatsapp: shownNumber(person.whatsapp),
+      whatsapp_reminders: person.whatsapp_reminders
     };
     saveFormAction.clear();
   }

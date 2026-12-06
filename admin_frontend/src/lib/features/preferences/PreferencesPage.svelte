@@ -71,8 +71,8 @@
   });
 
   // Per-tab result counts appear in the tab strip while a search is active (e.g. "Memory (3)").
-  const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId>[]>(
-    VISIBLE_PREFERENCE_TABS.map((tab) => ({
+  const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId>[]>([
+    ...VISIBLE_PREFERENCE_TABS.map((tab) => ({
       id: tab.id,
       label: tab.label,
       htmlId: PREFERENCE_TAB_IDS[tab.id],
@@ -81,7 +81,7 @@
       count: search.active ? search.countsByTab[tab.id] || undefined : undefined,
       countClass: 'ml-1 font-semibold text-[#eab308]'
     }))
-  );
+  ]);
 
   // The active tab's registry descriptor (every tab is manifest-driven, rendered via PrefManifestTab).
   // Only the active tab mounts, so this resolves to at most one descriptor.

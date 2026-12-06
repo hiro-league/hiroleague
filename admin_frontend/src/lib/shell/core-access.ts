@@ -13,6 +13,7 @@ export const CORE_FEATURES = [
   'assistant.characters',
   'conversations',
   'memories',
+  'reminders',
   'knowledge',
   'ai.providers',
   'ai.profiles',

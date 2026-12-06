@@ -35,9 +35,20 @@ CORE_INSTALL = Declared("core.install", "job", "Install the core")
 # Onboarding, phase 3: one setup item filled, the core's or an app's (the app's check and save are a step of it),
 # titled by its outcome ("AI key: saved", "Home Assistant: not saved, the token")
 SETUP = Declared("core.setup", "action", "Set something up")
+# Hiro Row 1 - Mind A: a person's next look, the reminder agent reading their reminders whose look has arrived,
+# titled with how many it read and what it set ("3 reminder(s) read for Michel: 1 rewritten, 2 nothing yet")
+REMINDER_LOOK = Declared("core.reminder_look", "round", "Reminders read again")
+# Hiro Row 1 - Mind A, phase 6: a reminder brought up at one of its moments (its time, an early alert, a check-in),
+# through the hub and the gate to delivery, titled with the reminder, the person and what became of it
+# ("Due: Dentist for Michel: sent", "Check-in: Dentist for Michel: held, quiet hours")
+REMINDER_DUE = Declared("core.reminder_due", "event", "Reminder brought up")
+# The permission gate's review of what it holds, titled with how many it judged and what became of each
+# ("2 held message(s) reviewed: 1 sent, 1 wait again")
+GATE_REVIEW = Declared("core.gate_review", "round", "Held messages reviewed")
 
 STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
-           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP)
+           EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
+           REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW)
 story.declare(*STORIES)
 
 

@@ -2,7 +2,8 @@
 
 After the agent-graph redesign this module is a tiny composition root:
 
-  - ``InboundPipeline``      — validate · permission · route by message_type.
+  - ``InboundPipeline``      — validate · permission · route by message_type; a chat message goes to the hub.
+  - ``EventHub``             — every event's one way in; this manager runs its conversation turn route.
   - ``OutboundPipeline``     — queue · permission · dispatch via OutboundSink.
   - ``GraphEventSubscriber`` — bridges agent-graph events to outbound
     envelopes + storage side effects (persist, mirror, transcribed, text
@@ -15,12 +16,15 @@ agent graph; outbound side effects subscribe to the graph events.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
 from hiro_commons.log import Logger
 
+from .event_hub import CONVERSATION_TURN, Event, EventHub
+from .permission_gate import PermissionGate, limits_of
 from .graph_event_subscriber import GraphEventSubscriber
 from .inbound_pipeline import InboundPipeline
 from .outbound_pipeline import OutboundPipeline
@@ -46,6 +50,11 @@ class CommunicationManager:
         request_handler: "RequestHandler | None" = None,
     ) -> None:
         self._ctx = ctx
+        # Every event reaches Hiro through the hub and its permission gate (Hiro Row 1 - Mind A, phases 3 and 6); this
+        # manager runs its conversation turn route, the one a person's message takes
+        workspace = Path(ctx.workspace_path)
+        self.hub = EventHub(gate=PermissionGate(workspace, limits_of(workspace)), workspace_path=workspace)
+        self.hub.route(CONVERSATION_TURN, self._turn_for)
         self._outbound = OutboundPipeline(ctx=ctx, sink=sink)
         # Subscribers attach to graph events; the AgentManager forwards
         # ``custom`` stream entries to ``graph_subscriber.dispatch``.
@@ -56,7 +65,7 @@ class CommunicationManager:
         self._agent_manager: "AgentManager | None" = None
         self._inbound = InboundPipeline(
             ctx=ctx,
-            run_message=self._dispatch_to_agent,
+            hub=self.hub,
             emit_outbound=self.enqueue_outbound,
             request_handler=request_handler,
             event_handler=event_handler,
@@ -107,8 +116,12 @@ class CommunicationManager:
         await self._outbound.run()
 
     # ------------------------------------------------------------------
-    # Internal — InboundPipeline calls this for ``message_type == "message"``.
+    # Internal — the hub's conversation turn route, which a person's message takes.
     # ------------------------------------------------------------------
+
+    async def _turn_for(self, event: Event) -> None:
+        """The conversation turn route: today's turn for the message the event carries."""
+        await self._dispatch_to_agent(event.carries["message"], inbound_pk=event.carries["inbound_pk"])
 
     async def _dispatch_to_agent(
         self,

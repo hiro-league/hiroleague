@@ -52,6 +52,9 @@ class DomainEventType:
     # The owner added or removed an extra name or an other site (tools/sites.py): payload {name, change}. The running
     # core announces what the tables hold now and loads the front door again.
     SITES_CHANGED = "sites.changed"
+    # The scheduler's wake-up list changed (domain/wake_ups.py, Hiro Row 1 - Mind A): the running scheduler reads its
+    # earliest time again.
+    WAKE_UPS_CHANGED = "wake_ups.changed"
 
 
 @dataclass(frozen=True)

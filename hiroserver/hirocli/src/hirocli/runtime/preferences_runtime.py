@@ -283,6 +283,22 @@ def preferences_runtime_for(workspace_path: Path) -> WorkspacePreferencesRuntime
     return _FileWhileNoCore(workspace_path)
 
 
+def features_off(workspace_path: Path) -> frozenset[str]:
+    """The features the owner switched off (``prefs.features.off``), as this workspace's preferences hold them now:
+    what ``feature_on`` reads at each check, so a switch counts at once."""
+    from ..domain.features import owner_off
+
+    return owner_off(preferences_runtime_for(workspace_path).current.features.off)
+
+
+def switched_off(workspace_path: Path, feature_id: str) -> bool:
+    """Whether the owner switched this feature off; the preferences are read only for a feature they may switch."""
+    from ..domain.features import FEATURES
+
+    spec = FEATURES.get(feature_id)
+    return spec is not None and spec.owner_switch and feature_id in features_off(workspace_path)
+
+
 def _runtime_key(workspace_path: Path) -> str:
     try:
         return str(workspace_path.resolve())

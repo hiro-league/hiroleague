@@ -4,7 +4,7 @@ The extension manager's chat handler lands here. ``receive()`` returns
 immediately in all cases:
 
   - ``message`` → saves it, emits the immediate ``message.received`` ack, then
-    hands the message to the AgentManager via the ``run_message`` callback.
+    hands it to the event hub as a person's message, which routes it to a conversation turn.
   - ``request`` → dispatched to ``RequestHandler.handle`` in a background task;
     the returned response is enqueued by the task wrapper.
   - ``event``   → dispatched to ``EventHandler.handle`` in a background task.
@@ -17,10 +17,12 @@ graph + outbound subscribers own all later work.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from hiro_channel_sdk import message_story
 from hiro_channel_sdk.constants import (
     MESSAGE_TYPE_EVENT,
     MESSAGE_TYPE_MESSAGE,
@@ -33,10 +35,22 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger, log_scope
 
 from ..domain.message_store import persist_inbound
-from .chat_writer import NotAllowed, conversation_for, stamp, writer_of
+from .chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, conversation_for, stamp, writer_of
 from .comm_log import LOG_IN, comm_extras, comm_kind, comm_peer_label
 from .envelope_factory import EnvelopeFactory
+from .event_hub import PERSON_MESSAGE, EventHub
 from .missed_messages import within_window
+
+
+def _about(msg: UnifiedMessage) -> str:
+    """A message's first words, in quotes, for the Events page; what it holds when it has no words."""
+    from ..domain.mind_records import first_words
+
+    words = first_words(" ".join(str(c.body or "") for c in msg.content or [] if c.content_type == "text"))
+    if words:
+        return f'"{words}"'
+    kinds = sorted({str(c.content_type) for c in msg.content or []})
+    return f"A message with no words ({', '.join(kinds)})" if kinds else "A message with no words"
 
 if TYPE_CHECKING:
     from .event_handler import EventHandler
@@ -47,9 +61,6 @@ if TYPE_CHECKING:
 log = Logger.get("INBOUND")
 
 
-# Callback signature: dispatch a validated inbound ``message`` to the agent.
-# Implemented by ``CommunicationManager._dispatch_to_agent``.
-RunMessage = Callable[..., Awaitable[None]]
 # What saving a message gives when a message with its id is kept already (_keep)
 _ALREADY_KEPT = object()
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
@@ -71,13 +82,13 @@ class InboundPipeline:
     def __init__(
         self,
         ctx: "ServerContext",
-        run_message: RunMessage,
+        hub: EventHub,
         emit_outbound: EmitOutbound,
         request_handler: "RequestHandler | None" = None,
         event_handler: "EventHandler | None" = None,
     ) -> None:
         self._ctx = ctx
-        self._run_message = run_message
+        self._hub = hub
         self._emit = emit_outbound
         self._request_handler = request_handler
         self._event_handler = event_handler
@@ -147,7 +158,16 @@ class InboundPipeline:
                 )
                 if inbound_pk is _ALREADY_KEPT:
                     return  # its tick again (the sender wasn't sure it arrived), never a second turn
-                await self._run_message(msg, inbound_pk=inbound_pk)
+                # Hiro Row 1 - Mind A, phase 3: the message reaches its turn through the event hub, as every event will.
+                # The hand-over is a hop of the message's own story: a message the admin or the command line wrote
+                # comes in no story, and the hub's line would have started one of its own.
+                with message_story.hop("hub.route", msg.routing.metadata, msg.routing.id, area="HUB",
+                                       level=logging.DEBUG, line=False):
+                    await self._hub.receive(PERSON_MESSAGE.event(
+                        for_person=str(msg.routing.metadata.get(PERSON_ID_METADATA_KEY) or ""),
+                        sending_id=msg.routing.id,
+                        carries={"message": msg, "inbound_pk": inbound_pk, "about": _about(msg)},
+                    ))
 
             case _ if msg.message_type == MESSAGE_TYPE_REQUEST:
                 await self._dispatch_request(msg)

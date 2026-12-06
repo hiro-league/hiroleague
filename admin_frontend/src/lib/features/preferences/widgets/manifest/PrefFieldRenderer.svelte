@@ -19,6 +19,7 @@
   import PrefNumberField from '$lib/features/preferences/widgets/PrefNumberField.svelte';
   import PrefTextField from '$lib/features/preferences/widgets/PrefTextField.svelte';
   import PrefToggleField from '$lib/features/preferences/widgets/PrefToggleField.svelte';
+  import PrefTimeField from '$lib/features/preferences/widgets/PrefTimeField.svelte';
   import PrefTextareaField from '$lib/features/preferences/widgets/PrefTextareaField.svelte';
   import PrefSelectField from '$lib/features/preferences/widgets/PrefSelectField.svelte';
   import PrefModelPicker from '$lib/features/preferences/widgets/PrefModelPicker.svelte';
@@ -29,6 +30,7 @@
   import HelpTip from '$kit/ui/help-tip.svelte';
   import PrefFieldRenderer from './PrefFieldRenderer.svelte';
   import SpokenClipsStats from '$lib/features/preferences/sections/SpokenClipsStats.svelte';
+  import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
@@ -37,7 +39,8 @@
   // The tools' two groups take a prop, so they are drawn by name below rather than from this record.
   type ToolGroupKey = 'alwaysTools' | 'agentTools';
   const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, ToolGroupKey>, Component<{ ctrl: PreferencesController }>> = {
-    spokenClipsStats: SpokenClipsStats // Phase 7b: what the spoken-clip cache holds and saved
+    spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
+    featureSwitches: FeatureSwitches // the owner's switches for whole features (features.off)
   };
 
   const HEADING_CLASS =
@@ -59,6 +62,8 @@
   />
 {:else if spec.kind === 'toggle'}
   <PrefToggleField {ctrl} path={spec.path} hint={spec.hint} />
+{:else if spec.kind === 'time'}
+  <PrefTimeField {ctrl} path={spec.path} endPath={spec.endPath} label={spec.label} />
 {:else if spec.kind === 'textarea'}
   <PrefTextareaField
     {ctrl}

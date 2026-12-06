@@ -149,6 +149,8 @@ def convert_preferences_v3_to_v4(workspace_path: Path, data: dict[str, Any]) -> 
     voice_profiles: dict[str, Any] = voice.setdefault("profiles", {})
 
     for job in JOB_PRESETS:
+        if job != "vision" and job not in OLD_JOB_SOURCES:
+            continue  # a job newer than v3 (the reminder agent) had no model there: it borrows its fallback's
         _convert_job(workspace_path, out, job, raw_tuning, profiles, summary)
 
     default_char = _default_character_raw(workspace_path)

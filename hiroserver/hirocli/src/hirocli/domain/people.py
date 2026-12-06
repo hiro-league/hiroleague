@@ -75,6 +75,8 @@ class Person(BaseModel):
     name: str
     calls_them: str = ""
     whatsapp: str = ""  # digits with the country code, "" = none
+    # Hiro's reminders reach them on WhatsApp too (their own choice; the core's chat always has them)
+    whatsapp_reminders: bool = True
     role_id: str  # the first of role_ids, in the roles' order
     role_ids: list[str] = []  # every role they hold, in the roles' order (Permissions phase 1)
     sign_in: str | None = None  # the admin sign-in name, None = doesn't use the admin
@@ -181,6 +183,7 @@ def _row_to_person(row: sqlite3.Row, role_ids: list[str]) -> Person:
         name=row["name"],
         calls_them=row["calls_them"] or "",
         whatsapp=row["whatsapp"] or "",
+        whatsapp_reminders=bool(row["whatsapp_reminders"]),
         role_id=row["role_id"],
         # A person written by an older release before ensure_db filled person_roles holds their one role.
         role_ids=role_ids or ([row["role_id"]] if row["role_id"] else []),
@@ -413,6 +416,7 @@ def add_person(
     role_ids: list[str] | None = None,
     calls_them: str = "",
     whatsapp: str = "",
+    whatsapp_reminders: bool = True,
 ) -> Person:
     """A new person with the roles given (``role_ids``), or the one ``role_id`` (an app that knows one role)."""
     name = _clean_name(name)
@@ -427,15 +431,17 @@ def add_person(
             name=name,
             calls_them=calls_them,
             whatsapp=number,
+            whatsapp_reminders=whatsapp_reminders,
             role_id=held[0],
             role_ids=held,
             created_at=now,
             updated_at=now,
         )
         conn.execute(
-            "INSERT INTO people (person_id, name, calls_them, whatsapp, role_id, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (person.person_id, person.name, person.calls_them, person.whatsapp, person.role_id, now, now),
+            "INSERT INTO people (person_id, name, calls_them, whatsapp, whatsapp_reminders, role_id, created_at, "
+            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (person.person_id, person.name, person.calls_them, person.whatsapp, int(whatsapp_reminders),
+             person.role_id, now, now),
         )
         _set_roles(conn, person.person_id, held)
         conn.commit()
@@ -452,6 +458,7 @@ def update_person(
     role_ids: list[str] | None = None,
     calls_them: str | None = None,
     whatsapp: str | None = None,
+    whatsapp_reminders: bool | None = None,
 ) -> Person:
     """Change what is given (None = leave as it is). ``role_ids`` sets every role they hold. ``role_id`` alone (an app
     that knows one role, until phase 5) changes nothing when it is already their first role, and otherwise makes it
@@ -466,6 +473,8 @@ def update_person(
         changes["calls_them"] = " ".join(calls_them.split())
     if whatsapp is not None:
         changes["whatsapp"] = clean_number(whatsapp)
+    if whatsapp_reminders is not None:
+        changes["whatsapp_reminders"] = bool(whatsapp_reminders)
     wanted = role_ids if role_ids is not None else [role_id] if role_id is not None and role_id != person.role_id else None
     if not changes and wanted is None:
         return person

@@ -268,6 +268,57 @@ export type WhatsAppRestartLongestWaitS = number;
  * Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.
  */
 export type RestartsBeforeGivingUp = number;
+/**
+ * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
+ */
+export type ReminderAgent = string | null;
+export type ReminderAgentPromptShared = string;
+export type ReminderAgentPromptANoteFromHiro = string;
+export type ReminderAgentPromptANextLook = string;
+/**
+ * The open reminders nearest a new note's date that the agent reads, to tell a new reminder from one that exists.
+ */
+export type RemindersANoteIsComparedWith = number;
+export type MorningStarts = string;
+export type AfternoonStarts = string;
+export type EveningStarts = string;
+export type NightStarts = string;
+/**
+ * On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with "Hiro follows up" off is always plain.
+ */
+export type DueRemindersInTheCharacterSWords = boolean;
+/**
+ * Features switched off as a whole: their pages, Hiro's tools and their background work.
+ */
+export type FeaturesTurnedOff = string[];
+/**
+ * Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time.
+ */
+export type DonTStartConversations = boolean;
+/**
+ * A check-in that comes in quiet hours waits until they end. Due reminders still arrive.
+ */
+export type QuietHoursStart = string;
+/**
+ * When quiet hours end. The same time as their start: no quiet hours.
+ */
+export type QuietHoursEnd = string;
+/**
+ * The least time between two messages Hiro starts to one person. One that comes sooner waits. 0 = no gap.
+ */
+export type GapBetweenMessagesHiroStartsInHoursPerPerson = number;
+/**
+ * Counted for each person, the ones they answered included. Once reached, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostMessagesHiroStartsInADayPerPerson = number;
+/**
+ * Messages Hiro started to one person that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostLeftUnansweredInADayPerPerson = number;
+/**
+ * The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.
+ */
+export type MostSpentOnThemInADayInDollarsPerPerson = number;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -353,6 +404,9 @@ export interface WorkspacePreferences {
   graph: GraphPreferences;
   chat: ChatPreferences;
   channels: ChannelsPreferences;
+  reminders: RemindersPreferences;
+  features: FeaturesPreferences;
+  limits: LimitsPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -587,6 +641,46 @@ export interface ChannelsPreferences {
   slow_restart_first_s: WhatsAppRestartFirstWaitS;
   slow_restart_longest_s: WhatsAppRestartLongestWaitS;
   restarts_before_giving_up: RestartsBeforeGivingUp;
+}
+/**
+ * The reminder agent: its AI profile, its prompt (shared, then one per case), and how many reminders a note is compared with.
+ */
+export interface RemindersPreferences {
+  agent_profile: ReminderAgent;
+  agent_prompt: ReminderAgentPromptShared;
+  note_prompt: ReminderAgentPromptANoteFromHiro;
+  look_prompt: ReminderAgentPromptANextLook;
+  compare_count: RemindersANoteIsComparedWith;
+  parts_of_day: PartsOfDay;
+  wording: DueRemindersInTheCharacterSWords;
+}
+/**
+ * When each part of the day starts, in the house's time: a reminder "in the morning" is brought up when the
+ * morning starts, and one with a date and no time too. Each part ends when the next starts.
+ */
+export interface PartsOfDay {
+  morning: MorningStarts;
+  afternoon: AfternoonStarts;
+  evening: EveningStarts;
+  night: NightStarts;
+}
+/**
+ * The owner's switches for whole features.
+ */
+export interface FeaturesPreferences {
+  off: FeaturesTurnedOff;
+}
+/**
+ * The six limits of the permission gate, on the messages Hiro starts.
+ */
+export interface LimitsPreferences {
+  starts_nothing: DonTStartConversations;
+  quiet_from: QuietHoursStart;
+  quiet_to: QuietHoursEnd;
+  gap_hours: GapBetweenMessagesHiroStartsInHoursPerPerson;
+  most_per_day: MostMessagesHiroStartsInADayPerPerson;
+  most_unanswered: MostLeftUnansweredInADayPerPerson;
+  most_spent: MostSpentOnThemInADayInDollarsPerPerson;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

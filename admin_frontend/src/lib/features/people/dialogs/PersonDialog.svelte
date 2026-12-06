@@ -51,6 +51,17 @@
         <Field label="WhatsApp number" for="{uid}-whatsapp" hint="With the country code, e.g. +20 100 123 4567. Empty = none.">
           <Input id="{uid}-whatsapp" bind:value={ctrl.form.whatsapp} inputmode="tel" autocomplete="off" />
         </Field>
+        <!-- Hiro Row 1 - Mind A: what reaches them on WhatsApp, their own choice (Hiro's chat always has it) -->
+        {#if ctrl.form.whatsapp.trim()}
+          <CheckboxField
+            label="Reminders on WhatsApp"
+            checked={ctrl.form.whatsapp_reminders}
+            help="Hiro's reminders reach them here too. Hiro's chat always has them."
+            onchange={() => {
+              if (ctrl.form) ctrl.form.whatsapp_reminders = !ctrl.form.whatsapp_reminders;
+            }}
+          />
+        {/if}
         {#if ctrl.formError}
           <p class="text-sm text-destructive" role="alert">{ctrl.formError}</p>
         {/if}

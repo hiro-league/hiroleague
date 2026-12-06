@@ -16,6 +16,10 @@ from .base import Tool
 from .rights import WORKSPACE_PARAM, hold
 
 
+# The Hiro tool a LangChain tool runs, kept in its metadata: the tools node reads its right for a refusal's words
+HIRO_TOOL = "hiro_tool"
+
+
 def to_langchain(tool: Tool) -> Any:
     """Convert a single Hiro Tool into a LangChain StructuredTool."""
     from langchain_core.tools import StructuredTool
@@ -47,6 +51,7 @@ def to_langchain(tool: Tool) -> Any:
             name=tool.name,
             description=tool.description,
             args_schema=args_model,
+            metadata={HIRO_TOOL: tool},
         )
 
     def _run(**kwargs: Any) -> Any:
@@ -57,6 +62,7 @@ def to_langchain(tool: Tool) -> Any:
         name=tool.name,
         description=tool.description,
         args_schema=args_model,
+        metadata={HIRO_TOOL: tool},
     )
 
 
