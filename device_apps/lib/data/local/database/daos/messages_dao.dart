@@ -28,6 +28,19 @@ class MessagesDao extends DatabaseAccessor<AppDatabase>
     await into(messages).insert(companion, mode: InsertMode.insertOrIgnore);
   }
 
+  /// Marks a message delivered when it is still waiting for the core's
+  /// confirmation ([waiting] statuses): the core's history holds it, so a lost
+  /// confirmation doesn't leave it at one tick for good (Ground B phase 2).
+  Future<void> markDeliveredIfWaiting(
+    String messageId,
+    List<String> waiting,
+    String delivered,
+  ) async {
+    await (update(messages)
+          ..where((m) => m.id.equals(messageId) & m.status.isIn(waiting)))
+        .write(MessagesCompanion(status: Value(delivered)));
+  }
+
   Future<void> updateStatus(String messageId, String status) async {
     await (update(messages)..where((m) => m.id.equals(messageId))).write(
       MessagesCompanion(status: Value(status)),
@@ -54,8 +67,6 @@ class MessagesDao extends DatabaseAccessor<AppDatabase>
 
   /// Removes all rows for one channel — attachment rows cascade.
   Future<int> deleteForChannel(String channelId) {
-    return (delete(
-      messages,
-    )..where((m) => m.channelId.equals(channelId))).go();
+    return (delete(messages)..where((m) => m.channelId.equals(channelId))).go();
   }
 }

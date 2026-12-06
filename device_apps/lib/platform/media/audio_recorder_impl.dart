@@ -109,8 +109,12 @@ class AudioRecorderImpl implements AudioRecorder {
     final encoder = await _chooseEncoder();
     final config = rec.RecordConfig(
       encoder: encoder,
-      bitRate: 128000,
-      sampleRate: 44100,
+      // Speech quality, mono: a 3-minute note is about 720 KB, which the
+      // gateway's frame limit holds with room to spare. At 128 kbps a note
+      // past about 49 s broke the phone's connection (Ground B phase 2).
+      bitRate: 32000,
+      sampleRate: 16000,
+      numChannels: 1,
       autoGain: true,
       noiseSuppress: true,
       echoCancel: true,

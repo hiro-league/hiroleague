@@ -26,6 +26,12 @@ part 'gateway_notifier.g.dart';
 
 final _log = Logger.get('GatewayNotifier');
 
+// How long the line has to answer after the app comes back to the front.
+const _aliveCheckTimeout = Duration(seconds: 5);
+// The core cuts the line as it removes the device, so its answer usually
+// never arrives: Disconnect waits only briefly for it.
+const _removalTimeout = Duration(seconds: 2);
+
 @Riverpod(keepAlive: true)
 class GatewayNotifier extends _$GatewayNotifier {
   GatewayClient? _client;
@@ -296,9 +302,61 @@ class GatewayNotifier extends _$GatewayNotifier {
   }
 
   /// Sends a message payload to all connected devices (broadcast),
-  /// or to a specific [targetDeviceId] (unicast).
-  void send(Map<String, dynamic> payload, {String? targetDeviceId}) {
-    _client?.send(payload, targetDeviceId: targetDeviceId);
+  /// or to a specific [targetDeviceId] (unicast). Returns whether it went out.
+  bool send(Map<String, dynamic> payload, {String? targetDeviceId}) {
+    return _client?.send(payload, targetDeviceId: targetDeviceId) ?? false;
+  }
+
+  /// The app came back to the front (Ground B phase 2): the line may have died
+  /// while it slept. Not connected: try again now, not after the backoff.
+  /// Connected: ask the core something small; no answer in a few seconds means
+  /// a dead line, so drop it and connect again.
+  Future<void> onResumed() async {
+    final client = _client;
+    if (client == null) return;
+    if (state is! GatewayConnected) {
+      client.kick();
+      return;
+    }
+    final rc = _requestClient;
+    if (rc == null) return;
+    try {
+      await rc.request(
+        'core.info',
+        timeout: _aliveCheckTimeout,
+        idempotent: false,
+      );
+    } catch (e) {
+      _log.info(
+        'No answer after the app came back — connecting again',
+        fields: {'error': '$e'},
+      );
+      client.dropConnection();
+    }
+  }
+
+  /// Disconnect (Ground B phase 2): while connected, asks the core to remove
+  /// this device's pairing, so the core no longer lists it. Here, not in the
+  /// sign-in notifier, which this one depends on.
+  Future<void> removeThisDevice() async {
+    final rc = _requestClient;
+    if (rc == null || state is! GatewayConnected) {
+      _log.info(
+        'Not connected — the core keeps listing this device until the owner removes it',
+      );
+      return;
+    }
+    try {
+      await rc.request(
+        'device.unpair',
+        timeout: _removalTimeout,
+        idempotent: false,
+      );
+    } catch (e) {
+      // The core cuts the line as it removes the device: the answer may not
+      // arrive. Disconnecting goes on either way.
+      _log.info('No answer from the core to the removal', fields: {'error': '$e'});
+    }
   }
 
   void _dispose() {

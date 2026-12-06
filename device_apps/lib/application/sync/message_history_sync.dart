@@ -212,6 +212,14 @@ final class MessageHistorySync {
         metadata: const Value(null),
       ),
     );
+    if (isOutbound) {
+      // Already here, sent by this phone: the core has it, so it is delivered.
+      await _messagesDao.markDeliveredIfWaiting(messageId, [
+        MessageStatus.sending.name,
+        MessageStatus.sent.name,
+        MessageStatus.failed.name,
+      ], MessageStatus.delivered.name);
+    }
 
     var attachmentCount = 0;
     for (final audioItem in audioItems) {

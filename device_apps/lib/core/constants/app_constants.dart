@@ -4,6 +4,9 @@ abstract final class AppConstants {
   // 0.1.2+b3 for a release, 0.1.3.dev4+g1a2b3c4d5 for a dev build. "dev" when nothing passed it (a bare flutter run).
   static const String appVersion = String.fromEnvironment('HIRO_VERSION', defaultValue: 'dev');
 
+  // The longest voice note: recording stops by itself then (Michel, Ground B phase 2).
+  static const int maxRecordingSeconds = 180;
+
   // Layout
   static const double wideLayoutBreakpoint = 720.0;
 

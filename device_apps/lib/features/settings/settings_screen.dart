@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../application/auth/auth_notifier.dart';
+import '../../application/gateway/gateway_notifier.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/constants/route_names.dart';
 
@@ -53,16 +54,22 @@ class _DisconnectTile extends StatelessWidget {
     );
   }
 
+  // The person chooses whether their chats stay on this device (Ground B
+  // phase 2): null = cancelled, false = keep them, true = remove them.
   Future<void> _confirmDisconnect(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
+    final removeChats = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text(AppStrings.disconnectConfirmTitle),
         content: const Text(AppStrings.disconnectConfirmBody),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop(),
             child: const Text(AppStrings.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text(AppStrings.disconnectKeepChats),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -70,14 +77,15 @@ class _DisconnectTile extends StatelessWidget {
               backgroundColor: Theme.of(ctx).colorScheme.error,
               foregroundColor: Theme.of(ctx).colorScheme.onError,
             ),
-            child: const Text(AppStrings.disconnectConfirmAction),
+            child: const Text(AppStrings.disconnectRemoveChats),
           ),
         ],
       ),
     );
 
-    if (confirmed == true) {
-      await ref.read(authProvider.notifier).unpair();
+    if (removeChats != null) {
+      await ref.read(gatewayProvider.notifier).removeThisDevice();
+      await ref.read(authProvider.notifier).unpair(removeData: removeChats);
     }
   }
 }

@@ -69,8 +69,16 @@ class GatewayClient {
   Stream<GatewayClientUpdate> get updates => _updateController.stream;
   Stream<GatewayInboundFrame> get frames => _frameController.stream;
 
+  // The signed-in socket: set only once the gateway said auth_ok, so nothing
+  // is sent while signing in (a message sent then was read as the sign-in
+  // reply and lost, Ground B phase 2).
   WebSocketChannel? _channel;
+  // The socket being opened or signed in, so stop() can close it too.
+  WebSocketChannel? _opening;
   Completer<void>? _stopSignal;
+  // Completed to end the wait before the next try (the app came back to the
+  // front): see kick().
+  Completer<void>? _wake;
   String? _connectedDeviceId;
 
   String? get connectedDeviceId => _connectedDeviceId;
@@ -89,22 +97,44 @@ class GatewayClient {
     if (signal != null && !signal.isCompleted) signal.complete();
     await _channel?.sink.close();
     _channel = null;
+    unawaited(_opening?.sink.close());
+    _opening = null;
     _connectedDeviceId = null;
     _emit(GatewayClientDisconnected());
   }
 
   /// Sends a payload to all connected devices, or unicast to [targetDeviceId].
-  void send(Map<String, dynamic> payload, {String? targetDeviceId}) {
+  /// Returns whether it went out: false while not signed in, so a caller that
+  /// must deliver keeps it and sends it again (Ground B phase 2).
+  bool send(Map<String, dynamic> payload, {String? targetDeviceId}) {
     final ch = _channel;
     if (ch == null) {
-      _log.warning('Send attempted while not connected — message dropped');
-      return;
+      _log.warning('Send attempted while not connected — not sent');
+      return false;
     }
     try {
       ch.sink.add(_protocol.encode(payload: payload, targetDeviceId: targetDeviceId));
+      return true;
     } catch (e) {
       _log.error('Send failed', error: e);
+      return false;
     }
+  }
+
+  /// Tries again now instead of waiting out the backoff (the app came back to
+  /// the front: the line may have died while it slept).
+  void kick() {
+    final wake = _wake;
+    if (wake != null && !wake.isCompleted) wake.complete();
+  }
+
+  /// Closes the signed-in socket so the loop connects again at once: the line
+  /// looked open but no longer answers.
+  void dropConnection() {
+    final ch = _channel;
+    if (ch == null) return;
+    _log.info('Dropping a connection that no longer answers');
+    unawaited(ch.sink.close());
   }
 
   Future<void> _reconnectLoop(String url, DeviceIdentity identity) async {
@@ -130,7 +160,10 @@ class GatewayClient {
       _emit(GatewayClientDisconnected());
       final delay = _reconnectPolicy.delayFor(attempt++);
       _log.info('Reconnecting in', fields: {'seconds': delay.inSeconds, 'attempt': attempt});
-      await Future.any([Future.delayed(delay), stopSignal.future]);
+      final wake = Completer<void>();
+      _wake = wake;
+      await Future.any([Future.delayed(delay), stopSignal.future, wake.future]);
+      _wake = null;
     }
 
     _emit(GatewayClientDisconnected());
@@ -142,7 +175,7 @@ class GatewayClient {
     Completer<void> stopSignal,
   ) async {
     final channel = WebSocketChannel.connect(Uri.parse(url));
-    _channel = channel;
+    _opening = channel;
 
     // In web_socket_channel 3.x, channel.ready must be awaited. Without it,
     // a failed connection never sets up the stream listener, so sink.close()
@@ -161,20 +194,29 @@ class GatewayClient {
         identity: identity,
       );
       _connectedDeviceId = authResult.deviceId;
+      _opening = null;
+      _channel = channel;
       _emit(GatewayClientConnected(authResult.deviceId));
 
       // Run message loop until stream closes or stop() fires
-      await Future.any([_runMessageLoop(stream, stopSignal), stopSignal.future]);
+      await Future.any([
+        _runMessageLoop(stream, stopSignal),
+        stopSignal.future,
+      ]);
     } finally {
       _connectedDeviceId = null;
       // Do not await — if ready failed above the stream has no listener and
       // sink.done would never complete.
       channel.sink.close();
-      _channel = null;
+      if (identical(_channel, channel)) _channel = null;
+      if (identical(_opening, channel)) _opening = null;
     }
   }
 
-  Future<void> _runMessageLoop(Stream<dynamic> stream, Completer<void> stopSignal) async {
+  Future<void> _runMessageLoop(
+    Stream<dynamic> stream,
+    Completer<void> stopSignal,
+  ) async {
     await for (final raw in stream) {
       if (stopSignal.isCompleted) break;
       final frame = _protocol.decode(raw);

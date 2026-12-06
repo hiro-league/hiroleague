@@ -1,6 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/errors/app_exception.dart';
+import '../../data/local/database/app_database.dart';
 import '../sync/resource_sync_version_store.dart';
 import '../../data/repositories/auth_repository_impl.dart';
 import 'auth_state.dart';
@@ -20,7 +21,11 @@ class AuthNotifier extends _$AuthNotifier {
   }
 
   /// Initiates the pairing handshake.
-  Future<void> pair(String gatewayUrl, String pairingCode, {String? deviceName}) async {
+  Future<void> pair(
+    String gatewayUrl,
+    String pairingCode, {
+    String? deviceName,
+  }) async {
     state = const AsyncData(AuthState.pairing());
     try {
       final repo = ref.read(authRepositoryProvider);
@@ -37,11 +42,18 @@ class AuthNotifier extends _$AuthNotifier {
     }
   }
 
-  /// Removes the stored identity (user-initiated unpair / factory reset).
-  Future<void> unpair() async {
+  /// Removes the stored identity (Disconnect, or Pair again).
+  ///
+  /// [removeData]: the chats kept on this device are removed too; otherwise
+  /// they stay (the person's choice, Ground B phase 2). Disconnect first asks
+  /// the core to remove this device ([GatewayNotifier.removeThisDevice]).
+  Future<void> unpair({bool removeData = false}) async {
     final repo = ref.read(authRepositoryProvider);
     await repo.clearIdentity();
     await ref.read(resourceSyncVersionStoreProvider.notifier).clear();
+    if (removeData) {
+      await ref.read(appDatabaseProvider).clearAll();
+    }
     state = const AsyncData(AuthState.unauthenticated());
   }
 }

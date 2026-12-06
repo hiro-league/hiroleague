@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../core/constants/app_constants.dart';
 import '../../domain/services/audio_recording_service.dart';
 import '../../platform/media/audio_recorder_impl.dart';
 
@@ -44,7 +45,7 @@ final class RecordingActive extends RecordingState {
   final int elapsedSeconds;
 }
 
-/// Auto-stopped when the 60-second timer fires. The widget must consume
+/// Auto-stopped when the [AppConstants.maxRecordingSeconds] timer fires. The widget must consume
 /// [result] then call [RecordingNotifier.acknowledgeCompleted] to return
 /// to [RecordingIdle].
 final class RecordingCompleted extends RecordingState {
@@ -144,7 +145,7 @@ class RecordingNotifier extends _$RecordingNotifier {
   void _onTick(Timer _) {
     if (state is! RecordingActive) return;
     final elapsed = _recorder.elapsedMs ~/ 1000;
-    if (elapsed >= 60) {
+    if (elapsed >= AppConstants.maxRecordingSeconds) {
       unawaited(_autoStop());
       return;
     }

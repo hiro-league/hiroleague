@@ -22,15 +22,33 @@ class AppDatabase extends _$AppDatabase {
   @override
   int get schemaVersion => 9;
 
+  /// Removes every chat, message and attachment kept on this device (the
+  /// person disconnected and chose to remove their chats).
+  Future<void> clearAll() => transaction(() async {
+    for (final table in allTables) {
+      await delete(table).go();
+    }
+  });
+
+  /// The first version whose rows every later upgrade keeps.
+  static const keptFromVersion = 9;
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) => m.createAll(),
     onUpgrade: (m, from, to) async {
-      // Dev mode: destructive recreate on any schema change.
-      for (final table in allTables) {
-        await m.deleteTable(table.actualTableName);
+      if (from < keptFromVersion) {
+        // Databases from before version 9 are dev copies: made again.
+        for (final table in allTables) {
+          await m.deleteTable(table.actualTableName);
+        }
+        await m.createAll();
+        return;
       }
-      await m.createAll();
+      // From version 9 on, every change keeps the rows: unsent messages, where
+      // each chat's history stopped, and the attachments (Ground B phase 2).
+      // Each new version adds its own step here, in order, with what it adds
+      // (for example `if (from < 10) await m.addColumn(messages, messages.x);`).
     },
   );
 }

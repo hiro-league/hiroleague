@@ -12,7 +12,8 @@ abstract final class AppStrings {
   // Placeholder text (Foundation phase)
   static const String channelsPlaceholder = 'Channels — coming in Chat phase';
   static const String settingsPlaceholder = 'Settings — coming later';
-  static const String onboardingPlaceholder = 'Onboarding — coming in Identity phase';
+  static const String onboardingPlaceholder =
+      'Onboarding — coming in Identity phase';
 
   // Common actions
   static const String retry = 'Retry';
@@ -23,10 +24,12 @@ abstract final class AppStrings {
   // Onboarding — paste / QR
   static const String pastePairingObject = 'Paste connection info';
   static const String pasteClipboardEmpty = 'Nothing found in clipboard';
-  static const String pasteInvalidJson = 'Clipboard does not contain a valid pairing object';
+  static const String pasteInvalidJson =
+      'Clipboard does not contain a valid pairing object';
   static const String qrScanButton = 'Scan QR Code';
   static const String qrScanTitle = 'Scan QR Code';
-  static const String qrInvalidJson = 'QR code does not contain a valid pairing object';
+  static const String qrInvalidJson =
+      'QR code does not contain a valid pairing object';
   static const String pairingExpiresIn = 'Expires in';
   static const String pairingExpired = 'Expired';
 
@@ -34,8 +37,14 @@ abstract final class AppStrings {
   static const String disconnectFromGateway = 'Disconnect from gateway';
   static const String disconnectConfirmTitle = 'Disconnect?';
   static const String disconnectConfirmBody =
-      'This will remove your gateway connection and return you to the connection screen.';
-  static const String disconnectConfirmAction = 'Disconnect';
+      'This device stops being paired with Hiro. Keep your chats on this device, or remove them?';
+  static const String disconnectKeepChats = 'Keep chats';
+  static const String disconnectRemoveChats = 'Remove chats';
+
+  // Pair again (the core refused this device)
+  static const String pairAgainBody =
+      'This device is no longer paired with Hiro.';
+  static const String pairAgainAction = 'Pair again';
 
   // Chat — input bar
   static const String chatInputHint = 'Type a message\u2026';
@@ -123,8 +132,7 @@ abstract final class AppStrings {
   static const String labelCharacterId = 'Character ID';
   static const String labelLastMessageAt = 'Last message';
   static const String labelServerId = 'Server row ID';
-  static const String labelThumbnailMtime =
-      'Thumbnail revision (mtime ns)';
+  static const String labelThumbnailMtime = 'Thumbnail revision (mtime ns)';
   static const String channelNotFoundBody =
       'This channel is no longer in the list. Go back to channels.';
 

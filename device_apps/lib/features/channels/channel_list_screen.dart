@@ -8,6 +8,7 @@ import '../../application/gateway/gateway_state.dart';
 import '../../application/sync/character_photo_notifier.dart';
 import '../../core/constants/app_strings.dart';
 import '../../domain/models/channel/channel.dart';
+import '../chat/widgets/pair_again_banner.dart';
 
 class ChannelListScreen extends ConsumerStatefulWidget {
   const ChannelListScreen({super.key});
@@ -23,9 +24,11 @@ class _ChannelListScreenState extends ConsumerState<ChannelListScreen> {
     // Stale-while-revalidate: reopening this shell after sleep may miss hints;
     // timed pulls complement `resource.changed` + connect-time syncAll.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(gatewayProvider.notifier).revalidateResourcesIfStale(
-            const ['channels', 'characters', 'policy'],
-          );
+      ref.read(gatewayProvider.notifier).revalidateResourcesIfStale(const [
+        'channels',
+        'characters',
+        'policy',
+      ]);
     });
   }
 
@@ -39,31 +42,38 @@ class _ChannelListScreenState extends ConsumerState<ChannelListScreen> {
         title: const Text(AppStrings.navChannels),
         actions: [_GatewayStatusChip(gateway: gateway)],
       ),
-      body: channelsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Text(
-            'Failed to load channels',
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+      body: Column(
+        children: [
+          const PairAgainBanner(),
+          Expanded(
+            child: channelsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Center(
+                child: Text(
+                  'Failed to load channels',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+              data: (channels) {
+                if (channels.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (channels.length == 1) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    context.go('/app/channels/${channels.first.id}');
+                  });
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return ListView.separated(
+                  itemCount: channels.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) =>
+                      _ChannelTile(channel: channels[index]),
+                );
+              },
+            ),
           ),
-        ),
-        data: (channels) {
-          if (channels.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (channels.length == 1) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              context.go('/app/channels/${channels.first.id}');
-            });
-            return const Center(child: CircularProgressIndicator());
-          }
-          return ListView.separated(
-            itemCount: channels.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, index) =>
-                _ChannelTile(channel: channels[index]),
-          );
-        },
+        ],
       ),
     );
   }
@@ -85,8 +95,7 @@ class _ChannelTile extends ConsumerWidget {
       leading: CircleAvatar(
         backgroundColor: cs.primaryContainer,
         foregroundColor: cs.onPrimaryContainer,
-        backgroundImage:
-            photoBytes != null ? MemoryImage(photoBytes) : null,
+        backgroundImage: photoBytes != null ? MemoryImage(photoBytes) : null,
         child: photoBytes == null
             ? Text(
                 channel.name.isNotEmpty ? channel.name[0].toUpperCase() : '#',

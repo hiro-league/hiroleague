@@ -29,5 +29,8 @@ abstract class MessageRepository {
 
   Future<void> updateMessageStatus(String messageId, MessageStatus status);
 
+  /// A message's status now; null when there is no such message.
+  Future<MessageStatus?> messageStatus(String messageId);
+
   void dispose();
 }

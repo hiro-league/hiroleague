@@ -171,6 +171,12 @@ class MessageRepositoryImpl implements MessageRepository {
   }
 
   @override
+  Future<MessageStatus?> messageStatus(String messageId) async {
+    final row = await _messagesDao.getById(messageId);
+    return row == null ? null : MessageStatus.fromName(row.status);
+  }
+
+  @override
   void dispose() => _sub?.cancel();
 
   Future<void> _onInboundFrame(GatewayInboundFrame frame) async {
@@ -276,10 +282,7 @@ class MessageRepositoryImpl implements MessageRepository {
   ) async {
     final audioB64 = data['audio'] as String?;
     if (audioB64 == null || audioB64.isEmpty) {
-      _log.debug(
-        'Voice reply event without audio body',
-        fields: {'ref_id': refId},
-      );
+      await _queueVoiceReplyFetch(refId, data);
       return;
     }
 
@@ -377,6 +380,59 @@ class MessageRepositoryImpl implements MessageRepository {
     );
     _log.info(
       '⬇️ Voice reply — ${row.channelId} · live cached',
+      fields: {'ref_id': refId, 'bytes': size, 'blob_id': blobId},
+    );
+  }
+
+  /// A voice reply too long to travel inside its event (Ground B phase 2): the
+  /// core sends its saved file's blob id instead, and the attachment fetcher
+  /// downloads it in pieces (files.get), as it does for history.
+  Future<void> _queueVoiceReplyFetch(
+    String refId,
+    Map<String, dynamic> data,
+  ) async {
+    final blobId = data['blob_id'] as String?;
+    final size = (data['size'] as num?)?.toInt();
+    if (blobId == null || blobId.isEmpty || size == null) {
+      _log.debug(
+        'Voice reply event without audio or a file to fetch',
+        fields: {'ref_id': refId},
+      );
+      return;
+    }
+    if (await _messagesDao.getById(refId) == null) return;
+    final mimeType = data['mime_type'] as String? ?? 'audio/mpeg';
+    final durationMs = (data['duration_ms'] as num?)?.toInt() ?? 0;
+    final remoteRef = data['ref'] as String? ?? messageAttachmentRef(refId, 0);
+    final chunkSize =
+        (data['chunk_size'] as num?)?.toInt() ?? defaultBlobChunkSize;
+    await _attachmentsDao.insertOrUpdate(
+      MessageAttachmentsCompanion.insert(
+        messageId: refId,
+        slotIndex: slotIndexFromAttachmentRef(remoteRef) ?? 0,
+        contentType: ContentWire.audio,
+        blobId: blobId,
+        mediaType: mimeType,
+        size: size,
+        durationMs: Value(durationMs),
+        chunkSize: chunkSize,
+        chunkCount:
+            (data['chunk_count'] as num?)?.toInt() ??
+            blobChunkCountForSize(size, chunkSize),
+        remoteRef: remoteRef,
+        fetchStatus: AttachmentFetchStatus.pending.name,
+        metadata: Value(
+          jsonEncode({
+            'source': _attachmentSourceCharacterTts,
+            'duration_ms': durationMs,
+            'mime_type': mimeType,
+          }),
+        ),
+        createdAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+      ),
+    );
+    _log.info(
+      '⬇️ Voice reply — queued to fetch',
       fields: {'ref_id': refId, 'bytes': size, 'blob_id': blobId},
     );
   }

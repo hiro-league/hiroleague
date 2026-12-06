@@ -141,6 +141,56 @@ void main() {
     },
   );
 
+  test(
+    'syncChannel marks a message this phone sent delivered once the history has it',
+    () async {
+      final channel = await insertChannel();
+      // The phone sent it, but the core's confirmation never arrived.
+      await db.messagesDao.insertMessage(
+        MessagesCompanion.insert(
+          id: 'mine',
+          channelId: channel.id,
+          senderId: 'this-device',
+          contentType: 'text',
+          body: 'hi',
+          timestampMs: 1000,
+          status: 'sent',
+          isOutbound: const Value(true),
+        ),
+      );
+      final sync = MessageHistorySync(
+        channelsDao: db.channelsDao,
+        messagesDao: db.messagesDao,
+        attachmentsDao: db.messageAttachmentsDao,
+        requestHistory: (params) async => {
+          'status': 'ok',
+          'data': {
+            'messages': params.containsKey('after')
+                ? <Map<String, dynamic>>[]
+                : [
+                    {
+                      'id': 'mine',
+                      'sender_type': 'user',
+                      'sender_id': 'this-device',
+                      'created_at': '2026-05-08T10:00:00Z',
+                      'content': [
+                        {'content_type': 'text', 'body': 'hi'},
+                      ],
+                    },
+                  ],
+          },
+        },
+      );
+
+      await sync.syncChannel(channel);
+
+      final row = await (db.select(
+        db.messages,
+      )..where((m) => m.id.equals('mine'))).getSingle();
+      expect(row.status, 'delivered');
+    },
+  );
+
   test('syncChannel sends last server timestamp as after cursor', () async {
     await insertChannel();
     await db.channelsDao.updateLastHistorySyncedAt(
