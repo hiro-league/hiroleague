@@ -24,9 +24,9 @@ _NOTE_HELP = (
     "person in full (\"Tuesday December 8 at 3 PM\", never \"then\" or \"it\"); how often it comes round and until "
     "when, for one that repeats; the place or person it should come back at, when there is one; why it matters, when "
     "the person said so; and whether the person asked for it, agreed to it, or it is your own idea. When the person "
-    "names a day but "
-    "no time, choose a suitable time from what you know of them and the conversation, put it in the note, and tell "
-    "them that time in your reply so they can change it."
+    "names a day but no time, only a part of the day, or a stretch of time (\"Tuesday evening\", \"next week\"), "
+    "choose a suitable day and time from what you know of them and the conversation, put it in the note, and in your "
+    "reply say lightly that you chose it, so they can change it."
 )
 
 
@@ -86,7 +86,14 @@ class ReminderKeepTool(Tool):
         "say it is done (for one that repeats, this time only); action=cancel when they no longer want it. Change, "
         "done and cancel take its id: when they name it loosely, find it first, and ask which one when several match. "
         "Add and change hand a note to the reminder agent, who writes the reminder. The answer says what happened: "
-        "added, already_there, changed, not_sure (nothing kept: ask the person its question) or not_kept (and why)."
+        "added, already_there, changed, not_sure (nothing kept: ask the person its question) or not_kept (and why). "
+        "Speak of the result as the answer gives it: nothing kept is never said as set, and one kept as your own idea "
+        "comes up later as a check-in, not as a reminder at its time."
+    )
+    # Hiro forgot the tool when nothing named it ("took my pill" closed no reminder; Mind A review)
+    in_instructions = (
+        "Keep the person's reminders with reminder_keep whenever what they say asks for one, changes one, or says one "
+        "is done or no longer wanted, however they put it."
     )
     params = {
         "action": ToolParam(str, "add, change, done or cancel"),
@@ -139,6 +146,7 @@ class ReminderFindTool(Tool):
         "or done: memory alone can miss one or still hold one that is over, so look here whenever the turn depends "
         "on them."
     )
+    in_instructions = "Look up the person's reminders with reminder_find whenever your answer depends on what they have planned."
     # The last sentence: with memory on, "anything planned for today?" was answered from memory alone ("nothing
     # planned") while a daily pill was due that morning. Kept general on purpose: people ask in many ways.
     params = {

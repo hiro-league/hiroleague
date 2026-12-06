@@ -31,6 +31,7 @@ from ..context_assembly import (
     memory_grounding_block,
     now_block,
     search_conclusion_block,
+    tools_block,
 )
 from hiro_memory.ledger import graph_logged, observe
 from ..node_group import NodeGroup
@@ -133,6 +134,7 @@ class ContextNodes(NodeGroup):
             for block in (
                 now_block(now),
                 instructions_block(self.prefs.chat_instructions()),
+                tools_block(list(state.get("tool_lines") or [])),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
                 search_conclusion_block(draft),

@@ -28,6 +28,7 @@ from hiro_memory.conversation.agent.presentation import RecallRenderOptions, for
 # the citation instruction trails last (it refers back to the knowledge it annotates).
 _PRIORITY_NOW = 15
 _PRIORITY_INSTRUCTIONS = 10
+_PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
@@ -141,6 +142,16 @@ def instructions_block(instructions: str) -> ContextBlock | None:
         return None
     return ContextBlock(
         source="instructions", heading="", body=text, priority=_PRIORITY_INSTRUCTIONS
+    )
+
+
+def tools_block(lines: list[str]) -> ContextBlock | None:
+    """The lines the turn's offered tools add to the instructions (``Tool.in_instructions``), one bullet each; None
+    when no offered tool has one."""
+    if not lines:
+        return None
+    return ContextBlock(
+        source="tools", heading="", body="\n".join(f"- {line}" for line in lines), priority=_PRIORITY_TOOLS
     )
 
 

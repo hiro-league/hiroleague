@@ -157,9 +157,21 @@ def _turn_ai(accumulator: RunAccumulator | None) -> dict[str, Any] | None:
             "tokens_out": accumulator.output_tokens, "cost": round(accumulator.cost_usd, 6)}
 
 
+def _tool_rows(tools: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """One row per tool call of the turn, for the Events page: the tool's name, then what Hiro asked and what the
+    tool answered (Michel, Mind A review: the reminder system's answers were hidden from the page)."""
+    rows: list[tuple[str, str]] = []
+    for t in tools:
+        status = str(t.get("status") or "completed")
+        answer = str(t.get("result") or "") if status == "completed" else f"{status}: {t.get('error') or ''}"
+        rows.append((str(t.get("name") or "tool"), f"Asked: {t.get('args') or '{}'}\nAnswered: {answer}"))
+    return rows
+
+
 def _record_turn(workspace_path: Path, sending_id: str, at: datetime, ms: int, status: str, detail: str, said: str,
-                 reply: str, ai: dict[str, Any] | None) -> None:
-    """Keep the turn's step on its message's event, and how it ended (blocking; a failed write is one warning)."""
+                 reply: str, ai: dict[str, Any] | None, tools: list[dict[str, Any]] | None = None) -> None:
+    """Keep the turn's step on its message's event, its tool calls and how it ended (blocking; a failed write is one
+    warning)."""
     from ..domain import mind_records
 
     if status == "failed":
@@ -167,7 +179,7 @@ def _record_turn(workspace_path: Path, sending_id: str, at: datetime, ms: int, s
     else:
         ended = _TURN_ENDED.get(status, status)
     step = mind_records.step(mind_records.TURN, at, ms, [("Message", said)],
-                             [("Reply", reply), ("How it ended", ended)], ai)
+                             [*_tool_rows(tools or []), ("Reply", reply), ("How it ended", ended)], ai)
     mind_records.safely("a conversation turn", mind_records.add_step, workspace_path, sending_id, step,
                         outcome=ended)
 
@@ -277,6 +289,13 @@ def _follows_a_feature(tool: Any, features: dict[str, Any]) -> bool:
     right = type(tool).right
     spec = features.get(right.feature) if right is not None else None
     return spec is not None and spec.owner_switch
+
+
+def turn_tool_lines(registry: "ToolRegistry | None", offered: list[str]) -> list[str]:
+    """The lines the turn's offered tools add to Hiro's instructions (``Tool.in_instructions``), in offered order."""
+    if registry is None:
+        return []
+    return [line for name in offered if (line := type(registry.get(name)).in_instructions)]
 
 
 async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:
@@ -701,6 +720,7 @@ class AgentManager:
             "tools_enabled": tools_enabled,
             "tools_offered": offered,
             "tool_descriptions": descriptions,
+            "tool_lines": turn_tool_lines(self._tool_registry, offered),
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
@@ -873,6 +893,7 @@ class AgentManager:
             usage_person.reset(person_token)
             rights.end(acting_token)
             end_spending(spend_token)
+            tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             log.fineinfo(
@@ -884,6 +905,7 @@ class AgentManager:
                 asyncio.to_thread(
                     _record_turn, Path(self._ctx.workspace_path), msg.routing.id, started_at, elapsed_ms,
                     terminal_status, terminal_detail, input_preview, output_preview, _turn_ai(accumulator),
+                    tools_used,
                 ),
                 name=f"events-turn-{msg.routing.id}",
             )

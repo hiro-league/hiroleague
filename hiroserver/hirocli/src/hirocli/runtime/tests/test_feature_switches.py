@@ -103,3 +103,45 @@ def test_reminders_off_send_nothing_plan_nothing_and_switched_on_plan_again(
     _switch(ws)
     asyncio.run(keeper.features_changed(ws, {}))
     assert wake_ups.get(ws, KEEPER, due_purpose(pill.id)) is not None
+
+
+def test_a_call_to_a_switched_off_features_tool_says_nothing_was_done(ws: Path) -> None:
+    """Mind A review: with Reminders off, Hiro named reminder_keep from the history, was told only "not one of the
+    tools" and still promised the reminder. The refusal now says the feature is off and nothing was kept."""
+    from hirocli.tools.reminders import ReminderKeepTool
+    from hirocli.tools.rights import acting_as, not_offered
+
+    with acting_as(_owner(ws)):
+        on = not_offered("reminder_keep", ReminderKeepTool())
+        _switch(ws, "reminders")
+        off = not_offered("reminder_keep", ReminderKeepTool())
+        unknown = not_offered("no_such_tool", None)
+    assert on.reason == "not_offered" and unknown.reason == "not_offered"
+    assert off.reason == "feature_off"
+    assert "switched Reminders off" in off.words and "nothing was kept" in off.words
+
+
+def test_the_reminders_tools_add_their_lines_to_hiros_instructions_only_while_offered(ws: Path) -> None:
+    from hirocli.runtime.agent_graph.context_assembly import tools_block
+    from hirocli.runtime.agent_manager import turn_tool_lines
+
+    registry = ToolRegistry()
+    registry.register_all(all_tools())
+    lines = turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=False))
+    assert any("reminder_keep" in line for line in lines) and any("reminder_find" in line for line in lines)
+    block = tools_block(lines)
+    assert block is not None and block.body.startswith("- ")
+    _switch(ws, "reminders")
+    assert turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=False)) == []
+    assert tools_block([]) is None
+
+
+def test_the_turns_step_shows_each_tool_call_with_what_it_answered() -> None:
+    from hirocli.runtime.agent_manager import _tool_rows
+
+    rows = _tool_rows([
+        {"name": "reminder_keep", "status": "completed", "args": '{"action":"add"}', "result": "Kept: #3 Tea."},
+        {"name": "reminder_keep", "status": "refused", "args": "{}", "error": "The owner switched Reminders off"},
+    ])
+    assert rows[0] == ("reminder_keep", 'Asked: {"action":"add"}\nAnswered: Kept: #3 Tea.')
+    assert rows[1][1].endswith("Answered: refused: The owner switched Reminders off")

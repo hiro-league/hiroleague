@@ -178,6 +178,9 @@ class FakeSubscriber:
 
     def end_run(self, inbound_id: str) -> None: ...
 
+    def tools_of(self, inbound_id: str) -> list[dict[str, Any]]:
+        return []
+
     async def dispatch(self, msg: Any, event_name: str, payload: dict[str, Any]) -> None:
         self.events.append((event_name, payload))
 

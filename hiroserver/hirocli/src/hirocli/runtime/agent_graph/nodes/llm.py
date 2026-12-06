@@ -42,7 +42,8 @@ from ..graph_kit import (
 )
 from hiro_memory.replies import llm_usage_payload, normalize_reply_content
 from hiro_memory.ledger import graph_logged, observe, record_child
-from ....tools.rights import ToolRefused
+from ....tools.langchain_adapter import HIRO_TOOL
+from ....tools.rights import ToolRefused, not_offered
 from ..node_group import NodeGroup
 from ..state import GraphState
 from ._helpers import _error_slug
@@ -321,7 +322,9 @@ class LLMNodes(NodeGroup):
                 if tool is None or tool_name not in offered:
                     # A name that isn't one of the turn's tools (a command Hiro can't use, or no command at all) is
                     # never run and is no failure: the model gets the refusal as words, like any refusal
-                    raise ToolRefused(f"{tool_name} isn't one of the tools for this conversation.", "not_offered")
+                    # A tool of a feature the owner switched off says so, and that nothing was done
+                    source = (tool.metadata or {}).get(HIRO_TOOL) if tool is not None else None
+                    raise not_offered(tool_name, source)
                 result = await tool.ainvoke(args)
                 content = _tool_result_content(result)
             except ToolRefused as exc:

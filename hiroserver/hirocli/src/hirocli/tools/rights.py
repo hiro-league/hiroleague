@@ -93,7 +93,7 @@ class Acting:
 
 class ToolRefused(Exception):
     """A tool call the turn's person may not make: ``words`` are for the model to pass on, ``reason`` for the log
-    (``no_right``, ``not_theirs``, ``nobody``)."""
+    (``no_right``, ``not_theirs``, ``nobody``, ``not_offered``, ``feature_off``)."""
 
     def __init__(self, words: str, reason: str) -> None:
         super().__init__(words)
@@ -133,6 +133,32 @@ def right_of(tool: "Tool") -> ToolRight | None:
     return type(tool).right
 
 
+def switched_off_words(tool: "Tool", acting: Acting) -> str | None:
+    """The words for a call to a tool whose feature the owner switched off, None when it is on: plain that nothing was
+    done, so the model never promises what the tool would have done (Mind A review: with Reminders off, Hiro tried
+    reminder_keep from the history, was refused as "not one of the tools" and still said "I'll remind you")."""
+    right = right_of(tool)
+    if right is None or not right.feature:
+        return None
+    from ..runtime.preferences_runtime import switched_off
+
+    if not switched_off(acting.workspace_path, right.feature):
+        return None
+    from ..domain.features import FEATURES
+
+    return (f"The owner switched {FEATURES[right.feature].label} off, so {tool.name} did nothing: nothing was kept, "
+            "changed or found. Don't tell the person it was done.")
+
+
+def not_offered(tool_name: str, tool: "Tool | None") -> ToolRefused:
+    """The refusal for a call to a tool the turn didn't offer (the model named it from the history): a switched-off
+    feature says so (:func:`switched_off_words`), any other says it isn't one of the turn's tools."""
+    acting = current()
+    if tool is not None and acting is not None and (words := switched_off_words(tool, acting)) is not None:
+        return ToolRefused(words, "feature_off")
+    return ToolRefused(f"{tool_name} isn't one of the tools for this conversation.", "not_offered")
+
+
 def may_use(acting: Acting, tool: "Tool") -> bool:
     """Whether ``acting`` may use ``tool`` at all: its right reaches their own things at least. A tool that names no
     right answers the owner only."""
@@ -164,6 +190,8 @@ def hold(tool: "Tool", kwargs: dict[str, Any]) -> dict[str, Any]:
     right = right_of(tool) or OWNER_ONLY
     got = acting.reach(right)
     if got == "no":
+        if (words := switched_off_words(tool, acting)) is not None:
+            raise ToolRefused(words, "feature_off")
         what = "only the owner can" if right == OWNER_ONLY else f"it needs {right.key}"
         raise ToolRefused(f"{acting.name} may not use {tool.name}: {what}.", "no_right")
     held = {k: v for k, v in kwargs.items() if k != WORKSPACE_PARAM}
