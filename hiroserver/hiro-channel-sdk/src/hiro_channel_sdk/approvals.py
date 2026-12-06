@@ -17,6 +17,7 @@ from .constants import (
     METHOD_AI_ASK,
     METHOD_AI_CHAT,
     METHOD_AI_EMBED,
+    METHOD_AI_PLANS,
     METHOD_AI_PROFILES,
     METHOD_AI_RERANK,
     METHOD_AI_USAGE,
@@ -123,6 +124,7 @@ APP_METHODS: Final[dict[str, Need]] = {
     METHOD_WHATSAPP_STATUS: Need(ALWAYS),
     METHOD_AI_PROFILES: Need(ALWAYS),
     METHOD_AI_USAGE: Need(ALWAYS),  # counts and costs per hour, never a prompt or a person
+    METHOD_AI_PLANS: Need(ALWAYS),  # whether each plan tool is signed in and works, never its account
     METHOD_VOICE_PROFILES: Need(ALWAYS),
     METHOD_AUTH_CODE: Need(ALWAYS),
     METHOD_AUTH_END: Need(ALWAYS),

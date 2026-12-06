@@ -207,6 +207,13 @@ METHOD_AI_PROFILES: str = "ai.profiles"
 #                `source` is the asker (``hiro`` for the core's own jobs, else the app's name); `estimate` is what a
 #                plan's calls would cost on an API key. CodeHiro's Claude usage page reads it. Error: invalid.
 METHOD_AI_USAGE: str = "ai.usage"
+#   ai.plans     extension → core, {} → {"tools": [{id, name, signed_in, problem, ends_at, attention, warn_days,
+#                failing_since, failing_error}]}: each plan tool's sign-in (Claude Code, Codex), never its account.
+#                `problem`: why its status can't be read (not installed); `ends_at`: when its sign-in ends by itself
+#                (ISO, Claude Code's 30 days); `attention`: it ends within `warn_days` days, is signed out or its asks
+#                fail to sign in; `failing_since` / `failing_error`: since when its asks fail to sign in (expired,
+#                signed out), and the first one's words. NetHiro's System health checks it.
+METHOD_AI_PLANS: str = "ai.plans"
 AI_ERROR_NO_PROFILE: str = "no_profile"  # no profile given and none picked for the use
 AI_ERROR_BUDGET: str = "budget"          # every profile in the chain is over its limit
 AI_ERROR_BUSY: str = "busy"              # wait=false and the plan tool is already answering as many as allowed

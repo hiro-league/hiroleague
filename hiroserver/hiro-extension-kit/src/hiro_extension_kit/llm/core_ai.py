@@ -13,7 +13,8 @@ The core's answer is read loosely (`parse`, pure): a field it leaves out is left
 two sides can grow apart a little without breaking the pickers.
 
 `usage` reads back what every asker's questions used, per hour (the core's `ai.usage`): CodeHiro's Claude usage page
-shows the apps' asks on the plan from it.
+shows the apps' asks on the plan from it. `plans` reads whether each plan tool's sign-in works and when it ends (the
+core's `ai.plans`): NetHiro's System health checks it.
 
 Picking a use's profile is done for the person signed in (`set_use`'s `signed_in`, Permissions phase 8): the core
 answers by their rights, and its no comes back as the kit's error for it, in its words (errors.refusal).
@@ -27,7 +28,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from hiro_channel_sdk import ExtensionRequestError
-from hiro_channel_sdk.constants import METHOD_AI_PROFILES, METHOD_AI_USAGE, METHOD_AI_USES_SET, RESOURCE_AI_PROFILES
+from hiro_channel_sdk.constants import (
+    METHOD_AI_PLANS,
+    METHOD_AI_PROFILES,
+    METHOD_AI_USAGE,
+    METHOD_AI_USES_SET,
+    RESOURCE_AI_PROFILES,
+)
 from pydantic import BaseModel
 
 from .. import identity
@@ -334,6 +341,46 @@ async def usage(start: datetime, end: datetime, *, billing: str | None = None) -
             out.append(CoreAiUsageRow.model_validate(raw))
         except ValueError:  # pydantic's ValidationError: a row this kit can't read is left out, and said
             log.warning("HiroLeague: an AI usage row this app can't read was left out", extra={"row": str(raw)[:200]})
+    return out
+
+
+class CorePlanTool(BaseModel):
+    """One plan tool's sign-in as the core says it (`ai.plans`): Claude Code, Codex."""
+
+    id: str  # the core's provider id: claude_code, codex
+    name: str
+    signed_in: bool = False
+    problem: str | None = None  # why its status can't be read (not installed)
+    ends_at: datetime | None = None  # when its sign-in ends by itself
+    attention: bool = False  # ends within warn_days, signed out, or its asks fail to sign in
+    warn_days: int = 3
+    failing_since: datetime | None = None  # its asks fail to sign in (expired, signed out) since then
+    failing_error: str | None = None  # the first failed ask's words
+
+
+PLANS_TIMEOUT = 50.0  # seconds: the core may run each tool's status command (up to 20 s each)
+
+
+async def plans() -> list[CorePlanTool]:
+    """Each plan tool's sign-in (the core's `ai.plans`). Raises Unavailable while the core is away or doesn't answer
+    it (one older than the method)."""
+    if not link.client.connected:
+        raise Unavailable(_no_core())
+    started = calls.start()
+    try:
+        answer = await link.client.request(METHOD_AI_PLANS, {}, timeout=PLANS_TIMEOUT)
+    except ExtensionRequestError as exc:
+        if exc.code == "method_not_found":
+            raise Unavailable("HiroLeague doesn't say its plan tools' sign-ins yet: it needs an update") from exc
+        raise Unavailable(f"HiroLeague didn't answer for its plan tools ({exc.code})") from exc
+    calls.done(log, f"HiroLeague: {METHOD_AI_PLANS}", started, timeout=PLANS_TIMEOUT)
+    tools = answer.get("tools") if isinstance(answer, dict) else None
+    out: list[CorePlanTool] = []
+    for raw in tools if isinstance(tools, list) else []:
+        try:
+            out.append(CorePlanTool.model_validate(raw))
+        except ValueError:  # pydantic's ValidationError: a tool this kit can't read is left out, and said
+            log.warning("HiroLeague: a plan tool this app can't read was left out", extra={"tool": str(raw)[:200]})
     return out
 
 

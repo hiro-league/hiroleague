@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ import pytest
 
 from hirocli.services.ai_ask.errors import AskError, ProviderFailed
 from hirocli.services.ai_ask.providers import PlanCall
-from hirocli.services.plans import cli, kinds, status, strict, updates
+from hirocli.services.plans import cli, kinds, ops, status, strict, updates
 from hirocli.services.plans.kinds import PLAN_KINDS
 from hirocli.services.plans.models import plan_models
 from hirocli.services.plans.provider import Line, PlanToolProvider
@@ -46,6 +46,10 @@ elif args[:2] == ["auth", "login"]:
     print("Login successful")
 elif "-p" in args:
     prompt = sys.stdin.read()
+    if os.path.exists(os.path.join(home, "expired")):  # as the real one said on 2026-12-03, its login run out
+        print(json.dumps({"is_error": True, "result": "Failed to authenticate: this login reached its time limit and "
+                          "cannot be renewed. Run `claude auth login` to sign in again"}))
+        sys.exit(1)
     schema = json.loads(args[args.index("--json-schema") + 1]) if "--json-schema" in args else None
     assert "OPENAI_API_KEY" not in os.environ and "HIRO_SECRET" not in os.environ, "core secrets leaked"
     pictures = sorted(f for f in os.listdir(".") if f.endswith(".jpg"))
@@ -439,3 +443,76 @@ def test_new_tools_take_their_place_though_a_file_of_the_tools_is_open(fake_npm:
         time.sleep(0.3)
     _until(lambda: not updates.updater.state(ws).running)
     assert updates.updater.state(ws).ok and _installed(ws)["claude_code"] == "1.0.1"
+
+
+LOST_CLAUDE = "Claude Code: Failed to authenticate: this login reached its time limit and cannot be renewed."
+
+
+def test_the_words_of_a_lost_sign_in_are_told_from_other_failures() -> None:
+    assert CLAUDE.lost_signin(LOST_CLAUDE)
+    assert CLAUDE.lost_signin("Claude Code: Not logged in · Please run /login")
+    assert not CLAUDE.lost_signin("Claude Code: API Error: 529 Overloaded")
+    assert not CLAUDE.lost_signin("Claude Code didn't answer (exit code 1): timed out")
+    assert CODEX.lost_signin("Codex didn't answer (exit code 1): error: Not logged in. Run codex login")
+    assert CODEX.lost_signin("Codex didn't answer (exit code 1): ERROR: 401 Unauthorized: refresh token expired")
+    assert not CODEX.lost_signin("Codex didn't answer (exit code 1): error: stream disconnected")
+
+
+def test_a_lost_sign_in_is_kept_and_said_once_until_an_ask_works(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="PLANS")
+    ws, since = tmp_path / "ws", datetime(2026, 12, 3, 4, 2, tzinfo=UTC)
+    status.note_ask_failed(ws, CLAUDE, "Claude Code: API Error: 529 Overloaded")  # not a sign-in: nothing kept
+    assert status.failing(ws, CLAUDE) is None
+    status.note_ask_failed(ws, CLAUDE, LOST_CLAUDE, now=since)
+    status.note_ask_failed(ws, CLAUDE, LOST_CLAUDE)  # every ask after it: no new line
+    assert status.failing(ws, CLAUDE) == status.Failing(since, LOST_CLAUDE)
+    warned = [r for r in caplog.records if "sign-in stopped working" in r.getMessage()]
+    assert len(warned) == 1 and warned[0].levelname == "WARNING"
+    status._failing.clear()  # the core started again: it is read back from its file
+    assert status.failing(ws, CLAUDE) == status.Failing(since, LOST_CLAUDE)
+    status.note_ask_worked(ws, CLAUDE)
+    status.note_ask_worked(ws, CLAUDE)
+    assert status.failing(ws, CLAUDE) is None and status.failing(ws, CODEX) is None
+    back = [r for r in caplog.records if "sign-in works again" in r.getMessage()]
+    assert len(back) == 1 and back[0].levelname == "INFO"
+    status._failing.clear()
+    assert status.failing(ws, CLAUDE) is None  # its file is gone too
+
+
+def test_signing_in_again_ends_a_lost_sign_in(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    status.note_ask_failed(ws, CLAUDE, LOST_CLAUDE)
+    status.note_signed_in(ws, CLAUDE)
+    assert status.failing(ws, CLAUDE) is None
+
+
+def test_an_ask_that_fails_to_sign_in_marks_the_tool_and_one_that_works_clears_it(fake_tools: Path) -> None:
+    ws = fake_tools
+    home = cli.tool_home(ws, CLAUDE)
+    (home / "in").touch()  # signed in, as `claude auth status` says however long ago
+    (home / "expired").touch()
+    provider = PlanToolProvider(CLAUDE)
+    call = PlanCall(model="opus", prompt="Review this", pictures=[], schema=None, thinking=None, timeout=30, wait=True,
+                    workspace_path=ws)
+    with pytest.raises(ProviderFailed, match="Failed to authenticate"):
+        asyncio.run(provider.answer(call))
+    lost = status.failing(ws, CLAUDE)
+    assert lost is not None and "time limit" in lost.error
+    [row] = [r for r in ops.health(ws) if r["id"] == "claude_code"]
+    assert row["signed_in"] and row["attention"] and row["failing_since"] == lost.since.isoformat()
+    assert "account" not in row and row["warn_days"] == status.WARN_DAYS
+    (home / "expired").unlink()
+    asyncio.run(provider.answer(call))
+    assert status.failing(ws, CLAUDE) is None
+
+
+def test_the_health_answer_says_when_a_sign_in_ends(fake_tools: Path) -> None:
+    ws = fake_tools
+    (cli.tool_home(ws, CLAUDE) / "in").touch()
+    status.note_signed_in(ws, CLAUDE, at=datetime.now(UTC) - timedelta(days=28))  # 2 days left
+    [row] = [r for r in ops.health(ws) if r["id"] == "claude_code"]
+    assert row["signed_in"] and row["attention"] and row["failing_since"] is None
+    assert datetime.fromisoformat(row["ends_at"]) - datetime.now(UTC) < timedelta(days=2, minutes=1)
+    status.note_signed_in(ws, CLAUDE)  # just signed in: 30 days left
+    [row] = [r for r in ops.health(ws) if r["id"] == "claude_code"]
+    assert not row["attention"]
