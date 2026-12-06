@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from hiro_commons import files
 from hiro_commons.keys import (
     generate_private_key,
     load_private_key_pem,
@@ -26,10 +27,7 @@ def load_or_create_master_key(workspace_path: Path) -> Ed25519PrivateKey:
         return load_private_key_pem(key_path.read_bytes())
 
     private_key = generate_private_key()
-    key_path.write_bytes(private_key_to_pem(private_key))
-    try:
-        key_path.chmod(0o600)
-    except OSError:
-        # Windows doesn't fully support POSIX perms via chmod.
-        pass
+    # Saved safely at 0600 from its first byte, no copy kept (a fix, Ground B: written in place, then chmodded, so a
+    # power cut left a torn key that stopped the core, and the key sat readable until the chmod)
+    files.write_bytes(key_path, private_key_to_pem(private_key), keep_previous=False, mode=0o600)
     return private_key

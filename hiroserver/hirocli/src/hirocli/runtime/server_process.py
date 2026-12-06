@@ -296,9 +296,10 @@ async def _main(
             tasks.keep(_announce_admin(ctx), name="announce_admin")
 
     from hirocli.domain.credential_store import CredentialStore
-    from hirocli.domain.workspace import ensure_workspace_mark, workspace_id_for_path
+    from hirocli.domain.workspace import close_core_folders, ensure_workspace_mark, workspace_id_for_path
     from hirocli.runtime.knowledge_manager import KnowledgeManager
 
+    close_core_folders(workspace_path)  # Linux and the Mac: 0700, so no other account reads the family's files
     wid = workspace_id_for_path(workspace_path)
     if wid is not None:
         ensure_workspace_mark(workspace_path, wid)  # so this workspace's own purge can delete its folder

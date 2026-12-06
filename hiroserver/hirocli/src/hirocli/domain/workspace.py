@@ -257,6 +257,7 @@ def create_workspace(
     check_new_folder(registry, workspace_path)
     slot = next_free_slot(registry)
     workspace_path.mkdir(parents=True, exist_ok=True)
+    close_to_others(workspace_path)
 
     entry = WorkspaceEntry(
         name=name,
@@ -283,6 +284,24 @@ def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:
         raise WorkspaceError(f"{folder} is a file, not a folder.")
     if folder.is_dir() and any(folder.iterdir()) and not (folder / CONFIG_FILENAME).is_file():
         raise WorkspaceError(f"{folder} already holds other files: a workspace needs a new or empty folder.")
+
+
+def close_to_others(folder: Path) -> None:
+    """Linux and the Mac: the folder is its owner's alone (0700). A fix (Ground B): the data folder and the workspaces
+    were readable by every account, the WhatsApp session file among them (a copy of it is the WhatsApp link). Folders,
+    not a umask: the core unpacks the apps' releases in the Hiro home, which the apps' accounts must read."""
+    if os.name == "posix" and folder.is_dir():
+        folder.chmod(0o700)
+
+
+def close_core_folders(workspace_path: Path) -> None:
+    """At each start: the core's data folder and this workspace, closed to other accounts (close_to_others)."""
+    data = _app_data_dir()
+    for folder in (data, workspace_path):
+        try:
+            close_to_others(folder)
+        except OSError as exc:  # a folder another account owns (a shared HIRO_DATA_DIR): said, and the start goes on
+            log.warning(f"⚠️ Couldn't close {folder} to other accounts — {exc}", path=str(folder))
 
 
 def workspace_mark(folder: Path) -> str | None:
