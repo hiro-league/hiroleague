@@ -174,14 +174,12 @@ class ReminderFindTool(Tool):
         "default), closed or all. Each comes back as one short line starting with its id. When the person says "
         "where they are or are going (\"on my way to the supermarket\"), whom they will see or talk to (\"seeing "
         "Karim tonight\"), or a subject one of their reminders is about comes up, find their open reminders there "
-        "and bring up any that match in your reply. When the person asks what they have, what is planned, coming up "
-        "or due (today, tomorrow, this week), find their reminders for those days first: their reminders are the "
-        "truth for what is planned, and memory alone misses them. Tell only what it finds: a plan memory recalls "
-        "that it doesn't find is done or was never kept."
+        "and bring up any that match in your reply. Their reminders are the truth for what they have planned, kept "
+        "or done: memory alone can miss one or still hold one that is over, so look here whenever the turn depends "
+        "on them."
     )
-    # The last two sentences: with memory on, "anything planned for today?" was answered from memory alone ("nothing
-    # planned") while a daily pill was due that morning, and "this week?" listed a call already done that memory
-    # still held as planned.
+    # The last sentence: with memory on, "anything planned for today?" was answered from memory alone ("nothing
+    # planned") while a daily pill was due that morning. Kept general on purpose: people ask in many ways.
     params = {
         "words": ToolParam(str, "Words each match holds, in its title, words, person or place", required=False),
         "date_from": ToolParam(str, "The first day, YYYY-MM-DD", required=False),
@@ -189,12 +187,14 @@ class ReminderFindTool(Tool):
         "about_person": ToolParam(str, "The person a reminder is about", required=False),
         "place": ToolParam(str, "The place a reminder comes back at (\"supermarket\")", required=False),
         "state": ToolParam(str, "open (the default), closed or all", required=False),
+        "own": ToolParam(bool, "Also find the quiet reminders you keep for yourself, which the person never asked "
+                         "for. Off by default; on when the turn concerns one of them", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
     def execute(self, words: str | None = None, date_from: str | None = None, date_to: str | None = None,
                 about_person: str | None = None, place: str | None = None, state: str | None = None,
-                workspace: str | None = None, *,
+                own: bool | None = None, workspace: str | None = None, *,
                 workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderFindResult:
         from ..services.reminders.service import find_reminders
 
@@ -203,7 +203,8 @@ class ReminderFindTool(Tool):
         wanted = (state or "open").strip().lower()
         found = find_reminders(path, user_id, words=words or "", date_from=date_from or "", date_to=date_to or "",
                                about_person=about_person or "", place=place or "",
-                               state=wanted if wanted in ("open", "closed", "all") else "open")  # type: ignore[arg-type]
+                               state=wanted if wanted in ("open", "closed", "all") else "open",  # type: ignore[arg-type]
+                               own=bool(own))
         return ReminderFindResult(lines=found.lines, reminders=found.reminders, closed_lately=found.closed_lately)
 
 

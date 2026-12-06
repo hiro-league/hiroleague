@@ -222,19 +222,19 @@ def close_reminder(workspace_path: Path, user_id: int, reminder_id: int, how: Cl
 
 
 def find_reminders(workspace_path: Path, user_id: int, *, words: str = "", date_from: str = "", date_to: str = "",
-                   about_person: str = "", place: str = "",
-                   state: Literal["open", "closed", "all"] = "open") -> FoundReminders:
-    """The person's reminders that match, each as one short line, never a quiet one (Hiro's own idea: only its
-    check-in brings it up). A search for open ones also gives those closed in the last week, as ``closed_lately``:
-    with memory on, Hiro said a call already done was still planned. No AI."""
+                   about_person: str = "", place: str = "", state: Literal["open", "closed", "all"] = "open",
+                   own: bool = False) -> FoundReminders:
+    """The person's reminders that match, each as one short line; Hiro's own quiet ones only with ``own`` (with
+    memory on, Hiro told the person one it kept for itself). A search for open ones also gives those closed in the
+    last week, as ``closed_lately``: with memory on, Hiro said a call already done was still planned. No AI."""
     filters = {"words": words, "date_from": date_from, "date_to": date_to, "about_person": about_person, "place": place}
-    found = [r for r in store.find(workspace_path, user_id, state=state, **filters) if r.asked_by != "hiro"]
+    found = [r for r in store.find(workspace_path, user_id, state=state, **filters) if own or r.asked_by != "hiro"]
     now = _now()
     closed: list[str] = []
     if state == "open":
         since = utc_iso(now - CLOSED_LATELY)
         closed = [store.short_line(r, now.date())
                   for r in store.find(workspace_path, user_id, state="closed", **filters)
-                  if r.asked_by != "hiro" and r.closed_at >= since]
+                  if (own or r.asked_by != "hiro") and r.closed_at >= since]
     return FoundReminders(lines=[store.short_line(r, now.date()) for r in found],
                           reminders=[r.model_dump() for r in found], closed_lately=closed)

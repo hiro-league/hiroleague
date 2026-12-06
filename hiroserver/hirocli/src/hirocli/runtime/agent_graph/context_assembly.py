@@ -32,7 +32,6 @@ _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
 # before the citation instruction — so the persona reads facts → conclusion → how-to-use.
-_PRIORITY_REMINDERS = 32
 _PRIORITY_SEARCH_CONCLUSION = 35
 _PRIORITY_MEMORY_GROUNDING = 40
 _PRIORITY_CITATION = 90
@@ -40,11 +39,6 @@ _PRIORITY_CITATION = 90
 _KNOWLEDGE_HEADING = "## Knowledge retrieved"
 _MEMORY_HEADING = "## Memories retrieved"
 _SEARCH_CONCLUSION_HEADING = "## Memory search conclusion"
-_REMINDERS_HEADING = "## Their reminders, today and tomorrow"
-_REMINDERS_NOTE = (
-    "These are their open reminders for today and tomorrow, from their reminders: what is planned comes from here, "
-    "not from memory. Find others with reminder_find."
-)
 # LIGHT grounding (P4 / O5) — NOT eval's strict grounding-only prompt: the persona still blends
 # memory with its own voice/knowledge, so this is a nudge, not a mandate. Only shown when memory was
 # actually recalled (else it references nothing).
@@ -187,18 +181,6 @@ def memory_block(
     body = format_recall_context(memories or [], render) or _EMPTY_SECTION
     return ContextBlock(
         source="memory", heading=_MEMORY_HEADING, body=body, priority=_PRIORITY_MEMORY
-    )
-
-
-def reminders_block(lines: list[str] | None) -> ContextBlock | None:
-    """The person's open reminders for today and tomorrow, one short line each (Hiro Row 1 - Mind A): with memory on,
-    "anything planned today?" was answered from memory alone while a pill was due that morning. None when the turn
-    offers no reminders tool (the person may not see them); a placeholder when there are none."""
-    if lines is None:
-        return None
-    body = "\n".join(f"- {line}" for line in lines) if lines else _EMPTY_SECTION
-    return ContextBlock(
-        source="reminders", heading=_REMINDERS_HEADING, body=f"{_REMINDERS_NOTE}\n{body}", priority=_PRIORITY_REMINDERS
     )
 
 
