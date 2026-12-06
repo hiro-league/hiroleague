@@ -115,8 +115,16 @@ def _due_line(r: Reminder, moment: Moment) -> tuple[str, str]:
     if moment.alert_min:
         lead = before_words(moment.alert_min)
         return (f"{r.title}, in {lead} ({when})",
-                f"{r.title} ({when}), which is in {lead}. What it is about, in full: {r.prompt}")
-    return f"{r.title} ({when})", f"{r.title} ({when}). What it is about, in full: {r.prompt}"
+                f"{r.title} ({when}), which is in {lead}. Its notes: {r.prompt}")
+    return f"{r.title} ({when})", f"{r.title} ({when}). Its notes: {r.prompt}"
+
+
+def _clock_words(moment: datetime, now: datetime) -> str:
+    """A moment as the character is told it: "2:04 AM", with its day when it isn't today ("Sun, Dec 6, 2:04 AM").
+    Never "Today, 2:04 AM": the character copied that into its message."""
+    local, today = moment.astimezone(), now.astimezone().date()
+    clock = f"{local.strftime('%I').lstrip('0')}:{local:%M %p}"
+    return clock if local.date() == today else f"{local:%a, %b} {local.day}, {clock}"
 
 
 def due_event(items: list[tuple[Reminder, Moment]], now: datetime, *, person: str, wording: bool) -> Event:
@@ -140,8 +148,8 @@ def due_event(items: list[tuple[Reminder, Moment]], now: datetime, *, person: st
         instruction = "Remind them now of these reminders of theirs, together in one message:\n" + \
             "\n".join(f"- {told}" for _, told in lines)
     # No fixed rule for "late": whether the time between matters depends on the reminder, so the character judges it
-    instruction += (f"\nThis was due to be sent {human_datetime(at, now)}; it is now {human_datetime(now, now)}. "
-                    "If the time between matters, say so in your own way.")
+    instruction += (f"\nIt was due at {_clock_words(at, now)}; it is now {_clock_words(now, now)}. Say it is late "
+                    "only if the time between matters for it.")
     loses_value_at = max(m.at + timedelta(minutes=m.alert_min) if m.alert_min else m.at + store.keeps_value(r)
                          for r, m in items)
     carries = {USER: reminders[0].user_id, ITEMS: [{"reminder_id": r.id, "moment": stamp(m.at)} for r, m in items],
@@ -162,11 +170,11 @@ def check_in_event(items: list[Reminder], at: datetime, *, person: str, wording:
     if len(items) == 1:
         r, note = notes[0]
         instruction = (f"Check in with them about a reminder of theirs. What to ask or say: {note}\n"
-                       f"The reminder: {r.title} ({when_words(r)}). In full: {r.prompt}")
+                       f"The reminder: {r.title} ({when_words(r)}). Its notes: {r.prompt}")
         plain = note
     else:
         instruction = "Check in with them about these, together in one message:\n" + "\n".join(
-            f"- {note} (about: {r.title}, {when_words(r)}. In full: {r.prompt})" for r, note in notes)
+            f"- {note} (about: {r.title}, {when_words(r)}. Its notes: {r.prompt})" for r, note in notes)
         plain = " ".join(note for _, note in notes)
     if quiet:
         instruction += ("\nThey did not ask to be reminded of "

@@ -23,6 +23,15 @@ export type ReminderRepeatData = {
   skip: string[];
 };
 
+/** The reminder agent's judgment of a reminder's five aspects, one short line each ('' = not written yet). */
+export type ReminderAspectsData = {
+  how_early: string;
+  done: string;
+  time_does: string;
+  importance: string;
+  asked: string;
+};
+
 /** A reminder's words and fields, as a save sends them. */
 export type ReminderFieldsData = {
   title: string;
@@ -45,6 +54,8 @@ export type ReminderFieldsData = {
   next_look: string;
   /** Minutes after its time it is still worth saying (the reminder agent's reading); 0 = the house's default. */
   stays_worth: number;
+  /** Read only: the page sends them back as they came. */
+  aspects: ReminderAspectsData;
 };
 
 export type ReminderData = ReminderFieldsData & {

@@ -219,7 +219,8 @@ def test_a_reminder_due_while_hiro_was_off_tells_the_character_when_it_was_due(w
     asyncio.run(keeper.bring_up(r.id))
     carries = delivery.events[0].carries
     assert "late" not in carries[TEXT]  # the plain words give its time; the character judges a delay
-    assert "This was due to be sent" in carries[INSTRUCTION] and "it is now" in carries[INSTRUCTION]
+    assert "It was due at" in carries[INSTRUCTION] and "it is now" in carries[INSTRUCTION]
+    assert "due at Today" not in carries[INSTRUCTION]  # the character copied "Today, 2:04 AM" into its message
     assert len(_records(ws, r.id, "sent")) == 1
 
 

@@ -54,7 +54,11 @@ EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
 _WRITE_AS = (
     "Write a short message to {name}, started by you (they did not just write to you). {instruction}\n\n"
-    "Keep every fact and add none. Reply with the message only."
+    # Seen with real AI: told the reminder's notes, the character recited them (how long it stays worth saying, what
+    # done looks like) in a long list. The notes are for understanding; the message says what matters, briefly.
+    "Say it the way a friend would, in a sentence or two for each thing. A reminder's notes are there for you to "
+    "understand it: never repeat what they say about timing, what done looks like or how important it is. Add no "
+    "fact. Reply with the message only."
 )
 
 

@@ -31,7 +31,7 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from hirocli.domain import reminders as store
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
-from hirocli.domain.reminders import KEEPER, Repeat, ReminderFields, check_in_purpose, due_purpose, next_time
+from hirocli.domain.reminders import KEEPER, Aspects, Repeat, ReminderFields, check_in_purpose, due_purpose, next_time
 from hirocli.domain import wake_ups
 from hirocli.runtime.delivery import INSTRUCTION
 from hirocli.runtime.event_hub import DELIVERY, FAILED, SENT, Event, EventHub
@@ -418,3 +418,19 @@ def test_find_matches_a_place_either_way_round(ws: Path) -> None:
     assert [r.id for r in store.find(ws, user, place="the big supermarket")] == [milk.id]
     assert [r.id for r in store.find(ws, user, place="Supermarket")] == [milk.id]
     assert store.find(ws, user, place="the pharmacy") == []
+
+
+# -- the aspects, shown -----------------------------------------------------------------------------------------------
+
+
+def test_the_aspects_are_kept_and_a_page_save_leaves_them_as_they_are(ws: Path) -> None:
+    aspects = Aspects(how_early="A day before", done="Done once it is paid", time_does="A late fee after the 25th",
+                      importance="Strong: a late fee", asked="Asked for it")
+    r = _add(ws, "Electricity bill", date=(_today() + timedelta(days=5)).isoformat(), aspects=aspects)
+    kept = store.get(ws, r.id)
+    assert kept is not None and kept.aspects == aspects
+    fields = ReminderFields.model_validate(kept.model_dump(include=set(ReminderFields.model_fields)))
+    saved = store.edit(ws, r.id, fields.model_copy(update={"title": "Pay the electricity bill"}), "open",
+                       by_whom="page")
+    assert saved.aspects == aspects
+    assert _add(ws, "Plain").aspects == Aspects()  # none written yet: kept empty

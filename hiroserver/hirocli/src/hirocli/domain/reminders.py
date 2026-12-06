@@ -105,6 +105,18 @@ class Repeat(BaseModel):
         return [_a_date(v) for v in value if (v or "").strip()]
 
 
+class Aspects(BaseModel):
+    """The reminder agent's judgment of a reminder's five aspects, one short line each, so a person can read and judge
+    them (they are also in its words). Code acts on none of these lines: on what follows from them, it acts through
+    the fields (early alerts, ``stays_worth``, importance, ``asked_by``)."""
+
+    how_early: str = Field(default="", description="How early it is worth raising, and why")
+    done: str = Field(default="", description='What "done" looks like, or that it never finishes or ends by itself')
+    time_does: str = Field(default="", description="What time does to it when its moment passes with nothing done")
+    importance: str = Field(default="", description="How important it is: what missing it would cost")
+    asked: str = Field(default="", description="Whether the person asked for it, agreed to it, or it is Hiro's idea")
+
+
 class ReminderFields(BaseModel):
     """What one reminder holds, its words and its fields (the design's section 7), as the reminder agent writes it
     and the page edits it."""
@@ -126,6 +138,7 @@ class ReminderFields(BaseModel):
                                                    "house's); empty = none")
     stays_worth: int = Field(default=0, ge=0, description="How long after its time it is still worth saying, in "
                                                           "minutes (what time does to it); 0 = the house's default")
+    aspects: Aspects = Field(default_factory=Aspects, description="Its five aspects, one short line each")
 
     check_dates = field_validator("date", "deadline")(_a_date)
 
@@ -193,7 +206,7 @@ class ReminderError(Exception):
 
 
 _COLUMNS = ("title", "prompt", "about_person", "place", "date", "time", "part_of_day", "deadline", "early_alerts",
-            "repeat", "importance", "asked_by", "follow_up", "next_look", "stays_worth")
+            "repeat", "importance", "asked_by", "follow_up", "next_look", "stays_worth", "aspects")
 
 
 def _connect(workspace_path: Path) -> sqlite3.Connection:
@@ -208,6 +221,7 @@ def _to_row(fields: ReminderFields) -> dict[str, Any]:
     row = fields.model_dump(include=set(_COLUMNS))
     row["early_alerts"] = json.dumps(fields.early_alerts)
     row["repeat"] = fields.repeat.model_dump_json() if fields.repeat else ""
+    row["aspects"] = fields.aspects.model_dump_json() if any(fields.aspects.model_dump().values()) else ""
     row["follow_up"] = 1 if fields.follow_up else 0
     return row
 
@@ -216,6 +230,7 @@ def _from_row(row: sqlite3.Row) -> Reminder:
     data = dict(row)
     data["early_alerts"] = json.loads(data["early_alerts"] or "[]")
     data["repeat"] = json.loads(data["repeat"]) if data["repeat"] else None
+    data["aspects"] = json.loads(data["aspects"]) if data.get("aspects") else {}
     data["follow_up"] = bool(data["follow_up"])
     data["words_behind"] = bool(data.get("words_behind", 0))
     data["check_in_at"] = data.get("check_in_at") or ""
@@ -828,7 +843,9 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
         raise ReminderError("That reminder doesn't exist any more.")
     was = ReminderFields.model_validate(before.model_dump(include=set(ReminderFields.model_fields)))
     words_new = fields.prompt != was.prompt
-    settings_new = fields.model_dump(exclude={"prompt", "next_look"}) != was.model_dump(exclude={"prompt", "next_look"})
+    # The aspects are the agent's words, never a setting the page changes
+    unset = {"prompt", "next_look", "aspects"}
+    settings_new = fields.model_dump(exclude=unset) != was.model_dump(exclude=unset)
     row = _to_row(fields)
     row["words_behind"] = 0 if words_new else int(before.words_behind or settings_new)
     if row["words_behind"] and fields.follow_up and status == "open":

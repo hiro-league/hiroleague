@@ -37,6 +37,7 @@ function data(more: Partial<ReminderData> = {}): ReminderData {
     follow_up: true,
     next_look: '2026-12-07T06:00:00Z',
     stays_worth: 90,
+    aspects: { how_early: 'A day before', done: 'Done once it is paid', time_does: 'A late fee after the 25th', importance: 'Strong: a late fee', asked: 'Asked for it' },
     status: 'open',
     words_behind: false,
     created_at: '2026-12-05T10:00:00Z',
@@ -77,6 +78,7 @@ describe('fieldsOf', () => {
     expect(fields.repeat).toEqual(before.repeat);
     expect(fields.next_look).toBe('2026-12-07T06:00:00Z');
     expect(fields.stays_worth).toBe(90);
+    expect(fields.aspects).toEqual(before.aspects);
   });
 
   it('writes a changed repeat and early alerts, keeping what the page has no choice for', () => {

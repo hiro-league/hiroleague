@@ -79,7 +79,15 @@ export function reminderOf(d: ReminderData): Reminder {
     keptBy: d.asked_by === 'hiro' ? 'hiro' : 'you',
     followsUp: d.follow_up,
     nextLook: Number.isNaN(look) ? null : look,
-    wordsBehind: d.words_behind
+    wordsBehind: d.words_behind,
+    aspects: {
+      howEarly: d.aspects.how_early,
+      done: d.aspects.done,
+      timeDoes: d.aspects.time_does,
+      importance: d.aspects.importance,
+      asked: d.aspects.asked
+    },
+    staysWorth: d.stays_worth
   };
 }
 
@@ -106,6 +114,8 @@ export function fieldsOf(r: Reminder, before: ReminderData): ReminderFieldsData 
     // Nothing on the page sets the next look; with "Hiro follows up" off there is none
     next_look: r.followsUp ? before.next_look : '',
     // The reminder agent's reading of how long it stays worth saying: nothing on the page changes it
-    stays_worth: before.stays_worth
+    stays_worth: before.stays_worth,
+    // The agent's words: nothing on the page changes them
+    aspects: before.aspects
   };
 }

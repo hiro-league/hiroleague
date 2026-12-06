@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aspectRows,
+  spanText,
   blankRepeat,
   earlyText,
   filterReminders,
@@ -36,6 +38,8 @@ function reminder(id: string, more: Partial<Reminder> = {}): Reminder {
     followsUp: true,
     nextLook: null,
     wordsBehind: false,
+    aspects: { howEarly: '', done: '', timeDoes: '', importance: '', asked: '' },
+    staysWorth: 0,
     ...more
   };
 }
@@ -151,5 +155,28 @@ describe('filters and sorting', () => {
   it('sorts each group by importance, keeping the date order among equals', () => {
     const sorted = sortSections([{ key: 'upcoming', title: 'Upcoming', reminders: list.slice(0, 5) }], 'importance');
     expect(sorted[0].reminders.map((r) => r.id)).toEqual(['today', 'january', 'sunday', 'later', 'overdue']);
+  });
+});
+
+describe('aspectRows', () => {
+  it("shows each aspect in the agent's words beside the setting that follows from it", () => {
+    const r = reminder('1', {
+      early: ['1d'],
+      weight: 'strong',
+      staysWorth: 1800,
+      aspects: { howEarly: 'A day before', done: 'Done once paid', timeDoes: 'A late fee after the 25th', importance: 'Strong: a fee', asked: 'Asked for it' }
+    });
+    const rows = aspectRows(r);
+    expect(rows.map((x) => x.label)).toEqual(['How early it is worth raising', 'What done looks like', 'What time does to it', 'Importance', 'Asked for']);
+    expect(rows[0]).toMatchObject({ words: 'A day before', setting: 'Early alerts: The day before' });
+    expect(rows[2].setting).toBe('Worth saying until 1 day 6 hours after its time');
+    expect(rows[3].setting).toBe('Importance: Strong');
+    expect(aspectRows(reminder('2', { keptBy: 'hiro' }))[4].setting).toBe("Added by: Hiro's idea");
+  });
+
+  it('says spans in words', () => {
+    expect(spanText(15)).toBe('15 minutes');
+    expect(spanText(60)).toBe('1 hour');
+    expect(spanText(1530)).toBe('1 day 1 hour 30 minutes');
   });
 });

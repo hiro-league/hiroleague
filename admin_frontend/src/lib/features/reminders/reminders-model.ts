@@ -99,6 +99,18 @@ export interface Reminder {
   nextLook: number | null;
   /** A setting was changed on the page, and the agent has not brought the words in line yet. */
   wordsBehind: boolean;
+  /** The reminder agent's five aspects, one short line each ('' = not written yet), and how long it stays worth
+   * saying after its time, in minutes (0 = the house's default). Read only. */
+  aspects: Aspects;
+  staysWorth: number;
+}
+
+export interface Aspects {
+  howEarly: string;
+  done: string;
+  timeDoes: string;
+  importance: string;
+  asked: string;
 }
 
 /** What a newly switched-on repeat starts as: every week. */
@@ -161,6 +173,38 @@ export function earlyText(keys: EarlyKey[]): string {
     .reverse()
     .map((e, i) => (i === 0 ? e.label : e.label.toLowerCase()));
   return labels.length < 2 ? labels.join('') : `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
+}
+
+/** A span of minutes in words: "15 minutes", "2 hours", "1 day 6 hours". */
+export function spanText(minutes: number): string {
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  const part = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '');
+  return [part(days, 'day'), part(hours, 'hour'), part(mins, 'minute')].filter(Boolean).join(' ');
+}
+
+/** One aspect as the Aspects tab shows it: its name, the reminder agent's words, and the setting that follows from it. */
+export interface AspectRow {
+  label: string;
+  words: string;
+  setting: string;
+}
+
+/** The five aspects of a reminder, in the requirements' order, each with the setting code acts on ('' = none). */
+export function aspectRows(r: Reminder): AspectRow[] {
+  const a = r.aspects;
+  return [
+    { label: 'How early it is worth raising', words: a.howEarly, setting: r.early.length ? `Early alerts: ${earlyText(r.early)}` : 'No early alert' },
+    { label: 'What done looks like', words: a.done, setting: '' },
+    {
+      label: 'What time does to it',
+      words: a.timeDoes,
+      setting: r.staysWorth ? `Worth saying until ${spanText(r.staysWorth)} after its time` : "Worth saying for the house's default time after its time"
+    },
+    { label: 'Importance', words: a.importance, setting: `Importance: ${WEIGHT_LABEL[r.weight]}` },
+    { label: 'Asked for', words: a.asked, setting: r.keptBy === 'hiro' ? "Added by: Hiro's idea" : 'Added by: you' }
+  ];
 }
 
 /** "Every week on Mon and Thu", "Every 3 months, counted from when you did it", "3 times a week, until Tue, Dec 8". */

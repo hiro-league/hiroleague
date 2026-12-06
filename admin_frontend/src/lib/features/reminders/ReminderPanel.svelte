@@ -1,7 +1,8 @@
 <script lang="ts">
   // One reminder in a wide side panel, in tabs, each one column: Details (the title, the reminder prompt,
   // importance, status, a related person and place), Schedule (date, time, deadline, early alerts, repeat), Follow-up
-  // (who added it, whether Hiro follows up, the next look) and History (when it was brought up, and what you said).
+  // (who added it, whether Hiro follows up, the next look), Aspects (the reminder agent's five judgments, each with
+  // the setting that follows from it; read only) and History (when it was brought up, and what you said).
   // A changed setting marks the prompt for Hiro to rewrite.
   //
   // Built from: the UI kit's EditorSheet (wider, as HomeHiro's person panel), Field, Segmented, HelpTip, EmptyState
@@ -21,12 +22,12 @@
   import { dateTime } from '$kit/format/time';
   import ReminderSchedule from './ReminderSchedule.svelte';
   import SwitchBlock from './SwitchBlock.svelte';
-  import { STANDING_LABEL, WEIGHT_LABEL, type Standing, type Weight } from './reminders-model';
+  import { STANDING_LABEL, WEIGHT_LABEL, aspectRows, type Standing, type Weight } from './reminders-model';
   import type { RemindersPage } from './reminders-page.svelte';
 
   let { c }: { c: RemindersPage } = $props();
 
-  type Tab = 'details' | 'schedule' | 'followup' | 'history';
+  type Tab = 'details' | 'schedule' | 'followup' | 'aspects' | 'history';
   let tab = $state<Tab>('details');
   $effect(() => {
     if (c.editing) tab = 'details';
@@ -56,6 +57,7 @@
         <Tabs.Trigger value="details">Details</Tabs.Trigger>
         <Tabs.Trigger value="schedule">Schedule</Tabs.Trigger>
         <Tabs.Trigger value="followup">Follow-up</Tabs.Trigger>
+        <Tabs.Trigger value="aspects">Aspects</Tabs.Trigger>
         <Tabs.Trigger value="history">History <span class="text-muted-foreground">{r.record.length}</span></Tabs.Trigger>
       </Tabs.List>
 
@@ -114,6 +116,20 @@
         >
           <span class="text-sm">{!r.followsUp ? 'None' : r.nextLook === null ? 'When the person or place comes up' : dateTime(r.nextLook, { now: c.now })}</span>
         </Field>
+      </Tabs.Content>
+
+      <Tabs.Content value="aspects" class="grid gap-5 pt-3">
+        {@const rows = aspectRows(r)}
+        {#if rows.some((row) => row.words)}
+          {#each rows as row (row.label)}
+            <Field label={row.label}>
+              <span class="text-sm">{row.words || '—'}</span>
+              {#if row.setting}<span class="text-xs text-muted-foreground">{row.setting}</span>{/if}
+            </Field>
+          {/each}
+        {:else}
+          <EmptyState message="Hiro writes the aspects at its next look" />
+        {/if}
       </Tabs.Content>
 
       <Tabs.Content value="history" class="pt-3">
