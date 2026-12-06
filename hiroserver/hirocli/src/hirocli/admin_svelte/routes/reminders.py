@@ -41,6 +41,14 @@ class ReminderRepeatOut(BaseModel):
     skip: list[str]
 
 
+class ReminderAspectsOut(BaseModel):
+    how_early: str
+    done: str
+    time_does: str
+    importance: str
+    asked: str
+
+
 class ReminderOut(BaseModel):
     """One reminder as the page shows it: its words, fields, status and history (named as the frontend's type)."""
 
@@ -56,6 +64,10 @@ class ReminderOut(BaseModel):
     early_alerts: list[int]
     repeat: ReminderRepeatOut | None
     importance: str
+    # The page saves the whole reminder back: a field missing here comes back empty from a save and wipes the stored
+    # one (aspects and stays_worth did), so every field the store keeps is here but those test_reminders_route names.
+    stays_worth: int
+    aspects: ReminderAspectsOut
     status: str
     asked_by: str
     follow_up: bool
