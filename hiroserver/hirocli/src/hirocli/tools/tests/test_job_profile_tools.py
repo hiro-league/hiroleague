@@ -43,8 +43,8 @@ def test_restore_default_resets_tuning_and_keeps_model(workspace: Path) -> None:
 
     assert result.preset == "chat"
     profile = load_preferences(workspace).ai.profiles["hiro-chat"]
-    # The chat preset (0.3 / 2048 / thinking None), no context window, no instructions…
-    assert (profile.temperature, profile.max_tokens, profile.thinking) == (0.3, 2048, None)
+    # The chat preset (0.3 / 8192 / thinking None), no context window, no instructions…
+    assert (profile.temperature, profile.max_tokens, profile.thinking) == (0.3, 8192, None)
     assert (profile.num_ctx, profile.instructions) == (None, "")
     # …while the model, name and limits stay.
     assert (profile.model, profile.label, profile.max_cost_day) == ("openai:gpt-6-luna", "My chat", 2.0)
