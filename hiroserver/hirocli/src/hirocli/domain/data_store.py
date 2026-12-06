@@ -178,6 +178,69 @@ _DDL = [
         updated_at     TEXT NOT NULL DEFAULT ''
     )
     """,
+    # Hiro Row 1 - Mind A, the Events page (``domain/mind_records.py`` writes, ``domain/mind_events.py`` reads): what
+    # Hiro's parts did, for debugging. Each kept 30 days: every write removes the rows older than that.
+    # One event the hub received: its facts, what the gate did (each time it judged it: ``judgements``, JSON), where
+    # it went, how it ended, and each part's work on it (``steps``, JSON). Its sending id is unique: a retry or a
+    # review adds to its row.
+    """
+    CREATE TABLE IF NOT EXISTS hub_events (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        at            TEXT NOT NULL,
+        sending_id    TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        kind_label    TEXT NOT NULL DEFAULT '',
+        for_person    TEXT NOT NULL DEFAULT '',
+        chosen_by     TEXT NOT NULL DEFAULT '',
+        about         TEXT NOT NULL DEFAULT '',
+        pressing      TEXT NOT NULL DEFAULT '',
+        explicit      INTEGER NOT NULL DEFAULT 1,
+        wants_wording INTEGER NOT NULL DEFAULT 0,
+        verdict       TEXT NOT NULL DEFAULT '',
+        rule          TEXT NOT NULL DEFAULT '',
+        words         TEXT NOT NULL DEFAULT '',
+        route         TEXT NOT NULL DEFAULT '',
+        outcome       TEXT NOT NULL DEFAULT '',
+        story_id      TEXT NOT NULL DEFAULT '',
+        judgements    TEXT NOT NULL DEFAULT '[]',
+        steps         TEXT NOT NULL DEFAULT '[]',
+        updated_at    TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_events_sending ON hub_events(sending_id)",
+    "CREATE INDEX IF NOT EXISTS idx_hub_events_at ON hub_events(at)",
+    # One wake-up the scheduler ran (the wake-up list keeps only what waits): the part, what for, when it was due and
+    # when it ran, how it ended, and its story.
+    """
+    CREATE TABLE IF NOT EXISTS wake_up_runs (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        part      TEXT NOT NULL,
+        purpose   TEXT NOT NULL,
+        every_s   INTEGER NOT NULL DEFAULT 0,
+        due_at    TEXT NOT NULL DEFAULT '',
+        ran_at    TEXT NOT NULL,
+        took_ms   INTEGER NOT NULL DEFAULT 0,
+        outcome   TEXT NOT NULL DEFAULT '',
+        words     TEXT NOT NULL DEFAULT '',
+        story_id  TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_wake_up_runs_ran ON wake_up_runs(ran_at)",
+    # One round of next looks: the reminder agent read a person's reminders whose look had come, in one AI call. Its
+    # AI call, its story, and what came of each reminder (``items``, JSON).
+    """
+    CREATE TABLE IF NOT EXISTS look_rounds (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        at         TEXT NOT NULL,
+        person     TEXT NOT NULL DEFAULT '',
+        took_ms    INTEGER NOT NULL DEFAULT 0,
+        ai         TEXT NOT NULL DEFAULT '',
+        outcome    TEXT NOT NULL DEFAULT '',
+        story_id   TEXT NOT NULL DEFAULT '',
+        items      TEXT NOT NULL DEFAULT '[]'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_look_rounds_at ON look_rounds(at)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",

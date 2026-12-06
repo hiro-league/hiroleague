@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +37,10 @@ from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
-from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
+from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso8601_utc, utc_iso, utc_now
+
+from ..domain import mind_records
+from ..domain.mind_records import EventRecord
 
 if TYPE_CHECKING:
     from .permission_gate import PermissionGate, Verdict
@@ -57,6 +61,10 @@ ROUTED, SENT, FAILED, HELD, DROPPED = "routed", "sent", "failed", "held", "dropp
 
 # A held event that passes at a review but whose send fails is tried again at later reviews, this many times in all
 MOST_TRIES = 5
+
+# How a route's answer reads on the Events page, when the route said nothing more itself
+_ENDED = {SENT: "Sent", FAILED: "Not sent: the message failed"}
+_ANSWER_WORDS = {"pass": "Pass", "wait": "Wait", "drop": "Drop"}
 
 
 @dataclass(frozen=True)
@@ -97,13 +105,15 @@ class Event:
 
 @dataclass(frozen=True)
 class EventKind:
-    """A kind of event, declared once. ``label`` is how a log line names one ("a person's message")."""
+    """A kind of event, declared once. ``label`` is how a log line names one ("a person's message"); ``shown`` how the
+    Events page names it ("Your message")."""
 
     name: str
     label: str
     route: str
     chosen_by: str
     wording: bool
+    shown: str = ""
 
     def __post_init__(self) -> None:
         if self.chosen_by not in _CHOSEN_BY:
@@ -121,12 +131,15 @@ class EventKind:
 
 
 # A person's message: they chose its moment, and Hiro replies in a conversation turn (no wording is asked for)
-PERSON_MESSAGE = EventKind("person_message", "a person's message", CONVERSATION_TURN, CHOSEN_BY_PERSON, wording=False)
+PERSON_MESSAGE = EventKind("person_message", "a person's message", CONVERSATION_TURN, CHOSEN_BY_PERSON, wording=False,
+                           shown="Your message")
 # A due reminder, or one of its early alerts: the person set its time (an alert follows from it), so it always passes
 # when they asked for the reminder (an implicit one is held to the limits); delivered in the character's words unless it is a plain one
-DUE_REMINDER = EventKind("due_reminder", "a due reminder", DELIVERY, CHOSEN_BY_PERSON, wording=True)
+DUE_REMINDER = EventKind("due_reminder", "a due reminder", DELIVERY, CHOSEN_BY_PERSON, wording=True,
+                         shown="Due reminder")
 # A reminder check-in: the reminder agent chose its moment at a next look, so it is held to the limits
-REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVERY, CHOSEN_BY_HIRO, wording=True)
+REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVERY, CHOSEN_BY_HIRO, wording=True,
+                              shown="Reminder check-in")
 
 KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN)
 
@@ -142,6 +155,22 @@ class Outcome:
     what: str
     words: str = ""
     rule: str = ""
+
+
+def _ms_since(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _about(event: Event) -> str:
+    """What an event carries, in a few words, for the Events page: the sender puts them in its ``about``."""
+    return mind_records.first_words(str(event.carries.get("about") or ""), 120)
+
+
+def _held_since(held_at: str, now: datetime) -> datetime:
+    try:
+        return parse_iso8601_utc(held_at)
+    except ValueError:  # a waiting list row with no time of its own: its review's time stands in
+        return now
 
 
 class EventNotRouted(RuntimeError):
@@ -200,19 +229,26 @@ class EventHub:
         except NeedsCounts:
             return await asyncio.to_thread(self._gate.judge, event, now)
 
-    async def receive(self, event: Event) -> Outcome:
+    async def receive(self, event: Event, *, before: Sequence[dict[str, Any]] = ()) -> Outcome:
         """Judge ``event`` at the gate and, when it passes, hand it to its route. Answers what became of it. Raises
         :class:`EventNotRouted` when its kind or route is unknown (logged here as an error: the sender keeps the
-        event)."""
+        event). ``before``: the steps of the part that made the event (the reminder system's), which its record on the
+        Events page starts with."""
         from .permission_gate import DROP, WAIT
 
+        started = time.perf_counter()
         kind, handler = self._kind_and_route(event)
         now = utc_now()
+        hub_ms = _ms_since(started)
         verdict = await self._judge(event, now)
+        judged_ms = _ms_since(started) - hub_ms
         facts = {"event_kind": kind.name, "chosen_by": event.chosen_by, "for_person": event.for_person,
                  "sending_id": event.sending_id}
+        steps = [*before, self._hub_step(event, kind, now, hub_ms)]
         if verdict is not None and verdict.answer == DROP:
             log.info(f"🚫 Gate: {kind.label} dropped — {verdict.words}", gate_rule=verdict.rule, **facts)
+            await self._record(event, kind, now, verdict, mind_records.DROPPED, steps, judged_ms,
+                               outcome=f"Dropped: {verdict.words}")
             return Outcome(DROPPED, verdict.words, verdict.rule)
         if verdict is not None and verdict.answer == WAIT:
             until = verdict.until or now
@@ -220,14 +256,72 @@ class EventHub:
             await asyncio.to_thread(self._hold, event, verdict.words, until)
             log.info(f"⏸️ Gate: {kind.label} held — {verdict.words}", gate_rule=verdict.rule,
                      review_at=utc_iso(until), **facts)
+            await self._record(event, kind, now, verdict, mind_records.HELD, steps, judged_ms,
+                               outcome=f"Held: {verdict.words}")
             return Outcome(HELD, verdict.words, verdict.rule)
         passed = f" — passed the gate: {verdict.words}" if verdict is not None else ""
         # The line joins the story the sender opened for the event (a chat message's own), so it opens none itself
         log.info(f"🔀 Hub: {kind.label} routed to a {kind.route}{passed}",
                  event_route=kind.route, gate_rule=verdict.rule if verdict is not None else "", **facts)
-        what = await handler(event)
-        return Outcome(what or ROUTED, verdict.words if verdict is not None else "",
+        if verdict is not None:
+            await self._record(event, kind, now, verdict, mind_records.PASSED, steps, judged_ms, route=kind.route)
+        what = await handler(event) or ROUTED
+        await self._recorded_end(event, kind, what)
+        return Outcome(what, verdict.words if verdict is not None else "",
                        verdict.rule if verdict is not None else "")
+
+    # -- the Events page's record of what the hub did ----------------------------------------------------------------
+
+    @staticmethod
+    def _hub_step(event: Event, kind: EventKind, now: datetime, ms: int) -> dict[str, Any]:
+        return mind_records.step(mind_records.HUB, now, ms,
+                                 [("Kind", kind.shown or kind.label), ("What it carries", _about(event))],
+                                 [("Handed to", "The permission gate")])
+
+    @staticmethod
+    def _gate_step(event: Event, now: datetime, verdict: Verdict, ms: int) -> dict[str, Any]:
+        answer = _ANSWER_WORDS.get(verdict.answer, verdict.answer)
+        if verdict.until is not None:
+            answer += f" until {dated_datetime(verdict.until)}"
+        lost = dated_datetime(event.loses_value_at) if event.loses_value_at else "Never"
+        return mind_records.step(
+            mind_records.GATE, now, ms,
+            [("Who chose the moment", "The person" if event.chosen_by == CHOSEN_BY_PERSON else "Hiro"),
+             ("Asked for by the person", "Yes" if event.explicit else "No"), ("How pressing", event.pressing or ""),
+             ("Loses its value", lost), ("Rules read", str(len(verdict.checks)))],
+            [("Answer", answer), ("Rule", verdict.label), ("Why", verdict.words)],
+        )
+
+    async def _record(self, event: Event, kind: EventKind, now: datetime, verdict: Verdict, page_verdict: str,
+                      steps: list[dict[str, Any]], judged_ms: int, *, outcome: str | None = None,
+                      route: str = "", at: datetime | None = None, keep_rule: bool = False) -> None:
+        """Keep what the gate did with the event, for the Events page; a review adds to the event's row (``at``: when
+        it first arrived, for an event held before the page kept any; ``keep_rule``: it passed at a review, so the
+        rule that held it stays; ``outcome`` "" clears the last one, for its route to say). Never fails: a failed
+        write is one warning."""
+        if self._path is None:
+            return
+        wake = mind_records.current_wake()
+        story_id = story.current_id() or ""
+        rec = EventRecord(
+            at=at or now, sending_id=event.sending_id, kind=event.kind, kind_label=kind.shown or kind.label,
+            for_person=event.for_person, chosen_by=event.chosen_by, about=_about(event), pressing=event.pressing or "",
+            explicit=event.explicit, wants_wording=event.wants_wording, verdict=page_verdict,
+            rule=None if keep_rule else verdict.label, words=None if keep_rule else verdict.words, route=route,
+            outcome=outcome, story_id=story_id, judgements=[mind_records.judgement(now, verdict, story_id)],
+            steps=[*([mind_records.scheduler_step(wake)] if wake else []), *steps,
+                   self._gate_step(event, now, verdict, judged_ms)],
+        )
+        await asyncio.to_thread(mind_records.safely, "an event", mind_records.record_event, self._path, rec)
+
+    async def _recorded_end(self, event: Event, kind: EventKind, what: str) -> None:
+        """How the event ended, unless its route said it already (delivery does; a conversation turn says it when it
+        ends)."""
+        if self._path is None or self._gate is None:
+            return
+        ended = _ENDED.get(what, f"Handed to a {kind.route}")
+        await asyncio.to_thread(mind_records.safely, "an event's outcome", mind_records.set_outcome, self._path,
+                                event.sending_id, ended)
 
     def _hold(self, event: Event, words: str, until: datetime) -> None:
         from ..domain import held_events
@@ -286,21 +380,31 @@ class EventHub:
         assert self._gate is not None and self._path is not None
         event = Event.from_json(item.event)
         kind, handler = self._kind_and_route(event)
+        started = time.perf_counter()
         verdict = await asyncio.to_thread(self._gate.judge, event, now)
+        judged_ms = _ms_since(started)
         facts = {"event_kind": kind.name, "for_person": event.for_person, "sending_id": event.sending_id,
                  "gate_rule": verdict.rule}
+        arrived = _held_since(item.held_at, now)
         if verdict.answer == WAIT:
             until = verdict.until or now
             await asyncio.to_thread(held_events.wait_again, self._path, item.id, rule=verdict.words, review_at=until)
             log.info(f"⏸️ Gate: {kind.label} held again — {verdict.words}", review_at=utc_iso(until), **facts)
+            await self._record(event, kind, now, verdict, mind_records.HELD, [], judged_ms, at=arrived,
+                               outcome=f"Held again: {verdict.words}")
             return "wait again"
         if verdict.answer == DROP:
             await asyncio.to_thread(held_events.release, self._path, item.id)
             log.info(f"🚫 Gate: {kind.label} dropped at a review — {verdict.words}", **facts)
+            await self._record(event, kind, now, verdict, mind_records.DROPPED, [], judged_ms, at=arrived,
+                               outcome=f"Dropped at a review: {verdict.words}")
             await self._tell_sender(event, DROPPED, verdict.words)
             return "dropped"
         log.info(f"🔀 Hub: {kind.label} held since {item.held_at} routed to a {kind.route} — passed the gate: "
                  f"{verdict.words}", event_route=kind.route, **facts)
+        # Passed at a review: the page keeps the rule that held it, and the route says how it ended
+        await self._record(event, kind, now, verdict, mind_records.PASSED, [], judged_ms, at=arrived,
+                           route=kind.route, keep_rule=True, outcome="")
         what = await handler(event) or ROUTED
         if what == FAILED and item.tries + 1 < MOST_TRIES:
             until = now + retry_wait(item.tries + 1)
@@ -308,7 +412,12 @@ class EventHub:
                                     review_at=until, tried=True)
             log.warning(f"⚠️ Gate: {kind.label} passed but its send failed — tried again "
                         f"{human_datetime(until, now)}", tries=item.tries + 1, **facts)
+            await asyncio.to_thread(mind_records.safely, "an event's outcome", mind_records.add_step, self._path,
+                                    event.sending_id, mind_records.step(mind_records.GATE, utc_now(), None, [],
+                                                                        [("Held again", "Its send failed")]),
+                                    outcome=f"Passed, but its send failed: tried again {dated_datetime(until)}")
             return "tried again later"
+        await self._recorded_end(event, kind, what)
         await asyncio.to_thread(held_events.release, self._path, item.id)
         await self._tell_sender(event, what, verdict.words if what != FAILED else f"its send failed {MOST_TRIES} times")
         return what

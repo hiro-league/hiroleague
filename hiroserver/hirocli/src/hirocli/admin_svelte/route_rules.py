@@ -123,6 +123,11 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/logs/clear", "owner"),
     R("/api/logs", "logs"),
     R("/api/graph-runs", "logs.runs"),
+    # The Events page (Hiro Row 1 - Mind A): what Hiro's parts did, for debugging; opened as Graph runs are
+    R("/api/mind/events", "logs.runs", methods=GET),
+    R("/api/mind/held", "logs.runs", methods=GET),
+    R("/api/mind/wake-ups", "logs.runs", methods=GET),
+    R("/api/mind/looks", "logs.runs", methods=GET),
     # People and roles are the owner's
     Rule("/api/people", "owner"),
     Rule("/api/roles", "owner"),

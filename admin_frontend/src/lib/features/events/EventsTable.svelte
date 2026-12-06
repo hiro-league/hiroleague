@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: the day's events, newest first: when, its kind, what it carries, who chose the moment, what the gate did
+  // The day's events, newest first: when, its kind, what it carries, who chose the moment, what the gate did
   // (and the rule that held or dropped it), where it went, and how it ended. A click opens its journey.
   //
   // Built from: the UI kit's TableShell and EmptyState; shadcn-svelte's Table and Badge.
@@ -8,7 +8,7 @@
   import TableShell from '$kit/ui/table-shell.svelte';
   import EmptyState from '$kit/ui/empty-state.svelte';
   import { clock } from '$kit/format/time';
-  import { KIND_LABEL, PART_NAME, VERDICT_LABEL, type HubEvent } from './events-model';
+  import { PART_NAME, VERDICT_LABEL, listRule, type HubEvent } from './events-model';
 
   interface Props {
     events: HubEvent[];
@@ -37,13 +37,13 @@
         {#each events as e (e.id)}
           <Table.Row class="cursor-pointer" onclick={() => onopen(e)}>
             <Table.Cell class="tabular-nums text-muted-foreground">{clock(e.at)}</Table.Cell>
-            <Table.Cell>{KIND_LABEL[e.kind]}</Table.Cell>
+            <Table.Cell>{e.kindLabel}</Table.Cell>
             <Table.Cell class="whitespace-normal font-medium">{e.about}</Table.Cell>
             <Table.Cell>{e.chosenBy === 'you' ? 'You' : 'Hiro'}</Table.Cell>
             <Table.Cell class="whitespace-normal">
               <span class="flex flex-wrap items-center gap-1.5">
                 <Badge variant={VERDICT_VARIANT[e.verdict]}>{VERDICT_LABEL[e.verdict]}</Badge>
-                {#if e.rule}<span class="text-xs text-muted-foreground">{e.rule}</span>{/if}
+                {#if listRule(e)}<span class="text-xs text-muted-foreground">{listRule(e)}</span>{/if}
               </span>
             </Table.Cell>
             <Table.Cell>{e.route ? PART_NAME[e.route] : '—'}</Table.Cell>

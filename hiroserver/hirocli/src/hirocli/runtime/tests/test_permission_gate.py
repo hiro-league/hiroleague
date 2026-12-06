@@ -208,3 +208,20 @@ def test_on_the_loop_a_rule_that_reads_counts_asks_to_be_judged_off_it(ws: Path)
 
 def test_no_rule_lets_it_pass(ws: Path) -> None:
     assert _gate(ws).judge(_check_in(), utc_now()) == NO_RULE
+
+
+def test_a_judgment_keeps_every_rule_it_read_in_order_with_its_answer(ws: Path) -> None:
+    """The Events page shows each rule the gate read: nothing to say until the one that decides, which comes last."""
+    now = utc_now()
+    start = (now - timedelta(hours=1)).astimezone().strftime("%H:%M")
+    end = (now + timedelta(hours=1)).astimezone().strftime("%H:%M")
+    verdict = _gate(ws, quiet_from=start, quiet_to=end).judge(_check_in(), now)
+    assert [(c.rule, c.answer) for c in verdict.checks] == [
+        ("still_worth_sending", "next"), ("person_chose", "next"), ("strong_importance", "next"),
+        ("starts_nothing", "next"), ("quiet_hours", WAIT)]
+    assert verdict.checks[-1].words == verdict.words and verdict.label == "Quiet hours"
+    passed = _gate(ws).judge(_check_in(), now)
+    assert passed == NO_RULE and passed.checks[-1].label == "No rule held it" and len(passed.checks) == 10
+    mine = _gate(ws).judge(PERSON_MESSAGE.event(for_person="p", sending_id="m"), now, may_read=False)
+    assert [(c.label, c.answer) for c in mine.checks] == [("Still worth sending", "next"),
+                                                           ("A moment the person chose", PASS)]

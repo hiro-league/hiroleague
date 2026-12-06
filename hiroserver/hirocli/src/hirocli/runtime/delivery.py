@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,9 +33,11 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons import switchboard, tasks
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger
+from hiro_commons.timestamps import utc_now
 
+from ..domain import mind_records
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
-from ..services.ai_ask.gate import spending
+from ..services.ai_ask.gate import noting_calls, spending
 from .event_hub import FAILED, SENT, Event
 from .extension_manager import ChannelCallError
 from .permission_gate import STARTED_KEY, USE_STARTED
@@ -51,6 +55,9 @@ ABOUT = "about"  # what it is about, for the conversation's mark ("Dentist")
 WHY = "why"  # why Hiro started it, for the mark ("Due reminder", "Early alert", "Reminder check-in")
 
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
+
+# Where a message reached, as the Events page says it
+_PLACES = {"whatsapp": "WhatsApp", "app": "the app"}
 
 _WRITE_AS = (
     "Write a short message to {name}, started by you (they did not just write to you). {instruction}\n\n"
@@ -102,14 +109,18 @@ class Delivery:
         from ..domain.conversation_channel import person_conversation
 
         path = self._path
+        started, at = time.perf_counter(), utc_now()
         if await asyncio.to_thread(already_sent, path, event.sending_id):
             log.info("Delivery: already sent — not sent again", sending_id=event.sending_id)
+            await self._record(event, at, started, [], [("Sent", "Already sent before: not sent again")], None,
+                               "Already sent before: not sent again")
             return SENT
         carries = event.carries
         user_id = int(carries[USER])
         conversation = await asyncio.to_thread(person_conversation, path, user_id)
         name, number = await asyncio.to_thread(_recipient, path, event.for_person)
-        words, worded = await self._words(event, int(conversation.id), name)
+        with noting_calls() as calls:
+            words, worded = await self._words(event, int(conversation.id), name)
         reached: list[str] = []
         if number and await self._whatsapp(number, words, name, event):
             reached.append("whatsapp")
@@ -117,14 +128,31 @@ class Delivery:
         if await self._app(int(conversation.id), words, event):
             reached.append("app")
         kept = await self._keep(event, int(conversation.id), words, reached)
+        how = "in the character's words" if worded else "in plain words"
+        took_in = [("About", str(carries.get(ABOUT) or "")), ("To", name),
+                   ("Wording", "Asked of the character" if event.wants_wording else "None: plain words")]
+        places = " and ".join(_PLACES.get(p, p) for p in reached)
         if not kept and "whatsapp" not in reached:
             log.warning(f"⚠️ Delivery: not sent to {name} — the core's chat couldn't keep it",
                         sending_id=event.sending_id)
+            await self._record(event, at, started, took_in, [("Text", words), ("Sent", places or "Nowhere")],
+                               mind_records.ai_of(calls), "Not sent: the core's chat couldn't keep it")
             return FAILED
         log.info(f"⬆️ Delivery: {str(carries.get(WHY) or 'a message').lower()} sent to {name} — "
                  f"{' and '.join(reached)}", sending_id=event.sending_id, worded=worded, chars=len(words),
                  sent_to=reached)
+        saved = f"In {name}'s conversation, marked as started by Hiro" if kept else "Not kept in the conversation"
+        await self._record(event, at, started, took_in, [("Text", words), ("Sent", places), ("Saved", saved)],
+                           mind_records.ai_of(calls), f"Sent to {places}, {how}")
         return SENT
+
+    async def _record(self, event: Event, at: datetime, started: float, took_in: list[tuple[str, str]],
+                      gave_out: list[tuple[str, str]], ai: dict[str, Any] | None, outcome: str) -> None:
+        """Delivery's step on the event's record, and how it ended, for the Events page (never fails)."""
+        ms = int((time.perf_counter() - started) * 1000)
+        step = mind_records.step(mind_records.DELIVERY, at, ms, took_in, gave_out, ai)
+        await asyncio.to_thread(mind_records.safely, "a delivery", mind_records.add_step, self._path,
+                                event.sending_id, step, outcome=outcome)
 
     async def _words(self, event: Event, conversation_id: int, name: str) -> tuple[str, bool]:
         """The words that go out, and whether the character wrote them."""

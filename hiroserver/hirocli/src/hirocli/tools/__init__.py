@@ -142,6 +142,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderFindTool": ".reminders",
     "ReminderListTool": ".reminders",
     "ReminderEditTool": ".reminders",
+    # the Events page's reads (Hiro Row 1 - Mind A)
+    "MindEventsTool": ".mind_events",
+    "MindHeldTool": ".mind_events",
+    "MindLooksTool": ".mind_events",
+    "MindWakeUpsTool": ".mind_events",
     # people (Phase 6)
     "OwnerSignInTool": ".people",
     "PeopleListTool": ".people",
@@ -348,6 +353,7 @@ def all_tools() -> list[Tool]:
         ReminderFindTool,
         ReminderListTool,
     )
+    from .mind_events import MindEventsTool, MindHeldTool, MindLooksTool, MindWakeUpsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .people import (
         OwnerSignInTool,
@@ -512,6 +518,10 @@ def all_tools() -> list[Tool]:
         ReminderFindTool(),
         ReminderListTool(),
         ReminderEditTool(),
+        MindEventsTool(),
+        MindHeldTool(),
+        MindWakeUpsTool(),
+        MindLooksTool(),
         OwnerSignInTool(),
         PeopleListTool(),
         PersonAddTool(),

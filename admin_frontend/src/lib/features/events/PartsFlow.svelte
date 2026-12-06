@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup: Hiro's parts in the order an event goes through them (the design's diagram, drawn flat): the scheduler and
+  // Hiro's parts in the order an event goes through them (the design's diagram, drawn flat): the scheduler and
   // the reminder system send, the event hub receives, the permission gate passes, holds or drops, then a conversation
   // turn or delivery. Under each, what it did that day. A click on a part shows the events it worked on (the scheduler
   // opens its wake-ups); a second click shows all again.

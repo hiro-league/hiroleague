@@ -1,7 +1,7 @@
 <script lang="ts">
-  // mockup: two of the Events page's tabs, each one table. "Held at the gate": the gate's waiting list, each held
-  // event with the rule that held it, until when, and when the gate judges again. "Wake-ups": the scheduler's list,
-  // what ran that day and what waits, who set each, and what it set off.
+  // Two of the Events page's tabs, each one table. "Held at the gate": the gate's waiting list now, each held event
+  // with the rule that holds it and when the gate judges it again (a click opens its journey). "Wake-ups": the
+  // scheduler's list, what ran that day and (today) what waits, who set each, and what it set off.
   //
   // Built from: the UI kit's TableShell and EmptyState; shadcn-svelte's Table and Badge.
   import * as Table from '$kit/components/ui/table/index.js';
@@ -9,11 +9,11 @@
   import TableShell from '$kit/ui/table-shell.svelte';
   import EmptyState from '$kit/ui/empty-state.svelte';
   import { dateTime } from '$kit/format/time';
-  import { KIND_LABEL, type HubEvent, type Wakeup } from './events-model';
+  import type { HeldEvent, HubEvent, Wakeup } from './events-model';
 
   interface Props {
     show: 'held' | 'wakeups';
-    held: HubEvent[];
+    held: HeldEvent[];
     wakeups: Wakeup[];
     now: number;
     onopen: (e: HubEvent) => void;
@@ -36,13 +36,12 @@
         </Table.Header>
         <Table.Body>
           {#each held as e (e.id)}
-            {@const last = e.judgements[e.judgements.length - 1]}
             <Table.Row class="cursor-pointer" onclick={() => onopen(e)}>
-              <Table.Cell class="tabular-nums text-muted-foreground">{dateTime(e.at, { now })}</Table.Cell>
-              <Table.Cell>{KIND_LABEL[e.kind]}</Table.Cell>
+              <Table.Cell class="tabular-nums text-muted-foreground">{e.at ? dateTime(e.at, { now }) : '—'}</Table.Cell>
+              <Table.Cell>{e.kindLabel}</Table.Cell>
               <Table.Cell class="whitespace-normal font-medium">{e.about}</Table.Cell>
-              <Table.Cell>{e.rule}</Table.Cell>
-              <Table.Cell class="tabular-nums">{last.until ? dateTime(last.until, { now }) : '—'}</Table.Cell>
+              <Table.Cell class="whitespace-normal">{e.heldBy}</Table.Cell>
+              <Table.Cell class="tabular-nums">{e.reviewAt ? dateTime(e.reviewAt, { now }) : '—'}</Table.Cell>
             </Table.Row>
           {/each}
         </Table.Body>
@@ -72,7 +71,7 @@
             <Table.Cell>{w.repeats || 'Once'}</Table.Cell>
             <Table.Cell>{w.setBy}</Table.Cell>
             <Table.Cell><Badge variant={w.state === 'ran' ? 'secondary' : 'outline'}>{w.state === 'ran' ? 'Ran' : 'Waiting'}</Badge></Table.Cell>
-            <Table.Cell class="text-muted-foreground">{w.result ?? '—'}</Table.Cell>
+            <Table.Cell class="whitespace-normal text-muted-foreground">{w.result || '—'}</Table.Cell>
           </Table.Row>
         {/each}
       </Table.Body>

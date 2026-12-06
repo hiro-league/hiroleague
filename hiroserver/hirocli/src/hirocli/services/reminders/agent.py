@@ -110,6 +110,10 @@ def _record_view(record: ReminderRecord) -> dict[str, str]:
     return view
 
 
+# What the agent reads of each reminder at a next look (``look_text``), as the Events page says it
+LOOK_READS = ("Its words and settings", "Its history", "The date and time now")
+
+
 def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, list[ReminderRecord]]]) -> str:
     """What the agent is told at a next look: who, when, and each reminder whose look has arrived, with its record."""
     lines = [

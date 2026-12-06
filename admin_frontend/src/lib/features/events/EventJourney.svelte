@@ -1,7 +1,7 @@
 <script lang="ts">
-  // mockup: one event's journey, in the side panel: its facts (the event's shape in the design), what the gate judged
-  // each time (every rule in order and its answer, and until when it waits), and each part it went through, with what
-  // that part took in and gave out, how long it took and the AI it used. Its story's name links to the Logs page.
+  // One event's journey, in the side panel: its facts (the event's shape in the design), what the gate judged each
+  // time (every rule in order and its answer, and until when it waits), and each part it went through, with what that
+  // part took in and gave out, how long it took and the AI it used. Its story links to the Logs page.
   //
   // Built from: the UI kit's SectionLabel; shadcn-svelte's Badge and Table; the admin's DetailFieldGrid.
   import { ExternalLink } from '@lucide/svelte';
@@ -11,7 +11,7 @@
   import { clock, dateTime } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
   import { cn } from '$lib/utils';
-  import { KIND_LABEL, PART_NAME, type HubEvent, type RuleCheck } from './events-model';
+  import { PART_NAME, partName, storyLink, type HubEvent, type RuleCheck } from './events-model';
 
   let { e, now }: { e: HubEvent; now: number } = $props();
 
@@ -22,15 +22,16 @@
     drop: { label: 'Drop', variant: 'destructive' }
   };
   const VERDICT_TEXT = { pass: 'Passed', wait: 'Waits', drop: 'Dropped' } as const;
+  const PRESSING: Record<string, string> = { weak: 'Weak', medium: 'Medium', strong: 'Strong' };
 
   const facts = $derived([
     [
-      { label: 'Kind', value: KIND_LABEL[e.kind] },
+      { label: 'Kind', value: e.kindLabel },
       { label: 'For', value: e.forWhom }
     ],
     [
       { label: 'Moment chosen by', value: e.chosenBy === 'you' ? 'You' : 'Hiro' },
-      { label: 'How pressing', value: e.pressing === 'very' ? 'Very pressing' : 'Normal' }
+      { label: 'How pressing', value: PRESSING[e.pressing] ?? (e.pressing || 'Not said') }
     ],
     [
       { label: 'Worded by the character', value: e.wantsWording ? 'Yes' : 'No' },
@@ -42,14 +43,16 @@
 <div class="grid gap-6">
   <div class="grid gap-3">
     <DetailFieldGrid rows={facts} />
-    <a href={e.storyId ? `/logs?tab=stories&story=${e.storyId}` : '/logs?tab=stories'} class="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
-      <ExternalLink class="size-3.5" />Its story in Logs: <span class="font-mono">{e.story.name}</span> · {e.story.title}
-    </a>
+    {#if e.storyId}
+      <a href={storyLink(e.storyId)} class="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
+        <ExternalLink class="size-3.5" />Its story in Logs
+      </a>
+    {/if}
   </div>
 
   <div class="grid gap-3">
     <SectionLabel level={3}>At the gate</SectionLabel>
-    {#each e.judgements as j, i (j.at)}
+    {#each e.judgements as j, i (i)}
       <div class="grid gap-2 rounded-md border px-3 py-2.5">
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <span class="tabular-nums text-muted-foreground">{dateTime(j.at, { now })}</span>
@@ -81,9 +84,9 @@
         <li class="grid gap-2 rounded-md border px-3 py-2.5">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             <span class="grid size-5 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground tabular-nums">{i + 1}</span>
-            <span class="font-medium">{PART_NAME[s.part]}</span>
+            <span class="font-medium">{partName(s.part)}</span>
             <span class="tabular-nums text-muted-foreground">{clock(s.at)}</span>
-            <span class="text-xs text-muted-foreground">took {s.took}</span>
+            {#if s.took}<span class="text-xs text-muted-foreground">took {s.took}</span>{/if}
             {#if s.ai}<span class="text-xs text-muted-foreground">AI: {s.ai}</span>{/if}
           </div>
           <div class="grid gap-3 sm:grid-cols-2">

@@ -274,3 +274,41 @@ def test_the_next_moment_is_the_first_look_moment_after_now() -> None:
     assert next_moment(morning.replace(hour=8, minute=0)).strftime("%H:%M") == "13:00"
     late = next_moment(morning.replace(hour=21))
     assert (late.day, late.strftime("%H:%M")) == (8, "08:00")
+
+
+def _rounds(ws: Path) -> list[dict[str, Any]]:
+    import json
+    import sqlite3
+
+    from hirocli.domain.data_store import data_db_path
+
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM look_rounds ORDER BY id").fetchall()
+    return [{**dict(r), "items": json.loads(r["items"])} for r in rows]
+
+
+def test_a_look_round_is_kept_for_the_events_page_with_what_came_of_each(ws: Path, model: _FakeModel) -> None:
+    exam, bill, left = _due(ws, "Exam"), _due(ws, "Bill"), _due(ws, "Filter")
+    at = utc_now() + timedelta(hours=3)
+    model.answers.append(LookAnswer(reminders=[
+        LookItem(reminder_id=exam.id, outcome="nothing_yet", next_look=_house(utc_now() + timedelta(days=3))),
+        LookItem(reminder_id=bill.id, outcome="check_in", check_in_at=_house(at), check_in_note="Paid the bill?"),
+    ]))
+    _look(ws)
+    [kept] = _rounds(ws)
+    assert kept["person"] == "the owner" and len(kept["story_id"]) == 32
+    assert kept["outcome"] == "1 looked again later, 1 nothing yet, 1 check-in planned"
+    by_title = {i["reminder"]: i for i in kept["items"]}
+    assert by_title["Exam"]["outcome"] == "nothing_yet" and by_title["Exam"]["did"].startswith("Next look ")
+    assert by_title["Bill"]["did"].endswith(': "Paid the bill?"') and by_title["Bill"]["read"] == list(agent.LOOK_READS)
+    assert by_title["Filter"]["outcome"] == "left_out" and left.id == by_title["Filter"]["reminder_id"]
+
+
+def test_a_failed_look_round_is_kept_as_failed(ws: Path, model: _FakeModel) -> None:
+    _due(ws, "Exam")
+    model.answers.append(RuntimeError("provider down"))
+    _look(ws)
+    [kept] = _rounds(ws)
+    assert kept["outcome"] == "failed" and [i["outcome"] for i in kept["items"]] == ["not_read"]
+    assert kept["items"][0]["did"].startswith("Not read: The reminder agent couldn't be reached")

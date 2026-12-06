@@ -29,15 +29,18 @@ brought up is delivery's, after the gate.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
-from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
+from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
+from ...domain import mind_records
 from ...domain import reminders as store
 from ...domain import wake_ups
 from ...domain.reminders import KEEPER, Moment, Reminder, house_to_utc, stamp, when_words
@@ -55,8 +58,9 @@ from ...runtime.event_hub import (
     EventKind,
 )
 from ...runtime.scheduler import retry_wait
+from ..ai_ask.gate import noting_calls
 from . import agent
-from .agent import LookItem, ReminderAgentError
+from .agent import LOOK_READS, LookItem, ReminderAgentError
 
 log = Logger.get("REMINDERS.KEEPER")
 
@@ -214,6 +218,33 @@ def _ahead(value: str, now: datetime, *, fallback: datetime | None) -> str:
     return utc_iso(fallback) if fallback is not None else ""
 
 
+def _round_item(r: Reminder, outcome: str, did: str) -> dict[str, Any]:
+    """What came of one reminder in a look round, as the Events page shows it."""
+    return {"reminder_id": r.id, "reminder": r.title, "read": list(LOOK_READS), "outcome": outcome, "did": did}
+
+
+def _did(item: LookItem, kept: Reminder | None, now: datetime) -> str:
+    """What a look did to one reminder, in words for the Events page."""
+    if kept is None:
+        if item.outcome == "changed" and item.reminder is None:
+            return "Rewritten with nothing in it: read again at the next moment"
+        return "Changed by the person while the agent read it: their change kept"
+    if item.outcome == "nothing_yet":
+        return f"Next look {_dated_iso(kept.next_look)}" if kept.next_look else "No next look"
+    if item.outcome == "check_in":
+        return f"A check-in {_dated_iso(kept.check_in_at)}: \"{kept.check_in_note}\""
+    if item.outcome == "changed":
+        return f"Rewritten: \"{kept.title}\"" + (f" ({item.why})" if item.why else "")
+    return f"Closed as {kept.status}" + (f": {item.why}" if item.why else "")
+
+
+def _dated_iso(value: str) -> str:
+    try:
+        return dated_datetime(parse_iso8601_utc(value))
+    except ValueError:  # a moment the store kept that isn't one: shown as it is
+        return value
+
+
 class ReminderKeeper:
     """The reminder system's part of the scheduler, for one workspace."""
 
@@ -267,6 +298,7 @@ class ReminderKeeper:
         other reminder of the person due at that same moment, as one event."""
         path = self._workspace_path
         now = now or utc_now()
+        started = time.perf_counter()
         owner = await asyncio.to_thread(store.owner_of, path, reminder_id)
         if owner is None:  # deleted meanwhile
             await asyncio.to_thread(store.plan_sendings, path, reminder_id)
@@ -283,13 +315,15 @@ class ReminderKeeper:
             items = [(r, moment), *((o, m) for o, m in together if o.id != r.id)]
             person = await asyncio.to_thread(person_of, path, r.user_id)
             event = due_event(items, now, person=person, wording=await asyncio.to_thread(wording_on, path))
-            await self._send([(o, m.at) for o, m in items], event, store.due_purpose, DUE_REMINDER)
+            await self._send([(o, m.at) for o, m in items], event, store.due_purpose, DUE_REMINDER,
+                             came=(now, started))
 
     async def check_in(self, reminder_id: int, now: datetime | None = None) -> None:
         """A check-in the reminder agent planned has come: it goes to the hub, with the person's other check-ins of
         that moment, where the limits hold it."""
         path = self._workspace_path
         now = now or utc_now()
+        started = time.perf_counter()
         owner = await asyncio.to_thread(store.owner_of, path, reminder_id)
         if owner is None:
             await asyncio.to_thread(store.plan_sendings, path, reminder_id)
@@ -306,11 +340,25 @@ class ReminderKeeper:
             items = [r, *(o for o in together if o.id != r.id)]
             person = await asyncio.to_thread(person_of, path, r.user_id)
             event = check_in_event(items, at, person=person, wording=await asyncio.to_thread(wording_on, path))
-            await self._send([(o, at) for o in items], event, store.check_in_purpose, REMINDER_CHECK_IN)
+            await self._send([(o, at) for o in items], event, store.check_in_purpose, REMINDER_CHECK_IN,
+                             came=(now, started))
+
+    @staticmethod
+    def _step(items: list[tuple[Reminder, datetime]], event: Event, kind: EventKind, now: datetime,
+              started: float) -> dict[str, Any]:
+        """The reminder system's step on the event's record, for the Events page: what it brought up, and as what."""
+        titles = "; ".join(r.title for r, _ in items)
+        return mind_records.step(
+            mind_records.REMINDERS, now, int((time.perf_counter() - started) * 1000),
+            [("Reminders" if len(items) > 1 else "Reminder", titles), ("Its moment", dated_datetime(items[0][1])),
+             ("Hiro follows up", "On" if all(r.follow_up for r, _ in items) else "Off")],
+            [("Event", f"{kind.shown}, {'to be worded' if event.wants_wording else 'in plain words'}")],
+        )
 
     async def _send(self, items: list[tuple[Reminder, datetime]], event: Event, purpose: Callable[[int], str],
-                    kind: EventKind) -> None:
-        """Hand one event to the hub in its own named story, and record for each reminder in it what became of it."""
+                    kind: EventKind, *, came: tuple[datetime, float] | None = None) -> None:
+        """Hand one event to the hub in its own named story, and record for each reminder in it what became of it.
+        ``came``: when the keeper started on it (the moment, and its clock), for the reminder system's step."""
         path = self._workspace_path
         first = items[0][0]
         if self._hub is None:
@@ -325,7 +373,8 @@ class ReminderKeeper:
         with stories.started(stories.REMINDER_DUE, "reminders.due", area="REMINDERS",
                              title=f"{why}: {titles} for {name}", reminder_id=first.id, event_kind=kind.name,
                              reminders=len(items)):
-            outcome = await self._hub.receive(event)
+            before = [self._step(items, event, kind, *came)] if came else []
+            outcome = await self._hub.receive(event, before=before)
             if outcome.what != FAILED:
                 for r, moment in items:
                     await asyncio.to_thread(store.record_sending, path, r.id, _RECORDED.get(outcome.what, "sent"),
@@ -374,27 +423,44 @@ class ReminderKeeper:
     async def _read_again(self, user_id: int, due: list[Reminder], now: datetime) -> None:
         path = self._workspace_path
         person = await asyncio.to_thread(person_name, path, user_id)
+        started = time.perf_counter()
         with stories.started(stories.REMINDER_LOOK, "reminders.look", area="REMINDERS",
                              title=f"Reading {len(due)} reminder(s) for {person}", reminders=len(due)):
             read = [(r, await asyncio.to_thread(store.records, path, r.id)) for r in due]
             try:
-                answer = await agent.look(path, person=person, reminders=read, now=now.astimezone())
-            except ReminderAgentError:
+                with noting_calls() as calls:
+                    answer = await agent.look(path, person=person, reminders=read, now=now.astimezone())
+            except ReminderAgentError as exc:
                 # Logged by the agent; each look moves to the next moment, so nothing is lost
                 until = store.next_moment(now)
                 await asyncio.to_thread(store.put_off_looks, path, due, until)
                 story.retitle(f"{len(due)} reminder(s) not read for {person}: the reminder agent failed, read again "
                               f"{human_datetime(until)}")
+                did = f"Not read: {exc.words} Read again {dated_datetime(until)}"
+                await self._record_round(now, person, started, calls, "failed",
+                                         [_round_item(r, "not_read", did) for r in due])
                 return
-            counts = await asyncio.to_thread(self._keep, due, answer.reminders, now)
+            counts, done = await asyncio.to_thread(self._keep, due, answer.reminders, now)
             said = ", ".join(f"{n} {_TITLE_WORDS[what]}" for what, n in counts.items())
             story.retitle(f"{len(due)} reminder(s) read for {person}: {said}")
             log.info(f"Reminders: {len(due)} reminder(s) read again for {person}: {said}", user_id=user_id,
                      **{f"outcome_{k}": v for k, v in counts.items()})
+            await self._record_round(now, person, started, calls, said, done)
 
-    def _keep(self, due: list[Reminder], items: list[LookItem], now: datetime) -> Counter[str]:
+    async def _record_round(self, now: datetime, person: str, started: float, calls: list[Any], outcome: str,
+                            items: list[dict[str, Any]]) -> None:
+        """Keep the round for the Events page (never fails: a failed write is one warning)."""
+        await asyncio.to_thread(
+            mind_records.safely, "a look round", mind_records.look_round, self._workspace_path, at=now, person=person,
+            took_ms=int((time.perf_counter() - started) * 1000), ai=mind_records.ai_of(calls), outcome=outcome,
+            story_id=story.current_id() or "", items=items,
+        )
+
+    def _keep(self, due: list[Reminder], items: list[LookItem],
+              now: datetime) -> tuple[Counter[str], list[dict[str, Any]]]:
         """Keep what the agent decided for each reminder it was given (blocking: run off the loop). A reminder it
-        left out is read again at the next moment; an item about a reminder it wasn't given is ignored."""
+        left out is read again at the next moment; an item about a reminder it wasn't given is ignored. Answers the
+        count of each outcome, and what came of each reminder, for the Events page."""
         path = self._workspace_path
         given = {r.id: r for r in due}
         by_id: dict[int, LookItem] = {}
@@ -405,16 +471,22 @@ class ReminderKeeper:
                 log.warning("⚠️ Reminders: the reminder agent answered about a reminder it wasn't given — ignored",
                             reminder_id=item.reminder_id)
         counts: Counter[str] = Counter()
+        done: list[dict[str, Any]] = []
         left_out = [r for r in due if r.id not in by_id]
         if left_out:
             log.warning(f"⚠️ Reminders: the reminder agent left {len(left_out)} reminder(s) out — read again at the "
                         "next moment", reminder_ids=[r.id for r in left_out])
-            store.put_off_looks(path, left_out, store.next_moment(now))
+            soon = store.next_moment(now)
+            store.put_off_looks(path, left_out, soon)
             counts["left_out"] = len(left_out)
+            done += [_round_item(r, "left_out", f"Left out by the agent: read again {dated_datetime(soon)}")
+                     for r in left_out]
         for reminder_id, item in by_id.items():
             kept = self._keep_one(given[reminder_id], item, now)
             counts[item.outcome if kept is not None else "skipped"] += 1
-        return counts
+            done.append(_round_item(given[reminder_id], item.outcome if kept is not None else "skipped",
+                                    _did(item, kept, now)))
+        return counts, done
 
     def _keep_one(self, seen: Reminder, item: LookItem, now: datetime) -> Reminder | None:
         path = self._workspace_path

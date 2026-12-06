@@ -47,7 +47,18 @@ def human_datetime(value: datetime, now: datetime | None = None, *, seconds: boo
         return f"Today, {clock}"
     if days_ago == 1:
         return f"Yesterday, {clock}"
+    return _dated(local, today.year, clock)
+
+
+def _dated(local: datetime, this_year: int, clock: str) -> str:
     weekday = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[local.weekday()]
     month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[local.month - 1]
-    year = f", {local.year}" if local.year != today.year else ""
+    year = f", {local.year}" if local.year != this_year else ""
     return f"{weekday}, {month} {local.day}{year}, {clock}"
+
+
+def dated_datetime(value: datetime) -> str:
+    """A moment for people that stays true when read on another day: "Mon, Sep 28, 9:05 AM" (never "Today"), the year
+    only when it isn't this year. For words kept in a record and read later."""
+    local = value.astimezone()
+    return _dated(local, datetime.now(UTC).astimezone().year, _clock_12h(local))

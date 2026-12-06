@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 from functools import cached_property
 from pathlib import Path
@@ -37,6 +37,8 @@ from ..domain.preferences.models_limits import LimitsPreferences
 from .event_hub import CHOSEN_BY_PERSON, Event
 
 PASS, WAIT, DROP = "pass", "wait", "drop"
+# What a rule that has nothing to say answers, in a judgment's checks: the rules after it decide
+NEXT = "next"
 
 # What wording a message Hiro starts is spent as, in AI usage: the most-spent limit reads it back
 USE_STARTED = "hiro_started"
@@ -45,14 +47,33 @@ STARTED_KEY = "started_by_hiro"
 
 
 @dataclass(frozen=True)
+class RuleCheck:
+    """One rule the gate read in a judgment, and its answer: pass, wait, drop, or next (nothing to say). ``label`` is
+    the rule as a person names it; ``words`` why, when it answered."""
+
+    rule: str
+    label: str
+    answer: str
+    words: str = ""
+
+
+@dataclass(frozen=True)
 class Verdict:
     """A rule's answer: ``answer`` is pass, wait or drop; ``rule`` the rule's name; ``words`` why, for a person and the
-    logs ("quiet hours, until Tomorrow, 7:00 AM"); ``until`` when a wait ends."""
+    logs ("quiet hours, until Tomorrow, 7:00 AM"); ``until`` when a wait ends. ``checks``: every rule the gate read to
+    reach it, in order, the deciding one last (the Events page shows them); a verdict is the same whatever its
+    checks."""
 
     answer: str
     rule: str
     words: str
     until: datetime | None = None
+    checks: tuple[RuleCheck, ...] = field(default=(), compare=False)
+
+    @property
+    def label(self) -> str:
+        """The deciding rule as a person names it."""
+        return self.checks[-1].label if self.checks else self.rule
 
 
 def house_day_start(now: datetime) -> datetime:
@@ -141,10 +162,11 @@ class StartedToday:
 
 
 class Rule(Protocol):
-    """One rule of the gate. ``reads_counts``: it needs what Hiro started today (a read, off the loop);
-    ``reads_limits``: it needs the limits (the settings)."""
+    """One rule of the gate. ``label``: the rule as a person names it; ``reads_counts``: it needs what Hiro started
+    today (a read, off the loop); ``reads_limits``: it needs the limits (the settings)."""
 
     name: str
+    label: str
     reads_counts: bool
     reads_limits: bool
 
@@ -155,6 +177,7 @@ class Rule(Protocol):
 @dataclass(frozen=True)
 class StillWorthSending:
     name: str = "still_worth_sending"
+    label: str = "Still worth sending"
     reads_counts: bool = False
     reads_limits: bool = False
 
@@ -167,6 +190,7 @@ class StillWorthSending:
 @dataclass(frozen=True)
 class PersonChose:
     name: str = "person_chose"
+    label: str = "A moment the person chose"
     reads_counts: bool = False
     reads_limits: bool = False
 
@@ -181,6 +205,7 @@ class PersonChose:
 @dataclass(frozen=True)
 class StrongImportance:
     name: str = "strong_importance"
+    label: str = "Strong importance"
     reads_counts: bool = False
     reads_limits: bool = False
 
@@ -194,6 +219,7 @@ class StrongImportance:
 @dataclass(frozen=True)
 class StartsNothing:
     name: str = "starts_nothing"
+    label: str = "Hiro starts nothing"
     reads_counts: bool = False
     reads_limits: bool = True
 
@@ -205,6 +231,7 @@ class StartsNothing:
 @dataclass(frozen=True)
 class QuietHours:
     name: str = "quiet_hours"
+    label: str = "Quiet hours"
     reads_counts: bool = False
     reads_limits: bool = True
 
@@ -218,6 +245,7 @@ class QuietHours:
 @dataclass(frozen=True)
 class Gap:
     name: str = "gap"
+    label: str = "Gap between messages Hiro starts"
     reads_counts: bool = True
     reads_limits: bool = True
 
@@ -238,6 +266,7 @@ def _next_day(now: datetime) -> datetime:
 @dataclass(frozen=True)
 class MostPerDay:
     name: str = "most_per_day"
+    label: str = "Most messages Hiro starts in a day"
     reads_counts: bool = True
     reads_limits: bool = True
 
@@ -252,6 +281,7 @@ class MostPerDay:
 @dataclass(frozen=True)
 class MostUnanswered:
     name: str = "most_unanswered"
+    label: str = "Most left unanswered in a day"
     reads_counts: bool = True
     reads_limits: bool = True
 
@@ -266,6 +296,7 @@ class MostUnanswered:
 @dataclass(frozen=True)
 class MostSpent:
     name: str = "most_spent"
+    label: str = "Most spent on them in a day"
     reads_counts: bool = True
     reads_limits: bool = True
 
@@ -280,6 +311,7 @@ class MostSpent:
 RULES: tuple[Rule, ...] = (StillWorthSending(), PersonChose(), StrongImportance(), StartsNothing(), QuietHours(),
                            Gap(), MostPerDay(), MostUnanswered(), MostSpent())
 NO_RULE = Verdict(PASS, "no_rule", "no rule held it")
+NO_RULE_LABEL = "No rule held it"
 _NO_LIMITS = LimitsPreferences()  # handed to the rules that read no limit
 
 
@@ -297,10 +329,11 @@ class PermissionGate:
         self._rules = rules
 
     def judge(self, event: Event, now: datetime, *, may_read: bool = True) -> Verdict:
-        """The first rule's answer, or :data:`NO_RULE`. With ``may_read`` False (on the loop) it raises
-        :class:`NeedsCounts` instead of reading what Hiro started."""
+        """The first rule's answer, or :data:`NO_RULE`, with every rule it read (``checks``). With ``may_read`` False
+        (on the loop) it raises :class:`NeedsCounts` instead of reading what Hiro started."""
         limits: LimitsPreferences | None = None
         started = StartedToday(self._path, event.for_person, now)
+        checks: list[RuleCheck] = []
         for rule in self._rules:
             if rule.reads_counts and not may_read:
                 raise NeedsCounts(rule.name)
@@ -308,8 +341,11 @@ class PermissionGate:
                 limits = self._limits()  # a person's message passes before any setting is read
             verdict = rule.judge(event, limits or _NO_LIMITS, now, started)
             if verdict is not None:
-                return verdict
-        return NO_RULE
+                checks.append(RuleCheck(rule.name, rule.label, verdict.answer, verdict.words))
+                return replace(verdict, checks=tuple(checks))
+            checks.append(RuleCheck(rule.name, rule.label, NEXT))
+        checks.append(RuleCheck(NO_RULE.rule, NO_RULE_LABEL, PASS, NO_RULE.words))
+        return replace(NO_RULE, checks=tuple(checks))
 
 
 async def limits_changed(workspace_path: Path, _changes: dict[str, Any]) -> None:

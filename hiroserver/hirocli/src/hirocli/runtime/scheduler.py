@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -30,7 +31,7 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import human_datetime, utc_now
 
-from ..domain import wake_ups
+from ..domain import mind_records, wake_ups
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from ..domain.wake_ups import WakeUp
 
@@ -125,9 +126,14 @@ class Scheduler:
 
     async def _run_one(self, wake_up: WakeUp, handler: Handler) -> None:
         key = (wake_up.part, wake_up.purpose)
+        # The Events page: what runs inside starts its events with this wake-up, and the run is kept when it ends
+        woke = mind_records.Woken(wake_up.part, wake_up.purpose, wake_up.at, utc_now(), wake_up.every_s)
+        started = time.perf_counter()
+        story_id = ""
         try:
             with story.begin("scheduler.wake", area="SCHEDULER", level=logging.DEBUG, part=wake_up.part,
-                             purpose=wake_up.purpose):
+                             purpose=wake_up.purpose), mind_records.woken(woke):
+                story_id = story.current_id() or ""
                 await handler(wake_up.purpose)
         except asyncio.CancelledError:
             raise  # the server stops: the wake-up stays in the list, and runs again at the next start
@@ -139,12 +145,21 @@ class Scheduler:
                       f"{int(wait.total_seconds() // 60)} min", part=wake_up.part, purpose=wake_up.purpose,
                       failures=failures, exc_info=True)
             await asyncio.to_thread(wake_ups.put_off, self._workspace_path, wake_up, utc_now() + wait)
+            await asyncio.to_thread(self._record, woke, started, "failed", story_id,
+                                    f"Failed: tried again in {int(wait.total_seconds() // 60)} min")
         else:
             self._failures.pop(key, None)
             await asyncio.to_thread(self._done, wake_up)
+            await asyncio.to_thread(self._record, woke, started, "done", story_id)
         finally:
             self._running.pop(key, None)
             self.poke()
+
+    def _record(self, woke: mind_records.Woken, started: float, outcome: str, story_id: str, words: str = "") -> None:
+        """Keep the run for the Events page (never fails: a failed write is one warning)."""
+        mind_records.safely("a wake-up's run", mind_records.wake_up_ran, self._workspace_path, woke,
+                            took_ms=int((time.perf_counter() - started) * 1000), outcome=outcome, words=words,
+                            story_id=story_id)
 
     def _done(self, wake_up: WakeUp) -> None:
         """Record the run as done; a wake-up the part set again in the past is put off a minute."""

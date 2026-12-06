@@ -41,6 +41,17 @@ from .envelope_factory import EnvelopeFactory
 from .event_hub import PERSON_MESSAGE, EventHub
 from .missed_messages import within_window
 
+
+def _about(msg: UnifiedMessage) -> str:
+    """A message's first words, in quotes, for the Events page; what it holds when it has no words."""
+    from ..domain.mind_records import first_words
+
+    words = first_words(" ".join(str(c.body or "") for c in msg.content or [] if c.content_type == "text"))
+    if words:
+        return f'"{words}"'
+    kinds = sorted({str(c.content_type) for c in msg.content or []})
+    return f"A message with no words ({', '.join(kinds)})" if kinds else "A message with no words"
+
 if TYPE_CHECKING:
     from .event_handler import EventHandler
     from .request_handler import RequestHandler
@@ -155,7 +166,7 @@ class InboundPipeline:
                     await self._hub.receive(PERSON_MESSAGE.event(
                         for_person=str(msg.routing.metadata.get(PERSON_ID_METADATA_KEY) or ""),
                         sending_id=msg.routing.id,
-                        carries={"message": msg, "inbound_pk": inbound_pk},
+                        carries={"message": msg, "inbound_pk": inbound_pk, "about": _about(msg)},
                     ))
 
             case _ if msg.message_type == MESSAGE_TYPE_REQUEST:
