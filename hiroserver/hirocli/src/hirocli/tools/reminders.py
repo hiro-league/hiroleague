@@ -45,6 +45,9 @@ class ReminderNoteResult:
 class ReminderFindResult:
     lines: list[str] = field(default_factory=list)  # one short line per reminder, "#12 Dentist · Tue, Dec 8, 3:00 PM · open"
     reminders: list[dict[str, Any]] = field(default_factory=list)
+    # For a search of open ones: those that match and were closed in the last week (done or dropped), so a plan memory
+    # still holds is seen as over
+    closed_lately: list[str] = field(default_factory=list)
 
 
 def _resolve(workspace: str | None, workspace_path: Path | None) -> Path:
@@ -171,8 +174,14 @@ class ReminderFindTool(Tool):
         "default), closed or all. Each comes back as one short line starting with its id. When the person says "
         "where they are or are going (\"on my way to the supermarket\"), whom they will see or talk to (\"seeing "
         "Karim tonight\"), or a subject one of their reminders is about comes up, find their open reminders there "
-        "and bring up any that match in your reply."
+        "and bring up any that match in your reply. When the person asks what they have, what is planned, coming up "
+        "or due (today, tomorrow, this week), find their reminders for those days first: their reminders are the "
+        "truth for what is planned, and memory alone misses them. Tell only what it finds: a plan memory recalls "
+        "that it doesn't find is done or was never kept."
     )
+    # The last two sentences: with memory on, "anything planned for today?" was answered from memory alone ("nothing
+    # planned") while a daily pill was due that morning, and "this week?" listed a call already done that memory
+    # still held as planned.
     params = {
         "words": ToolParam(str, "Words each match holds, in its title, words, person or place", required=False),
         "date_from": ToolParam(str, "The first day, YYYY-MM-DD", required=False),
@@ -195,7 +204,7 @@ class ReminderFindTool(Tool):
         found = find_reminders(path, user_id, words=words or "", date_from=date_from or "", date_to=date_to or "",
                                about_person=about_person or "", place=place or "",
                                state=wanted if wanted in ("open", "closed", "all") else "open")  # type: ignore[arg-type]
-        return ReminderFindResult(lines=found.lines, reminders=found.reminders)
+        return ReminderFindResult(lines=found.lines, reminders=found.reminders, closed_lately=found.closed_lately)
 
 
 @dataclass

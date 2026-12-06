@@ -173,11 +173,11 @@
     "cost_usd": "",
     "pricing_version": "",
     "decision_kind": "composed",
-    "decision_detail": "instructionsknowledgememory",
+    "decision_detail": "nowinstructionsknowledgememory",
     "error_code": "",
     "row_kind": "node",
     "input_preview": "knowledge: 0 · memories: 0",
-    "output_preview": "blocks: instructions,knowledge,memory · chars=532"
+    "output_preview": "blocks: now,instructions,knowledge,memory · chars=592"
   },
   {
     "ts": "",

@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import date as Date
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -52,6 +52,11 @@ class FoundReminders:
 
     lines: list[str] = field(default_factory=list)
     reminders: list[dict[str, Any]] = field(default_factory=list)
+    closed_lately: list[str] = field(default_factory=list)
+
+
+# How far back a search for open reminders also shows the ones closed: evidence against a plan memory still holds
+CLOSED_LATELY = timedelta(days=7)
 
 
 def _now() -> datetime:
@@ -219,8 +224,17 @@ def close_reminder(workspace_path: Path, user_id: int, reminder_id: int, how: Cl
 def find_reminders(workspace_path: Path, user_id: int, *, words: str = "", date_from: str = "", date_to: str = "",
                    about_person: str = "", place: str = "",
                    state: Literal["open", "closed", "all"] = "open") -> FoundReminders:
-    """The person's reminders that match, each as one short line. No AI."""
-    found = store.find(workspace_path, user_id, words=words, date_from=date_from, date_to=date_to,
-                       about_person=about_person, place=place, state=state)
-    today = _now().date()
-    return FoundReminders(lines=[store.short_line(r, today) for r in found], reminders=[r.model_dump() for r in found])
+    """The person's reminders that match, each as one short line, never a quiet one (Hiro's own idea: only its
+    check-in brings it up). A search for open ones also gives those closed in the last week, as ``closed_lately``:
+    with memory on, Hiro said a call already done was still planned. No AI."""
+    filters = {"words": words, "date_from": date_from, "date_to": date_to, "about_person": about_person, "place": place}
+    found = [r for r in store.find(workspace_path, user_id, state=state, **filters) if r.asked_by != "hiro"]
+    now = _now()
+    closed: list[str] = []
+    if state == "open":
+        since = utc_iso(now - CLOSED_LATELY)
+        closed = [store.short_line(r, now.date())
+                  for r in store.find(workspace_path, user_id, state="closed", **filters)
+                  if r.asked_by != "hiro" and r.closed_at >= since]
+    return FoundReminders(lines=[store.short_line(r, now.date()) for r in found],
+                          reminders=[r.model_dump() for r in found], closed_lately=closed)

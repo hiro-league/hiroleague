@@ -14,6 +14,8 @@ Writes ``messages`` (RemoveAll + trimmed) and ``turn_context``.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 from typing import Any
 
 from hiro_commons.log import Logger
@@ -28,6 +30,8 @@ from ..context_assembly import (
     knowledge_block,
     memory_block,
     memory_grounding_block,
+    now_block,
+    reminders_block,
     search_conclusion_block,
 )
 from hiro_memory.ledger import graph_logged, observe
@@ -71,12 +75,33 @@ def _trim_chat_history(messages: list[AnyMessage], limit: int) -> list[AnyMessag
     return list(messages[keep_from:])
 
 
+def house_now() -> datetime:
+    """Now in the house's time (the server's own zone), for the turn's "now" line; tests fix it."""
+    return datetime.now().astimezone()
+
+
 class ContextNodes(NodeGroup):
     """Stateless context-prep nodes — constructed from ``AgentServices`` only."""
 
     def __init__(self, services) -> None:
         super().__init__(services)
         self._assembler = ContextAssembler()
+
+    async def _planned_reminders(self, state: GraphState, now: datetime) -> list[str] | None:
+        """The turn's person's open reminders for today and tomorrow, as short lines; None when the turn offers no
+        reminders tool (the person may not see them) or they can't be read (a WARNING: the turn goes on without)."""
+        user_id = state.get("data_user_id")
+        if "reminder_find" not in (state.get("tools_offered") or []) or not user_id:
+            return None
+        from ....domain import reminders as store
+
+        try:
+            found = await asyncio.to_thread(store.planned, self.services.workspace_path, int(user_id), now.date())
+        except Exception as exc:  # the turn answers without them rather than not at all; logged once here
+            log.warning("⚠️ Chat: the person's reminders couldn't be read for the turn — it goes on without them",
+                        error=str(exc), error_type=type(exc).__name__)
+            return None
+        return [store.short_line(r, now.date()) for r in found]
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """Trim chat history to the latest whole exchanges within ``chat.max_messages``.
@@ -115,6 +140,8 @@ class ContextNodes(NodeGroup):
         sources = state.get("knowledge_sources") or []
         memories = state.get("retrieved_memories") or []
         draft = state.get("memory_draft")
+        now = house_now()
+        reminders = await self._planned_reminders(state, now)
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
         # empty); the citation instruction, the recall-loop conclusion (P4), and the memory-grounding
         # nudge (P4) are conditional. Knowledge renders from the structured sources (tagged,
@@ -123,9 +150,11 @@ class ContextNodes(NodeGroup):
         blocks = [
             block
             for block in (
+                now_block(now),
                 instructions_block(self.prefs.chat_instructions()),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
+                reminders_block(reminders),
                 search_conclusion_block(draft),
                 memory_grounding_block(has_memory=bool(memories) or bool(draft)),
                 citation_block(
