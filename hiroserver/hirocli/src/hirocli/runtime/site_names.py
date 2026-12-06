@@ -17,6 +17,7 @@ A machine with neither keeps the claims, and the claim's answer says so.
 from __future__ import annotations
 
 import asyncio
+import socket
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,8 @@ from ..domain.front_door import render
 from ..domain.site_names import (
     Site,
     SiteNameError,
+    check_house_name,
+    check_name,
     claim,
     core_names_of,
     list_claims,
@@ -46,6 +49,36 @@ if TYPE_CHECKING:
     from .server_context import ServerContext
 
 log = Logger.get("SITE_NAMES")
+
+
+LAN_LOOKUP_S = 3.0  # how long a claim waits to hear whether another device answers to the name
+
+
+class _quiet_os_error:
+    """A failed look at the machine's own addresses: the name check goes on with the ones it has."""
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind: object, exc: object, tb: object) -> bool:
+        if isinstance(exc, OSError):
+            log.warning("⚠️ Site names — this machine's addresses couldn't all be read", error=str(exc))
+            return True
+        return False
+
+
+async def another_device(name: str, own: set[str]) -> str:
+    """The address of another device on the network that answers to a one-word ``.local`` name; "" when none does,
+    or nothing answers within LAN_LOOKUP_S (the system's resolver: mDNS on Linux with nss-mdns, Windows and the Mac)."""
+    if name.count(".") != 1:
+        return ""
+    try:
+        found = await asyncio.wait_for(asyncio.to_thread(socket.getaddrinfo, name, None, socket.AF_INET),
+                                       timeout=LAN_LOOKUP_S)
+    except (TimeoutError, OSError):  # nobody answers (the usual case for a free name)
+        return ""
+    others = sorted({str(entry[4][0]) for entry in found} - own)
+    return others[0] if others else ""
 
 RETRY_LOAD_S = 30.0  # a load Caddy refused (or Caddy away) is tried again this often
 
@@ -74,6 +107,16 @@ class SiteNames:
 
     def _set_ip(self) -> str:
         return (self._cfg.site_names_ip or "").strip()
+
+    def _own_addresses(self) -> set[str]:
+        """This machine's IPv4 addresses: a name that answers with one of them is ours (an app's name announced here)."""
+        import psutil
+
+        own = {self._ip(), "127.0.0.1"}
+        with _quiet_os_error():
+            for addresses in psutil.net_if_addrs().values():
+                own.update(a.address for a in addresses if a.family == socket.AF_INET)
+        return {a for a in own if a}
 
     def _ip(self) -> str:
         """The address the names are announced on: the one set, else the machine's own (a new core, Nov 27, 2026:
@@ -150,7 +193,16 @@ class SiteNames:
                       f"{RETRY_LOAD_S:.0f}s", exc_info=True)
 
     async def claim(self, extension_id: str, name: str, port: int) -> dict[str, Any]:
-        """Give the extension its main name, announce it and proxy it; raises SiteNameError."""
+        """Give the extension its main name, announce it and proxy it; raises SiteNameError. A one-word ``.local``
+        name is refused when it belongs to the house (Ground B): a known house name, this machine's own, or one
+        another device on the network answers to."""
+        clean = check_name(name, self._cfg.site_domain())
+        check_house_name(clean, socket.gethostname())
+        holder = await another_device(clean, self._own_addresses())
+        if holder:
+            log.warning(f"⚠️ Site name refused — {clean} · another device answers to it", address=holder,
+                        extension_id=extension_id)
+            raise SiteNameError("taken", f"{clean} already answers on the home network (another device): pick another name.")
         async with self._lock:
             kept, old = await asyncio.to_thread(claim, Path(self._ctx.workspace_path), extension_id, name, port,
                                                 self.taken(), self._cfg.site_domain(),
