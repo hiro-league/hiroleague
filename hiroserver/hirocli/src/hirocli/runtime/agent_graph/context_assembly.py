@@ -19,17 +19,20 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
 # Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
 # the citation instruction trails last (it refers back to the knowledge it annotates).
+_PRIORITY_NOW = 15
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
 # before the citation instruction — so the persona reads facts → conclusion → how-to-use.
+_PRIORITY_REMINDERS = 32
 _PRIORITY_SEARCH_CONCLUSION = 35
 _PRIORITY_MEMORY_GROUNDING = 40
 _PRIORITY_CITATION = 90
@@ -37,6 +40,11 @@ _PRIORITY_CITATION = 90
 _KNOWLEDGE_HEADING = "## Knowledge retrieved"
 _MEMORY_HEADING = "## Memories retrieved"
 _SEARCH_CONCLUSION_HEADING = "## Memory search conclusion"
+_REMINDERS_HEADING = "## Their reminders, today and tomorrow"
+_REMINDERS_NOTE = (
+    "These are their open reminders for today and tomorrow, from their reminders: what is planned comes from here, "
+    "not from memory. Find others with reminder_find."
+)
 # LIGHT grounding (P4 / O5) — NOT eval's strict grounding-only prompt: the persona still blends
 # memory with its own voice/knowledge, so this is a nudge, not a mandate. Only shown when memory was
 # actually recalled (else it references nothing).
@@ -180,6 +188,26 @@ def memory_block(
     return ContextBlock(
         source="memory", heading=_MEMORY_HEADING, body=body, priority=_PRIORITY_MEMORY
     )
+
+
+def reminders_block(lines: list[str] | None) -> ContextBlock | None:
+    """The person's open reminders for today and tomorrow, one short line each (Hiro Row 1 - Mind A): with memory on,
+    "anything planned today?" was answered from memory alone while a pill was due that morning. None when the turn
+    offers no reminders tool (the person may not see them); a placeholder when there are none."""
+    if lines is None:
+        return None
+    body = "\n".join(f"- {line}" for line in lines) if lines else _EMPTY_SECTION
+    return ContextBlock(
+        source="reminders", heading=_REMINDERS_HEADING, body=f"{_REMINDERS_NOTE}\n{body}", priority=_PRIORITY_REMINDERS
+    )
+
+
+def now_block(now: datetime) -> ContextBlock:
+    """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
+    a reminder asked for "in 3 minutes" at 4 AM."""
+    hour = now.strftime("%I").lstrip("0") or "12"
+    words = f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
+    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.", priority=_PRIORITY_NOW)
 
 
 def search_conclusion_block(draft: str | None) -> ContextBlock | None:

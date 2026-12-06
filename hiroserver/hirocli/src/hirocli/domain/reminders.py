@@ -1115,4 +1115,15 @@ def short_line(r: Reminder, today: Date | None = None) -> str:
     if r.place:
         bits.append(f"at {r.place}")
     bits.append(r.status)
+    if r.asked_by == "hiro":
+        # Hiro read its own quiet one in a find and told the person about it: the line says it is never said.
+        bits.append("your own quiet idea: never bring it up")
     return " · ".join(bits)
+
+
+def planned(workspace_path: Path, user_id: int, today: Date, *, days: int = 2) -> list[Reminder]:
+    """A person's open reminders from today for ``days`` days, the quiet ones (Hiro's own idea) left out: what the
+    chat turn is given, so "anything planned today?" is answered from the reminders, not from memory alone."""
+    last = today + timedelta(days=days - 1)
+    found = find(workspace_path, user_id, date_from=today.isoformat(), date_to=last.isoformat())
+    return [r for r in found if r.asked_by != "hiro"]
