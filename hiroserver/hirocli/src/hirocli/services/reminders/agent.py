@@ -55,7 +55,8 @@ class LookItem(BaseModel):
     check_in_at: str = Field(default="", description="For check_in: when to say it, YYYY-MM-DD HH:MM in the house's "
                                                      "time")
     check_in_note: str = Field(default="", description="For check_in: what Hiro would ask or say, in a sentence")
-    reminder: ReminderFields | None = Field(default=None, description="For changed: the whole reminder as it is now")
+    reminder: ReminderFields | None = Field(default=None, description="For changed: the whole reminder as it is now "
+                                                                      "(its next look is this item's next_look)")
     closing: Closing | None = Field(default=None, description="For over: done, or dropped when it lost its point")
     why: str = Field(default="", description="In a few words, why")
 
@@ -131,11 +132,12 @@ def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, lis
     return "\n".join(lines)
 
 
-def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> Any:
-    """The job's model, through the AI gate, asked for ``schema`` (blocking: run it off the loop).
-    ReminderAgentError when the job has no model to run now."""
+def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> tuple[Any, str, str]:
+    """The job's model, through the AI gate, asked for ``schema`` (blocking: run it off the loop), its id, and the
+    words that give the model the answer's form when its mode can't (``""`` otherwise). ReminderAgentError when the
+    job has no model to run now."""
     from ...domain.credential_store import CredentialStore
-    from ...domain.model_factory import with_structured_output_compat
+    from ...domain.model_factory import structured_output_method, with_structured_output_compat
     from ...domain.preferences import resolve_job_model
     from ...domain.workspace import workspace_id_for_path
     from ...runtime.preferences_runtime import preferences_runtime_for
@@ -160,7 +162,12 @@ def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> Any:
         log.warning("⚠️ Reminders: the reminder agent's model can't be built", model=resolved.model_id,
                     profile=resolved.profile_id, error=str(exc))
         raise ReminderAgentError("Reminders are off: the reminder agent's model can't be used.") from exc
-    return with_structured_output_compat(model, schema, include_raw=True), resolved.model_id
+    # The answer's form reaches the model with the call, so the prompt doesn't list it; JSON mode (DeepSeek thinking)
+    # never sends it, so it is said in the text there, as the AI ask does
+    form = ""
+    if structured_output_method(model) == "json_mode":
+        form = f"\n\nAnswer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
+    return with_structured_output_compat(model, schema, include_raw=True), resolved.model_id, form
 
 
 def _parsed(result: Any, schema: type[Answer]) -> Answer:
@@ -186,13 +193,13 @@ async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person
     with story.step("reminders.agent", area="REMINDERS", line=False, command=command, compared=count):
         try:
             # Off the loop: resolving reads AI usage for a profile's limits, and building sets a provider client up
-            model, model_id = await asyncio.to_thread(_structured_model, workspace_path, schema)
+            model, model_id, form = await asyncio.to_thread(_structured_model, workspace_path, schema)
         except ReminderAgentError as exc:
             log.warning(f"⚠️ Reminders: nothing kept for {person} — {exc.words}", command=command)
             raise
         started = time.perf_counter()
         try:
-            result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text)])
+            result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text + form)])
             answer = _parsed(result, schema)
         except (ValueError, ValidationError) as exc:
             log.warning(f"⚠️ Reminders: the reminder agent's answer can't be read — nothing kept for {person}",

@@ -300,7 +300,7 @@ def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up
     quiet = ReminderFields(title="Results", prompt="Worried about the results tomorrow.", date=tomorrow,
                            time="10:00", asked_by="hiro")
     fake = _FakeModel(AgentAnswer(outcome="added", reminder=quiet))
-    monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model"))
+    monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model", ""))
     result = asyncio.run(service.add_note(ws, get_default_user_id(ws), person="Misho", note="My own idea",
                                           by_whom="hiro"))
     assert result.outcome == "added" and result.message.startswith("Kept as your own idea") and "don't" not in result.message

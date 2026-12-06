@@ -134,8 +134,9 @@ class ReminderFields(BaseModel):
     importance: Importance = Field(default="medium", description="What missing it would cost")
     asked_by: AskedBy = Field(default="person", description="The person asked for it, or Hiro kept it")
     follow_up: bool = Field(default=True, description="Hiro follows up; off = a plain reminder")
-    next_look: str = Field(default="", description="When it is read again, UTC ISO (a moment with no zone is the "
-                                                   "house's); empty = none")
+    # Kept as UTC ISO; the agent writes the house's time, as its other moments (``_utc``)
+    next_look: str = Field(default="", description="When it is read again, YYYY-MM-DD HH:MM in the house's time; "
+                                                   "empty = none")
     stays_worth: int = Field(default=0, ge=0, description="How long after its time it is still worth saying, in "
                                                           "minutes (what time does to it); 0 = the house's default")
     aspects: Aspects = Field(default_factory=Aspects, description="Its five aspects, one short line each")

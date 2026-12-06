@@ -63,9 +63,9 @@ def ws(tmp_path: Path) -> Path:
 def model(monkeypatch: pytest.MonkeyPatch) -> _FakeModel:
     fake = _FakeModel()
 
-    def structured(_path: Path, schema: type) -> tuple[_FakeModel, str]:
+    def structured(_path: Path, schema: type) -> tuple[_FakeModel, str, str]:
         fake.schemas.append(schema)
-        return fake, "fake:model"
+        return fake, "fake:model", ""
 
     monkeypatch.setattr(agent, "_structured_model", structured)
     return fake
@@ -171,6 +171,22 @@ def test_a_reminders_fields_follow_what_time_changed_with_no_conversation_turn(w
     record = store.records(ws, exam.id)[-1]
     assert (record.what, record.by_whom, record.detail) == ("changed", "agent", "the exam has passed")
     assert len(model.sent) == 1  # the reminder agent's one call: no chat turn, no character
+
+
+def test_a_rewritten_reminder_takes_its_next_look_from_the_item_and_the_answer_form_rides_only_in_json_mode(
+    ws: Path, model: _FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exam = _due(ws, "Mark's exam")
+    later = utc_now() + timedelta(days=2)
+    rewritten = ReminderFields(title="How did Mark's exam go?", prompt="Ask Mark how his exam went.")
+    model.answers.append(LookAnswer(reminders=[LookItem(reminder_id=exam.id, outcome="changed", reminder=rewritten,
+                                                        next_look=_house(later), why="the exam has passed")]))
+    # JSON mode (DeepSeek thinking) never sends the answer's form: the words that say it end the agent's text
+    monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (model, "fake:model", "\n\nTHE FORM"))
+    _look(ws)
+    after = store.get(ws, exam.id)
+    assert after is not None and after.next_look == utc_iso(parse_iso8601_utc(store.house_to_utc(_house(later))))
+    assert str(model.sent[-1][-1].content).endswith("THE FORM")
 
 
 def test_a_reminder_that_is_over_is_closed(ws: Path, model: _FakeModel) -> None:

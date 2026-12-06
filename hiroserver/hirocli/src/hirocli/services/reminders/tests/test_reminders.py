@@ -58,7 +58,7 @@ def ws(tmp_path: Path) -> Path:
 @pytest.fixture
 def model(monkeypatch: pytest.MonkeyPatch) -> _FakeModel:
     fake = _FakeModel()
-    monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model"))
+    monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model", ""))
     return fake
 
 
