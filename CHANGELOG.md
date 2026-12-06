@@ -2,6 +2,35 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.13 · build 15 - Sun, Dec 6, 2026, 4:06 PM
+
+### Core
+
+#### Added
+
+- Apps can read whether each plan tool (Claude Code, Codex) is signed in, when its sign-in ends, and whether its asks fail to sign in, so System health can warn before and when an AI profile on a plan stops working.
+- **Logs › AI usage** shows the output tokens of each call ("Tokens out each").
+
+#### Changed
+
+- Hiro's chat profile answers with up to 8,192 output tokens by default, so a model's own thinking no longer cuts a reply short.
+
+#### Fixed
+
+- A plan tool whose login has run out is now seen as failing from its first failed ask, even while it still says it is signed in.
+
+### Backend kit
+
+#### Added
+
+- `core_ai.plans()` reads each plan tool's sign-in from the core (`CorePlanTool`: `signed_in`, `ends_at`, `attention`, `failing_since`).
+
+### Channel SDK
+
+#### Added
+
+- `METHOD_AI_PLANS` (`ai.plans`), open to every paired app.
+
 ## Hiro League 0.3.12 · build 14 - Sat, Dec 5, 2026, 3:08 PM
 
 ### Core
