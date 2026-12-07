@@ -52,16 +52,16 @@ def _announce_service_admin(console: Console, port: int, lan: str | None, *, ope
 
 
 def _look_for_keys(console: Console) -> list[Any]:
-    """The install's one scan (Onboarding, phase 4): with the person's yes, the AI providers' keys in this terminal's
-    environment, the only place their keys are (Hiro runs as a service, which never sees them). Nothing is used now:
-    setup offers them to pick, and drops the rest."""
+    """The install's one scan (Onboarding, phase 4), once the install is done and only while nobody is the owner: with
+    the person's yes, the AI providers' keys in this terminal's environment, the only place their keys are (Hiro runs
+    as a service, which never sees them). Nothing is used now: setup offers them to pick, and drops the rest."""
     from ..services.setup.providers import found_in
 
     if not sys.stdin.isatty():
         return []  # no one to ask: setup takes keys on its page
     if os.environ.get("SUDO_USER"):
         # Fix: typed through sudo, the install asked and could find nothing: sudo clears the terminal's variables.
-        # Run without sudo, it looks here first and raises itself after (_run).
+        # Run without sudo, it raises itself for the install (_run) and looks here, as the person, once it's done.
         return []
     if not typer.confirm("Look for AI provider keys in this terminal? Nothing is used now: you pick them in setup, "
                          "and the rest are dropped", default=True):
@@ -77,14 +77,10 @@ def _look_for_keys(console: Console) -> list[Any]:
     return found
 
 
-def _hand_keys(console: Console, found: list[Any], setup_link: str | None, admin_port: int | None) -> None:
+def _hand_keys(console: Console, found: list[Any], setup_link: str, admin_port: int) -> None:
     """Hand the keys found to the running Hiro, held for setup to pick: the setup link's code is the install's proof
     (only while nobody is the owner). Sent in a body to this machine's admin, never as an argument or in an address."""
     if not found:
-        return
-    if not setup_link or admin_port is None:
-        console.print("  [dim]Hiro has its owner already: the keys found weren't handed over (add keys on the Catalog "
-                      "page).[/dim]")
         return
     import httpx
 
@@ -372,7 +368,6 @@ def register(service_app: typer.Typer, console: Console) -> None:
             if cpp_runtime.missing():  # said before anything runs, and before Windows asks for an administrator
                 console.print("[yellow]Microsoft's Visual C++ runtime isn't on this PC, and the core's graph database "
                               "needs it:[/yellow] the install brings it from Microsoft (its signed installer, no window).")
-        found = _look_for_keys(console) if not report else []
         console.print("[bold]Installing Hiro League[/bold], step by step:")
         printer = _StepPrinter(console, report)
         outcome = _run(
@@ -398,7 +393,12 @@ def register(service_app: typer.Typer, console: Console) -> None:
         lan = lan_url(outcome.get("site_domain") or "", front_door=not workspace)
         console.print("\n  State: [cyan]hiro service status[/cyan] · Steps: [cyan]hiro service steps[/cyan]")
         if port is not None:
-            _hand_keys(console, found, outcome.get("setup_link"), port)
+            setup_link = outcome.get("setup_link")
+            if setup_link and not report:
+                # Fix: the install asked for keys first and said "They wait for setup", then dropped them when Hiro had
+                # its owner already (a workspace kept from an earlier install, this PC, Dec 7, 2026). The keys are
+                # handed over with the setup link's code, so they're looked for only once there is one.
+                _hand_keys(console, _look_for_keys(console), setup_link, port)
             _announce_service_admin(console, port, lan,
                                     open_browser=bool(result and result.get("first_install")) and report is None,
                                     setup_link=outcome.get("setup_link"))

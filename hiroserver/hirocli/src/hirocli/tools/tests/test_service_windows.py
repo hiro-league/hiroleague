@@ -494,3 +494,57 @@ def test_an_installed_hiro_defaults_to_its_own_version(monkeypatch) -> None:
 
     monkeypatch.setattr(process, "find_workspace_root", lambda start=None: None)
     assert ws.installed_package_spec().startswith("hiroleague==")
+
+
+@pytest.mark.parametrize("given", [".", "hiroserver", "hiroserver/hiroleague"])
+def test_a_checkout_is_installed_from_its_top_folder_or_its_package(tmp_path, given) -> None:
+    """Fixed: --from with a checkout's top folder, as its help says, failed in uv ("does not appear to be a Python
+    project"): uv takes only the package's own folder."""
+    package = tmp_path / "hiroserver" / "hiroleague"
+    package.mkdir(parents=True)
+    (package / "pyproject.toml").write_text('[project]\nname = "hiroleague"\n', encoding="utf-8")
+
+    assert ws.checkout_package(tmp_path / given) == package.resolve()
+
+
+def test_a_folder_with_no_hiroleague_package_is_refused(tmp_path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "somebody-else"\n', encoding="utf-8")
+    with pytest.raises(ServiceError, match="isn't a Hiro League checkout"):
+        ws.checkout_package(tmp_path)
+
+
+def _checkout_with_pages(tmp_path: Path) -> Path:
+    root = tmp_path / "hiroleague" / "hiroserver"
+    (root / "hiroleague").mkdir(parents=True)
+    (root / "uv.lock").write_text("", encoding="utf-8")
+    (root / ws.ADMIN_ASSETS).mkdir(parents=True)
+    (root / ws.ADMIN_ASSETS / "index.html").write_text("<html></html>", encoding="utf-8")
+    (tmp_path / "hiroleague" / "admin_frontend" / "src").mkdir(parents=True)
+    return root
+
+
+def test_admin_pages_older_than_their_sources_are_refused(tmp_path) -> None:
+    """Fixed: pages built weeks before went into the service without a word, and it showed an old admin."""
+    import os
+
+    root = _checkout_with_pages(tmp_path)
+    page = tmp_path / "hiroleague" / "admin_frontend" / "src" / "page.svelte"
+    page.write_text("<p></p>", encoding="utf-8")
+    built = (root / ws.ADMIN_ASSETS / "index.html").stat().st_mtime
+    os.utime(page, (built + 60, built + 60))
+
+    with pytest.raises(ServiceError, match="older than their sources") as info:
+        ws._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1")
+    assert "page.svelte" in str(info.value) and "run package:python" in str(info.value)
+
+
+def test_admin_pages_built_after_their_sources_pass(tmp_path) -> None:
+    import os
+
+    root = _checkout_with_pages(tmp_path)
+    page = tmp_path / "hiroleague" / "admin_frontend" / "src" / "page.svelte"
+    page.write_text("<p></p>", encoding="utf-8")
+    built = (root / ws.ADMIN_ASSETS / "index.html").stat().st_mtime
+    os.utime(page, (built - 60, built - 60))
+
+    assert ws._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1") == []

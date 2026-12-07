@@ -44,6 +44,14 @@ DATA_FOLDER = "data"
 SERVICE_LOGS_FOLDER = "service-logs"
 # Where a checkout keeps the admin's built pages, from its uv workspace's root (admin_svelte/static_server.py).
 ADMIN_ASSETS = Path("hirocli/src/hirocli/admin_svelte/static")
+# What the admin's pages are built from, from the repo's top folder: one of them newer than the built pages means
+# they are stale.
+ADMIN_SOURCES = (
+    "admin_frontend/src", "admin_frontend/static", "admin_frontend/package.json", "admin_frontend/package-lock.json",
+    "admin_frontend/svelte.config.js", "admin_frontend/vite.config.ts", "ui-kit/src", "ui-kit/package.json",
+)
+# The hiroleague package's folder, from a checkout's top folder or its hiroserver folder.
+_PACKAGE_FOLDERS = (Path("."), Path("hiroleague"), Path("hiroserver/hiroleague"))
 # uv downloads Python and every package on a first install: minutes on a slow line.
 _INSTALL_TIMEOUT_S = 1800
 
@@ -130,6 +138,55 @@ def _package_name(pyproject: Path) -> str | None:
         return None
 
 
+def checkout_package(source: Path) -> Path:
+    """The folder of the hiroleague package in a checkout ``source`` names: the package's own folder, the checkout's
+    top folder or its hiroserver folder.
+
+    Fix: ``--from`` with a checkout's top folder, as its help says, failed in uv ("does not appear to be a Python
+    project", this PC, Dec 7, 2026): uv takes only a package's own folder.
+    """
+    for folder in _PACKAGE_FOLDERS:
+        candidate = source / folder
+        pyproject = candidate / "pyproject.toml"
+        if pyproject.is_file() and _package_name(pyproject) == "hiroleague":
+            return candidate.resolve()
+    raise ServiceError(
+        f"{source} isn't a Hiro League checkout: the hiroleague package is in none of it, its hiroleague folder or "
+        "its hiroserver\\hiroleague folder. Nothing was changed."
+    )
+
+
+def _newest_change(paths: list[Path]) -> tuple[float, Path] | None:
+    newest: tuple[float, Path] | None = None
+    for path in paths:
+        files = path.rglob("*") if path.is_dir() else [path]
+        for file in files:
+            if file.is_file() and (newest is None or file.stat().st_mtime > newest[0]):
+                newest = (file.stat().st_mtime, file)
+    return newest
+
+
+def _check_admin_pages(root: Path) -> None:
+    """The admin's pages are built into the package by npm, not by uv: refuse a checkout whose pages aren't built (a
+    service whose admin never opens, seen Nov 25, 2026) or are older than what they're built from. Simone's deploy
+    builds them first; so must whoever installs here.
+
+    Fix: stale pages passed without a word (this PC, Dec 7, 2026: pages built Nov 13 went into a 0.3.12 service).
+    """
+    build = f"npm --prefix {root.parent / 'admin_frontend'} run package:python"
+    index = root / ADMIN_ASSETS / "index.html"
+    if not index.is_file():
+        raise ServiceError(
+            f"This checkout's admin pages aren't built, so the service's admin would not open. Build them first: {build}"
+        )
+    newest = _newest_change([root.parent / name for name in ADMIN_SOURCES])
+    if newest is not None and newest[0] > index.stat().st_mtime:
+        raise ServiceError(
+            f"This checkout's admin pages are older than their sources ({newest[1].relative_to(root.parent)} "
+            f"changed after the last build), so the service would show an old admin. Build them first: {build}"
+        )
+
+
 def _checkout_args(uv: str, source: Path, release: Path) -> list[str]:
     """For an install from a checkout, what Simone's deploy does too (deploy/deploy.sh):
 
@@ -140,13 +197,7 @@ def _checkout_args(uv: str, source: Path, release: Path) -> list[str]:
     root = next((p for p in (source, *source.parents) if (p / "uv.lock").is_file()), None)
     if root is None:
         return ["--refresh"]
-    # The admin's pages are built into the package by npm, not by uv: a checkout without them would give a service
-    # whose admin never opens (seen Nov 25, 2026). Simone's deploy builds them first; so must whoever installs here.
-    if not (root / ADMIN_ASSETS / "index.html").is_file():
-        raise ServiceError(
-            f"This checkout's admin pages aren't built, so the service's admin would not open. Build them first: "
-            f"npm --prefix {root.parent / 'admin_frontend'} run package:python"
-        )
+    _check_admin_pages(root)
     names = {
         name
         for pyproject in root.glob("**/pyproject.toml")
@@ -214,6 +265,7 @@ def install_release(lay: Layout, source: str) -> Path:
         # sits in a person's profile the service's account can't read (seen Nov 25, 2026: every start exited 103).
         args = [uv, "tool", "install", "--python", PYTHON_VERSION, "--managed-python"]
         if Path(source).is_dir():
+            source = str(checkout_package(Path(source)))
             args += _checkout_args(uv, Path(source), release)
         elif (packages := core_packages.folder_of_wheel(Path(source))) is not None:
             args += core_packages.install_args(packages)
