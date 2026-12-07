@@ -413,6 +413,13 @@ class _StuckSink(_Sink):
         return await super().hand_over(channel_name, frame)
 
 
+async def _until(condition: Any, timeout: float = 30.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "not reached in time"
+        await asyncio.sleep(0.01)
+
+
 async def test_a_stuck_channel_holds_only_its_own_send_line(ws: SimpleNamespace) -> None:
     # One send line for every channel: a stuck WhatsApp held every phone's reply and tick for up to its send limit
     sink = _StuckSink()
@@ -421,12 +428,12 @@ async def test_a_stuck_channel_holds_only_its_own_send_line(ws: SimpleNamespace)
     pipeline = OutboundPipeline(ctx, sink)  # type: ignore[arg-type]
     worker = asyncio.create_task(pipeline.run())
     await pipeline.enqueue(await _reply(ws, _inbound(ws.general, msg_id="wa:1"), "reply-wa"))
+    # WhatsApp's line is stuck on its hand-over first, then a phone's reply comes (a fix: under a loaded run the
+    # phone's reply was sent before WhatsApp's line had even taken its row)
+    await _until(lambda: _state(ws, "reply-wa") == reply_delivery.HANDED_OVER)
     await pipeline.enqueue(await _reply(ws, _inbound(ws.general, msg_id="dev:1", channel="devices"), "reply-dev"))
-    for _ in range(500):
-        if _state(ws, "reply-dev") == reply_delivery.SENT:
-            break
-        await asyncio.sleep(0.01)
-    assert (_state(ws, "reply-dev"), _state(ws, "reply-wa")) == (reply_delivery.SENT, reply_delivery.HANDED_OVER)
+    await _until(lambda: _state(ws, "reply-dev") == reply_delivery.SENT)
+    assert _state(ws, "reply-wa") == reply_delivery.HANDED_OVER  # still stuck: it held only its own line
 
     sink.release.set()
     await asyncio.wait_for(pipeline.join(), 5)
