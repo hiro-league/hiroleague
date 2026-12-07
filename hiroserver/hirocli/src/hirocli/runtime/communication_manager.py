@@ -83,11 +83,6 @@ class CommunicationManager:
     def ctx(self) -> ServerContext:
         return self._ctx
 
-    @property
-    def outbound_queue(self):
-        """Backwards-compatible alias kept for tests / inspection."""
-        return self._outbound.queue
-
     # ------------------------------------------------------------------
     # Public surface
     # ------------------------------------------------------------------
@@ -115,7 +110,7 @@ class CommunicationManager:
         self._outbound.take_waiting(channel)
 
     async def serve(self) -> None:
-        """Run the outbound worker. Add to ``asyncio.gather`` alongside the ExtensionManager."""
+        """Run the send lines' senders, one per channel. Add to ``asyncio.gather`` alongside the ExtensionManager."""
         log.info("✅ Communication Manager started")
         await self._outbound.run()
 

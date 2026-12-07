@@ -320,7 +320,7 @@ def test_after_a_failed_send_the_next_reply_arrives(tmp_path: Path, caplog: pyte
         worker = asyncio.create_task(pipeline.run())
         await pipeline.enqueue(_reply("first"))
         await pipeline.enqueue(_reply("second"))
-        await asyncio.wait_for(pipeline.queue.join(), 5)
+        await asyncio.wait_for(pipeline.join(), 5)
         assert not worker.done()  # the sender still runs
         worker.cancel()
         return sink.sent

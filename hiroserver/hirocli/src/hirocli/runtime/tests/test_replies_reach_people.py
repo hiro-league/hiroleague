@@ -26,9 +26,9 @@ from typing import Any
 
 import pytest
 from hiro_channel_sdk.base import ChannelNotSent, ChannelPlugin, ChannelRefused
-from hiro_channel_sdk.constants import DELIVER_NOT_SENT, DELIVER_REFUSED, MESSAGE_TYPE_MESSAGE
+from hiro_channel_sdk.constants import DELIVER_NOT_SENT, DELIVER_REFUSED, MESSAGE_TYPE_EVENT, MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.extension import ExtensionRequestError
-from hiro_channel_sdk.models import ChannelInfo, ContentItem, MessageRouting, UnifiedMessage
+from hiro_channel_sdk.models import ChannelInfo, ContentItem, EventPayload, MessageRouting, UnifiedMessage
 from hiro_channel_sdk.runner import PluginRunner
 from hiro_commons.logging_foundation.line import ATTRIBUTES
 from hiro_commons.timestamps import utc_iso, utc_now
@@ -114,7 +114,7 @@ def _state(ws: SimpleNamespace, external_id: str) -> str:
 
 async def _drain(pipeline: OutboundPipeline) -> None:
     worker = asyncio.create_task(pipeline.run())
-    await asyncio.wait_for(pipeline.queue.join(), 5)
+    await asyncio.wait_for(pipeline.join(), 5)
     worker.cancel()
 
 
@@ -395,3 +395,68 @@ async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
     await _drain(pipeline)
     assert reply_delivery.by_external_id(ws.path, row.external_id).state == reply_delivery.SENT  # type: ignore[union-attr]
     assert sink.handed[0]["content"][0]["body"] == row.body
+
+
+# -- one send line per channel ---------------------------------------------------------------------------------------
+
+
+class _StuckSink(_Sink):
+    """A sink whose WhatsApp hand-over hangs until released, as a stuck WhatsApp does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def hand_over(self, channel_name: str, frame: dict[str, Any]) -> str:
+        if channel_name == "whatsapp":
+            await self.release.wait()
+        return await super().hand_over(channel_name, frame)
+
+
+async def test_a_stuck_channel_holds_only_its_own_send_line(ws: SimpleNamespace) -> None:
+    # One send line for every channel: a stuck WhatsApp held every phone's reply and tick for up to its send limit
+    sink = _StuckSink()
+    ctx = _ctx(ws.path)
+    ctx.device_targeting = SimpleNamespace(for_conversation=lambda conversation: ["phone-1"])
+    pipeline = OutboundPipeline(ctx, sink)  # type: ignore[arg-type]
+    worker = asyncio.create_task(pipeline.run())
+    await pipeline.enqueue(await _reply(ws, _inbound(ws.general, msg_id="wa:1"), "reply-wa"))
+    await pipeline.enqueue(await _reply(ws, _inbound(ws.general, msg_id="dev:1", channel="devices"), "reply-dev"))
+    for _ in range(500):
+        if _state(ws, "reply-dev") == reply_delivery.SENT:
+            break
+        await asyncio.sleep(0.01)
+    assert (_state(ws, "reply-dev"), _state(ws, "reply-wa")) == (reply_delivery.SENT, reply_delivery.HANDED_OVER)
+
+    sink.release.set()
+    await asyncio.wait_for(pipeline.join(), 5)
+    worker.cancel()
+    assert _state(ws, "reply-wa") == reply_delivery.SENT
+
+
+async def test_a_full_send_line_keeps_replies_waiting_and_takes_them_when_it_has_room(
+        ws: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    from hirocli.runtime import outbound_pipeline
+
+    monkeypatch.setattr(outbound_pipeline, "LINE_LIMIT", 2)
+    caplog.set_level(logging.INFO, logger="OUTBOUND")
+    sink = _StuckSink()
+    pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
+    worker = asyncio.create_task(pipeline.run())
+    ids = [f"reply-{n}" for n in range(5)]
+    for n, reply_id in enumerate(ids):
+        await pipeline.enqueue(await _reply(ws, _inbound(ws.general, msg_id=f"wa:{n}"), reply_id))
+        await asyncio.sleep(0.01)  # the sender takes the first and hangs on it; the line then fills
+    await pipeline.enqueue(UnifiedMessage(message_type=MESSAGE_TYPE_EVENT, routing=MessageRouting(
+        id="no-row", channel="whatsapp", direction="outbound", sender_id="server"),
+        event=EventPayload(type="message.received", ref_id="wa:0")))  # dropped: no row to wait on
+    full = [r for r in caplog.records if "send line is full" in r.getMessage()]
+    assert len(full) == 1 and full[0].levelno == logging.WARNING  # said once
+    assert _state(ws, ids[-1]) == reply_delivery.WAITING
+
+    sink.release.set()
+    await asyncio.wait_for(pipeline.join(), 5)
+    worker.cancel()
+    assert [_state(ws, i) for i in ids] == [reply_delivery.SENT] * 5  # the ones past the limit went when it had room
+    assert [f["routing"]["id"] for f in sink.handed] == ids  # oldest first, each once
+    assert any("has room again" in r.getMessage() for r in caplog.records)

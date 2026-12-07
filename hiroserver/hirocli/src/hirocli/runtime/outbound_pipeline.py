@@ -1,9 +1,10 @@
-"""OutboundPipeline — queue + worker that delivers messages to the OutboundSink.
+"""OutboundPipeline — one send line per channel, each with its own sender, that delivers messages to the OutboundSink.
 
-The only writer is ``enqueue()`` (used by the CommunicationManager façade and
-by AgentManager via ``comm_manager.enqueue_outbound``). The single worker
-``run()`` drains the queue, runs an outbound permission check, and dispatches
-to the sink.
+The only writer is ``enqueue()`` (used by the CommunicationManager façade and by AgentManager via
+``comm_manager.enqueue_outbound``). Each channel has its own line and sender (Ground B, phase 6): a stuck WhatsApp
+holds only WhatsApp's replies, never a phone's tick or reply. ``run()`` keeps the senders. A line holds at most
+``LINE_LIMIT`` jobs: past it a reply waits on its row and goes when the line has room again (the line then takes its
+channel's waiting rows); any other frame is dropped. Full and room again are each logged once.
 
 A reply with a delivery state on its row (Ground B, phase 6: ``domain/reply_delivery.py``) goes out only through here:
 the line takes its row (waiting → handed over), hands it over as a call the plugin answers, and writes what came of
@@ -52,6 +53,10 @@ log = Logger.get("OUTBOUND")
 
 # A frame whose row was handed over already: neither handed over again nor written to the socket
 _SKIP: Any = object()
+
+# The jobs one channel's send line holds. Past it a reply waits on its row; the line takes it when it has room again,
+# which is when half the line is free.
+LINE_LIMIT = 200
 
 
 def _answered(workspace_path: Any, external_id: str) -> UnifiedMessage | None:
@@ -109,17 +114,58 @@ def _what_came_of(outcomes: list[str]) -> str:
     return reply_delivery.WAITING
 
 
+class _Line:
+    """One channel's send line: its jobs in order, and whether it is full (frames dropped since)."""
+
+    def __init__(self, channel: str) -> None:
+        self.channel = channel
+        self.queue: asyncio.Queue[UnifiedMessage | TakeWaiting] = asyncio.Queue(maxsize=LINE_LIMIT)
+        self.full = False
+        self.dropped = 0
+
+
 class OutboundPipeline:
-    """FIFO queue of UnifiedMessages dispatched to a single OutboundSink."""
+    """One send line per channel, each drained in order by its own sender to the OutboundSink."""
 
     def __init__(self, ctx: ServerContext, sink: OutboundSink) -> None:
         self._ctx = ctx
         self._sink = sink
-        self.queue: asyncio.Queue[UnifiedMessage | TakeWaiting] = asyncio.Queue()
+        self._lines: dict[str, _Line] = {}
+        self._new_line = asyncio.Event()
+
+    def _line(self, channel: str) -> _Line:
+        """The channel's send line; its first frame makes it, and ``run`` starts its sender."""
+        line = self._lines.get(channel)
+        if line is None:
+            line = self._lines[channel] = _Line(channel)
+            self._new_line.set()
+        return line
+
+    def _put(self, line: _Line, job: UnifiedMessage | TakeWaiting) -> bool:
+        """The job on its line; False when the line is full (said once, until it has room again)."""
+        try:
+            line.queue.put_nowait(job)
+            return True
+        except asyncio.QueueFull:
+            line.dropped += 1
+            if not line.full:
+                line.full = True
+                log.warning(f"⚠️ {LOG_OUT} The ({line.channel}) send line is full — replies wait on their rows, other "
+                            "frames are dropped, until it has room", channel=line.channel, limit=LINE_LIMIT)
+            return False
 
     def take_waiting(self, channel: str) -> None:
-        """The channel is ready to send: its waiting replies go, through the line, after what is queued already."""
-        self.queue.put_nowait(TakeWaiting(channel))
+        """The channel is ready to send: its waiting replies go, through the line, after what is queued already. A
+        full line takes them when it has room again."""
+        self._put(self._line(channel), TakeWaiting(channel))
+
+    async def join(self) -> None:
+        """Until every line has sent what it holds (tests, and a stop that drains)."""
+        seen = -1
+        while seen != len(self._lines):
+            seen = len(self._lines)
+            for line in list(self._lines.values()):
+                await line.queue.join()
 
     def _routing_tag(self, msg: UnifiedMessage) -> str:
         return f"{comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}"
@@ -145,7 +191,8 @@ class OutboundPipeline:
             # The queue breaks the story's context: the message carries the step that queued it (the agent's run, the
             # server's receive), and sending it is a step under that one.
             story.inject(msg.routing.metadata)
-            await self.queue.put(msg)
+            if not self._put(self._line(msg.routing.channel), msg):
+                return  # a reply waits on its row; the line takes it when it has room
             # Per-hop queue visibility is verbose; higher layers (e.g. Sent on
             # the channel) retain INFO for message-flow milestones. Use
             # fineinfo so default INFO logs stay readable.
@@ -159,10 +206,24 @@ class OutboundPipeline:
             )
 
     async def run(self) -> None:
-        """Continuously drain the queue and dispatch to the sink. One message that fails is logged and the next goes on:
-        a failed send once ended this, the core's one sender for every channel, until a restart (Michel, Dec 3, 2026)."""
+        """Keep one sender per channel, started with the channel's first frame; stopping this stops them all. A
+        single sender for every channel let a stuck WhatsApp hold every reply, tick and reminder for up to its send
+        limit (Ground B, phase 6)."""
+        started: set[str] = set()
+        async with asyncio.TaskGroup() as senders:
+            while True:
+                for line in list(self._lines.values()):
+                    if line.channel not in started:
+                        started.add(line.channel)
+                        senders.create_task(self._send_line(line), name=f"send-line-{line.channel}")
+                await self._new_line.wait()
+                self._new_line.clear()
+
+    async def _send_line(self, line: _Line) -> None:
+        """Drain one channel's line in order. One message that fails is logged and the next goes on: a failed send
+        once ended the core's one sender for every channel, until a restart (Michel, Dec 3, 2026)."""
         while True:
-            job = await self.queue.get()
+            job = await line.queue.get()
             try:
                 if isinstance(job, TakeWaiting):
                     await self._take_waiting(job.channel)
@@ -176,7 +237,18 @@ class OutboundPipeline:
                     log.error(f"❌ {LOG_OUT} Not sent — the message failed; the next goes on",
                               **comm_extras(job, error=str(exc)), exc_info=True)
             finally:
-                self.queue.task_done()
+                line.queue.task_done()
+                self._room_again(line)
+
+    def _room_again(self, line: _Line) -> None:
+        """A full line with half its room free again takes its channel's waiting replies."""
+        if not line.full or line.queue.qsize() > LINE_LIMIT // 2:
+            return
+        line.full = False
+        log.info(f"{LOG_OUT} The ({line.channel}) send line has room again — its waiting replies go",
+                 channel=line.channel, dropped=line.dropped)
+        line.dropped = 0
+        line.queue.put_nowait(TakeWaiting(line.channel))
 
     async def _dispatch(self, msg: UnifiedMessage) -> None:
         """Send one message to its channel: as it is, or one frame per device of its conversation's person."""
