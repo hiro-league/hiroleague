@@ -1011,6 +1011,24 @@
     "min": 0,
     "max": 100
   },
+  "logs.keep_conversation_text": {
+    "path": "logs.keep_conversation_text",
+    "nullable": false,
+    "type": "boolean",
+    "default": false,
+    "title": "Keep conversation text in logs and diagnostics",
+    "description": "Off, the logs, Graph Runs and the memory traces name each message by its size; Graph Runs and Stories read its words from the chat when you open them. On, they keep the words too."
+  },
+  "logs.folder_limit_mb": {
+    "path": "logs.folder_limit_mb",
+    "nullable": false,
+    "type": "integer",
+    "default": 2048,
+    "title": "Logs folder size limit (MB)",
+    "description": "Past it, the oldest days of every part's logs are deleted first. Today's are always kept.",
+    "min": 50,
+    "max": 1000000
+  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,

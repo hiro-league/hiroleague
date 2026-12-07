@@ -10,7 +10,8 @@ What it keeps:
   prefix, the longest prefix winning, above or below the core's level. Libraries stay at WARNING.
 - **The colour console** of a foreground run (`[1:15:46] [INF] [COMM________] message key=value`).
 - **Files of their own** for rows that aren't log lines (`add_file_sink`: the memory library's run ledger,
-  `graph.log`): an area such a file takes never reaches the log.
+  `graph-<day>.csv`), one CSV file a day under the same rule as every log: an area such a file takes never reaches the
+  log.
 
 What the foundation gives every core process (as every app): one JSON line per record with OpenTelemetry's field
 names, its own daily file kept 30 days then archived, the queue that never blocks a caller, and every safety net.
@@ -36,8 +37,6 @@ import contextvars
 import csv
 import io
 import logging
-import logging.handlers
-import os
 import shutil
 import time
 from contextlib import contextmanager
@@ -46,7 +45,6 @@ from typing import Mapping
 
 import structlog
 
-from .constants.timing import LOG_ROTATION_BACKUP_COUNT, LOG_ROTATION_MAX_BYTES
 
 # ---------------------------------------------------------------------------
 # Custom FINEINFO level (15) — between DEBUG (10) and INFO (20).
@@ -98,7 +96,8 @@ CORE_PACKAGES = (
     "hirocli", "hiroleague", "hirogateway", "hiro_commons", "hiro_memory", "hiro_channel_sdk", "hiro_channel_devices",
     "hiro_channel_whatsapp", "hiro_channel_echo", "hiro",
 )
-# The memory library's run ledger rows (its own CSV file, graph.log): never log lines, even with no ledger file open.
+# The memory library's run ledger rows (its own CSV files, graph-<day>.csv): never log lines, even with no ledger file
+# open.
 LEDGER_PREFIX = "AGENT.GRAPH.LEDGER"
 ARCHIVE_CSV = Path("archive") / "csv"  # where the old CSV log files rest, in the logs folder
 
@@ -195,20 +194,57 @@ class _FlatCsvRenderer:
         return buf.getvalue().rstrip("\r\n")
 
 
-class _CsvRotatingFileHandler(logging.handlers.RotatingFileHandler):
-    """A rotating CSV file whose every file starts with its header, the one a rollover opens included: a reader that
-    takes the first line as the header would otherwise read the first row as one and drop every row."""
+CSV_SUFFIX = ".csv"
 
-    def __init__(self, path: str, *, header: str, max_bytes: int, backup_count: int) -> None:
-        super().__init__(path, mode="a", maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
-        self.header = header
 
-    def doRollover(self) -> None:
-        super().doRollover()
-        # Called under the handler's lock, by the emit that is about to write the new file's first row
-        if self.stream is not None:
-            self.stream.write(self.header + "\n")
-            self.stream.flush()
+class _CsvDailyFile(logging.Handler):
+    """A CSV file a day, `<name>-<YYYY-MM-DD>.csv` in its folder, under the rule of every log (logging_foundation.daily):
+    the house's day names it, each file starts with its header row, and a new day's first row moves the files older
+    than the kept days into the monthly archive. Rows are written on the caller's thread, under the handler's lock."""
+
+    def __init__(self, folder: Path, name: str, renderer: _FlatCsvRenderer) -> None:
+        super().__init__()
+        self.folder = Path(folder)
+        self.name_ = name
+        self.renderer = renderer
+        self._day = None
+        self._stream = None
+
+    @property
+    def path(self) -> Path | None:
+        from .logging_foundation import daily
+
+        return self.folder / daily.file_name(self.name_, self._day, suffix=CSV_SUFFIX) if self._day else None
+
+    def _open(self, day) -> None:
+        from .logging_foundation import daily
+
+        if self._stream is not None:
+            self._stream.close()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / daily.file_name(self.name_, day, suffix=CSV_SUFFIX)
+        _write_header(path, self.renderer)
+        self._stream = path.open("a", encoding="utf-8", newline="\n")
+        self._day = day
+        daily.prune(self.folder, self.name_, day, suffix=CSV_SUFFIX)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # A failure here reaches _emit_to_file_sinks, which says it in the log
+        today = _today()
+        if today != self._day or self._stream is None:
+            self._open(today)
+        self._stream.write(self.format(record) + "\n")
+        self._stream.flush()  # a reader (Graph Runs) reads the file as it grows
+
+    def close(self) -> None:
+        self.acquire()
+        try:
+            if self._stream is not None:
+                self._stream.close()
+                self._stream = None
+        finally:
+            self.release()
+        super().close()
 
 
 def _emit_to_file_sinks(logger, method_name, event_dict):
@@ -412,25 +448,20 @@ class Logger:
     @classmethod
     def add_file_sink(
         cls,
-        path: str,
+        folder: str | Path,
+        name: str,
         *,
         csv_columns: list[str] | tuple[str, ...],
         level: str | int | None = None,
-        max_bytes: int = LOG_ROTATION_MAX_BYTES,
-        backup_count: int = LOG_ROTATION_BACKUP_COUNT,
         include_prefix: str | None = None,
         exclude_prefix: str | tuple[str, ...] | None = None,
     ) -> logging.Handler:
-        """A CSV file of its own for rows that aren't log lines (the run ledger), with these columns, rotated by size.
-        Opened for an area alone (`include_prefix`), that area's events are its rows and never log lines."""
-        directory = os.path.dirname(path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
+        """CSV files of their own for rows that aren't log lines (the run ledger), with these columns: one a day,
+        `<name>-<YYYY-MM-DD>.csv` in `folder`, kept as every log is. Opened for an area alone (`include_prefix`), that
+        area's events are its rows and never log lines."""
         min_level = _resolve_level(level) if level is not None else cls._level
         renderer = _FlatCsvRenderer(list(csv_columns))
-        _write_header(Path(path), renderer)
-        handler: logging.Handler = _CsvRotatingFileHandler(path, header=renderer.header, max_bytes=max_bytes,
-                                                           backup_count=backup_count)
+        handler: logging.Handler = _CsvDailyFile(Path(folder), name, renderer)
         handler.setLevel(min_level)
         handler.setFormatter(logging.Formatter("%(message)s"))
         if isinstance(exclude_prefix, str):

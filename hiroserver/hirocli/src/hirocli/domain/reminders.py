@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import words
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -38,6 +39,13 @@ from . import wake_ups
 from .data_store import data_db_path, ensure_data_db
 
 log = Logger.get("REMINDERS")
+
+
+def _named(r: "Reminder") -> str:
+    """A reminder as a log line names it: its title is the family's words, so only while the owner keeps them
+    (Ground B, phase 4); else its id."""
+    return f'"{r.title}"' if words.kept() else f"reminder {r.id}"
+
 
 Importance = Literal["weak", "medium", "strong"]
 Status = Literal["open", "done", "dropped", "paused"]
@@ -562,7 +570,7 @@ def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Re
     try:
         following = next_time(r, parts, max(main, utc_now()), done_at=done_at, came_round=int(came_round))
     except ValueError as exc:
-        log.warning(f"⚠️ Reminders: \"{r.title}\"'s next time can't be worked out — it stays at its last time",
+        log.warning(f"⚠️ Reminders: {_named(r)}'s next time can't be worked out — it stays at its last time",
                     reminder_id=r.id, repeat=rep.model_dump_json(), error=str(exc))
         return r
     now = utc_iso(utc_now())
@@ -571,14 +579,14 @@ def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Re
             conn.execute("UPDATE reminders SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?",
                          (now, now, r.id))
             _record(conn, r.id, ENDED, "keeper", moment=stamp(main))
-            log.info(f"Reminders: \"{r.title}\" ended — its last time passed", reminder_id=r.id)
+            log.info(f"Reminders: {_named(r)} ended — its last time passed", reminder_id=r.id)
         return _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (r.id,)).fetchone())
     on, clock = following
     conn.execute("UPDATE reminders SET date = ?, time = ?, updated_at = ? WHERE id = ?", (on, clock, now, r.id))
     moved = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (r.id,)).fetchone())
     following_at = its_time(moved, parts)
     _record(conn, r.id, NEXT_TIME, "keeper", day_words(following_at) if following_at else on, moment=stamp(main))
-    log.info(f"Reminders: \"{r.title}\" comes round again {when_words(moved)}", reminder_id=r.id, date=on,
+    log.info(f"Reminders: {_named(r)} comes round again {when_words(moved)}", reminder_id=r.id, date=on,
              time=clock)
     return moved
 

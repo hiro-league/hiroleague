@@ -1,4 +1,8 @@
-"""Read operations for the graph execution ledger."""
+"""Read operations for the graph execution ledger: its daily files, ``<logs>/graph-<YYYY-MM-DD>.csv`` (the memory
+library's ``LedgerSink``), read newest day first.
+
+When the owner doesn't keep conversation text in the logs, a run row holds the size of its message's words and its
+reply's; the page's run rows get them from the chat as the page is read (``domain/chat_words.py``)."""
 
 from __future__ import annotations
 
@@ -6,16 +10,21 @@ import csv
 import io
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from hiro_commons.log import Logger
+from hiro_commons.log import CSV_SUFFIX, Logger
+from hiro_commons.logging_foundation import daily
 
 from hirocli.admin.shared.result import Result
+from hirocli.domain.chat_words import is_size, turn_words
 from hirocli.domain.config import load_config, resolve_log_dir
 from hirocli.domain.workspace import resolve_workspace
-from hiro_memory.ledger import GRAPH_LEDGER_COLUMNS
+from hiro_memory.ledger import GRAPH_LEDGER_COLUMNS, LEDGER_NAME, ledger_files
+from hiro_memory.ledger.helpers import preview
 from hiro_memory.tracing import langsmith_run_id
 
 INITIAL_GRAPH_LEDGER_LINES = 100
@@ -39,7 +48,7 @@ class GraphRunInspectSnapshot:
 
 
 class GraphLedgerService:
-    """Facade over ``<workspace>/logs/graph.log``."""
+    """Facade over the run ledger's daily files, ``<logs>/graph-<YYYY-MM-DD>.csv``."""
 
     def tail_initial(
         self,
@@ -51,29 +60,19 @@ class GraphLedgerService:
         filters: dict[str, str] | None = None,
     ) -> Result[GraphLedgerSnapshot]:
         try:
-            path = _graph_log_path(workspace)
+            workspace_path, folder = _ledger_place(workspace)
             min_ts = (
                 time.time() - float(since_seconds_ago)
                 if since_seconds_ago is not None
                 else None
             )
-            rows = _read_all_rows(path)
-            if min_ts is not None:
-                rows = [row for row in rows if float(row.get("ts") or 0) >= min_ts]
-            rows = _apply_filters(rows, {"row_kind": "run", **(filters or {})})
-            rows.sort(key=lambda row: float(row.get("ts") or 0))
+            # One row past the page says whether there are more
+            wanted = max(1, int(lines)) + max(0, int(skip_from_end)) + 1
+            rows = _newest_runs(folder, wanted, {"row_kind": "run", **(filters or {})}, min_ts)
             page, has_more = _page_rows_from_end(rows, lines=lines, skip_from_end=skip_from_end)
-            try:
-                offset = path.stat().st_size
-            except OSError as exc:
-                log.warning(
-                    "Unable to stat graph ledger while building initial tail",
-                    path=str(path),
-                    error=str(exc),
-                )
-                offset = 0
+            _fill_words_from_chat(workspace_path, page)
             return Result.success(
-                GraphLedgerSnapshot(rows=page, file_offsets={str(path): offset}, has_more=has_more)
+                GraphLedgerSnapshot(rows=page, file_offsets=_end_offsets(folder), has_more=has_more)
             )
         except Exception as exc:
             log.warning("⚠️ Graph ledger tail failed — HiroAdmin · graph_runs", workspace=workspace, error=str(exc), exc_info=True)
@@ -87,14 +86,14 @@ class GraphLedgerService:
         filters: dict[str, str] | None = None,
     ) -> Result[GraphLedgerSnapshot]:
         try:
-            path = _graph_log_path(workspace)
-            offset = int(file_offsets.get(str(path), 0) if file_offsets else 0)
-            rows, new_offset = _read_rows_from_offset(path, offset)
+            workspace_path, folder = _ledger_place(workspace)
+            rows, new_offsets = _read_after_offsets(folder, file_offsets or {})
             rows = _apply_filters(rows, {"row_kind": "run", **(filters or {})})
+            _fill_words_from_chat(workspace_path, rows)
             return Result.success(
                 GraphLedgerSnapshot(
                     rows=rows,
-                    file_offsets={str(path): new_offset},
+                    file_offsets=new_offsets,
                     has_more=False,
                 )
             )
@@ -116,8 +115,10 @@ class GraphLedgerService:
         if not rid:
             return Result.failure("run_id is required.")
         try:
-            path = _graph_log_path(workspace)
-            payload = _inspect_run_rows(path, rid)
+            workspace_path, folder = _ledger_place(workspace)
+            payload = _inspect_run_rows(folder, rid)
+            if payload.aggregate_row is not None:
+                _fill_words_from_chat(workspace_path, [payload.aggregate_row])
             return Result.success(payload)
         except Exception as exc:
             log.warning("⚠️ Graph run inspect failed — HiroAdmin · graph_runs", workspace=workspace, run_id=rid, error=str(exc), exc_info=True)
@@ -131,9 +132,10 @@ class GraphLedgerService:
             return Result.failure("story_id is required.")
         try:
             found: list[str] = []
-            for row in _read_all_rows(_graph_log_path(workspace)):
+            _workspace_path, folder = _ledger_place(workspace)
+            for row in _rows_where(folder, lambda row: row.get("story_id") == sid):
                 run_id = str(row.get("run_id") or "")
-                if row.get("story_id") == sid and run_id and run_id not in found:
+                if run_id and run_id not in found:
                     found.append(run_id)
             return Result.success(found)
         except Exception as exc:
@@ -198,8 +200,8 @@ class GraphLedgerService:
             return Result.failure(str(exc))
 
 
-def _inspect_run_rows(path: Path, run_id: str) -> GraphRunInspectSnapshot:
-    all_rows = _read_all_rows(path)
+def _inspect_run_rows(folder: Path, run_id: str) -> GraphRunInspectSnapshot:
+    all_rows = _rows_where(folder, lambda row: row.get("run_id") == run_id)
     nodes = [
         row
         for row in all_rows
@@ -219,24 +221,113 @@ def _inspect_run_rows(path: Path, run_id: str) -> GraphRunInspectSnapshot:
     return GraphRunInspectSnapshot(timeline=nodes, aggregate_row=aggregate_row)
 
 
-def _graph_log_path(workspace: str | None) -> Path:
+def _ledger_place(workspace: str | None) -> tuple[Path, Path]:
+    """The workspace's folder, and the logs folder that holds its run ledger's daily files."""
     entry, _ = resolve_workspace(workspace)
     workspace_path = Path(entry.path)
     config = load_config(workspace_path)
-    return resolve_log_dir(workspace_path, config) / "graph.log"
+    return workspace_path, resolve_log_dir(workspace_path, config)
+
+
+def _today() -> date:
+    return datetime.now().astimezone().date()  # the house's day, which names the daily files
+
+
+def _day_of(path: Path) -> date | None:
+    return daily.day_of(path, LEDGER_NAME, CSV_SUFFIX)
+
+
+def _newest_runs(
+    folder: Path, wanted: int, filters: dict[str, str], min_ts: float | None
+) -> list[dict[str, Any]]:
+    """The newest ``wanted`` rows the filters keep (fewer when the files run out), oldest first: read from the newest
+    day back, so a page costs the days it shows, not the whole month kept."""
+    min_day = datetime.fromtimestamp(min_ts).astimezone().date() if min_ts is not None else None
+    rows: list[dict[str, Any]] = []
+    for path in reversed(ledger_files(folder)):
+        day = _day_of(path)
+        if min_day is not None and day is not None and day < min_day:
+            break
+        got = _read_all_rows(path)
+        if min_ts is not None:
+            got = [row for row in got if float(row.get("ts") or 0) >= min_ts]
+        rows = _apply_filters(got, filters) + rows
+        if len(rows) >= wanted:
+            break
+    rows.sort(key=lambda row: float(row.get("ts") or 0))
+    return rows
+
+
+def _rows_where(folder: Path, keep: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+    """The rows ``keep`` takes, oldest first, read from the newest day back. A run's rows are in one day's file, or
+    two when it crossed midnight: reading stops at the day before the newest one that had any."""
+    rows: list[dict[str, Any]] = []
+    first_found: int | None = None
+    for index, path in enumerate(reversed(ledger_files(folder))):
+        if first_found is not None and index > first_found + 1:
+            break
+        got = [row for row in _read_all_rows(path) if keep(row)]
+        if got:
+            rows = got + rows
+            if first_found is None:
+                first_found = index
+    return rows
+
+
+def _end_offsets(folder: Path) -> dict[str, int]:
+    """Where the live poll starts: the end of the newest day's file, or the start of today's when there is none."""
+    files = ledger_files(folder)
+    if not files:
+        return {str(folder / daily.file_name(LEDGER_NAME, _today(), suffix=CSV_SUFFIX)): 0}
+    newest = files[-1]
+    try:
+        return {str(newest): newest.stat().st_size}
+    except OSError as exc:
+        log.warning("Graph Runs: the run ledger's newest file couldn't be read; the live poll starts at its start",
+                    file=newest.name, error=str(exc))
+        return {str(newest): 0}
+
+
+def _read_after_offsets(folder: Path, file_offsets: dict[str, int]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The rows written since the places last read: each known day's file from its place, and every newer day's file
+    from its start (a new day began). Answers the rows and the new places (the last two days': a row of the day
+    before can land just after midnight's poll)."""
+    known: dict[str, tuple[date, int]] = {}
+    for key, value in file_offsets.items():
+        day = _day_of(Path(key))
+        if day is not None:
+            known[Path(key).name] = (day, int(value or 0))
+    if not known:  # nothing this page read before: start at the end, as a page that just opened
+        return [], _end_offsets(folder)
+    newest_known = max(day for day, _ in known.values())
+    rows: list[dict[str, Any]] = []
+    offsets: dict[str, int] = {}
+    for path in ledger_files(folder):
+        day = _day_of(path)
+        if path.name in known:
+            start = known[path.name][1]
+        elif day is not None and day > newest_known:
+            start = 0
+        else:
+            continue
+        got, offsets[str(path)] = _read_rows_from_offset(path, start)
+        rows.extend(got)
+    if not offsets:  # the files it knew are gone (archived), and no newer one yet
+        return [], _end_offsets(folder)
+    return rows, dict(list(offsets.items())[-2:])
 
 
 def _read_all_rows(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            return _read_csv_rows(fh, fieldnames=_file_columns(fh))
+    except FileNotFoundError:  # archived since it was listed: its rows are in the month's archive
         return []
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        return _read_csv_rows(fh, fieldnames=_file_columns(fh))
 
 
 def _file_columns(fh: Any) -> list[str]:
-    """The file's own header when its first line is one, else the known columns: a file the ledger rolled over to
-    before its header was written there starts with a row, which must not be read as the header (and drop every row).
-    The file is left at its start; the header line itself is skipped by ``_shape_row``."""
+    """The file's own header (each day's file starts with it), else the known columns. The file is left at its
+    start; the header line itself is skipped by ``_shape_row``."""
     first = fh.readline()
     fh.seek(0)
     cells = next(csv.reader([first.rstrip("\r\n")]), []) if first else []
@@ -244,16 +335,15 @@ def _file_columns(fh: Any) -> list[str]:
 
 
 def _read_rows_from_offset(path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
-    if not path.exists():
-        return [], 0
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
             columns = _file_columns(fh)
-            # A file smaller than the place last read is a new one the ledger rolled over to: read it from its start
             size = os.fstat(fh.fileno()).st_size
-            fh.seek(0 if offset > size else max(0, offset))
+            fh.seek(min(max(0, offset), size))
             chunk = fh.read()
             new_offset = fh.tell()
+    except FileNotFoundError:
+        return [], offset
     except OSError as exc:
         log.warning("Graph Runs: the ledger couldn't be read; the next poll tries again", path=str(path),
                     error=str(exc))
@@ -303,6 +393,30 @@ def _shape_row(raw: dict[str, Any]) -> dict[str, Any] | None:
         f"{row.get('step_index')}.{row.get('sub_step')}:{row.get('node')}"
     )
     return row
+
+
+def _fill_words_from_chat(workspace_path: Path, rows: list[dict[str, Any]]) -> None:
+    """Ground B, phase 4: a run row whose previews are sizes (the owner keeps no conversation text in the logs) shows
+    its message's words and its reply's, read from the chat now, in one batch for the page. A message deleted since
+    keeps the size."""
+    wanted = [
+        row
+        for row in rows
+        if row.get("row_kind") == "run"
+        and row.get("inbound_id")
+        and (is_size(row.get("input_preview")) or is_size(row.get("output_preview")))
+    ]
+    if not wanted:
+        return
+    turns = turn_words(workspace_path, [str(row["inbound_id"]) for row in wanted])
+    for row in wanted:
+        turn = turns.get(str(row["inbound_id"]))
+        if turn is None:
+            continue
+        if is_size(row.get("input_preview")) and turn.said:
+            row["input_preview"] = preview(turn.said)
+        if is_size(row.get("output_preview")) and turn.reply:
+            row["output_preview"] = preview(turn.reply)
 
 
 def _page_rows_from_end(

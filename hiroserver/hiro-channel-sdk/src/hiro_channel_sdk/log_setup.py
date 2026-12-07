@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons import logging_foundation
+from hiro_commons.logging_foundation import words
 from hiro_commons.log import Logger
 
 
@@ -41,6 +42,9 @@ def init(
     Logger.set_level(level)
     if module_log_levels:
         Logger.set_module_levels(module_log_levels)
+    # The core's relays (the gateway, the channel plugins) keep no one's words: the core logs each message once, with
+    # its words only when its owner keeps them (Ground B, phase 4; hiro_commons.logging_foundation.words)
+    words.keep(False)
     return Logger.start(Path(log_dir), name=component, service=component, console=foreground)
 
 

@@ -25,6 +25,7 @@ from hiro_channel_sdk.constants import (
     MESSAGE_TYPE_RESPONSE,
 )
 from hiro_channel_sdk.models import UnifiedMessage
+from hiro_commons.logging_foundation import words
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
@@ -138,15 +139,26 @@ def _req_resp_extras(msg: UnifiedMessage) -> dict[str, Any]:
         if "method" in body:
             out["method"] = body["method"]
         if body.get("params"):
-            out["params"] = body["params"]
+            out["params"] = _shape(body["params"])
     else:
         if "status" in body:
             out["status"] = body["status"]
         if "error" in body:
             out["error"] = body["error"]
         if "data" in body:
-            out["data"] = body["data"]
+            out["data"] = _shape(body["data"])
     return out
+
+
+def _shape(value: Any) -> Any:
+    """A request's params or an answer's data as the line shows them: whole while the owner keeps the words, else
+    each field's size (a phone's history page was logged whole, every message in it; Ground B, phase 4)."""
+    if words.kept():
+        return value
+    if isinstance(value, dict):
+        return {str(k): (v if v is None or isinstance(v, (bool, int, float)) else words.size_of(v))
+                for k, v in value.items()}
+    return words.size_of(value)
 
 
 def comm_extras(msg: UnifiedMessage, **kwargs: Any) -> dict[str, Any]:
