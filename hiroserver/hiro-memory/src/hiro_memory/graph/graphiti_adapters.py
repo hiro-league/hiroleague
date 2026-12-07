@@ -639,6 +639,11 @@ class GraphitiEmbedderClient(EmbedderClient):
         # thread returns), so the ledger collector is only touched on one thread.
         self._on_embed = on_embed
 
+    @property
+    def width(self) -> int:
+        """The width of the vectors it hands Graphiti (the graph stores them so)."""
+        return self._dim
+
     def _report_embed(self, count: int, elapsed_ms: float) -> None:
         if self._on_embed is None:
             return

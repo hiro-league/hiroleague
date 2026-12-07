@@ -157,6 +157,22 @@ def _model_builder(
     return build
 
 
+# The widths the core cut a catalog model's vectors to before the catalog said each model's size. A graph indexed
+# then has a marker holding no width, and keeps this one; its next ingest writes it in the marker. Every other model's
+# width was already its own (OpenAI's 1536, the local ones').
+_WIDTH_BEFORE_SIZES = {"google:gemini-embedding-001": 768, "ollama:nomic-embed-text": 512}
+
+
+def kept_graph_width(workspace_path: Path, embedder_model_id: str) -> int | None:
+    """The width an indexed graph's vectors are stored with, which it keeps; None for a graph not indexed yet (its
+    embedder's own width)."""
+    from hiro_memory.graph.graph_index_marker import indexed_width, is_graph_indexed
+
+    if not is_graph_indexed(workspace_path):
+        return None
+    return indexed_width(workspace_path) or _WIDTH_BEFORE_SIZES.get(embedder_model_id)
+
+
 def _structured_output(model: Any, schema: Any) -> Any:
     # Provider quirks (DeepSeek thinking mode, Claude's forced tool choice) are the core's to handle.
     return with_structured_output_compat(model, schema, include_raw=True)
@@ -244,7 +260,10 @@ def build_graph_service(
         on_usage=on_usage or _graph_usage_sink(observe),
     )
     embedder = GraphitiEmbedderClient(
-        backend, on_embed=record_episode_embed if observe else None
+        backend,
+        # An indexed graph keeps the width its vectors were stored with (Kuzu casts a query's vector to it)
+        embedding_dim=kept_graph_width(workspace_path, embedder_model_id),
+        on_embed=record_episode_embed if observe else None,
     )
 
     # Cross-encoder reranker for the fact-search leg (only when the recipe asks for

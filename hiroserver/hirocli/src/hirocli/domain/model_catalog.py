@@ -164,6 +164,8 @@ class ModelSpec(BaseModel):
     )
     model_class: str | None = None
     context_window: int | None = None
+    # An embedding model's vector size (its own full size), sent to its provider with each call.
+    embedding_dimensions: int | None = None
     modalities: list[str] = Field(default_factory=list)
     features: list[str] = Field(default_factory=list)
     # Effort / thinking-level values this model actually accepts, in the vendor's own words:
