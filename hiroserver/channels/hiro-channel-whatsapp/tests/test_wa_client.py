@@ -169,6 +169,16 @@ def test_lid_sender_gets_its_phone_number_for_the_allow_list(wa_client, tmp_path
     assert inbound["reply_jid"] == "201223504849@s.whatsapp.net"
 
 
+def test_a_messages_send_time_is_read_from_neonizes_milliseconds(wa_client):
+    from datetime import datetime, timezone
+
+    # The value neonize gave for a message sent at 7:45 AM on Dec 7, 2026, read as seconds: year 58902, and the message
+    # never reached the core
+    sent = wa_client._sent_at_s(1796622314000)
+    assert datetime.fromtimestamp(sent, timezone.utc) == datetime(2026, 12, 7, 5, 45, 14, tzinfo=timezone.utc)
+    assert wa_client._sent_at_s(0) == 0 and wa_client._sent_at_s(None) == 0  # no time: the plugin keeps its own
+
+
 def test_logout_unlinks_then_stops(wa_client, tmp_path):
     client = FakeClient()
 

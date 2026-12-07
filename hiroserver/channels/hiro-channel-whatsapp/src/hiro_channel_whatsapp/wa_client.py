@@ -821,6 +821,12 @@ def _parse_jid(jid_str: str):
     return build_jid(user, server or "s.whatsapp.net")
 
 
+def _sent_at_s(timestamp_ms: int | None) -> int:
+    """A message's send time in Unix seconds, from neonize's ``Info.Timestamp``, which is in milliseconds. Read as
+    seconds, every message to Hiro failed in the plugin ("year 58902 is out of range", live, Dec 7, 2026)."""
+    return int(timestamp_ms or 0) // 1000
+
+
 def _extract_inbound(event: MessageEv) -> dict[str, Any]:
     """Flatten a neonize ``MessageEv`` into a plain dict the plugin can use.
 
@@ -857,9 +863,9 @@ def _extract_inbound(event: MessageEv) -> dict[str, Any]:
 
     return {
         "msg_id": event.Info.ID,
-        # When the person sent it, by WhatsApp's clock (Unix seconds): a message held while the core was off arrives
-        # late, and the core answers only recent ones
-        "sent_at": int(event.Info.Timestamp or 0),
+        # When the person sent it, by WhatsApp's clock: a message held while the core was off arrives late, and the
+        # core answers only recent ones
+        "sent_at": _sent_at_s(event.Info.Timestamp),
         "chat_jid": chat_jid,
         "reply_jid": reply_jid,  # preferred outbound target (PN when available)
         "sender_jid": Jid2String(source.Sender),
