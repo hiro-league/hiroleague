@@ -120,16 +120,6 @@ def job_profile_ref(prefs: Any, job: str) -> str | None:
     return value or None
 
 
-# The jobs a call of each use may come from: the AI gate files a graph model's calls under the profile of its chain
-# that runs the model (``services/knowledge/graph_factory``). The chat's own models carry their profile.
-USAGE_JOBS: dict[str, tuple[str, ...]] = {
-    "memory": ("memory",),
-    "knowledge": ("knowledge", "rewrite"),
-    "graph": ("graph_extraction", "graph_small"),
-    "vision": ("vision",),
-    "reminders": ("reminders",),
-}
-
 
 def job_profile_chain(prefs: Any, job: str) -> list[str]:
     """The AI profiles the job walks, in order: its own field's profile and that profile's fallbacks, else those of
@@ -145,17 +135,6 @@ def job_profile_chain(prefs: Any, job: str) -> list[str]:
             return ai_fallback_chain(prefs.ai.profiles, profile_id)
         current = job_preset(current).falls_back_to
     return []
-
-
-def profile_for_call(prefs: Any, use: str, model_id: str) -> tuple[str, str] | None:
-    """``(profile id, name)`` of the profile a call of one of Hiro's jobs ran on: the first profile of the jobs'
-    chains (``USAGE_JOBS[use]``) whose model is ``model_id`` (``provider:model``); None when none is."""
-    for job in USAGE_JOBS.get(use, ()):
-        for profile_id in job_profile_chain(prefs, job):
-            profile = prefs.ai.profiles[profile_id]
-            if profile.model == model_id:
-                return profile_id, profile.label
-    return None
 
 
 def preset_profile(job: str, model: str, *, label: str | None = None) -> "AiProfile":

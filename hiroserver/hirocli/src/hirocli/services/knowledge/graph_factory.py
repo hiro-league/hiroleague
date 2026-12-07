@@ -77,6 +77,8 @@ def _spec(resolved: ResolvedModel) -> GraphitiModelSpec:
             thinking=resolved.thinking,
             num_ctx=resolved.num_ctx,
         ),
+        profile_id=resolved.profile_id or "",
+        profile_name=resolved.profile_name or "",
     )
 
 
@@ -138,14 +140,11 @@ def _on_graph_usage(usage: GraphitiLLMUsage) -> None:
 def _model_builder(
     workspace_path: Path, workspace_id: str | None, credential_store: "CredentialStore | None"
 ) -> Any:
-    """The graph's chat models, made by the AI gate: each call counted under the AI profile of the graph's chain that
-    runs that model (the same model may sit in two profiles: the first of the chain's)."""
-    from hirocli.domain.preferences.jobs import profile_for_call
-    from hirocli.runtime.preferences_runtime import preferences_runtime_for
+    """The graph's chat models, made by the AI gate: each call counted, and limited, under the AI profile its spec
+    names (the profile the graph's job resolved to, a fallback's included)."""
 
     def build(spec: GraphitiModelSpec) -> Any:
-        found = profile_for_call(preferences_runtime_for(workspace_path).current, "graph", spec.model_id)
-        payer = Payer("graph", "ai", *(found or ("", "")))
+        payer = Payer("graph", "ai", spec.profile_id, spec.profile_name)
         return chat_model(
             workspace_path,
             spec.model_id,

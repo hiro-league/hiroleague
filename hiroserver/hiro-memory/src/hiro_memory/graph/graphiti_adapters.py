@@ -63,10 +63,14 @@ class ModelTuningLike(Protocol):
 
 @dataclass(frozen=True)
 class GraphitiModelSpec:
-    """A catalog model id + its tuning profile params — one per ``ModelSize``."""
+    """A catalog model id + its tuning profile params — one per ``ModelSize`` — and the owner's AI profile that runs
+    it (``profile_id``, ``profile_name``: the one its calls are counted and limited under; empty when none is named).
+    Two profiles may run one model: the spec, not the model, says which one pays."""
 
     model_id: str
     tuning: ModelTuningLike
+    profile_id: str = ""
+    profile_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -421,8 +425,9 @@ class GraphitiLLMClient(LLMClient):
         self._cache.clear()
 
     def _model_for(self, spec: GraphitiModelSpec) -> BaseChatModel:
-        # Keyed by the spec's values: a spec source hands a new spec object on every call.
-        key = (spec.model_id, repr(spec.tuning))
+        # Keyed by the spec's values: a spec source hands a new spec object on every call. The profile is part of
+        # the key: a model built for one profile counts its calls under that profile.
+        key = (spec.model_id, spec.profile_id, repr(spec.tuning))
         cached = self._cache.get(key)
         if cached is None:
             cached = self._builder(spec)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from hirocli.domain.preferences import AiPreferences, WorkspacePreferences
+from hirocli.services.ai_usage import store
 from hirocli.services.ai_usage.store import UsageCall, profile_usage, read_rows, record, record_strict
 from hirocli.services.ai_usage.view import page_rows
 
@@ -43,6 +45,30 @@ def test_a_bad_call_is_refused_strictly_and_only_logged_otherwise(tmp_path: Path
         record_strict(tmp_path, _call(kind="poem"), NOW)
     record(tmp_path, _call(result="maybe"), NOW)  # logged, not raised
     assert read_rows(tmp_path, NOW - timedelta(days=1), NOW + timedelta(days=1)) == []
+
+
+def test_a_count_whose_save_fails_is_kept_aside_and_added_by_the_next_save(tmp_path: Path, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(store, "SAVE_WAITS", (0.0, 0.0))
+    saves: list[int] = []
+
+    def locked(*a: object, **k: object) -> None:
+        saves.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    working = store.record_strict
+    monkeypatch.setattr(store, "record_strict", locked)
+    record(tmp_path, _call(cost=0.4), NOW)
+    assert len(saves) == 3  # tried again twice, then kept aside
+    assert [r.levelname for r in caplog.records if "kept aside" in r.getMessage()] == ["WARNING"]
+    # The limits read it meanwhile: a failed save never frees a limit
+    assert profile_usage(tmp_path, "cam", now=NOW).cost_today == pytest.approx(0.4)
+
+    monkeypatch.setattr(store, "record_strict", working)
+    record(tmp_path, _call(cost=0.1), NOW)
+    assert not store.kept_aside_path(tmp_path).exists()
+    (row,) = read_rows(tmp_path, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+    assert (row["requests"], row["cost"]) == (2, pytest.approx(0.5))
+    assert profile_usage(tmp_path, "cam", now=NOW).cost_today == pytest.approx(0.5)
 
 
 def test_limits_read_todays_answered_questions_of_the_profile_only(tmp_path: Path) -> None:
