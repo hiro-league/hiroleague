@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The release key (Ground B phase 3): android/key.properties names the key file and its passwords, both kept outside
+// git (the master copy in LastPass). Every release build signs with it, so a new build installs over the last one.
+// Before, release builds were signed with the debug key, which no later build can update. Without the file, a release
+// build is signed with the debug key again, and says so.
+val releaseKey = rootProject.file("key.properties")
+val releaseKeyProperties = Properties().apply {
+    if (releaseKey.exists()) releaseKey.inputStream().use { load(it) }
 }
 
 android {
@@ -31,11 +42,28 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (releaseKey.exists()) {
+            create("release") {
+                keyAlias = releaseKeyProperties.getProperty("keyAlias")
+                keyPassword = releaseKeyProperties.getProperty("keyPassword")
+                storeFile = file(releaseKeyProperties.getProperty("storeFile"))
+                storePassword = releaseKeyProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseKey.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "No android/key.properties: this release build is signed with the debug key, " +
+                        "and can't install over a build signed with the release key.",
+                )
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
