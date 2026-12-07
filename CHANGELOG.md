@@ -2,6 +2,17 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.19 · build 21 - Mon, Dec 7, 2026, 1:02 PM
+
+### Core
+
+#### Fixed
+
+- A WhatsApp message the core can't read is kept and goes through once WhatsApp is fixed, instead of being lost.
+- Hiro no longer tells people that its earlier answer "wasn't a live read" after a plain greeting.
+- A house notice's log line says its WhatsApp copy isn't sent while WhatsApp is away, instead of saying it waits.
+- A reply's "Sent" log line names the person it answers instead of "unknown".
+
 ## Hiro League 0.3.18 · build 20 - Mon, Dec 7, 2026, 7:51 AM
 
 ### Core
