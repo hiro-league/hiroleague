@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from datetime import UTC, datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,25 @@ def _pair(workspace: Path, device_id: str, *, ends_in: timedelta) -> None:
 
 def _device(workspace: Path, device_id: str) -> ApprovedDevice:
     return next(d for d in load_approved_devices(workspace) if d.device_id == device_id)
+
+
+async def _renewals_end() -> None:
+    """Until the renewals started have ended: they run in a thread, and a fixed wait missed one on a slow Windows 10."""
+    deadline = time.monotonic() + 30
+    while device_passes.tasks.running():
+        assert time.monotonic() < deadline, "a renewal didn't end in 30 s"
+        await asyncio.sleep(0.01)
+
+
+class _Clock(datetime):
+    """The clock the passes read, moved by the test: a pass ending in 300 ms of real time had ended on a slow Windows
+    10 before the test's first look."""
+
+    at = datetime.now(UTC)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # noqa: ARG003 — always UTC here
+        return cls.at
 
 
 def test_a_device_in_use_gets_a_new_end_and_is_seen(tmp_path: Path) -> None:
@@ -82,7 +102,7 @@ def test_a_busy_device_is_renewed_once_an_hour(tmp_path: Path, monkeypatch: pyte
         for _ in range(5):
             passes.seen("phone-1")
         passes.seen("phone-2")
-        await asyncio.sleep(0.05)
+        await _renewals_end()
 
     asyncio.run(frames())
     assert sorted(calls) == ["phone-1", "phone-2"]
@@ -100,9 +120,9 @@ def test_a_device_not_renewed_is_tried_again_next_time(tmp_path: Path, monkeypat
 
     async def frames() -> None:
         passes.seen("phone-1")
-        await asyncio.sleep(0.05)
+        await _renewals_end()
         passes.seen("phone-1")
-        await asyncio.sleep(0.05)
+        await _renewals_end()
 
     asyncio.run(frames())
     assert calls == ["phone-1", "phone-1"]
@@ -180,19 +200,18 @@ def test_the_passes_follow_a_device_paired_or_removed_once_read_again(tmp_path: 
     assert asyncio.run(run()) == [True, False, False, True]
 
 
-def test_a_renewal_moves_the_copy_on(tmp_path: Path) -> None:
+def test_a_renewal_moves_the_copy_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass about to end, renewed by use, still lets the phone in past its old end."""
-    _pair(tmp_path, "phone-1", ends_in=timedelta(milliseconds=300))
+    monkeypatch.setattr(_Clock, "at", datetime.now(UTC))
+    monkeypatch.setattr(device_passes, "datetime", _Clock)
+    _pair(tmp_path, "phone-1", ends_in=timedelta(minutes=5))
     passes = DevicePasses(tmp_path, 30)
 
     async def run() -> bool:
         assert await passes.allows("phone-1")
         passes.seen("phone-1")
-        for _ in range(500):  # the renewal runs in a thread
-            if not device_passes.tasks.running():
-                break
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.4)  # past the old end
+        await _renewals_end()
+        monkeypatch.setattr(_Clock, "at", _Clock.at + timedelta(minutes=10))  # past the old end
         return await passes.allows("phone-1")
 
     assert asyncio.run(run()) is True
