@@ -125,6 +125,11 @@ def profile_model_available(model_id: str, store: CredentialStore) -> bool:
     return store.is_configured(provider_id)
 
 
+def model_kind(model_id: str) -> str:
+    """How a model's limits count: ``local`` for a model on a local server, ``api`` for the rest a job can run."""
+    return "local" if _is_local_provider(model_id.partition(":")[0]) else "api"
+
+
 def resolved_from_profile(profile_id: str, profile: AiProfile) -> ResolvedModel:
     """Map an AI profile to a ``ResolvedModel`` (module notes for the defaults)."""
     local = _is_local_provider(profile.model.partition(":")[0])
@@ -156,8 +161,7 @@ def resolve_profile_model(
             continue
         if not profile_model_available(profile.model, store):
             continue
-        kind = "local" if _is_local_provider(profile.model.partition(":")[0]) else "api"
-        if limits is not None and limits(pid, profile, kind):
+        if limits is not None and limits(pid, profile, model_kind(profile.model)):
             continue  # at its limit: its fallback runs the job (limits logs it)
         return resolved_from_profile(pid, profile)
     return None

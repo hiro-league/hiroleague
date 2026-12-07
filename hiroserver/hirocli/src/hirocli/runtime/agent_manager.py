@@ -54,10 +54,12 @@ from .agent_graph import (
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
 from ..domain.message_store import FAILED, patch_message_metadata
+from .agent_graph import history_repair
 from .agent_graph.after_turn import after_turn
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
-from ..services.ai_ask.gate import begin_spending, chat_model_for, end_spending, usage_person
+from ..services.ai_ask import backups
+from ..services.ai_ask.gate import begin_spending, end_spending, usage_person
 from ..tools import rights
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from hiro_memory.tracing import langsmith_run_id
@@ -94,8 +96,14 @@ _TURN_STEPS_BESIDES_TOOLS = 30
 
 # What the person reads when a turn is stopped at its time limit (chat.turn_time_limit_s).
 TIME_LIMIT_WORDS = "This took longer than I'm allowed for one answer, so I stopped. Please try again, or ask for less at once."
-# What a tool call left unanswered by a stopped turn reads as in the history (so the next turn's history is whole).
-TIME_LIMIT_TOOL_RESULT = "Not run: the turn was stopped at its time limit."
+# Once the reply is out, the work left in the turn (the voice reply) has this share of the turn's limit; past it the
+# voice is dropped, the turn ends completed, and the conversation's next message no longer waits (Ground B).
+AFTER_REPLY_SHARE = 0.5
+# How long a stop waits for memory's saves in progress (a window's AI extraction takes tens of seconds); a save still
+# running then is cut, and its window is saved again after the start.
+MEMORY_STOP_WAIT_S = 30.0
+# A reply that goes out past this share of the turn's limit was slow: a warning, so it shows in the problems.
+SLOW_REPLY_SHARE = 0.75
 
 # Keep the public helpers the old test surface imports.
 __all__ = [
@@ -222,7 +230,8 @@ def _time_limit_closing(messages: list[Any]) -> list[Any]:
     out: list[Any] = []
     if isinstance(last, AIMessage) and last.tool_calls:
         out = [
-            ToolMessage(content=TIME_LIMIT_TOOL_RESULT, tool_call_id=str(call.get("id") or call.get("name") or ""))
+            ToolMessage(content=history_repair.CUT_TOOL_RESULT,
+                        tool_call_id=str(call.get("id") or call.get("name") or ""))
             for call in last.tool_calls
         ]
     elif not isinstance(last, (HumanMessage, ToolMessage)):
@@ -298,16 +307,24 @@ def turn_tool_lines(registry: "ToolRegistry | None", offered: list[str]) -> list
     return [line for name in offered if (line := type(registry.get(name)).in_instructions)]
 
 
-async def turn_descriptions(registry: "ToolRegistry | None", offered: list[str]) -> dict[str, str]:
+async def turn_descriptions(
+    registry: "ToolRegistry | None", offered: list[str], acting: "rights.Acting | None" = None
+) -> dict[str, str]:
     """The descriptions built from live state for this turn's tools (App status names the apps connected), by name;
-    a tool that has none keeps its own."""
+    a tool that has none keeps its own. Built as ``acting``, the turn's person (App status names only the apps they
+    may use)."""
     if registry is None:
         return {}
     out: dict[str, str] = {}
-    for name in offered:
-        text = await registry.get(name).turn_description()
-        if text is not None:
-            out[name] = text
+    token = rights.begin(acting) if acting is not None else None
+    try:
+        for name in offered:
+            text = await registry.get(name).turn_description()
+            if text is not None:
+                out[name] = text
+    finally:
+        if token is not None:
+            rights.end(token)
     return out
 
 
@@ -329,6 +346,10 @@ class AgentManager:
         self._stt = None  # built in serve()
         self._vision = None
         self._memory: "MemoryService | None" = None
+        # Memories a settings change replaced, closing once their saves end (a stop closes them too)
+        self._retiring: set[Any] = set()
+        # Set once serve has stopped, its memory saves included (the server waits for it before cancelling parts)
+        self._stopped = asyncio.Event()
         self._credentials = None
         self._checkpointer = None
         self._graph: ChatAgentGraph | None = None
@@ -356,8 +377,15 @@ class AgentManager:
         The async context for the SQLite checkpointer must stay open for the
         lifetime of the server, so ``serve`` keeps it open until
         ``ctx.stop_event`` fires. Per-message work is dispatched from
-        ``InboundPipeline`` via :meth:`handle`.
+        ``InboundPipeline`` via :meth:`handle`. However it ends, it is marked
+        stopped (``wait_stopped``) once its memory has closed.
         """
+        try:
+            await self._serve()
+        finally:
+            self._stopped.set()
+
+    async def _serve(self) -> None:
         from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
         from ..domain.credential_store import CredentialStore
@@ -483,9 +511,7 @@ class AgentManager:
                 self._compiled_cache.clear()
                 self._graph = None
                 self._checkpointer = None
-                await _close_memory_service(self._memory)
-                self._memory = None
-                self._ctx.memory_service = None
+                await self._close_memories_at_stop()
 
     async def _idle_sweep_loop(self) -> None:
         """Hourly idle-flush backstop for windowed memory ingestion. Each tick, flush pending turns
@@ -634,7 +660,8 @@ class AgentManager:
         )
 
         peer = comm_peer_label(msg, self._ctx)
-        thread_id, channel_id, character_id, data_user_id = self._resolve_thread_character(msg)
+        # The conversation and its character are database and file reads: off the loop (Ground B)
+        thread_id, channel_id, character_id, data_user_id = await asyncio.to_thread(self._resolve_thread_character, msg)
         prefs = self._current_preferences()
         voice_input_allowed = bool(
             prefs.media.input.voice
@@ -655,11 +682,11 @@ class AgentManager:
             msg.routing.metadata
         )
         offered = tools_offered(self._tool_registry, acting, tools_enabled, prefs.chat.tools_off)
-        descriptions = await turn_descriptions(self._tool_registry, offered)
+        descriptions = await turn_descriptions(self._tool_registry, offered, acting)
         if not acting.owner:
             log.fineinfo(f"{LOG_IN} tools for {acting.name} — {len(offered)} offered", tools=offered)
 
-        ch = self._load_character_for_channel(character_id)
+        ch = await asyncio.to_thread(self._load_character_for_channel, character_id)
         system_prompt = effective_character_system_prompt(ch)
         # Phase 7b step 5: the character's AI profiles (in order, each with its fallbacks), else
         # the chat job's profile (llm.chat_profile). A profile at its limit is passed over for its fallback, as for
@@ -745,9 +772,11 @@ class AgentManager:
             "configurable": {"thread_id": thread_id, "run_id": ledger_run_id},
             "recursion_limit": 2 * int(prefs.chat.max_tool_rounds) + _TURN_STEPS_BESIDES_TOOLS,
         }
-        # The time the turn has for its reply (chat.turn_time_limit_s); it stops counting once the reply is out.
+        # The time the turn has for its reply (chat.turn_time_limit_s); once the reply is out, the after-reply limit.
         time_limit_s = float(prefs.chat.turn_time_limit_s)
         deadline = asyncio.timeout(time_limit_s)
+        reply_out_ms: int | None = None
+        reply_id = ""
 
         # Register per-run state slot for the subscriber, with the message's saved row.
         self._comm.graph_subscriber.begin_run(msg, inbound_pk)
@@ -790,6 +819,8 @@ class AgentManager:
         # A person's turn: its limits were checked when it started (the resolve above), so the AI gate lets every call
         # of the turn run and a turn that started finishes; each is still counted (services/ai_ask/gate.py).
         spend_token = begin_spending(turn=True)
+        # Every model call of the turn (Hiro's, the reminder agent's) takes its wait from the turn's clock
+        clock_token = backups.clock.set(deadline)
         # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
@@ -797,6 +828,15 @@ class AgentManager:
         started_at = utc_now()
         try:
             async with deadline:
+                # Every turn starts from a whole history, whatever ended the turn before (a stop, a crash)
+                repaired = await history_repair.repair(compiled, thread_id)
+                if repaired is not None:
+                    log.warning(
+                        f"🩹 History repaired before the turn — the last turn was cut off · {peer}",
+                        thread_id=thread_id,
+                        open_calls=repaired.open_calls,
+                        pending_steps=repaired.pending_steps,
+                    )
                 async for stream_mode, chunk in compiled.astream(
                     initial_state,
                     config=config,
@@ -806,9 +846,13 @@ class AgentManager:
                         event_name = chunk.get("event")
                         payload = chunk.get("payload") or {}
                         if isinstance(event_name, str):
-                            if _reply_is_out(event_name, payload):
-                                # The person has the reply: the time limit is for the reply (the memory step runs on)
-                                deadline.reschedule(None)
+                            if reply_out_ms is None and _reply_is_out(event_name, payload):
+                                # The person has the reply: the time limit is for the reply. What is left (the voice)
+                                # gets the after-reply limit; memory's save was handed off to run after the turn.
+                                reply_out_ms = int((time.perf_counter() - t0) * 1000)
+                                reply_id = str(payload.get("reply_id") or "")
+                                self._warn_if_slow(msg, peer, reply_out_ms, time_limit_s)
+                                deadline.reschedule(asyncio.get_running_loop().time() + time_limit_s * AFTER_REPLY_SHARE)
                             if event_name == GRAPH_RUN_COMPLETED:
                                 terminal_status = "completed"
                                 terminal_decision = "completed"
@@ -836,10 +880,20 @@ class AgentManager:
             terminal_error = "cancelled"
             raise
         except Exception as exc:
-            terminal_status = "failed"
-            terminal_decision = "failed"
-            if isinstance(exc, TimeoutError) and deadline.expired():
+            if isinstance(exc, TimeoutError) and deadline.expired() and reply_out_ms is not None:
+                # Expected: the voice reply ran past the after-reply limit. The person has the text, so the turn ends
+                # completed; the voice is dropped and the conversation's next message stops waiting.
+                terminal_detail = "after_reply_limit"
+                log.warning(
+                    f"⏱️ Voice reply dropped at the after-reply limit — {peer} · {comm_kind(msg)} · "
+                    f"{time_limit_s * AFTER_REPLY_SHARE:g} s",
+                    **comm_extras(msg, thread_id=thread_id, limit_s=time_limit_s * AFTER_REPLY_SHARE,
+                                  elapsed_ms=int((time.perf_counter() - t0) * 1000)),
+                )
+                await self._end_turn_after_reply(compiled, msg, thread_id, channel_id, reply_id)
+            elif isinstance(exc, TimeoutError) and deadline.expired():
                 # Expected: the turn is stopped at its time limit. The person is told, and the history is left whole.
+                terminal_status = terminal_decision = "failed"
                 terminal_detail = terminal_error = "time_limit"
                 log.warning(
                     f"⏱️ Turn stopped at its time limit — {peer} · {comm_kind(msg)} · {time_limit_s:g} s",
@@ -852,6 +906,7 @@ class AgentManager:
                 )
                 await self._close_turn_at_time_limit(compiled, msg, thread_id, channel_id)
             else:
+                terminal_status = terminal_decision = "failed"
                 terminal_detail = "reply_generation_failed"
                 terminal_error = _error_slug(exc)
                 log.error(
@@ -894,6 +949,7 @@ class AgentManager:
             usage_person.reset(person_token)
             rights.end(acting_token)
             end_spending(spend_token)
+            backups.clock.reset(clock_token)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -968,8 +1024,9 @@ class AgentManager:
             temperature=llm_entry.temperature,
             max_tokens=llm_entry.max_tokens,
         )
-        # Through the AI gate: each call is counted under the turn's AI profile.
-        model = chat_model_for(self._ctx.workspace_path, llm_entry, "chat", credential_store=self._credentials)
+        # Through the AI gate: each call is counted under the AI profile that runs it. The profile's backups follow
+        # it, each try within its share of the turn's clock (Ground B).
+        model = self._with_backups(llm_entry, "chat", what="Hiro's reply")
         # Tools are bound into the compiled graph once and memoized; per-turn enable/disable is a
         # runtime decision (state["tools_enabled"]) handled in call_model, not a recompile.
         if self._lc_agent_tools is None:
@@ -993,6 +1050,12 @@ class AgentManager:
         while len(self._compiled_cache) > self._compiled_cache_max:
             self._compiled_cache.popitem(last=False)
         return compiled
+
+    def _with_backups(self, llm_entry: Any, use: str, *, what: str) -> backups.WithBackups:
+        """The model ``llm_entry`` names and its profile's usable backups, each through the AI gate for ``use``."""
+        tries = backups.job_tries(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(),
+                                  credential_store=self._credentials)
+        return backups.WithBackups(tries, limited=backups.limits_of(self._ctx.workspace_path, "chat"), what=what)
 
     def _load_character_for_channel(self, character_id: str):
         from ..domain.character import default_character_id, load_character_from_disk
@@ -1032,22 +1095,15 @@ class AgentManager:
         from langchain_core.messages import AIMessage
 
         from ..domain.character import effective_character_system_prompt
-        from ..domain.conversation_channel import (
-            CHAT_CHANNEL_ID_METADATA_KEY,
-            resolve_chat_channel_from_metadata,
-        )
         from ..domain.preferences import resolve_character_llm
 
         if self._graph is None or self._checkpointer is None:
             log.warning("⚠️ Sent message not added to Hiro's thread — agent not started")
             return False
-        thread_id, _channel_id, character_id, _user = self._resolve_thread_character_for(
-            resolve_chat_channel_from_metadata(
-                self._ctx.workspace_path, {CHAT_CHANNEL_ID_METADATA_KEY: chat_channel_id}
-            )
-        )
-        ch = self._load_character_for_channel(character_id)
-        llm_entry = resolve_character_llm(
+        # Database and file reads: off the loop (Ground B)
+        thread_id, character_id, ch = await asyncio.to_thread(self._conversation_character, chat_channel_id)
+        llm_entry = await asyncio.to_thread(
+            resolve_character_llm,
             ch.ai_profiles,
             self._current_preferences(),
             self._ctx.workspace_path,
@@ -1081,21 +1137,11 @@ class AgentManager:
         from langchain_core.messages import HumanMessage, SystemMessage
 
         from ..domain.character import effective_character_system_prompt
-        from ..domain.conversation_channel import (
-            CHAT_CHANNEL_ID_METADATA_KEY,
-            resolve_chat_channel_from_metadata,
-        )
         from ..domain.preferences import resolve_character_llm
         from hiro_memory.replies import normalize_reply_content
 
-        character_id = ""
-        if chat_channel_id is not None:
-            _thread, _cid, character_id, _user = self._resolve_thread_character_for(
-                resolve_chat_channel_from_metadata(
-                    self._ctx.workspace_path, {CHAT_CHANNEL_ID_METADATA_KEY: chat_channel_id}
-                )
-            )
-        ch = self._load_character_for_channel(character_id)
+        # Database and file reads: off the loop (Ground B)
+        _thread, _character_id, ch = await asyncio.to_thread(self._conversation_character, chat_channel_id)
         limits = JobLimits(self._ctx.workspace_path, "chat")
         llm_entry = await asyncio.to_thread(
             resolve_character_llm,
@@ -1109,17 +1155,27 @@ class AgentManager:
             if limits.stopped:
                 raise RuntimeError(f"{ch.name}'s AI limit is used: {limits.words()}")
             raise RuntimeError(f"{ch.name} has no chat model set")
-        # Through the AI gate: counted under the character's AI profile, spent as the caller says (notify: the app
-        # that asked, for the person told).
-        model = chat_model_for(self._ctx.workspace_path, llm_entry, "notify", credential_store=self._credentials)
+        # Through the AI gate: counted under the AI profile that runs it, spent as the caller says (notify: the app
+        # that asked, for the person told). Ground B: within a limit of its own (the house's turn limit), the
+        # profile's backups inside it; past it the caller sends its plain words.
+        limit_s = float(self._current_preferences().chat.turn_time_limit_s)
         t0 = time.perf_counter()
         try:
-            reply = await model.ainvoke(
-                [
-                    SystemMessage(content=_with_profile_instructions(effective_character_system_prompt(ch), llm_entry)),
-                    HumanMessage(content=instruction),
-                ]
+            model = await asyncio.to_thread(self._with_backups, llm_entry, "notify", what=f"{ch.name} wording a message")
+            async with backups.within(limit_s):
+                reply = await model.ainvoke(
+                    [
+                        SystemMessage(content=_with_profile_instructions(effective_character_system_prompt(ch),
+                                                                         llm_entry)),
+                        HumanMessage(content=instruction),
+                    ]
+                )
+        except TimeoutError as exc:
+            log.warning(
+                f"⏱️ Writing a message took past its limit — {ch.name} · notify · {limit_s:g} s",
+                model=llm_entry.model_id, limit_s=limit_s, elapsed_ms=int((time.perf_counter() - t0) * 1000),
             )
+            raise RuntimeError(f"{ch.name} took longer than {limit_s:g} s to word it") from exc
         except Exception as exc:
             log.error(
                 f"❌ LLM failed writing a message — {ch.name} · notify",
@@ -1140,6 +1196,20 @@ class AgentManager:
         if not text:
             raise RuntimeError(f"{ch.name}'s model wrote nothing")
         return text, ch.name
+
+    def _conversation_character(self, chat_channel_id: int | None) -> tuple[str, str, Any]:
+        """``(thread id, character id, character)`` of a conversation, or the default character's with no
+        conversation (thread id ""). Blocking: database and file reads."""
+        from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, resolve_chat_channel_from_metadata
+
+        thread_id, character_id = "", ""
+        if chat_channel_id is not None:
+            thread_id, _cid, character_id, _user = self._resolve_thread_character_for(
+                resolve_chat_channel_from_metadata(
+                    self._ctx.workspace_path, {CHAT_CHANNEL_ID_METADATA_KEY: chat_channel_id}
+                )
+            )
+        return thread_id, character_id, self._load_character_for_channel(character_id)
 
     def _resolve_thread_character_for(self, channel: Any) -> tuple[str, int, str, int]:
         """``_resolve_thread_character`` for an already-resolved conversation channel."""
@@ -1164,11 +1234,12 @@ class AgentManager:
         """A turn stopped at its time limit ends cleanly: the person reads that it took too long (a reply, kept in the
         conversation), the run is marked failed, and Hiro's history is left whole for the next turn.
 
-        LangGraph starts the next turn from the last step it saved, so what the stopped step was doing is dropped; the
-        saved history may still end with a tool call that has no result, which the next turn's model call would refuse.
+        The saved history may end with a tool call that has no result, which the next turn's model call would
+        refuse, and with the cut step pending, which LangGraph would run again before the next message.
         ``_time_limit_closing`` adds that result and the words, written as the graph's last node (as
-        ``append_sent_message`` does), so nothing is left pending. The memory step never runs before the reply, so a
-        stopped turn leaves its memory window waiting for the next one."""
+        ``add_sent_message`` does), so nothing is left pending; the next turn's history repair covers anything
+        else. The memory step never runs before the reply, so a stopped turn leaves its memory window waiting for
+        the next one."""
         reply_id = f"reply-{uuid.uuid4()}"  # as memory_out names a reply
         await self._comm.graph_subscriber.dispatch(
             msg,
@@ -1205,6 +1276,33 @@ class AgentManager:
                 error=str(exc),
                 exc_info=True,
             )
+
+    def _warn_if_slow(self, msg: UnifiedMessage, peer: str, reply_ms: int, time_limit_s: float) -> None:
+        """A reply that went out inside the time limit but past ``SLOW_REPLY_SHARE`` of it: one warning, so a turn
+        close to its limit shows in the problems before one is stopped (the turn's own timing line is below INFO)."""
+        if reply_ms < time_limit_s * SLOW_REPLY_SHARE * 1000:
+            return
+        log.warning(
+            f"🐢 Reply was slow — {peer} · {comm_kind(msg)} · {reply_ms / 1000:.1f} s (limit {time_limit_s:g} s)",
+            **comm_extras(msg, elapsed_ms=reply_ms, limit_s=time_limit_s),
+        )
+
+    async def _end_turn_after_reply(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int,
+                                    reply_id: str) -> None:
+        """A turn whose voice ran past the after-reply limit ends completed: the person has the text reply, so the row
+        says so (its finalize step, which would have, never ran). The cut voice step is left pending in the history,
+        and LangGraph would run it again before the next message: the repair clears it now."""
+        await self._comm.graph_subscriber.dispatch(
+            msg,
+            GRAPH_RUN_COMPLETED,
+            {"inbound_id": msg.routing.id, "chat_channel_id": channel_id, "reply_id": reply_id},
+        )
+        try:
+            await history_repair.repair(compiled, thread_id)
+        except Exception:
+            # The next turn's start repairs it again; say it, since that turn waits on it
+            log.warning("⚠️ History not repaired after the voice was dropped — the next turn repairs it",
+                        thread_id=thread_id, exc_info=True)
 
     async def _send_limit_reply(self, msg: UnifiedMessage, limits: JobLimits) -> None:
         """Every AI profile the turn could run on is at its limit: the person reads which, and when it frees."""
@@ -1349,15 +1447,14 @@ class AgentManager:
         return True
 
     async def _attach_new_memory_service(self, *, context: str) -> bool:
-        """Build long-term memory service from current prefs + credentials; swap onto graph."""
-        from ..services.memory import create_memory_service
+        """Build long-term memory from current prefs + credentials, then swap it in; the old one closes once its
+        saves end.
 
-        old_memory = self._memory
-        self._memory = None
-        self._ctx.memory_service = None
-        if self._graph is not None:
-            self._graph.services.memory = None
-        await _close_memory_service(old_memory)
+        Ground B: the old memory was closed first, under a save still writing through it, and a build that failed
+        left memory off until the next change. Now the new one is built while the old one serves (the graph database
+        is shared and counted, so both may hold it), a failed build keeps the old one, and the old one is retired:
+        it refuses new saves and closes when the ones it runs are done."""
+        from ..services.memory import create_memory_service
 
         try:
             new_memory = await asyncio.to_thread(
@@ -1368,12 +1465,16 @@ class AgentManager:
             )
         except Exception as exc:
             log.error(
-                f"Memory rebuild failed - HiroServer - {context}",
+                f"❌ Memory change didn't take — the memory in use stays · {context}",
                 error=str(exc),
                 exc_info=True,
             )
             return False
 
+        old_memory = self._memory
+        if old_memory is not None:
+            self._retiring.add(old_memory)
+            tasks.keep(self._retire_memory(old_memory), name="memory-retire")
         self._memory = new_memory
         self._ctx.memory_service = new_memory
         if self._graph is not None:
@@ -1390,6 +1491,38 @@ class AgentManager:
             available=new_memory is not None,
         )
         return True
+
+    async def _retire_memory(self, memory: "MemoryService") -> None:
+        """Close a memory a settings change replaced, once the saves it runs end (as long as they take)."""
+        try:
+            await _close_memory_service(memory)
+        finally:
+            self._retiring.discard(memory)
+
+    async def _close_memories_at_stop(self) -> None:
+        """At a stop, every memory (the one in use and any still retiring) closes once its saves end, within
+        ``MEMORY_STOP_WAIT_S`` in all; a save still running then is named, and its window is saved again after the
+        start (its conversation's place only moves once a window is written)."""
+        memories = [m for m in (self._memory, *self._retiring) if m is not None]
+        self._memory = None
+        self._ctx.memory_service = None
+        if not memories:
+            return
+        running = sum(int(getattr(m, "saves_in_progress", 0) or 0) for m in memories)
+        if running:
+            log.info(f"Memory: the stop waits for {running} save(s) in progress", wait_up_to_s=MEMORY_STOP_WAIT_S)
+        await asyncio.gather(*(_close_memory_service(m, wait_s=MEMORY_STOP_WAIT_S) for m in memories),
+                             return_exceptions=True)
+
+    async def wait_stopped(self, timeout: float) -> None:
+        """Wait for ``serve`` to finish stopping (its memory saves included), at most ``timeout`` seconds: the server
+        cancels its parts only after it."""
+        try:
+            async with asyncio.timeout(timeout):
+                await self._stopped.wait()
+        except TimeoutError:
+            log.warning("⚠️ Hiro didn't finish stopping in time — the server stops its parts anyway",
+                        waited_s=timeout)
 
     async def _reload_stt_on_change(
         self,
@@ -1564,11 +1697,12 @@ def _job_profile_ids(prefs: Any) -> set[str]:
     return ids
 
 
-async def _close_memory_service(service: "MemoryService | None") -> None:
+async def _close_memory_service(service: "MemoryService | None", *, wait_s: float | None = None) -> None:
+    """Close a memory once its saves end (at most ``wait_s`` seconds; None: as long as they take)."""
     close = getattr(service, "close", None)
     if not callable(close):
         return
-    result = close()
+    result = close(wait_s=wait_s)
     if inspect.isawaitable(result):
         await result
 

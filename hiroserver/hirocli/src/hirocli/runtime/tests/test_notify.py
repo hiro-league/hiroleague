@@ -202,7 +202,8 @@ class FakeExtensions:
 @pytest.fixture(autouse=True)
 def _every_app_tells_hiro(monkeypatch: pytest.MonkeyPatch) -> None:
     """Permissions phase 8: these tests are about what Hiro reads, not about approvals (tested below)."""
-    monkeypatch.setattr("hirocli.tools.extension_state._approved_to_tell", lambda _w, ids: set(ids))
+    monkeypatch.setattr("hirocli.tools.extension_state._approved_to_tell",
+                        lambda _w, live, _acting: dict.fromkeys(live, "Who is home"))
 
 
 def _tool(extensions: FakeExtensions | None) -> ExtensionStateTool:
@@ -218,7 +219,7 @@ def test_extension_state_hands_each_extensions_state_over_as_it_is() -> None:
     extensions = FakeExtensions({"ext-1": HOME})
     result = asyncio.run(_tool(extensions).execute_async())
     assert extensions.asked == [("ext-1", "extension.state")]
-    assert result.extensions == [{"extension": "home", "description": "HomeHiro",
+    assert result.extensions == [{"extension": "home", "description": '"Who is home"',  # the approved line
                                   "state": {"people": [{"name": "Joe", "presence": "home", "room": "Kitchen"}]}}]
 
 

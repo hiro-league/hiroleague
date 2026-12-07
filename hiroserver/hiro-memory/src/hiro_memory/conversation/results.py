@@ -19,6 +19,11 @@ class MemoryUsage:
     call_count: int
 
 
+class MemoryClosed(RuntimeError):
+    """A save asked of a memory service that is closing (a settings change replaced it, or the core stops): nothing
+    was written, so the window is saved again by the memory that replaced it."""
+
+
 @dataclass(frozen=True)
 class MemoryAddResult:
     """Outcome of a single :meth:`MemoryService.add` call.

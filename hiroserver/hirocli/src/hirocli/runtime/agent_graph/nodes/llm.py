@@ -42,6 +42,7 @@ from ..graph_kit import (
 )
 from hiro_memory.replies import llm_usage_payload, normalize_reply_content
 from hiro_memory.ledger import graph_logged, observe, record_child
+from ....services.ai_ask.backups import ANSWERED_BY
 from ....tools.langchain_adapter import HIRO_TOOL
 from ....tools.rights import ToolRefused, not_offered
 from ..node_group import NodeGroup
@@ -74,12 +75,20 @@ def _without_tool_calls(response: AIMessage) -> AIMessage:
     """The last answer as stored: its text only. A tool it still asks for never runs, and a stored call with no
     result would break the next turn's history; with no text, the person reads ``LAST_ANSWER_FALLBACK``."""
     text = normalize_reply_content(response.content).strip()
+    dropped = [tool_call_name(c) or "unknown" for c in (response.tool_calls or [])]
     if not text:
         log.warning(
             "⚠️ Last answer came back with no text — the person gets the fallback words",
-            asked_tools=[tool_call_name(c) for c in (response.tool_calls or [])],
+            asked_tools=dropped,
         )
         text = LAST_ANSWER_FALLBACK
+    elif dropped:
+        # Ground B: the tools the last answer still asked for were dropped without a word; say which, so a turn that
+        # ran out of rounds mid-task shows in the problems
+        log.warning(
+            f"⚠️ Last answer still asked for {', '.join(dropped)} — not run, the turn used its tool rounds",
+            asked_tools=dropped,
+        )
     if not response.tool_calls and text == response.content:
         return response
     # A new message with no id of its own: the history's reducer replaces a message that shares an id.
@@ -260,11 +269,16 @@ class LLMNodes(NodeGroup):
                 fail={"code": _error_slug(exc), "message": str(exc)},
             )
             raise
+        # A backup may have answered (Ground B): the ledger names the model that did
+        answered_by = (getattr(response, "response_metadata", None) or {}).get(ANSWERED_BY)
+        if answered_by:
+            effective_model = str(answered_by)
+            provider = effective_model.split(":", 1)[0] if ":" in effective_model else ""
         usage_payload = llm_usage_payload(
             response,
             inbound_id=state.get("inbound_id", ""),
             chat_channel_id=int(state.get("chat_channel_id") or 0),
-            model_id=self._model_id or str(state.get("model_id") or ""),
+            model_id=effective_model,
             estimated_input_tokens=input_estimate,
         )
         if closing:

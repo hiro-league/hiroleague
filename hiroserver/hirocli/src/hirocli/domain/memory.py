@@ -95,3 +95,8 @@ class MemoryService(Protocol):
         self,
         memory_id: str,
     ) -> None: ...
+
+    async def close(self, *, wait_s: float | None = None) -> int:
+        """Close once the saves in progress end, waiting at most ``wait_s`` seconds (None: as long as they take);
+        new saves are refused from the start. Returns the saves still running when it closed."""
+        ...

@@ -109,6 +109,26 @@ def test_the_run_ledgers_rows_never_reach_the_log(folder):
         handler.close()
 
 
+def test_a_ledger_file_starts_with_its_header_after_a_rollover(folder):
+    # Ground B: the file a rollover opened had no header, so Graph Runs read its first row as one and showed nothing
+    Logger.start(folder, name="server", service="core", console=False)
+    handler = Logger.add_file_sink(str(folder / "graph.log"), level="INFO", csv_columns=["event", "n"],
+                                   include_prefix="AGENT.GRAPH.LEDGER.ef56", max_bytes=200, backup_count=2)
+    try:
+        for n in range(40):
+            Logger.get("AGENT.GRAPH.LEDGER.ef56").info("node_done", n=n)
+        handler.flush()
+        files = [folder / "graph.log", folder / "graph.log.1", folder / "graph.log.2"]
+        assert all(path.exists() for path in files)
+        for path in files:
+            text = path.read_text(encoding="utf-8").splitlines()
+            assert text[0] == "event,n"
+            assert "event,n" not in text[1:]
+    finally:
+        Logger.remove_file_sink(handler)
+        handler.close()
+
+
 def test_the_old_csv_files_move_to_the_archive_as_they_are(folder):
     (folder / "server.log").write_text("timestamp,level,module,message,extra\n1,INFO,X,old,\n", encoding="utf-8")
     (folder / "server.log.1").write_text("older\n", encoding="utf-8")

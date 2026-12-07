@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from hiro_channel_sdk.approvals import APPS_ASK, SITE_ADDRESS, SITE_NAME, ApprovedItem
 from hiro_channel_sdk.manifest import Manifest, dashed
 
-from .approvals import IDENTITY, Asked, approve, asked
+from .approvals import IDENTITY, Asked, approve, asked, with_lines
 
 
 def site_of(manifest: Manifest, domain: str) -> tuple[str, str]:
@@ -62,4 +62,5 @@ def at_pairing(agreed: tuple[ApprovedItem, ...] | list[ApprovedItem], info: dict
     declaration doesn't name it yet; the claim must match it exactly to be served)."""
     asks = asked(info, []) or []
     wanted = {a.key for a in asks}
-    return [i for i in agreed if i.permission in IDENTITY or (i.permission, i.subject) in wanted]
+    # The App status line its declaration asks is kept with hiro.tell: the install kept no line
+    return with_lines([i for i in agreed if i.permission in IDENTITY or (i.permission, i.subject) in wanted], asks)

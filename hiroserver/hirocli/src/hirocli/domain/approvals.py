@@ -8,6 +8,10 @@ last declaration asks less what is approved, worked out when read.
 ``approved`` NULL is an app paired before approvals existed: approved for everything, until its first declaration
 with ``asks``, which approves exactly what it asks (nobody gains or loses at the deploy). A declaration with no
 ``asks`` (a kit from before) changes nothing, so a rollback drops nothing. A newly paired app starts with ``[]``.
+
+The approved ``hiro.tell`` item keeps the line the owner approved with it (its ask's ``why``): App status reads only
+that line, so what enters Hiro's prompt is what the owner saw. A later declaration with another line waits for the
+owner as a new ask; an item kept before lines were kept takes the app's line once, at its next declaration.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from pydantic import ValidationError
 from hiro_channel_sdk.approvals import (
     APPS_ASK,
     ASKABLE,
+    HIRO_TELL,
     SITE_ADDRESS,
     SITE_NAME,
     WORDS,
@@ -60,6 +65,53 @@ class Asked:
     @property
     def words(self) -> str:
         return WORDS.get(self.permission, f"{self.permission} (not understood by this core)")
+
+
+class Kept(ApprovedItem):
+    """An approved item as the core keeps it on the app's record: ``hiro.tell`` keeps the line the owner approved with
+    it (App status reads it). Never sent to the app: the wire carries the SDK's own items (:func:`on_the_wire`)."""
+
+    why: str = ""
+
+
+def kept(a: Asked) -> Kept:
+    """The approved item for one ask: a ``hiro.tell`` keeps its line."""
+    return Kept(permission=a.permission, subject=a.subject, why=a.why.strip() if a.permission == HIRO_TELL else "")
+
+
+def approved_line(approved: list[ApprovedItem] | None) -> str | None:
+    """The App status line the owner approved; None when the app isn't approved to tell Hiro, "" when no line was
+    approved (an app approved for everything, from before approvals)."""
+    if approved is None:
+        return ""
+    for i in approved:
+        if i.permission == HIRO_TELL:
+            return str(getattr(i, "why", "") or "")
+    return None
+
+
+def _line_changed(a: Asked, lines: dict[tuple[str, str], str]) -> bool:
+    """A ``hiro.tell`` ask whose line isn't the one approved: it waits like a new ask. An item kept before lines were
+    kept ("") takes the line at the next declaration instead (:func:`settled`)."""
+    return a.permission == HIRO_TELL and bool(lines.get(a.key)) and a.why.strip() != lines[a.key]
+
+
+def _lines(approved: list[ApprovedItem]) -> dict[tuple[str, str], str]:
+    return {(i.permission, i.subject): str(getattr(i, "why", "") or "") for i in approved}
+
+
+def with_lines(approved: list[ApprovedItem], items: list[Asked]) -> list[ApprovedItem]:
+    """The approved items, a ``hiro.tell`` item with no line taking the line its ask has now (kept once, for an
+    approval from before lines were kept, or one made at install)."""
+    asks = {a.key: a for a in items}
+    out: list[ApprovedItem] = []
+    for i in approved:
+        a = asks.get((i.permission, i.subject))
+        if i.permission == HIRO_TELL and not getattr(i, "why", "") and a is not None and a.why.strip():
+            out.append(kept(a))
+        else:
+            out.append(i)
+    return out
 
 
 @dataclass(frozen=True)
@@ -120,23 +172,26 @@ def covers(approved: list[ApprovedItem] | None, permission: str, subject: str = 
 def waiting(items: list[Asked] | None, approved: list[ApprovedItem] | None,
             declined: frozenset[tuple[str, str]] = frozenset()) -> list[Asked]:
     """What the declaration asks that the owner hasn't answered: never for an app approved for everything. An
-    optional item the owner left off was answered; a required one can't be left off (declining it removes the app)."""
+    optional item the owner left off was answered; a required one can't be left off (declining it removes the app). A
+    ``hiro.tell`` ask with another line than the approved one waits too."""
     if items is None or approved is None:
         return []
-    have = {(i.permission, i.subject) for i in approved}
-    return [a for a in items if a.understood and a.key not in have and (a.required or a.key not in declined)]
+    lines = _lines(approved)
+    return [a for a in items if a.understood and (a.key not in lines or _line_changed(a, lines))
+            and (a.required or a.key not in declined)]
 
 
 def settled(items: list[Asked] | None, approved: list[ApprovedItem] | None) -> list[ApprovedItem] | None:
     """The approved items once a new declaration is kept: the first one with ``asks`` approves exactly what it asks;
     after that, what it no longer asks leaves at once, but an approved address or LAN name stays in use until the
-    owner approves the new one. A declaration with no ``asks`` changes nothing."""
+    owner approves the new one. A declaration with no ``asks`` changes nothing. An approved ``hiro.tell`` with no line
+    takes the line asked now, once (:func:`with_lines`); a different line never replaces an approved one here."""
     if items is None:
         return approved
     if approved is None:
-        return [ApprovedItem(permission=a.permission, subject=a.subject) for a in items if a.understood]
+        return [kept(a) for a in items if a.understood]
     keys = {a.key for a in items}
-    return [i for i in approved if (i.permission, i.subject) in keys or i.permission in IDENTITY]
+    return with_lines([i for i in approved if (i.permission, i.subject) in keys or i.permission in IDENTITY], items)
 
 
 def approve(items: list[Asked], approved: list[ApprovedItem] | None, chosen: set[tuple[str, str]]) -> list[ApprovedItem]:
@@ -144,7 +199,7 @@ def approve(items: list[Asked], approved: list[ApprovedItem] | None, chosen: set
     replaces the approved one."""
     # An optional item left off is not approved, even if it was before: the switches say what is approved now
     new = [a for a in items if a.understood and (a.required or a.key in chosen)]
-    out = [ApprovedItem(permission=a.permission, subject=a.subject) for a in new]
+    out: list[ApprovedItem] = [kept(a) for a in new]  # a hiro.tell keeps the line the owner saw
     new_identity = {a.permission for a in new if a.permission in IDENTITY}
     # An address or LAN name the declaration no longer names stays in use until a new one of its kind is approved
     out += [i for i in (approved or []) if i.permission in IDENTITY and i.permission not in new_identity]
@@ -170,7 +225,7 @@ def _items(raw: str | None) -> list[ApprovedItem] | None:
     if raw is None:
         return None
     try:
-        return [ApprovedItem.model_validate(i) for i in json.loads(raw or "[]")]
+        return [Kept.model_validate(i) for i in json.loads(raw or "[]")]
     except (json.JSONDecodeError, ValidationError) as exc:
         # A record the core can't read approves nothing new: it is said, and the owner approves again
         log.warning("Approvals: an app's approved items can't be read; it is approved for nothing",
@@ -259,7 +314,9 @@ def on_the_wire(workspace_path: Path, extension_id: str, info: dict[str, Any]) -
     approval = read(workspace_path, extension_id) or Approval(approved=None)
     items = asked_now(workspace_path, extension_id, info, approval)
     wire = WireApproval(
-        approved=approval.approved,
+        # The SDK's own items: the line kept with hiro.tell is the core's, never the app's
+        approved=None if approval.approved is None
+        else [ApprovedItem(permission=i.permission, subject=i.subject) for i in approval.approved],
         waiting=[ApprovedItem(permission=a.permission, subject=a.subject)
                  for a in waiting(items, approval.approved, approval.declined)],
     )
@@ -310,9 +367,12 @@ def view(workspace_path: Path, extension_id: str) -> AppApproval | None:
         return None
     items = asked_now(workspace_path, extension_id, record.info, approval) or []
     waits = {a.key for a in waiting(items, approval.approved, approval.declined)}
+    lines = _lines(approval.approved or [])
     out = [
+        # A hiro.tell with a new line shows as asked, not approved: the new line is what the owner answers
         ItemView(a.permission, a.subject, a.words, a.required, a.why,
-                 covers(approval.approved, a.permission, a.subject), a.key in waits, a.understood)
+                 covers(approval.approved, a.permission, a.subject) and not _line_changed(a, lines),
+                 a.key in waits, a.understood)
         for a in items
     ]
     return AppApproval(

@@ -56,12 +56,14 @@ def advance_cursor(
         conn.execute(
             """
             INSERT INTO memory_ingest_cursors
-                (channel_id, last_ingested_id, last_ingested_at, updated_at)
-            VALUES (?, ?, ?, ?)
+                (channel_id, last_ingested_id, last_ingested_at, updated_at, failing_window, failed_tries)
+            VALUES (?, ?, ?, ?, '', 0)
             ON CONFLICT(channel_id) DO UPDATE SET
                 last_ingested_id = excluded.last_ingested_id,
                 last_ingested_at = excluded.last_ingested_at,
-                updated_at       = excluded.updated_at
+                updated_at       = excluded.updated_at,
+                failing_window   = '',
+                failed_tries     = 0
             """,
             (int(channel_id), str(last_ingested_id), str(last_ingested_at), now),
         )
@@ -71,6 +73,29 @@ def advance_cursor(
         channel_id,
         last_ingested_id,
     )
+
+
+def count_window_failure(workspace_path: Path, channel_id: int, window_id: str) -> int:
+    """Count one more failed try of the conversation's window ``window_id`` (its watermark id) and return its tries:
+    a different window than the one that failed before starts again at 1. The place itself doesn't move (Ground B:
+    the planner skips the window after its last try)."""
+    ensure_data_db(workspace_path)
+    now = utc_iso(utc_now())
+    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+        row = conn.execute(
+            """
+            INSERT INTO memory_ingest_cursors (channel_id, updated_at, failing_window, failed_tries)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(channel_id) DO UPDATE SET
+                failed_tries   = CASE WHEN failing_window = excluded.failing_window THEN failed_tries + 1 ELSE 1 END,
+                failing_window = excluded.failing_window,
+                updated_at     = excluded.updated_at
+            RETURNING failed_tries
+            """,
+            (int(channel_id), now, str(window_id)),
+        ).fetchone()
+        conn.commit()
+    return int(row[0]) if row else 1
 
 
 def list_idle_pending_channels(workspace_path: Path, *, idle_before: str) -> list[int]:
@@ -93,4 +118,4 @@ def list_idle_pending_channels(workspace_path: Path, *, idle_before: str) -> lis
     return [int(r[0]) for r in rows]
 
 
-__all__ = ["advance_cursor", "get_cursor", "list_idle_pending_channels"]
+__all__ = ["advance_cursor", "count_window_failure", "get_cursor", "list_idle_pending_channels"]

@@ -195,6 +195,22 @@ class _FlatCsvRenderer:
         return buf.getvalue().rstrip("\r\n")
 
 
+class _CsvRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """A rotating CSV file whose every file starts with its header, the one a rollover opens included: a reader that
+    takes the first line as the header would otherwise read the first row as one and drop every row."""
+
+    def __init__(self, path: str, *, header: str, max_bytes: int, backup_count: int) -> None:
+        super().__init__(path, mode="a", maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
+        self.header = header
+
+    def doRollover(self) -> None:
+        super().doRollover()
+        # Called under the handler's lock, by the emit that is about to write the new file's first row
+        if self.stream is not None:
+            self.stream.write(self.header + "\n")
+            self.stream.flush()
+
+
 def _emit_to_file_sinks(logger, method_name, event_dict):
     """Write the event as a row of each file of its own that takes its area (the foundation's bridge runs this before
     it hands the event to standard logging)."""
@@ -411,12 +427,12 @@ class Logger:
         if directory:
             os.makedirs(directory, exist_ok=True)
         min_level = _resolve_level(level) if level is not None else cls._level
-        handler: logging.Handler = logging.handlers.RotatingFileHandler(
-            path, mode="a", maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
-        handler.setLevel(min_level)
-        handler.setFormatter(logging.Formatter("%(message)s"))
         renderer = _FlatCsvRenderer(list(csv_columns))
         _write_header(Path(path), renderer)
+        handler: logging.Handler = _CsvRotatingFileHandler(path, header=renderer.header, max_bytes=max_bytes,
+                                                           backup_count=backup_count)
+        handler.setLevel(min_level)
+        handler.setFormatter(logging.Formatter("%(message)s"))
         if isinstance(exclude_prefix, str):
             exclude_prefix = (exclude_prefix,)
         _FILE_SINKS.append((min_level, handler, renderer, include_prefix, exclude_prefix))
