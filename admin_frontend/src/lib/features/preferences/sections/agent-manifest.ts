@@ -166,6 +166,8 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
+        // mockup (Hiro Row 1 - Mind B, phase 1): memory extraction's own turns, and short-term memory's size
+        { kind: 'custom', component: 'memoryExtractionMock', paths: [] },
         // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
         // window) — NOT the answer-time chat instructions, and applied to memory only.
         gatedMemoryField({

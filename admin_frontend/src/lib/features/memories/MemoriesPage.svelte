@@ -1,7 +1,7 @@
 <script lang="ts">
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { Brain, Share2 } from '@lucide/svelte';
+  import { Brain, Clock, Share2, Sparkles, UserRound } from '@lucide/svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
   import type { PageTab } from '$kit/ui/page-tabs.svelte';
@@ -15,6 +15,17 @@
   import type { MemoriesTabPreference } from '$lib/preferences/keys';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { adminMemorySource } from './state/memory-source';
+  // mockup: the Mind B tabs (Hiro Row 1 - Mind B, phase 1), on mock data
+  import FilterBar from '$kit/ui/filter-bar.svelte';
+  import PickSelect from '$kit/ui/pick-select.svelte';
+  import MockupBadge from '$kit/ui/mockup-badge.svelte';
+  import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
+  import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
+  import ShortTermTab from '$lib/features/hiro-knows/ShortTermTab.svelte';
+  import SkillsTab from '$lib/features/hiro-knows/SkillsTab.svelte';
+
+  const knows = new HiroKnowsTabs();
+  const MOCK_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term', 'skills'];
 
   // The memories table and the entity graph are the UI kit's pieces (kit memory/), fed by the admin's
   // data source: its own API calls for the selected workspace, and the knowledge events stream for live
@@ -44,7 +55,11 @@
       htmlId: MEMORIES_A11Y.memoriesTab,
       ariaControls: MEMORIES_A11Y.memoriesPanel
     },
-    { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 }
+    { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
+    // mockup
+    { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
+    { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
+    { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
   ];
 </script>
 
@@ -64,6 +79,18 @@
       }}
     />
     {/snippet}
+    {#if MOCK_TABS.includes(tabPrefs.activeTab)}
+      <FilterBar class="items-center">
+        <PickSelect
+          label="Person"
+          class="h-8 w-44 text-xs"
+          value={knows.person}
+          options={knows.people.map((p) => ({ value: p.id, label: p.name }))}
+          onchange={(v) => (knows.person = v)}
+        />
+        <MockupBadge />
+      </FilterBar>
+    {/if}
   </PageHeader>
 
   {#if tabPrefs.activeTab === 'graph' && graphError}
@@ -71,12 +98,18 @@
   {/if}
 
   <!-- The table stays mounted while the Graph tab shows, so going back keeps its rows (it owns its controller). -->
-  <MemoriesPanel source={adminMemorySource} hidden={tabPrefs.activeTab === 'graph'} />
+  <MemoriesPanel source={adminMemorySource} hidden={tabPrefs.activeTab !== 'memories'} />
   {#if tabPrefs.activeTab === 'graph'}
     <GraphPanel
       {graph}
       overlayOpen={chatOverlay.open}
       emptyMessage="No graph yet — build it from the Add tab (enable “build entity graph”)."
     />
+  {:else if tabPrefs.activeTab === 'about'}
+    <AboutYouTab c={knows} />
+  {:else if tabPrefs.activeTab === 'short-term'}
+    <ShortTermTab c={knows} />
+  {:else if tabPrefs.activeTab === 'skills'}
+    <SkillsTab c={knows} />
   {/if}
 </section>

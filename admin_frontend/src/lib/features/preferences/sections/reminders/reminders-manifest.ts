@@ -32,6 +32,15 @@ export const REMINDERS_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // mockup (Hiro Row 1 - Mind B, phase 1): how often Hiro wakes, and whom he may write to first
+    {
+      kind: 'card',
+      id: 'remindersInitiation',
+      title: 'Initiation',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.remindersInitiation,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'initiationMock', paths: [] }]
+    },
     {
       kind: 'card',
       id: 'remindersPartsOfDay',

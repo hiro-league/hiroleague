@@ -27,6 +27,12 @@
   import GateAndScheduler from './GateAndScheduler.svelte';
   import LookRounds from './LookRounds.svelte';
   import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
+  // mockup: the Initiation tab (Hiro Row 1 - Mind B, phase 1), on mock data; it follows the mock `initiation` switch
+  import { initiationMock } from '$lib/shell/initiation-mock.svelte';
+  import { InitiationView } from './initiation/initiation-view.svelte';
+  import InitiationTab from './initiation/InitiationTab.svelte';
+
+  const initiation = new InitiationView();
 
   const c = new EventsPage();
 
@@ -35,7 +41,9 @@
     { id: 'held' as const, label: 'Held at the gate', count: c.held.length, countTone: 'warn' as const },
     { id: 'wakeups' as const, label: 'Wake-ups', count: c.wakeups.length },
     // The reminder agent's tab follows the reminders feature: switched off, it hides
-    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : [])
+    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : []),
+    // mockup
+    ...(initiationMock.on ? [{ id: 'initiation' as const, label: 'Initiation', count: initiation.wakes.length }] : [])
   ]);
 
   const ALL = 'all';
@@ -118,6 +126,8 @@
     >
       {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} wakeups={c.wakeups} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
+  {:else if c.tab === 'initiation'}
+    <InitiationTab c={initiation} />
   {:else}
     <ResourceView
       resource={c.looksData}

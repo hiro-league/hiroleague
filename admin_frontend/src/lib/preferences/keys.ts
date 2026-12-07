@@ -78,7 +78,8 @@ export type ChatOverlayMode = 'full' | 'partial';
 export type CatalogTabPreference = 'providers' | 'models' | 'profiles' | 'voices' | 'embedders' | 'rerankers' | 'uses';
 export type CharactersTabPreference = 'browse' | 'detail';
 export type KnowledgeTabPreference = 'ingest' | 'browse' | 'ask';
-export type MemoriesTabPreference = 'memories' | 'graph';
+// about, short-term and skills: the Mind B mockups (Hiro Row 1 - Mind B)
+export type MemoriesTabPreference = 'memories' | 'graph' | 'about' | 'short-term' | 'skills';
 export type GraphPanelSidePreference = 'auto' | 'left' | 'right';
 export type LogsPrimaryTabPreference = 'logs' | 'stories' | 'runs' | 'usage';
 export type PreferencesTabPreference = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';

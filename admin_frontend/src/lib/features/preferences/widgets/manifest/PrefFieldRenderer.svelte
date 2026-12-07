@@ -32,6 +32,8 @@
   import SpokenClipsStats from '$lib/features/preferences/sections/SpokenClipsStats.svelte';
   import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
+  import InitiationSettingsMock from '$lib/features/preferences/sections/initiation/InitiationSettingsMock.svelte';
+  import MemoryExtractionMock from '$lib/features/preferences/sections/initiation/MemoryExtractionMock.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
 
@@ -40,7 +42,10 @@
   type ToolGroupKey = 'alwaysTools' | 'agentTools';
   const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, ToolGroupKey>, Component<{ ctrl: PreferencesController }>> = {
     spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
-    featureSwitches: FeatureSwitches // the owner's switches for whole features (features.off)
+    featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
+    // mockup: Hiro Row 1 - Mind B, phase 1
+    initiationMock: InitiationSettingsMock,
+    memoryExtractionMock: MemoryExtractionMock
   };
 
   const HEADING_CLASS =
