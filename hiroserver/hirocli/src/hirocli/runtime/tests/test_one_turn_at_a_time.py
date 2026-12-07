@@ -48,9 +48,12 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
     # The memory step of each turn, held until the test lets it go: a window being ingested takes minutes
     memory_open = asyncio.Event()
     memory: list[str] = []
+    two_started = asyncio.Event()
 
     async def slow_memory_pass(_memory: Any, *, current_message_id: str = "", **_kw: Any) -> Any:
         memory.append(f"{current_message_id} starts")
+        if len(memory) >= 2:
+            two_started.set()
         await memory_open.wait()
         memory.append(f"{current_message_id} ends")
         return windowed_ingest.WindowIngestResult()
@@ -60,7 +63,9 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
     first = asyncio.create_task(mgr.handle(_message("m1", "turn on the lights")))
     second = asyncio.create_task(mgr.handle(_message("m2", "and the fan")))
     await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
-    await asyncio.sleep(0.05)  # the second turn's memory step, handed on as its run ended, starts
+    # The second turn's memory step, handed on as its run ended, starts: waited for, not slept on (a fixed 50 ms
+    # missed it when the check ran on every core)
+    await asyncio.wait_for(two_started.wait(), timeout=5)
 
     # Both turns ran while the first one's memory step was still going: the next turn doesn't wait for it
     assert memory[:2] == ["m1 starts", "m2 starts"] and "m1 ends" not in memory

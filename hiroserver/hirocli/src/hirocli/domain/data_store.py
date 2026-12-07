@@ -509,5 +509,9 @@ def json_keys_set(column: str, patch: dict[str, Any]) -> tuple[str, list[Any]]:
     paths = ", ".join("?, json(?)" for _ in patch)
     values: list[Any] = []
     for key, value in patch.items():
-        values += ['$."' + key.replace('"', '\\"') + '"', json.dumps(value, ensure_ascii=False, separators=(",", ":"))]
+        # A JSON path can't name a key holding a quote or a backslash on every SQLite: Simone's 3.45 refuses the
+        # escape the PC's 3.50 takes. Every key here is one of the code's own names, so such a key is a mistake.
+        if '"' in key or "\\" in key:
+            raise ValueError(f"A details key can't hold a quote or a backslash: {key!r}")
+        values += ['$."' + key + '"', json.dumps(value, ensure_ascii=False, separators=(",", ":"))]
     return f"json_set({base}, {paths})", values

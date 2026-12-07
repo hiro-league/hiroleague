@@ -16,6 +16,7 @@ import json
 import logging
 import secrets
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -30,6 +31,11 @@ from .db import db_path, ensure_db
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
 
 logger = logging.getLogger(__name__)
+
+# The core's writes of the devices table take turns here first. Ground B, phase 6: SQLite's busy wait keeps no queue, so
+# on Simone, where a commit's sync takes about 3 ms, renewals from many phones at once let one writer lose the file's
+# lock past its 5 s wait and fail with "database is locked", which refuses that phone's frame.
+_device_writes = threading.Lock()
 
 
 class PairingSession(BaseModel):
@@ -183,7 +189,7 @@ def load_approved_devices(workspace_path: Path) -> list[ApprovedDevice]:
 def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -> None:
     """Replace the full device list in workspace.db."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
         conn.execute("DELETE FROM devices")
         for device in devices:
             conn.execute(
@@ -210,7 +216,7 @@ def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -
 def upsert_approved_device(workspace_path: Path, device: ApprovedDevice) -> None:
     """Insert or update a single approved device row."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
         conn.execute(
             """
             INSERT INTO devices (device_id, device_public_key, paired_at, expires_at, metadata, device_name, person_id)
@@ -240,7 +246,7 @@ def upsert_approved_device(workspace_path: Path, device: ApprovedDevice) -> None
 def revoke_approved_device(workspace_path: Path, device_id: str) -> bool:
     """Delete a device row by device_id. Returns True if a row was removed."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(
             "DELETE FROM devices WHERE device_id = ?", (device_id,)
         )
@@ -260,7 +266,7 @@ def renew_device_pass(workspace_path: Path, device_id: str, days: int, now: date
     current = now or datetime.now(UTC)
     ends = current + timedelta(days=days)
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
         row = conn.execute("SELECT expires_at FROM devices WHERE device_id = ?", (device_id,)).fetchone()
         if row is None:
             return None
@@ -320,7 +326,7 @@ def device_ids_of(workspace_path: Path, person_id: str) -> set[str]:
 def set_device_person(workspace_path: Path, device_id: str, person_id: str) -> bool:
     """Say whose a paired device is (the admin's Devices page). Returns False when no such device is paired."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
         changed = conn.execute(
             "UPDATE devices SET person_id = ? WHERE device_id = ?", (person_id, device_id)
         ).rowcount

@@ -70,9 +70,17 @@ def test_writers_at_once_keep_every_field_of_a_message(tmp_path: Path, message: 
 def test_a_patch_replaces_a_top_level_key_whole(tmp_path: Path, message: int) -> None:
     # As before the change: a key's value is replaced, never merged into
     _sync_patch_metadata(tmp_path, message, {"agent": {"status": "received", "current_step": "x"}})
-    _sync_patch_metadata(tmp_path, message, {"agent": {"status": "failed"}, 'odd "key"': [1, None]})
+    _sync_patch_metadata(tmp_path, message, {"agent": {"status": "failed"}, "odd key.with [marks]": [1, None]})
     details = _metadata(tmp_path, "SELECT metadata FROM messages WHERE id = ?", message)
-    assert details["agent"] == {"status": "failed"} and details['odd "key"'] == [1, None]
+    assert details["agent"] == {"status": "failed"} and details["odd key.with [marks]"] == [1, None]
+
+
+@pytest.mark.parametrize("key", ['a "quoted" key', r"a back\slash"])
+def test_a_key_no_json_path_can_name_is_refused_before_any_write(tmp_path: Path, message: int, key: str) -> None:
+    # SQLite 3.45 (Simone) refuses an escaped quote in a JSON path that 3.50 (the PC) takes: refused on both alike
+    with pytest.raises(ValueError, match="quote or a backslash"):
+        _sync_patch_metadata(tmp_path, message, {"agent": {"status": "failed"}, key: 1})
+    assert "agent" not in _metadata(tmp_path, "SELECT metadata FROM messages WHERE id = ?", message)
 
 
 def test_details_that_arent_an_object_start_again_from_an_empty_one(tmp_path: Path, message: int) -> None:

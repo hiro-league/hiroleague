@@ -15,7 +15,8 @@ import pytest
 
 from hirocli.domain import data_store
 from hirocli.domain.data_store import data_db_path, ensure_data_db
-from hirocli.domain.db import db_path, ensure_db, use_wal_file
+from hirocli.domain import db as db_module
+from hirocli.domain.db import db_path, ensure_db, use_wal, use_wal_file
 
 WRITERS, WRITES = 8, 20
 
@@ -90,3 +91,39 @@ def test_starting_data_db_keeps_it_open_for_writes_while_the_characters_are_seed
     monkeypatch.setattr("hirocli.domain.character.default_character_id", seed_while_another_part_writes)
     ensure_data_db(tmp_path)
     assert blocked == []
+
+
+def _held_on_the_old_journal(path: Path) -> sqlite3.Connection:
+    """Another start holding a file still on SQLite's old journal: the switch can't happen while it holds it."""
+    holder = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    holder.execute("CREATE TABLE IF NOT EXISTS t (x)")
+    holder.execute("BEGIN EXCLUSIVE")
+    return holder
+
+
+def test_a_start_switching_a_held_file_waits_for_it_instead_of_failing(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    holder = _held_on_the_old_journal(path)
+    threading.Timer(0.3, holder.execute, args=("COMMIT",)).start()
+    # timeout=0: SQLite's busy wait plays no part, as with its deadlock guard between two starts
+    conn = sqlite3.connect(path, timeout=0)
+    try:
+        use_wal(conn)
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        conn.close()
+        holder.close()
+
+
+def test_a_file_held_past_the_wait_still_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(db_module, "WAL_SWITCH_WAIT_S", 0.2)
+    path = tmp_path / "old.db"
+    holder = _held_on_the_old_journal(path)
+    conn = sqlite3.connect(path, timeout=0)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            use_wal(conn)
+    finally:
+        conn.close()
+        holder.execute("COMMIT")
+        holder.close()

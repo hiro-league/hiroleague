@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -653,6 +654,11 @@ def db_path(workspace_path: Path) -> Path:
     return workspace_path / DB_DIR / WORKSPACE_DB_FILENAME
 
 
+# How long a start tries switching a database to the write-ahead log while another holds it: SQLite's own busy wait.
+WAL_SWITCH_WAIT_S = 5.0
+WAL_SWITCH_RETRY_S = 0.05
+
+
 def use_wal(conn: sqlite3.Connection) -> None:
     """Readers and one writer at once: SQLite's write-ahead log, set where each of the core's databases is made ready
     at start (workspace.db, data.db, knowledge.db), as the apps' kit does. Before, a long read made a write wait, and
@@ -660,7 +666,18 @@ def use_wal(conn: sqlite3.Connection) -> None:
     workspace.db had the mode, set as a side effect by the chat's LangGraph checkpointer. The mode stays in the file,
     so every connection uses it. Its -wal and -shm files go with the database: the nightly backup copies the stopped
     workspace whole, and the deploy and hiro-work copy with SQLite's backup."""
-    conn.execute("PRAGMA journal_mode=WAL")
+    # The switch is tried again while SQLite says busy. Ground B, phase 6: two starts opening a file still on the old
+    # journal at once (the server and a command) hit SQLite's deadlock guard, which answers "database is locked" at
+    # once instead of waiting; on Linux one start in four failed so. A file already in the mode switches nothing.
+    deadline = time.monotonic() + WAL_SWITCH_WAIT_S
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+        time.sleep(WAL_SWITCH_RETRY_S)
 
 
 def use_wal_file(path: Path) -> None:
