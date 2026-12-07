@@ -16,6 +16,9 @@ another's field. A row with no delivery state (every message from before) is nev
 from __future__ import annotations
 
 import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +32,14 @@ UNSURE = "unsure"
 REFUSED = "refused"
 EXPIRED = "expired"
 STATES = (WAITING, HANDED_OVER, SENT, UNSURE, REFUSED, EXPIRED)
+
+# How long a change of state waits for data.db's write lock (Ground B, phase 14). Python's 5 s was too short on a slow
+# Windows 10 under load: the message saves, the turns' marks and these changes queue on the lock with no order, and a
+# resend after a core kill failed on "database is locked", which left a waiting reply unsent. The changes run in a
+# thread, never on the loop, so a longer wait holds up only their own send line.
+WRITE_WAIT_S = 30.0
+# The changes take turns here first, as the devices' writes do (domain/pairing.py): SQLite's busy wait keeps no queue
+_writes = threading.Lock()
 
 DELIVERY_KEY = "delivery"
 CHANNEL_KEY = "delivery_channel"
@@ -107,9 +118,8 @@ def move(workspace_path: Path, row_id: int, to_state: str, *, from_state: str | 
     if from_state is not None:
         sql += " AND json_extract(metadata, '$.delivery') = ?"
         params = (*params, from_state)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with _writing(workspace_path) as conn:
         moved = conn.execute(sql, params).rowcount
-        conn.commit()
     return moved > 0
 
 
@@ -117,10 +127,16 @@ def add_place(workspace_path: Path, row_id: int, place: str) -> None:
     """Add a place the message reached to its ``sent_to`` list, in one statement (a reminder's WhatsApp copy sent
     again) (blocking)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with _writing(workspace_path) as conn:
         conn.execute(
             "UPDATE messages SET metadata = json_set(metadata, '$.sent_to', "
             "json_insert(coalesce(json_extract(metadata, '$.sent_to'), json('[]')), '$[#]', ?)) WHERE id = ?",
             (place, row_id),
         )
-        conn.commit()
+
+
+@contextmanager
+def _writing(workspace_path: Path) -> Iterator[sqlite3.Connection]:
+    """One change of state: its turn, then data.db with the longer wait; committed, and the connection closed."""
+    with _writes, closing(sqlite3.connect(str(data_db_path(workspace_path)), timeout=WRITE_WAIT_S)) as conn, conn:
+        yield conn
