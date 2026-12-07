@@ -20,6 +20,6 @@ step "test environment (uv sync)" ok "" 3600 sh -c 'cd "$TESTS/hiroserver" && uv
   || gate "the test environment didn't install"
 check "the lock's versions" 120 "$PY" "$BUNDLE/suites.py" lock "$CORE_CODE/hiroserver/uv.lock" "$TESTS/hiroserver/uv.lock"
 group "The suites"
-while IFS='|' read -r key name limit _ _; do
+while IFS='|' read -r key name limit _ _ _; do  # six fields a line: suites.txt
   step "$name" ok "" "$limit" "$PY" "$BUNDLE/suites.py" run "$TESTS" linux "$key"
 done < <(grep -v '^#' "$BUNDLE/areas/tests/suites.txt")

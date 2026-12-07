@@ -19,12 +19,22 @@ CHECK = fresh.REPO / "scripts" / "check.sh"
 
 
 def test_the_suites_are_the_ones_the_pcs_check_runs() -> None:
-    """Each line of suites.txt is one of check.sh's test parts: the same folders, on every core where it is."""
+    """Each line of suites.txt with no mark is one of check.sh's test parts: the same folders, on every core where it
+    is. One with a mark runs the tests of a check part's folders that the check leaves out (the stress suite)."""
     parts = re.findall(r'"\$\{REPO_ROOT\}/scripts/run-tests\.sh" -q (-n auto )?([^\n]+)', CHECK.read_text("utf-8"))
     assert parts, "check.sh's test parts weren't found"
     check = {tuple(paths.split()): bool(every_core) for every_core, paths in parts}
-    ours = {s.paths: s.every_core for s in suites.suites().values()}
+    ours = {s.paths: s.every_core for s in suites.suites().values() if not s.mark}
     assert ours == check
+    marked = [s for s in suites.suites().values() if s.mark]
+    assert all(s.paths in check for s in marked)
+
+
+def test_the_stress_suite_runs_in_the_lab_one_test_at_a_time() -> None:
+    # Phase 6's stress suite (real processes) ran on no machine through the check's suites: hirocli/conftest.py
+    # leaves it out unless the run asks for -m stress
+    stress = suites.suites()["stress"]
+    assert (stress.paths, stress.mark, stress.every_core) == (("hirocli",), "stress", False)
 
 
 def junit(cases: str) -> str:
@@ -70,7 +80,7 @@ def a_core(tmp_path: Path) -> Path:
 def test_a_suite_runs_as_a_step_and_leaves_its_results_beside_its_log(tmp_path, monkeypatch, capsys) -> None:
     core = a_core(tmp_path)
     listed = tmp_path / "suites.txt"
-    listed.write_text("# key|step|limit|every core|paths\nsmall|small tests|60|no|pkg\n", encoding="utf-8")
+    listed.write_text("# key|step|limit|every core|paths|mark\nsmall|small tests|60|no|pkg|\n", encoding="utf-8")
     monkeypatch.setattr(suites, "SUITES_FILE", listed)
     monkeypatch.setitem(suites.CANNOT_PASS, "linux", {"pkg/test_a.py::test_known": "no such device here"})
     log = tmp_path / "logs" / "05-small-tests.log"
@@ -86,11 +96,27 @@ def test_a_suite_runs_as_a_step_and_leaves_its_results_beside_its_log(tmp_path, 
     assert "NOT RUN pkg/test_a.py::test_known" in capsys.readouterr().out
 
 
+def test_a_suite_with_a_mark_runs_only_the_tests_of_that_mark(tmp_path, monkeypatch) -> None:
+    pkg = tmp_path / "core" / "hiroserver" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg.parent / "pytest.ini").write_text("[pytest]\nmarkers =\n    stress: real processes\n", encoding="utf-8")
+    (pkg / "test_s.py").write_text(
+        "import pytest\n\n@pytest.mark.stress\ndef test_load():\n    assert True\n\ndef test_quick():\n    assert True\n",
+        encoding="utf-8")
+    listed = tmp_path / "suites.txt"
+    listed.write_text("load|load tests|60|no|pkg|stress\n", encoding="utf-8")
+    monkeypatch.setattr(suites, "SUITES_FILE", listed)
+    monkeypatch.setenv("STEP_LOG", str(tmp_path / "02-load-tests.log"))
+    assert suites.run_suite(tmp_path / "core", "linux", "load") == 0
+    result = json.loads((tmp_path / "02-load-tests.tests.json").read_text(encoding="utf-8"))
+    assert (result["total"], result["summary"]) == (1, "1 passed")  # test_quick, with no mark, left out
+
+
 def test_a_suite_where_no_test_ran_says_so(tmp_path, monkeypatch) -> None:
     core = tmp_path / "core"
     (core / "hiroserver").mkdir(parents=True)
     listed = tmp_path / "suites.txt"
-    listed.write_text("gone|gone tests|60|no|nowhere\n", encoding="utf-8")
+    listed.write_text("gone|gone tests|60|no|nowhere|\n", encoding="utf-8")
     monkeypatch.setattr(suites, "SUITES_FILE", listed)
     monkeypatch.setenv("STEP_LOG", str(tmp_path / "01-gone-tests.log"))
     assert suites.run_suite(core, "windows", "gone") != 0
@@ -103,7 +129,7 @@ def test_a_relative_log_path_still_gets_the_results_and_unreadable_results_fail_
     run's JUnit files landed there, and its suites passed with nothing read."""
     core = a_core(tmp_path)
     listed = tmp_path / "suites.txt"
-    listed.write_text("small|small tests|60|no|pkg/test_a.py::test_ok\n", encoding="utf-8")
+    listed.write_text("small|small tests|60|no|pkg/test_a.py::test_ok|\n", encoding="utf-8")
     monkeypatch.setattr(suites, "SUITES_FILE", listed)
     (tmp_path / "results" / "logs").mkdir(parents=True)
     monkeypatch.chdir(tmp_path)

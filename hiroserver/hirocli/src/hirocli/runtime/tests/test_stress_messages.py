@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import sqlite3
 import subprocess
@@ -189,6 +190,14 @@ class _Core:
 
     def assert_no_stall(self) -> None:
         assert self.longest_stall < LOOP_STALL_S, f"the core's loop stalled {self.longest_stall:.2f} s"
+
+
+@pytest.fixture(autouse=True)
+def _echo_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The echo channel's command is found however pytest started: the scripts folder of the Python running the suite
+    goes first on PATH. The lab starts pytest with the environment's Python, not activated, and every case failed with
+    the echo channel's command not found."""
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
 
 
 @pytest.fixture

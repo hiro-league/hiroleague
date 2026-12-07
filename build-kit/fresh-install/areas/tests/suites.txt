@@ -1,9 +1,12 @@
 # The core's test suites, as the PC's check runs them (scripts/check.sh: one part per area of the uv workspace, each
 # with its packages). Read by suites.py and by the tests area's script on every system; a test keeps them the same as
-# the check's. One suite a line:
-#   key|its step's name|its time limit (s)|on every core (pytest -n auto): yes or no|its folders, under hiroserver/
-commons-sdk|commons and SDK tests|900|no|hiro-commons hiro-channel-sdk
-extension-kit|extension kit tests|900|yes|hiro-extension-kit
-memory|memory library tests|1200|yes|hiro-memory
-gateway-channels|gateway and channels tests|900|no|gateway channels
-hirocli|hirocli tests|2400|yes|hirocli
+# the check's. A suite with a mark runs only the tests of that mark, which the check leaves out (the stress suite:
+# real processes, run on their own, -m stress, hirocli/conftest.py). One suite a line:
+#   key|its step's name|its time limit (s)|on every core (pytest -n auto): yes or no|its folders, under hiroserver/|its
+#   pytest mark (-m), or nothing
+commons-sdk|commons and SDK tests|900|no|hiro-commons hiro-channel-sdk|
+extension-kit|extension kit tests|900|yes|hiro-extension-kit|
+memory|memory library tests|1200|yes|hiro-memory|
+gateway-channels|gateway and channels tests|900|no|gateway channels|
+hirocli|hirocli tests|2400|yes|hirocli|
+stress|stress tests|900|no|hirocli|stress

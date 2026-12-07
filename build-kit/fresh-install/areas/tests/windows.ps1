@@ -48,8 +48,8 @@ Test-Check "the lock's versions" 120 {
 Set-Group 'The suites'
 foreach ($line in (Get-Content 'C:\hiro-test\areas\tests\suites.txt')) {
     if (-not $line -or $line.StartsWith('#')) { continue }
-    # Five fields a line: named one by one, since the last of a list of variables takes every field left over (the
+    # Six fields a line: named one by one, since the last of a list of variables takes every field left over (the
     # limit was an array, and no suite ran)
-    $key, $name, $limit, $null, $null = $line -split '\|'
+    $key, $name, $limit, $null, $null, $null = $line -split '\|'
     Invoke-Step $name ok '' ([int]$limit) "$testsPy $suitesPy run $tests windows $key" | Out-Null
 }

@@ -7,7 +7,8 @@ Runs inside the throwaway machine (areas/tests/), with the Python of the core's 
 the core's copy there): the standard library, and pytest started the way the PC's ``scripts/run-tests.sh`` starts it.
 
 **A suite** is one line of ``areas/tests/suites.txt``: one part of the PC's check (``scripts/check.sh``), run the same
-way, SIGINT ignored, on every core where the check does. pytest's JUnit file is read into ``<the step's
+way, SIGINT ignored, on every core where the check does; or, with a mark, the tests of that mark the check leaves out
+(the stress suite: ``-m stress``, one at a time, since its tests start real processes). pytest's JUnit file is read into ``<the step's
 log>.tests.json`` (the step's log is ``STEP_LOG``: steps.sh, steps.ps1): its counts, every failed test with its last
 lines, every test not run with why. fresh.py reads it into the machine's result and the run's report.
 
@@ -57,6 +58,7 @@ class Suite:
     limit_s: int
     every_core: bool  # pytest -n auto, as the check runs it
     paths: tuple[str, ...]  # under hiroserver/
+    mark: str = ""  # pytest -m: only the tests of this mark, which the check leaves out (the stress suite)
 
 
 def suites() -> dict[str, Suite]:
@@ -64,8 +66,8 @@ def suites() -> dict[str, Suite]:
     for line in SUITES_FILE.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        key, step, limit, every_core, paths = line.split("|")
-        out[key] = Suite(key, step, int(limit), every_core == "yes", tuple(paths.split()))
+        key, step, limit, every_core, paths, mark = line.split("|")
+        out[key] = Suite(key, step, int(limit), every_core == "yes", tuple(paths.split()), mark.strip())
     return out
 
 
@@ -165,7 +167,7 @@ def run_suite(core: Path, system: str, key: str) -> int:
     not_run = [{"id": test, "why": f"can't pass on {system}: {why}"} for test, why in CANNOT_PASS[system].items()]
     cmd = [sys.executable, "-c", RUNNER, *suite.paths, "-q", "-p", "no:cacheprovider", "-rfEs", f"--junitxml={xml}",
            "-o", "junit_family=xunit1", *(f"--deselect={x['id']}" for x in not_run),
-           *(["-n", "auto"] if suite.every_core else [])]
+           *(["-n", "auto"] if suite.every_core else []), *(["-m", suite.mark] if suite.mark else [])]
     print("$ " + " ".join(cmd), flush=True)
     code = subprocess.call(cmd, cwd=core / "hiroserver")
     result: dict = {"suite": suite.step, "system": system, "exit": code, "not_run": not_run}
