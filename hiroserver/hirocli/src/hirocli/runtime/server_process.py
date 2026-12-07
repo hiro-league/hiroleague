@@ -26,6 +26,7 @@ from typing import Any
 from hiro_commons import logging_foundation, tasks
 from hiro_commons.env_file import EnvFileError, load_env_file
 from hiro_commons.log import Logger
+from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
 
 from hirocli.constants import (
@@ -239,6 +240,8 @@ async def _main(
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
+    # Ground B, phase 14: a Mac's 256 open files ran out under load; the plugins started below inherit the new limit
+    raise_open_files_limit()
     stop_event = asyncio.Event()
     ctx = _build_context(workspace_path, workspace_name, stop_event, config)
     # No part runs yet: what a server that crashed left in the status goes.
