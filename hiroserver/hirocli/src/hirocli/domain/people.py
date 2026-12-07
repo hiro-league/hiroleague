@@ -114,14 +114,23 @@ def _seed_roles(conn: sqlite3.Connection) -> None:
     """Owner, Adult and Kid on a workspace that has no roles yet."""
     if conn.execute("SELECT 1 FROM roles LIMIT 1").fetchone() is not None:
         return
-    conn.executemany(
-        "INSERT INTO roles (role_id, name, built_in, position, admin) VALUES (?, ?, ?, ?, ?)",
-        [
-            (rid, name, int(built_in), pos, int(rid == OWNER_ROLE))
-            for pos, (rid, name, built_in) in enumerate(DEFAULT_ROLES)
-        ],
-    )
-    conn.commit()
+    # Looked at again under the write lock (Ground B, phase 14): two first reads of the people list at once on a new
+    # workspace both found no roles and both inserted them, and one failed on roles.role_id, losing a missed-messages
+    # notice. Adult and Kid can be removed later, so the seed stays "only while there are none", never "add what's gone".
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM roles LIMIT 1").fetchone() is None:
+            conn.executemany(
+                "INSERT INTO roles (role_id, name, built_in, position, admin) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (rid, name, int(built_in), pos, int(rid == OWNER_ROLE))
+                    for pos, (rid, name, built_in) in enumerate(DEFAULT_ROLES)
+                ],
+            )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _changed(workspace_path: Path, what: str, **payload: Any) -> None:
