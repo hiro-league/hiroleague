@@ -20,13 +20,14 @@ from hiro_commons.signing import sign_nonce
 
 from hirogateway import relay
 from hirogateway.auth import GatewayAuthManager
-from hirogateway.constants import MAX_PENDING_PAIRINGS
+from hirogateway.constants import MAX_PENDING_PAIRINGS, MAX_PENDING_PAIRINGS_PER_PLACE
 
 
 class _Socket:
-    def __init__(self) -> None:
+    def __init__(self, address: str = "192.168.1.20") -> None:
         self.sent: list[dict] = []
         self.closed: tuple[int, str] | None = None
+        self.remote_address = (address, 50000)
 
     async def send(self, text: str) -> None:
         self.sent.append(json.loads(text))
@@ -90,13 +91,44 @@ def desktop(monkeypatch: pytest.MonkeyPatch) -> _Socket:
 
 
 def test_pairing_tries_past_the_cap_are_refused(desktop: _Socket, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(relay, "_pairing_pending", {f"r{i}": _Socket() for i in range(MAX_PENDING_PAIRINGS)})
-    late = _Socket()
+    """Tries from many machines stop at the gateway's cap."""
+    monkeypatch.setattr(
+        relay, "_pairing_pending", {f"r{i}": _Socket(f"192.168.1.{100 + i}") for i in range(MAX_PENDING_PAIRINGS)},
+    )
+    late = _Socket("192.168.1.99")
 
     asyncio.run(relay._forward_pairing_request(late, {"pairing_code": "123456", "device_public_key": "k"}))  # type: ignore[arg-type]
 
     assert late.closed is not None and late.closed[0] == WS_CLOSE_PAIRING_BUSY
     assert desktop.sent == []  # never reached the core
+
+
+def test_one_machine_holding_tries_open_leaves_room_for_the_others(
+    desktop: _Socket, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A machine's tries stop at its own cap; a phone elsewhere still pairs (it reaches the core)."""
+    monkeypatch.setattr(
+        relay, "_pairing_pending", {f"r{i}": _Socket("192.168.1.66") for i in range(MAX_PENDING_PAIRINGS_PER_PLACE)},
+    )
+    same_machine, phone = _Socket("192.168.1.66"), _Socket("192.168.1.30")
+
+    asyncio.run(relay._forward_pairing_request(same_machine, {"pairing_code": "123456", "device_public_key": "k"}))  # type: ignore[arg-type]
+    asyncio.run(relay._forward_pairing_request(phone, {"pairing_code": "123456", "device_public_key": "k"}))  # type: ignore[arg-type]
+
+    assert same_machine.closed is not None and same_machine.closed[0] == WS_CLOSE_PAIRING_BUSY
+    assert phone.closed is None and [f["type"] for f in desktop.sent] == ["pairing_request"]
+
+
+@pytest.mark.parametrize(("seen", "place"), [
+    ("::ffff:192.168.1.20", "192.168.1.20"),
+    ("::1", "127.0.0.1"),
+    ("127.0.0.1", "127.0.0.1"),
+    ("fe80::1%eth0", "fe80::1"),
+    ("not-an-address", "not-an-address"),
+])
+def test_one_machine_is_one_place_however_it_connects(seen: str, place: str) -> None:
+    """A phone's IPv4 seen through IPv6, or this computer's two loopbacks, are one place: two would warn of a copy."""
+    assert relay._place(seen) == place
 
 
 def test_a_finished_try_frees_its_place(desktop: _Socket) -> None:

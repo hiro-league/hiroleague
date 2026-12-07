@@ -24,6 +24,7 @@ Message envelope:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import secrets
@@ -54,7 +55,12 @@ from hiro_commons.constants.timing import DEFAULT_AUTH_TIMEOUT_SECONDS, DEFAULT_
 
 from .auth import GatewayAuthManager
 from .config import load_state, save_state
-from .constants import MAX_PENDING_PAIRINGS, PAIRING_REQUEST_ID_BYTES, WS_REASON_MAX_LENGTH
+from .constants import (
+    MAX_PENDING_PAIRINGS,
+    MAX_PENDING_PAIRINGS_PER_PLACE,
+    PAIRING_REQUEST_ID_BYTES,
+    WS_REASON_MAX_LENGTH,
+)
 
 log = Logger.get("RELAY")
 
@@ -323,14 +329,26 @@ def _write_auth_error(reason: str) -> None:
     save_state(_instance_path, state)
 
 
+def _place(address: str) -> str:
+    """One machine's address however it reaches the gateway: an IPv4 address seen through IPv6 (``::ffff:...``) is
+    that address, and every loopback form (``127.0.0.1``, ``::1``) is this computer."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return "127.0.0.1" if ip.is_loopback else str(ip)
+
+
 def _addresses(held: list[ServerConnection]) -> list[str]:
-    """The distinct network addresses a device's connections come from (no ports): two web tabs share one; a copy of
-    the device's key used elsewhere shows another."""
+    """The distinct places a device's connections come from (no ports): two web tabs share one; a copy of the
+    device's key used elsewhere shows another (behind a proxy every connection shows the proxy's)."""
     found: set[str] = set()
     for ws in held:
         remote = getattr(ws, "remote_address", None)
         if isinstance(remote, tuple) and remote:
-            found.add(str(remote[0]))
+            found.add(_place(str(remote[0])))
     return sorted(found)
 
 
@@ -371,10 +389,11 @@ async def _notify_desktop_device_event(
 async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> bool:
     """Add a connection. HiroServer hears "device_connected" at a device's first one, and "device_connections" when
     another joins or leaves: a copy of the device's key connecting beside it is shown and warned of in the core
-    (Ground B phase 2)."""
-    device_name: str | None = None
-    first = False
-    again: tuple[int, list[str]] | None = None
+    (Ground B phase 2).
+
+    HiroServer is told inside the registry's lock, so it hears each device's changes in the order they happened: told
+    after the lock, a device that connected and left at once could reach it as "gone" then "connected", and show
+    connected for good."""
     async with _registry_lock:
         held = _registry.get(device_id)
         if held:
@@ -393,35 +412,27 @@ async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> b
                 device_id=device_id, role=role or "?", connections=len(held),
             )
             if _device_roles.get(device_id) == AUTH_ROLE_DEVICE:
-                again = (len(held), _addresses(held))
-        else:
-            _registry[device_id] = [ws]
-            if role:
-                _device_roles[device_id] = role
-            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-            log.info(f"✅ Device connected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
-            first = role == AUTH_ROLE_DEVICE
-        device_name = _device_names.get(device_id)
-    if first:
-        await _notify_desktop_device_event(
-            "device_connected",
-            device_id,
-            device_name=device_name,
-            connections=1,
-            addresses=_addresses([ws]),
-        )
-    elif again is not None:
-        await _notify_desktop_device_event(
-            "device_connections", device_id, device_name=device_name, connections=again[0], addresses=again[1],
-        )
+                await _notify_desktop_device_event(
+                    "device_connections", device_id, device_name=_device_names.get(device_id),
+                    connections=len(held), addresses=_addresses(held),
+                )
+            return True
+        _registry[device_id] = [ws]
+        if role:
+            _device_roles[device_id] = role
+        label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
+        log.info(f"✅ Device connected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
+        if role == AUTH_ROLE_DEVICE:
+            await _notify_desktop_device_event(
+                "device_connected", device_id, device_name=_device_names.get(device_id),
+                connections=1, addresses=_addresses([ws]),
+            )
     return True
 
 
 async def unregister(device_id: str, ws: ServerConnection) -> None:
     """Drop a connection. HiroServer hears "device_connections" when a device still holds others, and
-    "device_disconnected" when its last one goes."""
-    device_name: str | None = None
-    event: tuple[str, int | None, list[str] | None] | None = None
+    "device_disconnected" when its last one goes (told inside the lock: see ``register``)."""
     async with _registry_lock:
         held = _registry.get(device_id)
         if held is None or ws not in held:
@@ -433,21 +444,31 @@ async def unregister(device_id: str, ws: ServerConnection) -> None:
                 device_id=device_id, connections=len(held),
             )
             if _device_roles.get(device_id) == AUTH_ROLE_DEVICE:
-                event = ("device_connections", len(held), _addresses(held))
-                device_name = _device_names.get(device_id)
-        else:
-            _registry.pop(device_id, None)
-            role = _device_roles.pop(device_id, "")
-            # Resolve label before evicting the name so the disconnect log still shows it.
-            label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
-            device_name = _device_names.pop(device_id, None)
-            log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
-            if role == AUTH_ROLE_DEVICE:
-                event = ("device_disconnected", None, None)
-    if event is not None:
-        await _notify_desktop_device_event(
-            event[0], device_id, device_name=device_name, connections=event[1], addresses=event[2],
-        )
+                await _notify_desktop_device_event(
+                    "device_connections", device_id, device_name=_device_names.get(device_id),
+                    connections=len(held), addresses=_addresses(held),
+                )
+            return
+        _registry.pop(device_id, None)
+        role = _device_roles.pop(device_id, "")
+        # Resolve label before evicting the name so the disconnect log still shows it.
+        label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
+        device_name = _device_names.pop(device_id, None)
+        log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
+        if role == AUTH_ROLE_DEVICE:
+            await _notify_desktop_device_event("device_disconnected", device_id, device_name=device_name)
+
+
+async def _announce_connected_devices() -> None:
+    """HiroServer just connected: it hears every device already connected, as if each connected now. It keeps no
+    list across its own restarts, so without this the Devices page showed them offline until they reconnected."""
+    async with _registry_lock:
+        for device_id, held in _registry.items():
+            if _device_roles.get(device_id) == AUTH_ROLE_DEVICE and held:
+                await _notify_desktop_device_event(
+                    "device_connected", device_id, device_name=_device_names.get(device_id),
+                    connections=len(held), addresses=_addresses(held),
+                )
 
 
 async def relay_message(sender_id: str, raw: str) -> None:
@@ -643,12 +664,17 @@ async def _forward_pairing_request(ws: ServerConnection, msg: dict[str, object])
         return
 
     request_id = secrets.token_hex(PAIRING_REQUEST_ID_BYTES)
+    place = _addresses([ws])
     async with _pairing_lock:
-        busy = len(_pairing_pending) >= MAX_PENDING_PAIRINGS
+        from_here = sum(1 for other in _pairing_pending.values() if _addresses([other]) == place)
+        busy = len(_pairing_pending) >= MAX_PENDING_PAIRINGS or from_here >= MAX_PENDING_PAIRINGS_PER_PLACE
         if not busy:
             _pairing_pending[request_id] = ws
     if busy:
-        log.warning("⚠️ Pairing try refused — too many tries open at once", open=MAX_PENDING_PAIRINGS)
+        log.warning(
+            "⚠️ Pairing try refused — too many tries open at once",
+            open=len(_pairing_pending), from_here=from_here, place=", ".join(place),
+        )
         await ws.close(code=WS_CLOSE_PAIRING_BUSY, reason="too many pairing tries at once")
         return
 
@@ -731,6 +757,8 @@ async def _set_allowed_devices(msg: dict[str, object]) -> None:
     log.info("🔐 Paired devices updated", allowed=len(_allowed_devices), cut_off=len(dropped))
     for did, ws in dropped:
         log.warning(f"🔌 Device cut off — {_device_label(did)} · no longer paired", device_id=did)
+        # Told why first, as at sign-in: it stops retrying and asks to pair again (Ground B phase 2)
+        await _refuse_device(ws, "device no longer paired")
         try:
             await ws.close(code=WS_CLOSE_AUTH_FAILED, reason="device no longer paired")
         except Exception as exc:
@@ -815,6 +843,7 @@ async def handle_connection(ws: ServerConnection) -> None:
         return
     if is_desktop:
         await _register_desktop_ws(ws)
+        await _announce_connected_devices()
     try:
         async for message in ws:
             if is_desktop:

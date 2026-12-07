@@ -141,11 +141,20 @@ class DevicesChannel(ChannelPlugin):
                 out["target_device_id"] = message.routing.recipient_id
             # Stream frames are per-chunk noise; demote to fineinfo (same as OutboundPipeline).
             _fwd_log = log.fineinfo if is_stream else log.info
+            text = json.dumps(out)  # ASCII (json's default), so its length is its size in bytes
+            if len(text) > GATEWAY_MAX_MESSAGE_BYTES:
+                # The gateway closes a connection that sends a frame past its limit: this one link carries every
+                # phone's messages, so a frame too big is dropped here instead (Ground B phase 2).
+                log.warning(
+                    "⚠️ Message too big for the gateway — not sent",
+                    size_mb=round(len(text) / 1_048_576, 1), limit_mb=GATEWAY_MAX_MESSAGE_BYTES // 1_048_576,
+                )
+                return
             _fwd_log(
                 "📤 Forwarding message to gateway",
                 items=len(message.content),
             )
-            await self._gateway_ws.send(json.dumps(out))
+            await self._gateway_ws.send(text)
 
     async def _run_gateway_loop(self) -> None:
         backoff = BACKOFF_BASE

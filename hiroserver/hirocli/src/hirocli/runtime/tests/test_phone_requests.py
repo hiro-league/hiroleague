@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -144,7 +146,7 @@ def test_a_photos_hash_is_remembered_until_the_file_changes(tmp_path: Path, monk
         reads.append(self)
         return real_read(self)
 
-    monkeypatch.setattr(blob_store, "_HASHES", {})
+    blob_store._hash_of.cache_clear()
     monkeypatch.setattr(Path, "read_bytes", counted)
     first = blob_store.blob_id_for_file(photo)
     assert blob_store.blob_id_for_file(photo) == first
@@ -153,6 +155,42 @@ def test_a_photos_hash_is_remembered_until_the_file_changes(tmp_path: Path, monk
     photo.write_bytes(b"second, longer")
     assert blob_store.blob_id_for_file(photo) != first
     assert len(reads) == 2
+
+
+def test_a_photo_replaced_by_one_of_the_same_size_and_time_gets_its_own_hash(tmp_path: Path) -> None:
+    """A photo saved as a new file and renamed over the old one, of the same size, with the old one's time (a coarse
+    clock, or a copy that keeps times): it is another file, so it is hashed again. Real files: how a file's identity
+    and times behave differs by system."""
+    blob_store._hash_of.cache_clear()
+    photo = tmp_path / "hiro.png"
+    photo.write_bytes(b"AAAA")
+    before = blob_store.blob_id_for_file(photo)
+    kept_time = photo.stat().st_mtime_ns
+
+    fresh = tmp_path / "hiro.png.new"
+    fresh.write_bytes(b"BBBB")
+    os.utime(fresh, ns=(kept_time, kept_time))
+    os.replace(fresh, photo)
+
+    assert blob_store.blob_id_for_file(photo) == blob_store.blob_id_for_bytes(b"BBBB") != before
+
+
+def test_photos_hashed_from_many_threads_at_once_are_each_right(tmp_path: Path) -> None:
+    blob_store._hash_of.cache_clear()
+    photos = []
+    for i in range(20):
+        photo = tmp_path / f"p{i}.png"
+        photo.write_bytes(f"photo {i}".encode() * 100)
+        photos.append(photo)
+
+    def hash_all(_: int) -> list[str]:
+        return [blob_store.blob_id_for_file(p) for p in photos]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(hash_all, range(32)))
+
+    expected = [blob_store.blob_id_for_bytes(p.read_bytes()) for p in photos]
+    assert all(r == expected for r in results)
 
 
 def test_a_spoken_reply_too_long_for_the_gateway_goes_without_its_audio_inside() -> None:

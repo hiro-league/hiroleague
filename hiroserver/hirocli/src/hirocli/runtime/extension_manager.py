@@ -124,7 +124,6 @@ from ..domain.extensions import (
     rekey_paired_extension,
     touch_paired_extension,
 )
-from ..domain.pairing import paired_device_ids
 from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
 from .extension_starter import ExtensionStarter
 from .part_health import RestartWaits, Restarts
@@ -1037,11 +1036,8 @@ class ExtensionManager:
         """A frame a channel plugin relays for someone else: to chat (the communication manager), as a step of the
         message's story."""
         sender_id = msg.routing.sender_id or ""
-        # The paired list is read in a thread: every frame a phone sends passes here (Ground B phase 2, "the
-        # phone's requests hold up the core").
-        if conn.name == MANDATORY_CHANNEL_NAME and sender_id not in await asyncio.to_thread(
-            paired_device_ids, self._ctx.workspace_path
-        ):
+        # Every frame a phone sends passes here: the passes are asked in memory (Ground B phase 2).
+        if conn.name == MANDATORY_CHANNEL_NAME and not await self._ctx.device_passes.allows(sender_id):
             # A device no longer paired (removed in the admin, or past its pass): the gateway cuts it off too; this
             # holds when a gateway run elsewhere doesn't.
             log.warning(f"⚠️ {LOG_IN} Refused — {sender_id or 'unknown'} is not a paired device", channel=conn.name)

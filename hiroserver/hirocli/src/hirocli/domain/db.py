@@ -592,14 +592,29 @@ def _give_core_to_admin_roles(conn: sqlite3.Connection) -> list[str]:
     return given
 
 
-def _renew_every_device_pass(conn: sqlite3.Connection) -> int:
+def _add_last_seen_renewing_every_pass(conn: sqlite3.Connection) -> int:
     """Once, when the devices table gains ``last_seen_at``: a phone's pass used to end 30 days after pairing, with
     nothing to renew it, so every phone paired longer ago is refused. Now the pass is renewed each time the phone
     speaks to the core; this gives every phone still paired a fresh pass to start from (removing a phone deletes its
-    row, so every row left is one the owner kept). Returns how many devices were renewed."""
-    ends = utc_iso(datetime.now(UTC) + timedelta(days=DEFAULT_ATTESTATION_EXPIRY_DAYS))
-    cur = conn.execute("UPDATE devices SET expires_at = ?", (ends,))
-    return max(cur.rowcount, 0)
+    row, so every row left is one the owner kept). Returns how many devices were renewed.
+
+    One transaction with the new column: were the renewal to fail on its own (another process holding the file),
+    the column would be there at the next start and the renewal never tried again."""
+    if not _lacks_column(conn, "devices", "last_seen_at"):
+        return 0
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _lacks_column(conn, "devices", "last_seen_at"):  # another process added it meanwhile
+            conn.execute("ROLLBACK")
+            return 0
+        conn.execute("ALTER TABLE devices ADD COLUMN last_seen_at TEXT")
+        ends = utc_iso(datetime.now(UTC) + timedelta(days=DEFAULT_ATTESTATION_EXPIRY_DAYS))
+        renewed = max(conn.execute("UPDATE devices SET expires_at = ?", (ends,)).rowcount, 0)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    return renewed
 
 
 def _lacks_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
@@ -683,9 +698,8 @@ def ensure_db(workspace_path: Path) -> None:
         use_wal(conn)
         for ddl in _DDL:
             conn.execute(ddl)
-        passes_renew_once = _lacks_column(conn, "devices", "last_seen_at")
+        renewed = _add_last_seen_renewing_every_pass(conn)
         _add_missing_columns(conn)
-        renewed = _renew_every_device_pass(conn) if passes_renew_once else 0
         copied = _copy_into_extension_records(conn)
         _add_missing_columns(conn)
         filled = _fill_person_roles(conn)

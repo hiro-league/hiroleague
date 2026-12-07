@@ -6,6 +6,7 @@ of the file bytes. Large files are split into fixed-size chunks on the wire.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 from pathlib import Path
 from typing import Iterator
@@ -13,25 +14,24 @@ from typing import Iterator
 # Default raw chunk size — matches docs/file-communication-implementation.md §5.5.
 DEFAULT_CHUNK_SIZE: int = 49152
 
-# A file's hash, remembered while the file is unchanged: (resolved path, size, mtime_ns) -> hex. Every phone's
-# characters.list hashed every character photo, and files.get hashed photos until one matched, on every call
-# (Ground B phase 2). A file changed on disk gets a new size or time, so it is hashed again.
-_HASHES: dict[tuple[str, int, int], str] = {}
+# Files whose hash is remembered at once. Every phone's characters.list hashed every character photo, and files.get
+# hashed photos until one matched, on every call (Ground B phase 2): the few files phones ask for fit.
 _HASHES_KEPT = 512
 
 
 def sha256_hex_of_file(path: Path) -> str:
-    """Return lowercase hex sha256 of file contents (remembered while the file is unchanged)."""
+    """Return lowercase hex sha256 of file contents, remembered while the file is unchanged: a file written again
+    has a new size or time, and one replaced (written beside, then renamed over) is another file (``st_ino``), even
+    when the clock is too coarse to move its time (FAT, HFS+)."""
     stat = path.stat()
-    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
-    known = _HASHES.get(key)
-    if known is not None:
-        return known
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if len(_HASHES) >= _HASHES_KEPT:
-        _HASHES.clear()  # a simple bound: the few files phones ask for are hashed again once
-    _HASHES[key] = digest
-    return digest
+    return _hash_of(str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ino)
+
+
+@functools.lru_cache(maxsize=_HASHES_KEPT)
+def _hash_of(path: str, size: int, mtime_ns: int, file_id: int) -> str:
+    """The file's hash; ``size``, ``mtime_ns`` and ``file_id`` only tell its versions apart in the cache."""
+    del size, mtime_ns, file_id
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def sha256_hex_of_bytes(data: bytes) -> str:

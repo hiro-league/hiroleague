@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hirocli.domain import db as db_module
+from hirocli.domain import events as db_module_events
 from hirocli.domain import pairing
 from hirocli.domain.db import db_path, ensure_db
 from hirocli.domain.pairing import ApprovedDevice, load_approved_devices, renew_device_pass, upsert_approved_device
@@ -133,3 +134,65 @@ def test_the_first_start_after_the_change_gives_every_phone_a_fresh_pass(tmp_pat
         conn.execute("UPDATE devices SET expires_at = '2026-11-01T10:00:00Z'")
     ensure_db(tmp_path)
     assert _device(tmp_path, "phone-1").expires_at == datetime(2026, 11, 1, 10, tzinfo=UTC)
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.events: list[object] = []
+
+    def publish(self, event) -> None:
+        self.events.append(event.type)
+
+
+def test_a_pass_that_ended_with_time_is_refused_and_announced_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gateway hears of a pass that ended only when the devices change: the core announces it, once, so the
+    gateway cuts the phone off and tells it to pair again (before, it hung on "Connecting")."""
+    _pair(tmp_path, "phone-ended", ends_in=timedelta(seconds=-1))
+    _pair(tmp_path, "phone-live", ends_in=timedelta(days=3))
+    bus = _Recorder()
+    monkeypatch.setattr(device_passes, "get_domain_event_bus", lambda: bus)
+    passes = DevicePasses(tmp_path, 30)
+
+    async def ask() -> tuple[bool, bool, bool, list[str]]:
+        return (await passes.allows("phone-ended"), await passes.allows("phone-ended"),
+                await passes.allows("phone-live"), await passes.live_ids())
+
+    first, again, live, ids = asyncio.run(ask())
+
+    assert (first, again, live) == (False, False, True)
+    assert ids == ["phone-live"]
+    assert bus.events == [db_module_events.DomainEventType.DEVICES_CHANGED]
+
+
+def test_the_passes_follow_a_device_paired_or_removed_once_read_again(tmp_path: Path) -> None:
+    passes = DevicePasses(tmp_path, 30)
+    _pair(tmp_path, "phone-1", ends_in=timedelta(days=3))
+
+    async def run() -> list[bool]:
+        seen = [await passes.allows("phone-1")]
+        _pair(tmp_path, "phone-2", ends_in=timedelta(days=3))
+        pairing.revoke_approved_device(tmp_path, "phone-1")
+        seen.append(await passes.allows("phone-2"))  # not read again yet: the copy is the devices as last read
+        await passes.reload()
+        seen += [await passes.allows("phone-1"), await passes.allows("phone-2")]
+        return seen
+
+    assert asyncio.run(run()) == [True, False, False, True]
+
+
+def test_a_renewal_moves_the_copy_on(tmp_path: Path) -> None:
+    """A pass about to end, renewed by use, still lets the phone in past its old end."""
+    _pair(tmp_path, "phone-1", ends_in=timedelta(milliseconds=300))
+    passes = DevicePasses(tmp_path, 30)
+
+    async def run() -> bool:
+        assert await passes.allows("phone-1")
+        passes.seen("phone-1")
+        for _ in range(500):  # the renewal runs in a thread
+            if not device_passes.tasks.running():
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.4)  # past the old end
+        return await passes.allows("phone-1")
+
+    assert asyncio.run(run()) is True

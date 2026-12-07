@@ -142,3 +142,44 @@ def test_a_copy_from_another_place_is_told_with_both_addresses(server: _Socket) 
     told = [f for f in server.sent if f.get("type") == "device_connections"]
     assert told[-1]["connections"] == 2
     assert told[-1]["addresses"] == ["10.0.0.7", "192.168.1.20"]
+
+
+class _SlowCore(_Socket):
+    """The core's socket, slow to take a "gone" frame: what another connection does meanwhile is what races."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = asyncio.Event()
+
+    async def send(self, text: str) -> None:
+        if json.loads(text).get("type") == "device_disconnected":
+            await self.hold.wait()
+        await super().send(text)
+
+
+def test_the_core_hears_a_devices_changes_in_the_order_they_happened(monkeypatch) -> None:
+    """A phone's last tab closes while a new one opens: told after the registry's lock, the core heard the new
+    "connected" before the old "gone", and showed the phone gone while it was on."""
+    core = _SlowCore()
+    monkeypatch.setattr(relay, "_registry", {"server": [core]})
+    monkeypatch.setattr(relay, "_device_roles", {"server": AUTH_ROLE_DESKTOP})
+    monkeypatch.setattr(relay, "_device_names", {})
+    monkeypatch.setattr(relay, "_allowed_devices", None)
+    monkeypatch.setattr(relay, "_desktop_ws", core)
+    monkeypatch.setattr(relay, "_registry_lock", asyncio.Lock())
+    monkeypatch.setattr(relay, "_pairing_lock", asyncio.Lock())
+    old_tab, new_tab = _Socket(), _Socket()
+
+    async def scenario() -> None:
+        assert await relay.register("web-1", old_tab, role=AUTH_ROLE_DEVICE)
+        leaving = asyncio.create_task(relay.unregister("web-1", old_tab))
+        await asyncio.sleep(0)  # the old tab's "gone" is on its way, held at the core's socket
+        joining = asyncio.create_task(relay.register("web-1", new_tab, role=AUTH_ROLE_DEVICE))
+        await asyncio.sleep(0.01)
+        core.hold.set()
+        await asyncio.gather(leaving, joining)
+
+    asyncio.run(scenario())
+
+    assert _events(core) == ["device_connected", "device_disconnected", "device_connected"]
+    assert relay._registry["web-1"] == [new_tab]

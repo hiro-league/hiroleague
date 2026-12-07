@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from hiro_commons.constants.domain import MAX_WRONG_PAIRING_CODES
 from hirocli.domain.pairing import create_pairing_session, load_pairing_session, save_pairing_session
+from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.infra_event_handlers import InfraEventHandlers
 
 
@@ -36,6 +37,7 @@ def _handlers(workspace: Path) -> tuple[InfraEventHandlers, _Channel]:
         workspace_path=workspace,
         desktop_private_key=Ed25519PrivateKey.generate(),
         config=SimpleNamespace(attestation_expires_days=30),
+        device_passes=DevicePasses(workspace, 30),
     )
     handlers = InfraEventHandlers(ctx)  # type: ignore[arg-type]
     channel = _Channel()
@@ -154,3 +156,65 @@ async def test_two_right_guesses_at_once_pair_one_device(tmp_path: Path) -> None
     ))
 
     assert sorted(a["status"] for a in channel.answers) == ["approved", "rejected"]
+
+
+class _Gateway(_Channel):
+    """Also keeps which event each frame was, in order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[tuple[str, dict[str, Any]]] = []
+
+    async def send_event_to_channel(self, _channel: str, event: str, data: dict[str, Any]) -> None:
+        self.events.append((event, data))
+        await super().send_event_to_channel(_channel, event, data)
+
+
+@pytest.mark.asyncio
+async def test_a_phone_just_paired_is_on_the_gateways_list_before_its_answer(tmp_path: Path) -> None:
+    """The phone signs in with its new pass a moment after the answer: the gateway must already list it. The list
+    comes from the passes kept in memory, read again before it is sent."""
+    session = create_pairing_session()
+    save_pairing_session(tmp_path, session)
+    handlers, _ = _handlers(tmp_path)
+    del handlers.send_allowed_devices  # the real one this time
+    gateway = _Gateway()
+    handlers._extensions = gateway  # type: ignore[assignment]
+    await handlers._ctx.device_passes.live_ids()  # the copy is read before the phone exists
+
+    await handlers.handle_pairing_request(
+        "devices", "pairing_request", {"request_id": "r1", "pairing_code": session.code, "device_public_key": _device_key()},
+    )
+
+    kinds = [event for event, _ in gateway.events]
+    assert kinds == ["allowed_devices", "pairing_response"]
+    phone = gateway.events[1][1]["device_id"]
+    assert gateway.events[0][1]["device_ids"] == [phone]
+
+
+@pytest.mark.asyncio
+async def test_the_gateways_events_from_another_channel_are_refused(tmp_path: Path) -> None:
+    """Another channel plugin (a community one) can't keep a device's pass alive, show it connected, or try codes."""
+    handlers, _ = _handlers(tmp_path)
+    seen: list[str] = []
+    handlers._ctx.device_passes.seen = seen.append  # type: ignore[method-assign]
+    handlers._ctx.device_links = {}  # type: ignore[attr-defined]
+
+    class _Manager:
+        def __init__(self) -> None:
+            self.routes: dict[str, Any] = {}
+
+        def register_event_handler(self, event: str, handler: Any, _kinds: Any) -> None:
+            self.routes[event] = handler
+
+        def name_of(self, extension_id: str) -> str:
+            return {"id-devices": "devices", "id-other": "community-chat"}[extension_id]
+
+    manager = _Manager()
+    handlers.register_all(manager)  # type: ignore[arg-type]
+    handlers._extensions = manager  # type: ignore[assignment]
+
+    await manager.routes["device_connected"]("id-other", "device_connected", {"device_id": "phone-1"})
+    assert seen == []
+    await manager.routes["device_connected"]("id-devices", "device_connected", {"device_id": "phone-1"})
+    assert seen == ["phone-1"]

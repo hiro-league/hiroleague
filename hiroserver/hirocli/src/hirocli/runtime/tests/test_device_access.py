@@ -15,6 +15,7 @@ from hirocli.domain.config import Config
 from hirocli.domain.events import DomainEventType
 from hirocli.domain.pairing import ApprovedDevice, paired_device_ids, revoke_approved_device, upsert_approved_device
 from hirocli.runtime.builtin_gateway import BuiltinGateway, gateway_command
+from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.runtime.extension_manager import ExtensionManager, _Connection
@@ -60,9 +61,11 @@ def test_the_core_refuses_a_frame_from_a_device_no_longer_paired(tmp_path: Path,
     monkeypatch.setattr(pairing, "get_domain_event_bus", _Bus)
     upsert_approved_device(tmp_path, _device("mobile-a"))
     renewed: list[str] = []
+    passes = DevicePasses(tmp_path, 30)
+    monkeypatch.setattr(passes, "seen", renewed.append)
     ctx = SimpleNamespace(
         workspace_path=tmp_path, config=Config(), device_names=SimpleNamespace(resolve=lambda device_id: device_id),
-        device_targeting=DeviceTargeting(tmp_path), device_passes=SimpleNamespace(seen=renewed.append),
+        device_targeting=DeviceTargeting(tmp_path), device_passes=passes,
     )
     manager = ExtensionManager(ctx, None)  # type: ignore[arg-type]
     chat: list[str] = []
@@ -96,7 +99,7 @@ def test_the_gateway_hears_the_paired_devices(tmp_path: Path, monkeypatch) -> No
         async def send_event_to_channel(self, *args) -> None:
             sent.append(args)
 
-    handlers = InfraEventHandlers(SimpleNamespace(workspace_path=tmp_path))
+    handlers = InfraEventHandlers(SimpleNamespace(workspace_path=tmp_path, device_passes=DevicePasses(tmp_path, 30)))
     handlers._extensions = _Channels()
     asyncio.run(handlers.send_allowed_devices())
     assert sent == [("devices", "allowed_devices", {"device_ids": ["mobile-a", "mobile-b"]})]

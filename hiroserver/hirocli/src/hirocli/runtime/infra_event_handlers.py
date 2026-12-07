@@ -11,7 +11,9 @@ import asyncio
 import hmac
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons.attestation import create_device_attestation
@@ -27,7 +29,6 @@ from hirocli.domain.pairing import (
     PairingSession,
     clear_pairing_session,
     load_pairing_session,
-    paired_device_ids,
     upsert_approved_device,
 )
 
@@ -80,6 +81,7 @@ class InfraEventHandlers:
 
     async def _on_devices_changed(self, event: DomainEvent) -> None:
         if event.workspace_path == self._ctx.workspace_path:
+            await self._ctx.device_passes.reload()
             await self.send_allowed_devices()
 
     async def send_allowed_devices(self) -> None:
@@ -87,7 +89,7 @@ class InfraEventHandlers:
         so a device removed in the admin stops at once instead of when its 30-day pass runs out."""
         if self._extensions is None:
             return
-        ids = sorted(paired_device_ids(self._ctx.workspace_path))
+        ids = await self._ctx.device_passes.live_ids()
         await self._extensions.send_event_to_channel(
             MANDATORY_CHANNEL_NAME, "allowed_devices", {"device_ids": ids},
         )
@@ -96,16 +98,32 @@ class InfraEventHandlers:
         self._resource_change_broadcaster = broadcaster
 
     def register_all(self, manager: ExtensionManager) -> None:
-        manager.register_event_handler("pairing_request", self.handle_pairing_request, _CHANNELS_ONLY)
-        manager.register_event_handler("gateway_connected", self.handle_gateway_connected, _CHANNELS_ONLY)
-        manager.register_event_handler("gateway_disconnected", self.handle_gateway_disconnected, _CHANNELS_ONLY)
-        manager.register_event_handler("device_connected", self.handle_device_connected, _CHANNELS_ONLY)
-        manager.register_event_handler("device_disconnected", self.handle_device_disconnected, _CHANNELS_ONLY)
-        manager.register_event_handler("device_connections", self.handle_device_connections, _CHANNELS_ONLY)
+        # The gateway's events come through the devices channel only: another channel plugin could otherwise keep
+        # any device's pass alive, show it connected, or try pairing codes (Ground B phase 2).
+        for event_type, handler in (
+            ("pairing_request", self.handle_pairing_request),
+            ("gateway_connected", self.handle_gateway_connected),
+            ("gateway_disconnected", self.handle_gateway_disconnected),
+            ("device_connected", self.handle_device_connected),
+            ("device_disconnected", self.handle_device_disconnected),
+            ("device_connections", self.handle_device_connections),
+        ):
+            manager.register_event_handler(event_type, partial(self._from_the_gateway, handler), _CHANNELS_ONLY)
         # §5.4 — channels surface pairing (QR/token) + connection status generically;
         # cache the latest per channel on the shared ctx for the admin routes to read.
         manager.register_event_handler("channel.pairing", self.handle_channel_pairing, _CHANNELS_ONLY)
         manager.register_event_handler("channel.status", self.handle_channel_status, _CHANNELS_ONLY)
+
+    async def _from_the_gateway(
+        self, handler: Callable[[str, str, dict[str, Any]], Awaitable[None]], extension_id: str, event: str,
+        data: dict[str, Any],
+    ) -> None:
+        """Runs a gateway event's handler when the devices channel sent it; refuses it from any other."""
+        sender = self._channel_name(extension_id)
+        if sender != MANDATORY_CHANNEL_NAME:
+            log.warning(f"⚠️ Gateway event refused — {sender or extension_id} isn't the devices channel", event_type=event)
+            return
+        await handler(extension_id, event, data)
 
     def _channel_name(self, extension_id: str) -> str:
         """The name of the channel plugin that sent the event (the manager knows who signed in)."""
@@ -212,7 +230,9 @@ class InfraEventHandlers:
                 log.debug("Could not read the attestation's expiry — the device is stored without one", error=str(exc))
                 expires_at = None
 
-        upsert_approved_device(
+        # In a thread: the database write would hold up the core's loop (Ground B phase 2)
+        await asyncio.to_thread(
+            upsert_approved_device,
             self._ctx.workspace_path,
             ApprovedDevice(
                 device_id=device_id,
@@ -227,7 +247,9 @@ class InfraEventHandlers:
         )
         await asyncio.to_thread(clear_pairing_session, workspace)
         self._wrong_codes = None
-        # The gateway must list the new device before the device signs in with its pass, a moment after this answer.
+        # The gateway must list the new device before the device signs in with its pass, a moment after this answer:
+        # the passes are read again first, not left to the devices-changed event that comes after.
+        await self._ctx.device_passes.reload()
         await self.send_allowed_devices()
         await self._extensions.send_event_to_channel(
             "devices", "pairing_response",
