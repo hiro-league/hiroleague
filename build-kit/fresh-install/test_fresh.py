@@ -413,3 +413,41 @@ def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_ta
     assert fresh.newest_on_pypi(tags, {"0.1.3", "0.2.0"}) == "0.2.0"
     assert fresh.newest_on_pypi(tags, {"0.3.0", "0.2.0"}) == "0.3.0"
     assert fresh.newest_on_pypi(tags, set()) is None
+
+
+_NO_SS = shutil.which("ss") is None or shutil.which("curl") is None
+
+
+def _listener(code: str) -> tuple[subprocess.Popen[str], str]:
+    """A process on a free port that prints its port, then runs ``code`` with the socket ``s``."""
+    proc = subprocess.Popen([sys.executable, "-c", "import socket, sys, time; s = socket.create_server(('127.0.0.1', 0)); "  # noqa: S603
+                             f"print(s.getsockname()[1], flush=True); {code}"], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    return proc, proc.stdout.readline().strip()
+
+
+def _end_wedged(port: str) -> subprocess.CompletedProcess[str]:
+    script = Path(__file__).resolve().parent / "cache-start.sh"
+    return subprocess.run(["bash", "-c", f'source "{script}"; end_wedged {port} /health proxpi'],  # noqa: S603, S607
+                          capture_output=True, text=True, timeout=60, check=True)
+
+
+@pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
+def test_a_cache_that_listens_but_doesnt_answer_is_ended() -> None:
+    # proxpi wedged after 9 days up: it listened and answered nothing, the start saw it listening, and every run failed
+    wedged, port = _listener("time.sleep(120)")
+    try:
+        assert "listens but doesn't answer" in _end_wedged(port).stderr
+        assert wedged.wait(timeout=15) is not None
+    finally:
+        wedged.kill()
+
+
+@pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
+def test_a_cache_that_answers_is_left_running() -> None:
+    answering, port = _listener("c, _ = s.accept(); c.recv(1024); c.sendall(b'HTTP/1.0 200 OK\r\n\r\n'); time.sleep(120)")
+    try:
+        assert _end_wedged(port).stderr == ""
+        assert answering.poll() is None
+    finally:
+        answering.kill()
