@@ -160,7 +160,9 @@ class MemoryNodes(NodeGroup):
             observe(decision=("empty", "no_model"), output="results: 0; no retrieval model")
             return {}
 
-        memory_user_id = resolve_memory_user_id(
+        # Database reads: off the loop (Ground B)
+        memory_user_id = await asyncio.to_thread(
+            resolve_memory_user_id,
             data_user_id=state.get("data_user_id"),
             workspace_path=self.services.workspace_path,
         )
@@ -177,7 +179,8 @@ class MemoryNodes(NodeGroup):
             memory_user_id,
             (getattr(memory_prefs, "user_name", "") or "").strip(),
         )
-        agent_name = get_character_name(self.services.workspace_path, state.get("character_id", ""))
+        agent_name = await asyncio.to_thread(get_character_name, self.services.workspace_path,
+                                             state.get("character_id", ""))
         # History = the trimmed prior turns (bounded by chat.max_messages in trim_history). The
         # current user turn isn't in ``messages`` yet (it's ``user_text``, appended later by
         # context_build) — so this is exactly the anaphora context the loop's turn 1 resolves against.
@@ -225,14 +228,17 @@ class MemoryNodes(NodeGroup):
         if trace_on:
             entry = current_entry.get()
             if entry is not None:
+                # File writes: off the loop (Ground B)
                 if result.transcript:
-                    write_agent_retrieval_trace(
+                    await asyncio.to_thread(
+                        write_agent_retrieval_trace,
                         self.services.workspace_path,
                         run_id=str(entry.run_id),
                         slot=str(entry.step_index),
                         events=result.transcript,
                     )
-                write_agent_recall_result(
+                await asyncio.to_thread(
+                    write_agent_recall_result,
                     self.services.workspace_path,
                     run_id=str(entry.run_id),
                     slot=str(entry.step_index),
@@ -416,12 +422,15 @@ class MemoryNodes(NodeGroup):
         from ....services.memory.windowed_ingest import ingest_pending_windows
 
         t0 = time.perf_counter()
-        memory_user_id = resolve_memory_user_id(
+        # Database reads: off the loop (Ground B)
+        memory_user_id = await asyncio.to_thread(
+            resolve_memory_user_id,
             data_user_id=state.get("data_user_id"),
             workspace_path=self.services.workspace_path,
         )
         memory_run_id = str(state.get("chat_channel_id") or state.get("thread_id") or "")
         character_id = state.get("character_id", "")
+        character_name = await asyncio.to_thread(get_character_name, self.services.workspace_path, character_id)
         ext = memory_prefs.extraction
         # Nest Graphiti's per-episode / per-operation ingest rows under THIS ``memory_ingest`` step:
         # ``substep_scope`` sets ``current_substep``, and the graph-ingest ledger borrows THIS node's
@@ -448,7 +457,7 @@ class MemoryNodes(NodeGroup):
                     # Speaker labels: the turn's person (the owner: the user_name pref, the A1 anchor) + the
                     # character's display name.
                     user_name=speaker,
-                    character_name=get_character_name(self.services.workspace_path, character_id),
+                    character_name=character_name,
                     window_turns=int(getattr(ext, "window_turns", 4)),
                     session_gap_minutes=int(getattr(ext, "session_gap_minutes", 120)),
                     chunk_min_tokens=int(getattr(ext, "chunk_min_tokens", 1000)),

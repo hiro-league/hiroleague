@@ -94,7 +94,10 @@ _DDL = [
         channel_id       INTEGER PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
         last_ingested_id TEXT NOT NULL DEFAULT '',
         last_ingested_at TEXT NOT NULL DEFAULT '',
-        updated_at       TEXT NOT NULL DEFAULT ''
+        updated_at       TEXT NOT NULL DEFAULT '',
+        -- Ground B: the window that keeps failing (its watermark id) and its failed tries; skipped after the last
+        failing_window   TEXT NOT NULL DEFAULT '',
+        failed_tries     INTEGER NOT NULL DEFAULT 0
     )
     """,
     # Hiro Row 1 - Mind A, plain reminders: what each person asked Hiro to remind them of (``domain/reminders.py``).
@@ -307,6 +310,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "updated_at",       "TEXT NOT NULL DEFAULT ''"),
+    ("memory_ingest_cursors", "failing_window",   "TEXT NOT NULL DEFAULT ''"),
+    ("memory_ingest_cursors", "failed_tries",     "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"

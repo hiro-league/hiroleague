@@ -230,7 +230,17 @@ def _read_all_rows(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     with path.open(encoding="utf-8", errors="replace") as fh:
-        return _read_csv_rows(fh)
+        return _read_csv_rows(fh, fieldnames=_file_columns(fh))
+
+
+def _file_columns(fh: Any) -> list[str]:
+    """The file's own header when its first line is one, else the known columns: a file the ledger rolled over to
+    before its header was written there starts with a row, which must not be read as the header (and drop every row).
+    The file is left at its start; the header line itself is skipped by ``_shape_row``."""
+    first = fh.readline()
+    fh.seek(0)
+    cells = next(csv.reader([first.rstrip("\r\n")]), []) if first else []
+    return cells if cells[:1] == ["ts"] else list(GRAPH_LEDGER_COLUMNS)
 
 
 def _read_rows_from_offset(path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
@@ -238,12 +248,17 @@ def _read_rows_from_offset(path: Path, offset: int) -> tuple[list[dict[str, Any]
         return [], 0
     try:
         with path.open(encoding="utf-8", errors="replace") as fh:
-            fh.seek(max(0, offset))
+            columns = _file_columns(fh)
+            # A file smaller than the place last read is a new one the ledger rolled over to: read it from its start
+            size = os.fstat(fh.fileno()).st_size
+            fh.seek(0 if offset > size else max(0, offset))
             chunk = fh.read()
             new_offset = fh.tell()
-    except OSError:
+    except OSError as exc:
+        log.warning("Graph Runs: the ledger couldn't be read; the next poll tries again", path=str(path),
+                    error=str(exc))
         return [], offset
-    rows = _read_csv_rows(io.StringIO(chunk), fieldnames=GRAPH_LEDGER_COLUMNS) if chunk else []
+    rows = _read_csv_rows(io.StringIO(chunk), fieldnames=columns) if chunk else []
     return rows, new_offset
 
 

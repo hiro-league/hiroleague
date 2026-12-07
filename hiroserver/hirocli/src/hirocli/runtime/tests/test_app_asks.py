@@ -139,4 +139,5 @@ def test_hiro_reads_only_the_apps_approved_to_tell_it(tmp_path: Path) -> None:
     approvals.write(tmp_path, told, [ApprovedItem(permission=HIRO_TELL)])
     silent = add_paired_extension(tmp_path, name="train", public_key="k3", info={"name": "train"}).extension_id
     approvals.write(tmp_path, silent, [])
-    assert _approved_to_tell(tmp_path, [old, told, silent, "gone"]) == {old, told}
+    live = {eid: {"name": n} for eid, n in [(old, "home"), (told, "net"), (silent, "train"), ("gone", "gone")]}
+    assert _approved_to_tell(tmp_path, live, None) == {old: "", told: ""}  # no line approved: none to read

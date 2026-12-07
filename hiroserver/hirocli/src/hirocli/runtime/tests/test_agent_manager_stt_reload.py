@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from typing import Any
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -69,6 +70,8 @@ def _make_agent_manager(workspace_path: Path) -> AgentManager:
     mgr._lc_agent_tools = None
     mgr._stt = _stt_double("initial")
     mgr._memory = None
+    mgr._retiring = set()
+    mgr._stopped = asyncio.Event()
     mgr._vision = None
     mgr._credentials = None
     mgr._checkpointer = None
@@ -418,3 +421,142 @@ async def test_unrelated_preference_change_does_not_reload_stt_or_memory(
         assert mgr._memory is initial_memory
     finally:
         reactor.close()
+
+
+# -- memory through a settings change and a stop (Ground B) ----------------------------------------------------------
+
+
+class _ClosingMemory:
+    """A memory double that records its close and the limit it was given; ``hold`` keeps a save running."""
+
+    def __init__(self, tag: str) -> None:
+        self.tag = tag
+        self.closed_with: list[float | None] = []
+        self.hold: asyncio.Event | None = None
+        self.saves_in_progress = 0
+
+    async def close(self, *, wait_s: float | None = None) -> int:
+        if self.hold is not None:
+            await self.hold.wait()
+        self.closed_with.append(wait_s)
+        return 0
+
+
+@pytest.mark.asyncio
+async def test_a_memory_change_builds_the_new_memory_before_the_old_one_closes(tmp_path: Path) -> None:
+    mgr = _make_agent_manager(tmp_path)
+    old, new = _ClosingMemory("old"), _ClosingMemory("new")
+    old.hold = asyncio.Event()  # a save still running in the old memory
+    mgr._memory = old
+    with patch("hirocli.services.memory.create_memory_service", return_value=new):
+        assert await mgr._attach_new_memory_service(context="test")
+    # New turns already save to the new memory; the old one closes only once its save is done
+    assert mgr._memory is new and mgr._graph.services.memory is new
+    assert old in mgr._retiring and old.closed_with == []
+    old.hold.set()
+    await _until(lambda: old not in mgr._retiring)
+    assert old.closed_with == [None]  # as long as its saves take
+
+
+@pytest.mark.asyncio
+async def test_a_memory_that_cant_be_built_leaves_the_one_in_use(tmp_path: Path) -> None:
+    mgr = _make_agent_manager(tmp_path)
+    old = _ClosingMemory("old")
+    mgr._memory = old
+    mgr._graph.services.memory = old
+    with patch("hirocli.services.memory.create_memory_service", side_effect=ValueError("no embedding key")):
+        assert not await mgr._attach_new_memory_service(context="test")
+    assert mgr._memory is old and mgr._graph.services.memory is old and old.closed_with == []
+
+
+@pytest.mark.asyncio
+async def test_a_stop_closes_every_memory_within_its_limit(tmp_path: Path) -> None:
+    from hirocli.runtime.agent_manager import MEMORY_STOP_WAIT_S
+
+    mgr = _make_agent_manager(tmp_path)
+    current, retiring = _ClosingMemory("current"), _ClosingMemory("retiring")
+    mgr._memory = current
+    mgr._retiring.add(retiring)
+    mgr._ctx.memory_service = current
+    await mgr._close_memories_at_stop()
+    assert current.closed_with == [MEMORY_STOP_WAIT_S] and retiring.closed_with == [MEMORY_STOP_WAIT_S]
+    assert mgr._memory is None and mgr._ctx.memory_service is None
+
+
+class _GraphSavingSlowly:
+    """A graph whose saves take a moment; it says whether it was closed with a save still running."""
+
+    observability = "ledger"
+
+    def __init__(self) -> None:
+        self.saving = 0
+        self.saved = 0
+        self.closed = False
+        self.closed_under_a_save = False
+
+    async def ingest_chunks(self, episodes: Any, *, source_role: str, group_id: str, **kwargs: Any) -> Any:
+        self.saving += 1
+        try:
+            await asyncio.sleep(0.03)
+            self.saved += 1
+            return SimpleNamespace(edges_total=1, entities_total=0, tokens_input=0, tokens_output=0)
+        finally:
+            self.saving -= 1
+
+    async def close(self) -> None:
+        self.closed_under_a_save = self.saving > 0
+        self.closed = True
+
+
+async def _turn_saves(mgr: AgentManager, i: int) -> None:
+    """What a turn's memory step does: save to the memory in use now."""
+    memory = mgr._graph.services.memory
+    assert memory is not None  # memory is never off while it changes
+    await memory.add(f"turn {i}", user_id=1, run_id=f"r{i}", character_id="hiro", metadata={"message_id": f"m{i}"})
+
+
+@pytest.mark.asyncio
+async def test_a_memory_setting_changed_again_and_again_while_saves_run_fails_no_save(tmp_path: Path) -> None:
+    from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
+
+    mgr = _make_agent_manager(tmp_path)
+    graphs = [_GraphSavingSlowly() for _ in range(15)]
+    memories = [GraphitiConversationMemory(g) for g in graphs]
+    mgr._memory = memories[0]
+    mgr._graph.services.memory = memories[0]
+
+    async def changes() -> None:
+        for memory in memories[1:]:
+            with patch("hirocli.services.memory.create_memory_service", return_value=memory):
+                assert await mgr._attach_new_memory_service(context="test")
+            await asyncio.sleep(0.01)
+
+    async def turns() -> None:
+        saves = []
+        for i in range(150):
+            saves.append(asyncio.create_task(_turn_saves(mgr, i)))
+            await asyncio.sleep(0.001)
+        await asyncio.gather(*saves)  # one save refused on a closing memory would raise here
+
+    await asyncio.gather(changes(), turns())
+    await _until(lambda: not mgr._retiring)
+    assert sum(g.saved for g in graphs) == 150
+    assert all(g.closed and not g.closed_under_a_save for g in graphs[:-1])  # each closed once its saves were done
+    assert not graphs[-1].closed and mgr._memory is memories[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_saves_lets_each_save_finish_before_its_memory_closes(tmp_path: Path) -> None:
+    from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
+
+    mgr = _make_agent_manager(tmp_path)
+    graph = _GraphSavingSlowly()
+    memory = GraphitiConversationMemory(graph)
+    mgr._memory = memory
+    mgr._graph.services.memory = memory
+    mgr._ctx.memory_service = memory
+    saves = [asyncio.create_task(_turn_saves(mgr, i)) for i in range(20)]
+    await asyncio.sleep(0)
+    await mgr._close_memories_at_stop()
+    assert graph.saved == 20 and graph.closed and not graph.closed_under_a_save  # each saved once, before the stop
+    await asyncio.gather(*saves)

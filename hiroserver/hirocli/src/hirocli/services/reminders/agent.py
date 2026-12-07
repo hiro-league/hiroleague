@@ -165,7 +165,7 @@ def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> tuple[An
     from ...domain.preferences import resolve_job_model
     from ...domain.workspace import workspace_id_for_path
     from ...runtime.preferences_runtime import preferences_runtime_for
-    from ..ai_ask.gate import chat_model_for
+    from ..ai_ask import backups
     from ..ai_ask.usage import JobLimits
 
     wid = workspace_id_for_path(workspace_path)
@@ -181,17 +181,21 @@ def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> tuple[An
             raise ReminderAgentError(f"Reminders wait: the reminder agent's AI limit is used ({limits.words()}).")
         raise ReminderAgentError("Reminders are off: the reminder agent has no AI profile whose provider is set up.")
     try:
-        model = chat_model_for(workspace_path, resolved, "reminders", workspace_id=wid, credential_store=store)
+        # The profile's backups follow its model, each try within its share of the turn's clock (Ground B)
+        tries = backups.job_tries(workspace_path, resolved, "reminders", prefs=prefs, credential_store=store,
+                                  workspace_id=wid)
     except ValueError as exc:
         log.warning("⚠️ Reminders: the reminder agent's model can't be built", model=resolved.model_id,
                     profile=resolved.profile_id, error=str(exc))
         raise ReminderAgentError("Reminders are off: the reminder agent's model can't be used.") from exc
     # The answer's form reaches the model with the call, so the prompt doesn't list it; JSON mode (DeepSeek thinking)
-    # never sends it, so it is said in the text there, as the AI ask does
+    # never sends it, so it is said in the text there, as the AI ask does (for every try, when one of them needs it)
     form = ""
-    if structured_output_method(model) == "json_mode":
+    if any(structured_output_method(t.model) == "json_mode" for t in tries):
         form = f"\n\nAnswer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
-    return with_structured_output_compat(model, schema, include_raw=True), resolved.model_id, form
+    model = backups.WithBackups(tries, limited=backups.limits_of(workspace_path, "reminders"),
+                                what="the reminder agent")
+    return model.map(lambda m: with_structured_output_compat(m, schema, include_raw=True)), resolved.model_id, form
 
 
 def _parsed(result: Any, schema: type[Answer]) -> Answer:

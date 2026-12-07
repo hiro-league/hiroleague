@@ -342,7 +342,7 @@ async def _main(
     log.info(f"✅ Loaded Tool Definitions: ({len(tool_registry.names())})")
 
     # --- Wire agent ---
-    from hirocli.runtime.agent_manager import AgentManager
+    from hirocli.runtime.agent_manager import MEMORY_STOP_WAIT_S, AgentManager
 
     # Phase 7b step 5: no TTS service to load — voice replies use voice profiles (services/voice).
     agent_manager = AgentManager(
@@ -437,6 +437,9 @@ async def _main(
     )
 
     await stop_event.wait()
+    # Hiro's memory saves in progress get their time before the parts are cancelled (Ground B; every part's own stop
+    # is phase 12's)
+    await agent_manager.wait_stopped(MEMORY_STOP_WAIT_S + 5)
     await asyncio.sleep(1.5)
     server_task.cancel()
     try:

@@ -203,6 +203,60 @@ async def test_a_limit_reached_in_the_middle_leaves_the_window_to_retry(tmp_path
     assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""
 
 
+class _AlwaysFails(_FakeMemory):
+    async def add(self, content, **kw):
+        self.calls.append({"body": content, "meta": kw.get("metadata")})
+        if "bad" in content:
+            raise ValueError("the extraction answer can't be read")
+        return SimpleNamespace(stored_count=1)
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_always_fails_is_tried_a_few_times_then_skipped(tmp_path) -> None:
+    # Ground B: one bad window stopped its conversation's memory for good, and paid its extraction on every turn
+    from hirocli.services.memory.windowed_ingest import MAX_WINDOW_TRIES
+
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="C", character_id="agent-a")
+    _msg(tmp_path, ch.id, "u1", "user", "a bad message", "2026-07-01T09:00:00+00:00")
+    _msg(tmp_path, ch.id, "a1", "agent", "hi", "2026-07-01T09:00:05+00:00")
+    advance_cursor(tmp_path, ch.id, last_ingested_id="", last_ingested_at="")
+    mem = _AlwaysFails()
+    for _ in range(MAX_WINDOW_TRIES - 1):
+        with pytest.raises(ValueError):
+            await _ingest(mem, tmp_path, ch.id, n=1)
+        assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # unmoved: tried again
+    await _ingest(mem, tmp_path, ch.id, n=1)  # the last try: skipped, not raised
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == "u1"
+    assert len(mem.calls) == MAX_WINDOW_TRIES  # paid once per try, never more
+
+    # The conversation's next window is remembered
+    _msg(tmp_path, ch.id, "u2", "user", "a good one", "2026-07-01T09:01:00+00:00")
+    _msg(tmp_path, ch.id, "a2", "agent", "ok", "2026-07-01T09:01:05+00:00")
+    result = await _ingest(mem, tmp_path, ch.id, n=1)
+    assert result.facts == 1 and get_cursor(tmp_path, ch.id)["last_ingested_id"] == "u2"
+
+
+@pytest.mark.asyncio
+async def test_a_memory_closing_under_a_save_is_no_failed_try(tmp_path) -> None:
+    from hiro_memory.conversation.results import MemoryClosed
+
+    from hirocli.domain.memory_ingest_cursor import count_window_failure
+
+    class _Closing(_FakeMemory):
+        async def add(self, content, **kw):
+            raise MemoryClosed("closing")
+
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="C", character_id="agent-a")
+    _msg(tmp_path, ch.id, "u1", "user", "hello", "2026-07-01T09:00:00+00:00")
+    advance_cursor(tmp_path, ch.id, last_ingested_id="", last_ingested_at="")
+    with pytest.raises(MemoryClosed):
+        await _ingest(_Closing(), tmp_path, ch.id, n=1, reply_id="a1", reply_text="hi",
+                      reply_at="2026-07-01T09:00:05+00:00")
+    assert count_window_failure(tmp_path, ch.id, "u1") == 1  # the closing counted nothing before this
+
+
 # -- with one turn at a time (Hiro Row 1 - Ground, phase 2) ----------------------------------------------------------
 # A message is saved when it arrives and waits its turn, and the memory step runs after its turn: so messages that
 # arrive while Hiro answers are saved before that answer, and a conversation's passes may overlap.

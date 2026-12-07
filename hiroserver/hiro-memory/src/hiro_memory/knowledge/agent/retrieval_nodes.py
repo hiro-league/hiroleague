@@ -320,7 +320,9 @@ class KnowledgeRetrievalNodes(LedgerNodeGroup):
                     write_trace_sidecar,
                 )
 
-                write_trace_sidecar(
+                # A file write: off the loop (Ground B)
+                await asyncio.to_thread(
+                    write_trace_sidecar,
                     graph.workspace_path,
                     run_id=entry.run_id,
                     step_index=entry.step_index,

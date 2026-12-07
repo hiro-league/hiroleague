@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ import pytest
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.logging_foundation.line import ATTRIBUTES
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -25,8 +27,9 @@ from hirocli.domain.data_store import ensure_data_db, get_default_user_id
 from hirocli.domain.preferences import load_preferences
 from hirocli.domain.preferences.resolvers import ResolvedModel
 from hirocli.runtime import agent_manager as am
-from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
-from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED, GRAPH_RUN_FAILED
+from hirocli.runtime import loop_sentinel
+from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig, history_repair
+from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED, GRAPH_RUN_COMPLETED, GRAPH_RUN_FAILED
 from hirocli.runtime.agent_graph.nodes.llm import LAST_ANSWER_FALLBACK
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import (
@@ -121,6 +124,10 @@ async def test_a_turn_that_keeps_calling_tools_ends_at_the_cap_with_a_reply(tmp_
     line = _lines(caplog, "AGENT.GRAPH", "Turn reached its cap of 2 tool rounds")
     assert len(line) == 1 and line[0].levelno == logging.WARNING
     assert getattr(line[0], ATTRIBUTES)["cap"] == 2 and getattr(line[0], ATTRIBUTES)["rounds"] == 2
+    # The tool the last answer still asked for is named (Ground B): it was dropped, not run
+    dropped = _lines(caplog, "AGENT.GRAPH", "Last answer still asked for echo_tool")
+    assert len(dropped) == 1 and dropped[0].levelno == logging.WARNING
+    assert getattr(dropped[0], ATTRIBUTES)["asked_tools"] == ["echo_tool"]
 
 
 @pytest.mark.asyncio
@@ -279,12 +286,183 @@ async def test_the_time_limit_stops_counting_once_the_reply_is_out(tmp_path: Pat
     assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
 
 
+async def _voice_never_ends(*_a: Any, **_k: Any) -> Any:
+    await asyncio.sleep(3600)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_after_reply_limit(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    # Ground B: the voice runs after the reply, outside the turn's limit, but its conversation waits no longer than
+    # the after-reply limit; the text reply stands and the turn ends completed.
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
+
+    voice = SimpleNamespace(profile=SimpleNamespace(label="Voice", model="m", provider="p", model_name="m", voice="v"),
+                            profile_id="voice-1")
+    monkeypatch.setattr(TTSNodes, "_voice_for", lambda self, character_id: voice)
+    monkeypatch.setattr("hirocli.services.voice.engine.synthesize", _voice_never_ends)
+    compiled, _, graph = _build(tmp_path, ScriptedChatModel(responses=[ai_text("hello"), ai_text("again")]), tools=(),
+                                checkpointer=InMemorySaver())
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=0.4)
+    asks_voice = _inbound("hi")
+    asks_voice.routing.metadata["request_voice_reply"] = True
+
+    started = asyncio.get_running_loop().time()
+    await mgr._handle_inner(asks_voice, inbound_pk=None)
+    took = asyncio.get_running_loop().time() - started
+
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["hello"]
+    assert not subscriber.payloads(GRAPH_RUN_FAILED)
+    assert [p["reply_id"] for p in subscriber.payloads(GRAPH_RUN_COMPLETED)] == [
+        subscriber.payloads(GRAPH_REPLY_COMPLETED)[0]["reply_id"]]
+    assert took < 0.4 * (1 + am.AFTER_REPLY_SHARE) + 1.0  # the voice's hour never held the conversation
+    line = _lines(caplog, "AGENT", "Voice reply dropped at the after-reply limit")
+    assert len(line) == 1 and line[0].levelno == logging.WARNING
+    assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
+
+    # The conversation's next turn answers, from the history the cut turn left
+    state = await compiled.aget_state({"configurable": {"thread_id": "t-1"}})
+    assert not state.next  # the cut voice step is not left to run again before the next message
+    subscriber.events.clear()
+    await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["again"]
+
+
+class HangingModel(ScriptedChatModel):
+    """A provider that never answers (its own timeout is minutes away)."""
+
+    async def _agenerate(self, *a: Any, **k: Any) -> Any:
+        await asyncio.sleep(3600)
+
+
+class FailingModel(ScriptedChatModel):
+    async def _agenerate(self, *a: Any, **k: Any) -> Any:
+        raise ConnectionError("provider down")
+
+
+def _backups(*models: Any) -> Any:
+    from hirocli.services.ai_ask.backups import Try, WithBackups
+
+    return WithBackups([Try(f"p{i}", f"Profile {i}", f"fake:m{i}", "api", None, m) for i, m in enumerate(models)])
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_first_model_hangs_is_answered_by_the_backup_inside_the_limit(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    # Ground B: one slow provider waited out its own timeout and retries, and the person read "took too long"
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    model = _backups(HangingModel(responses=[ai_text("never")]), ScriptedChatModel(responses=[ai_text("from the backup")]))
+    compiled, sink, graph = _build(tmp_path, model, tools=(), checkpointer=InMemorySaver())
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=1.0)
+
+    await mgr._handle_inner(_inbound("hi"), inbound_pk=None)
+
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["from the backup"]
+    assert not subscriber.payloads(GRAPH_RUN_FAILED)
+    assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
+    assert (sink.row("call_model") or {}).get("model") == "fake:m1"  # Graph Runs names the model that answered
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_every_model_fails_tells_the_person_at_once(tmp_path: Path, monkeypatch) -> None:
+    model = _backups(FailingModel(responses=[ai_text("x")]), FailingModel(responses=[ai_text("x")]))
+    compiled, _, graph = _build(tmp_path, model, tools=(), checkpointer=InMemorySaver())
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
+
+    started = asyncio.get_running_loop().time()
+    await mgr._handle_inner(_inbound("hi"), inbound_pk=None)
+
+    assert asyncio.get_running_loop().time() - started < 5  # no hang toward the 30 s limit
+    failed = subscriber.payloads(GRAPH_RUN_FAILED)
+    assert failed and failed[-1]["code"] != "time_limit"
+
+
+class CountingTool:
+    """A tool that never answers, counting its runs (a turn cut during it must not run it again)."""
+
+    def __init__(self) -> None:
+        self.runs = 0
+        self.started = asyncio.Event()
+
+        @tool
+        async def lights(room: str) -> str:
+            """Turn on a room's lights (test)."""
+            self.runs += 1
+            self.started.set()
+            await asyncio.sleep(3600)
+            return room
+
+        self.tool = lights
+
+
+@pytest.mark.asyncio
+async def test_a_turn_cut_during_a_tool_call_leaves_the_next_turn_whole(tmp_path: Path, monkeypatch, caplog) -> None:
+    # Ground B: a stop or a crash during a tool round left the call with no result, and its step pending: providers
+    # refused the next turns, and LangGraph ran the cut tool again before the next message.
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    lights = CountingTool()
+    model = RecordingChatModel(responses=[ai_tool_call("lights", {"room": "hall"}), ai_text("the lights may be on")])
+    compiled, _, graph = _build(tmp_path, model, tools=(lights.tool,), checkpointer=InMemorySaver())
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
+    monkeypatch.setattr(am, "tools_offered", lambda *a: ["lights"])
+
+    # The core stops while the tool runs: the turn's task is cancelled, nothing closes the history
+    turn = asyncio.create_task(mgr._handle_inner(_inbound(), inbound_pk=None))
+    await lights.started.wait()
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    cut = await compiled.aget_state({"configurable": {"thread_id": "t-1"}})
+    assert _unanswered_tool_calls(cut.values["messages"]) and cut.next
+
+    subscriber.events.clear()
+    await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
+
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["the lights may be on"]
+    assert lights.runs == 1  # never run again
+    # The model read the cut call's result, saying it may have run
+    sent = model.sent[-1]
+    results = [m for m in sent if isinstance(m, ToolMessage)]
+    assert [r.content for r in results] == [history_repair.CUT_TOOL_RESULT]
+    line = _lines(caplog, "AGENT", "History repaired before the turn")
+    assert len(line) == 1 and line[0].levelno == logging.WARNING
+    assert getattr(line[0], ATTRIBUTES)["open_calls"] == ["lights"]
+
+
+def test_an_open_call_in_the_middle_of_the_history_is_closed_in_its_place() -> None:
+    # Mind A writes Hiro's own sent message after the turn; a call cut before it is no longer the last message
+    call = {"name": "lights", "args": {}, "id": "c1", "type": "tool_call"}
+    history = [HumanMessage("q"), AIMessage(content="", tool_calls=[call]), AIMessage("Joe is home")]
+    fixed = history_repair.repaired_history(history)
+    assert fixed is not None
+    assert [type(m).__name__ for m in fixed] == ["HumanMessage", "AIMessage", "ToolMessage", "AIMessage"]
+    assert fixed[2].tool_call_id == "c1" and fixed[2].content == history_repair.CUT_TOOL_RESULT
+    assert history_repair.repaired_history(fixed) is None  # whole: nothing to do
+    assert history_repair.repaired_history([HumanMessage("q"), AIMessage("a")]) is None
+
+
+def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    ctx = SimpleNamespace(workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
+    mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=FakeSubscriber(), enqueue_outbound=_dropped))
+    limit_ms = 120_000
+    mgr._warn_if_slow(_inbound(), "Owner", int(limit_ms * am.SLOW_REPLY_SHARE) - 1, 120)
+    assert not _lines(caplog, "AGENT", "Reply was slow")
+    mgr._warn_if_slow(_inbound(), "Owner", int(limit_ms * am.SLOW_REPLY_SHARE) + 500, 120)
+    (line,) = _lines(caplog, "AGENT", "Reply was slow")
+    assert line.levelno == logging.WARNING
+    assert getattr(line, ATTRIBUTES)["elapsed_ms"] == int(limit_ms * am.SLOW_REPLY_SHARE) + 500
+
+
 def test_the_history_closing_after_a_time_limit() -> None:
     call = {"name": "lights", "args": {}, "id": "c1", "type": "tool_call"}
     # Stopped while a tool ran: its call gets a result, then the words.
     closing = am._time_limit_closing([HumanMessage("q"), AIMessage(content="", tool_calls=[call])])
     assert isinstance(closing[0], ToolMessage) and closing[0].tool_call_id == "c1"
-    assert closing[0].content == am.TIME_LIMIT_TOOL_RESULT and closing[-1].content == am.TIME_LIMIT_WORDS
+    assert closing[0].content == history_repair.CUT_TOOL_RESULT and closing[-1].content == am.TIME_LIMIT_WORDS
     # Stopped while the model answered (after the question, or after a round of tools): the words only.
     assert [m.content for m in am._time_limit_closing([HumanMessage("q")])] == [am.TIME_LIMIT_WORDS]
     assert len(am._time_limit_closing([ToolMessage("r", tool_call_id="c1")])) == 1
@@ -320,3 +498,65 @@ async def test_a_chat_turn_whose_profiles_are_at_their_limit_tells_the_person(tm
     line = _lines(caplog, "AGENT", "Fallback reply enqueued")
     assert len(line) == 1 and line[0].levelno == logging.INFO
     assert getattr(line[0], ATTRIBUTES)["passed_over"] == ["Main: its $1 for today is used (again after midnight)"]
+
+
+# ---------------------------------------------------------------------------
+# Under load (Ground B's stress cases)
+# ---------------------------------------------------------------------------
+
+
+class EchoingModel(ScriptedChatModel):
+    """Answers each conversation with its own words; slow for a message that says "slow" (a provider slow for one
+    conversation)."""
+
+    async def _agenerate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
+        asked = next(str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage))
+        if "slow" in asked:
+            await asyncio.sleep(3)
+        return ChatResult(generations=[ChatGeneration(message=ai_text(f"re: {asked}"))])
+
+
+def _inbound_as(msg_id: str, text: str) -> UnifiedMessage:
+    return UnifiedMessage(
+        routing=MessageRouting(id=msg_id, channel="devices", direction="inbound", sender_id=f"u-{msg_id}"),
+        content=[ContentItem(content_type="text", body=text)],
+    )
+
+
+@pytest.mark.asyncio
+async def test_many_conversations_at_once_dont_wait_for_one_slow_provider_and_the_loop_never_stalls(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="RUNTIME.LOOP")
+    compiled, _, graph = _build(tmp_path, EchoingModel(responses=[ai_text("x")]), tools=(), memory=FakeMemory(),
+                                checkpointer=InMemorySaver())
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
+    user = get_default_user_id(tmp_path)
+    # Each message its own conversation: its own thread and channel
+    monkeypatch.setattr(mgr, "_resolve_thread_character",
+                        lambda msg: (f"t-{msg.routing.id}", int(msg.routing.id.removeprefix("in-")), "hiro", user))
+    loop = asyncio.get_running_loop()
+    replied_at: dict[str, float] = {}
+    keep = subscriber.dispatch
+
+    async def dispatch(msg: Any, event_name: str, payload: dict[str, Any]) -> None:
+        if event_name == GRAPH_REPLY_COMPLETED:
+            replied_at[msg.routing.id] = loop.time()
+        await keep(msg, event_name, payload)
+
+    subscriber.dispatch = dispatch  # type: ignore[method-assign]
+    sentinel = asyncio.create_task(loop_sentinel.run_loop_stall_sentinel(warn_s=0.5, every_s=0.05, sample_s=0.1))
+    messages = [_inbound_as(f"in-{i}", "slow please" if i == 1 else f"conversation {i}") for i in range(1, 13)]
+
+    await asyncio.gather(*(mgr._handle_inner(m, inbound_pk=None) for m in messages))
+    sentinel.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sentinel
+
+    assert sorted(replied_at) == sorted(m.routing.id for m in messages)
+    fast = max(t for msg_id, t in replied_at.items() if msg_id != "in-1")
+    assert fast < replied_at["in-1"] - 1.5  # every other conversation answered long before the slow one
+    replies = [p["reply_text"] for p in subscriber.payloads(GRAPH_REPLY_COMPLETED)]
+    assert all(any(f"conversation {i}" in r for r in replies) for i in range(2, 13))  # each its own reply
+    stalls = [r.getMessage() for r in caplog.records if r.name == "RUNTIME.LOOP" and r.levelno == logging.WARNING]
+    assert not [s for s in stalls if "agent_" in s or "memory" in s]  # nothing in the turn's or memory's code held it

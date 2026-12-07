@@ -20,12 +20,19 @@ from typing import Any
 from hiro_commons.log import Logger
 from hiro_commons.one_at_a_time import OneAtATime
 
-from hirocli.domain.memory_ingest_cursor import advance_cursor, get_cursor
+from hirocli.domain.memory_ingest_cursor import advance_cursor, count_window_failure, get_cursor
 from hirocli.domain.message_store import FAILED, list_messages
+from hirocli.services.ai_ask.gate import GateLimitReached
 
+from hiro_memory.conversation.results import MemoryClosed
 from hiro_memory.conversation.windowing import WinTurn, plan_windows
+from hiro_memory.ledger import record_child
 
 log = Logger.get("SVC.MEMORY.WINDOWED_INGEST")
+
+# A window whose save keeps failing is tried this many times (each try pays its AI extraction), then skipped: its
+# conversation's later windows are remembered (Ground B; before, one bad window stopped the conversation's memory).
+MAX_WINDOW_TRIES = 3
 
 # A conversation's windows are ingested one pass at a time: the memory step runs after its turn, so two of one
 # conversation's passes (two turns, or a turn and the idle sweep) could read the same pending turns and ingest a window
@@ -192,7 +199,7 @@ async def _ingest_pending_windows(
     force_flush: bool,
     current_message_id: str,
 ) -> WindowIngestResult:
-    cursor = get_cursor(workspace_path, channel_id)
+    cursor = await asyncio.to_thread(get_cursor, workspace_path, channel_id)
 
     # First-ever watermark for this conversation. Decision A is "don't back-fill an EXISTING
     # conversation's old history" — NOT "skip the current turn". So pin the watermark to the message
@@ -210,7 +217,8 @@ async def _ingest_pending_windows(
         prior = rows[at - 1] if at >= 1 else None
         wm_id = str(prior.get("external_id") or "") if prior else ""
         wm_at = str(prior.get("created_at") or "") if prior else ""
-        advance_cursor(workspace_path, channel_id, last_ingested_id=wm_id, last_ingested_at=wm_at)
+        await asyncio.to_thread(advance_cursor, workspace_path, channel_id, last_ingested_id=wm_id,
+                                last_ingested_at=wm_at)
         cursor = {"last_ingested_id": wm_id, "last_ingested_at": wm_at}
         log.info(
             "🧭 memory windowing — first watermark · channel=%s · skip_prior_before=%s",
@@ -268,29 +276,36 @@ async def _ingest_pending_windows(
     triggers: list[str] = []
     last_index = len(windows) - 1
     for index, window in enumerate(windows):
-        result = await memory.add(
-            window.body,
-            user_id=user_id,
-            run_id=run_id,
-            character_id=character_id,
-            metadata={
-                # Provenance anchor = the window's last user message id (episode uuid == point_id).
-                "message_id": window.episode_uuid,
-                # Last-turn time drives valid_at / cross-window supersession (see design § temporal).
-                "timestamp": window.reference_time,
-                # Body is a pre-rendered two-speaker transcript → don't re-prefix a speaker.
-                "prerendered": True,
-                "source": "conversation",
-                # Speaker names → bind {user}/{character} in the extraction clause so the extractor
-                # knows which labelled speaker is the human vs the assistant (roles are explicit).
-                "user_name": user_name,
-                "character_name": character_name,
-            },
-            ledger_sink=ledger_sink,
-            # Rebuild the Kuzu FTS index once, after the last window (avoids a checkpoint per window
-            # when a backlog flushes several at once).
-            rebuild_fts=(index == last_index),
-        )
+        try:
+            result = await memory.add(
+                window.body,
+                user_id=user_id,
+                run_id=run_id,
+                character_id=character_id,
+                metadata={
+                    # Provenance anchor = the window's last user message id (episode uuid == point_id).
+                    "message_id": window.episode_uuid,
+                    # Last-turn time drives valid_at / cross-window supersession (see design § temporal).
+                    "timestamp": window.reference_time,
+                    # Body is a pre-rendered two-speaker transcript → don't re-prefix a speaker.
+                    "prerendered": True,
+                    "source": "conversation",
+                    # Speaker names → bind {user}/{character} in the extraction clause so the extractor
+                    # knows which labelled speaker is the human vs the assistant (roles are explicit).
+                    "user_name": user_name,
+                    "character_name": character_name,
+                },
+                ledger_sink=ledger_sink,
+                # Rebuild the Kuzu FTS index once, after the last window (avoids a checkpoint per window
+                # when a backlog flushes several at once).
+                rebuild_fts=(index == last_index),
+            )
+        except (MemoryClosed, GateLimitReached):
+            raise  # not the window's fault: it waits, unmoved and uncounted, for the next memory or a freed limit
+        except Exception as exc:
+            if not await _skip_after_last_try(workspace_path, channel_id, window, exc):
+                raise  # its place unmoved: tried again by the next turn or the idle sweep
+            continue
         window_facts = int(getattr(result, "stored_count", 0) or 0)
         total_facts += window_facts
         triggers.append(window.trigger)
@@ -304,13 +319,49 @@ async def _ingest_pending_windows(
             window_facts,
         )
         # Advance only AFTER a window is ingested → a crash never skips a window.
-        advance_cursor(
+        await asyncio.to_thread(
+            advance_cursor,
             workspace_path,
             channel_id,
             last_ingested_id=window.watermark_id,
             last_ingested_at=window.watermark_at,
         )
     return WindowIngestResult(facts=total_facts, triggers=tuple(triggers))
+
+
+async def _skip_after_last_try(workspace_path: Path, channel_id: int, window: Any, exc: BaseException) -> bool:
+    """Count the window's failed try; after ``MAX_WINDOW_TRIES`` its place moves past it, it is shown skipped in
+    Graph Runs (under the turn whose save tried it) and said in the log, and True is returned. Before that, False:
+    the caller fails the save and the window is tried again (each try pays its AI extraction once)."""
+    tries = await asyncio.to_thread(count_window_failure, workspace_path, channel_id, window.watermark_id)
+    if tries < MAX_WINDOW_TRIES:
+        log.warning(
+            "⚠️ memory window failed — try %d of %d · ch=%s",
+            tries, MAX_WINDOW_TRIES, channel_id,
+            window=window.watermark_id, error_type=type(exc).__name__, error=str(exc),
+        )
+        return False
+    await asyncio.to_thread(
+        advance_cursor,
+        workspace_path,
+        channel_id,
+        last_ingested_id=window.watermark_id,
+        last_ingested_at=window.watermark_at,
+    )
+    record_child(
+        node="memory_window",
+        status="error",
+        output=f"skipped after {tries} failed tries: {type(exc).__name__}",
+        decision=("skipped", "failed_tries"),
+        fail={"code": "window_skipped", "message": str(exc), "decision": "skipped"},
+    )
+    log.warning(
+        "⚠️ memory window skipped after %d failed tries — its facts aren't remembered · ch=%s",
+        tries, channel_id,
+        window=window.watermark_id, exchanges=window.exchange_count, error_type=type(exc).__name__,
+        error=str(exc),
+    )
+    return True
 
 
 async def sweep_idle_conversations(
@@ -331,31 +382,30 @@ async def sweep_idle_conversations(
     reply to splice; ``force_flush=True`` pushes the trailing partial window out. Returns total
     facts stored. Per-channel failures are logged and skipped — one bad channel never aborts the
     sweep."""
-    from hirocli.domain.character import get_character_name
     from hirocli.domain.conversation_channel import _get_channel_by_id
-    from hirocli.domain.memory import resolve_memory_user_id, speaker_name
     from hirocli.domain.memory_ingest_cursor import list_idle_pending_channels
 
     cutoff = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(hours=max(1, int(idle_flush_hours)))
-    channel_ids = list_idle_pending_channels(workspace_path, idle_before=cutoff.isoformat())
+    # Database reads off the loop (Ground B), as the message store's are
+    channel_ids = await asyncio.to_thread(list_idle_pending_channels, workspace_path, idle_before=cutoff.isoformat())
     total_facts = 0
     for channel_id in channel_ids:
-        channel = _get_channel_by_id(workspace_path, channel_id)
+        channel = await asyncio.to_thread(_get_channel_by_id, workspace_path, channel_id)
         if channel is None:
             continue
         try:
+            memory_user_id, person_name, character_name = await asyncio.to_thread(
+                _speakers, workspace_path, channel, user_name)
             total_facts += (await ingest_pending_windows(
                 memory,
                 workspace_path=workspace_path,
                 channel_id=channel_id,
-                user_id=resolve_memory_user_id(
-                    data_user_id=channel.user_id, workspace_path=workspace_path
-                ),
+                user_id=memory_user_id,
                 run_id=str(channel_id),
                 character_id=channel.character_id,
                 # Each conversation's own person (Permissions phase 3): the owner keeps the preference
-                user_name=speaker_name(workspace_path, channel.user_id, user_name),
-                character_name=get_character_name(workspace_path, channel.character_id),
+                user_name=person_name,
+                character_name=character_name,
                 window_turns=window_turns,
                 session_gap_minutes=session_gap_minutes,
                 chunk_min_tokens=chunk_min_tokens,
@@ -376,6 +426,18 @@ async def sweep_idle_conversations(
             total_facts,
         )
     return total_facts
+
+
+def _speakers(workspace_path: Path, channel: Any, preferred_user_name: str) -> tuple[int, str, str]:
+    """A conversation's memory user, its person's name and its character's name (blocking: database reads)."""
+    from hirocli.domain.character import get_character_name
+    from hirocli.domain.memory import resolve_memory_user_id, speaker_name
+
+    return (
+        resolve_memory_user_id(data_user_id=channel.user_id, workspace_path=workspace_path),
+        speaker_name(workspace_path, channel.user_id, preferred_user_name),
+        get_character_name(workspace_path, channel.character_id),
+    )
 
 
 __all__ = ["WindowIngestResult", "ingest_pending_windows", "sweep_idle_conversations"]

@@ -8,6 +8,7 @@ cross-character enumeration, clear/delete delegation, and empty-input no-ops.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -376,3 +377,82 @@ async def test_close_delegates_to_graph_service() -> None:
 
 
 # --- create_memory_service factory (Phase 3: mem0 → Graphiti re-point) ---
+
+
+# -- closing never under a save (Ground B) ---------------------------------------------------------------------------
+
+
+class _SlowGraph(_FakeGraph):
+    """A graph whose save waits until the test lets it go; it records whether it was closed under one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = None
+        self.closed_under_a_save = False
+        self.saving = 0
+
+    async def ingest_chunks(self, episodes, *, source_role, group_id, **kwargs):
+        self.saving += 1
+        try:
+            await self.release.wait()
+            return await super().ingest_chunks(episodes, source_role=source_role, group_id=group_id, **kwargs)
+        finally:
+            self.saving -= 1
+
+    async def close(self):
+        self.closed_under_a_save = self.saving > 0
+        self.closed = True
+
+
+async def _save(memory):
+    return await memory.add("I like tea", user_id=1, run_id="r", character_id="hiro", metadata={"message_id": "m1"})
+
+
+@pytest.mark.asyncio
+async def test_close_waits_for_the_saves_in_progress() -> None:
+    graph = _SlowGraph()
+    graph.release = asyncio.Event()
+    memory = GraphitiConversationMemory(graph)
+    save = asyncio.create_task(_save(memory))
+    await asyncio.sleep(0)
+    assert memory.saves_in_progress == 1
+    closing = asyncio.create_task(memory.close())
+    await asyncio.sleep(0.05)
+    assert not graph.closed  # still waiting for the save
+    graph.release.set()
+    assert (await save).stored_count == 2
+    assert await closing == 0
+    assert graph.closed and not graph.closed_under_a_save
+
+
+@pytest.mark.asyncio
+async def test_a_save_asked_while_closing_is_refused_before_anything_is_written() -> None:
+    from hiro_memory.conversation.results import MemoryClosed
+
+    graph = _SlowGraph()
+    graph.release = asyncio.Event()
+    memory = GraphitiConversationMemory(graph)
+    first = asyncio.create_task(_save(memory))
+    await asyncio.sleep(0)
+    closing = asyncio.create_task(memory.close())
+    await asyncio.sleep(0)
+    with pytest.raises(MemoryClosed):
+        await _save(memory)
+    graph.release.set()
+    await first
+    await closing
+    assert len(graph.ingest_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_close_with_a_limit_closes_at_the_limit_and_names_the_saves_left() -> None:
+    graph = _SlowGraph()
+    graph.release = asyncio.Event()  # never set: a save that outlasts the stop
+    memory = GraphitiConversationMemory(graph)
+    save = asyncio.create_task(_save(memory))
+    await asyncio.sleep(0)
+    assert await memory.close(wait_s=0.1) == 1
+    assert graph.closed
+    save.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await save

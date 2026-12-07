@@ -19,12 +19,13 @@ through the injected :class:`GraphitiMemoryService`, keeping the brain rip-out-a
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
 
-from hiro_memory.conversation.results import MemoryAddResult
+from hiro_memory.conversation.results import MemoryAddResult, MemoryClosed
 
 # Conversation-memory partition helpers live in the shared group-ID policy module so every
 # vertical mints/validates group_ids through one closed grammar (docs/graph-group-policy-design.md).
@@ -124,6 +125,12 @@ class GraphitiConversationMemory:
         # writes (conversation-memory windowing: "attribute facts to the user only" on a two-speaker
         # window). "" ⇒ no clause (current behavior). The chat factory sets it; eval leaves it blank.
         self._extraction_instructions = extraction_instructions
+        # Saves in progress (Ground B): ``close`` waits for them, so a settings change or a stop never closes the graph
+        # under a write. No loop is touched here (the service is built in a thread); the event binds on first wait.
+        self._saves = 0
+        self._no_saves = asyncio.Event()
+        self._no_saves.set()
+        self._closing = False
 
     def _group_for(self, user_id: int, character_id: str) -> str:
         """The drawer this call writes/reads: the eval override when scoped, else the per-
@@ -156,10 +163,38 @@ class GraphitiConversationMemory:
         is immediately searchable — the right default for live chat (one turn, then recall). A
         BULK remember loop passes False per turn (avoiding a Kuzu checkpoint per episode, which
         deadlocks against a concurrent graph read) and calls :meth:`flush_search_index` once at
-        the end."""
+        the end.
+
+        A save is counted while it runs, and ``close`` waits for it; one asked of a memory that is closing raises
+        :class:`MemoryClosed` before anything is written (the caller's window waits for the memory that replaced it)."""
         text = str(content or "").strip()
         if not text:
             return MemoryAddResult(usage=None, stored_count=0)
+        if self._closing:
+            raise MemoryClosed("This memory is closing: the save goes to the memory that replaced it.")
+        self._saves += 1
+        self._no_saves.clear()
+        try:
+            return await self._add(text, user_id=user_id, run_id=run_id, character_id=character_id, metadata=metadata,
+                                   ledger_sink=ledger_sink, trace_label=trace_label, rebuild_fts=rebuild_fts)
+        finally:
+            self._saves -= 1
+            if self._saves == 0:
+                self._no_saves.set()
+
+    async def _add(
+        self,
+        text: str,
+        *,
+        user_id: int,
+        run_id: str,
+        character_id: str,
+        metadata: dict[str, Any] | None,
+        ledger_sink: "LedgerSink | None",
+        trace_label: str | None,
+        rebuild_fts: bool,
+    ) -> MemoryAddResult:
+        """``add``'s write, counted by ``add``."""
         meta = dict(metadata or {})
         group = self._group_for(user_id, character_id)
         # Episode uuid == message id ⇒ free provenance back to the stored turn (decision
@@ -307,7 +342,9 @@ class GraphitiConversationMemory:
                     write_trace_sidecar,
                 )
 
-                write_trace_sidecar(
+                # A file write: off the loop (Ground B)
+                await asyncio.to_thread(
+                    write_trace_sidecar,
                     self._graph.workspace_path,
                     run_id=entry.run_id,
                     step_index=entry.step_index,
@@ -437,11 +474,30 @@ class GraphitiConversationMemory:
         """Drop the graph's built chat models (``GraphitiMemoryService.forget_models``); memory stays open."""
         self._graph.forget_models()
 
-    async def close(self) -> None:
-        """Release the underlying graph service. Safe even when the Kuzu driver is shared
-        with knowledge — the registry refcount keeps it alive until the last holder
-        closes (so closing memory never tears down a driver knowledge still uses)."""
+    @property
+    def saves_in_progress(self) -> int:
+        return self._saves
+
+    async def close(self, *, wait_s: float | None = None) -> int:
+        """Release the underlying graph service once the saves in progress end: at most ``wait_s`` seconds (None:
+        as long as they take). Safe even when the Kuzu driver is shared with knowledge — the registry refcount keeps
+        it alive until the last holder closes (so closing memory never tears down a driver knowledge still uses).
+        Returns the saves still running when it closed (0 when every one ended); new saves are refused from the
+        start of the call."""
+        self._closing = True
+        left = 0
+        if self._saves:
+            try:
+                async with asyncio.timeout(wait_s):
+                    await self._no_saves.wait()
+            except TimeoutError:
+                left = self._saves
+                log.warning(
+                    "⚠️ memory — closed with %d save(s) still running after %s s: their windows are saved again",
+                    left, wait_s,
+                )
         await self._graph.close()
+        return left
 
     async def _resolve_groups(self, user_id: int, character_id: str | None) -> list[str]:
         # Eval-scoped instance: every list/clear targets the single override drawer.

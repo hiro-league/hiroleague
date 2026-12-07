@@ -633,7 +633,9 @@ async def ingest_episodes(
                                     result=result,
                                     invalidated_count=episode.invalidated_count,
                                 )
-                                write_ingest_trace_sidecar(
+                                # A file write: off the loop (Ground B)
+                                await asyncio.to_thread(
+                                    write_ingest_trace_sidecar,
                                     workspace_path,
                                     run_id=run.run_id,
                                     step_index=episode.step_index,
@@ -667,8 +669,18 @@ async def ingest_episodes(
             # exactly the "Timeout waiting for active transactions before checkpointing" freeze.
             # Such callers pass False here and rebuild ONCE at the end of their batch instead.
             if rebuild_fts and driver is not None and stats.episodes_processed > 0:
-                async with write_guard:
-                    await rebuild_fts_indices(driver)
+                try:
+                    async with write_guard:
+                        await rebuild_fts_indices(driver)
+                except Exception:
+                    # Ground B: the episodes are written; failing here made the caller write them again (facts
+                    # stored twice). The index is a snapshot the next rebuild (the next save, or the graph's next
+                    # open) brings up to date, so a failed rebuild is said and the ingest stands.
+                    log.warning(
+                        "⚠️ graphiti.ingest — the keyword index rebuild failed after the episodes were written; "
+                        "the next save rebuilds it",
+                        exc_info=True,
+                    )
 
             log.info(
                 "✅ graphiti.ingest — done · episodes=%d/%d entities=%d edges=%d",

@@ -776,57 +776,21 @@ class GraphEventSubscriber:
         voice: str,
     ) -> dict[str, Any]:
         try:
-            from ..domain.blob_store import (
-                DEFAULT_CHUNK_SIZE,
-                blob_id_for_file,
-                chunk_count_for_size,
-            )
-            from ..domain.data_store import data_dir
-            from ..domain.media_store import (
-                audio_extension_for_media_type,
-                save_media_file,
-            )
-            from ..domain.message_attachments import attachment_ref, insert_attachment
-
-            audio_bytes = base64.b64decode(audio_b64)
-            ext = audio_extension_for_media_type(media_type)
-            media_path = save_media_file(
+            # Ground B: the audio's decode, file write and row went on the core's loop, holding every chat while the
+            # disk or the database was busy; they run in a thread, as the message store's writes do
+            return await asyncio.to_thread(
+                _write_voice_attachment,
                 self._ctx.workspace_path,
-                chat_channel_id,
-                reply_pk,
-                audio_bytes,
-                ext,
-                slot_index=0,
-            )
-            abs_path: Path = data_dir(self._ctx.workspace_path) / media_path
-            blob_id = blob_id_for_file(abs_path)
-            size = (await asyncio.to_thread(abs_path.stat)).st_size
-            ref = attachment_ref(reply_id, 0)
-            insert_attachment(
-                self._ctx.workspace_path,
-                message_pk=reply_pk,
-                slot_index=0,
-                content_type="audio",
-                blob_id=blob_id,
+                inbound_id=inbound.routing.id,
+                reply_id=reply_id,
+                reply_pk=reply_pk,
+                chat_channel_id=chat_channel_id,
+                audio_b64=audio_b64,
                 media_type=media_type,
-                size=size,
-                media_path=media_path,
-                filename=abs_path.name,
-                duration_ms=int(duration_ms) if isinstance(duration_ms, (int, float)) else None,
-                metadata={
-                    "source": "character_tts",
-                    "reply_to_message_id": inbound.routing.id,
-                    "model": model,
-                    "voice": voice,
-                },
+                duration_ms=duration_ms,
+                model=model,
+                voice=voice,
             )
-            return {
-                "blob_id": blob_id,
-                "ref": ref,
-                "size": size,
-                "chunk_size": DEFAULT_CHUNK_SIZE,
-                "chunk_count": chunk_count_for_size(size, DEFAULT_CHUNK_SIZE),
-            }
         except Exception as exc:
             log.error(
                 "❌ tts attachment skipped — %s · persistence_failed",
@@ -834,6 +798,58 @@ class GraphEventSubscriber:
                 error=str(exc), exc_info=True,
             )
             return {}
+
+
+def _write_voice_attachment(
+    workspace_path: Path,
+    *,
+    inbound_id: str,
+    reply_id: str,
+    reply_pk: int,
+    chat_channel_id: int,
+    audio_b64: str,
+    media_type: str,
+    duration_ms: Any,
+    model: str,
+    voice: str,
+) -> dict[str, Any]:
+    """The voice reply's audio file and its attachment row (blocking: run it off the loop)."""
+    from ..domain.blob_store import DEFAULT_CHUNK_SIZE, blob_id_for_file, chunk_count_for_size
+    from ..domain.data_store import data_dir
+    from ..domain.media_store import audio_extension_for_media_type, save_media_file
+    from ..domain.message_attachments import attachment_ref, insert_attachment
+
+    audio_bytes = base64.b64decode(audio_b64)
+    ext = audio_extension_for_media_type(media_type)
+    media_path = save_media_file(workspace_path, chat_channel_id, reply_pk, audio_bytes, ext, slot_index=0)
+    abs_path: Path = data_dir(workspace_path) / media_path
+    blob_id = blob_id_for_file(abs_path)
+    size = abs_path.stat().st_size
+    insert_attachment(
+        workspace_path,
+        message_pk=reply_pk,
+        slot_index=0,
+        content_type="audio",
+        blob_id=blob_id,
+        media_type=media_type,
+        size=size,
+        media_path=media_path,
+        filename=abs_path.name,
+        duration_ms=int(duration_ms) if isinstance(duration_ms, (int, float)) else None,
+        metadata={
+            "source": "character_tts",
+            "reply_to_message_id": inbound_id,
+            "model": model,
+            "voice": voice,
+        },
+    )
+    return {
+        "blob_id": blob_id,
+        "ref": attachment_ref(reply_id, 0),
+        "size": size,
+        "chunk_size": DEFAULT_CHUNK_SIZE,
+        "chunk_count": chunk_count_for_size(size, DEFAULT_CHUNK_SIZE),
+    }
 
 
 # ---------------------------------------------------------------------------
