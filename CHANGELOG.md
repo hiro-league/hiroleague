@@ -2,6 +2,14 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.18 · build 20 - Mon, Dec 7, 2026, 7:51 AM
+
+### Core
+
+#### Fixed
+
+- WhatsApp messages to Hiro reach it again: since 0.3.12 each one was lost before Hiro saw it.
+
 ## Hiro League 0.3.17 · build 19 - Mon, Dec 7, 2026, 6:28 AM
 
 ### Core
