@@ -8,6 +8,22 @@ import type {
 
 const INTEGER_FORMAT = new Intl.NumberFormat('en-US');
 
+/** A message Hiro started (Hiro Row 1 - Mind A): why, and what about, as delivery marked it. */
+export type StartedByHiro = { why: string; about: string };
+
+/** The mark of a message Hiro started on its own (`metadata.started_by_hiro`), or null for any other. */
+export function startedByHiro(message: ChatHistoryMessage): StartedByHiro | null {
+  const mark = message.metadata?.started_by_hiro;
+  if (!mark || typeof mark !== 'object') return null;
+  const { why, about } = mark as Record<string, unknown>;
+  return { why: typeof why === 'string' ? why : '', about: typeof about === 'string' ? about : '' };
+}
+
+/** The mark's words: "Due reminder: Call the bank", or just why when it says nothing about what. */
+export function startedByHiroWords(mark: StartedByHiro): string {
+  return [mark.why, mark.about].filter(Boolean).join(': ');
+}
+
 export function messageAgentMetadata(message: ChatHistoryMessage): AgentMessageMetadata | null {
   return message.metadata?.agent ?? null;
 }

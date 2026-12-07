@@ -113,6 +113,9 @@ def register(people_app: typer.Typer, console: Console) -> None:
         ),
         calls_them: Optional[str] = typer.Option(None, "--calls-them", help="What Hiro calls them ('' = their name)."),
         whatsapp: Optional[str] = typer.Option(None, "--whatsapp", help="WhatsApp number ('' = none)."),
+        whatsapp_reminders: Optional[bool] = typer.Option(
+            None, "--whatsapp-reminders/--no-whatsapp-reminders", help="Hiro's reminders reach them on WhatsApp too."
+        ),
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
         """Change a person's name, what Hiro calls them, role or number."""
@@ -124,7 +127,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
             lambda: run_tool(
                 PersonUpdateTool(),
                 person=person, name=name, role_ids=role or None, calls_them=calls_them, whatsapp=whatsapp,
-                workspace=workspace,
+                whatsapp_reminders=whatsapp_reminders, workspace=workspace,
             ),
         )
         console.print(f"[green]Saved[/green] [bold]{result.person['name']}[/bold].")

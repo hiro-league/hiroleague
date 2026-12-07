@@ -2,31 +2,43 @@
   "devices": {
     "label": "Devices",
     "active": true,
-    "note": "Device pairing + the mandatory gateway-backed devices channel."
+    "note": "Device pairing + the mandatory gateway-backed devices channel.",
+    "owner_switch": false
   },
   "gateway": {
     "label": "Gateway",
     "active": false,
-    "note": "Managing hirogate instances run apart from the core."
+    "note": "Managing hirogate instances run apart from the core.",
+    "owner_switch": false
   },
   "image_lab": {
     "label": "Image Lab",
     "active": false,
-    "note": "Text-to-image playground over the generate_image tool."
+    "note": "Text-to-image playground over the generate_image tool.",
+    "owner_switch": false
   },
   "knowledge": {
     "label": "Knowledge",
     "active": false,
-    "note": "Workspace knowledge base ingest/browse/search admin."
+    "note": "Workspace knowledge base ingest/browse/search admin.",
+    "owner_switch": false
   },
   "metrics": {
     "label": "Metrics",
     "active": false,
-    "note": "Server resource metrics (CPU/memory/disk/network)."
+    "note": "Server resource metrics (CPU/memory/disk/network).",
+    "owner_switch": false
+  },
+  "reminders": {
+    "label": "Reminders",
+    "active": true,
+    "note": "Reminders: the page, Hiro's tools, sending and the reminder agent.",
+    "owner_switch": true
   },
   "ui_kit": {
     "label": "UI kit",
     "active": true,
-    "note": "The shared UI kit's components and theme, as deployed"
+    "note": "The shared UI kit's components and theme, as deployed",
+    "owner_switch": false
   }
 }

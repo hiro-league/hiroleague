@@ -2,6 +2,75 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.15 · build 17 - Mon, Dec 7, 2026, 1:10 AM
+
+### Core
+
+#### Added
+
+- Hiro keeps reminders: ask it in chat to remind you of something, change a reminder, or say it is done, and it keeps them for you; a day with no time gets a suitable time, said in its reply.
+- A due reminder reaches you at its time, in the character's voice, in the core's chat and the device app, with its early alerts; several due at once come as one message.
+- Repeating reminders: every few hours, days, weeks on chosen days, months on a day or a weekday, or years, with skipped dates, a start, an end date or a count. Done closes this time only.
+- **Your reminders** (Operations) lists your reminders: edit them, tick one done, and see each one's details, schedule, follow-up, history and aspects in its side panel.
+- Hiro reads your reminders again in the morning, at midday and in the evening, keeps their words up to date, and may plan a check-in about one.
+- Hiro can keep a quiet reminder of its own idea; it is never said at a time, and comes up only as a check-in.
+- **Settings › Reminders and limits** sets how often Hiro may start a conversation with each person, the parts of the day, and how its messages are worded. A check-in a limit holds waits and is sent later; a reminder you asked for always comes at its time.
+- **Reminders on WhatsApp** on each person's card on the People page sends their reminders to WhatsApp too; it is on by default.
+- The chat marks a message Hiro started with **Started by Hiro**.
+- **Events** (Configuration) shows each event Hiro handled and its way through the limits, what waits, the wake-ups, the reminder looks, and in a chat turn each tool Hiro called with its answer; each is kept 30 days.
+- **Settings › General › Features** lets the owner switch Reminders off for everyone: its page, Hiro's reminder tools and its messages stop, and Hiro says it is switched off when asked to keep one.
+- **Settings › Agent › Reminders** sets the reminder agent's AI profile and its three editable prompts.
+
+#### Changed
+
+- Hiro answers what is planned from your reminders, not from memory alone.
+- Hiro knows the house's time on every turn, so "in 3 minutes" is three minutes from now.
+
+#### Fixed
+
+- Upgrading an app on Windows keeps both copies of its data, the first and the one taken at the stop; they could get one name and become one copy.
+
+### Backend kit
+
+#### Added
+
+- `hiro_commons.timestamps.dated_datetime` writes a moment that stays true when read on another day ("Mon, Sep 28, 9:05 AM", never "Today").
+
+## Hiro League 0.3.14 · build 16 - Mon, Dec 7, 2026, 12:49 AM
+
+### Core
+
+#### Added
+
+- Everyone whose role opens no settings can pair their own phone from their home page with **Pair my phone**.
+
+#### Changed
+
+- A phone is paired only for the person signed in; only an owner pairs a phone for someone else, moves anyone's phone, or removes an owner's phone. The Devices page offers others only themselves and locks the owners' phones.
+- **Pair again** and the apps' address on the Extensions page are the owner's alone, and **Pair again** waits until the app is disconnected.
+- Creating and removing a workspace is the owner's alone.
+- Removing a workspace with its files deletes the folder only when it is that workspace's own; any other folder is kept, and the removal says so.
+- Removing workspaces or uninstalling with their files runs only in the `hiro` command on the machine, never through the core's control port.
+- An app can't claim a name that belongs to another device in the house, such as `homeassistant.local`, or this machine's own name.
+
+#### Fixed
+
+- A damaged character file no longer stops Hiro from starting over and over.
+- Changing a character's photo no longer loses the old photo when the save fails.
+- Another account on the machine that runs `hiro` is told it can't read Hiro's workspace, instead of a crash.
+
+#### Security
+
+- The family's files (the workspaces, the master key, the WhatsApp session) are readable only by the account that runs Hiro, on Linux and the Mac.
+- The master key and the characters are saved safely, so a crash mid-save never leaves a torn file.
+- The installer's administrator step refuses links inside Hiro's folders.
+- Channel plugins such as WhatsApp start without the AI providers' keys.
+- Voice and photo messages from phones are read only from what they carry; an address inside one is never visited.
+- The admin's and the control port's lists of their routes are no longer served.
+- Wrong passwords at the admin's sign-in are counted per address as well as per name.
+- Signing in to an app from the admin works only for an app the person's roles open.
+- Only an owner can act on a workspace other than the one the admin runs.
+
 ## Hiro League 0.3.13 · build 15 - Sun, Dec 6, 2026, 4:06 PM
 
 ### Core

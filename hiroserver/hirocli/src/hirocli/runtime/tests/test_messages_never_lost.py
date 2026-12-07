@@ -23,6 +23,7 @@ from hirocli.domain.data_store import data_db_path, get_default_user_id
 from hirocli.domain.message_store import patch_message_metadata, persist_inbound
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime import inbound_pipeline, missed_messages
+from hirocli.runtime.event_hub import CONVERSATION_TURN, EventHub
 from hirocli.runtime.inbound_pipeline import InboundPipeline
 from hirocli.runtime.missed_messages import MissedMessages, notice_words, within_window
 
@@ -94,10 +95,16 @@ class _Path:
         self.turns.append(inbound_pk)
 
 
+def _hub_to(run: Any) -> EventHub:
+    """A hub whose conversation turn route hands the message to `run`, as the communication manager's does."""
+    hub = EventHub()
+    hub.route(CONVERSATION_TURN, lambda event: run(event.carries["message"], inbound_pk=event.carries["inbound_pk"]))
+    return hub
+
 def _receive(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> _Path:
     out = _Path(workspace.path)
     ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
-    pipeline = InboundPipeline(ctx, out.run, out.emit)  # type: ignore[arg-type]
+    pipeline = InboundPipeline(ctx, _hub_to(out.run), out.emit)  # type: ignore[arg-type]
 
     async def receive_all() -> None:
         for msg in msgs:

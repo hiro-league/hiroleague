@@ -19,13 +19,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
 # Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
 # the citation instruction trails last (it refers back to the knowledge it annotates).
+_PRIORITY_NOW = 15
 _PRIORITY_INSTRUCTIONS = 10
+_PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
@@ -142,6 +145,16 @@ def instructions_block(instructions: str) -> ContextBlock | None:
     )
 
 
+def tools_block(lines: list[str]) -> ContextBlock | None:
+    """The lines the turn's offered tools add to the instructions (``Tool.in_instructions``), one bullet each; None
+    when no offered tool has one."""
+    if not lines:
+        return None
+    return ContextBlock(
+        source="tools", heading="", body="\n".join(f"- {line}" for line in lines), priority=_PRIORITY_TOOLS
+    )
+
+
 def knowledge_block(sources: list[Any]) -> ContextBlock:
     """Render retrieved knowledge as ``<source …>`` items with neutralized bodies.
 
@@ -180,6 +193,14 @@ def memory_block(
     return ContextBlock(
         source="memory", heading=_MEMORY_HEADING, body=body, priority=_PRIORITY_MEMORY
     )
+
+
+def now_block(now: datetime) -> ContextBlock:
+    """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
+    a reminder asked for "in 3 minutes" at 4 AM."""
+    hour = now.strftime("%I").lstrip("0") or "12"
+    words = f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
+    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.", priority=_PRIORITY_NOW)
 
 
 def search_conclusion_block(draft: str | None) -> ContextBlock | None:

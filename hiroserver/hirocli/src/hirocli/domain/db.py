@@ -118,6 +118,7 @@ _DDL = [
         name           TEXT NOT NULL,
         calls_them     TEXT NOT NULL DEFAULT '',
         whatsapp       TEXT NOT NULL DEFAULT '',
+        whatsapp_reminders INTEGER NOT NULL DEFAULT 1,
         role_id        TEXT NOT NULL,
         sign_in        TEXT,
         password_hash  TEXT,
@@ -391,6 +392,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("people", "name",          "TEXT NOT NULL DEFAULT ''"),
     ("people", "calls_them",    "TEXT NOT NULL DEFAULT ''"),
     ("people", "whatsapp",      "TEXT NOT NULL DEFAULT ''"),
+    # Mind A: whether Hiro's reminders reach them on WhatsApp too (the core's chat always has them)
+    ("people", "whatsapp_reminders", "INTEGER NOT NULL DEFAULT 1"),
     ("people", "role_id",       "TEXT NOT NULL DEFAULT ''"),
     ("people", "sign_in",       "TEXT"),
     ("people", "password_hash", "TEXT"),

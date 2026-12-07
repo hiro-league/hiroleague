@@ -11,11 +11,14 @@
   import { Resource } from '$kit/state/resource.svelte';
   import CheckboxField from '$kit/ui/checkbox-field.svelte';
   import PrefToggleField from '$lib/features/preferences/widgets/PrefToggleField.svelte';
+  import { featureLabel } from '$lib/shell/features';
 
   let { ctrl, group }: { ctrl: PreferencesController; group: HiroTool['available'] } = $props();
 
   const list = new Resource(() => getHiroTools());
   const off = usePrefField<string[]>(() => ctrl, () => 'chat.tools_off');
+  // A tool of a feature the owner switches as a whole is on with the feature (General → Features), from the draft
+  const featuresOff = usePrefField<string[]>(() => ctrl, () => 'features.off');
 
   const tools = $derived((list.data ?? []).filter((t) => t.available === group));
   const toolsOn = $derived(Boolean((ctrl.draft as { chat?: { tools_enabled?: boolean } }).chat?.tools_enabled));
@@ -23,7 +26,8 @@
   // The main switch has nothing to turn on until a command is available to Hiro with tools (Michel's review)
   const noTools = $derived(group === 'with_tools' && list.data !== null && !tools.length);
 
-  const isOn = (name: string) => !(off.value ?? []).includes(name);
+  const isOn = (tool: HiroTool) =>
+    tool.follows ? !(featuresOff.value ?? []).includes(tool.follows) : !(off.value ?? []).includes(tool.name);
   const setOn = (name: string, on: boolean) => {
     const rest = (off.value ?? []).filter((n) => n !== name);
     off.value = on ? rest : [...rest, name];
@@ -43,13 +47,14 @@
         label={tool.label}
         anchor="chat.tools_off.{tool.name}"
         help={tool.help}
-        disabled={blocked}
+        disabled={blocked || !!tool.follows}
         class={blocked ? 'opacity-60' : ''}
-        bind:checked={() => isOn(tool.name), (v) => setOn(tool.name, v)}
+        bind:checked={() => isOn(tool), (v) => setOn(tool.name, v)}
       >
         {#snippet details()}
-          {#if group === 'always'}Hiro uses it with agent tools on or off{:else if blocked}Turn on agent tools to use
-            it{:else}On with agent tools{/if}
+          {#if tool.follows}On with {featureLabel(tool.follows)} in General → Features{:else if group === 'always'}Hiro
+            uses it with agent tools on or off{:else if blocked}Turn on agent tools to use it{:else}On with agent
+            tools{/if}
         {/snippet}
       </CheckboxField>
     {/each}

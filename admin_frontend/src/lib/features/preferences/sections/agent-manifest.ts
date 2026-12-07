@@ -8,6 +8,7 @@
  * doesn't surface (see the manifest test's UNEXPOSED set).
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
+import { switchedOff, switchedOffBanner } from '$lib/features/preferences/shared/feature-gates';
 import type { WorkspacePreferences } from '$lib/api/preferences';
 import {
   manifestFieldPaths,
@@ -91,6 +92,48 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           fields: [
             { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
             { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
+          ]
+        }
+      ]
+    },
+    // The reminder agent (Hiro Row 1 - Mind A): its AI profile and its prompt, beside Hiro's other jobs. The rest of
+    // the reminders' settings are the Reminders and limits tab's.
+    {
+      kind: 'card',
+      id: 'agentReminders',
+      title: 'Reminders',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentReminders,
+      collapsible: true,
+      body: [
+        // Dimmed while the owner has reminders switched off as a whole (General → Features)
+        {
+          kind: 'gated',
+          disabledWhen: switchedOff('reminders'),
+          banner: switchedOffBanner('reminders'),
+          fields: [
+            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'reminders.agent_profile' }] },
+            // The prompt in three parts: every call sends the shared one, then its own case's
+            {
+              kind: 'prompt',
+              path: 'reminders.agent_prompt',
+              hint: 'Sent with every call: who the reminder agent is and how it writes a reminder. Authored in Markdown.',
+              ariaLabel: 'Reminder agent shared prompt (markdown)',
+              editorLabel: 'Reminder agent shared prompt editor'
+            },
+            {
+              kind: 'prompt',
+              path: 'reminders.note_prompt',
+              hint: 'Added when Hiro sends a note: how the agent tells a new reminder from one the person already has. Authored in Markdown.',
+              ariaLabel: 'Reminder agent note prompt (markdown)',
+              editorLabel: 'Reminder agent note prompt editor'
+            },
+            {
+              kind: 'prompt',
+              path: 'reminders.look_prompt',
+              hint: 'Added at a next look: how the agent reads a person’s reminders again. Authored in Markdown.',
+              ariaLabel: 'Reminder agent next look prompt (markdown)',
+              editorLabel: 'Reminder agent next look prompt editor'
+            }
           ]
         }
       ]

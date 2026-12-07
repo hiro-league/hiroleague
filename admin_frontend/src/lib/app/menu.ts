@@ -4,6 +4,7 @@ import type { Component } from 'svelte';
 import type { MenuPage } from '$kit/components/menu';
 import {
   Activity,
+  Bell,
   BookOpen,
   Brain,
   Cpu,
@@ -26,6 +27,7 @@ import { navItems } from '$lib/shell/nav';
 // nav.ts names its icons in words (it is read by tests and other tools); here they become pictures.
 const ICONS: Record<string, Component> = {
   activity: Activity,
+  bell: Bell,
   book: BookOpen,
   brain: Brain,
   cpu: Cpu,

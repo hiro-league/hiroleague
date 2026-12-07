@@ -9,6 +9,8 @@ import {
   hasVisibleAgentTelemetry,
   resolveAgentMetadata,
   shouldShowAgentTelemetry,
+  startedByHiro,
+  startedByHiroWords,
   telemetryBreakdownTitle,
   usageBreakdownTitle
 } from './agent-message-meta';
@@ -223,5 +225,23 @@ describe('shouldShowAgentTelemetry', () => {
     const msg = chatMessage({ id: 'a', sender_type: 'assistant' });
     expect(shouldShowAgentTelemetry(msg, null, false, [msg])).toBe(false);
     expect(shouldShowAgentTelemetry(msg, { usage_total: { output_tokens: 0 } }, false, [msg])).toBe(false);
+  });
+});
+
+describe('a message Hiro started', () => {
+  it('reads the mark delivery wrote, and says why and what about', () => {
+    const message = chatMessage({
+      sender_type: 'agent',
+      metadata: { started_by_hiro: { kind: 'due_reminder', why: 'Due reminder', about: 'Call the bank' } }
+    });
+    const mark = startedByHiro(message);
+    expect(mark).toEqual({ why: 'Due reminder', about: 'Call the bank' });
+    expect(startedByHiroWords(mark!)).toBe('Due reminder: Call the bank');
+    expect(startedByHiroWords({ why: 'Reminder check-in', about: '' })).toBe('Reminder check-in');
+  });
+
+  it('is null for a reply and for a mark that is not one', () => {
+    expect(startedByHiro(chatMessage({ sender_type: 'agent' }))).toBeNull();
+    expect(startedByHiro(chatMessage({ sender_type: 'agent', metadata: { started_by_hiro: 'yes' } }))).toBeNull();
   });
 });

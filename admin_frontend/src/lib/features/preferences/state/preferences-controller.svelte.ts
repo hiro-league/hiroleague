@@ -1,4 +1,5 @@
 import { errorMessage } from '$kit/api/client';
+import { adminSession } from '$lib/runtime/admin-session.svelte';
 import {
   getPreferences,
   normalizeWorkspacePreferences,
@@ -164,6 +165,8 @@ export function createPreferencesController(notify: Notify) {
       sections = payload.sections ?? [];
       promptDefaults = payload.prompt_defaults ?? promptDefaults;
       setDraftFromServer(payload.preferences);
+      // A feature switched on or off changes the menu and the tabs: the session reads the switches again
+      if ('features.off' in edits) void adminSession.check();
       notify('success', 'Workspace preferences saved.');
     } catch (err) {
       notify('error', errorMessage(err));

@@ -140,6 +140,8 @@ class GraphState(TypedDict, total=False):
     tools_offered: list[str]
     # The descriptions built from live state for this turn's tools, by name (App status names the apps connected)
     tool_descriptions: dict[str, str]
+    # The lines this turn's tools add to Hiro's instructions (``Tool.in_instructions``): when to reach for them
+    tool_lines: list[str]
     # The turn's cap on rounds of tools (chat.max_tool_rounds), and the rounds run so far: the agent manager sets
     # both at the turn's start (0 rounds), the tools node counts, after_tools sends the turn to its last answer.
     max_tool_rounds: int

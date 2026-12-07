@@ -12,6 +12,16 @@ import {
 
 export const MODELS_MANIFEST: PrefTabManifest = {
   cards: [
+    // The features the owner switches on or off as a whole: off, a feature's pages hide, Hiro gets none of its tools
+    // and its background work stops (the ledger's owner_switch; reminders first)
+    {
+      kind: 'card',
+      id: 'features',
+      title: 'Features',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.features,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
+    },
     {
       kind: 'card',
       id: 'modelsDefault',

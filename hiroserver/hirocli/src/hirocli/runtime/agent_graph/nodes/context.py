@@ -14,6 +14,7 @@ Writes ``messages`` (RemoveAll + trimmed) and ``turn_context``.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from hiro_commons.log import Logger
@@ -28,7 +29,9 @@ from ..context_assembly import (
     knowledge_block,
     memory_block,
     memory_grounding_block,
+    now_block,
     search_conclusion_block,
+    tools_block,
 )
 from hiro_memory.ledger import graph_logged, observe
 from ..node_group import NodeGroup
@@ -69,6 +72,11 @@ def _trim_chat_history(messages: list[AnyMessage], limit: int) -> list[AnyMessag
         seen += count
         keep_from = start
     return list(messages[keep_from:])
+
+
+def house_now() -> datetime:
+    """Now in the house's time (the server's own zone), for the turn's "now" line; tests fix it."""
+    return datetime.now().astimezone()
 
 
 class ContextNodes(NodeGroup):
@@ -115,6 +123,7 @@ class ContextNodes(NodeGroup):
         sources = state.get("knowledge_sources") or []
         memories = state.get("retrieved_memories") or []
         draft = state.get("memory_draft")
+        now = house_now()
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
         # empty); the citation instruction, the recall-loop conclusion (P4), and the memory-grounding
         # nudge (P4) are conditional. Knowledge renders from the structured sources (tagged,
@@ -123,7 +132,9 @@ class ContextNodes(NodeGroup):
         blocks = [
             block
             for block in (
+                now_block(now),
                 instructions_block(self.prefs.chat_instructions()),
+                tools_block(list(state.get("tool_lines") or [])),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
                 search_conclusion_block(draft),

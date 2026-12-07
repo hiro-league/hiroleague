@@ -8,7 +8,7 @@ import featureRegistry from '$lib/api/generated/feature-registry.json';
  * module-load time — the preferences tab registry derives module-level constants,
  * so an async fetch would arrive too late.
  */
-type FeatureEntry = { label: string; active: boolean; note: string };
+type FeatureEntry = { label: string; active: boolean; note: string; owner_switch: boolean };
 
 const registry = featureRegistry as Record<string, FeatureEntry>;
 
@@ -22,4 +22,21 @@ export type FeatureId = keyof typeof featureRegistry;
  */
 export function isFeatureActive(feature: string): boolean {
   return registry[feature]?.active ?? true;
+}
+
+/** Whether the owner may switch this feature on or off as a whole (the ledger's `owner_switch`). */
+export function ownerSwitches(feature: string): boolean {
+  return registry[feature]?.owner_switch ?? false;
+}
+
+/** A feature's name as the ledger gives it. */
+export function featureLabel(feature: string): string {
+  return registry[feature]?.label ?? feature;
+}
+
+/** The active features the owner may switch on or off as a whole in Settings (the ledger's `owner_switch`). */
+export function switchableFeatures(): { id: string; label: string; note: string }[] {
+  return Object.entries(registry)
+    .filter(([, f]) => f.active && f.owner_switch)
+    .map(([id, f]) => ({ id, label: f.label, note: f.note }));
 }

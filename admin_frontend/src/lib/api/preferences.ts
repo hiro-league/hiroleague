@@ -23,6 +23,8 @@ export const DEFAULT_KNOWLEDGE = DEFAULT_WORKSPACE_PREFERENCES.knowledge;
 export const DEFAULT_GRAPH = DEFAULT_WORKSPACE_PREFERENCES.graph;
 export const DEFAULT_CHAT = DEFAULT_WORKSPACE_PREFERENCES.chat;
 export const DEFAULT_CHANNELS = DEFAULT_WORKSPACE_PREFERENCES.channels;
+export const DEFAULT_REMINDERS = DEFAULT_WORKSPACE_PREFERENCES.reminders;
+export const DEFAULT_LIMITS = DEFAULT_WORKSPACE_PREFERENCES.limits;
 
 /** Fill nested blocks when loading older preferences.json payloads or partial API data. */
 export function normalizeWorkspacePreferences(prefs: WorkspacePreferences): WorkspacePreferences {
@@ -121,8 +123,10 @@ export type HiroTool = {
   help: string;
   /** `always`: used with agent tools on or off; `with_tools`: only while the main tools switch is on. */
   available: 'always' | 'with_tools';
-  /** Not switched off in the saved settings (`chat.tools_off`). */
+  /** Not switched off in the saved settings (`chat.tools_off`); for a tool that follows a feature, the feature is on. */
   on: boolean;
+  /** The feature whose switch it follows (Settings → General → Features); "" when it has its own switch. */
+  follows: string;
 };
 
 export async function getHiroTools(): Promise<HiroTool[]> {

@@ -17,6 +17,7 @@ The frontend reads a generated copy of this ledger. After editing, regenerate it
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -29,6 +30,9 @@ class FeatureSpec:
     label: str
     active: bool
     note: str = ""
+    # The owner may switch it on or off as a whole in Settings (``prefs.features.off``), at run time: off, it grants
+    # nothing to anyone, the owner included (``feature_on``)
+    owner_switch: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +91,15 @@ _FEATURES: tuple[FeatureSpec, ...] = (
         note="Server resource metrics (CPU/memory/disk/network).",
     ),
     FeatureSpec(
+        id="reminders",
+        label="Reminders",
+        # Each person's reminders (Hiro Row 1 - Mind A): the Reminders page, Hiro's reminders tools, sending them at
+        # their time and the reminder agent's next looks. The owner switches it as a whole; nothing per part.
+        active=True,
+        note="Reminders: the page, Hiro's tools, sending and the reminder agent.",
+        owner_switch=True,
+    ),
+    FeatureSpec(
         id="ui_kit",
         label="UI kit",
         # The shared UI kit's gallery + Theme designer, shown inside the admin. A pure
@@ -113,8 +126,21 @@ def feature_active(feature_id: str) -> bool:
     return spec.active if spec is not None else True
 
 
+def owner_off(switched_off: Iterable[str]) -> frozenset[str]:
+    """The features the owner switched off (``prefs.features.off``) that the ledger lets them switch; any other id
+    is ignored."""
+    return frozenset(f for f in switched_off if (spec := FEATURES.get(f)) is not None and spec.owner_switch)
+
+
+def feature_on(feature_id: str, switched_off: Iterable[str]) -> bool:
+    """The one check for a feature: the ledger has it active and the owner hasn't switched it off. Hiro's tools, the
+    admin's routes and pages, and the feature's background work all follow it."""
+    return feature_active(feature_id) and feature_id not in owner_off(switched_off)
+
+
 def feature_registry() -> dict[str, dict[str, object]]:
     """Serializable ledger for codegen (frontend ``feature-registry.json``)."""
     return {
-        f.id: {"label": f.label, "active": f.active, "note": f.note} for f in _FEATURES
+        f.id: {"label": f.label, "active": f.active, "note": f.note, "owner_switch": f.owner_switch}
+        for f in _FEATURES
     }

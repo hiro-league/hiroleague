@@ -167,6 +167,13 @@ class GraphEventSubscriber:
             if item.content_type == CONTENT_TYPE_TEXT and item.body
         )
 
+    def tools_of(self, inbound_id: str) -> list[dict[str, Any]]:
+        """The run's tool calls as its reply keeps them (name, status, args, result or error), for the Events page;
+        read before ``end_run`` drops them."""
+        agent = self._run_state.get(inbound_id, {}).get("agent_meta")
+        tools = agent.get("tools") if isinstance(agent, dict) else None
+        return [dict(t) for t in tools if isinstance(t, dict)] if isinstance(tools, list) else []
+
     def end_run(self, inbound_id: str) -> None:
         """Drop per-run state once the graph finishes (success or failure)."""
         self._run_state.pop(inbound_id, None)

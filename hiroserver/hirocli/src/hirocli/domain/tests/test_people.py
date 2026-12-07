@@ -58,6 +58,15 @@ def test_a_number_belongs_to_one_person_and_needs_the_country_code(tmp_path: Pat
     assert find_by_number(tmp_path, "+20-100-000-0002").name == "Mona"
 
 
+def test_reminders_reach_a_person_on_whatsapp_until_they_choose_otherwise(tmp_path: Path) -> None:
+    mona = add_person(tmp_path, name="Mona", role_id="adult", whatsapp="201000000002")
+    assert mona.whatsapp_reminders is True
+    update_person(tmp_path, mona.person_id, whatsapp_reminders=False)
+    assert list_people(tmp_path)[-1].whatsapp_reminders is False
+    sara = add_person(tmp_path, name="Sara", role_id="adult", whatsapp_reminders=False)
+    assert sara.public()["whatsapp_reminders"] is False
+
+
 def test_an_unknown_role_is_refused(tmp_path: Path) -> None:
     with pytest.raises(PeopleError, match="no role"):
         add_person(tmp_path, name="Sara", role_id="guest")

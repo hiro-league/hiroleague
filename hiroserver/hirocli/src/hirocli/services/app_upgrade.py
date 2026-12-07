@@ -31,7 +31,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -103,9 +103,19 @@ def newer(version: str, than: str) -> bool:
     return version_order(version) > version_order(than)
 
 
-def stamp(now: datetime | None = None) -> str:
-    """A copy's name for the kit's predeploy: ``pre-deploy-<time>``, which sorts by when it was made (it keeps 5)."""
-    return "pre-deploy-" + (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S%fZ")
+_STAMP = "pre-deploy-"
+_STAMP_TIME = "%Y%m%dT%H%M%S%fZ"
+
+
+def stamp(now: datetime | None = None, *, after: str | None = None) -> str:
+    """A copy's name for the kit's predeploy: ``pre-deploy-<time>``, which sorts by when it was made (it keeps 5).
+    ``after``: a copy made before it, which it must sort after; the clock can give both the same time on Windows,
+    and two copies with one name would be one copy."""
+    at = now or datetime.now(UTC)
+    if after is not None:
+        before = datetime.strptime(after.removeprefix(_STAMP), _STAMP_TIME).replace(tzinfo=UTC)
+        at = max(at, before + timedelta(microseconds=1))
+    return _STAMP + at.strftime(_STAMP_TIME)
 
 
 def predeploy_module(manifest: Manifest) -> str | None:
@@ -297,7 +307,7 @@ def upgrade(workspace_path: Path, key: str, package_id: str, allowed: list[str] 
     try:
         installs.set_upgrade(workspace_path, key, step=SWITCHING)
         _stop(row.service)
-        at_stop = stamp()
+        at_stop = stamp(after=first)
         run_predeploy(old, old_manifest, folder, "snapshot", at_stop)  # what it wrote since the first copy
         installs.set_upgrade(workspace_path, key, step=SWITCHING, stamp=at_stop)
         app_install.point_current(folder, new)

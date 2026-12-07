@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hirocli.domain.access import AdminAccess, admin_access
 from hirocli.domain.core_features import CORE_BY_ID, CORE_FEATURES, NOT_IN_ADMIN
+from hirocli.runtime.preferences_runtime import features_off
 
 log = Logger.get("ADMIN.RULES")
 
@@ -86,6 +87,9 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/chat-channels/{channel_id}/messages", "conversations", methods=GET),
     R("/api/chat-channels", "conversations", "memories", "logs.runs", methods=GET),
     R("/api/chat-channels", "conversations"),
+    # The reminders page: the signed-in person's own reminders (Hiro Row 1 - Mind A)
+    R("/api/reminders", "reminders", methods=GET),
+    R("/api/reminders/{reminder_id}", "reminders"),
     # Memories: the graph's routes sit under /api/knowledge/graph, before the knowledge base's
     R("/api/knowledge/graph/export", "memories", action=SEE),
     R("/api/knowledge/graph/groups", "memories"),
@@ -132,6 +136,11 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/logs/clear", "owner"),
     R("/api/logs", "logs"),
     R("/api/graph-runs", "logs.runs"),
+    # The Events page (Hiro Row 1 - Mind A): what Hiro's parts did, for debugging; opened as Graph runs are
+    R("/api/mind/events", "logs.runs", methods=GET),
+    R("/api/mind/held", "logs.runs", methods=GET),
+    R("/api/mind/wake-ups", "logs.runs", methods=GET),
+    R("/api/mind/looks", "logs.runs", methods=GET),
     # People and roles are the owner's
     Rule("/api/people", "owner"),
     Rule("/api/roles", "owner"),
@@ -152,7 +161,10 @@ def needed(rule: Rule, feature: str, method: str) -> str:
 
 
 def rule_allows(access: AdminAccess, rule: Rule | None, method: str) -> bool:
-    """Whether this access opens a route with this rule. No rule, or an owner's rule: the owner only."""
+    """Whether this access opens a route with this rule. No rule, or an owner's rule: the owner only. A route whose
+    features are all switched off by the owner opens for nobody."""
+    if rule is not None and rule.features and all(f in access.off for f in rule.features):
+        return False
     if access.owner:
         return True
     if rule is None or rule.who == "owner":
@@ -174,6 +186,11 @@ def refusal(rule: Rule | None, method: str) -> str:
     return f"Your roles don't include {' or '.join(wanted)}; ask the owner to give it on People → Roles."
 
 
+def access_now(workspace_path: Path, role_ids: list[str]) -> AdminAccess:
+    """A person's access with the features the owner has switched off now (blocking: run it off the loop)."""
+    return admin_access(workspace_path, role_ids, features_off(workspace_path))
+
+
 async def require_rule(request: Request) -> None:
     """A dependency of every /api route: the route's rule against the signed-in person's roles (the sign-in
     middleware, admin_svelte/routes/auth.py, has already refused anyone not signed in, and keeps the person here)."""
@@ -185,7 +202,7 @@ async def require_rule(request: Request) -> None:
     person = getattr(request.state, "admin_person", None)
     if person is None:
         raise HTTPException(status_code=401, detail="Sign in to the admin first.")
-    access = await run_in_threadpool(admin_access, Path(request.app.state.ctx.workspace_path), person.role_ids)
+    access = await run_in_threadpool(access_now, Path(request.app.state.ctx.workspace_path), person.role_ids)
     if not rule_allows(access, rule, request.method):
         log.warning(f"⚠️ Admin route refused — {person.name} · {request.method} {path}", rule=rule.path if rule else "")
         raise HTTPException(status_code=403, detail=refusal(rule, request.method))

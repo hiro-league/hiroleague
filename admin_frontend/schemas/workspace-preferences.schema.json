@@ -434,6 +434,25 @@
       "title": "EmbeddingProfile",
       "type": "object"
     },
+    "FeaturesPreferences": {
+      "description": "The owner's switches for whole features.",
+      "properties": {
+        "off": {
+          "description": "Features switched off as a whole: their pages, Hiro's tools and their background work.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Features turned off",
+          "type": "array",
+          "writeWhole": true
+        }
+      },
+      "title": "FeaturesPreferences",
+      "type": "object",
+      "required": [
+        "off"
+      ]
+    },
     "GraphPreferences": {
       "description": "Graphiti-backed temporal knowledge graph (the pivot from the earlier L3 graph slice).\n\n``backend`` is the master switch: ``off`` = flat Qdrant only (today); ``graphiti``\n= answer from graph facts; ``mix`` = fuse graph facts with Qdrant passages (the\nrecommended path, decision G4). Every other field is an admin-settable knob \u2014 no\nhardcoded params. See docs/knowledge-graphiti-pivot-design.md \u00a79\u201310.",
       "properties": {
@@ -1120,6 +1139,76 @@
         "default_image_profile"
       ]
     },
+    "LimitsPreferences": {
+      "description": "The six limits of the permission gate, on the messages Hiro starts.",
+      "properties": {
+        "starts_nothing": {
+          "default": false,
+          "description": "Hiro starts nothing: reminder check-ins are not sent. Due reminders still arrive at their time.",
+          "title": "Don't start conversations",
+          "type": "boolean"
+        },
+        "quiet_from": {
+          "default": "23:00",
+          "description": "A check-in that comes in quiet hours waits until they end. Due reminders still arrive.",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Quiet hours start",
+          "type": "string"
+        },
+        "quiet_to": {
+          "default": "07:00",
+          "description": "When quiet hours end. The same time as their start: no quiet hours.",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Quiet hours end",
+          "type": "string"
+        },
+        "gap_hours": {
+          "default": 4.0,
+          "description": "The least time between two messages Hiro starts to one person. One that comes sooner waits. 0 = no gap.",
+          "maximum": 48,
+          "minimum": 0,
+          "step": 0.5,
+          "title": "Gap between messages Hiro starts, in hours (per person)",
+          "type": "number"
+        },
+        "most_per_day": {
+          "default": 8,
+          "description": "Counted for each person, the ones they answered included. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Most messages Hiro starts in a day (per person)",
+          "type": "integer"
+        },
+        "most_unanswered": {
+          "default": 3,
+          "description": "Messages Hiro started to one person that got no answer. Once this many are unanswered, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Most left unanswered in a day (per person)",
+          "type": "integer"
+        },
+        "most_spent": {
+          "default": 0.2,
+          "description": "The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.",
+          "maximum": 100,
+          "minimum": 0,
+          "step": 0.01,
+          "title": "Most spent on them in a day, in dollars (per person)",
+          "type": "number"
+        }
+      },
+      "title": "LimitsPreferences",
+      "type": "object",
+      "required": [
+        "starts_nothing",
+        "quiet_from",
+        "quiet_to",
+        "gap_hours",
+        "most_per_day",
+        "most_unanswered",
+        "most_spent"
+      ]
+    },
     "LocalServerSettings": {
       "description": "How the core loads models on a local server (Part B, ported from HomeHiro's ModelSetup).",
       "properties": {
@@ -1428,6 +1517,43 @@
         "file"
       ]
     },
+    "PartsOfDay": {
+      "description": "When each part of the day starts, in the house's time: a reminder \"in the morning\" is brought up when the\nmorning starts, and one with a date and no time too. Each part ends when the next starts.",
+      "properties": {
+        "morning": {
+          "default": "06:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Morning starts",
+          "type": "string"
+        },
+        "afternoon": {
+          "default": "12:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Afternoon starts",
+          "type": "string"
+        },
+        "evening": {
+          "default": "17:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Evening starts",
+          "type": "string"
+        },
+        "night": {
+          "default": "21:00",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Night starts",
+          "type": "string"
+        }
+      },
+      "title": "PartsOfDay",
+      "type": "object",
+      "required": [
+        "morning",
+        "afternoon",
+        "evening",
+        "night"
+      ]
+    },
     "PromptProfile": {
       "description": "One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is\ncode-owned (re-seeded from its constant on every load); the owner adds their own beside it.",
       "properties": {
@@ -1454,6 +1580,70 @@
         "label",
         "locked",
         "prompt"
+      ]
+    },
+    "RemindersPreferences": {
+      "description": "The reminder agent: its AI profile, its prompt (shared, then one per case), and how many reminders a note is compared with.",
+      "properties": {
+        "agent_profile": {
+          "ai_profile_ref": true,
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.",
+          "title": "Reminder agent"
+        },
+        "agent_prompt": {
+          "default": "You are the reminder agent of Hiro, a household assistant. You keep one person's reminders. You never talk to the person: Hiro does. You are asked one of three things: `add` a reminder from a note Hiro wrote in its conversation with the person, `change` one as a note says, or `look`: read again the reminders whose next look has arrived. You are given the person, now (the house's date, weekday and time), the moments a next look can fall on, and what the case adds. The case's own instructions follow these.\n\n## Writing a reminder\n\nYou write a whole reminder when you add one, change one, or a look finds it changed. Keep what an earlier version said that still holds. Never invent a date, time, place or person the note doesn't give or plainly imply.\n\nFirst judge five things only the words can tell. Each goes into the prompt, into `aspects` as one short line in plain words, and into the fields that follow from it:\n- **How early it is worth raising:** minutes before a meeting, a week before a birthday (for the gift), months before a passport runs out. A word before its time is an early alert; weeks or months before is a next look that plans a check-in.\n- **What \"done\" looks like:** \"paid it\" closes the bill; the concert ends by itself; drinking water never finishes; the rent is done each time it comes round.\n- **What time does to it:** the overdue bill grows more pressing; the sale that ended loses its point; the exam turns into \"how did it go?\"; the thing nobody spoke of for weeks fades. It sets `stays_worth`.\n- **How important it is:** what missing it would cost. It sets `importance`.\n- **Whether the person asked for it:** a clear request, or agreeing when Hiro offered, is theirs; otherwise it is Hiro's own idea. It sets `asked_by`.\n\nThe fields:\n- **title:** a few words a person would read in a list (\"Dentist\", \"Pay the electricity bill\").\n- **prompt:** the reminder in plain sentences, the full story: what it is, every date, time, place and person in full, why it matters, and your five judgments.\n- **date:** its day, worked out from now (\"tomorrow\", \"Tuesday\", \"the 25th\"); empty when it has no day (\"someday\", \"soon\"). For one that repeats, its next time from now (the coming Sunday for \"every Sunday\"): code moves it on after each time.\n- **time:** only when a time was said. **part_of_day:** when a part of the day was said instead of a time.\n- **deadline:** a date it must be done by, when it differs from its date (\"before March 15\").\n- **early_alerts:** only when the person asked for one or the reminder plainly calls for it (\"the day before\" = 1440, \"an hour before\" = 60).\n- **repeat:** null when it happens once. `counted_from` is `done` when it counts from when it was last done (a filter changed every 3 months); `ends_after` is a count, such as seven days of pills.\n- **about_person**, **place:** when it is about someone or comes back when the person sees them (\"ask Karim for the book back\"), or comes back at a place (\"buy milk at the supermarket\" = `supermarket`). Such a reminder usually has no date: Hiro brings it up when the person says they are there or seeing them.\n- **importance:** `strong` when missing it does real harm (a pill, a child's pickup, a bill with a fee, a deadline that can't move), `weak` when it costs little (the plants, an idea for later), else `medium`.\n- **asked_by:** `person` when they asked for it or agreed to it; `hiro` when it is Hiro's own idea. Hiro's own one is quiet: it is never said at its time and comes up only as a check-in planned at a next look. Give it no early alerts, and a `next_look` at the moment worth coming back.\n- **follow_up:** true when Hiro should keep an eye on it (ask how it went, notice it is overdue); false for a plain reminder the person wants only said at its time (\"just remind me at 8\").\n- **stays_worth:** about 15 minutes for the oven, 60 for a pickup or a meeting, 720 for most things of a day, 1440 or more for a bill or a birthday; 0 when you can't tell.\n- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change something: the day before a deadline, the morning after an exam, a few weeks on for \"someday\". Empty for a plain reminder.\n",
+          "title": "Reminder agent prompt: shared",
+          "type": "string"
+        },
+        "note_prompt": {
+          "default": "## A note from Hiro (`add` or `change`)\n\nThe note says what the reminder is about, with its times, places and people, why it matters, and whether the person asked for it. You also get their open reminders nearest the note; for `change`, the one named is among them.\n\nFor `add`, judge the note against their open reminders by meaning, not wording:\n- `added`: it is new. Write it whole.\n- `already_there`: one of theirs already says the same. Give its id; write nothing.\n- `changed`: it changes one of theirs (a new day, a new time, more detail). Give its id and write the whole reminder as it is now.\n- `not_sure`: you can't tell whether it is new or one of theirs. Give the id you think of, and in `question` the one short question Hiro should ask. Write nothing.\n\nFor `change`: `changed` with the whole reminder as it is now, or `not_sure` with a question when the note is unclear.\n",
+          "title": "Reminder agent prompt: a note from Hiro",
+          "type": "string"
+        },
+        "look_prompt": {
+          "default": "## At a next look (`look`)\n\nYou get each reminder whose next look has arrived, with its record: what happened to it, and when. Read each against now and give it one outcome, its following `next_look` (where a new look could change something, never sooner than needed) and `why` in a few words. For one that repeats, its `date` is its next time, and its record shows each time it moved on (`next_time`) and each time it was done (`done_once`). A passed time is not the end of it: it is over only when the whole rhythm ended or lost its point.\n- `nothing_yet`: nothing to say yet.\n- `check_in`: worth Hiro saying something now or soon: it is overdue, a deadline is near, the day passed and \"how did it go?\" is due, or an important rhythm (a pill) seems missed, with no `done_once` for its last times. Ask about a rhythm now and then, never each time it comes round. Give `check_in_at`, at a sensible hour, and `check_in_note`: what Hiro would ask or say, in one sentence. Hiro's own idea whose moment has come gets a check-in, never a rewrite.\n- `changed`: it changed with time (the exam that passed turns into \"how did it go?\"), its words no longer say what its fields hold (`words_behind`: the person changed a setting by hand), or its `aspects` are empty. Write the whole reminder. Never change a date, time, place or person the person set unless time itself changed it.\n- `over`: it was done, lost its point, or ended by itself. `closing` is `done`, or `dropped` when it lost its point.\n\nA reminder's due time is sent by code, not by you: don't plan a check-in only to say it at its time.\n",
+          "title": "Reminder agent prompt: a next look",
+          "type": "string"
+        },
+        "compare_count": {
+          "advanced": true,
+          "default": 12,
+          "description": "The open reminders nearest a new note's date that the agent reads, to tell a new reminder from one that exists.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Reminders a note is compared with",
+          "type": "integer"
+        },
+        "parts_of_day": {
+          "$ref": "#/$defs/PartsOfDay"
+        },
+        "wording": {
+          "advanced": true,
+          "default": true,
+          "description": "On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with \"Hiro follows up\" off is always plain.",
+          "title": "Due reminders in the character's words",
+          "type": "boolean"
+        }
+      },
+      "title": "RemindersPreferences",
+      "type": "object",
+      "required": [
+        "agent_profile",
+        "agent_prompt",
+        "note_prompt",
+        "look_prompt",
+        "compare_count",
+        "parts_of_day",
+        "wording"
       ]
     },
     "RerankPreferences": {
@@ -1748,6 +1938,15 @@
     "channels": {
       "$ref": "#/$defs/ChannelsPreferences"
     },
+    "reminders": {
+      "$ref": "#/$defs/RemindersPreferences"
+    },
+    "features": {
+      "$ref": "#/$defs/FeaturesPreferences"
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsPreferences"
+    },
     "image_profiles": {
       "additionalProperties": {
         "$ref": "#/$defs/ImageProfile"
@@ -1781,6 +1980,9 @@
     "graph",
     "chat",
     "channels",
+    "reminders",
+    "features",
+    "limits",
     "image_profiles",
     "ai",
     "voice",

@@ -108,6 +108,32 @@ def spending(**changes: Any) -> Iterator[Spender]:
 
 
 @dataclass(frozen=True)
+class NotedCall:
+    """One call the gate counted while someone was noting them (``noting_calls``): the Events page shows a part's AI
+    call, its model, its tokens and what it cost."""
+
+    model_id: str
+    tokens_in: int
+    tokens_out: int
+    cost: float
+    result: str
+
+
+_NOTES: ContextVar[list[NotedCall] | None] = ContextVar("ai_notes", default=None)
+
+
+@contextmanager
+def noting_calls() -> Iterator[list[NotedCall]]:
+    """Every call the gate counts inside (and in the tasks started inside) is added to the list it yields."""
+    notes: list[NotedCall] = []
+    token = _NOTES.set(notes)
+    try:
+        yield notes
+    finally:
+        _NOTES.reset(token)
+
+
+@dataclass(frozen=True)
 class Payer:
     """What a model or client was built for: the use, and the profile whose limits hold and that it is filed under.
     ``profile_kind`` is one of ``usage.PROFILE_KINDS``; no profile (speech-to-text) = counted, never limited."""
@@ -265,6 +291,9 @@ def record(
     provider, _, model = model_id.partition(":")
     billing = billing or billing_of(model_id)
     failed = result == "failed"
+    notes = _NOTES.get()
+    if notes is not None:
+        notes.append(NotedCall(model_id, int(tokens_in or 0), int(tokens_out or 0), float(cost or 0.0), result))
     count(
         workspace_path,
         UsageCall(

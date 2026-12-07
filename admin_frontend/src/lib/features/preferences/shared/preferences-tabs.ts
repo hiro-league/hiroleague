@@ -2,6 +2,7 @@ import { GRAPH_ENGINE_MANIFEST } from '$lib/features/preferences/sections/graph-
 import { AGENT_MANIFEST } from '$lib/features/preferences/sections/agent-manifest';
 import { KNOWLEDGE_MANIFEST } from '$lib/features/preferences/sections/knowledge/knowledge-manifest';
 import { MODELS_MANIFEST } from '$lib/features/preferences/sections/models-manifest';
+import { REMINDERS_MANIFEST } from '$lib/features/preferences/sections/reminders/reminders-manifest';
 import {
   manifestCardSections,
   manifestFieldPaths,
@@ -11,7 +12,7 @@ import {
 import { isFeatureActive, type FeatureId } from '$lib/shell/features';
 
 /** Page-level preference tabs (`?tab=` on `/preferences`). */
-export type PreferenceTabId = 'models' | 'knowledge' | 'graph-engine' | 'agent';
+export type PreferenceTabId = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
 
 export const DEFAULT_PREFERENCE_TAB: PreferenceTabId = 'models';
 
@@ -86,6 +87,12 @@ export const PREFERENCE_TAB_REGISTRY: readonly PrefTabDescriptor[] = [
     headerAction: 'knowledgeBrowse',
     feature: 'knowledge'
   },
+  {
+    // Hiro Row 1 - Mind A: the permission gate's limits, where Hiro's messages go, the parts of the day
+    id: 'reminders',
+    label: 'Reminders and limits',
+    manifest: REMINDERS_MANIFEST
+  }
 ];
 
 // The html/panel ids follow a fixed convention (`preferences-tab-<id>` / `preferences-panel-<id>`),
@@ -144,6 +151,16 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   // the shared Memory (graph-engine) tab, not the Agent tab — a longer-prefix override of `memory`.
   { prefix: 'memory.retrieval', tab: 'graph-engine' },
   { prefix: 'chat', tab: 'agent' },
+  // Hiro Row 1 - Mind A: the reminders and the gate's limits on the Reminders and limits tab; the reminder
+  // agent's AI profile and prompt on the Agent tab's Reminders card, beside Hiro's other jobs
+  { prefix: 'reminders', tab: 'reminders' },
+  // The owner's switches for whole features (reminders first) open the General tab
+  { prefix: 'features', tab: 'models' },
+  { prefix: 'reminders.agent_profile', tab: 'agent' },
+  { prefix: 'reminders.agent_prompt', tab: 'agent' },
+  { prefix: 'reminders.note_prompt', tab: 'agent' },
+  { prefix: 'reminders.look_prompt', tab: 'agent' },
+  { prefix: 'limits', tab: 'reminders' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.
   { prefix: 'graph.backend', tab: 'knowledge' },
