@@ -202,6 +202,9 @@ def record_event(workspace_path: Path, rec: EventRecord) -> None:
     """Keep what the hub did with an event: a new row, or what a retry or a review adds to its row."""
     now = utc_now()
     with _connect(workspace_path) as conn:
+        # One write at a time from the read (Ground B, phase 6): two writers each read the row, and the second's
+        # judgements and steps replaced the first's
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM hub_events WHERE sending_id = ?", (rec.sending_id,)).fetchone()
         if row is None:
             conn.execute(
@@ -234,11 +237,10 @@ def add_step(workspace_path: Path, sending_id: str, part_step: dict[str, Any], *
     """A part after the gate adds its step to the event's row, and how the event ended when it knows (delivery, the
     conversation turn). Nothing when the hub kept no row for it."""
     with _connect(workspace_path) as conn:
-        row = conn.execute("SELECT steps FROM hub_events WHERE sending_id = ?", (sending_id,)).fetchone()
-        if row is None:
-            return
-        sets, values = "steps = ?, updated_at = ?", [json.dumps(json.loads(row["steps"]) + [part_step]),
-                                                     stamp(utc_now())]
+        # Added in the one statement that writes it (Ground B, phase 6): read and written back, a step another part
+        # added meanwhile was lost
+        sets, values = "steps = json_insert(steps, '$[#]', json(?)), updated_at = ?", [json.dumps(part_step),
+                                                                                      stamp(utc_now())]
         if outcome:
             sets += ", outcome = ?"
             values.append(outcome)
@@ -250,6 +252,7 @@ def set_step_ai(workspace_path: Path, sending_id: str, part: str, ai: dict[str, 
     """The AI calls of the event's last step of ``part``, written again: a part whose work runs on after its step was
     kept (the turn's memory step, after the reply). Nothing when the row or the step isn't there."""
     with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")  # the step is found and written in one write (Ground B, phase 6)
         row = conn.execute("SELECT steps FROM hub_events WHERE sending_id = ?", (sending_id,)).fetchone()
         if row is None:
             return

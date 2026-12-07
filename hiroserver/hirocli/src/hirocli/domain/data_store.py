@@ -12,8 +12,10 @@ Follows the same ensure/upgrade pattern as domain/db.py.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from hiro_commons.constants.storage import DATA_DB_FILENAME, DATA_DIR, DB_DIR, MEDIA_DIR
 from hiro_commons.log import Logger
@@ -490,3 +492,17 @@ def person_of_chat_user(workspace_path: Path, user_id: int) -> str:
     with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT person_id FROM users WHERE id = ?", (user_id,)).fetchone()
         return str(row[0]) if row else ""
+
+
+def json_keys_set(column: str, patch: dict[str, Any]) -> tuple[str, list[Any]]:
+    """An SQL expression that sets ``patch``'s top-level keys in a JSON object column, in the one statement that
+    writes it, and its values. Ground B, phase 6: the details were read, changed and written back, so two writers at
+    once could lose a field. Details that aren't a JSON object start again from an empty one, as before."""
+    # Nested CASE: json_type raises on text that isn't JSON, and a CASE reads only the branch it takes
+    base = (f"CASE WHEN json_valid({column}) THEN CASE WHEN json_type({column}) = 'object' THEN {column} ELSE '{{}}' END "
+            "ELSE '{}' END")
+    paths = ", ".join("?, json(?)" for _ in patch)
+    values: list[Any] = []
+    for key, value in patch.items():
+        values += ['$."' + key.replace('"', '\\"') + '"', json.dumps(value, ensure_ascii=False, separators=(",", ":"))]
+    return f"json_set({base}, {paths})", values

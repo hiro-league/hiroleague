@@ -23,7 +23,7 @@ from hiro_commons.log import Logger
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .blob_store import DEFAULT_CHUNK_SIZE, chunk_count_for_size
-from .data_store import data_db_path, ensure_data_db
+from .data_store import data_db_path, ensure_data_db, json_keys_set
 from .media_store import audio_extension_for_media_type
 from .message_attachments import attachment_ref
 
@@ -290,28 +290,13 @@ def _sync_patch_metadata(
     message_pk: int,
     patch: dict[str, Any],
 ) -> None:
+    if not patch:
+        return
     ensure_data_db(workspace_path)
+    expression, values = json_keys_set("metadata", patch)
     with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
-        row = conn.execute(
-            "SELECT metadata FROM messages WHERE id = ?",
-            (message_pk,),
-        ).fetchone()
-        if row is None:
-            return
-        try:
-            current = json.loads(row[0] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            current = {}
-        if not isinstance(current, dict):
-            current = {}
-        current.update(patch)
-        conn.execute(
-            "UPDATE messages SET metadata = ? WHERE id = ?",
-            (
-                json.dumps(current, ensure_ascii=False, separators=(",", ":")),
-                message_pk,
-            ),
-        )
+        conn.execute(f"UPDATE messages SET metadata = {expression} WHERE id = ?",  # noqa: S608 (fixed names)
+                     (*values, message_pk))
         conn.commit()
 
 
