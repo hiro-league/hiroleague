@@ -48,10 +48,14 @@ GATE_REVIEW = Declared("core.gate_review", "round", "Held messages reviewed")
 # Ground B, phase 6: a part of the core went down or is back, told to the owner, titled with the part and its state
 # ("The devices channel is down, trying every 60 s")
 PART_STATE = Declared("core.part_state", "event", "A part's state")
+# Ground B, phase 6: a channel ready to send again takes the replies that waited for it, titled with how many went
+# ("3 replies sent again on whatsapp"); none when nothing waits
+REPLIES_SENT_AGAIN = Declared("core.replies_sent_again", "round", "Replies sent again")
 
 STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
-           REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE)
+           REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
+           REPLIES_SENT_AGAIN)
 story.declare(*STORIES)
 
 

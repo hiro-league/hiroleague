@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from hiro_channel_sdk import message_story
-from hiro_channel_sdk.base import ChannelCallNotSupported, ChannelCallRefused, ChannelPlugin
+from hiro_channel_sdk.base import (
+    ChannelCallNotSupported,
+    ChannelCallRefused,
+    ChannelNotSent,
+    ChannelPlugin,
+    ChannelRefused,
+)
 from hiro_channel_sdk.capabilities import (
     ACTION_LOGOUT,
     ACTION_RECONNECT,
@@ -261,6 +267,31 @@ class WhatsAppChannel(ChannelPlugin):
         elif message.message_type == MESSAGE_TYPE_MESSAGE:
             await self._send_text_message(message, jid)
 
+    async def deliver(self, message: UnifiedMessage) -> None:
+        """A reply the core hands over as a call (Ground B, phase 6): answered taken once WhatsApp took it. Offline is
+        "not sent now" (the core sends it again when WhatsApp is back); a chat WhatsApp refuses for good (blocked, not
+        on WhatsApp), or a reply with no chat to go to, is refused, never sent again."""
+        if message.message_type != MESSAGE_TYPE_MESSAGE:
+            await self.send(message)
+            return
+        if self._bridge is None:
+            raise ChannelNotSent("WhatsApp hasn't started yet")
+        jid = _reply_jid(message)
+        text = _first_text_body(message.content)
+        if not jid or not text:
+            raise ChannelRefused("no WhatsApp chat to reply to" if not jid else "no text to send")
+        try:
+            await self._bridge.deliver_text(jid, text)
+        except WhatsAppNotConnected as exc:
+            raise ChannelNotSent(str(exc)) from exc
+        except Exception as exc:  # WhatsApp refused it, after the send's own retry: for good, or for now
+            if _refused_for_good(exc):
+                raise ChannelRefused(f"WhatsApp refused the chat: {exc}") from exc
+            log.warning(f"⚠️ WhatsApp didn't send the reply — {jid}; the core sends it again when WhatsApp is back",
+                        error=str(exc))
+            raise ChannelNotSent(f"WhatsApp didn't send it: {exc}") from exc
+        log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
+
     async def _send_text_message(self, message: UnifiedMessage, jid: str) -> None:
         text = _first_text_body(message.content)
         if not text:
@@ -453,6 +484,16 @@ def _b64_param(params: dict[str, Any], key: str) -> bytes | None:
         return base64.b64decode(str(raw), validate=True)
     except (ValueError, binascii.Error) as exc:
         raise ChannelCallRefused("invalid_params", f"{key} isn't valid base64") from exc
+
+
+# Words in a WhatsApp send error that mean the chat refuses messages for good: no account, blocked, not allowed
+_FOR_GOOD = ("not on whatsapp", "not-authorized", "not authorized", "forbidden", "blocked", "403")
+
+
+def _refused_for_good(exc: Exception) -> bool:
+    """Whether WhatsApp's send error says the chat refuses messages for good (never sent again), not for now."""
+    words = str(exc).lower()
+    return any(w in words for w in _FOR_GOOD)
 
 
 def _reply_jid(message: UnifiedMessage) -> str:

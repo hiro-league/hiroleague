@@ -22,6 +22,7 @@ from websockets.exceptions import ConnectionClosed
 from hiro_commons.log import Logger, log_scope
 
 from hiro_channel_sdk import ChannelInfo, ChannelPlugin, UnifiedMessage, message_story, unified_message_log_scope
+from hiro_channel_sdk.base import ChannelNotSent, ChannelRefused
 from hiro_channel_sdk.constants import (
     AUTH_ROLE_DESKTOP,
     GATEWAY_MAX_MESSAGE_BYTES,
@@ -122,6 +123,23 @@ class DevicesChannel(ChannelPlugin):
         if self._gateway_ws is None:
             log.warning("⚠️ Gateway not connected — dropping outbound message")
             return
+        await self._forward(message, self._gateway_ws)
+
+    async def deliver(self, message: UnifiedMessage) -> None:
+        """A reply the core hands over as a call (Ground B, phase 6): answered taken once the gateway took the frame.
+        The gateway away, or its connection closing, is "not sent now": the core sends it again at the next sign-in."""
+        ws = self._gateway_ws
+        if ws is None:
+            raise ChannelNotSent("the gateway isn't connected")
+        try:
+            forwarded = await self._forward(message, ws)
+        except ConnectionClosed as exc:
+            raise ChannelNotSent("the gateway's connection closed") from exc
+        if not forwarded:
+            raise ChannelRefused("too big for the gateway")
+
+    async def _forward(self, message: UnifiedMessage, ws: websockets.WebSocketClientProtocol) -> bool:
+        """One frame to the gateway; False when it is too big to send (logged)."""
         _sd, _smid, _smeth, _stpv, _stcl, _stsub = unified_message_log_scope(message, direction="outbound")
         is_stream = message.message_type == MESSAGE_TYPE_STREAM
         # Forwarding is a timed step of the message's story; the frame carries it on to the gateway.
@@ -149,12 +167,13 @@ class DevicesChannel(ChannelPlugin):
                     "⚠️ Message too big for the gateway — not sent",
                     size_mb=round(len(text) / 1_048_576, 1), limit_mb=GATEWAY_MAX_MESSAGE_BYTES // 1_048_576,
                 )
-                return
+                return False
             _fwd_log(
                 "📤 Forwarding message to gateway",
                 items=len(message.content),
             )
-            await self._gateway_ws.send(text)
+            await ws.send(text)
+            return True
 
     async def _run_gateway_loop(self) -> None:
         backoff = BACKOFF_BASE

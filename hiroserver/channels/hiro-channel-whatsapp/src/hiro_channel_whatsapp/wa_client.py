@@ -373,6 +373,19 @@ class WhatsAppBridge:
         await self._send_with_retry(lambda: client.send_message(jid, text), jid)
         await self._clear_typing(client, jid)
 
+    async def deliver_text(self, jid_str: str, text: str) -> None:
+        """A reply the core hands over as a call: sent as ``send_text`` sends it, but raises when WhatsApp can't take it
+        (Ground B, phase 6: ``send_text`` returned silently while offline, and the reply was counted as sent).
+        Raises ``WhatsAppNotConnected`` while offline, and the send's own error when WhatsApp refused it."""
+        client = self.connected_client()
+        jid = _parse_jid(jid_str)
+        log.info(f"⬆️ WhatsApp send target — {jid_str}", server=jid.Server, user=jid.User)
+        await self._type_before_send(client, jid)
+        try:
+            await self._send_with_retry(lambda: client.send_message(jid, text), jid)
+        finally:
+            await self._clear_typing(client, jid)
+
     async def send_audio(self, jid_str: str, ogg_opus: bytes, *, ptt: bool = True) -> None:
         """Send a voice note (P7). ``ogg_opus`` must already be OGG/Opus bytes;
         with ``ptt=True`` WhatsApp renders a native voice-note bubble.

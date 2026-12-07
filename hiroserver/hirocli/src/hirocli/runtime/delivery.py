@@ -35,14 +35,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hiro_channel_sdk.constants import WHATSAPP_CALL_SEND
+from hiro_channel_sdk.constants import WHATSAPP_CALL_SEND, WHATSAPP_ERROR_NOT_CONNECTED
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons import switchboard, tasks
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, utc_now
 
-from ..domain import mind_records
+from ..domain import mind_records, reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..services.ai_ask.gate import noting_calls, spending
 from .event_hub import CHOSEN_BY_HOUSE, FAILED, SENT, Event
@@ -138,16 +138,26 @@ class Delivery:
         if house:
             waits = self._house_copy(event, number, words, name)
             number = "" if waits else number
-        if number and await self._whatsapp(number, words, name, event):
-            reached.append("whatsapp")
+        copy = ""
+        if number:
+            copy = await self._whatsapp(number, words, name, event)
+            if copy == reply_delivery.SENT:
+                reached.append("whatsapp")
         # The core's chat always: the device app's chat gets it, and the conversation keeps it
         if await self._app(int(conversation.id), words, event):
             reached.append("app")
-        kept = await self._keep(event, int(conversation.id), words, reached)
+        # A reminder's WhatsApp copy keeps its delivery state on the row (Ground B, phase 6): one that couldn't go now
+        # waits, and WhatsApp's send line sends it when WhatsApp is back. A notice of the house never waits as a row.
+        states = reply_delivery.waiting("whatsapp", to=number) if copy and not house else {}
+        if states and copy != reply_delivery.WAITING:
+            states[reply_delivery.DELIVERY_KEY] = copy
+        kept = await self._keep(event, int(conversation.id), words, reached, states)
         how = "in the character's words" if worded else "in plain words"
         took_in = [("About", str(carries.get(ABOUT) or "")), ("To", name),
                    ("Wording", "Asked of the character" if event.wants_wording else "None: plain words")]
         places = " and ".join(_PLACES.get(p, p) for p in reached)
+        if copy == reply_delivery.WAITING and not house:
+            waits = "Waits for WhatsApp to be back"
         if not kept and "whatsapp" not in reached:
             log.warning(f"⚠️ Delivery: not sent to {name} — the core's chat couldn't keep it",
                         sending_id=event.sending_id)
@@ -214,7 +224,7 @@ class Delivery:
         part = str(event.carries.get(PART) or "")
         if self._quiet_copies.get(part, (None,))[0] is event:
             self._quiet_copies.pop(part, None)
-        sent = await self._whatsapp(number, words, name, event)
+        sent = await self._whatsapp(number, words, name, event) == reply_delivery.SENT
         log.info(f"Delivery: the notice's WhatsApp copy to {name} after quiet hours — {'sent' if sent else 'not sent'}",
                  sending_id=event.sending_id)
         await asyncio.to_thread(
@@ -251,16 +261,18 @@ class Delivery:
             return plain, False
         return written, True
 
-    async def _whatsapp(self, number: str, words: str, name: str, event: Event) -> bool:
+    async def _whatsapp(self, number: str, words: str, name: str, event: Event) -> str:
+        """The WhatsApp copy: sent; waiting (WhatsApp isn't running or connected now: it goes when it is back);
+        unsure (it may have arrived: never sent again); or "" (not sent here: the switchboard has WhatsApp off)."""
         mode = switchboard.mode("whatsapp")
         if mode == switchboard.FAKE:
             # A test environment's stand-in: the send is only logged
             log.info(f"Delivery: WhatsApp is a stand-in here — the message to {name} is only logged",
                      sending_id=event.sending_id, chars=len(words))
-            return True
+            return reply_delivery.SENT
         if mode != switchboard.REAL:
             log.warning(f"⚠️ Delivery: not sent on WhatsApp — WhatsApp is {mode} here", sending_id=event.sending_id)
-            return False
+            return ""
         channels = self._ctx.extension_manager
         try:
             if channels is None:
@@ -270,10 +282,15 @@ class Delivery:
             await channels.call_channel(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, {"to": number, "text": words},
                                         timeout=SEND_TIMEOUT_S)
         except ChannelCallError as exc:
-            reason = "WhatsApp isn't running in HiroLeague" if exc.reason == "not_running" else str(exc)
-            log.warning(f"⚠️ Delivery: not sent on WhatsApp to {name}", error=reason, sending_id=event.sending_id)
-            return False
-        return True
+            if exc.reason in ("not_running", WHATSAPP_ERROR_NOT_CONNECTED):
+                log.info(f"Delivery: the WhatsApp copy to {name} waits — WhatsApp isn't connected now",
+                         error=exc.reason, sending_id=event.sending_id)
+                return reply_delivery.WAITING
+            # A send that timed out or failed in WhatsApp may have arrived: never sent again
+            log.warning(f"⚠️ Delivery: not sent on WhatsApp to {name} — not sent again, since it may have arrived",
+                        error=str(exc), sending_id=event.sending_id)
+            return reply_delivery.UNSURE
+        return reply_delivery.SENT
 
     async def _app(self, conversation_id: int, words: str, event: Event) -> bool:
         """The chat of the device app: a frame for the conversation's person (the outbound queue finds their
@@ -300,7 +317,8 @@ class Delivery:
         return {STARTED_KEY: {"kind": event.kind, "why": str(event.carries.get(WHY) or ""),
                               "about": str(event.carries.get(ABOUT) or "")}}
 
-    async def _keep(self, event: Event, conversation_id: int, words: str, reached: list[str]) -> bool:
+    async def _keep(self, event: Event, conversation_id: int, words: str, reached: list[str],
+                    states: dict[str, Any] | None = None) -> bool:
         """Kept in the conversation (the core's chat) and in Hiro's thread; answers whether the conversation kept it.
         Hiro's thread is best effort."""
         from ..domain.conversation_channel import notify_conversation_channel_changed, update_last_message_at
@@ -310,7 +328,7 @@ class Delivery:
         try:
             await save_message(path, external_id=event.sending_id, channel_id=conversation_id, sender_type="agent",
                                sender_id="server", content_type="text", body=words,
-                               metadata={**self._marked(event), "sent_to": reached})
+                               metadata={**self._marked(event), "sent_to": reached, **(states or {})})
             await asyncio.to_thread(update_last_message_at, path, conversation_id)
             await asyncio.to_thread(notify_conversation_channel_changed, path, conversation_id)
         except Exception:

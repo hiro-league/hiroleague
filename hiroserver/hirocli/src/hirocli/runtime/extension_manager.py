@@ -51,6 +51,8 @@ from websockets.exceptions import ConnectionClosed
 from hiro_channel_sdk import message_story
 from hiro_channel_sdk.constants import (
     CORE_REPO,
+    DELIVER_NOT_SENT,
+    DELIVER_REFUSED,
     CORE_SENDER_ID,
     EXTENSION_AUTH_TIMEOUT_SECONDS,
     EXTENSION_CHANNEL,
@@ -69,6 +71,7 @@ from hiro_channel_sdk.constants import (
     MESSAGE_TYPE_EVENT,
     MESSAGE_TYPE_MESSAGE,
     MESSAGE_TYPE_REQUEST,
+    METHOD_CHANNEL_DELIVER,
     MESSAGE_TYPE_RESPONSE,
     MESSAGE_TYPE_STREAM,
     METHOD_EXTENSION_CONFIGURE,
@@ -126,6 +129,7 @@ from ..domain.extensions import (
 )
 from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
 from .extension_starter import ExtensionStarter
+from .outbound_sink import NOT_CONNECTED, NOT_SENT, REFUSED, TAKEN, UNSURE
 from .part_health import BACK_AFTER_S, RestartWaits, Restarts
 from .request_handler import CALLER_CHANNEL, CALLER_EXTENSION, RequestHandler
 
@@ -234,6 +238,21 @@ class ExtensionManager:
         # the core asks to stop ends by itself, before the core lets go of its process).
         self._restarts: dict[str, Restarts] = {}
         self._turns: dict[str, int] = {}
+        # Told when a channel is ready to send: signed in and configured, or its outside service connected again (a
+        # WhatsApp client back online): its send line takes the replies that wait (Ground B, phase 6)
+        self._on_ready: list[Callable[[str], None]] = []
+
+    def on_channel_ready(self, handler: Callable[[str], None]) -> None:
+        """Who is told a channel is ready to send (the send lines): called on the loop with the channel's name."""
+        self._on_ready.append(handler)
+
+    def channel_ready(self, channel_name: str) -> None:
+        """A channel can send again: signed in and configured, or its outside service connected (channel.status)."""
+        for handler in self._on_ready:
+            try:
+                handler(channel_name)
+            except Exception:  # one listener failing never keeps the others from hearing it
+                log.error("❌ A listener of a channel ready to send failed", channel=channel_name, exc_info=True)
 
     def set_chat_handler(self, handler: ChatHandler) -> None:
         """Where relayed chat goes (CommunicationManager.receive); set once both exist."""
@@ -439,6 +458,50 @@ class ExtensionManager:
             tasks.keep(self._close_stuck(conn), name=f"extension-close-{conn.name}")
             return
         _log_sent(channel_name, message, self._device_label)
+
+    def channel_connected(self, channel_name: str) -> bool:
+        return self._channel(channel_name) is not None
+
+    async def hand_over(self, channel_name: str, frame: dict[str, Any]) -> str:
+        """Hand a reply over as a call the plugin answers once WhatsApp or the gateway took it (Ground B, phase 6: a
+        frame written to the socket proved nothing). Answers taken, not_sent, refused, unsure (no answer in time, or an
+        error that doesn't say: it may have arrived) or not_connected. Never raises; each outcome but taken is logged
+        here once."""
+        conn = self._channel(channel_name)
+        if conn is None:
+            return NOT_CONNECTED
+        limit = self._channel_prefs().send_time_limit_s
+        try:
+            # The request's own wait starts after its frame is written: the whole call is bounded, a stuck socket too
+            await asyncio.wait_for(
+                self.request(conn.extension_id, METHOD_CHANNEL_DELIVER, {"frame": frame}, timeout=limit),
+                timeout=limit + 1)
+        except TimeoutError:
+            return self._unsure(channel_name, f"no answer in {limit} s")
+        except ExtensionRequestError as exc:
+            if exc.code == "not_connected":
+                log.info(f"{LOG_OUT} Not handed over — the ({channel_name}) channel's connection closed; it waits",
+                         channel=channel_name)
+                return NOT_CONNECTED
+            if exc.code == "timeout":
+                return self._unsure(channel_name, f"no answer in {limit} s")
+            if exc.code == DELIVER_NOT_SENT:
+                log.info(f"{LOG_OUT} Not sent — the ({channel_name}) channel couldn't send it now; it waits",
+                         channel=channel_name, why=exc.message)
+                return NOT_SENT
+            if exc.code == DELIVER_REFUSED:
+                log.warning(f"⚠️ {LOG_OUT} Refused for good — the ({channel_name}) channel; never sent again",
+                            channel=channel_name, why=exc.message)
+                return REFUSED
+            return self._unsure(channel_name, exc.message, code=exc.code)
+        _log_sent(channel_name, frame, self._device_label)
+        return TAKEN
+
+    @staticmethod
+    def _unsure(channel_name: str, why: str, *, code: str = "timeout") -> str:
+        log.warning(f"⚠️ {LOG_OUT} Unsure — the ({channel_name}) channel didn't say it took the reply; not sent again, "
+                    "since it may have arrived", channel=channel_name, why=why, code=code)
+        return UNSURE
 
     async def _close_stuck(self, conn: _Connection) -> None:
         try:
@@ -948,6 +1011,8 @@ class ExtensionManager:
             )
         except ExtensionRequestError as exc:
             log.warning(f"⚠️ Extension didn't take its settings — {conn.name}", error=exc.message, code=exc.code)
+            return
+        self.channel_ready(conn.name)  # signed in and started: the replies that wait for it go now
 
     async def _replace_previous(self, conn: _Connection) -> None:
         # The same extension connecting twice (e.g. a restart race): the newer wins.

@@ -146,6 +146,8 @@ def _wire_runtime(
     resource_change_broadcaster.start()
 
     extension_manager.set_chat_handler(comm_manager.receive)
+    # A channel ready to send (signed in, or WhatsApp online again) takes the replies that wait for it (Ground B, 6)
+    extension_manager.on_channel_ready(comm_manager.take_waiting)
     # InfraEventHandlers answers the devices channel (pairing, the allowed devices) through the manager.
     infra_handlers.set_extension_manager(extension_manager)
     infra_handlers.set_resource_change_broadcaster(resource_change_broadcaster)

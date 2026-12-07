@@ -110,6 +110,10 @@ class CommunicationManager:
         """Place a message on the outbound queue."""
         await self._outbound.enqueue(msg)
 
+    def take_waiting(self, channel: str) -> None:
+        """A channel is ready to send: its send line takes the replies that wait for it."""
+        self._outbound.take_waiting(channel)
+
     async def serve(self) -> None:
         """Run the outbound worker. Add to ``asyncio.gather`` alongside the ExtensionManager."""
         log.info("✅ Communication Manager started")

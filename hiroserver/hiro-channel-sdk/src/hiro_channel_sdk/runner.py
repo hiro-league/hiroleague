@@ -10,7 +10,8 @@ A channel plugin is an extension like any app: it signs in on the core's one ext
 - a request the core sends for one of the plugin's own methods goes to ``on_call``; an event (an admin action,
   ``channel.logout``) to ``on_event``;
 - what the plugin emits (a phone's or a WhatsApp contact's message) goes to the core as it is, their sender and the
-  plugin's channel; what the core sends for someone else (a reply to that phone) goes to ``send``, in order.
+  plugin's channel; what the core sends for someone else (a reply to that phone) goes to ``send``, in order; a reply
+  the core hands over as a call (``channel.deliver``) goes to ``deliver``, and is answered once it was taken.
 
 Usage, in a plugin's ``main.py``::
 
@@ -26,9 +27,12 @@ from typing import Any
 
 from hiro_commons.log import Logger
 
-from .base import ChannelCallNotSupported, ChannelCallRefused, ChannelPlugin
+from .base import ChannelCallNotSupported, ChannelCallRefused, ChannelNotSent, ChannelPlugin, ChannelRefused
 from .constants import (
+    DELIVER_NOT_SENT,
+    DELIVER_REFUSED,
     ENV_PAIRING_CODE,
+    METHOD_CHANNEL_DELIVER,
     METHOD_EXTENSION_CONFIGURE,
     METHOD_EXTENSION_STATUS,
     METHOD_EXTENSION_STOP,
@@ -75,6 +79,7 @@ class PluginRunner:
         self._client.register_request(METHOD_EXTENSION_CONFIGURE, self._configure)
         self._client.register_request(METHOD_EXTENSION_STATUS, self._status)
         self._client.register_request(METHOD_EXTENSION_STOP, self._stop)
+        self._client.register_request(METHOD_CHANNEL_DELIVER, self._deliver)
         self._client.register_any_request(self._call)
         self._client.on_any_event(self._event)
 
@@ -162,6 +167,20 @@ class PluginRunner:
         except ChannelCallRefused as exc:
             raise ExtensionRequestError(exc.reason, exc.message) from exc
         return result if isinstance(result, dict) else {"value": result}
+
+    async def _deliver(self, params: dict[str, Any]) -> dict[str, Any]:
+        """A reply handed over as a call: answered taken once the plugin's outside service took it."""
+        try:
+            msg = UnifiedMessage.model_validate(params.get("frame") or {})
+        except ValueError as exc:
+            raise ExtensionRequestError("invalid_params", "frame is not a message") from exc
+        try:
+            await self._plugin.deliver(msg)
+        except ChannelNotSent as exc:
+            raise ExtensionRequestError(DELIVER_NOT_SENT, exc.why) from exc
+        except ChannelRefused as exc:
+            raise ExtensionRequestError(DELIVER_REFUSED, exc.why) from exc
+        return {"taken": True}
 
     async def _event(self, event_type: str, data: dict[str, Any]) -> None:
         await self._plugin.on_event(event_type, data)

@@ -15,11 +15,14 @@ from hirocli.runtime.infra_event_handlers import InfraEventHandlers
 _NAMES = {"e-wa": "whatsapp", "e-tg": "telegram"}
 
 
-def _handlers() -> InfraEventHandlers:
-    # The pairing/status handlers only read/write ctx.channel_status.
+def _handlers(ready: list[str] | None = None) -> InfraEventHandlers:
+    # The pairing/status handlers read/write ctx.channel_status, and tell the manager a channel connected is ready
     ctx = SimpleNamespace(channel_status={})
     handlers = InfraEventHandlers(ctx)  # type: ignore[arg-type]
-    handlers._extensions = SimpleNamespace(name_of=lambda extension_id: _NAMES.get(extension_id, ""))  # type: ignore[assignment]
+    handlers._extensions = SimpleNamespace(  # type: ignore[assignment]
+        name_of=lambda extension_id: _NAMES.get(extension_id, ""),
+        channel_ready=(ready if ready is not None else []).append,
+    )
     return handlers
 
 
@@ -46,6 +49,16 @@ async def test_status_keyed_by_channel_and_drops_qr_on_connect() -> None:
     assert "qr" not in wa  # dropped once linked
     assert wa["detail"] == {"reason": "linked"}
     assert tg["state"] == "connected" and tg["account"] == "bot42"
+
+
+@pytest.mark.asyncio
+async def test_a_channel_whose_service_connects_is_ready_to_send_its_waiting_replies() -> None:
+    # Ground B, phase 6: WhatsApp back online sends the replies that waited for it, as a sign-in does
+    ready: list[str] = []
+    h = _handlers(ready)
+    await h.handle_channel_status("e-wa", "channel.status", {"state": "reconnecting"})
+    await h.handle_channel_status("e-wa", "channel.status", {"state": "connected"})
+    assert ready == ["whatsapp"]
 
 
 @pytest.mark.asyncio

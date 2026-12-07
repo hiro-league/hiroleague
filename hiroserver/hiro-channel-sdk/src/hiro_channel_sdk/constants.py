@@ -20,6 +20,16 @@ METHOD_EXTENSION_CONFIGURE: str = "extension.configure"
 METHOD_EXTENSION_STATUS: str = "extension.status"
 METHOD_EXTENSION_STOP: str = "extension.stop"
 
+# A reply for someone the plugin relays for, handed over as a call the plugin answers (Ground B, phase 6): a frame
+# written to the socket proves nothing (WhatsApp's send returns silently while it is offline).
+#   channel.deliver      {frame: <UnifiedMessage>} -> {"taken": true}, once WhatsApp or the gateway took it.
+#                        Errors: DELIVER_NOT_SENT (it couldn't send now: the reply waits for the channel's next
+#                        sign-in), DELIVER_REFUSED (refused for good: a blocked chat, a number not on WhatsApp; never
+#                        sent again). No answer in time: the core marks it unsure, never sent again.
+METHOD_CHANNEL_DELIVER: str = "channel.deliver"
+DELIVER_NOT_SENT: str = "not_sent"
+DELIVER_REFUSED: str = "refused"
+
 # A plugin's own methods are requests too. The WhatsApp plugin's:
 WHATSAPP_CALL_SEND: str = "send"    # {to, text?, image_b64?, voice_b64?, voice_seconds?, waveform_b64?} → {"sent": true}
 WHATSAPP_CALL_CHECK: str = "check"  # {numbers: [...]} → {"answers": [{query, on_whatsapp, jid}]}

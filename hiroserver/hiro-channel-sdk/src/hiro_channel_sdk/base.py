@@ -52,6 +52,12 @@ class ChannelPlugin(ABC):
     async def send(self, message: UnifiedMessage) -> None:
         """Translate *message* into a third-party API call and dispatch it."""
 
+    async def deliver(self, message: UnifiedMessage) -> None:
+        """A reply the core hands over as a call (``channel.deliver``): return once the outside service took it, raise
+        ``ChannelNotSent`` when it can't send now (the core sends it again at the next sign-in) or ``ChannelRefused``
+        when it is refused for good. A plugin that doesn't override it answers taken once ``send`` returns."""
+        await self.send(message)
+
     async def emit(self, message: UnifiedMessage) -> None:
         """Forward an inbound message from the third party to Hiro.
 
@@ -92,6 +98,23 @@ class ChannelCallRefused(Exception):
         super().__init__(message)
         self.reason = reason
         self.message = message
+
+
+class ChannelNotSent(Exception):
+    """``deliver`` couldn't send the reply now (WhatsApp offline, the gateway away): the core keeps it waiting and
+    sends it again when the channel signs in."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
+
+
+class ChannelRefused(Exception):
+    """``deliver``'s reply was refused for good (a blocked chat, a number not on WhatsApp): never sent again."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why)
+        self.why = why
 
 
 class ChannelCallNotSupported(Exception):

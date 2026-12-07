@@ -160,6 +160,10 @@ class InfraEventHandlers:
         # Once linked, the QR is stale — drop it so the UI stops showing it.
         if state in ("connected", "paired"):
             st.pop("qr", None)
+        # Its outside service is back (a WhatsApp client online again): the replies that wait for it go now (Ground B,
+        # phase 6), as at a sign-in
+        if state == "connected" and self._extensions is not None:
+            self._extensions.channel_ready(channel)
 
     async def handle_pairing_request(self, _extension_id: str, _event: str, data: dict[str, Any]) -> None:
         if self._extensions is None:

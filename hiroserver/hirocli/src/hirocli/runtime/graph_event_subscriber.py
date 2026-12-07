@@ -60,6 +60,7 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
+from ..domain import reply_delivery
 from .comm_log import LOG_OUT, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
@@ -570,6 +571,8 @@ class GraphEventSubscriber:
         # The reply names its message: messages that arrive while Hiro answers are saved before this reply, so memory
         # pairs them by this, not by time (services/memory/windowed_ingest.py)
         metadata: dict[str, Any] = {"agent": agent, "in_reply_to": inbound_id}
+        # Ground B, phase 6: saved waiting on its channel; its send line hands it over and writes what came of it
+        metadata.update(reply_delivery.waiting(inbound.routing.channel))
         knowledge_sources = payload.get("knowledge_sources")
         if knowledge_sources:
             metadata["knowledge_sources"] = knowledge_sources

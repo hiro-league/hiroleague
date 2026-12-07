@@ -63,3 +63,20 @@ def test_a_frame_too_big_is_dropped_and_the_link_keeps_working(caplog: pytest.Lo
     bodies = [frame["payload"]["content"][0]["body"] for frame in received]
     assert [len(b) for b in bodies] == [GATEWAY_MAX_MESSAGE_BYTES - 64 * 1024, len("after")]
     assert any("too big for the gateway" in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+
+
+def test_a_reply_handed_over_while_the_gateway_is_away_is_not_sent_now() -> None:
+    # Ground B, phase 6: the channel dropped it with a warning, and the core counted it as sent
+    from hiro_channel_sdk.base import ChannelNotSent, ChannelRefused
+
+    channel = devices.DevicesChannel()
+    with pytest.raises(ChannelNotSent):
+        asyncio.run(channel.deliver(_reply("hi")))
+
+    class _Ws:
+        async def send(self, text: str) -> None: ...
+
+    channel._gateway_ws = _Ws()  # type: ignore[assignment]
+    asyncio.run(channel.deliver(_reply("hi")))  # taken
+    with pytest.raises(ChannelRefused):
+        asyncio.run(channel.deliver(_reply("x" * GATEWAY_MAX_MESSAGE_BYTES)))
