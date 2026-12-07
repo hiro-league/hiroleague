@@ -119,3 +119,14 @@ def pytest_configure(config) -> None:
     """
     if hasattr(config, "workerinput"):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    """The stress suite (``@pytest.mark.stress``) runs on its own, against real processes, and the commit's check
+    leaves it out: it runs only when the run asks for its mark (``-m stress``) (Ground B, phase 6)."""
+    if "stress" in (config.getoption("-m", default="") or ""):
+        return
+    skip = pytest.mark.skip(reason="the stress suite runs on its own: -m stress")
+    for item in items:
+        if "stress" in item.keywords:
+            item.add_marker(skip)

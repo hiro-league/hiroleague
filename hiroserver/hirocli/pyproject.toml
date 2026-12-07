@@ -153,4 +153,5 @@ dev = [
 addopts = ["--import-mode=importlib"]
 markers = [
     "retrieval_agent: exercise the real agentic recall path instead of the verbatim-search shim",
+    "stress: the stress suite, real processes under load; left out unless asked for with -m stress",
 ]

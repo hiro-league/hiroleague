@@ -1,0 +1,508 @@
+"""The stress suite, the message side (Ground B, phase 6; the design's §10, "The stress suite").
+
+The core's real extension socket on a free port, its real chat path (the inbound pipeline, the event hub, the send
+lines) on a temporary workspace's real files, and the echo channel plugin started by the core as a real process, made
+slow, unable to send, refusing, hanging, stopped or killed by its switches. Hiro is a stand-in that answers each
+message in its conversation's line, as the agent does, and saves its reply waiting, as the reply writer does: no AI,
+no real WhatsApp. What differs between Windows, Linux and Mac (processes, sockets, SQLite's locks, the clock) is what
+it tries, so the lab runs it on every system: ``./scripts/run-tests.sh hirocli/src/hirocli/runtime/tests -m stress``.
+The commit's check leaves it out (hirocli/conftest.py).
+
+It passes when no message is lost, none is answered twice, one slow conversation never holds up another, and
+everything ends with an answer, a reason or a notice; and the core's loop never stalls (each case watches it).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from hiro_channel_sdk.base import ChannelPlugin
+from hiro_channel_sdk.models import ChannelInfo, UnifiedMessage
+from hiro_channel_sdk.runner import PluginRunner
+from hiro_commons.one_at_a_time import OneAtATime
+from hiro_commons.timestamps import utc_now
+
+from hirocli.domain import reply_delivery
+from hirocli.domain.access import CORE_SOURCE, set_rights
+from hirocli.domain.channel_config import ChannelConfig, save_channel_config
+from hirocli.domain.config import Config
+from hirocli.domain.conversation_channel import resolve_chat_channel_from_metadata
+from hirocli.domain.data_store import data_db_path, get_default_user_id
+from hirocli.domain.message_store import COMPLETED, patch_message_metadata, save_message
+from hirocli.domain.people import add_person
+from hirocli.domain.preferences import load_preferences
+from hirocli.runtime import extension_manager as extension_manager_module
+from hirocli.runtime import part_health as part_health_module
+from hirocli.runtime.communication_manager import CommunicationManager
+from hirocli.runtime.device_targeting import DeviceTargeting
+from hirocli.runtime.extension_manager import ExtensionManager
+from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
+from hirocli.runtime.missed_messages import MissedMessages
+from hirocli.runtime.part_health import PartHealth
+from hirocli.runtime.request_handler import RequestHandler
+
+pytestmark = pytest.mark.stress
+
+OWNER_NUMBER = "201000000000"
+LOOP_STALL_S = 1.0  # the most the core's loop may go without a turn, on the slowest lab machine
+
+
+def _number(n: int) -> str:
+    return f"2010000001{n:02d}"
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+async def _wait_for(what: str, predicate: Callable[[], bool], timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"not reached in {timeout:.0f} s: {what}")
+        await asyncio.sleep(0.05)
+
+
+class _Hiro:
+    """Hiro's stand-in: one turn at a time per conversation, in arrival order, as the agent's turn line does; each
+    reply saved waiting on its channel, as the reply writer does, then queued on the send line."""
+
+    def __init__(self, workspace: Path, comm: CommunicationManager) -> None:
+        self._workspace = workspace
+        self._comm = comm
+        self._turns = OneAtATime()
+        self.slow: dict[str, float] = {}  # a sender's turn takes this long
+        self.answered: list[str] = []
+
+    async def handle(self, msg: UnifiedMessage, *, inbound_pk: int | None) -> None:
+        conversation = resolve_chat_channel_from_metadata(self._workspace, msg.routing.metadata)
+        async with self._turns.hold(conversation.id):
+            await asyncio.sleep(self.slow.get(msg.routing.sender_id, 0.0))
+            reply_id = f"reply-{msg.routing.id}"
+            body = f"re: {msg.content[0].metadata.get('description') or msg.content[0].body}"
+            await save_message(self._workspace, external_id=reply_id, channel_id=int(conversation.id),
+                               sender_type="agent", sender_id="server", content_type="text", body=body,
+                               metadata={"in_reply_to": msg.routing.id,
+                                         **reply_delivery.waiting(msg.routing.channel)})
+            self.answered.append(msg.routing.id)
+            if inbound_pk is not None:  # the turn's end, as the agent writes it
+                await patch_message_metadata(self._workspace, inbound_pk, {"agent": {"status": COMPLETED}})
+            await self._comm.enqueue_outbound(_build_reply_envelope(msg, body, reply_id))
+
+
+class _Core:
+    """The core's message side on a workspace, with the echo channel it starts as a process."""
+
+    def __init__(self, workspace: Path, *, echo: dict[str, Any] | None = None, port: int | None = None) -> None:
+        self.workspace = workspace
+        self.port = port or _free_port()
+        self.notices: list[tuple[str, str]] = []
+        save_channel_config(workspace, ChannelConfig(name="echo", enabled=True, config=echo or {"mode": "record"}))
+        prefs = load_preferences(workspace)
+        prefs.channels.restart_first_s = 1
+        prefs.channels.restart_longest_s = 1
+        prefs.channels.restarts_before_giving_up = 2
+        prefs.channels.send_time_limit_s = 2
+        self.ctx = SimpleNamespace(
+            workspace_path=workspace, workspace_name="stress",
+            config=Config(extension_host="127.0.0.1", extension_port=self.port, log_level="INFO"),
+            stop_event=asyncio.Event(), device_names=SimpleNamespace(resolve=lambda device_id: device_id),
+            log_dir=workspace / "logs", part_health=PartHealth(workspace),
+            preferences=SimpleNamespace(current=prefs), device_targeting=DeviceTargeting(workspace),
+        )
+        self.ctx.part_health.on_turn(self._told)
+        self.manager = ExtensionManager(self.ctx, RequestHandler(self.ctx))  # type: ignore[arg-type]
+        self.comm = CommunicationManager(self.ctx, sink=self.manager)  # type: ignore[arg-type]
+        self.manager.set_chat_handler(self.comm.receive)
+        self.manager.on_channel_ready(self.comm.take_waiting)
+        self.hiro = _Hiro(workspace, self.comm)
+        self.comm.attach_agent_manager(self.hiro)  # type: ignore[arg-type]
+        self._running: list[asyncio.Task[Any]] = []
+        self.longest_stall = 0.0
+
+    def _told(self, name: str, state: str, *_: Any, **__: Any) -> None:
+        self.notices.append((name, state))
+
+    async def start(self) -> None:
+        self._running = [asyncio.create_task(self.manager.run()), asyncio.create_task(self.comm.serve()),
+                         asyncio.create_task(self._watch_loop())]
+        await self.echo_up()
+
+    async def echo_up(self) -> None:
+        await _wait_for("the echo channel is connected", lambda: "echo" in self.manager.get_connected_channels())
+
+    async def stop(self) -> None:
+        """A clean stop: the core stops its plugins."""
+        self.ctx.stop_event.set()
+        await asyncio.wait_for(self._running[0], 30)
+        for task in self._running[1:]:
+            task.cancel()
+
+    def kill(self) -> None:
+        """The core ends at once, mid-work: its tasks end and nothing is stopped in order; its plugin is left running
+        (the next start ends it, as a leftover)."""
+        for task in self._running:
+            task.cancel()
+
+    async def _watch_loop(self) -> None:
+        """The longest the loop went without a turn: a stall a blocking save on the loop would cause."""
+        while True:
+            before = time.monotonic()
+            await asyncio.sleep(0.05)
+            self.longest_stall = max(self.longest_stall, time.monotonic() - before - 0.05)
+
+    async def call(self, name: str, **params: Any) -> dict[str, Any]:
+        return await self.manager.call_channel("echo", name, params, timeout=15)
+
+    async def say(self, person: int, count: int, *, prefix: str = "", voice: bool = False, start: int = 0) -> None:
+        await self.call("echo.say", sender=f"person-{person}", id_prefix=prefix or f"p{person}", count=count,
+                        voice=voice, start=start, metadata={"sender_number": _number(person)})
+
+    def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:
+        with sqlite3.connect(str(data_db_path(self.workspace))) as conn:
+            return conn.execute(sql, args).fetchall()
+
+    def kept(self, prefix: str) -> list[str]:
+        """The messages kept whose id starts with ``prefix``, in the order kept."""
+        return [r[0] for r in self.rows("SELECT external_id FROM messages WHERE sender_type = 'user' "
+                                        "AND external_id LIKE ? ORDER BY id", f"{prefix}%")]
+
+    def states(self) -> dict[str, str]:
+        """Each reply's delivery state, by the message it answers."""
+        return {r[0]: r[1] for r in self.rows(
+            "SELECT json_extract(metadata, '$.in_reply_to'), json_extract(metadata, '$.delivery') FROM messages "
+            "WHERE sender_type = 'agent' AND json_extract(metadata, '$.delivery') IS NOT NULL")}
+
+    def assert_no_stall(self) -> None:
+        assert self.longest_stall < LOOP_STALL_S, f"the core's loop stalled {self.longest_stall:.2f} s"
+
+
+@pytest.fixture
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The owner and five people who may talk to Hiro, each with a WhatsApp number (the echo channel finds them by
+    it); each reply the echo channel takes is written to a file the suite counts, across its restarts."""
+    get_default_user_id(tmp_path)
+    add_person(tmp_path, name="Owner", role_id="owner", whatsapp=OWNER_NUMBER)
+    set_rights(tmp_path, "adult", CORE_SOURCE, ["assistant.talk"])
+    for n in range(1, 6):
+        add_person(tmp_path, name=f"Person {n}", role_id="adult", whatsapp=_number(n))
+    monkeypatch.setenv("HIRO_ECHO_TAKEN_FILE", str(tmp_path / "taken.txt"))
+    return tmp_path
+
+
+def _taken(workspace: Path) -> list[str]:
+    path = workspace / "taken.txt"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+# -- many senders, one slow ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_many_senders_at_once_each_in_order_and_a_slow_one_holds_up_no_other(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        core.hiro.slow["person-1"] = 0.5  # one conversation's turns are slow
+        await asyncio.gather(*(core.say(n, 10, voice=n in (2, 3)) for n in range(1, 6)))
+        others = [f"p{n}-{i}" for n in range(2, 6) for i in range(10)]
+        await _wait_for("the other conversations are answered", lambda: set(others) <= set(_taken_ids(workspace)))
+        assert len([m for m in core.hiro.answered if m.startswith("p1-")]) < 10  # the slow one still answering
+        await _wait_for("every message is answered", lambda: len(_taken(workspace)) == 50, timeout=60)
+
+        assert len(_taken(workspace)) == len(set(_taken(workspace))) == 50  # each reply once
+        for n in range(1, 6):
+            assert core.kept(f"p{n}-") == [f"p{n}-{i}" for i in range(10)]  # each kept once, in order
+            replies = [t for t in _taken_ids(workspace) if t.startswith(f"p{n}-")]
+            assert replies == [f"p{n}-{i}" for i in range(10)]  # answered in order
+        assert set(core.states().values()) == {reply_delivery.SENT}
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
+def _taken_ids(workspace: Path) -> list[str]:
+    """The messages whose replies the channel took, in the order taken."""
+    return [t.removeprefix("reply-") for t in _taken(workspace)]
+
+
+# -- a busy database --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_writer_holding_the_database_delays_saves_and_never_the_loop(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        held = asyncio.Event()
+
+        def hold_the_database() -> None:
+            with sqlite3.connect(str(data_db_path(workspace)), isolation_level=None) as conn:
+                conn.execute("BEGIN EXCLUSIVE")
+                held.set()
+                time.sleep(3)
+                conn.execute("COMMIT")
+
+        holder = asyncio.create_task(asyncio.to_thread(hold_the_database))
+        await _wait_for("the database is held", held.is_set)
+        await asyncio.gather(core.say(1, 3), core.say(2, 3))
+        await holder
+        await _wait_for("every message is answered", lambda: len(_taken(workspace)) == 6)
+        assert sorted(_taken_ids(workspace)) == sorted(f"p{n}-{i}" for n in (1, 2) for i in range(3))
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
+# -- the channel goes away, can't send, refuses, hangs ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_channel_stops_while_replies_go_and_each_arrives_once_after_it_signs_in(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        core.hiro.slow["person-1"] = 0.2
+        await core.say(1, 12)
+        await _wait_for("a few replies went", lambda: len(_taken(workspace)) >= 3)
+        await core.call("echo.stop")  # it ends at once, as a crash does; the core starts it again
+        await _wait_for("every reply arrived", lambda: len(set(_taken(workspace))) == 12, timeout=60)
+        await asyncio.sleep(1)
+        assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(12))  # none twice
+        assert set(core.states().values()) == {reply_delivery.SENT}
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_cant_send_marks_nothing_sent_and_each_goes_once_it_can(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        await core.call("echo.mode", mode="not_sent")
+        await core.say(1, 5)
+        await _wait_for("each reply waits", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 5)
+        assert _taken(workspace) == []
+        await core.call("echo.stop")  # signs in again in its settings' mode (record): what waits goes
+        await _wait_for("each reply went", lambda: len(_taken(workspace)) == 5, timeout=60)
+        assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(5))
+        assert set(core.states().values()) == {reply_delivery.SENT}
+    finally:
+        await core.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_reply_refused_for_good_is_never_handed_over_again(workspace: Path) -> None:
+    core = _Core(workspace, echo={"mode": "refuse"})
+    await core.start()
+    try:
+        await core.say(1, 3)
+        await _wait_for("each reply is refused", lambda: list(core.states().values()).count(reply_delivery.REFUSED) == 3)
+        await core.call("echo.stop")
+        await core.echo_up()
+        await core.call("echo.mode", mode="record")
+        await asyncio.sleep(2)
+        assert _taken(workspace) == [] and set(core.states().values()) == {reply_delivery.REFUSED}
+    finally:
+        await core.stop()
+
+
+class _Other(ChannelPlugin):
+    """A second channel, in this process: takes every reply."""
+
+    def __init__(self) -> None:
+        self.taken: list[str] = []
+
+    @property
+    def info(self) -> ChannelInfo:
+        return ChannelInfo(name="other", version="1", description="the stress suite's second channel")
+
+    async def on_configure(self, config: dict[str, Any]) -> None: ...
+
+    async def on_start(self) -> None: ...
+
+    async def on_stop(self) -> None: ...
+
+    async def send(self, message: UnifiedMessage) -> None:
+        if message.message_type == "message":
+            self.taken.append(message.routing.id)
+
+
+@pytest.mark.asyncio
+async def test_a_channel_hanging_on_a_hand_over_holds_only_its_own_send_line(workspace: Path) -> None:
+    save_channel_config(workspace, ChannelConfig(name="other", enabled=False))
+    core = _Core(workspace, echo={"mode": "hang"})
+    await core.start()
+    other = _Other()
+    runner = PluginRunner(other, f"ws://127.0.0.1:{core.port}", workspace / "other-keys",
+                          pairing_code=core.manager._new_start_code("other"))
+    running = asyncio.create_task(runner.run())
+    try:
+        await _wait_for("the other channel is connected", lambda: "other" in core.manager.get_connected_channels())
+        await core.say(1, 1)
+        await asyncio.sleep(0.5)
+        await other.emit(UnifiedMessage.model_validate({
+            "routing": {"id": "o-1", "channel": "other", "direction": "inbound", "sender_id": "x",
+                        "metadata": {"sender_number": _number(2)}},
+            "content": [{"content_type": "text", "body": "hi"}]}))
+        await _wait_for("the other channel's reply went", lambda: other.taken == ["reply-o-1"], timeout=5)
+        assert core.states()["p1-0"] == reply_delivery.HANDED_OVER  # echo's hand-over still hangs
+        await _wait_for("echo's reply is unsure", lambda: core.states()["p1-0"] == reply_delivery.UNSURE, timeout=10)
+        core.assert_no_stall()
+    finally:
+        runner.stop()
+        await asyncio.wait_for(running, 10)
+        await core.stop()
+
+
+# -- floods and lanes --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_one_sender_flooding_holds_up_no_other_and_every_message_is_kept_once(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        core.hiro.slow["person-1"] = 0.01
+        flood = asyncio.create_task(core.say(1, 100, prefix="flood"))
+        await asyncio.gather(core.say(2, 3), core.say(3, 3))
+        others = [f"p{n}-{i}" for n in (2, 3) for i in range(3)]
+        await _wait_for("the two others are answered", lambda: set(others) <= set(_taken_ids(workspace)), timeout=10)
+        await flood
+        await _wait_for("every flood message is answered",
+                        lambda: len([t for t in _taken_ids(workspace) if t.startswith("flood")]) == 100, timeout=90)
+        kept = core.kept("flood-")
+        assert sorted(kept) == sorted(f"flood-{i}" for i in range(100)) and len(kept) == 100  # each once
+        assert len(_taken(workspace)) == len(set(_taken(workspace)))
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
+# -- parts that stop ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_killed_past_its_restarts_comes_back_and_the_owner_is_told_once_each_way(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(extension_manager_module, "BACK_AFTER_S", 2)
+    monkeypatch.setattr(extension_manager_module, "_WATCH_EVERY_S", 0.2)
+    monkeypatch.setattr(part_health_module, "BACK_AFTER_S", 2)
+    core = _Core(workspace)
+    await core.start()
+    try:
+        for _ in range(4):  # past the two restarts allowed
+            proc = core.manager._starter.current("echo")
+            assert proc is not None
+            proc.kill()
+            await _wait_for("it is started again", lambda p=proc: core.manager._starter.current("echo") not in (None, p),
+                            timeout=20)
+            await core.echo_up()
+        await _wait_for("the owner is told it is back", lambda: ("echo", part_health_module.CAME_BACK) in core.notices,
+                        timeout=30)
+        assert core.notices.count(("echo", part_health_module.WENT_DOWN)) == 1
+        assert core.notices.count(("echo", part_health_module.CAME_BACK)) == 1
+        await core.say(1, 1)  # and it works
+        await _wait_for("its reply went", lambda: _taken(workspace) == ["reply-p1-0"])
+    finally:
+        await core.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_process_record_whose_number_another_process_took_is_left_alone(workspace: Path) -> None:
+    # A power cut: the record names a number now taken by another process (an old record has no start time)
+    other = _sleeper()
+    try:
+        record = workspace / "run" / "channel-echo.pid"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f"{other.pid}\n", encoding="utf-8")
+        core = _Core(workspace)
+        await core.start()
+        await core.stop()
+        assert other.poll() is None  # still running
+    finally:
+        other.kill()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a plugin with its core already: the process job")
+def test_a_plugin_ends_when_the_core_that_started_it_ends(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A crashed core, or a foreground start's closed terminal, left the plugin running on Mac and Linux
+    core_stand_in = _sleeper()
+    monkeypatch.setenv("HIRO_CORE_PID", str(core_stand_in.pid))
+    plugin = subprocess.Popen(["hiro-channel-echo", "--hiro-ws", f"ws://127.0.0.1:{_free_port()}",  # noqa: S607
+                               "--key-dir", str(workspace / "echo-keys"), "--log-dir", str(workspace / "logs")])
+    try:
+        time.sleep(1)
+        assert plugin.poll() is None
+        core_stand_in.kill()
+        core_stand_in.wait()
+        plugin.wait(timeout=30)  # it ends within its check of the core (raises if it outlived it)
+    finally:
+        plugin.kill()
+        core_stand_in.kill()
+
+
+def _sleeper() -> subprocess.Popen[bytes]:
+    """Another process, doing nothing for a while."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])  # noqa: S603
+
+
+# -- the core killed in the middle -------------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_notice(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    await core.call("echo.mode", mode="not_sent")
+    core.hiro.slow["person-2"] = 30  # person 2's turn is cut off by the kill
+    await core.say(1, 3)
+    await core.say(2, 2)
+    await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
+    await _wait_for("person 2's messages are kept", lambda: len(core.kept("p2-")) == 2)
+    core.kill()
+    port = core.port
+    await asyncio.sleep(0.5)
+
+    again = _Core(workspace, port=port)  # the next start: its settings' mode (record) again
+    await again.start()
+    try:
+        await MissedMessages(again.ctx, again.comm.enqueue_outbound).sweep(utc_now() + timedelta(seconds=1))
+        await _wait_for("person 1's waiting replies went", lambda: {f"reply-p1-{i}" for i in range(3)} <= set(
+            _taken(workspace)), timeout=30)
+        await _wait_for("every message has an answer or a notice", lambda: all(
+            _answered_or_noticed(again, m) for m in again.kept("p")), timeout=30)
+        await _wait_for("person 2's notice went", lambda: (notices := _notices(again)) and set(notices) <= set(
+            _taken(workspace)), timeout=30)
+        assert len(_notices(again)) == 1  # one notice for person 2's conversation; person 1 was answered
+        assert len(_taken(workspace)) == len(set(_taken(workspace)))
+    finally:
+        await again.stop()
+
+
+def _notices(core: _Core) -> list[str]:
+    return [n for (n,) in core.rows("SELECT external_id FROM messages WHERE json_extract(metadata, '$.notice') "
+                                    "IS NOT NULL")]
+
+
+def _answered_or_noticed(core: _Core, msg_id: str) -> bool:
+    """A reply answers it, or its row says it was reported missed."""
+    if core.rows("SELECT 1 FROM messages WHERE json_extract(metadata, '$.in_reply_to') = ?", msg_id):
+        return True
+    [(raw,)] = core.rows("SELECT metadata FROM messages WHERE external_id = ?", msg_id)
+    return json.loads(raw).get("agent", {}).get("status") in ("failed", "missed")
