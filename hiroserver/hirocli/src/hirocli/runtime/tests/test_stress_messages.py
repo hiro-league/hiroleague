@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 from hiro_channel_sdk.base import ChannelPlugin
+from hiro_channel_sdk.constants import ENV_PAIRING_CODE
 from hiro_channel_sdk.models import ChannelInfo, UnifiedMessage
 from hiro_channel_sdk.runner import PluginRunner
 from hiro_commons.one_at_a_time import OneAtATime
@@ -452,19 +453,30 @@ async def test_a_process_record_whose_number_another_process_took_is_left_alone(
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a plugin with its core already: the process job")
 def test_a_plugin_ends_when_the_core_that_started_it_ends(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # A crashed core, or a foreground start's closed terminal, left the plugin running on Mac and Linux
+    # The plugin is given a pairing code and a socket that takes its connection and never answers, so it stays up trying
+    # to sign in: with neither, it ended by itself at once ("no pairing code left"), and the case failed on Linux and
+    # passed on a Mac only while the plugin was still starting at its fixed 1 s look
     core_stand_in = _sleeper()
     monkeypatch.setenv("HIRO_CORE_PID", str(core_stand_in.pid))
-    plugin = subprocess.Popen(["hiro-channel-echo", "--hiro-ws", f"ws://127.0.0.1:{_free_port()}",  # noqa: S607
-                               "--key-dir", str(workspace / "echo-keys"), "--log-dir", str(workspace / "logs")])
-    try:
-        time.sleep(1)
-        assert plugin.poll() is None
-        core_stand_in.kill()
-        core_stand_in.wait()
-        plugin.wait(timeout=30)  # it ends within its check of the core (raises if it outlived it)
-    finally:
-        plugin.kill()
-        core_stand_in.kill()
+    monkeypatch.setenv(ENV_PAIRING_CODE, "000000")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(30)
+        plugin = subprocess.Popen(["hiro-channel-echo", "--hiro-ws",  # noqa: S607
+                                   f"ws://127.0.0.1:{listener.getsockname()[1]}", "--key-dir",
+                                   str(workspace / "echo-keys"), "--log-dir", str(workspace / "logs")])
+        try:
+            connection, _ = listener.accept()  # it is up and signing in
+            with connection:
+                assert plugin.poll() is None
+                core_stand_in.kill()
+                core_stand_in.wait()
+                plugin.wait(timeout=30)  # it ends within its check of the core (raises if it outlived it)
+            ended_with_core = [p for p in (workspace / "logs").glob("channel-echo-*")
+                               if "the core that started it has ended" in p.read_text(encoding="utf-8")]
+            assert ended_with_core, "the plugin ended for another reason than its core's end"
+        finally:
+            plugin.kill()
+            core_stand_in.kill()
 
 
 def _sleeper() -> subprocess.Popen[bytes]:
