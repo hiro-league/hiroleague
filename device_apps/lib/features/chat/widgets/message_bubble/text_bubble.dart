@@ -65,14 +65,19 @@ class TextBubble extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
               ],
-              Text(
-                content.text,
-                // Each message in the direction it is written in (Ground B phase 3)
-                textDirection: textDirectionOf(
+              // Each message in the direction it is written in, starting at
+              // its own side of the bubble (Ground B phase 3)
+              SizedBox(
+                width: double.infinity,
+                child: Text(
                   content.text,
-                  fallback: Directionality.of(context),
+                  textDirection: textDirectionOf(
+                    content.text,
+                    fallback: Directionality.of(context),
+                  ),
+                  textAlign: TextAlign.start,
+                  style: AppTextStyles.messageBody.copyWith(color: textColor),
                 ),
-                style: AppTextStyles.messageBody.copyWith(color: textColor),
               ),
               const SizedBox(height: 4),
               Row(

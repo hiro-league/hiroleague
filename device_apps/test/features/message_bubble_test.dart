@@ -34,6 +34,13 @@ void main() {
 
     expect(_directionOf(tester, arabic), TextDirection.rtl);
     expect(_directionOf(tester, english), TextDirection.ltr);
+
+    // Each starts at its own side of the bubble: Arabic at the right
+    for (final text in [arabic, english]) {
+      expect(tester.widget<Text>(find.text(text)).textAlign, TextAlign.start);
+      final box = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(SizedBox)).first);
+      expect(tester.getRect(find.text(text)).width, box.width, reason: text);
+    }
   });
 
   testWidgets('every tick has its label for a screen reader', (tester) async {
