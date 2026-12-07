@@ -279,6 +279,10 @@ class GatewayNotifier extends _$GatewayNotifier {
     );
   }
 
+  /// Fetches the files waiting to be fetched now (a spoken reply too long to
+  /// come inside its frame), not at the next round.
+  Future<void> fetchFilesNow() => _runAttachmentFetchTick();
+
   Future<void> _runAttachmentFetchTick() async {
     if (_attachmentFetchInFlight) return;
     if (_requestClient == null || state is! GatewayConnected) return;
@@ -336,9 +340,15 @@ class GatewayNotifier extends _$GatewayNotifier {
   }
 
   /// Disconnect (Ground B phase 2): while connected, asks the core to remove
-  /// this device's pairing, so the core no longer lists it. Here, not in the
-  /// sign-in notifier, which this one depends on.
-  Future<void> removeThisDevice() async {
+  /// this device's pairing, so the core no longer lists it; then closes the
+  /// line, so nothing arriving afterwards writes chats back while they are
+  /// removed. Here, not in the sign-in notifier, which this one depends on.
+  Future<void> disconnectThisDevice() async {
+    await _askCoreToRemoveThisDevice();
+    await _disconnect();
+  }
+
+  Future<void> _askCoreToRemoveThisDevice() async {
     final rc = _requestClient;
     if (rc == null || state is! GatewayConnected) {
       _log.info(

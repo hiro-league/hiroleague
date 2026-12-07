@@ -1,4 +1,5 @@
 import 'package:device_apps/data/local/database/app_database.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,20 @@ void main() {
       status: status,
     ),
   );
+
+  Future<void> insertOutbound(String id, String status, int at) =>
+      db.messagesDao.insertMessage(
+        MessagesCompanion.insert(
+          id: id,
+          channelId: 'channel-1',
+          senderId: 'device',
+          contentType: 'text',
+          body: 'hello',
+          timestampMs: at,
+          status: status,
+          isOutbound: const Value(true),
+        ),
+      );
 
   Future<String> statusOf(String id) async => (await (db.select(
     db.messages,
@@ -56,4 +71,22 @@ void main() {
     expect(await db.select(db.channels).get(), isEmpty);
     expect(await db.select(db.messages).get(), isEmpty);
   });
+
+  test(
+    "unconfirmedOutbound lists only this device's waiting messages, oldest first",
+    () async {
+      await insertOutbound('later', 'sent', 3000);
+      await insertOutbound('first', 'sending', 1000);
+      await insertOutbound('confirmed', 'delivered', 2000);
+      await insertOutbound('failed', 'failed', 2500);
+      await insert('from-hiro', 'sent');
+
+      final rows = await db.messagesDao.unconfirmedOutbound([
+        'sending',
+        'sent',
+      ]);
+
+      expect(rows.map((r) => r.id), ['first', 'later']);
+    },
+  );
 }

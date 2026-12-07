@@ -1,6 +1,48 @@
 import '../models/message/message.dart';
 import '../models/message/message_status.dart';
 
+/// A message this device sent that the core hasn't confirmed, as kept on the
+/// device: enough to send it again after the app restarts.
+class UnconfirmedMessage {
+  const UnconfirmedMessage({
+    required this.id,
+    required this.channelId,
+    required this.contentType,
+    required this.body,
+    required this.timestamp,
+    this.audio,
+  });
+
+  final String id;
+  final String channelId;
+  final String contentType;
+  final String body;
+  final DateTime timestamp;
+
+  /// A voice note's recording, kept on the device (null for text).
+  final UnconfirmedAudio? audio;
+}
+
+class UnconfirmedAudio {
+  const UnconfirmedAudio({
+    required this.localPath,
+    required this.blobId,
+    required this.mimeType,
+    required this.size,
+    required this.durationMs,
+    required this.chunkSize,
+    required this.chunkCount,
+  });
+
+  final String localPath;
+  final String blobId;
+  final String mimeType;
+  final int size;
+  final int durationMs;
+  final int chunkSize;
+  final int chunkCount;
+}
+
 abstract class MessageRepository {
   /// Live stream of messages for [channelId], ordered oldest→newest.
   Stream<List<Message>> watchMessages(String channelId);
@@ -31,6 +73,10 @@ abstract class MessageRepository {
 
   /// A message's status now; null when there is no such message.
   Future<MessageStatus?> messageStatus(String messageId);
+
+  /// Messages this device sent that the core hasn't confirmed (sending, or
+  /// sent), oldest first. A voice note whose recording is gone has no [audio].
+  Future<List<UnconfirmedMessage>> unconfirmedOutbound();
 
   void dispose();
 }

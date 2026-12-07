@@ -41,6 +41,15 @@ class MessagesDao extends DatabaseAccessor<AppDatabase>
         .write(MessagesCompanion(status: Value(delivered)));
   }
 
+  /// Messages this device sent that the core hasn't confirmed ([waiting]
+  /// statuses), oldest first: kept to send again after the app restarts.
+  Future<List<MessageRecord>> unconfirmedOutbound(List<String> waiting) {
+    return (select(messages)
+          ..where((m) => m.isOutbound.equals(true) & m.status.isIn(waiting))
+          ..orderBy([(m) => OrderingTerm(expression: m.timestampMs)]))
+        .get();
+  }
+
   Future<void> updateStatus(String messageId, String status) async {
     await (update(messages)..where((m) => m.id.equals(messageId))).write(
       MessagesCompanion(status: Value(status)),

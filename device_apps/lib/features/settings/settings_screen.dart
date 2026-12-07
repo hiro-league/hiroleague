@@ -84,7 +84,7 @@ class _DisconnectTile extends StatelessWidget {
     );
 
     if (removeChats != null) {
-      await ref.read(gatewayProvider.notifier).removeThisDevice();
+      await ref.read(gatewayProvider.notifier).disconnectThisDevice();
       await ref.read(authProvider.notifier).unpair(removeData: removeChats);
     }
   }

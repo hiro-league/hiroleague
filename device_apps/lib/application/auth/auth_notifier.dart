@@ -46,7 +46,8 @@ class AuthNotifier extends _$AuthNotifier {
   ///
   /// [removeData]: the chats kept on this device are removed too; otherwise
   /// they stay (the person's choice, Ground B phase 2). Disconnect first asks
-  /// the core to remove this device ([GatewayNotifier.removeThisDevice]).
+  /// the core to remove this device and closes the line
+  /// ([GatewayNotifier.disconnectThisDevice]).
   Future<void> unpair({bool removeData = false}) async {
     final repo = ref.read(authRepositoryProvider);
     await repo.clearIdentity();

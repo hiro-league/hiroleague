@@ -21,18 +21,9 @@ import '../../domain/repositories/message_repository.dart';
 import '../../domain/models/message/message_status.dart';
 import '../../domain/services/audio_recording_service.dart';
 import '../../platform/storage/audio_storage_service.dart';
+import 'outbox.dart';
 
 part 'message_send_notifier.g.dart';
-
-/// An outgoing message the core hasn't confirmed yet: its frame, kept to send
-/// again, and its tries.
-class _Unconfirmed {
-  _Unconfirmed(this.payload);
-
-  final Map<String, dynamic> payload;
-  int tries = 0;
-  DateTime lastSentAt = DateTime.fromMillisecondsSinceEpoch(0);
-}
 
 // keepAlive: action service with no reactive state — must not be auto-disposed
 // mid-send since sendText() crosses async gaps and uses ref after awaits.
@@ -41,17 +32,17 @@ class MessageSendNotifier extends _$MessageSendNotifier {
   static const _uuid = Uuid();
   static final _log = Logger.get('MessageSendNotifier');
 
-  // A message is kept until the core confirms it (message.received marks it
-  // delivered) and sent again when the line comes back, and every
-  // [_resendAfter] while it stays unconfirmed. Before, the app marked it sent
-  // when it left and never sent it again, so one sent on a dropped line was
-  // lost (Ground B phase 2). The core keeps a resent message once.
-  static const _resendAfter = Duration(seconds: 20);
+  // Each message stays in the outbox until the core confirms it
+  // (message.received marks it delivered); see [Outbox].
   static const _checkEvery = Duration(seconds: 10);
-  // After this many tries it is marked failed: one the gateway refuses every
-  // time (too big) must not be sent forever.
-  static const _maxTries = 5;
-  final Map<String, _Unconfirmed> _outbox = {};
+  final _outbox = Outbox();
+  // One resend pass at a time: the timer and a reconnect may both start one.
+  bool _resending = false;
+  // The line came back during a pass: send everything once more after it.
+  bool _forceAgain = false;
+  // The messages left unconfirmed by an earlier run are taken back once, at
+  // the first check while connected (Ground B phase 2).
+  bool _restored = false;
 
   @override
   void build() {
@@ -68,34 +59,172 @@ class MessageSendNotifier extends _$MessageSendNotifier {
   }
 
   /// Sends again each kept message the core hasn't confirmed: all of them when
-  /// [force] (the line just came back), else those sent [_resendAfter] ago.
+  /// [force] (the line just came back), else those due (see [Outbox]). Does
+  /// nothing while offline: a send then counts no try, and the line coming back
+  /// sends them all.
   Future<void> resendUnconfirmed({bool force = false}) async {
-    if (_outbox.isEmpty) return;
-    final repo = ref.read(messageRepositoryProvider);
-    final gateway = ref.read(gatewayProvider.notifier);
-    final now = DateTime.now();
-    for (final entry in [..._outbox.entries]) {
-      final status = await repo.messageStatus(entry.key);
+    if (ref.read(gatewayProvider) is! GatewayConnected) return;
+    if (_resending) {
+      _forceAgain = _forceAgain || force;
+      return;
+    }
+    _resending = true;
+    try {
+      final repo = ref.read(messageRepositoryProvider);
+      final gateway = ref.read(gatewayProvider.notifier);
+      if (!_restored) await _restoreUnconfirmed(repo);
+      var forced = force;
+      do {
+        _forceAgain = false;
+        await _resendPass(repo, gateway, force: forced);
+        forced = true;
+      } while (_forceAgain);
+    } finally {
+      _resending = false;
+    }
+  }
+
+  Future<void> _resendPass(
+    MessageRepository repo,
+    GatewayNotifier gateway, {
+    required bool force,
+  }) async {
+    for (final id in _outbox.ids) {
+      final status = await repo.messageStatus(id);
       if (status == null ||
           status == MessageStatus.delivered ||
           status == MessageStatus.read) {
-        _outbox.remove(entry.key); // confirmed, or gone
+        _outbox.drop(id); // confirmed, or gone
         continue;
       }
-      if (!force && now.difference(entry.value.lastSentAt) < _resendAfter) {
-        continue;
+      switch (_outbox.stepFor(id, force: force)) {
+        case OutboxStep.wait:
+          continue;
+        case OutboxStep.giveUp:
+          // One the gateway refuses every time (too big) must not be sent forever.
+          _outbox.drop(id);
+          await repo.updateMessageStatus(id, MessageStatus.failed);
+          _log.warning(
+            'Message not confirmed after ${_outbox.maxTries} tries — marked failed',
+            fields: {'message_id': id},
+          );
+        case OutboxStep.send:
+          await _attempt(repo, gateway, id);
       }
-      if (entry.value.tries >= _maxTries) {
-        _outbox.remove(entry.key);
-        await repo.updateMessageStatus(entry.key, MessageStatus.failed);
-        _log.warning(
-          'Message not confirmed after $_maxTries tries — marked failed',
-          fields: {'message_id': entry.key},
+    }
+  }
+
+  /// Takes back the messages an earlier run left unconfirmed (the app was
+  /// closed or reloaded while they waited): each is rebuilt from what the
+  /// device keeps and sent again, unless too old or its recording is gone.
+  Future<void> _restoreUnconfirmed(MessageRepository repo) async {
+    final auth = ref.read(authProvider).value;
+    if (auth is! AuthAuthenticated) return;
+    _restored = true;
+    final audioStorage = ref.read(audioStorageProvider);
+    for (final kept in await repo.unconfirmedOutbound()) {
+      if (_outbox.holds(kept.id)) continue; // written in this run
+      final payload = await _rebuild(kept, auth.identity.deviceId, audioStorage);
+      if (payload == null || _outbox.tooOldToSend(kept.timestamp)) {
+        await repo.updateMessageStatus(kept.id, MessageStatus.failed);
+        _log.info(
+          'Unsent message from before the app restarted — marked failed',
+          fields: {'message_id': kept.id, 'kept': payload != null},
         );
         continue;
       }
-      await _attempt(repo, gateway, entry.key, entry.value);
+      _outbox.keep(kept.id, payload);
     }
+  }
+
+  Future<Map<String, dynamic>?> _rebuild(
+    UnconfirmedMessage kept,
+    String deviceId,
+    AudioStorageService audioStorage,
+  ) async {
+    final requestVoiceReply = ref.read(
+      channelVoiceReplyEnabledProvider(kept.channelId),
+    );
+    if (kept.contentType == ContentWire.text) {
+      return _frame(
+        messageId: kept.id,
+        channelId: kept.channelId,
+        deviceId: deviceId,
+        timestamp: kept.timestamp,
+        requestVoiceReply: requestVoiceReply,
+        content: ContentItem(contentType: ContentWire.text, body: kept.body),
+      );
+    }
+    final audio = kept.audio;
+    if (kept.contentType != ContentWire.audio || audio == null) return null;
+    final bytes = await audioStorage.loadBytes(audio.localPath);
+    if (bytes == null || bytes.isEmpty) return null;
+    return _frame(
+      messageId: kept.id,
+      channelId: kept.channelId,
+      deviceId: deviceId,
+      timestamp: kept.timestamp,
+      requestVoiceReply: requestVoiceReply,
+      content: _audioItem(
+        base64Body: base64Encode(bytes),
+        durationMs: audio.durationMs,
+        mimeType: audio.mimeType,
+        blobId: audio.blobId,
+        size: audio.size,
+        chunkSize: audio.chunkSize,
+        chunkCount: audio.chunkCount,
+      ),
+    );
+  }
+
+  /// The frame a message goes out in. Built with the typed model so toJson()
+  /// is the single serialization path: a schema change fails here at compile
+  /// time.
+  static Map<String, dynamic> _frame({
+    required String messageId,
+    required String channelId,
+    required String deviceId,
+    required DateTime timestamp,
+    required bool requestVoiceReply,
+    required ContentItem content,
+  }) {
+    return UnifiedMessage(
+      routing: MessageRouting(
+        id: messageId,
+        channel: AppConstants.gatewayChannelName,
+        direction: UnifiedMessageWire.directionOutbound,
+        senderId: deviceId,
+        timestamp: timestamp.toUtc().toIso8601String(),
+        metadata: {
+          MetadataWire.chatChannelId: channelId,
+          if (requestVoiceReply) MetadataWire.requestVoiceReply: true,
+        },
+      ),
+      content: [content],
+    ).toJson();
+  }
+
+  static ContentItem _audioItem({
+    required String base64Body,
+    required int durationMs,
+    required String mimeType,
+    required String blobId,
+    required int size,
+    required int chunkSize,
+    required int chunkCount,
+  }) {
+    return ContentItem(
+      contentType: ContentWire.audio,
+      body: base64Body,
+      metadata: {
+        'duration_ms': durationMs,
+        'mime_type': mimeType,
+        'blob_id': blobId,
+        'size': size,
+        'chunk_size': chunkSize,
+        'chunk_count': chunkCount,
+      },
+    );
   }
 
   /// Keeps [payload] until the core confirms [messageId], and sends it now.
@@ -105,21 +234,20 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     String messageId,
     Map<String, dynamic> payload,
   ) async {
-    final entry = _Unconfirmed(payload);
-    _outbox[messageId] = entry;
-    await _attempt(repo, gateway, messageId, entry);
+    _outbox.keep(messageId, payload);
+    await _attempt(repo, gateway, messageId);
   }
 
   Future<void> _attempt(
     MessageRepository repo,
     GatewayNotifier gateway,
     String messageId,
-    _Unconfirmed entry,
   ) async {
-    entry.tries += 1;
-    entry.lastSentAt = DateTime.now();
-    // Not connected: it stays "sending" and goes when the line comes back.
-    if (!gateway.send(entry.payload)) return;
+    final payload = _outbox.payloadOf(messageId);
+    // Not connected: it stays "sending", counts no try, and goes when the line
+    // comes back.
+    if (payload == null || !gateway.send(payload)) return;
+    _outbox.sent(messageId);
     final status = await repo.messageStatus(messageId);
     if (status == MessageStatus.sending) {
       // Left the phone (one tick); delivered once the core confirms it.
@@ -163,28 +291,18 @@ class MessageSendNotifier extends _$MessageSendNotifier {
           timestamp: now,
         );
 
-        // Build the outbound UnifiedMessage using the typed model so that
-        // toJson() is the single authoritative serialization path. If the schema
-        // changes, only UnifiedMessage.toJson() needs updating — this call site
-        // will fail at compile time if required fields are removed or renamed.
         await _sendKept(
           repo,
           gateway,
           messageId,
-          UnifiedMessage(
-            routing: MessageRouting(
-              id: messageId,
-              channel: AppConstants.gatewayChannelName,
-              direction: UnifiedMessageWire.directionOutbound,
-              senderId: identity.deviceId,
-              timestamp: now.toIso8601String(),
-              metadata: {
-                MetadataWire.chatChannelId: channelId,
-                if (requestVoiceReply) MetadataWire.requestVoiceReply: true,
-              },
-            ),
-            content: [ContentItem(contentType: ContentWire.text, body: text)],
-          ).toJson(),
+          _frame(
+            messageId: messageId,
+            channelId: channelId,
+            deviceId: identity.deviceId,
+            timestamp: now,
+            requestVoiceReply: requestVoiceReply,
+            content: ContentItem(contentType: ContentWire.text, body: text),
+          ),
         );
       } on AppException {
         _log.error('Failed to send message — DB or storage error');
@@ -290,33 +408,22 @@ class MessageSendNotifier extends _$MessageSendNotifier {
           repo,
           gateway,
           messageId,
-          UnifiedMessage(
-            routing: MessageRouting(
-              id: messageId,
-              channel: AppConstants.gatewayChannelName,
-              direction: UnifiedMessageWire.directionOutbound,
-              senderId: identity.deviceId,
-              timestamp: now.toIso8601String(),
-              metadata: {
-                MetadataWire.chatChannelId: channelId,
-                if (requestVoiceReply) MetadataWire.requestVoiceReply: true,
-              },
+          _frame(
+            messageId: messageId,
+            channelId: channelId,
+            deviceId: identity.deviceId,
+            timestamp: now,
+            requestVoiceReply: requestVoiceReply,
+            content: _audioItem(
+              base64Body: base64Body,
+              durationMs: recordingResult.durationMs,
+              mimeType: recordingResult.mimeType,
+              blobId: blobId,
+              size: bytes.length,
+              chunkSize: chunkSize,
+              chunkCount: chunkCount,
             ),
-            content: [
-              ContentItem(
-                contentType: ContentWire.audio,
-                body: base64Body,
-                metadata: {
-                  'duration_ms': recordingResult.durationMs,
-                  'mime_type': recordingResult.mimeType,
-                  'blob_id': blobId,
-                  'size': bytes.length,
-                  'chunk_size': chunkSize,
-                  'chunk_count': chunkCount,
-                },
-              ),
-            ],
-          ).toJson(),
+          ),
         );
       } on AppException {
         _log.error('Failed to send audio — DB or storage error');

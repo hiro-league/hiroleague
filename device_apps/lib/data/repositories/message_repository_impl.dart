@@ -41,10 +41,12 @@ class MessageRepositoryImpl implements MessageRepository {
     required MessageAttachmentsDao attachmentsDao,
     required Stream<GatewayInboundFrame> frameStream,
     required AudioStorageService audioStorage,
+    void Function()? onFileToFetch,
   }) : _messagesDao = messagesDao,
        _channelsDao = channelsDao,
        _attachmentsDao = attachmentsDao,
-       _audioStorage = audioStorage {
+       _audioStorage = audioStorage,
+       _onFileToFetch = onFileToFetch {
     _sub = frameStream.listen(_onInboundFrame);
   }
 
@@ -52,6 +54,8 @@ class MessageRepositoryImpl implements MessageRepository {
   final ChannelsDao _channelsDao;
   final MessageAttachmentsDao _attachmentsDao;
   final AudioStorageService _audioStorage;
+  // A file was queued to fetch: fetched now, not at the next periodic round.
+  final void Function()? _onFileToFetch;
   StreamSubscription<GatewayInboundFrame>? _sub;
 
   @override
@@ -174,6 +178,47 @@ class MessageRepositoryImpl implements MessageRepository {
   Future<MessageStatus?> messageStatus(String messageId) async {
     final row = await _messagesDao.getById(messageId);
     return row == null ? null : MessageStatus.fromName(row.status);
+  }
+
+  @override
+  Future<List<UnconfirmedMessage>> unconfirmedOutbound() async {
+    final rows = await _messagesDao.unconfirmedOutbound([
+      MessageStatus.sending.name,
+      MessageStatus.sent.name,
+    ]);
+    final found = <UnconfirmedMessage>[];
+    for (final row in rows) {
+      UnconfirmedAudio? audio;
+      if (row.contentType == ContentWire.audio) {
+        final kept = await _attachmentsDao.findByMessageAndSlot(row.id, 0);
+        final path = kept?.localPath;
+        if (kept != null && path != null && path.isNotEmpty) {
+          audio = UnconfirmedAudio(
+            localPath: path,
+            blobId: kept.blobId,
+            mimeType: kept.mediaType,
+            size: kept.size,
+            durationMs: kept.durationMs ?? 0,
+            chunkSize: kept.chunkSize,
+            chunkCount: kept.chunkCount,
+          );
+        }
+      }
+      found.add(
+        UnconfirmedMessage(
+          id: row.id,
+          channelId: row.channelId,
+          contentType: row.contentType,
+          body: row.body,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(
+            row.timestampMs,
+            isUtc: true,
+          ),
+          audio: audio,
+        ),
+      );
+    }
+    return found;
   }
 
   @override
@@ -435,6 +480,7 @@ class MessageRepositoryImpl implements MessageRepository {
       '⬇️ Voice reply — queued to fetch',
       fields: {'ref_id': refId, 'bytes': size, 'blob_id': blobId},
     );
+    _onFileToFetch?.call();
   }
 
   // ---------------------------------------------------------------------------
@@ -758,6 +804,7 @@ MessageRepository messageRepository(Ref ref) {
     attachmentsDao: db.messageAttachmentsDao,
     frameStream: gatewayNotifier.frameStream,
     audioStorage: audioStorage,
+    onFileToFetch: () => unawaited(gatewayNotifier.fetchFilesNow()),
   );
 
   ref.onDispose(repo.dispose);

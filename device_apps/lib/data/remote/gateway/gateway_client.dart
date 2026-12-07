@@ -77,8 +77,10 @@ class GatewayClient {
   WebSocketChannel? _opening;
   Completer<void>? _stopSignal;
   // Completed to end the wait before the next try (the app came back to the
-  // front): see kick().
+  // front): see kick(). A kick while no wait runs yet is kept in [_kicked],
+  // so the next wait is skipped.
   Completer<void>? _wake;
+  bool _kicked = false;
   String? _connectedDeviceId;
 
   String? get connectedDeviceId => _connectedDeviceId;
@@ -125,7 +127,11 @@ class GatewayClient {
   /// the front: the line may have died while it slept).
   void kick() {
     final wake = _wake;
-    if (wake != null && !wake.isCompleted) wake.complete();
+    if (wake != null && !wake.isCompleted) {
+      wake.complete();
+    } else {
+      _kicked = true;
+    }
   }
 
   /// Closes the signed-in socket so the loop connects again at once: the line
@@ -134,6 +140,7 @@ class GatewayClient {
     final ch = _channel;
     if (ch == null) return;
     _log.info('Dropping a connection that no longer answers');
+    kick();
     unawaited(ch.sink.close());
   }
 
@@ -158,6 +165,11 @@ class GatewayClient {
       if (stopSignal.isCompleted) break;
 
       _emit(GatewayClientDisconnected());
+      if (_kicked) {
+        _kicked = false;
+        _log.info('Reconnecting now');
+        continue;
+      }
       final delay = _reconnectPolicy.delayFor(attempt++);
       _log.info('Reconnecting in', fields: {'seconds': delay.inSeconds, 'attempt': attempt});
       final wake = Completer<void>();
