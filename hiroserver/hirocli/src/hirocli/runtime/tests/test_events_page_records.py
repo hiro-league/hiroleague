@@ -102,7 +102,8 @@ async def test_an_event_is_kept_with_the_gates_every_rule_and_each_parts_step(ws
     assert row["outcome"] == "Sent to the app, in the character's words"
     assert [s["part"] for s in row["steps"]] == ["reminders", "hub", "gate", "delivery"]
     [judged] = row["judgements"]
-    assert [c["answer"] for c in judged["checks"]] == ["next", "pass"] and judged["verdict"] == "pass"
+    # Still worth sending, a notice of the house, then the person chose
+    assert [c["answer"] for c in judged["checks"]] == ["next", "next", "pass"] and judged["verdict"] == "pass"
     delivered = row["steps"][-1]
     assert delivered["ai"] == {"model": "openai:gpt-test", "calls": 1, "tokens_in": 480, "tokens_out": 40,
                                "cost": 0.0004}

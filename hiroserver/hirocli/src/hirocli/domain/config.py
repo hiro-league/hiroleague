@@ -137,7 +137,7 @@ class PartState(BaseModel):
     """One part of the running core that can stop on its own (a channel's program, the gateway, a server part), as the
     status shows it (runtime/part_health.py)."""
 
-    state: str  # running | restarting | stopped (it gave up, or a server part ended with an error)
+    state: str  # running | restarting | down (past its restarts allowed, still tried) | stopped (a server part ended with an error)
     since: str  # ISO 8601, when it took this state
     reason: str = ""  # why it is restarting or stopped, in words
     restarts: int = 0  # restarts in a row so far

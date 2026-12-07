@@ -366,6 +366,10 @@ async def _main(
 
     # Delivery: the hub's route for what Hiro starts (a due reminder, a check-in), after the gate
     comm_manager.hub.route(DELIVERY, Delivery(ctx, comm_manager.enqueue_outbound).deliver)
+    # A part that goes down, and comes back, is told to the owner through the hub and delivery (Ground B, phase 6)
+    from hirocli.runtime.part_notices import PartNotices
+
+    ctx.part_health.on_turn(PartNotices(workspace_path, comm_manager.hub).tell)
     scheduler = Scheduler(workspace_path, stop_event)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
     scheduler.register(KEEPER, reminder_keeper.wake)

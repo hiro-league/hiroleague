@@ -26,7 +26,7 @@ from hiro_commons.process_job import ProcessJob
 
 from hirocli.domain.features import feature_active
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
-from hirocli.runtime.part_health import RestartWaits, Restarts
+from hirocli.runtime.part_health import BACK_AFTER_S, RestartWaits, Restarts
 
 if TYPE_CHECKING:
     from hirocli.runtime.server_context import ServerContext
@@ -91,20 +91,24 @@ class BuiltinGateway:
             code = await self._run_once()
             if self._ctx.stop_event.is_set():
                 return
-            # Growing waits and a point where it gives up, the settings' (Michel, Dec 3, 2026): it once restarted
-            # forever. The devices channel can't reach the gateway while it is down.
+            # Growing waits, the settings' (Michel, Dec 3, 2026). Past the restarts allowed it is down, the owner is
+            # told, and it is tried at the longest wait for ever (Ground B, phase 6: it gave up, and phones' chat
+            # stayed dead until Hiro restarted). The devices channel can't reach the gateway while it is down.
             waits = RestartWaits.of(self._channel_prefs())
             delay = restarts.after_stop(time.monotonic() - started, waits)
-            if delay is None:
-                log.warning(f"⚠️ Gateway keeps stopping: not started again after {waits.allowed} restarts in a row; "
-                            "restart Hiro to try again", exit_code=code)
-                self._ctx.part_health.stopped(PART, reason=f"gave up after {waits.allowed} restarts in a row",
-                                              restarts=restarts.in_a_row, exit_code=code)
-                return
-            log.warning(f"⚠️ Gateway stopped; starting it again in {delay:.0f} s (restart {restarts.in_a_row} of "
-                        f"{waits.allowed})", exit_code=code)
-            self._ctx.part_health.restarting(PART, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=delay,
-                                             reason="it stopped on its own", exit_code=code)
+            if restarts.down(waits):
+                if not self._ctx.part_health.is_down(PART):  # said once on the way in; each try after it is DEBUG
+                    log.warning(f"⚠️ Gateway keeps stopping: down after {waits.allowed} restarts in a row; trying "
+                                f"every {delay:.0f} s", exit_code=code)
+                else:
+                    log.debug(f"Gateway still down: trying again in {delay:.0f} s", exit_code=code)
+                self._ctx.part_health.down(PART, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=delay,
+                                           reason=f"it keeps stopping, tried every {delay:.0f} s", exit_code=code)
+            else:
+                log.warning(f"⚠️ Gateway stopped; starting it again in {delay:.0f} s (restart {restarts.in_a_row} of "
+                            f"{waits.allowed})", exit_code=code)
+                self._ctx.part_health.restarting(PART, restarts=restarts.in_a_row, allowed=waits.allowed,
+                                                 wait_s=delay, reason="it stopped on its own", exit_code=code)
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=delay)
                 return
@@ -139,7 +143,10 @@ class BuiltinGateway:
         ended = asyncio.ensure_future(asyncio.to_thread(proc.wait))
         stopping = asyncio.ensure_future(self._ctx.stop_event.wait())
         try:
-            await asyncio.wait({ended, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({ended, stopping}, timeout=BACK_AFTER_S, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                self._ctx.part_health.steady(PART)  # it ran a while: when it was down, it is back and the owner is told
+                await asyncio.wait({ended, stopping}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopping.cancel()
             if not ended.done():

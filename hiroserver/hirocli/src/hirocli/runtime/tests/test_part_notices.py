@@ -1,0 +1,164 @@
+"""The owner is told when a part goes down and when it is back (Ground B, phase 6).
+
+- A part's state is one event of the hub: it passes the gate as the house's own notice, even in quiet hours.
+- Delivery keeps it in the owner's chat, never marked as started by Hiro, and sends it to the owner's WhatsApp
+  whatever their reminders choice; in quiet hours that copy waits for them to end (Michel, Dec 7, 2026), and a part
+  back before the end takes its waiting copy with it.
+- Each notice is the story ``core.part_state``, titled with the part and its state.
+
+The channels are stand-ins: nothing beyond this computer is reached.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from hiro_commons import switchboard
+from hiro_commons.logging_foundation.line import ATTRIBUTES
+from hiro_commons.timestamps import utc_now
+
+from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
+from hirocli.domain.db import ensure_db
+from hirocli.domain.preferences.models_limits import LimitsPreferences
+from hirocli.runtime import delivery as delivery_module, permission_gate
+from hirocli.runtime.delivery import Delivery
+from hirocli.runtime.event_hub import DELIVERY, SENT, EventHub
+from hirocli.runtime.part_notices import PartNotices, notice_title
+from hirocli.runtime.permission_gate import STARTED_KEY, PermissionGate
+
+pytestmark = pytest.mark.asyncio
+
+OPEN = LimitsPreferences(quiet_from="00:00", quiet_to="00:00", gap_hours=0, most_per_day=0, most_unanswered=0,
+                         most_spent=0)
+
+
+def _quiet_now() -> LimitsPreferences:
+    now = utc_now()
+    return OPEN.model_copy(update={"quiet_from": (now - timedelta(hours=1)).astimezone().strftime("%H:%M"),
+                                   "quiet_to": (now + timedelta(hours=1)).astimezone().strftime("%H:%M"),
+                                   "starts_nothing": True, "most_per_day": 1})
+
+
+class _Channels:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def call_channel(self, channel: str, call: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+        self.calls.append(params)
+        return {}
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Path:
+    ensure_data_db(tmp_path)
+    ensure_db(tmp_path)
+    return tmp_path
+
+
+def _owner(ws: Path) -> str:
+    """The owner, with a WhatsApp number but no reminders there, holding the seeded chat user."""
+    from hirocli.domain.people import add_person, update_person
+
+    owner = add_person(ws, name="Michel", whatsapp="+20 100 000 0000", role_id="owner")
+    update_person(ws, owner.person_id, whatsapp_reminders=False)
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        conn.execute("UPDATE users SET person_id = ? WHERE id = ?", (owner.person_id, get_default_user_id(ws)))
+        conn.commit()
+    return owner.person_id
+
+
+def _setup(ws: Path, limits: LimitsPreferences, monkeypatch: pytest.MonkeyPatch) -> tuple[PartNotices, _Channels,
+                                                                                            list[Any]]:
+    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.REAL)
+    monkeypatch.setattr(permission_gate, "limits_of", lambda path: lambda: limits)
+    channels = _Channels()
+    frames: list[Any] = []
+
+    async def emit(frame: Any) -> None:
+        frames.append(frame)
+
+    ctx = SimpleNamespace(workspace_path=ws, agent_manager=None, extension_manager=channels,
+                          stop_event=asyncio.Event())
+    hub = EventHub(gate=PermissionGate(ws, lambda: limits), workspace_path=ws)
+    hub.route(DELIVERY, Delivery(ctx, emit).deliver)  # type: ignore[arg-type]
+    return PartNotices(ws, hub), channels, frames
+
+
+def _kept(ws: Path) -> list[dict[str, Any]]:
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        rows = conn.execute("SELECT external_id, body, metadata FROM messages WHERE sender_type = 'agent'").fetchall()
+    return [{"id": r[0], "body": r[1], "metadata": json.loads(r[2])} for r in rows]
+
+
+async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    _owner(ws)
+    notices, channels, frames = _setup(ws, OPEN, monkeypatch)
+
+    assert await notices.send("devices", "down", 60) == SENT
+
+    [kept] = _kept(ws)
+    assert kept["body"].startswith("The devices channel keeps stopping, so it is down")
+    assert STARTED_KEY not in kept["metadata"]  # the house's notice: never counted against the limits
+    assert STARTED_KEY not in frames[0].routing.metadata
+    # To the owner's WhatsApp although they chose no reminders there: a part down must reach them
+    assert channels.calls == [{"to": "201000000000", "text": kept["body"]}]
+    named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.part_state"]
+    assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "The devices channel is down, trying every 60 s"
+
+
+async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _owner(ws)
+    # Quiet hours, Hiro starts nothing, one a day: none of Hiro's limits holds the house's notice
+    notices, channels, _frames = _setup(ws, _quiet_now(), monkeypatch)
+
+    assert await notices.send("whatsapp", "down", 600) == SENT
+    assert len(_kept(ws)) == 1 and channels.calls == []  # the copy waits for quiet hours to end
+
+    # Back before the end: neither copy is sent
+    assert await notices.send("whatsapp", "back", 0) == SENT
+    await asyncio.sleep(0)
+    assert [k["body"] for k in _kept(ws)][1] == "WhatsApp is back and working again."
+    assert channels.calls == []
+
+
+async def test_the_waiting_copy_goes_when_quiet_hours_end(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _owner(ws)
+    notices, channels, _frames = _setup(ws, _quiet_now(), monkeypatch)
+    soon = utc_now() + timedelta(milliseconds=50)
+    monkeypatch.setattr(permission_gate, "quiet_until", lambda now, a, b: soon if now < soon else None)
+
+    assert await notices.send("gateway", "down", 60) == SENT
+    assert channels.calls == []
+    for _ in range(100):
+        if channels.calls:
+            break
+        await asyncio.sleep(0.01)
+    assert len(channels.calls) == 1 and channels.calls[0]["text"].startswith("The phones' gateway keeps stopping")
+
+
+async def test_with_no_owner_nobody_is_told_and_it_says_so(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    from hirocli.domain.people import add_person
+
+    add_person(ws, name="Maro", role_id="adult")  # a family list with no owner yet
+    caplog.set_level(logging.WARNING, logger="PARTS")
+    notices, channels, _frames = _setup(ws, OPEN, monkeypatch)
+    assert await notices.send("devices", "down", 60) == "no owner"
+    assert channels.calls == [] and _kept(ws) == []
+    assert any(r.levelno == logging.WARNING and "nobody told" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_title_says_the_part_and_its_state() -> None:
+    assert notice_title("devices", "down", 60) == "The devices channel is down, trying every 60 s"
+    assert notice_title("whatsapp", "back", 0) == "WhatsApp is back"

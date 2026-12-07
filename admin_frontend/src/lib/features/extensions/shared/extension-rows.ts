@@ -37,12 +37,13 @@ export function statusOf(row: ExtensionRow): StatusLine {
   return { tone: 'ok', text: 'Connected' };
 }
 
-/** A channel's program that isn't running, in words: restarting (which restart), or stopped after the core gave up.
- * Null while it runs, or when the core doesn't run it. */
+/** A channel's program that isn't running, in words: restarting (which restart), down (past its restarts, still
+ * tried), or stopped. Null while it runs, or when the core doesn't run it. */
 export function partLine(part: PartHealth | null | undefined): StatusLine | null {
   if (part?.state === 'restarting') {
     return { tone: 'warn', text: `Restarting (${part.restarts} of ${part.restarts_allowed})` };
   }
+  if (part?.state === 'down') return { tone: 'error', text: `Down: ${part.reason || 'it keeps stopping'}` };
   if (part?.state === 'stopped') return { tone: 'error', text: `Stopped: ${part.reason || 'it ended'}` };
   return null;
 }
@@ -52,6 +53,12 @@ export function statusTime(row: ExtensionRow): { words: string; at: string } | n
   if (row.connected && row.connected_at) return { words: 'since', at: row.connected_at };
   if (row.last_seen) return { words: 'last seen', at: row.last_seen };
   return null;
+}
+
+/** Ground B, phase 6: a channel the core runs that is down offers Start again (its switch on, a fresh count). The
+ * devices channel, which has no switch, included. */
+export function canStartAgain(row: ExtensionRow): boolean {
+  return row.started_by_core && row.enabled !== false && row.part?.state === 'down';
 }
 
 /** A row has a Settings panel when the core keeps its settings or it links an account; an app keeps its own. */

@@ -29,12 +29,16 @@ export const PART_NAME = Object.fromEntries(PARTS.map((p) => [p.key, p.name])) a
 export const partName = (part: string) => PART_NAME[part as PartKey] ?? part;
 
 /** The kinds of event the hub routes today, as the Kind filter offers them (the core's names). */
-export type EventKind = 'person_message' | 'due_reminder' | 'reminder_check_in';
+export type EventKind = 'person_message' | 'due_reminder' | 'reminder_check_in' | 'part_state';
 export const KIND_LABEL: Record<EventKind, string> = {
   person_message: 'Your message',
   due_reminder: 'Due reminder',
-  reminder_check_in: 'Reminder check-in'
+  reminder_check_in: 'Reminder check-in',
+  part_state: "A part's state"
 };
+
+/** Who chose an event's moment, as the page says it: you, Hiro, or the house (a notice about the core itself). */
+export const CHOSEN_LABEL: Record<HubEvent['chosenBy'], string> = { you: 'You', hiro: 'Hiro', house: 'The house' };
 
 /** What the gate did with it: passed, held and then passed or dropped, or still held now. */
 export type Verdict = 'passed' | 'held' | 'dropped';
@@ -81,7 +85,7 @@ export interface HubEvent {
   /** What it carries, in a line. */
   about: string;
   forWhom: string;
-  chosenBy: 'you' | 'hiro';
+  chosenBy: 'you' | 'hiro' | 'house';
   pressing: string;
   explicit: boolean;
   wantsWording: boolean;
@@ -177,7 +181,7 @@ export function toHubEvent(e: HubEventData): HubEvent {
     kindLabel: e.kind_label || KIND_LABEL[e.kind as EventKind] || e.kind,
     about: e.about,
     forWhom: e.for_whom,
-    chosenBy: e.chosen_by === 'hiro' ? 'hiro' : 'you',
+    chosenBy: e.chosen_by === 'hiro' || e.chosen_by === 'house' ? e.chosen_by : 'you',
     pressing: e.pressing,
     explicit: e.explicit,
     wantsWording: e.wants_wording,

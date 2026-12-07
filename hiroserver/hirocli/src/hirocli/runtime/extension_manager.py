@@ -126,7 +126,7 @@ from ..domain.extensions import (
 )
 from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
 from .extension_starter import ExtensionStarter
-from .part_health import RestartWaits, Restarts
+from .part_health import BACK_AFTER_S, RestartWaits, Restarts
 from .request_handler import CALLER_CHANNEL, CALLER_EXTENSION, RequestHandler
 
 if TYPE_CHECKING:
@@ -509,8 +509,8 @@ class ExtensionManager:
     # -- starting and stopping the ones the core runs -------------------------
 
     async def activate(self, channel_name: str) -> None:
-        """Start a configured channel plugin live. No-op if it already runs. Switched on, a plugin the core gave up
-        restarting gets a fresh count of restarts."""
+        """Start a configured channel plugin live. No-op if it already runs. Switched on (the admin's Start again on a
+        part that is down included), it gets a fresh count of restarts and starts now."""
         async with self._starting:
             if self._starter.running(channel_name):
                 log.info(f"Extension already running — {channel_name}")
@@ -550,12 +550,16 @@ class ExtensionManager:
         """Wait for a plugin's process to end. Polled (cheap, no thread held for the plugin's life); one that ended on
         its own, not stopped by the core, is started again."""
         started = time.monotonic()
+        steady = False
         while proc.poll() is None:
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=_WATCH_EVERY_S)
                 return  # the server stops: it stops its plugins itself
             except TimeoutError:
                 pass
+            if not steady and time.monotonic() - started >= BACK_AFTER_S and self._turns.get(name, 0) == turn:
+                steady = True
+                self._ctx.part_health.steady(name)  # a part that was down is back: the owner is told
         if self._ctx.stop_event.is_set() or self._turns.get(name, 0) != turn or self._starter.current(name) is not proc:
             return  # the core stopped it (switched off), or started another
         ran_s = time.monotonic() - started
@@ -563,25 +567,27 @@ class ExtensionManager:
         await self._start_again(name, turn, ran_s, proc.returncode, "it stopped on its own")
 
     async def _start_again(self, name: str, turn: int, ran_s: float, exit_code: int | None, reason: str) -> None:
-        """Start a plugin that stopped (or couldn't start) again, after a wait that grows at each restart in a row;
-        give up after the restarts the settings allow (Michel, Dec 3, 2026). The core never exits for it."""
+        """Start a plugin that stopped (or couldn't start) again, after a wait that grows at each restart in a row
+        (Michel, Dec 3, 2026). It never gives up: past the restarts the settings allow it counts as down, the owner is
+        told, and it is tried at the longest wait (Ground B, phase 6). The core never exits for it."""
         restarts = self._restarts.setdefault(name, Restarts())
         while True:
             waits = RestartWaits.of(self._channel_prefs(), slow=restarts_slowly(name))
             wait = restarts.after_stop(ran_s, waits)
-            if wait is None:
-                # The devices channel can't be switched off: only a restart of Hiro tries it again
-                again = "restart Hiro" if name == MANDATORY_CHANNEL_NAME else (
-                    "switch it off and on again in the admin, or restart Hiro")
-                log.warning(f"⚠️ Extension keeps stopping — {name}: not started again after {waits.allowed} restarts "
-                            f"in a row; {again}", reason=reason, exit_code=exit_code)
-                self._ctx.part_health.stopped(name, reason=f"gave up after {waits.allowed} restarts in a row",
-                                              restarts=restarts.in_a_row, exit_code=exit_code)
-                return
-            log.warning(f"⚠️ Extension down — {name} ({reason}): starting it again in {wait:.0f} s (restart "
-                        f"{restarts.in_a_row} of {waits.allowed})", exit_code=exit_code)
-            self._ctx.part_health.restarting(name, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=wait,
-                                             reason=reason, exit_code=exit_code)
+            if restarts.down(waits):
+                if not self._ctx.part_health.is_down(name):  # said once on the way in; each try after it is DEBUG
+                    log.warning(f"⚠️ Extension keeps stopping — {name}: down after {waits.allowed} restarts in a row; "
+                                f"trying every {wait:.0f} s", reason=reason, exit_code=exit_code)
+                else:
+                    log.debug(f"Extension still down — {name}: trying again in {wait:.0f} s", reason=reason,
+                              exit_code=exit_code)
+                self._ctx.part_health.down(name, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=wait,
+                                           reason=f"it keeps stopping, tried every {wait:.0f} s", exit_code=exit_code)
+            else:
+                log.warning(f"⚠️ Extension down — {name} ({reason}): starting it again in {wait:.0f} s (restart "
+                            f"{restarts.in_a_row} of {waits.allowed})", exit_code=exit_code)
+                self._ctx.part_health.restarting(name, restarts=restarts.in_a_row, allowed=waits.allowed,
+                                                 wait_s=wait, reason=reason, exit_code=exit_code)
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=wait)
                 return  # the server stops

@@ -6,9 +6,10 @@ never reads an event's kind by name: only its facts (when it loses its value, wh
 is, who it is for). A limit is one rule with one setting (``prefs.limits``), so a new limit changes no other code.
 
     1. Still worth sending: an event that lost its value is dropped.
-    2. A moment the person chose passes (their message, a due reminder).
-    3. An event whose importance is strong passes.
-    4. Each limit: Hiro starts nothing (drop); quiet hours, the gap, the most messages in a day, the most left
+    2. A notice of the house passes (a part went down or is back): it is never Hiro's initiative.
+    3. A moment the person chose passes (their message, a due reminder).
+    4. An event whose importance is strong passes.
+    5. Each limit: Hiro starts nothing (drop); quiet hours, the gap, the most messages in a day, the most left
        unanswered, the most spent (wait).
 
 What Hiro started is counted from the conversations (each message it started is marked ``started_by_hiro``) and the AI
@@ -34,7 +35,7 @@ from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso
 
 from ..domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from ..domain.preferences.models_limits import LimitsPreferences
-from .event_hub import CHOSEN_BY_PERSON, Event
+from .event_hub import CHOSEN_BY_HOUSE, CHOSEN_BY_PERSON, Event
 
 PASS, WAIT, DROP = "pass", "wait", "drop"
 # What a rule that has nothing to say answers, in a judgment's checks: the rules after it decide
@@ -188,6 +189,21 @@ class StillWorthSending:
 
 
 @dataclass(frozen=True)
+class HouseNotice:
+    name: str = "house_notice"
+    label: str = "A notice of the house"
+    reads_counts: bool = False
+    reads_limits: bool = False
+
+    def judge(self, event: Event, limits: LimitsPreferences, now: datetime, started: StartedToday) -> Verdict | None:
+        # The core telling the owner about itself (a part down, a part back): the limits are about Hiro's own
+        # initiative, and a notice that the phones are down must not wait behind them (Ground B, phase 6)
+        if event.chosen_by == CHOSEN_BY_HOUSE:
+            return Verdict(PASS, self.name, "a notice of the house about itself")
+        return None
+
+
+@dataclass(frozen=True)
 class PersonChose:
     name: str = "person_chose"
     label: str = "A moment the person chose"
@@ -308,7 +324,7 @@ class MostSpent:
                                         f"${limits.most_spent:.2f}; until {human_datetime(until, now)}", until)
 
 
-RULES: tuple[Rule, ...] = (StillWorthSending(), PersonChose(), StrongImportance(), StartsNothing(), QuietHours(),
+RULES: tuple[Rule, ...] = (StillWorthSending(), HouseNotice(), PersonChose(), StrongImportance(), StartsNothing(), QuietHours(),
                            Gap(), MostPerDay(), MostUnanswered(), MostSpent())
 NO_RULE = Verdict(PASS, "no_rule", "no rule held it")
 NO_RULE_LABEL = "No rule held it"

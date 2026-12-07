@@ -262,10 +262,10 @@
         "restarts_before_giving_up": {
           "advanced": true,
           "default": 5,
-          "description": "Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+          "description": "Restarts in a row of a part that keeps stopping. Past them it counts as down, you are told, and it is tried again at the longest wait.",
           "maximum": 100,
           "minimum": 1,
-          "title": "Restarts before giving up",
+          "title": "Restarts before it counts as down",
           "type": "integer"
         }
       },

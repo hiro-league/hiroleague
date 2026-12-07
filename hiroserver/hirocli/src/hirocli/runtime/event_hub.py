@@ -47,10 +47,13 @@ if TYPE_CHECKING:
 
 log = Logger.get("HUB")
 
-# Who chose an event's moment: the person (they wrote, or set the time) or Hiro (it decided to speak)
+# Who chose an event's moment: the person (they wrote, or set the time), Hiro (it decided to speak), or the house (a
+# notice of the core about itself, such as a part that went down: never Hiro's initiative, so never held to its limits)
 CHOSEN_BY_PERSON = "person"
 CHOSEN_BY_HIRO = "hiro"
-_CHOSEN_BY = (CHOSEN_BY_PERSON, CHOSEN_BY_HIRO)
+CHOSEN_BY_HOUSE = "house"
+_CHOSEN_BY = (CHOSEN_BY_PERSON, CHOSEN_BY_HIRO, CHOSEN_BY_HOUSE)
+_CHOSEN_WORDS = {CHOSEN_BY_PERSON: "The person", CHOSEN_BY_HIRO: "Hiro", CHOSEN_BY_HOUSE: "The house"}
 
 # The routes an event can take
 CONVERSATION_TURN = "conversation turn"
@@ -141,7 +144,11 @@ DUE_REMINDER = EventKind("due_reminder", "a due reminder", DELIVERY, CHOSEN_BY_P
 REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVERY, CHOSEN_BY_HIRO, wording=True,
                               shown="Reminder check-in")
 
-KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN)
+# A part's state (Ground B, phase 6): a part of the core went down, or is back. The house's notice to the owner, in
+# plain words: it passes the gate, never counts as something Hiro started, and its WhatsApp copy waits for quiet hours
+PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE, wording=False, shown="A part's state")
+
+KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE)
 
 Route = Callable[[Event], Awaitable[str | None]]
 Settled = Callable[[Event, str, str], Awaitable[None]]
@@ -286,7 +293,7 @@ class EventHub:
         lost = dated_datetime(event.loses_value_at) if event.loses_value_at else "Never"
         return mind_records.step(
             mind_records.GATE, now, ms,
-            [("Who chose the moment", "The person" if event.chosen_by == CHOSEN_BY_PERSON else "Hiro"),
+            [("Who chose the moment", _CHOSEN_WORDS.get(event.chosen_by, event.chosen_by)),
              ("Asked for by the person", "Yes" if event.explicit else "No"), ("How pressing", event.pressing or ""),
              ("Loses its value", lost), ("Rules read", str(len(verdict.checks)))],
             [("Answer", answer), ("Rule", verdict.label), ("Why", verdict.words)],

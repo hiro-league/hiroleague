@@ -66,6 +66,9 @@ class ChannelsPreferences(BaseModel):
         default=DEFAULT_RESTARTS_BEFORE_GIVING_UP,
         ge=1,
         le=100,
-        title="Restarts before giving up",
-        description="Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.",
+        title="Restarts before it counts as down",
+        description=(
+            "Restarts in a row of a part that keeps stopping. Past them it counts as down, you are told, and it is "
+            "tried again at the longest wait."
+        ),
     )

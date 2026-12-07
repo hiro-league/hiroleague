@@ -1,7 +1,7 @@
 <script lang="ts">
   // The one list: every extension, channels and apps alike. A row's name opens About; Settings shows only where
   // the core keeps its settings or it links an account.
-  import { ArrowUpCircle, Link2Off, Lock, Settings2, ShieldCheck } from '@lucide/svelte';
+  import { ArrowUpCircle, Link2Off, Lock, RotateCcw, Settings2, ShieldCheck } from '@lucide/svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Switch } from '$kit/components/ui/switch/index.js';
@@ -12,7 +12,7 @@
   import { TABLE_GRID_ROW } from '$kit/ui/table-grid';
   import { dateTime } from '$kit/format/time';
   import { numbersOf } from '$kit/components/version';
-  import { hasSettings, statusTime, versionWords } from '../shared/extension-rows';
+  import { canStartAgain, hasSettings, statusTime, versionWords } from '../shared/extension-rows';
   import type { ExtensionsController } from '../state/extensions-controller.svelte';
   import type { Installs } from '../state/installs.svelte';
 
@@ -129,6 +129,11 @@
                       <ArrowUpCircle size={13} /> {offer.version}
                     </Button>
                   {/if}
+                {/if}
+                {#if canStartAgain(row)}
+                  <Button size="sm" variant="outline" disabled={ctrl.isSwitching(row)} onclick={() => void ctrl.startAgain(row)} title="Start {row.label} again now">
+                    <RotateCcw size={13} /> Start again
+                  </Button>
                 {/if}
                 {#if row.started_by_core}
                   {#if row.mandatory}

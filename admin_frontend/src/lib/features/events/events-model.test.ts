@@ -88,6 +88,7 @@ describe('the core’s answers, as the page shows them', () => {
     expect(e.steps[0]).toMatchObject({ part: 'delivery', took: '1.4 s', ai: 'openai:gpt · 520 tokens · $0.00040' });
     expect(events[3].route).toBeNull();
     expect(events[2].chosenBy).toBe('hiro');
+    expect(toHubEvent(data('h', '2026-12-05T09:30:00.000Z', { chosen_by: 'house' })).chosenBy).toBe('house');
     expect(toHubEvent(data('s', '2026-12-05T09:30:00.000Z', { steps: [step('scheduler', '2026-12-05T09:30:00.000Z', null)] })).steps[0].took).toBeNull();
   });
 

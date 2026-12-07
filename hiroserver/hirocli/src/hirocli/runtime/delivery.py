@@ -14,6 +14,13 @@ Given an event that passed the gate, it:
 4. **Sends it on WhatsApp too** when the person chose to have reminders there (their card on the People page) and has
    a number. WhatsApp follows the place's switchboard: a test environment's fake WhatsApp only logs the send.
 
+A notice of the house (a part went down or is back: ``part_notices.py``) goes the same way, with three differences
+(Ground B, phase 6): it is not marked ``started_by_hiro`` (it never uses up the owner's limits), its WhatsApp copy goes
+to the owner's number whatever their reminders choice, and that copy waits for quiet hours to end (Michel, Dec 7,
+2026) while the chat has it at once. A part that is back before quiet hours end takes its waiting "down" copy with it:
+neither is sent. A copy waiting for quiet hours is held by the running core only (a restart drops it; the chat kept
+the notice).
+
 It answers sent when the core's chat kept it, or WhatsApp took it; else failed. What it carries
 (:data:`TEXT`, :data:`INSTRUCTION`, :data:`ABOUT`, :data:`WHY`, :data:`USER`) is set by the part that sends the event.
 """
@@ -33,12 +40,12 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons import switchboard, tasks
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger
-from hiro_commons.timestamps import utc_now
+from hiro_commons.timestamps import human_datetime, utc_now
 
 from ..domain import mind_records
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..services.ai_ask.gate import noting_calls, spending
-from .event_hub import FAILED, SENT, Event
+from .event_hub import CHOSEN_BY_HOUSE, FAILED, SENT, Event
 from .extension_manager import ChannelCallError
 from .permission_gate import STARTED_KEY, USE_STARTED
 
@@ -53,6 +60,8 @@ TEXT = "text"  # the plain words, sent when there is no wording
 INSTRUCTION = "instruction"  # what the character is asked to write, when the event wants wording
 ABOUT = "about"  # what it is about, for the conversation's mark ("Dentist")
 WHY = "why"  # why Hiro started it, for the mark ("Due reminder", "Early alert", "Reminder check-in")
+PART = "part"  # a notice of the house: the part it is about ("devices"), so a newer notice replaces a waiting copy
+TURN = "turn"  # a notice of the house: the part's turn, down or back
 
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
@@ -78,17 +87,17 @@ def already_sent(workspace_path: Path, sending_id: str) -> bool:
         return conn.execute("SELECT 1 FROM messages WHERE external_id = ?", (sending_id,)).fetchone() is not None
 
 
-def _recipient(workspace_path: Path, person_id: str) -> tuple[str, str]:
+def _recipient(workspace_path: Path, person_id: str, *, house: bool = False) -> tuple[str, str]:
     """(what Hiro calls them, the WhatsApp number its reminders go to, "" for none): the person's, or the owner's for
-    the seeded chat user (blocking). A person who chose not to have reminders on WhatsApp has none here. Every kind
-    delivered today is a reminder (a due one or a check-in); a kind of another sort brings its own choice."""
+    the seeded chat user (blocking). A person who chose not to have reminders on WhatsApp has none here. A notice of
+    the house (``house``) goes to the number whatever that choice: a part that is down must reach the owner."""
     from ..domain.people import get_person, list_people
     from ..domain.talkers import owner_person
 
     person = get_person(workspace_path, person_id) if person_id else owner_person(list_people(workspace_path))
     if person is None:
         return "you", ""
-    if not person.whatsapp_reminders:
+    if not person.whatsapp_reminders and not house:
         return person.hiro_calls_them, ""
     return person.hiro_calls_them, "".join(ch for ch in (person.whatsapp or "") if ch.isdigit())
 
@@ -99,6 +108,8 @@ class Delivery:
     def __init__(self, ctx: ServerContext, emit_outbound: EmitOutbound) -> None:
         self._ctx = ctx
         self._emit = emit_outbound
+        # A notice of the house's WhatsApp copy that waits for quiet hours to end, by the part it is about
+        self._quiet_copies: dict[str, tuple[Event, asyncio.Task[None]]] = {}
 
     @property
     def _path(self) -> Path:
@@ -118,10 +129,15 @@ class Delivery:
         carries = event.carries
         user_id = int(carries[USER])
         conversation = await asyncio.to_thread(person_conversation, path, user_id)
-        name, number = await asyncio.to_thread(_recipient, path, event.for_person)
+        house = event.chosen_by == CHOSEN_BY_HOUSE
+        name, number = await asyncio.to_thread(_recipient, path, event.for_person, house=house)
         with noting_calls() as calls:
             words, worded = await self._words(event, int(conversation.id), name)
         reached: list[str] = []
+        waits = ""
+        if house:
+            waits = self._house_copy(event, number, words, name)
+            number = "" if waits else number
         if number and await self._whatsapp(number, words, name, event):
             reached.append("whatsapp")
         # The core's chat always: the device app's chat gets it, and the conversation keeps it
@@ -141,10 +157,71 @@ class Delivery:
         log.info(f"⬆️ Delivery: {str(carries.get(WHY) or 'a message').lower()} sent to {name} — "
                  f"{' and '.join(reached)}", sending_id=event.sending_id, worded=worded, chars=len(words),
                  sent_to=reached)
-        saved = f"In {name}'s conversation, marked as started by Hiro" if kept else "Not kept in the conversation"
-        await self._record(event, at, started, took_in, [("Text", words), ("Sent", places), ("Saved", saved)],
-                           mind_records.ai_of(calls), f"Sent to {places}, {how}")
+        marked = "" if house else ", marked as started by Hiro"
+        saved = f"In {name}'s conversation{marked}" if kept else "Not kept in the conversation"
+        gave_out = [("Text", words), ("Sent", places), ("Saved", saved)]
+        outcome = f"Sent to {places}, {how}"
+        if waits:
+            gave_out.append(("WhatsApp", waits))
+            outcome += f"; {waits[0].lower()}{waits[1:]}"
+        await self._record(event, at, started, took_in, gave_out, mind_records.ai_of(calls), outcome)
         return SENT
+
+    def _house_copy(self, event: Event, number: str, words: str, name: str) -> str:
+        """A notice of the house: when quiet hours are on, its WhatsApp copy waits for them to end, and the words of
+        that wait are answered (""; the copy goes now). A newer notice for the same part replaces a waiting copy, and
+        a part back before the end takes its waiting "down" copy with it: neither is sent."""
+        from .part_health import CAME_BACK
+
+        part = str(event.carries.get(PART) or "")
+        until = self._quiet_until()
+        waiting = self._quiet_copies.pop(part, None)
+        if waiting is not None:
+            waiting[1].cancel()
+            if until is not None and event.carries.get(TURN) == CAME_BACK:
+                log.info(f"Delivery: {part} is back before quiet hours end — neither WhatsApp copy is sent",
+                         sending_id=event.sending_id, replaced=waiting[0].sending_id)
+                return "Not sent: it came back before quiet hours ended, so no copy was needed"
+        if not number or until is None:
+            return ""
+        task = tasks.keep(self._copy_after_quiet(event, number, words, name, until), name=f"quiet-copy-{part}")
+        self._quiet_copies[part] = (event, task)
+        log.info(f"Delivery: the notice's WhatsApp copy to {name} waits for quiet hours to end",
+                 sending_id=event.sending_id, until=until.isoformat())
+        return f"Waits for quiet hours to end, {human_datetime(until, utc_now())}"
+
+    def _quiet_until(self) -> datetime | None:
+        """When quiet hours end, when they are on now; None outside them, or when the limits can't be read (logged:
+        the copy then goes at once)."""
+        from .permission_gate import limits_of, quiet_until
+
+        try:
+            limits = limits_of(self._path)()
+        except Exception as exc:
+            log.warning("⚠️ Delivery: quiet hours couldn't be read — the WhatsApp copy goes now", error=str(exc))
+            return None
+        return quiet_until(utc_now(), limits.quiet_from, limits.quiet_to)
+
+    async def _copy_after_quiet(self, event: Event, number: str, words: str, name: str, until: datetime) -> None:
+        """Send a notice's WhatsApp copy once quiet hours end (unless the server stops first, or a newer notice
+        replaced it: the task is cancelled)."""
+        wait_s = max(0.0, (until - utc_now()).total_seconds())
+        try:
+            await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=wait_s)
+            return  # the server stops: the chat kept the notice
+        except TimeoutError:
+            pass
+        part = str(event.carries.get(PART) or "")
+        if self._quiet_copies.get(part, (None,))[0] is event:
+            self._quiet_copies.pop(part, None)
+        sent = await self._whatsapp(number, words, name, event)
+        log.info(f"Delivery: the notice's WhatsApp copy to {name} after quiet hours — {'sent' if sent else 'not sent'}",
+                 sending_id=event.sending_id)
+        await asyncio.to_thread(
+            mind_records.safely, "a delivery", mind_records.add_step, self._path, event.sending_id,
+            mind_records.step(mind_records.DELIVERY, utc_now(), None, [],
+                              [("WhatsApp", "Sent after quiet hours" if sent else "Not sent after quiet hours")]),
+            outcome="Its WhatsApp copy sent after quiet hours" if sent else "Its WhatsApp copy failed after quiet hours")
 
     async def _record(self, event: Event, at: datetime, started: float, took_in: list[tuple[str, str]],
                       gave_out: list[tuple[str, str]], ai: dict[str, Any] | None, outcome: str) -> None:
@@ -204,7 +281,7 @@ class Delivery:
         frame = UnifiedMessage(
             routing=MessageRouting(id=event.sending_id, channel=MANDATORY_CHANNEL_NAME, direction="outbound",
                                    sender_id="server", metadata={CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id),
-                                                                 STARTED_KEY: self._mark(event)}),
+                                                                 **self._marked(event)}),
             content=[ContentItem(content_type="text", body=words)],
         )
         try:
@@ -215,10 +292,13 @@ class Delivery:
         return True
 
     @staticmethod
-    def _mark(event: Event) -> dict[str, Any]:
-        """What the conversation's mark says: why Hiro started it, and what about."""
-        return {"kind": event.kind, "why": str(event.carries.get(WHY) or ""),
-                "about": str(event.carries.get(ABOUT) or "")}
+    def _marked(event: Event) -> dict[str, Any]:
+        """The conversation's mark, as metadata: why Hiro started it, and what about. A notice of the house has none:
+        Hiro didn't start it, and the gate never counts it against the limits."""
+        if event.chosen_by == CHOSEN_BY_HOUSE:
+            return {}
+        return {STARTED_KEY: {"kind": event.kind, "why": str(event.carries.get(WHY) or ""),
+                              "about": str(event.carries.get(ABOUT) or "")}}
 
     async def _keep(self, event: Event, conversation_id: int, words: str, reached: list[str]) -> bool:
         """Kept in the conversation (the core's chat) and in Hiro's thread; answers whether the conversation kept it.
@@ -230,7 +310,7 @@ class Delivery:
         try:
             await save_message(path, external_id=event.sending_id, channel_id=conversation_id, sender_type="agent",
                                sender_id="server", content_type="text", body=words,
-                               metadata={STARTED_KEY: self._mark(event), "sent_to": reached})
+                               metadata={**self._marked(event), "sent_to": reached})
             await asyncio.to_thread(update_last_message_at, path, conversation_id)
             await asyncio.to_thread(notify_conversation_channel_changed, path, conversation_id)
         except Exception:

@@ -11,7 +11,7 @@
   import { clock, dateTime } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
   import { cn } from '$lib/utils';
-  import { PART_NAME, partName, storyLink, type HubEvent, type RuleCheck } from './events-model';
+  import { CHOSEN_LABEL, PART_NAME, partName, storyLink, type HubEvent, type RuleCheck } from './events-model';
 
   let { e, now }: { e: HubEvent; now: number } = $props();
 
@@ -30,7 +30,7 @@
       { label: 'For', value: e.forWhom }
     ],
     [
-      { label: 'Moment chosen by', value: e.chosenBy === 'you' ? 'You' : 'Hiro' },
+      { label: 'Moment chosen by', value: CHOSEN_LABEL[e.chosenBy] },
       { label: 'How pressing', value: PRESSING[e.pressing] ?? (e.pressing || 'Not said') }
     ],
     [

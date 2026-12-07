@@ -203,7 +203,7 @@ export type ChannelCapabilities = {
 
 /** A part of the core that can stop on its own, as the core keeps it going (runtime/part_health.py). */
 export type PartHealth = {
-  state: 'running' | 'restarting' | 'stopped';
+  state: 'running' | 'restarting' | 'down' | 'stopped';
   since: string;
   reason: string;
   restarts: number;

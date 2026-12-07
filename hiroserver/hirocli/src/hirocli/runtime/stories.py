@@ -45,10 +45,13 @@ REMINDER_DUE = Declared("core.reminder_due", "event", "Reminder brought up")
 # The permission gate's review of what it holds, titled with how many it judged and what became of each
 # ("2 held message(s) reviewed: 1 sent, 1 wait again")
 GATE_REVIEW = Declared("core.gate_review", "round", "Held messages reviewed")
+# Ground B, phase 6: a part of the core went down or is back, told to the owner, titled with the part and its state
+# ("The devices channel is down, trying every 60 s")
+PART_STATE = Declared("core.part_state", "event", "A part's state")
 
 STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
-           REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW)
+           REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE)
 story.declare(*STORIES)
 
 

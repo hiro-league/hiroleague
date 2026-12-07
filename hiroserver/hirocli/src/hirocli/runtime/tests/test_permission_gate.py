@@ -217,11 +217,13 @@ def test_a_judgment_keeps_every_rule_it_read_in_order_with_its_answer(ws: Path) 
     end = (now + timedelta(hours=1)).astimezone().strftime("%H:%M")
     verdict = _gate(ws, quiet_from=start, quiet_to=end).judge(_check_in(), now)
     assert [(c.rule, c.answer) for c in verdict.checks] == [
-        ("still_worth_sending", "next"), ("person_chose", "next"), ("strong_importance", "next"),
+        ("still_worth_sending", "next"), ("house_notice", "next"), ("person_chose", "next"),
+        ("strong_importance", "next"),
         ("starts_nothing", "next"), ("quiet_hours", WAIT)]
     assert verdict.checks[-1].words == verdict.words and verdict.label == "Quiet hours"
     passed = _gate(ws).judge(_check_in(), now)
-    assert passed == NO_RULE and passed.checks[-1].label == "No rule held it" and len(passed.checks) == 10
+    assert passed == NO_RULE and passed.checks[-1].label == "No rule held it" and len(passed.checks) == 11
     mine = _gate(ws).judge(PERSON_MESSAGE.event(for_person="p", sending_id="m"), now, may_read=False)
     assert [(c.label, c.answer) for c in mine.checks] == [("Still worth sending", "next"),
+                                                           ("A notice of the house", "next"),
                                                            ("A moment the person chose", PASS)]

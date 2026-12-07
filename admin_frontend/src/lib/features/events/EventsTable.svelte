@@ -8,7 +8,7 @@
   import TableShell from '$kit/ui/table-shell.svelte';
   import EmptyState from '$kit/ui/empty-state.svelte';
   import { clock } from '$kit/format/time';
-  import { PART_NAME, VERDICT_LABEL, listRule, type HubEvent } from './events-model';
+  import { CHOSEN_LABEL, PART_NAME, VERDICT_LABEL, listRule, type HubEvent } from './events-model';
 
   interface Props {
     events: HubEvent[];
@@ -39,7 +39,7 @@
             <Table.Cell class="tabular-nums text-muted-foreground">{clock(e.at)}</Table.Cell>
             <Table.Cell>{e.kindLabel}</Table.Cell>
             <Table.Cell class="whitespace-normal font-medium">{e.about}</Table.Cell>
-            <Table.Cell>{e.chosenBy === 'you' ? 'You' : 'Hiro'}</Table.Cell>
+            <Table.Cell>{CHOSEN_LABEL[e.chosenBy]}</Table.Cell>
             <Table.Cell class="whitespace-normal">
               <span class="flex flex-wrap items-center gap-1.5">
                 <Badge variant={VERDICT_VARIANT[e.verdict]}>{VERDICT_LABEL[e.verdict]}</Badge>

@@ -265,9 +265,9 @@ export type RestartLongestWaitS = number;
 export type WhatsAppRestartFirstWaitS = number;
 export type WhatsAppRestartLongestWaitS = number;
 /**
- * Restarts in a row of a part that keeps stopping; switching it off and on again, or restarting Hiro, tries again.
+ * Restarts in a row of a part that keeps stopping. Past them it counts as down, you are told, and it is tried again at the longest wait.
  */
-export type RestartsBeforeGivingUp = number;
+export type RestartsBeforeItCountsAsDown = number;
 /**
  * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
  */
@@ -640,7 +640,7 @@ export interface ChannelsPreferences {
   restart_longest_s: RestartLongestWaitS;
   slow_restart_first_s: WhatsAppRestartFirstWaitS;
   slow_restart_longest_s: WhatsAppRestartLongestWaitS;
-  restarts_before_giving_up: RestartsBeforeGivingUp;
+  restarts_before_giving_up: RestartsBeforeItCountsAsDown;
 }
 /**
  * The reminder agent: its AI profile, its prompt (shared, then one per case), and how many reminders a note is compared with.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtensionRow } from '$lib/api/extensions';
-import { carriedWords, countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
+import { canStartAgain, carriedWords, countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
 
 function row(over: Partial<ExtensionRow>): ExtensionRow {
   return {
@@ -91,6 +91,19 @@ describe('statusOf', () => {
       text: 'Stopped: gave up after 5 restarts in a row'
     });
     expect(statusOf({ ...whatsapp, enabled: false, part: stopped }).text).toBe('Off');
+    const down = { ...part, state: 'down' as const, reason: 'it keeps stopping, tried every 600 s', restarts: 7 };
+    expect(statusOf({ ...whatsapp, connected: false, part: down })).toEqual({
+      tone: 'error',
+      text: 'Down: it keeps stopping, tried every 600 s'
+    });
+  });
+  it('offers Start again only on a channel the core runs that is down', () => {
+    const part = { since: '2026-12-03T10:00:00Z', next_at: null, exit_code: 1, restarts_allowed: 5, restarts: 7 };
+    const down = { ...part, state: 'down' as const, reason: 'it keeps stopping' };
+    expect(canStartAgain({ ...whatsapp, part: down })).toBe(true);
+    expect(canStartAgain({ ...whatsapp, part: { ...down, state: 'restarting' } })).toBe(false);
+    expect(canStartAgain({ ...whatsapp, enabled: false, part: down })).toBe(false);
+    expect(canStartAgain({ ...home, part: down })).toBe(false);
   });
 });
 

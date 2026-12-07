@@ -168,6 +168,16 @@ export function createExtensionsController(notify: Notify) {
     if (error) notify('error', error);
   }
 
+  /** Ground B, phase 6: a channel that is down started again now, with a fresh count (its switch's own route). */
+  async function startAgain(row: ExtensionRow) {
+    await switching.run(row.extension_id, async () => {
+      await enableChannel(row.name);
+      await list.reload();
+    });
+    const error = switching.error(row.extension_id);
+    if (error) notify('error', error);
+  }
+
   async function remove(row: ExtensionRow) {
     const yes = await ask({
       title: `Remove ${row.label}?`,
@@ -336,6 +346,7 @@ export function createExtensionsController(notify: Notify) {
     closePairing,
     copyPairing,
     toggle,
+    startAgain,
     remove,
     openInstall,
     install,

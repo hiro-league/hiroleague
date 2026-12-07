@@ -2,9 +2,11 @@
 
 - One failed send stops nothing: a message the sink fails on is logged, and the next reply goes out. A hand-over to a
   channel whose connection closed, or that doesn't take it in time, is logged, never sent again, and the next goes on.
-- A channel's program that stops on its own is started again, after growing waits, and given up on after the restarts
-  the settings allow; one the core stops (switched off) is left alone; switched on again it gets a fresh count.
-- The gateway gives up the same way, and a server part that ends with an error shows as stopped.
+- A channel's program that stops on its own is started again, after growing waits; past the restarts the settings
+  allow it is down, the owner is told once, and it is tried for ever at the longest wait (Ground B, phase 6); once it
+  has run a while it is back, and the owner is told; one the core stops (switched off) is left alone; switched on
+  again (Start again) it gets a fresh count.
+- The gateway never gives up the same way, and a server part that ends with an error shows as stopped.
 
 The plugin's processes are stand-ins (no program is run), and the waits are shortened.
 """
@@ -25,7 +27,7 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.config import Config
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
-from hirocli.runtime import builtin_gateway, extension_manager as em
+from hirocli.runtime import builtin_gateway, extension_manager as em, part_health
 from hirocli.runtime.extension_manager import ExtensionManager, _Connection
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
 from hirocli.runtime.part_health import PartHealth, RestartWaits
@@ -40,6 +42,9 @@ def _quick_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     """Restarts within a few hundredths of a second, and a process looked at as often."""
     monkeypatch.setattr(em.RestartWaits, "of", classmethod(lambda cls, prefs, slow=False: QUICK))
     monkeypatch.setattr(em, "_WATCH_EVERY_S", 0.01)
+    monkeypatch.setattr(em, "BACK_AFTER_S", 0.05)
+    monkeypatch.setattr(builtin_gateway, "BACK_AFTER_S", 0.05)
+    monkeypatch.setattr(part_health, "BACK_AFTER_S", 0.05)
 
 
 class _Proc:
@@ -153,35 +158,65 @@ def test_a_program_that_stops_on_its_own_is_started_again(tmp_path: Path, caplog
     assert any("started again" in r.getMessage() for r in caplog.records)
 
 
-def test_it_gives_up_after_the_restarts_allowed_and_switched_on_tries_again(
+def test_past_the_restarts_allowed_it_is_down_keeps_trying_and_the_owner_is_told(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # Ground B, phase 6: it gave up after the restarts allowed, and phone chat stayed dead with nobody told
     caplog.set_level("INFO", logger="EXTENSIONS")
+    told: list[tuple[str, str]] = []
 
     async def scenario() -> None:
         save_channel_config(tmp_path, ChannelConfig(name="echo", enabled=True))
         starter = _Starter()
         manager = _manager(tmp_path, starter)
+        manager._ctx.part_health.on_turn(lambda part, turn, wait_s: told.append((part, turn)))
         await manager._start_enabled()
-        for started in range(1, 4):  # three restarts in a row
+        for started in range(1, 7):  # three restarts allowed, then on past them
             starter.procs[-1].die(1)
             await _wait_for(lambda started=started: len(starter.procs) == started + 1)
-        starter.procs[-1].die(1)  # the fourth crash: it gives up
-        await _wait_for(lambda: _state(manager) == "stopped")
-        await asyncio.sleep(0.1)
-        assert len(starter.procs) == 4  # never started a fifth time
+        assert told == [("echo", "down")]  # once, on the way in
         part = manager._ctx.part_health.of("echo")
-        assert part.reason == "gave up after 3 restarts in a row"
+        assert part is not None and part.state in ("down", "running")
 
-        await manager.activate("echo")  # switched on again in the admin: a fresh count
-        assert len(starter.procs) == 5
-        assert _state(manager) == "running"
-        starter.procs[-1].die(1)
-        await _wait_for(lambda: len(starter.procs) == 6)
+        await _wait_for(lambda: told == [("echo", "down"), ("echo", "back")])  # it ran a while: back
+        starter.procs[-1].die(1)  # a fresh crash after it was back is a restart again, not a notice
+        await _wait_for(lambda: len(starter.procs) == 8)
         manager._ctx.stop_event.set()
 
     asyncio.run(scenario())
-    assert any("keeps stopping" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+    down = [r for r in caplog.records if "keeps stopping" in r.getMessage()]
+    assert len(down) == 1 and down[0].levelname == "WARNING"  # said once on the way in, each try after it is DEBUG
+
+
+def test_start_again_while_down_gives_a_fresh_count(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        save_channel_config(tmp_path, ChannelConfig(name="echo", enabled=True))
+        starter = _Starter()
+        manager = _manager(tmp_path, starter)
+        manager._starter.start = _never_starts_after(starter, 1)  # type: ignore[method-assign]
+        await manager._start_enabled()
+        starter.procs[-1].die(1)
+        await _wait_for(lambda: _state(manager) == "down")
+        starter.fail_starts = 0
+        manager._starter.start = starter.__class__.start.__get__(starter)  # type: ignore[method-assign]
+        await manager.activate("echo")  # the admin's Start again
+        assert _state(manager) == "running"
+        assert manager._restarts.get("echo") is None  # a fresh count
+        manager._ctx.stop_event.set()
+
+    asyncio.run(scenario())
+
+
+def _never_starts_after(starter: _Starter, starts: int) -> Any:
+    """The starter's start, which fails after its first `starts` starts (a program that can't start any more)."""
+    real = starter.__class__.start.__get__(starter)
+
+    def start(cfg: ChannelConfig, pairing_code: str) -> Any:
+        if len(starter.procs) >= starts:
+            return None
+        return real(cfg, pairing_code)
+
+    return start
 
 
 def test_a_program_the_core_stops_is_left_alone(tmp_path: Path) -> None:
@@ -369,11 +404,13 @@ def test_a_hand_over_that_hangs_ends_at_the_limit_and_is_not_sent_again(
 # -- the gateway, and a server part ---------------------------------------------------------------------------------
 
 
-def test_the_gateway_gives_up_after_the_restarts_allowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_gateway_never_gives_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(builtin_gateway.RestartWaits, "of", classmethod(lambda cls, prefs, slow=False: QUICK))
+    told: list[str] = []
 
     async def scenario() -> tuple[int, Any]:
         ctx = _ctx(tmp_path)
+        ctx.part_health.on_turn(lambda part, turn, wait_s: told.append(turn))
         gateway = builtin_gateway.BuiltinGateway(ctx)  # type: ignore[arg-type]
         runs = 0
 
@@ -381,18 +418,19 @@ def test_the_gateway_gives_up_after_the_restarts_allowed(tmp_path: Path, monkeyp
             nonlocal runs
             runs += 1
             ctx.part_health.running(builtin_gateway.PART)
+            if runs == 8:
+                ctx.stop_event.set()  # the server stops: the only way it ends
             return 1  # it stopped at once
 
         monkeypatch.setattr(gateway, "wanted", lambda: True)
         monkeypatch.setattr(gateway, "_stop_previous", lambda: None)
         monkeypatch.setattr(gateway, "_run_once", run_once)
-        await asyncio.wait_for(gateway.run(), 5)  # it ends: it gave up
+        await asyncio.wait_for(gateway.run(), 5)
         return runs, ctx.part_health.of(builtin_gateway.PART)
 
     runs, part = asyncio.run(scenario())
-    assert runs == 4  # the first run, then three restarts
-    assert part.state == "stopped"
-    assert part.reason == "gave up after 3 restarts in a row"
+    assert runs == 8  # past the three restarts allowed, still tried
+    assert told == ["down"]
 
 
 def test_a_server_part_that_ends_with_an_error_shows_as_stopped(tmp_path: Path) -> None:

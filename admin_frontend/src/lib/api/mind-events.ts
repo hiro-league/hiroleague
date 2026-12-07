@@ -38,7 +38,7 @@ export type HubEventData = {
   kind_label: string;
   about: string;
   for_whom: string;
-  chosen_by: 'person' | 'hiro' | string;
+  chosen_by: 'person' | 'hiro' | 'house' | string;
   pressing: string;
   explicit: boolean;
   wants_wording: boolean;
