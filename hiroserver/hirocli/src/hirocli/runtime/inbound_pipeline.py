@@ -36,6 +36,7 @@ from hiro_commons.log import Logger, log_scope
 
 from ..domain.message_store import persist_inbound
 from .chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, conversation_for, stamp, writer_of
+from . import never_ran
 from .comm_log import LOG_IN, comm_extras, comm_kind, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 from .event_hub import PERSON_MESSAGE, EventHub
@@ -161,13 +162,20 @@ class InboundPipeline:
                 # Hiro Row 1 - Mind A, phase 3: the message reaches its turn through the event hub, as every event will.
                 # The hand-over is a hop of the message's own story: a message the admin or the command line wrote
                 # comes in no story, and the hub's line would have started one of its own.
-                with message_story.hop("hub.route", msg.routing.metadata, msg.routing.id, area="HUB",
-                                       level=logging.DEBUG, line=False):
-                    await self._hub.receive(PERSON_MESSAGE.event(
-                        for_person=str(msg.routing.metadata.get(PERSON_ID_METADATA_KEY) or ""),
-                        sending_id=msg.routing.id,
-                        carries={"message": msg, "inbound_pk": inbound_pk, "about": _about(msg)},
-                    ))
+                try:
+                    with message_story.hop("hub.route", msg.routing.metadata, msg.routing.id, area="HUB",
+                                           level=logging.DEBUG, line=False):
+                        await self._hub.receive(PERSON_MESSAGE.event(
+                            for_person=str(msg.routing.metadata.get(PERSON_ID_METADATA_KEY) or ""),
+                            sending_id=msg.routing.id,
+                            carries={"message": msg, "inbound_pk": inbound_pk, "about": _about(msg)},
+                        ))
+                except Exception:
+                    # Ground B, phase 6: an error in the hub after the tick left the person in silence
+                    log.error(f"❌ {LOG_IN} The message couldn't reach its turn — the person is told",
+                              **comm_extras(msg), exc_info=True)
+                    row = inbound_pk if isinstance(inbound_pk, int) else None
+                    await never_ran.answer(self._ctx, self._emit, msg, row, never_ran.TURN_FAILED)
 
             case _ if msg.message_type == MESSAGE_TYPE_REQUEST:
                 await self._dispatch_request(msg)

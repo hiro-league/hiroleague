@@ -61,7 +61,7 @@ from ..services.ai_ask.gate import begin_spending, chat_model_for, end_spending,
 from ..tools import rights
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from hiro_memory.tracing import langsmith_run_id
-from . import stories
+from . import never_ran, stories
 from .comm_log import (
     LOG_IN,
     comm_extras,
@@ -560,10 +560,9 @@ class AgentManager:
             await self.missed.miss(msg, inbound_pk)
             return
         if self._graph is None:
-            log.warning(
-                "⚠️ Graph not ready — message dropped",
-                msg_id=msg.routing.id,
-            )
+            # Ground B, phase 6: it was dropped with a warning, after the tick said Hiro answers it
+            log.warning("⚠️ Graph not ready — the person is told their message wasn't answered", msg_id=msg.routing.id)
+            await never_ran.answer(self._ctx, self._comm.enqueue_outbound, msg, inbound_pk, never_ran.NOT_READY)
             return
 
         # Re-open log scope: this runs in a task spawned by InboundPipeline.
@@ -591,6 +590,8 @@ class AgentManager:
                     **comm_extras(msg),
                     exc_info=True,
                 )
+                # Ground B, phase 6: a failure before any reply was only logged; the person heard nothing
+                await never_ran.answer(self._ctx, self._comm.enqueue_outbound, msg, inbound_pk, never_ran.TURN_FAILED)
 
     async def _turn_never_ran(self, inbound_pk: int | None, code: str, words: str) -> None:
         """A turn that ended before its graph ran (the person got a short reply saying why): its row says so, or the
@@ -1151,18 +1152,12 @@ class AgentManager:
         return str(channel_id), channel_id, character_id, int(channel.user_id)
 
     async def _send_no_llm_reply(self, msg: UnifiedMessage) -> None:
-        from .graph_event_subscriber import _build_reply_envelope
-
-        reply = _build_reply_envelope(
-            msg,
+        # Saved as a waiting row, like any reply (Ground B, phase 6): it went out with no row, and was lost offline
+        await never_ran.reply(
+            self._ctx, self._comm.enqueue_outbound, msg,
             "The agent is not available — no chat model is configured. "
             "Pick an AI profile for Hiro's chat in the admin (Preferences).",
-            reply_id="",
-        )
-        await self._comm.enqueue_outbound(reply)
-        log.info(
-            "⬆️ Fallback reply enqueued — %s · no_chat_llm",
-            comm_peer_label(msg, self._ctx),
+            kind="no_chat_model",
         )
 
     async def _close_turn_at_time_limit(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int) -> None:
@@ -1227,15 +1222,13 @@ class AgentManager:
         )
 
     async def _send_build_failed_reply(self, msg: UnifiedMessage) -> None:
-        from .graph_event_subscriber import _build_reply_envelope
-
-        reply = _build_reply_envelope(
-            msg,
+        # Saved as a waiting row, like any reply (Ground B, phase 6)
+        await never_ran.reply(
+            self._ctx, self._comm.enqueue_outbound, msg,
             "The assistant could not load its model for this conversation. "
             "Check workspace LLM configuration and try again.",
-            reply_id="",
+            kind="agent_build_failed",
         )
-        await self._comm.enqueue_outbound(reply)
 
     def _log_agent_config(self) -> None:
         try:

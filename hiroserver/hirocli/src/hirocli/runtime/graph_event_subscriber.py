@@ -758,8 +758,10 @@ class GraphEventSubscriber:
         if run.get("error_replied"):
             return
         run["error_replied"] = True
-        reply = _build_reply_envelope(inbound, _FALLBACK_ERROR_BODY, "")
-        await emit(reply)
+        # Saved as a waiting row, like any reply (Ground B, phase 6): it went out with no row, and was lost offline
+        from .never_ran import reply as never_ran_reply
+
+        await never_ran_reply(self._ctx, emit, inbound, _FALLBACK_ERROR_BODY, kind="model_failed")
 
     # ------------------------------------------------------------------
     # Voice attachment write — mirrors the prior AgentManager._synthesize_and_send
