@@ -30,6 +30,7 @@ from hiro_channel_sdk.capabilities import (
 )
 from hiro_channel_sdk.constants import (
     EVENT_DATA_ANSWERING,
+    EVENT_DATA_KEPT,
     EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_MESSAGE_VOICED,
     MESSAGE_TYPE_EVENT,
@@ -46,11 +47,13 @@ from hiro_channel_sdk.models import (
     MessageRouting,
     UnifiedMessage,
 )
+from hiro_commons import tasks
 from hiro_commons.log import Logger
 
 from . import __version__
 from .audio import TranscodeError, ensure_ffmpeg_on_path, transcode_to_ogg_opus
 from .config import WhatsAppChannelConfig
+from .held import HeldMessages
 from .wa_client import WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
 
 # Onboarding lifecycle states (design §6.3) surfaced to the admin UI, ordered
@@ -65,6 +68,9 @@ _STATE_MACHINE = [
 ]
 
 log = Logger.get("WHATSAPP")
+
+# A message the core answered "not kept yet" (its sender's lane was full) goes again after this long
+_HAND_AGAIN_AFTER_S = 5.0
 
 # The inbound message's WhatsApp id, carried in its routing metadata (the core's tick copies it back)
 WA_MSG_ID_METADATA_KEY = "wa_msg_id"
@@ -86,6 +92,7 @@ class WhatsAppChannel(ChannelPlugin):
         self._task: asyncio.Task[None] | None = None
         self._ffmpeg_task: asyncio.Task[bool] | None = None
         self._session_db: str = ""
+        self._held: HeldMessages | None = None  # handed to the core, not kept by it yet
         # Config-driven policy (P3). Defaults: accept everyone, send read receipts.
         self._allowed_senders: set[str] = set()
         self._send_read_receipts: bool = True
@@ -158,6 +165,7 @@ class WhatsAppChannel(ChannelPlugin):
         # time; if it fails, voice falls back to sending audio as a file.
         if self._audio_out:
             self._ffmpeg_task = asyncio.create_task(ensure_ffmpeg_on_path())
+        await self._open_held()  # before WhatsApp starts handing messages over, so every one it hands over is held
         self._bridge = WhatsAppBridge(
             self._session_db,
             on_qr=self._handle_qr,
@@ -168,6 +176,24 @@ class WhatsAppChannel(ChannelPlugin):
         # Run the client loop in the background so on_start returns and the
         # runner keeps servicing its connection to the core.
         self._task = asyncio.create_task(self._bridge.run())
+        await self._hand_held_again()
+
+    async def _open_held(self) -> None:
+        """The held messages, in a file beside the session (inside the workspace: the backup takes it)."""
+        path = Path(self._session_db).parent / "held.json"
+        if self._held is None or self._held.path != path:
+            self._held = HeldMessages(path)
+            await self._held.load()
+
+    async def _hand_held_again(self) -> None:
+        """At each sign-in (on_start runs after every one), the messages the core hasn't kept go again (Ground B,
+        phase 6): WhatsApp had confirmed them, and the plugin wasn't connected or the core stopped before saving."""
+        held = self._held.all() if self._held is not None else []
+        if not held:
+            return
+        log.info(f"⬇️ WhatsApp hands the core {len(held)} message(s) it hasn't kept again", held=len(held))
+        for message in held:
+            await self.emit(message)
 
     async def on_stop(self) -> None:
         log.info("Stopping WhatsApp channel")
@@ -305,7 +331,7 @@ class WhatsAppChannel(ChannelPlugin):
         # reply. Other events (transcribed) are device-facing modality mirrors, no-ops here.
         event = message.event
         if event is not None and event.type == EVENT_TYPE_MESSAGE_RECEIVED:
-            self._on_core_tick(message, event)
+            await self._on_core_tick(message, event)
             return
         if event is None or event.type != EVENT_TYPE_MESSAGE_VOICED:
             return
@@ -314,7 +340,15 @@ class WhatsAppChannel(ChannelPlugin):
             return
         await self._send_voice_note(event, jid)
 
-    def _on_core_tick(self, message: UnifiedMessage, event: EventPayload) -> None:
+    async def _on_core_tick(self, message: UnifiedMessage, event: EventPayload) -> None:
+        if not event.data.get(EVENT_DATA_KEPT, True):
+            # Not kept yet (its sender's lane was full, or the save failed): held still, it goes again in a moment;
+            # it stays unread until the core keeps and answers it
+            if event.ref_id:
+                tasks.keep(self._hand_again_later(event.ref_id), name=f"whatsapp-again-{event.ref_id}")
+            return
+        if self._held is not None and event.ref_id:
+            await self._held.release(event.ref_id)
         wa_msg_id = str(message.routing.metadata.get(WA_MSG_ID_METADATA_KEY) or "")
         if not wa_msg_id or self._bridge is None:
             return
@@ -322,6 +356,18 @@ class WhatsAppChannel(ChannelPlugin):
             self._bridge.mark_read(wa_msg_id)
         else:
             self._bridge.forget_unread(wa_msg_id)
+
+    async def _hand_again_later(self, msg_id: str) -> None:
+        """A message the core answered not kept yet goes again after a moment, while it is still held."""
+        await asyncio.sleep(_HAND_AGAIN_AFTER_S)
+        held = self._held
+        if held is None or not held.holds(msg_id):
+            return
+        for message in held.all():
+            if message.routing.id == msg_id:
+                log.info("⬇️ WhatsApp hands the core again a message it didn't keep yet", msg_id=msg_id)
+                await self.emit(message)
+                return
 
     async def _send_voice_note(self, event: EventPayload, jid: str) -> None:
         audio_b64 = str(event.data.get("audio") or "")
@@ -472,6 +518,9 @@ class WhatsAppChannel(ChannelPlugin):
         # The message's story starts here (the logging plan): its id is the message's own, and the frame carries this
         # step on to the core, as the devices plugin's does
         with message_story.hop("whatsapp.receive", um.routing.metadata, um.routing.id, area="WHATSAPP", kind=kind):
+            # Held until the core's tick says kept (Ground B, phase 6): WhatsApp has confirmed it already
+            if self._held is not None:
+                await self._held.hold(um)
             await self.emit(um)
 
 
