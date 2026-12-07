@@ -10,6 +10,8 @@ final _fixturesDir = Directory('../protocol/fixtures');
 
 const _validFixtures = [
   'valid-text-message.json',
+  // A core one step ahead in the format (0.2) is still read (Ground B phase 3)
+  'valid-text-message-next-format.json',
   'valid-audio-message.json',
   'valid-message-received-event.json',
   'valid-message-transcribed-event.json',
@@ -38,7 +40,7 @@ void main() {
 
         final message = UnifiedMessage.fromJson(payload);
 
-        expect(message.version, UnifiedMessageWire.version);
+        expect(message.version, payload['version']);
       });
     }
 
@@ -48,6 +50,15 @@ void main() {
 
         expect(() => UnifiedMessage.fromJson(payload), throwsFormatException);
       });
+    }
+  });
+
+  test('reads any step of its format, and no other format', () {
+    for (final v in ['0.1', '0.2', '0.10']) {
+      expect(UnifiedMessageWire.readable(v), isTrue, reason: v);
+    }
+    for (final v in ['1.0', '9.9', '0', '0.1.0', '', null]) {
+      expect(UnifiedMessageWire.readable(v), isFalse, reason: '$v');
     }
   });
 

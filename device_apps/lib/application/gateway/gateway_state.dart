@@ -15,4 +15,8 @@ class GatewayState with _$GatewayState {
 
   /// A permanent error (e.g. auth rejected). Manual intervention required.
   const factory GatewayState.error(String message) = GatewayError;
+
+  /// The core refused this app as older than the oldest it talks to: the app
+  /// must be updated (Ground B phase 3). Pairing again wouldn't help.
+  const factory GatewayState.updateApp() = GatewayUpdateApp;
 }

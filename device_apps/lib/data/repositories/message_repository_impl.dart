@@ -226,10 +226,10 @@ class MessageRepositoryImpl implements MessageRepository {
 
   Future<void> _onInboundFrame(GatewayInboundFrame frame) async {
     final version = frame.payload['version']?.toString();
-    if (version != UnifiedMessageWire.version) {
+    if (!UnifiedMessageWire.readable(version)) {
       _log.warning(
         'Dropping frame — unsupported UnifiedMessage version',
-        fields: {'version': version, 'expected': UnifiedMessageWire.version},
+        fields: {'version': version, 'reads': UnifiedMessageWire.version},
       );
       return;
     }

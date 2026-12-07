@@ -107,9 +107,26 @@ def test_connections_from_two_places_are_warned_of(tmp_path: Path, caplog: pytes
                                                        {"device_id": "phone-1", "connections": 2,
                                                         "addresses": ["192.168.1.20", "10.0.0.7"]}))
 
-    assert ctx.device_links["phone-1"] == {"connections": 2, "addresses": ["10.0.0.7", "192.168.1.20"]}
+    assert ctx.device_links["phone-1"] == {"connections": 2, "addresses": ["10.0.0.7", "192.168.1.20"],
+                                           "app_version": None}
     warned = [r for r in caplog.records if "places at once" in r.getMessage()]
     assert len(warned) == 1 and warned[0].levelname == "WARNING"
+
+
+def test_the_app_version_a_phone_said_is_kept_and_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """The core knows which app each phone runs, from its sign-in (Ground B phase 3); a later change of its
+    connections, which doesn't carry it, keeps it."""
+    handlers, ctx = _handlers(tmp_path)
+    with caplog.at_level(logging.INFO):
+        asyncio.run(handlers.handle_device_connected("devices", "device_connected",
+                                                     {"device_id": "phone-1", "device_name": "Pixel",
+                                                      "app_version": "0.1.0+1"}))
+        asyncio.run(handlers.handle_device_connections("devices", "device_connections",
+                                                       {"device_id": "phone-1", "connections": 2}))
+
+    assert ctx.device_links["phone-1"]["app_version"] == "0.1.0+1"
+    said = [r for r in caplog.records if "Device connected — Pixel · app 0.1.0+1" in r.getMessage()]
+    assert len(said) == 1 and said[0].levelname == "INFO"
 
 
 def test_two_tabs_in_one_place_are_no_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

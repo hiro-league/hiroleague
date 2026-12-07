@@ -18,6 +18,8 @@ FIXTURES_DIR = PROTOCOL_DIR / "fixtures"
 
 VALID_FIXTURES = [
     "valid-text-message.json",
+    # A core one step ahead in the format (0.2) is still read (Ground B phase 3)
+    "valid-text-message-next-format.json",
     "valid-audio-message.json",
     "valid-message-received-event.json",
     "valid-message-transcribed-event.json",
@@ -49,6 +51,7 @@ AUTH_FRAME_FIXTURES = [
     "valid-auth-response-device.json",
     "valid-auth-ok.json",
     "valid-auth-failed.json",
+    "valid-auth-failed-update-app.json",
 ]
 
 PAIRING_FRAME_FIXTURES = [

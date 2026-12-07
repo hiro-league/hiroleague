@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Self
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .constants import (
     CONTENT_TYPE_FILE,
@@ -16,7 +16,9 @@ from .constants import (
     MESSAGE_TYPE_REQUEST,
     MESSAGE_TYPE_RESPONSE,
     MESSAGE_TYPE_STREAM,
+    MESSAGE_FORMAT_VERSION,
 )
+from .device_versions import format_readable
 
 
 class MessageRouting(BaseModel):
@@ -77,7 +79,8 @@ class UnifiedMessage(BaseModel):
       - ``event``        — present only when message_type is "event"; carries event type,
                            ref_id linking to the triggering entity, and event data
 
-    ``version`` allows future parsers to handle multiple schema generations.
+    ``version`` is the message format (MESSAGE_FORMAT_VERSION): any with the same first number is read
+    (device_versions.format_readable), so a phone one step behind still talks to the core.
     ``message_type`` identifies the communication intent:
       - ``"message"``  — content exchange (implemented); requires at least one ContentItem
       - ``"event"``    — fire-and-forget signal (implemented); requires EventPayload, content empty
@@ -89,7 +92,7 @@ class UnifiedMessage(BaseModel):
     by the responder. None for "message" and "event" types.
     """
 
-    version: Literal["0.1"] = "0.1"
+    version: str = MESSAGE_FORMAT_VERSION
     message_type: Literal["message", "event", "request", "response", "stream"] = (
         MESSAGE_TYPE_MESSAGE
     )
@@ -97,6 +100,14 @@ class UnifiedMessage(BaseModel):
     routing: MessageRouting
     content: list[ContentItem] = Field(default_factory=list)
     event: EventPayload | None = None
+
+    @field_validator("version")
+    @classmethod
+    def _readable_format(cls, version: str) -> str:
+        # Any second number of our format's first: exactly "0.1" before (Ground B phase 3)
+        if not format_readable(version):
+            raise ValueError(f"unsupported message format {version!r}: this core reads {MESSAGE_FORMAT_VERSION}")
+        return version
 
     @model_validator(mode="after")
     def _validate_message_type_constraints(self) -> Self:
