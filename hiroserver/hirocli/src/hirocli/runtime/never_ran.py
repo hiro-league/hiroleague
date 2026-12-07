@@ -3,8 +3,10 @@
 A message can end before Hiro's turn runs: Hiro isn't ready, its model isn't set or can't be built, the hub or the turn
 failed before a reply, or the model step failed. The person still gets a short reply saying so, and its row says the
 turn never ran (``agent.status`` failed, with the reason's code), so the next start doesn't report it as missed. The
-reply is saved as a waiting row of its channel, with the message it answers, so its channel's send line hands it over
-and sends it again when the channel is back, exactly as a reply Hiro wrote (``domain/reply_delivery.py``).
+reply goes through the one way to speak (``speak.py``) as a reply that never ran: kept as a waiting row of its channel,
+with the message it answers, so its channel's send line hands it over and sends it again when the channel is back,
+exactly as a reply Hiro wrote (``domain/reply_delivery.py``). It is the house's: neither Hiro's history nor memory
+shows it.
 """
 
 from __future__ import annotations
@@ -19,8 +21,7 @@ from typing import Any
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.log import Logger
 
-from ..domain import reply_delivery
-from ..domain.message_store import FAILED, patch_message_metadata, save_message
+from ..domain.message_store import FAILED, patch_message_metadata
 from .comm_log import comm_peer_label
 
 log = Logger.get("AGENT.NEVER_RAN")
@@ -50,25 +51,15 @@ def has_reply(workspace_path: Path, inbound_id: str) -> bool:
 
 
 async def reply(ctx: Any, emit: EmitOutbound, msg: UnifiedMessage, words: str, *, kind: str = "") -> str:
-    """Save the reply as a waiting row of the message's channel, then hand it to the send line. Answers its id. A
-    reply that couldn't be saved still goes out (logged): the person reads it all the same."""
-    from ..domain.conversation_channel import resolve_chat_channel_from_metadata
-    from .graph_event_subscriber import _build_reply_envelope
+    """The reply, through the one way to speak as a reply that never ran: kept waiting on the message's channel, then
+    handed to its send line. Answers its id. A reply that couldn't be kept still goes out (logged): the person reads
+    it all the same."""
+    from .speak import NEVER_RAN, Saying, speak
 
-    out = _build_reply_envelope(msg, words, f"reply-{uuid.uuid4()}")
-    try:
-        conversation = await asyncio.to_thread(resolve_chat_channel_from_metadata, ctx.workspace_path,
-                                               msg.routing.metadata)
-        await save_message(ctx.workspace_path, external_id=out.routing.id, channel_id=int(conversation.id),
-                           sender_type="agent", sender_id="server", content_type="text", body=words,
-                           metadata={"in_reply_to": msg.routing.id, "never_ran": kind or True,
-                                     **reply_delivery.waiting(msg.routing.channel)})
-    except Exception:
-        log.error(f"❌ A reply to a turn that never ran couldn't be saved; it goes out unsaved — "
-                  f"{comm_peer_label(msg, ctx)}", msg_id=msg.routing.id, exc_info=True)
-    await emit(out)
+    spoken = await speak(ctx, Saying(kind=NEVER_RAN.name, words=words, sending_id=f"reply-{uuid.uuid4()}",
+                                     answers=msg, code=kind), emit)
     log.info(f"⬆️ Never-ran reply sent — {comm_peer_label(msg, ctx)} · {kind or 'never ran'}", msg_id=msg.routing.id)
-    return out.routing.id
+    return spoken.sending_id
 
 
 async def mark(workspace_path: Path, inbound_pk: int | None, code: str, words: str = "") -> None:

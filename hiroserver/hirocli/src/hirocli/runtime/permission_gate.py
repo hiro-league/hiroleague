@@ -12,8 +12,8 @@ is, who it is for). A limit is one rule with one setting (``prefs.limits``), so 
     5. Each limit: Hiro starts nothing (drop); quiet hours, the gap, the most messages in a day, the most left
        unanswered, the most spent (wait).
 
-What Hiro started is counted from the conversations (each message it started is marked ``started_by_hiro``) and the AI
-usage of its wording (use :data:`USE_STARTED`), each person's own, over the house's day. Those counts are read only
+What Hiro started is counted from the conversations (each message kept with a kind Hiro starts: ``domain/said.py``) and
+the AI usage of its wording (use :data:`USE_STARTED`), each person's own, over the house's day. Those counts are read only
 when a rule needs them: a person's message passes on its facts alone, with no read.
 
 The gate decides; it never words, sends or keeps. The hub keeps what must wait in the gate's waiting list
@@ -33,6 +33,7 @@ from typing import Any, Protocol
 
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso
 
+from ..domain.said import SAID_KEY, STARTED_KINDS, USE_STARTED
 from ..domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from ..domain.preferences.models_limits import LimitsPreferences
 from .event_hub import CHOSEN_BY_HOUSE, CHOSEN_BY_PERSON, Event
@@ -41,10 +42,6 @@ PASS, WAIT, DROP = "pass", "wait", "drop"
 # What a rule that has nothing to say answers, in a judgment's checks: the rules after it decide
 NEXT = "next"
 
-# What wording a message Hiro starts is spent as, in AI usage: the most-spent limit reads it back
-USE_STARTED = "hiro_started"
-# The key a message Hiro started carries in its metadata (delivery writes it, the counts read it)
-STARTED_KEY = "started_by_hiro"
 
 
 @dataclass(frozen=True)
@@ -126,13 +123,14 @@ class StartedToday:
             if not users:
                 return 0, 0, None
             marks = ", ".join("?" for _ in users)
+            kinds = ", ".join("?" for _ in STARTED_KINDS)
             started = (f"FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.user_id IN ({marks}) "  # noqa: S608
-                       f"AND json_extract(m.metadata, '$.{STARTED_KEY}') IS NOT NULL")
+                       f"AND json_extract(m.metadata, '$.{SAID_KEY}.kind') IN ({kinds})")
             rows = conn.execute(
                 "SELECT EXISTS (SELECT 1 FROM messages a WHERE a.channel_id = m.channel_id AND a.sender_type = 'user' "
-                f"AND a.created_at > m.created_at) {started} AND m.created_at >= ?", (*users, day),
+                f"AND a.created_at > m.created_at) {started} AND m.created_at >= ?", (*users, *STARTED_KINDS, day),
             ).fetchall()
-            last = conn.execute(f"SELECT MAX(m.created_at) {started}", users).fetchone()[0]
+            last = conn.execute(f"SELECT MAX(m.created_at) {started}", (*users, *STARTED_KINDS)).fetchone()[0]
         answered = sum(1 for r in rows if r[0])
         return len(rows), len(rows) - answered, parse_iso8601_utc(last) if last else None
 

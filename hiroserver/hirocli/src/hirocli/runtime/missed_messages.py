@@ -26,8 +26,7 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
-from ..domain import reply_delivery
-from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, resolve_chat_channel_from_metadata
+from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..domain.message_store import (
     COMPLETED,
     FAILED,
@@ -35,7 +34,6 @@ from ..domain.message_store import (
     ROUTING_KEY,
     list_unfinished_inbound,
     patch_message_metadata,
-    save_message,
 )
 from .comm_log import comm_peer_label
 
@@ -147,28 +145,14 @@ class MissedMessages:
             )
 
     async def _send_notice(self, group: _Group) -> None:
-        from .graph_event_subscriber import _build_reply_envelope
+        from .speak import MISSED_NOTICE, Saying, speak
 
-        words = notice_words(group.sent)
-        reply = _build_reply_envelope(group.last, words, reply_id=f"reply-{uuid.uuid4()}")
-        conversation = await asyncio.to_thread(
-            resolve_chat_channel_from_metadata, self._ctx.workspace_path, group.last.routing.metadata,
-        )
-        # Kept in the conversation, so a device that reloads its history reads it too; not in Hiro's own history
-        # (the missed messages never reached Hiro either)
-        await save_message(
-            self._ctx.workspace_path,
-            external_id=reply.routing.id,
-            channel_id=int(conversation.id),
-            sender_type="agent",
-            sender_id="server",
-            content_type="text",
-            body=words,
-            # Waiting on its channel, and the message it answers, so its send line can send it again
-            metadata={"notice": MISSED, "in_reply_to": group.last.routing.id,
-                      **reply_delivery.waiting(group.last.routing.channel)},
-        )
-        await self._emit(reply)
+        # Through the one way to speak: kept in the conversation, so a device that reloads its history reads it too,
+        # waiting on its channel so its send line can send it again; not in Hiro's history (the missed messages never
+        # reached Hiro either)
+        await speak(self._ctx, Saying(kind=MISSED_NOTICE.name, words=notice_words(group.sent),
+                                      sending_id=f"reply-{uuid.uuid4()}", answers=group.last, code=MISSED),
+                    self._emit)
         log.info(
             f"📭 Missed messages reported — {comm_peer_label(group.last, self._ctx)} · {len(group.sent)}",
             missed=len(group.sent),

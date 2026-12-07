@@ -99,12 +99,13 @@ def test_send_to_someone_else_is_only_sent(workspace: Path) -> None:
     assert _bodies(workspace) == []
 
 
-def test_send_to_the_owner_lands_in_the_conversation_and_hiros_thread(workspace: Path) -> None:
+def test_send_to_the_owner_lands_in_their_conversation(workspace: Path) -> None:
     channels, agent = FakeChannels(), FakeAgent()
     params = {"to": f"{OWNER}@s.whatsapp.net", "text": "Joe is home", "image_b64": "anBlZw=="}
     asyncio.run(handle_whatsapp_send(params, _ctx(workspace, channels, agent)))
     assert _bodies(workspace) == ["Joe is home (with a picture)"]
-    assert [text for _, text in agent.added] == ["Joe is home (with a picture)"]
+    # Hiro's next turn reads it from the chat (Ground B, phase 8): nothing is written to his copy
+    assert agent.added == []
 
 
 def test_voice_note_to_the_owner_records_its_transcript_but_never_sends_it(workspace: Path) -> None:
@@ -133,7 +134,8 @@ def test_send_says_why_not(workspace: Path) -> None:
     with pytest.raises(RequestRefused) as down:
         asyncio.run(handle_whatsapp_send({"to": OWNER, "text": "hi"}, _ctx(workspace, offline, FakeAgent())))
     assert down.value.code == WHATSAPP_ERROR_NOT_CONNECTED
-    assert _bodies(workspace) == []  # not sent → not recorded
+    # Kept before it leaves (Ground B, phase 8): not sent, so its row says so and Hiro's history leaves it out
+    assert _bodies(workspace) == ["hi", "hi"]
 
 
 def test_check_passes_numbers_and_limits_them(workspace: Path) -> None:

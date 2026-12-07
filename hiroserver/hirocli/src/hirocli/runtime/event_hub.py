@@ -117,6 +117,7 @@ class EventKind:
     chosen_by: str
     wording: bool
     shown: str = ""
+    says: str = ""  # a route that speaks: the kind of message it says (runtime/speak.py)
 
     def __post_init__(self) -> None:
         if self.chosen_by not in _CHOSEN_BY:
@@ -139,14 +140,15 @@ PERSON_MESSAGE = EventKind("person_message", "a person's message", CONVERSATION_
 # A due reminder, or one of its early alerts: the person set its time (an alert follows from it), so it always passes
 # when they asked for the reminder (an implicit one is held to the limits); delivered in the character's words unless it is a plain one
 DUE_REMINDER = EventKind("due_reminder", "a due reminder", DELIVERY, CHOSEN_BY_PERSON, wording=True,
-                         shown="Due reminder")
+                         shown="Due reminder", says="reminder")
 # A reminder check-in: the reminder agent chose its moment at a next look, so it is held to the limits
 REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVERY, CHOSEN_BY_HIRO, wording=True,
-                              shown="Reminder check-in")
+                              shown="Reminder check-in", says="check_in")
 
 # A part's state (Ground B, phase 6): a part of the core went down, or is back. The house's notice to the owner, in
 # plain words: it passes the gate, never counts as something Hiro started, and its WhatsApp copy waits for quiet hours
-PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE, wording=False, shown="A part's state")
+PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE, wording=False, shown="A part's state",
+                       says="part_state")
 
 KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE)
 

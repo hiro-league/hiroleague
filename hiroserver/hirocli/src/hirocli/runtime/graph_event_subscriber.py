@@ -60,7 +60,6 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
-from ..domain import reply_delivery
 from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
@@ -139,10 +138,8 @@ class GraphEventSubscriber:
             ],
             GRAPH_LLM_USAGE: [self._persist_llm_usage],
             GRAPH_TOOL_COMPLETED: [self._persist_tool_completed],
-            GRAPH_REPLY_COMPLETED: [
-                self._persist_reply,
-                self._emit_text_reply,
-            ],
+            GRAPH_VISION_COMPLETED: [self._persist_picture],
+            GRAPH_REPLY_COMPLETED: [self._say_reply],
             GRAPH_TTS_COMPLETED: [self._emit_voiced],
             GRAPH_RUN_COMPLETED: [self._persist_run_completed],
             GRAPH_RUN_FAILED: [self._persist_run_failed],
@@ -551,53 +548,66 @@ class GraphEventSubscriber:
             tools.append(entry)
         await self._patch_agent_metadata(inbound_id)
 
-    async def _persist_reply(
+    async def _persist_picture(
         self,
         inbound: UnifiedMessage,
         payload: dict[str, Any],
         emit: EmitOutbound,
     ) -> None:
-        """Save the agent text reply to ``data.db`` and stash its PK for TTS."""
+        """A picture's description, kept on the person's message (Ground B, phase 8): the next turns' history reads
+        it from the chat (``agent_graph/chat_history.py``), as a voice note's transcript is its body."""
+        from ..domain.message_store import patch_message_metadata
+        from .agent_graph.chat_history import PICTURES_KEY
+
+        description = str(payload.get("description") or "").strip()
+        inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
+        run = self._run_state.setdefault(inbound_id, {})
+        msg_pk = run.get("inbound_msg_pk")
+        if not description or not isinstance(msg_pk, int):
+            return
+        pictures = run.setdefault("pictures", [])
+        pictures.append(description)
+        try:
+            await patch_message_metadata(self._ctx.workspace_path, msg_pk, {PICTURES_KEY: list(pictures)})
+        except Exception:
+            log.error("❌ A picture's description not kept on its message — the next turns won't see it",
+                      msg_id=inbound_id, exc_info=True)
+
+    async def _say_reply(
+        self,
+        inbound: UnifiedMessage,
+        payload: dict[str, Any],
+        emit: EmitOutbound,
+    ) -> None:
+        """Hiro's reply, through the one way to speak (Ground B, phase 8): kept waiting on its channel with the run's
+        record, then handed to that channel's send line; its row's id is kept for the spoken reply."""
+        from .speak import REPLY, Saying, speak
+
         reply_id = str(payload.get("reply_id") or "")
         reply_text = str(payload.get("reply_text") or "")
         chat_channel_id = int(payload.get("chat_channel_id") or 0)
-        if not reply_id or not reply_text or not chat_channel_id:
+        if not reply_id or not reply_text:
             return
         inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
         agent = self._agent_meta(inbound_id)
         agent["reply_id"] = reply_id
         # Knowledge citations (only present when chat.cite_sources is on) ride alongside
         # the agent snapshot so a source-list UI can render them; the [n] in the text maps to ref.
-        # The reply names its message: messages that arrive while Hiro answers are saved before this reply, so memory
-        # pairs them by this, not by time (services/memory/windowed_ingest.py)
-        metadata: dict[str, Any] = {"agent": agent, "in_reply_to": inbound_id}
-        # Ground B, phase 6: saved waiting on its channel; its send line hands it over and writes what came of it
-        metadata.update(reply_delivery.waiting(inbound.routing.channel))
+        # The reply names its message (the one way adds ``in_reply_to``): messages that arrive while Hiro answers are
+        # saved before this reply, so memory and the next turn's history pair them by it, not by time
+        details: dict[str, Any] = {"agent": agent}
         knowledge_sources = payload.get("knowledge_sources")
         if knowledge_sources:
-            metadata["knowledge_sources"] = knowledge_sources
-        try:
-            from ..domain.message_store import save_message
-
-            reply_pk = await save_message(
-                self._ctx.workspace_path,
-                external_id=reply_id,
-                channel_id=chat_channel_id,
-                sender_type="agent",
-                sender_id="server",
-                content_type="text",
-                body=reply_text,
-                metadata=metadata,
-            )
-        except Exception as exc:
-            log.warning(
-                "⚠️ persist_reply failed (non-fatal) — %s",
-                comm_peer_label(inbound, self._ctx),
-                error=str(exc),
-            )
+            details["knowledge_sources"] = knowledge_sources
+        spoken = await speak(self._ctx, Saying(kind=REPLY.name, words=reply_text, sending_id=reply_id,
+                                               conversation_id=chat_channel_id or None, answers=inbound,
+                                               details=details), emit)
+        log.info(f"{LOG_OUT} reply — {comm_peer_label(inbound, self._ctx)}",
+                 **comm_extras(inbound, in_reply_to=inbound.routing.id))
+        if spoken.row_id is None:
             return
         # tts subscriber needs reply_pk to attach audio later.
-        self._run_state.setdefault(inbound_id, {})["reply_pk"] = reply_pk
+        self._run_state.setdefault(inbound_id, {})["reply_pk"] = spoken.row_id
         await self._patch_agent_metadata(inbound_id)
 
     async def _persist_run_completed(
@@ -667,24 +677,6 @@ class GraphEventSubscriber:
             error["node"] = node
         agent["error"] = error
         await self._patch_agent_metadata(inbound_id)
-
-    async def _emit_text_reply(
-        self,
-        inbound: UnifiedMessage,
-        payload: dict[str, Any],
-        emit: EmitOutbound,
-    ) -> None:
-        """Build the outbound text reply envelope and enqueue it."""
-        reply_text = str(payload.get("reply_text") or "")
-        reply_id = str(payload.get("reply_id") or "")
-        if not reply_text:
-            return
-        reply = _build_reply_envelope(inbound, reply_text, reply_id)
-        await emit(reply)
-        log.info(
-            f"{LOG_OUT} reply — {comm_peer_label(reply, self._ctx)}",
-            **comm_extras(reply, in_reply_to=inbound.routing.id),
-        )
 
     async def _emit_voiced(
         self,

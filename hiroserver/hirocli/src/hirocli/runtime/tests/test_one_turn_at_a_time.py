@@ -1,6 +1,5 @@
 """One turn at a time in a conversation (Hiro Row 1 - Ground, phase 2): two quick messages are both in Hiro's history,
-in order; the memory step runs after its turn, so the next turn never waits for it; a message Hiro sends on its own
-waits for the turn the conversation is in.
+in order; the memory step runs after its turn, so the next turn never waits for it.
 
 Before, each message started its own turn at once, and the turn that saved Hiro's history last dropped the other's
 message and answer."""
@@ -16,7 +15,6 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from hirocli.runtime import agent_manager as am
 from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED
 from hirocli.runtime.tests.graph_fakes import FakeMemory
 # The real graph and an agent manager around it, as phase 1's turn tests build them
@@ -75,26 +73,4 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
     memory_open.set()
     await asyncio.sleep(0.05)  # the memory steps end, and the turns' run records close
     assert sorted(memory[2:]) == ["m1 ends", "m2 ends"]
-
-    history = (await compiled.aget_state({"configurable": {"thread_id": "t-1"}})).values["messages"]
-    said = _said(history)
-    assert [who for who, _ in said] == ["person", "hiro", "person", "hiro"]
-    assert "turn on the lights" in said[0][1] and "and the fan" in said[2][1]
-    assert [text for who, text in said if who == "hiro"] == ["the lights are on", "the fan is on"]
-
-
-@pytest.mark.asyncio
-async def test_a_message_hiro_sends_on_its_own_waits_for_the_turn_its_conversation_is_in(tmp_path, monkeypatch) -> None:
-    compiled, _, graph = _build(tmp_path, ScriptedChatModel(responses=[]), tools=(), checkpointer=InMemorySaver())
-    mgr, _ = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
-    mgr._checkpointer = object()  # started
-    monkeypatch.setattr(mgr, "_resolve_thread_character_for", lambda channel: ("t-1", 1, "hiro", 1))
-
-    async with mgr._turns.hold(am._conversation_of(_message("m1", "hi"))):  # a turn of conversation 1 is running
-        sent = asyncio.create_task(mgr.add_sent_message(1, "Joe is home"))
-        await asyncio.sleep(0.05)
-        assert not sent.done()  # written now, the turn's last save would drop it
-    assert await asyncio.wait_for(sent, timeout=5) is True
-
-    history = (await compiled.aget_state({"configurable": {"thread_id": "t-1"}})).values["messages"]
-    assert _said(history) == [("hiro", "Joe is home")]
+    # Each turn's history is read from the chat, where both exchanges are kept (test_speak.py)

@@ -399,6 +399,12 @@ def ensure_data_db(workspace_path: Path) -> None:
                 table_existing[table].add(col_name)
         # One chat user per person (Permissions phase 3); made after the column, which an old data.db lacks
         conn.execute(_USERS_PERSON_INDEX)
+        # Ground B, phase 8: the marks from before move into the one mark of what Hiro says, once
+        from .said import move_old_marks
+
+        moved = move_old_marks(conn)
+        if moved:
+            log.info(f"Chat: {moved} message mark(s) moved into the one mark of what Hiro says", moved=moved)
 
         conn.commit()
 

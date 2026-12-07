@@ -88,8 +88,9 @@ class _Agent:
 def _assert_waiting_reply(ws: SimpleNamespace, sent: list[UnifiedMessage] | None, kind: str) -> dict[str, Any]:
     """One reply: saved waiting on the message's channel, and its frame (when the test sees it) is the saved row."""
     [reply] = _replies(ws.path)
-    assert (reply["delivery"], reply["delivery_channel"], reply["never_ran"]) == (
-        reply_delivery.WAITING, "devices", kind)
+    # Phase 8: the one mark says it is a reply that never ran, and why
+    assert (reply["delivery"], reply["delivery_channel"], reply["said"]["kind"], reply["said"]["code"]) == (
+        reply_delivery.WAITING, "devices", "never_ran", kind)
     if sent is None:
         return reply
     [frame] = [m for m in sent if m.message_type == MESSAGE_TYPE_MESSAGE]
@@ -201,18 +202,18 @@ async def test_a_reply_whose_save_failed_still_goes_out(ws: SimpleNamespace, mon
     async def save_fails(*_: Any, **__: Any) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(never_ran, "save_message", save_fails)
+    monkeypatch.setattr("hirocli.domain.message_store.save_message", save_fails)
     sent: list[UnifiedMessage] = []
 
     async def emit(msg: UnifiedMessage) -> None:
         sent.append(msg)
 
-    caplog.set_level(logging.ERROR, logger="AGENT.NEVER_RAN")
+    caplog.set_level(logging.ERROR, logger="SPEAK")
     await never_ran.reply(_ctx(ws.path), emit, _message(ws.general), never_ran.NOT_ANSWERED_WORDS, kind="x")
 
     assert len(sent) == 1 and _replies(ws.path) == []
     [line] = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert "couldn't be saved" in line.getMessage() and line.exc_info is not None
+    assert "not kept in the conversation" in line.getMessage() and line.exc_info is not None
 
 
 async def test_ai_limit_reply_is_saved_waiting(ws: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

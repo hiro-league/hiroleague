@@ -2,13 +2,14 @@
 
 An extension asks the core (``notify``; HomeHiro's "Tell through Hiro" automation step:
 "Joe just got home"). Hiro sends it on the medium asked (WhatsApp for now), either as
-given (style "exact") or written by its character in its own words ("character"). A
-message to the owner is also written to the owner's conversation and to Hiro's thread
-(as in Phase 4), so a reply ("where is he now?") follows on. Each person is sent to on
-their own: one failing doesn't stop the others.
+given (style "exact") or written by the person's character in its own words ("character").
+It goes through the one way to speak (``speak.py``, Ground B phase 8) as an app's message:
+kept in each person's own conversation, marked with the app that asked, so the person's
+answer ("where is he now?") reaches a Hiro who knows what he told them. Each person is sent
+to on their own: one failing doesn't stop the others.
 
 One operation, two callers: the ``notify`` extension request (below) and ``NotifyTool``
-(tools/notify.py). Later, the core's own rules and schedules call the same function.
+(tools/notify.py).
 
 Text or voice note: always text for now. Hiro's replies answer in kind (a voice note
 gets a voice note), which a notification has nothing to answer.
@@ -27,22 +28,14 @@ from hiro_channel_sdk.constants import (
     NOTIFY_MEDIUM_WHATSAPP,
     NOTIFY_STYLE_CHARACTER,
     NOTIFY_STYLE_EXACT,
-    WHATSAPP_CALL_SEND,
     WHATSAPP_ERROR_FAILED,
 )
 from hiro_commons.log import Logger
 
 from ..domain.people import get_person
 from ..services.ai_ask.gate import spending
-from .extension_manager import ChannelCallError
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
-from .whatsapp_for_extensions import (
-    SEND_TIMEOUT_S,
-    WHATSAPP_CHANNEL,
-    owner_number,
-    record_for_owner,
-    sender_label,
-)
+from .whatsapp_for_extensions import sender_label
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
@@ -51,15 +44,6 @@ log = Logger.get("NOTIFY")
 
 STYLES = (NOTIFY_STYLE_EXACT, NOTIFY_STYLE_CHARACTER)
 MEDIUMS = (NOTIFY_MEDIUM_WHATSAPP,)
-
-# What the character is asked to write (style "character"). The facts are the
-# extension's; the words are the character's.
-_WRITE_INSTRUCTION = (
-    "Write a short WhatsApp message to {name} that tells them the following, in your own "
-    "voice and words. Keep every fact and add none. Reply with the message only.\n\n"
-    "What to tell: {text}"
-)
-
 
 @dataclass
 class Recipient:
@@ -125,27 +109,6 @@ def check_request(medium: str, text: str, style: str, media: dict[str, Any] | No
         raise NotifyInvalid("Nothing to tell: the text is empty")
 
 
-async def _body(server_ctx: ServerContext, who: Recipient, text: str, style: str, is_owner: bool) -> str:
-    """The words that go out: as given, or the character's."""
-    if style == NOTIFY_STYLE_EXACT:
-        return text
-    agent = server_ctx.agent_manager
-    if agent is None:
-        raise RuntimeError("Hiro isn't running, so its character can't write the message")
-    channel_id = None
-    if is_owner:
-        # The owner talks to Hiro in the default (General) conversation: that conversation's character writes.
-        from ..domain.conversation_channel import resolve_default_channel
-
-        channel_id = int(resolve_default_channel(server_ctx.workspace_path).id)
-    # The AI gate files the writing under the person told, and under who asked (an app, else Hiro), for "notify".
-    with spending(use="notify", person_id=who.person_id):
-        written, _character = await agent.write_as_character(
-            channel_id, _WRITE_INSTRUCTION.format(name=who.name, text=text)
-        )
-    return written
-
-
 async def notify(
     server_ctx: ServerContext,
     recipients: list[Recipient],
@@ -157,39 +120,28 @@ async def notify(
     media: dict[str, Any] | None = None,
 ) -> list[NotifyResult]:
     """Tell each person; one result per person, in the order given. Raises NotifyInvalid."""
+    from .speak import APP_MESSAGE, NotWorded, Saying, speak
+
     media = media or {}
     check_request(medium, text, style, media)
-    sent_media = {k: v for k, v in media.items() if k != "transcript"}
-    owner = owner_number(server_ctx)
+    words = text.strip()
     results: list[NotifyResult] = []
     for who in recipients:
-        is_owner = bool(owner) and who.number == owner
-        label = "the owner" if is_owner else who.name
-        if not who.number:
-            log.warning(f"⚠️ Notify not sent — {label} · for {asked_by}", error="no WhatsApp number")
-            results.append(NotifyResult(who.person_id, who.name, False, f"{who.name} has no WhatsApp number"))
-            continue
+        saying = Saying(kind=APP_MESSAGE.name, for_person=who.person_id, by=asked_by, media=media,
+                        words=words if style == NOTIFY_STYLE_EXACT else "",
+                        instruction=words if style == NOTIFY_STYLE_CHARACTER else "")
         try:
-            body = await _body(server_ctx, who, text.strip(), style, is_owner) if text.strip() else ""
-            channels = server_ctx.extension_manager
-            if channels is None:
-                raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
-            await channels.call_channel(
-                WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, {"to": who.number, "text": body, **sent_media},
-                timeout=SEND_TIMEOUT_S,
-            )
-        except ChannelCallError as exc:
-            reason = "WhatsApp isn't running in HiroLeague" if exc.reason == "not_running" else str(exc)
-            log.warning(f"⚠️ Notify not sent — {label} · for {asked_by}", error=reason, style=style)
-            results.append(NotifyResult(who.person_id, who.name, False, reason))
+            spoken = await speak(server_ctx, saying)
+        except NotWorded as exc:
+            log.warning(f"⚠️ Notify not sent — {who.name} · for {asked_by}", error=str(exc), style=style)
+            results.append(NotifyResult(who.person_id, who.name, False, str(exc)))
             continue
-        except Exception as exc:  # the character couldn't write it (no model, the LLM failed)
-            log.error(f"❌ Notify not sent — {label} · for {asked_by}", error=str(exc), style=style, exc_info=True)
-            results.append(NotifyResult(who.person_id, who.name, False, f"Hiro couldn't write it: {exc}"))
+        if not spoken.sent:
+            error = spoken.error or f"{who.name} has no WhatsApp number"
+            log.warning(f"⚠️ Notify not sent — {who.name} · for {asked_by}", error=error, style=style)
+            results.append(NotifyResult(who.person_id, who.name, False, error))
             continue
-        log.info(f"⬆️ Notify sent — {label} · for {asked_by}", style=style, medium=medium, chars=len(body))
-        if is_owner:
-            await record_for_owner(server_ctx, {"text": body, **media}, asked_by)
+        log.info(f"⬆️ Notify sent — {who.name} · for {asked_by}", style=style, medium=medium, chars=len(spoken.words))
         results.append(NotifyResult(who.person_id, who.name, True))
     return results
 

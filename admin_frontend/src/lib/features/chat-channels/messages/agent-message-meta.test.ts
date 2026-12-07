@@ -229,10 +229,12 @@ describe('shouldShowAgentTelemetry', () => {
 });
 
 describe('a message Hiro started', () => {
-  it('reads the mark delivery wrote, and says why and what about', () => {
+  it('reads the one mark of what Hiro says, and says why and what about', () => {
     const message = chatMessage({
       sender_type: 'agent',
-      metadata: { started_by_hiro: { kind: 'due_reminder', why: 'Due reminder', about: 'Call the bank' } }
+      metadata: {
+        said: { kind: 'reminder', by: 'hiro', started: true, why: 'Due reminder', about: 'Call the bank' }
+      }
     });
     const mark = startedByHiro(message);
     expect(mark).toEqual({ why: 'Due reminder', about: 'Call the bank' });
@@ -240,8 +242,11 @@ describe('a message Hiro started', () => {
     expect(startedByHiroWords({ why: 'Reminder check-in', about: '' })).toBe('Reminder check-in');
   });
 
-  it('is null for a reply and for a mark that is not one', () => {
+  it('is null for a reply, for what Hiro did not start, and for a mark that is not one', () => {
     expect(startedByHiro(chatMessage({ sender_type: 'agent' }))).toBeNull();
-    expect(startedByHiro(chatMessage({ sender_type: 'agent', metadata: { started_by_hiro: 'yes' } }))).toBeNull();
+    expect(
+      startedByHiro(chatMessage({ sender_type: 'agent', metadata: { said: { kind: 'app_message', by: 'HomeHiro' } } }))
+    ).toBeNull();
+    expect(startedByHiro(chatMessage({ sender_type: 'agent', metadata: { said: 'yes' } }))).toBeNull();
   });
 });

@@ -28,11 +28,13 @@ from hiro_commons.timestamps import utc_now
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
-from hirocli.runtime import delivery as delivery_module, permission_gate
+from hirocli.runtime import speak as speak_module
+from hirocli.runtime.extension_manager import ChannelCallError
+from hirocli.runtime import permission_gate
 from hirocli.runtime.delivery import Delivery
 from hirocli.runtime.event_hub import DELIVERY, SENT, EventHub
 from hirocli.runtime.part_notices import PartNotices, notice_title
-from hirocli.runtime.permission_gate import STARTED_KEY, PermissionGate
+from hirocli.runtime.permission_gate import PermissionGate
 
 pytestmark = pytest.mark.asyncio
 
@@ -77,7 +79,7 @@ def _owner(ws: Path) -> str:
 
 def _setup(ws: Path, limits: LimitsPreferences, monkeypatch: pytest.MonkeyPatch) -> tuple[PartNotices, _Channels,
                                                                                             list[Any]]:
-    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.REAL)
+    monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.REAL)
     monkeypatch.setattr(permission_gate, "limits_of", lambda path: lambda: limits)
     channels = _Channels()
     frames: list[Any] = []
@@ -108,8 +110,10 @@ async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
 
     [kept] = _kept(ws)
     assert kept["body"].startswith("The devices channel keeps stopping, so it is down")
-    assert STARTED_KEY not in kept["metadata"]  # the house's notice: never counted against the limits
-    assert STARTED_KEY not in frames[0].routing.metadata
+    # The house's notice: its own kind, never counted against the limits
+    assert kept["metadata"]["said"] == {"kind": "part_state", "by": "house", "about": kept["metadata"]["said"]["about"],
+                                        "why": "A part's state"}
+    assert "started" not in frames[0].routing.metadata["said"]
     # To the owner's WhatsApp although they chose no reminders there: a part down must reach them
     assert channels.calls == [{"to": "201000000000", "text": kept["body"]}]
     named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.part_state"]
@@ -124,7 +128,7 @@ async def test_with_whatsapp_away_its_copy_is_said_not_sent_never_waiting(
     notices, channels, _ = _setup(ws, OPEN, monkeypatch)
 
     async def away(channel: str, call: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
-        raise delivery_module.ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
+        raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
 
     monkeypatch.setattr(channels, "call_channel", away)
     assert await notices.send("devices", "down", 60) == SENT
@@ -132,7 +136,8 @@ async def test_with_whatsapp_away_its_copy_is_said_not_sent_never_waiting(
     lines = [r.getMessage() for r in caplog.records if "WhatsApp copy" in r.getMessage()]
     assert lines and "isn't sent" in lines[0] and "waits" not in lines[0]
     [kept] = _kept(ws)
-    assert "delivery" not in kept["metadata"]  # no waiting row for WhatsApp's send line to take
+    # Its row says the copy wasn't sent, for good: a notice of the house never waits (Ground B, phase 8)
+    assert kept["metadata"]["delivery"] == "refused"
 
 
 async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(

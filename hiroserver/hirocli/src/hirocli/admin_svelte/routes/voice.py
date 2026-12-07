@@ -13,7 +13,6 @@ from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from hiro_channel_sdk.constants import WHATSAPP_CALL_SEND
 from hiro_commons.log import Logger
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -41,9 +40,6 @@ from hirocli.tools.voice import (
 log = Logger.get("ADMIN.VOICE")
 
 voice_router = APIRouter()
-
-WHATSAPP_CHANNEL = "whatsapp"
-SEND_TIMEOUT_S = 50.0
 
 
 class VoiceDesignBody(BaseModel):
@@ -190,20 +186,20 @@ async def voice_clip_send(
     if person is None or not person.whatsapp:
         return api_failure("That person has no WhatsApp number in the family list.")
     ctx = getattr(request.app.state, "ctx", None)
-    channels = getattr(ctx, "extension_manager", None) if ctx is not None else None
-    if channels is None:
+    if ctx is None or getattr(ctx, "extension_manager", None) is None:
         return api_failure("WhatsApp isn't running in HiroLeague.")
-    send = {
-        "to": person.whatsapp,
+    from ...runtime.speak import VOICE_TRY, Saying, speak
+
+    # Through the one way to speak (Ground B, phase 8): kept in their conversation as the owner's voice try
+    media = {
         "voice_b64": base64.b64encode(clip.ogg).decode("ascii"),
         "voice_seconds": clip.seconds,
         "waveform_b64": base64.b64encode(clip.waveform).decode("ascii"),
     }
-    try:
-        await channels.call_channel(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, send, timeout=SEND_TIMEOUT_S)
-    except Exception as exc:  # the plugin's refusal or a dropped call: shown as is
-        log.warning(f"⚠️ Voice note not sent — {person.name}", error=str(exc))
-        return api_failure(f"Not sent: {exc}")
+    spoken = await speak(ctx, Saying(kind=VOICE_TRY.name, for_person=person.person_id, media=media))
+    if not spoken.sent:
+        log.warning(f"⚠️ Voice note not sent — {person.name}", error=spoken.error)
+        return api_failure(f"Not sent: {spoken.error or 'WhatsApp could not send it'}")
     log.info(f"⬆️ Voice note sent — {person.name} · Try it take", seconds=round(clip.seconds, 1))
     return _ok({"sent": True, "name": person.name})
 

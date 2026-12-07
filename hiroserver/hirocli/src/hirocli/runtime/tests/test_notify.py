@@ -92,7 +92,7 @@ def _params(workspace: Path, style: str = "exact", *people: tuple[str, str]) -> 
     return {"to": to, "medium": "whatsapp", "text": "Joe just got home", "style": style}
 
 
-def test_exact_goes_as_given_and_only_the_owners_copy_is_kept(workspace: Path) -> None:
+def test_exact_goes_as_given_and_each_persons_copy_is_kept_in_their_conversation(workspace: Path) -> None:
     channels, agent = FakeChannels(), FakeAgent()
     params = _params(workspace, "exact", ("Sara", SARA), ("Michel", f"+{OWNER}"))
     answer = asyncio.run(handle_notify(params, _ctx(workspace, channels, agent)))
@@ -100,8 +100,8 @@ def test_exact_goes_as_given_and_only_the_owners_copy_is_kept(workspace: Path) -
     assert [c["to"] for c in channels.calls] == [SARA, OWNER]
     assert [r["sent"] for r in answer["results"]] == [True, True]
     assert agent.asked == []
-    assert _bodies(workspace) == ["Joe just got home"]
-    assert agent.added == ["Joe just got home"]
+    assert _bodies(workspace) == ["Joe just got home"]  # the owner's; Sara's is in her own conversation
+    assert agent.added == []  # Hiro's next turn reads it from the chat (Ground B, phase 8)
 
 
 def test_character_writes_it_in_the_owners_conversation_character(workspace: Path) -> None:
@@ -114,10 +114,11 @@ def test_character_writes_it_in_the_owners_conversation_character(workspace: Pat
     assert _bodies(workspace) == ["Hey! Joe's home safe 🙂"]
 
 
-def test_someone_without_a_conversation_gets_the_default_character(workspace: Path) -> None:
+def test_someone_without_a_conversation_gets_their_own_with_its_character(workspace: Path) -> None:
     agent = FakeAgent()
     asyncio.run(handle_notify(_params(workspace, "character"), _ctx(workspace, FakeChannels(), agent)))
-    assert agent.asked[0][0] is None
+    # Sara's own General conversation is made for the message, and its character writes it
+    assert agent.asked[0][0] is not None and agent.asked[0][0] != int(resolve_default_channel(workspace).id)
 
 
 def test_one_failing_doesnt_stop_the_others(workspace: Path) -> None:

@@ -32,7 +32,7 @@ from hirocli.domain import held_events, wake_ups
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
-from hirocli.runtime import delivery as delivery_module
+from hirocli.runtime import speak as speak_module
 from hirocli.runtime.delivery import ABOUT, INSTRUCTION, TEXT, USER, WHY, Delivery
 from hirocli.runtime.event_hub import (
     DELIVERY,
@@ -46,7 +46,7 @@ from hirocli.runtime.event_hub import (
     Event,
     EventHub,
 )
-from hirocli.runtime.permission_gate import STARTED_KEY, PermissionGate, limits_changed
+from hirocli.runtime.permission_gate import PermissionGate, limits_changed
 
 pytestmark = pytest.mark.asyncio
 
@@ -287,11 +287,12 @@ async def test_delivery_words_sends_to_the_app_and_keeps_it_marked(ws: Path) -> 
     assert "Remind them of the dentist." in agent.instructions[0]
     [frame] = frames
     assert frame.content[0].body == "Hey! The dentist is in an hour."
-    assert frame.routing.metadata[STARTED_KEY]["why"] == "Due reminder"
+    assert frame.routing.metadata["said"]["why"] == "Due reminder"
     [kept] = _kept(ws)
     assert kept["id"] == "reminder:7:2026-12-05T13:00:00Z" and kept["body"] == "Hey! The dentist is in an hour."
-    assert kept["metadata"][STARTED_KEY] == {"kind": "due_reminder", "why": "Due reminder", "about": "Dentist"}
-    assert agent.thread and agent.thread[0][1] == "Hey! The dentist is in an hour."
+    assert kept["metadata"]["said"] == {"kind": "reminder", "by": "hiro", "started": True, "why": "Due reminder",
+                                        "about": "Dentist"}
+    # Hiro's next turn reads it from the chat (Ground B, phase 8): nothing is written to his copy
 
 
 async def test_delivery_stops_a_second_copy_by_its_sending_id(ws: Path) -> None:
@@ -304,11 +305,11 @@ async def test_delivery_stops_a_second_copy_by_its_sending_id(ws: Path) -> None:
 
 async def test_delivery_sends_the_plain_words_when_the_character_cant(
         ws: Path, caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.WARNING, logger="DELIVERY")
+    caplog.set_level(logging.WARNING, logger="SPEAK")  # the one way to speak words it (Ground B, phase 8)
     delivery, frames, _ = _delivery(ws, _Agent(fail=True))
     assert await delivery.deliver(_due(ws)) == SENT
     assert frames[0].content[0].body == "Reminder: Dentist (Today, 3:00 PM)"
-    [line] = [r for r in caplog.records if "couldn't word it" in r.getMessage()]
+    [line] = [r for r in caplog.records if "couldn't word" in r.getMessage()]
     assert line.levelno == logging.WARNING
 
 
@@ -329,7 +330,7 @@ async def test_delivery_reaches_the_core_chat_always_and_whatsapp_by_the_persons
         conn.commit()
     delivery, frames, channels = _delivery(ws, _Agent())
     event = Event(**{**_due(ws).__dict__, "for_person": owner.person_id})
-    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.REAL)
+    monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.REAL)
     assert await delivery.deliver(event) == SENT
     assert channels.calls == [{"to": "201000000000", "text": "Hey! The dentist is in an hour."}] and len(frames) == 1
     assert _kept(ws)[0]["metadata"]["sent_to"] == ["whatsapp", "app"]
@@ -340,7 +341,7 @@ async def test_delivery_reaches_the_core_chat_always_and_whatsapp_by_the_persons
     assert len(channels.calls) == 1 and len(frames) == 2
     # A test environment's WhatsApp off changes nothing for the core's chat
     update_person(ws, owner.person_id, whatsapp_reminders=True)
-    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.OFF)
+    monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.OFF)
     third = Event(**{**event.__dict__, "sending_id": "reminder:9:x"})
     assert await delivery.deliver(third) == SENT
     assert [k["id"] for k in _kept(ws)] == [event.sending_id, other.sending_id, third.sending_id]

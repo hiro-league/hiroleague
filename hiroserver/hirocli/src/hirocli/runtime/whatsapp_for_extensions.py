@@ -22,22 +22,20 @@ can wrap the same plugin call later.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 from hiro_channel_sdk.constants import (
     METHOD_WHATSAPP_CHECK,
     METHOD_WHATSAPP_SEND,
     METHOD_WHATSAPP_STATUS,
     WHATSAPP_CALL_CHECK,
-    WHATSAPP_CALL_SEND,
     WHATSAPP_CHECK_MAX,
     WHATSAPP_ERROR_FAILED,
     WHATSAPP_ERROR_NOT_CONNECTED,
     WHATSAPP_ERROR_NOT_RUNNING,
 )
-from hiro_commons import tasks
 from hiro_commons.log import Logger
 
+from ..domain import reply_delivery
 from .extension_manager import ChannelCallError
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
 
@@ -106,82 +104,28 @@ def owner_number(server_ctx: ServerContext) -> str:
     return digits(owner.whatsapp) if owner else ""
 
 
-def _record_text(params: dict[str, Any]) -> str:
-    """What the owner's conversation and Hiro's thread show for this message."""
-    text = str(params.get("text") or "").strip()
-    if params.get("image_b64"):
-        return f"{text} (with a picture)" if text else "(a picture)"
-    if params.get("voice_b64"):
-        transcript = str(params.get("transcript") or "").strip()
-        return f"(voice note) {transcript}" if transcript else "(a voice note)"
-    return text
-
-
-async def record_for_owner(server_ctx: ServerContext, params: dict[str, Any], sender: str) -> None:
-    """Write a message sent to the owner into the owner's conversation and Hiro's thread.
-
-    Best effort: the message already went out, so a failure here is logged, never
-    reported as a failed send.
-    """
-    from ..domain.conversation_channel import resolve_default_channel, update_last_message_at
-    from ..domain.message_store import save_message
-
-    body = _record_text(params)
-    if not body:
-        return
-    try:
-        # The owner's WhatsApp lands in their General conversation (the seeded user's), so that's where
-        # this goes too.
-        conv = resolve_default_channel(server_ctx.workspace_path)
-        await save_message(
-            server_ctx.workspace_path,
-            external_id=f"ext-{uuid4().hex}",
-            channel_id=int(conv.id),
-            sender_type="agent",
-            sender_id="server",
-            content_type="text",
-            body=body,
-            metadata={"sent_for": {"extension": sender, "channel": WHATSAPP_CHANNEL}},
-        )
-        update_last_message_at(server_ctx.workspace_path, int(conv.id))
-    except Exception as exc:
-        log.error("❌ Couldn't write the owner's message to the conversation", error=str(exc), exc_info=True)
-        return
-    agent = server_ctx.agent_manager
-    if agent is None:
-        return
-    # Not awaited: it waits for a turn the owner's conversation is in, and that turn may be the one that asked for this
-    # send (a tool of Hiro's asking an app): awaited, the turn would wait on itself
-    tasks.keep(_add_to_thread(agent, int(conv.id), body), name=f"owner-message-to-thread-{conv.id}")
-
-
-async def _add_to_thread(agent: Any, conversation_id: int, body: str) -> None:
-    try:
-        await agent.add_sent_message(conversation_id, body)
-    except Exception as exc:
-        log.error("❌ Couldn't add the owner's message to Hiro's thread", error=str(exc), exc_info=True)
+# A picture or a voice note an app's message carries, with the voice note's transcript for the conversation
+_MEDIA_KEYS = ("image_b64", "voice_b64", "voice_seconds", "waveform_b64", "transcript")
 
 
 async def handle_whatsapp_send(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """An app's message to a number, through the one way to speak (Ground B, phase 8): kept in the conversation of the
+    person whose number it is, marked with the app; a number nobody in the family list has is sent, never kept."""
+    from .speak import APP_MESSAGE, Saying, speak
+
     gate("whatsapp", WHATSAPP_ERROR_FAILED)  # a test environment's switchboard
     send = _validated_send(params)
     server_ctx = ctx.server_ctx
     sender = sender_label(ctx)
-    channels = server_ctx.extension_manager
-    if channels is None:
+    if server_ctx.extension_manager is None:
         raise RequestRefused(WHATSAPP_ERROR_NOT_RUNNING, "WhatsApp isn't running in HiroLeague")
-    to = send["to"]
-    try:
-        await channels.call_channel(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, send, timeout=SEND_TIMEOUT_S)
-    except ChannelCallError as exc:
-        raise _refusal(exc) from exc
-    is_owner = bool(digits(to)) and digits(to) == owner_number(server_ctx)
-    log.info(
-        f"⬆️ WhatsApp sent for {sender} — {'the owner' if is_owner else to}",
-        kind="picture" if "image_b64" in send else "voice" if "voice_b64" in send else "text",
-    )
-    if is_owner:
-        await record_for_owner(server_ctx, params, sender)
+    media = {k: v for k, v in params.items() if k in _MEDIA_KEYS and v not in (None, "")}
+    spoken = await speak(server_ctx, Saying(kind=APP_MESSAGE.name, by=sender, to_number=send["to"],
+                                            words=str(send.get("text") or ""), media=media))
+    if spoken.whatsapp != reply_delivery.SENT:
+        raise _refusal(ChannelCallError(spoken.error or "WhatsApp couldn't send it", spoken.error_code))
+    log.info(f"⬆️ WhatsApp sent for {sender} — {spoken.name}",
+             kind="picture" if "image_b64" in send else "voice" if "voice_b64" in send else "text")
     return {"sent": True}
 
 

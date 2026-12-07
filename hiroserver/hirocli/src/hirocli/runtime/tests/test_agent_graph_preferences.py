@@ -111,17 +111,25 @@ def _enable_memory(runtime: WorkspacePreferencesRuntime) -> None:
 
 
 @pytest.mark.asyncio
-async def test_trim_history_uses_runtime_chat_max_messages(tmp_path) -> None:
+async def test_the_history_window_is_the_runtime_chat_max_messages(tmp_path, monkeypatch) -> None:
+    """The turn's history is read from the chat (Ground B, phase 8), within ``chat.max_messages``."""
+    from hirocli.runtime.agent_graph import chat_history
+
     runtime = WorkspacePreferencesRuntime(tmp_path)
     runtime.update("chat.max_messages", 3)
     services = make_agent_services(tmp_path, preferences=runtime)
     graph = ContextNodes(services)
+    asked: list[tuple[int, str, int]] = []
 
-    messages = [HumanMessage(content=f"m{i}") for i in range(5)]
-    result = await graph.trim_history_node({"messages": messages})
+    def history(_path, channel_id, current_id, limit, _live=frozenset()):
+        asked.append((channel_id, current_id, limit))
+        return [HumanMessage(content="m4")]
 
-    kept = result["messages"][1:]
-    assert [msg.content for msg in kept] == ["m2", "m3", "m4"]
+    monkeypatch.setattr(chat_history, "history", history)
+    result = await graph.trim_history_node({"chat_channel_id": 7, "inbound_id": "m-5"})
+
+    assert asked == [(7, "m-5", 3)]
+    assert [msg.content for msg in result["messages"][1:]] == ["m4"]
 
 
 def test_llm_usage_payload_uses_langchain_usage_metadata_only() -> None:

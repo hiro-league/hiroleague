@@ -22,12 +22,11 @@ from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
 from hirocli.runtime.event_hub import CHOSEN_BY_HIRO, DUE_REMINDER, PERSON_MESSAGE, REMINDER_CHECK_IN, Event
+from hirocli.domain.said import SAID_KEY, USE_STARTED
 from hirocli.runtime.permission_gate import (
     DROP,
     NO_RULE,
     PASS,
-    STARTED_KEY,
-    USE_STARTED,
     WAIT,
     NeedsCounts,
     PermissionGate,
@@ -68,7 +67,7 @@ def _started(ws: Path, at: datetime, *, answered: bool = False) -> None:
         n = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         conn.execute("INSERT INTO messages (external_id, channel_id, sender_type, sender_id, content_type, body, "
                      "metadata, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                     (f"s{n}", channel, "agent", "server", "text", "hi", json.dumps({STARTED_KEY: {"kind": "x"}}),
+                     (f"s{n}", channel, "agent", "server", "text", "hi", json.dumps({SAID_KEY: {"kind": "reminder", "by": "hiro", "started": True}}),
                       utc_iso(at)))
         if answered:
             conn.execute("INSERT INTO messages (external_id, channel_id, sender_type, sender_id, content_type, body, "

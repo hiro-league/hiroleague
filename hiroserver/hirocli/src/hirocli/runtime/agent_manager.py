@@ -54,14 +54,14 @@ from .agent_graph import (
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
 from ..domain.message_store import FAILED, patch_message_metadata
-from .agent_graph import history_repair
+from .agent_graph import chat_history, history_repair
+from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from .agent_graph.after_turn import after_turn
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
 from ..services.ai_ask import backups
 from ..services.ai_ask.gate import begin_spending, end_spending, usage_person
 from ..tools import rights
-from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from hiro_memory.tracing import langsmith_run_id
 from . import never_ran, stories
 from .comm_log import (
@@ -210,6 +210,19 @@ def _update_text_preview(chunk: Any, field: str) -> str:
     return ""
 
 
+_TURN_COPY = "turn-"
+
+
+def turn_copy_id(message_id: str) -> str:
+    """The id of Hiro's copy of one turn: the turn's own, by its message (Ground B, phase 8)."""
+    return f"{_TURN_COPY}{message_id}"
+
+
+def message_of_turn_copy(thread_id: str) -> str:
+    """The message a turn's copy belongs to; "" for a copy of a whole conversation (before phase 8)."""
+    return thread_id[len(_TURN_COPY):] if thread_id.startswith(_TURN_COPY) else ""
+
+
 def _reply_is_out(event_name: str, payload: dict[str, Any]) -> bool:
     """Whether this graph event means the person has their reply (or the canned words for an empty one): the turn's
     time limit stops counting there, since the memory step after the reply runs on for minutes."""
@@ -218,25 +231,6 @@ def _reply_is_out(event_name: str, payload: dict[str, Any]) -> bool:
     return event_name == GRAPH_ERROR and payload.get("node") == "memory_out"
 
 
-def _time_limit_closing(messages: list[Any]) -> list[Any]:
-    """What a turn stopped at its time limit adds to its conversation's history, so the next turn reads it whole:
-    a result for every tool call it left unanswered, then the words the person read. Nothing when the history already
-    ends with a reply (the turn was stopped before its question was added)."""
-    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-
-    if not messages:
-        return []
-    last = messages[-1]
-    out: list[Any] = []
-    if isinstance(last, AIMessage) and last.tool_calls:
-        out = [
-            ToolMessage(content=history_repair.CUT_TOOL_RESULT,
-                        tool_call_id=str(call.get("id") or call.get("name") or ""))
-            for call in last.tool_calls
-        ]
-    elif not isinstance(last, (HumanMessage, ToolMessage)):
-        return []
-    return [*out, AIMessage(content=TIME_LIMIT_WORDS)]
 
 
 def _preview(value: str) -> str:
@@ -421,6 +415,7 @@ class AgentManager:
         db = str(db_path(self._ctx.workspace_path))
         async with AsyncSqliteSaver.from_conn_string(db) as checkpointer:
             self._checkpointer = checkpointer
+            await self._remove_past_copies(checkpointer)
             from ..services.memory.models import MemoryRetrievalModelCache
             from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
 
@@ -749,6 +744,7 @@ class AgentManager:
             "tools_offered": offered,
             "tool_descriptions": descriptions,
             "tool_lines": turn_tool_lines(self._tool_registry, offered),
+            "live_tools": sorted(self._tool_registry.hiro_live_tool_names()) if self._tool_registry is not None else [],
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
@@ -760,6 +756,7 @@ class AgentManager:
             "messages": [],
         }
         ledger_run_id = f"chat-{msg.routing.id}"
+        turn_copy = turn_copy_id(msg.routing.id)
         config = {
             "run_id": langsmith_run_id(ledger_run_id),
             "run_name": "chat",
@@ -769,7 +766,8 @@ class AgentManager:
                 f"voice_input:{bool(voice_input_allowed)}",
             ],
             "metadata": {"ledger_run_id": ledger_run_id},
-            "configurable": {"thread_id": thread_id, "run_id": ledger_run_id},
+            # Hiro's copy holds only this turn (Ground B, phase 8): its history comes from the chat
+            "configurable": {"thread_id": turn_copy, "run_id": ledger_run_id},
             "recursion_limit": 2 * int(prefs.chat.max_tool_rounds) + _TURN_STEPS_BESIDES_TOOLS,
         }
         # The time the turn has for its reply (chat.turn_time_limit_s); once the reply is out, the after-reply limit.
@@ -828,15 +826,6 @@ class AgentManager:
         started_at = utc_now()
         try:
             async with deadline:
-                # Every turn starts from a whole history, whatever ended the turn before (a stop, a crash)
-                repaired = await history_repair.repair(compiled, thread_id)
-                if repaired is not None:
-                    log.warning(
-                        f"🩹 History repaired before the turn — the last turn was cut off · {peer}",
-                        thread_id=thread_id,
-                        open_calls=repaired.open_calls,
-                        pending_steps=repaired.pending_steps,
-                    )
                 async for stream_mode, chunk in compiled.astream(
                     initial_state,
                     config=config,
@@ -950,6 +939,7 @@ class AgentManager:
             rights.end(acting_token)
             end_spending(spend_token)
             backups.clock.reset(clock_token)
+            await self._remove_turn_copy(turn_copy, msg.routing.id)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -1081,49 +1071,48 @@ class AgentManager:
         )
         return self._resolve_thread_character_for(channel)
 
-    async def add_sent_message(self, chat_channel_id: int, text: str) -> bool:
-        """Add a message the core sent unprompted to Hiro's thread, as Hiro's words.
+    async def _remove_turn_copy(self, thread_id: str, message_id: str) -> None:
+        """A turn's end: its tool calls left open go to its message's tool record, then Hiro's copy of the turn is
+        removed (the next turn reads its history from the chat). Never raises: a copy left is removed at the next
+        start."""
+        checkpointer = self._checkpointer
+        if checkpointer is None:
+            return
+        try:
+            cut = await history_repair.cut_calls(checkpointer, thread_id)
+            if cut:
+                await asyncio.to_thread(chat_history.record_cut_tools, self._ctx.workspace_path, message_id, cut)
+                log.warning(f"🩹 Turn ended with {len(cut)} tool call(s) cut off — the next turn's history says so",
+                            msg_id=message_id, tools=[c["name"] for c in cut])
+            await checkpointer.adelete_thread(thread_id)
+        except Exception:
+            log.error("❌ Hiro's copy of a turn not removed — the next start removes it", msg_id=message_id,
+                      exc_info=True)
 
-        Phase 4: an extension's WhatsApp to the owner (e.g. HomeHiro's "Joe is home")
-        is saved to the owner's conversation, but Hiro's replies read their own
-        checkpointed thread, not the saved conversation. Without this, the owner's
-        "who's with him?" would reach a Hiro that never saw the alert.
-
-        Returns False when there's nothing to add to (no chat model, agent not
-        started); the message is still in the conversation.
-        """
-        from langchain_core.messages import AIMessage
-
-        from ..domain.character import effective_character_system_prompt
-        from ..domain.preferences import resolve_character_llm
-
-        if self._graph is None or self._checkpointer is None:
-            log.warning("⚠️ Sent message not added to Hiro's thread — agent not started")
-            return False
-        # Database and file reads: off the loop (Ground B)
-        thread_id, character_id, ch = await asyncio.to_thread(self._conversation_character, chat_channel_id)
-        llm_entry = await asyncio.to_thread(
-            resolve_character_llm,
-            ch.ai_profiles,
-            self._current_preferences(),
-            self._ctx.workspace_path,
-            credential_store=self._credentials,
-        )
-        if llm_entry is None:
-            log.warning("⚠️ Sent message not added to Hiro's thread — no chat model", thread_id=thread_id)
-            return False
-        compiled = self._get_or_compile(llm_entry, effective_character_system_prompt(ch))
-        # Written as if the graph's last node ran, so the thread is left finished
-        # (nothing pending) and the next turn starts from the top as usual. It waits for a turn the conversation is in:
-        # written during one, it was overwritten by that turn's last save.
-        async with self._turns.hold(chat_channel_id):
-            await compiled.aupdate_state(
-                {"configurable": {"thread_id": thread_id}},
-                {"messages": [AIMessage(content=text)]},
-                as_node="finalize",
-            )
-        log.info("✅ Sent message added to Hiro's thread", thread_id=thread_id, character_id=character_id)
-        return True
+    async def _remove_past_copies(self, checkpointer: Any) -> None:
+        """At start, no turn runs: every copy left is a past one (a crash's, or every turn's from before phase 8).
+        A turn's open tool calls go to its message's tool record first; then every copy is removed, and the file
+        gives the space back. Never raises: the turns read their history from the chat either way."""
+        try:
+            await checkpointer.setup()
+            async with checkpointer.conn.execute("SELECT DISTINCT thread_id FROM checkpoints") as cursor:
+                threads = [str(row[0]) for row in await cursor.fetchall()]
+            if not threads:
+                return
+            for thread_id in threads:
+                message_id = message_of_turn_copy(thread_id)
+                if message_id:
+                    cut = await history_repair.cut_calls(checkpointer, thread_id)
+                    await asyncio.to_thread(chat_history.record_cut_tools, self._ctx.workspace_path, message_id, cut)
+            for table in ("writes", "checkpoints"):
+                await checkpointer.conn.execute(f"DELETE FROM {table}")  # noqa: S608 — fixed names
+            await checkpointer.conn.commit()
+            await checkpointer.conn.execute("VACUUM")
+            log.info(f"Hiro's past copies removed — {len(threads)} conversation(s) or turn(s); each turn reads its "
+                     "history from the chat", copies=len(threads))
+        except Exception:
+            log.error("❌ Hiro's past copies not removed — they are not read; the next start tries again",
+                      exc_info=True)
 
     async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
         """One message written by a character, outside any chat turn: ``(text, character name)``.
@@ -1232,14 +1221,9 @@ class AgentManager:
 
     async def _close_turn_at_time_limit(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int) -> None:
         """A turn stopped at its time limit ends cleanly: the person reads that it took too long (a reply, kept in the
-        conversation), the run is marked failed, and Hiro's history is left whole for the next turn.
-
-        The saved history may end with a tool call that has no result, which the next turn's model call would
-        refuse, and with the cut step pending, which LangGraph would run again before the next message.
-        ``_time_limit_closing`` adds that result and the words, written as the graph's last node (as
-        ``add_sent_message`` does), so nothing is left pending; the next turn's history repair covers anything
-        else. The memory step never runs before the reply, so a stopped turn leaves its memory window waiting for
-        the next one."""
+        conversation), and the run is marked failed. Its copy is removed with the turn (a tool call it cut off goes to
+        the message's tool record first), and the next turn reads its history from the chat. The memory step never
+        runs before the reply, so a stopped turn leaves its memory window waiting for the next one."""
         reply_id = f"reply-{uuid.uuid4()}"  # as memory_out names a reply
         await self._comm.graph_subscriber.dispatch(
             msg,
@@ -1262,20 +1246,6 @@ class AgentManager:
                 "message": TIME_LIMIT_WORDS,
             },
         )
-        thread = {"configurable": {"thread_id": thread_id}}
-        try:
-            snapshot = await compiled.aget_state(thread)
-            closing = _time_limit_closing(list((snapshot.values or {}).get("messages") or []))
-            if closing:
-                await compiled.aupdate_state(thread, {"messages": closing}, as_node="finalize")
-        except Exception as exc:
-            # The person has their words; a history left with an unanswered tool call fails the next turn, so say it.
-            log.error(
-                "❌ History not closed after the time limit — the next turn may fail",
-                thread_id=thread_id,
-                error=str(exc),
-                exc_info=True,
-            )
 
     def _warn_if_slow(self, msg: UnifiedMessage, peer: str, reply_ms: int, time_limit_s: float) -> None:
         """A reply that went out inside the time limit but past ``SLOW_REPLY_SHARE`` of it: one warning, so a turn
@@ -1290,19 +1260,12 @@ class AgentManager:
     async def _end_turn_after_reply(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int,
                                     reply_id: str) -> None:
         """A turn whose voice ran past the after-reply limit ends completed: the person has the text reply, so the row
-        says so (its finalize step, which would have, never ran). The cut voice step is left pending in the history,
-        and LangGraph would run it again before the next message: the repair clears it now."""
+        says so (its finalize step, which would have, never ran). Its copy is removed with the turn."""
         await self._comm.graph_subscriber.dispatch(
             msg,
             GRAPH_RUN_COMPLETED,
             {"inbound_id": msg.routing.id, "chat_channel_id": channel_id, "reply_id": reply_id},
         )
-        try:
-            await history_repair.repair(compiled, thread_id)
-        except Exception:
-            # The next turn's start repairs it again; say it, since that turn waits on it
-            log.warning("⚠️ History not repaired after the voice was dropped — the next turn repairs it",
-                        thread_id=thread_id, exc_info=True)
 
     async def _send_limit_reply(self, msg: UnifiedMessage, limits: JobLimits) -> None:
         """Every AI profile the turn could run on is at its limit: the person reads which, and when it frees."""

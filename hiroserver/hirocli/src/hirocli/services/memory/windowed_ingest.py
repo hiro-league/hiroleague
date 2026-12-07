@@ -22,6 +22,7 @@ from hiro_commons.one_at_a_time import OneAtATime
 
 from hirocli.domain.memory_ingest_cursor import advance_cursor, count_window_failure, get_cursor
 from hirocli.domain.message_store import FAILED, list_messages
+from hirocli.domain.said import in_history
 from hirocli.services.ai_ask.gate import GateLimitReached
 
 from hiro_memory.conversation.results import MemoryClosed
@@ -59,14 +60,15 @@ class WindowIngestResult:
         return len(self.triggers)
 
 
-def _rows_to_turns(rows: list[dict[str, Any]]) -> list[WinTurn]:
-    """Map durable message rows (oldest-first) to planner turns, each reply right after its own message. Any non-user
-    sender (agent / assistant / system) is the ``agent`` side for windowing purposes.
+def ordered_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows of a conversation that were a conversation Hiro had, oldest first, each reply right after its own
+    message: what memory remembers and what each turn's history shows (``runtime/agent_graph/chat_history.py``).
 
     A message is saved when it arrives and waits its turn, so messages that arrive while Hiro answers are saved before
     that answer: by time alone, a reply would follow the wrong message. A reply names its message (``in_reply_to``)
     and is placed after it; one whose message is before this read (already ingested) is left out. Messages Hiro never
-    ran (missed, or cut off by a stop) and the notice about them are left out."""
+    ran (missed, or cut off by a stop) and what the house said (``domain/said.py``: the missed-messages notice, a reply
+    that never ran, a part's state) are left out; what Hiro said on his own (a reminder, an app's message) stays."""
     kept = [r for r in rows if _was_a_turn(r)]
     replies: dict[str, list[dict[str, Any]]] = {}
     for r in kept:
@@ -80,6 +82,12 @@ def _rows_to_turns(rows: list[dict[str, Any]]) -> list[WinTurn]:
         ordered.append(r)
         if _is_user(r):
             ordered.extend(replies.get(str(r.get("external_id") or ""), []))
+    return ordered
+
+
+def _rows_to_turns(rows: list[dict[str, Any]]) -> list[WinTurn]:
+    """Map durable message rows (oldest-first) to planner turns (:func:`ordered_turns`). Any non-user sender (agent /
+    assistant / system) is the ``agent`` side for windowing purposes."""
     return [
         WinTurn(
             external_id=str(r.get("external_id") or ""),
@@ -87,7 +95,7 @@ def _rows_to_turns(rows: list[dict[str, Any]]) -> list[WinTurn]:
             text=str(r.get("body") or ""),
             created_at=str(r.get("created_at") or ""),
         )
-        for r in ordered
+        for r in ordered_turns(rows)
     ]
 
 
@@ -119,8 +127,8 @@ def _in_reply_to(row: dict[str, Any]) -> str:
 
 def _was_a_turn(row: dict[str, Any]) -> bool:
     meta = _metadata(row)
-    if meta.get("notice"):
-        return False
+    if not _is_user(row):
+        return in_history(meta)
     agent = meta.get("agent") if isinstance(meta.get("agent"), dict) else {}
     error = agent.get("error") if isinstance(agent.get("error"), dict) else {}
     return not (_is_user(row) and agent.get("status") == FAILED and error.get("code") in _NOT_RUN)

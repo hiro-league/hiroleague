@@ -12,12 +12,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, create_channel
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.runtime.agent_graph import GRAPH_RUN_COMPLETED, GRAPH_RUN_FAILED
-from hirocli.runtime.agent_graph.nodes.context import _trim_chat_history
 from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
 from hirocli.runtime.tests.graph_fakes import make_agent_services
 from hirocli.runtime.agent_manager import (
@@ -65,28 +63,6 @@ def test_resolve_thread_character_uses_chat_channel_metadata(tmp_path) -> None:
         "agent-a",
         uid,
     )
-
-
-def test_trim_chat_history_drops_orphaned_tool_exchange_prefix() -> None:
-    messages = [
-        HumanMessage(content="what is your name and server status?"),
-        AIMessage(
-            content=[],
-            tool_calls=[{"name": "status", "args": {}, "id": "call-status"}],
-        ),
-        ToolMessage(content="running", tool_call_id="call-status"),
-        AIMessage(content=[], tool_calls=[{"name": "character_list", "args": {}, "id": "call-chars"}]),
-        ToolMessage(content="Hiro", tool_call_id="call-chars"),
-        AIMessage(content="My name is Hiro and the server is running."),
-        HumanMessage(content="What is 8 x 7?"),
-    ]
-
-    # Tool messages don't count toward the window: 2 seen messages leave room for the last exchange only.
-    keep = _trim_chat_history(messages, limit=2)
-
-    assert keep == [
-        messages[-1],
-    ]
 
 
 def _conv_nodes(tmp_path, **service_kw) -> TTSNodes:

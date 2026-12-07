@@ -289,7 +289,7 @@ def test_messages_hiro_never_ran_and_the_notice_stay_out_of_memory() -> None:
     rows = [
         _row("m1", "user", "sent while Hiro was off", "08:00", agent=missed),
         _row("m2", "user", "cut off by a restart", "08:01", agent=cut),
-        _row("n", "agent", "I missed 2 messages ...", "08:02", notice="missed"),
+        _row("n", "agent", "I missed 2 messages ...", "08:02", said={"kind": "missed_notice", "by": "house"}),
         _row("f", "user", "a turn that ran and failed", "08:03", agent=failed_turn),
         _row("u", "user", "hello", "08:04"),
     ]

@@ -38,6 +38,7 @@ from hirocli.domain.conversation_channel import _list_channels
 from hirocli.domain.data_store import data_db_path, get_default_user_id
 from hirocli.domain.message_store import persist_inbound, save_message
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
+from hirocli.runtime import speak as speak_module
 from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
@@ -344,7 +345,6 @@ async def test_delivery_keeps_a_whatsapp_copy_that_couldnt_go_waiting(ws: Simple
     from hiro_commons import switchboard
 
     from hirocli.domain.people import add_person
-    from hirocli.runtime import delivery as delivery_module
     from hirocli.runtime.delivery import TEXT, USER, Delivery
     from hirocli.runtime.event_hub import DUE_REMINDER, SENT
 
@@ -352,7 +352,7 @@ async def test_delivery_keeps_a_whatsapp_copy_that_couldnt_go_waiting(ws: Simple
     with sqlite3.connect(str(data_db_path(ws.path))) as conn:
         conn.execute("UPDATE users SET person_id = ? WHERE id = ?", (owner.person_id, get_default_user_id(ws.path)))
         conn.commit()
-    monkeypatch.setattr(delivery_module.switchboard, "mode", lambda system: switchboard.REAL)
+    monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.REAL)
 
     class _Away:
         async def call_channel(self, *_a: Any, **_k: Any) -> dict[str, Any]:

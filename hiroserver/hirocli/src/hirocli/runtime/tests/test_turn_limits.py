@@ -28,7 +28,7 @@ from hirocli.domain.preferences import load_preferences
 from hirocli.domain.preferences.resolvers import ResolvedModel
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime import loop_sentinel
-from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig, history_repair
+from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
 from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED, GRAPH_RUN_COMPLETED, GRAPH_RUN_FAILED
 from hirocli.runtime.agent_graph.nodes.llm import LAST_ANSWER_FALLBACK
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
@@ -209,6 +209,7 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     )
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber, enqueue_outbound=_dropped))
     mgr._graph = graph
+    mgr._checkpointer = getattr(compiled, "checkpointer", None)  # each turn's copy is removed when it ends
     monkeypatch.setattr(mgr, "_current_preferences", lambda: prefs)
     monkeypatch.setattr(mgr, "_resolve_thread_character", lambda msg: ("t-1", 1, "hiro", get_default_user_id(tmp_path)))
     monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(ai_profiles=[], name="Hiro"))
@@ -253,14 +254,10 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     line = _lines(caplog, "AGENT", "Turn stopped at its time limit")
     assert len(line) == 1 and line[0].levelno == logging.WARNING
     assert getattr(line[0], ATTRIBUTES)["limit_s"] == 0.3
-    # The saved history: the tool call the turn left has its result, then the words; nothing pending.
-    state = await compiled.aget_state({"configurable": {"thread_id": "t-1"}})
-    history = state.values["messages"]
-    assert _unanswered_tool_calls(history) == []
-    assert isinstance(history[-1], AIMessage) and history[-1].content == am.TIME_LIMIT_WORDS
-    assert not state.next
+    # Hiro's copy of the turn is removed with it (Ground B, phase 8): the next turn reads its history from the chat
+    assert await saver.aget_tuple({"configurable": {"thread_id": am.turn_copy_id("in-1")}}) is None
 
-    # The next turn on the same conversation reads the history and answers.
+    # The next turn on the same conversation answers.
     subscriber.events.clear()
     monkeypatch.setattr(am, "tools_offered", lambda *a: [])
     # The lab (Sequoia on Intel, Dec 7, 2026): a slow machine's whole turn takes more than 0.3 s, so the next turn
@@ -322,9 +319,8 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     assert len(line) == 1 and line[0].levelno == logging.WARNING
     assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
 
-    # The conversation's next turn answers, from the history the cut turn left
-    state = await compiled.aget_state({"configurable": {"thread_id": "t-1"}})
-    assert not state.next  # the cut voice step is not left to run again before the next message
+    # The cut turn's copy is removed, so its voice step never runs again before the next message
+    assert (await compiled.aget_state({"configurable": {"thread_id": am.turn_copy_id("in-1")}})).next == ()
     subscriber.events.clear()
     await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["again"]
@@ -415,33 +411,17 @@ async def test_a_turn_cut_during_a_tool_call_leaves_the_next_turn_whole(tmp_path
     turn.cancel()
     with pytest.raises(asyncio.CancelledError):
         await turn
-    cut = await compiled.aget_state({"configurable": {"thread_id": "t-1"}})
-    assert _unanswered_tool_calls(cut.values["messages"]) and cut.next
+    # The turn's end removed its copy, after noting the cut call for the next turn's history (chat_history.py)
+    assert (await compiled.aget_state({"configurable": {"thread_id": am.turn_copy_id("in-1")}})).next == ()
+    line = _lines(caplog, "AGENT", "tool call(s) cut off")
+    assert len(line) == 1 and line[0].levelno == logging.WARNING
+    assert getattr(line[0], ATTRIBUTES)["tools"] == ["lights"]
 
     subscriber.events.clear()
     await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
 
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["the lights may be on"]
     assert lights.runs == 1  # never run again
-    # The model read the cut call's result, saying it may have run
-    sent = model.sent[-1]
-    results = [m for m in sent if isinstance(m, ToolMessage)]
-    assert [r.content for r in results] == [history_repair.CUT_TOOL_RESULT]
-    line = _lines(caplog, "AGENT", "History repaired before the turn")
-    assert len(line) == 1 and line[0].levelno == logging.WARNING
-    assert getattr(line[0], ATTRIBUTES)["open_calls"] == ["lights"]
-
-
-def test_an_open_call_in_the_middle_of_the_history_is_closed_in_its_place() -> None:
-    # Mind A writes Hiro's own sent message after the turn; a call cut before it is no longer the last message
-    call = {"name": "lights", "args": {}, "id": "c1", "type": "tool_call"}
-    history = [HumanMessage("q"), AIMessage(content="", tool_calls=[call]), AIMessage("Joe is home")]
-    fixed = history_repair.repaired_history(history)
-    assert fixed is not None
-    assert [type(m).__name__ for m in fixed] == ["HumanMessage", "AIMessage", "ToolMessage", "AIMessage"]
-    assert fixed[2].tool_call_id == "c1" and fixed[2].content == history_repair.CUT_TOOL_RESULT
-    assert history_repair.repaired_history(fixed) is None  # whole: nothing to do
-    assert history_repair.repaired_history([HumanMessage("q"), AIMessage("a")]) is None
 
 
 def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) -> None:
@@ -455,20 +435,6 @@ def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) 
     (line,) = _lines(caplog, "AGENT", "Reply was slow")
     assert line.levelno == logging.WARNING
     assert getattr(line, ATTRIBUTES)["elapsed_ms"] == int(limit_ms * am.SLOW_REPLY_SHARE) + 500
-
-
-def test_the_history_closing_after_a_time_limit() -> None:
-    call = {"name": "lights", "args": {}, "id": "c1", "type": "tool_call"}
-    # Stopped while a tool ran: its call gets a result, then the words.
-    closing = am._time_limit_closing([HumanMessage("q"), AIMessage(content="", tool_calls=[call])])
-    assert isinstance(closing[0], ToolMessage) and closing[0].tool_call_id == "c1"
-    assert closing[0].content == history_repair.CUT_TOOL_RESULT and closing[-1].content == am.TIME_LIMIT_WORDS
-    # Stopped while the model answered (after the question, or after a round of tools): the words only.
-    assert [m.content for m in am._time_limit_closing([HumanMessage("q")])] == [am.TIME_LIMIT_WORDS]
-    assert len(am._time_limit_closing([ToolMessage("r", tool_call_id="c1")])) == 1
-    # Stopped before the question reached the history: it already ends with a reply, so nothing is added.
-    assert am._time_limit_closing([HumanMessage("q"), AIMessage("a")]) == []
-    assert am._time_limit_closing([]) == []
 
 
 @pytest.mark.asyncio

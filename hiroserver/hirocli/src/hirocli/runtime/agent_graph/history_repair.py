@@ -1,26 +1,17 @@
-"""History repair: every turn starts from a whole history (Ground B, "Hiro's turn and memory").
+"""Cut tool calls: what a turn's end leaves open (Ground B, "Hiro's turn and memory"; phase 8).
 
-A turn can end anywhere: at its time limit, at the after-reply limit, at a stop, in a crash or a deploy. Two things it
-can leave in its conversation's saved history break the next turn:
-
-- **A tool call with no result.** Providers refuse a history where a call has no result after it, so every later
-  turn fails until it slides out. A call can also be open in the middle of the history: something written after the
-  cut turn (Hiro's own sent message, a time limit's words) sits after it.
-- **Steps still pending** (the cut step, and any beside it). LangGraph runs a thread's pending steps before the new
-  message, so the voice of a turn cut at the after-reply limit runs again, and the tool a crash cut runs twice.
-
-``repair`` runs before every turn's graph, in the conversation's turn line: it gives each open call a result that
-says the call was stopped and may have run (a reminder saved in a thread is saved even when its turn is stopped), in
-its place right after the call, and writes the history as the graph's last step, so nothing is pending.
+A turn can end anywhere: at its time limit, at the after-reply limit, at a stop, in a crash or a deploy. A tool call
+it cut off may have done its work (a reminder saved in a turn is saved even when its turn is stopped). Hiro's copy of
+the turn is removed when the turn ends (or at the next start, after a crash), and the next turn reads its history from
+the chat (``chat_history.py``): before the copy goes, its open calls are added to the person's message's tool record,
+so that history shows each one as stopped before its result came back, and the model checks before doing it again.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.messages import AIMessage, RemoveMessage, ToolMessage
-from langgraph.graph.message import REMOVE_ALL_MESSAGES
+from langchain_core.messages import AIMessage, ToolMessage
 
 # What a tool call cut off by the end of its turn reads as: it may have done its work, so the model checks first.
 CUT_TOOL_RESULT = (
@@ -28,56 +19,20 @@ CUT_TOOL_RESULT = (
 )
 
 
-def repaired_history(messages: list[Any]) -> list[Any] | None:
-    """The history with a ``CUT_TOOL_RESULT`` right after each tool call that has no result, wherever the call is;
-    None when every call has its result."""
-    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
-    fixed: list[Any] = []
-    added = False
-    for message in messages:
-        fixed.append(message)
-        if not isinstance(message, AIMessage):
-            continue
-        for call in message.tool_calls or []:
-            call_id = str(call.get("id") or call.get("name") or "")
-            if call_id in answered:
-                continue
-            fixed.append(ToolMessage(content=CUT_TOOL_RESULT, tool_call_id=call_id, name=call.get("name") or None))
-            answered.add(call_id)
-            added = True
-    return fixed if added else None
-
-
-def open_calls(messages: list[Any]) -> list[str]:
-    """The names of the tool calls in the history that have no result."""
+def open_calls(messages: list[Any]) -> list[dict[str, str]]:
+    """The tool calls in a turn's messages that have no result: ``{"id", "name"}`` each."""
     answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
     return [
-        str(call.get("name") or "")
+        {"id": str(call.get("id") or call.get("name") or ""), "name": str(call.get("name") or "")}
         for m in messages if isinstance(m, AIMessage)
         for call in m.tool_calls or []
         if str(call.get("id") or call.get("name") or "") not in answered
     ]
 
 
-@dataclass(frozen=True)
-class Repaired:
-    """What a repair fixed: the tool calls it closed and the steps that were pending."""
-
-    open_calls: list[str]
-    pending_steps: list[str]
-
-
-async def repair(compiled: Any, thread_id: str) -> Repaired | None:
-    """Leave the conversation's saved history whole: open calls closed in place, nothing pending. None when it was
-    whole already (the usual case: one checkpoint read, nothing written)."""
-    thread = {"configurable": {"thread_id": thread_id}}
-    snapshot = await compiled.aget_state(thread)
-    messages = list((snapshot.values or {}).get("messages") or [])
-    fixed = repaired_history(messages)
-    if fixed is None and not snapshot.next:
-        return None
-    # The whole history is written again so each result sits right after its call (the reducer only appends);
-    # written as the graph's last step, it leaves no step pending.
-    update = {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *fixed]} if fixed is not None else {"messages": []}
-    await compiled.aupdate_state(thread, update, as_node="finalize")
-    return Repaired(open_calls=open_calls(messages), pending_steps=list(snapshot.next))
+async def cut_calls(checkpointer: Any, thread_id: str) -> list[dict[str, str]]:
+    """The open tool calls in a turn's copy, as its last checkpoint holds them; [] when there is none."""
+    saved = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+    if saved is None:
+        return []
+    return open_calls(list((saved.checkpoint.get("channel_values") or {}).get("messages") or []))
