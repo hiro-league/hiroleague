@@ -2,6 +2,70 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.16 · build 18 - Mon, Dec 7, 2026, 5:36 AM
+
+### Core
+
+#### Added
+
+- When WhatsApp, the gateway or another part goes down, the owner is told once in chat and on WhatsApp, and told again when it is back. During quiet hours the WhatsApp copy waits until they end.
+- **Channels** shows a Down status and a **Start again** button for a part that is down. This includes the devices channel.
+- Phones can remove their own pairing. **Devices** shows when each phone was last seen and how many connections it has, and warns when one device is connected from two places.
+
+#### Changed
+
+- A part that has used up its restarts keeps trying, at the longest wait, until it is back. The setting now reads "Restarts before it counts as down".
+- A phone's pass is renewed while the phone keeps talking to the core. Phones paired more than 30 days ago get a fresh pass at their first start.
+- Voice notes can be up to 3 minutes long.
+- WhatsApp's blue ticks appear when Hiro's reply is sent, not when Hiro starts answering.
+
+#### Fixed
+
+- A reply sent while WhatsApp or the gateway restarts is no longer lost: it waits, then goes once, oldest first, when the channel is back.
+- A message WhatsApp received while the core was down or busy is no longer lost: WhatsApp keeps it until the core has saved it, then sends it again.
+- A message that fails before Hiro can answer gets a short reply, not silence.
+- One slow voice note or a stuck WhatsApp no longer holds up other people's messages and replies.
+- A missed-message notice no longer gets lost while WhatsApp is still starting.
+- A message whose attachment fails is kept without the attachment, so it is no longer reported as missed at the next start.
+- On Linux and macOS, a second WhatsApp client no longer runs beside the first after its launcher dies. A channel no longer keeps running after the core that started it has ended.
+- A message's details are no longer lost when many saves happen at the same moment.
+- A phone that is refused stops retrying, and a phone the core no longer knows shows **Pair again**.
+- A long spoken reply no longer cuts the core's link to the gateway.
+- Phone requests and history pages no longer slow the core down.
+- Hiro's answer keeps to its time budget, falling back to the AI profile's backup models when a model is slow or fails.
+- A chat whose last tool call was left unfinished starts its next turn cleanly.
+- Changing memory settings, or stopping the core, no longer loses memory that is still being saved.
+- A memory window that keeps failing is skipped after a few tries and shown in **Graph Runs**, so it no longer blocks the rest.
+- **Graph Runs** keeps showing new runs after its log file rolls over.
+- The PC service install accepts a checkout's top folder, refuses admin pages older than their source (and gives the command to build them), and asks for AI keys only when Hiro has no owner yet.
+
+#### Security
+
+- When Hiro reports an app's status, it reads only the line the owner approved, and only for apps the person asking may use.
+- Pairing tries are checked and counted in a single step, so they can't be raced, and the gateway limits how many pairings can be open at once.
+
+### Device app
+
+#### Added
+
+- **Pair again:** when the core no longer knows this device, a banner on the chat and channel screens offers to pair again.
+- **Disconnect** removes the device from the core and asks whether to keep or remove the chats stored on it.
+
+#### Fixed
+
+- A message sent while the line was down goes again after a reconnect, even across a restart of the app. One that is too old, or whose recording is gone, is marked failed.
+- Coming back to the app reconnects it right away.
+- A long spoken reply plays.
+- Upgrading the app no longer loses its stored chats.
+
+### Channel SDK
+
+#### Added
+
+- `ChannelPlugin.deliver` answers the core's `channel.deliver` hand-over of a reply. Raise `ChannelNotSent` when the reply can't go now (the core sends it again at the next sign-in), or `ChannelRefused` when it is refused for good. A plugin that doesn't override it answers once `send` returns.
+- The tick's data carries `kept`, which says whether the core saved the message.
+- A plugin's runner ends when the core that started it ends (`HIRO_CORE_PID`).
+
 ## Hiro League 0.3.15 · build 17 - Mon, Dec 7, 2026, 1:10 AM
 
 ### Core
