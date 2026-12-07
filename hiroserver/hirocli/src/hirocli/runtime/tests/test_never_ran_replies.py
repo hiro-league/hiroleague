@@ -213,3 +213,24 @@ async def test_a_reply_whose_save_failed_still_goes_out(ws: SimpleNamespace, mon
     assert len(sent) == 1 and _replies(ws.path) == []
     [line] = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert "couldn't be saved" in line.getMessage() and line.exc_info is not None
+
+
+async def test_ai_limit_reply_is_saved_waiting(ws: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hiro_memory.testing import ScriptedChatModel
+
+    from hirocli.runtime.tests.test_turn_limits import _build, _manager
+
+    compiled, _, graph = _build(ws.path, ScriptedChatModel(responses=[]), tools=())
+    mgr, _ = _manager(ws.path, monkeypatch, compiled, graph, time_limit_s=30)
+
+    def all_at_their_limit(*a: Any, limits: Any = None, **k: Any) -> None:
+        limits.passed_over.append("Main: its $1 for today is used")
+        return None
+
+    monkeypatch.setattr("hirocli.domain.preferences.resolve_character_llm", all_at_their_limit)
+    msg = _message(ws.general)
+    await mgr._handle_inner(msg, inbound_pk=await persist_inbound(ws.path, msg))
+
+    reply = _assert_waiting_reply(ws, None, "ai_limit_used")
+    assert reply["body"].startswith("I can't answer right now: my AI limit is used")
+    assert _agent_state(ws.path)["error"]["code"] == "ai_limit_used"

@@ -1208,14 +1208,12 @@ class AgentManager:
 
     async def _send_limit_reply(self, msg: UnifiedMessage, limits: JobLimits) -> None:
         """Every AI profile the turn could run on is at its limit: the person reads which, and when it frees."""
-        from .graph_event_subscriber import _build_reply_envelope
-
-        reply = _build_reply_envelope(
-            msg,
+        # Saved as a waiting row, like any reply (Ground B, phase 6): it went out with no row, and was lost offline
+        await never_ran.reply(
+            self._ctx, self._comm.enqueue_outbound, msg,
             f"I can't answer right now: my AI limit is used ({limits.words()}).",
-            reply_id="",
+            kind="ai_limit_used",
         )
-        await self._comm.enqueue_outbound(reply)
         log.info(
             f"⬆️ Fallback reply enqueued — {comm_peer_label(msg, self._ctx)} · ai_limit",
             passed_over=limits.passed_over,
