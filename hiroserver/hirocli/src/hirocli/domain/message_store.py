@@ -90,9 +90,6 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         resolve_chat_channel_from_metadata,
         update_last_message_at,
     )
-    from .blob_store import blob_id_for_file
-    from .data_store import data_dir
-    from .media_store import decode_and_save
     from .message_attachments import insert_attachment
 
     # Transport channel is not the conversation. The device/admin supplies the
@@ -142,65 +139,27 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
     for slot_index, item in enumerate(msg.content):
         if item.content_type != CONTENT_TYPE_AUDIO:
             continue
-        if not item.body:
-            log.warning(
-                "⚠️ Audio attachment skipped — inbound · empty_body",
-                slot_index=slot_index,
-                msg_id=msg.routing.id,
-            )
-            continue
-        if item.body.startswith(("http://", "https://")):
-            log.info(
-                "⬇️ Audio attachment skipped — inbound · external_url",
-                slot_index=slot_index,
-                msg_id=msg.routing.id,
-            )
-            continue
-
-        mime = str(item.metadata.get("mime_type", "audio/m4a") or "audio/m4a")
-        ext = audio_extension_for_media_type(mime)
+        # One attachment that fails is logged and the message is kept without it (Ground B, phase 6): an error here
+        # failed the whole save after the row was written, and the start reported the answered message as missed
         try:
-            media_path = decode_and_save(
-                workspace_path,
-                channel_id,
-                message_pk,
-                item.body,
-                ext,
-                slot_index=slot_index,
-            )
-        except (ValueError, OSError) as exc:
-            # Surface decode/IO problems instead of silently dropping the row.
-            log.error(
-                "❌ Audio attachment decode failed — inbound · audio",
-                error=str(exc),
-                slot_index=slot_index,
-                msg_id=msg.routing.id,
-                exc_info=True,
-            )
+            attachment = _attachment_of(workspace_path, msg, item, slot_index, channel_id, message_pk)
+        except Exception:
+            log.error("❌ Audio attachment not kept — the message is kept without it · audio", slot_index=slot_index,
+                      msg_id=msg.routing.id, exc_info=True)
             continue
+        if attachment is not None:
+            attachments.append(attachment)
 
-        abs_path = data_dir(workspace_path) / media_path
-        blob_id = blob_id_for_file(abs_path)
-        size = abs_path.stat().st_size
-        duration_raw = item.metadata.get("duration_ms")
-        duration_ms = (
-            int(duration_raw) if isinstance(duration_raw, (int, float)) else None
-        )
-        attachment_metadata: dict[str, Any] = {"source": "user_audio"}
-        transcript = item.metadata.get("description")
-        if isinstance(transcript, str):
-            attachment_metadata["transcript"] = transcript
-        attachments.append({
-            "message_pk": message_pk, "slot_index": slot_index, "content_type": item.content_type,
-            "blob_id": blob_id, "media_type": mime, "size": size, "media_path": media_path,
-            "filename": abs_path.name, "duration_ms": duration_ms, "metadata": attachment_metadata,
-        })
-
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
-        for attachment in attachments:
-            insert_attachment(workspace_path, conn=conn, **attachment)
-        update_last_message_at(workspace_path, channel_id, conn=conn)
-        conn.commit()
+    try:
+        with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+            for attachment in attachments:
+                insert_attachment(workspace_path, conn=conn, **attachment)
+            update_last_message_at(workspace_path, channel_id, conn=conn)
+            conn.commit()
+    except sqlite3.Error:
+        log.error("❌ A message's attachments weren't saved — the message is kept without them", msg_id=msg.routing.id,
+                  attachments=len(attachments), exc_info=True)
+        return message_pk
     for attachment in attachments:
         log.info(
             "⬇️ Audio attachment stored — inbound · audio",
@@ -211,6 +170,68 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
             msg_id=msg.routing.id,
         )
     return message_pk
+
+
+def _attachment_of(workspace_path: Path, msg: UnifiedMessage, item: Any, slot_index: int, channel_id: int,
+                   message_pk: int) -> dict[str, Any] | None:
+    """One voice note's file saved, and its attachment row's values; None when there is nothing to keep."""
+    from .blob_store import blob_id_for_file
+    from .data_store import data_dir
+    from .media_store import decode_and_save
+
+    if not item.body:
+        log.warning(
+            "⚠️ Audio attachment skipped — inbound · empty_body",
+            slot_index=slot_index,
+            msg_id=msg.routing.id,
+        )
+        return None
+    if item.body.startswith(("http://", "https://")):
+        log.info(
+            "⬇️ Audio attachment skipped — inbound · external_url",
+            slot_index=slot_index,
+            msg_id=msg.routing.id,
+        )
+        return None
+
+    mime = str(item.metadata.get("mime_type", "audio/m4a") or "audio/m4a")
+    ext = audio_extension_for_media_type(mime)
+    try:
+        media_path = decode_and_save(
+            workspace_path,
+            channel_id,
+            message_pk,
+            item.body,
+            ext,
+            slot_index=slot_index,
+        )
+    except (ValueError, OSError) as exc:
+        # Surface decode/IO problems instead of silently dropping the row.
+        log.error(
+            "❌ Audio attachment decode failed — inbound · audio",
+            error=str(exc),
+            slot_index=slot_index,
+            msg_id=msg.routing.id,
+            exc_info=True,
+        )
+        return None
+
+    abs_path = data_dir(workspace_path) / media_path
+    blob_id = blob_id_for_file(abs_path)
+    size = abs_path.stat().st_size
+    duration_raw = item.metadata.get("duration_ms")
+    duration_ms = (
+        int(duration_raw) if isinstance(duration_raw, (int, float)) else None
+    )
+    attachment_metadata: dict[str, Any] = {"source": "user_audio"}
+    transcript = item.metadata.get("description")
+    if isinstance(transcript, str):
+        attachment_metadata["transcript"] = transcript
+    return {
+        "message_pk": message_pk, "slot_index": slot_index, "content_type": item.content_type,
+        "blob_id": blob_id, "media_type": mime, "size": size, "media_path": media_path,
+        "filename": abs_path.name, "duration_ms": duration_ms, "metadata": attachment_metadata,
+    }
 
 
 # ---------------------------------------------------------------------------

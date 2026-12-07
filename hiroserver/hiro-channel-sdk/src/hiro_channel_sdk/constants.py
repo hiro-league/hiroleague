@@ -40,6 +40,9 @@ WHATSAPP_CALL_CHECK: str = "check"  # {numbers: [...]} → {"answers": [{query, 
 # its core's address while none is set (the kit's link).
 ENV_PAIRING_CODE: str = "HIRO_PAIRING_CODE"
 ENV_CORE_URL: str = "HIRO_CORE_URL"
+# The core's process id, in the environment of a channel plugin it starts: the plugin ends when that process does (a
+# crashed core, or a foreground start's terminal closed, left it running on Mac and Linux).
+ENV_CORE_PID: str = "HIRO_CORE_PID"
 
 # ---------------------------------------------------------------------------
 # WebSocket close codes (Hiro application range 4000–4999)

@@ -100,3 +100,41 @@ def test_the_pairing_code_comes_from_the_environment(tmp_path: Path, monkeypatch
     assert _runner(tmp_path)._code == "abc123"
     monkeypatch.delenv(ENV_PAIRING_CODE)
     assert _runner(tmp_path)._code is None
+
+
+# -- the plugin ends with its core (Ground B, phase 6) ---------------------------------------------------------------
+
+
+def test_the_plugin_ends_when_the_core_that_started_it_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A crashed core, or a foreground start's closed terminal, left the plugin running on Mac and Linux
+    from hiro_channel_sdk import runner
+
+    alive = [True, True, False]
+    monkeypatch.setattr(runner, "CORE_CHECK_S", 0.01)
+    monkeypatch.setattr(runner, "is_running", lambda pid: alive.pop(0))
+    monkeypatch.setattr(runner.sys, "platform", "linux")
+    plugin_runner = _runner(tmp_path)
+    asyncio.run(asyncio.wait_for(plugin_runner._end_with_core(4242), 5))
+    assert plugin_runner._done.is_set() and alive == []
+
+
+@pytest.mark.parametrize(("platform", "core_pid"), [("win32", 4242), ("linux", None)])
+def test_windows_and_a_plugin_started_by_hand_watch_no_core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           platform: str, core_pid: int | None) -> None:
+    # Windows ends the plugin with the core already (its process job); a plugin started by hand names no core
+    from hiro_channel_sdk import runner
+
+    monkeypatch.setattr(runner.sys, "platform", platform)
+    monkeypatch.setattr(runner, "is_running", lambda pid: False)
+    plugin_runner = _runner(tmp_path)
+    asyncio.run(asyncio.wait_for(plugin_runner._end_with_core(core_pid), 5))
+    assert not plugin_runner._done.is_set()
+
+
+@pytest.mark.parametrize(("value", "pid"), [("4242", 4242), ("", None), ("not a pid", None)])
+def test_the_core_pid_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch, value: str, pid: int | None) -> None:
+    from hiro_channel_sdk import runner
+    from hiro_channel_sdk.constants import ENV_CORE_PID
+
+    monkeypatch.setenv(ENV_CORE_PID, value)
+    assert runner._core_pid() == pid

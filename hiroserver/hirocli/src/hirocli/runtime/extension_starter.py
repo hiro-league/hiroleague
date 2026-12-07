@@ -26,7 +26,7 @@ from typing import IO, TYPE_CHECKING, Any
 
 import psutil
 
-from hiro_channel_sdk.constants import ENV_PAIRING_CODE
+from hiro_channel_sdk.constants import ENV_CORE_PID, ENV_PAIRING_CODE
 from hiro_commons import logging_foundation
 from hiro_commons.log import Logger
 from hiro_commons.process import kill_process, remove_channel_pid, running_channel_pid, write_channel_pid
@@ -135,7 +135,8 @@ class ExtensionStarter:
         # Its start environment: the server's without the core's secrets (the AI providers' keys: Ground B), what its
         # catalog entry sets (a library that reads the environment before the plugin's own code runs), and its pairing
         # code.
-        env = {**without_secrets(os.environ), **channel_env(cfg.name), ENV_PAIRING_CODE: pairing_code}
+        env = {**without_secrets(os.environ), **channel_env(cfg.name), ENV_PAIRING_CODE: pairing_code,
+               ENV_CORE_PID: str(os.getpid())}  # the plugin ends with the core (Ground B, phase 6)
         self.kill_previous(cfg.name)
         log.info(f"🔌 Starting extension — {cfg.name}", cmd=cmd)
         self._close_output(cfg.name)

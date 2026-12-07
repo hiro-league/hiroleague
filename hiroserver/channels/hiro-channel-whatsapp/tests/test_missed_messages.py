@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from hiro_channel_sdk.constants import EVENT_DATA_ANSWERING, EVENT_TYPE_MESSAGE_RECEIVED, MESSAGE_TYPE_EVENT
-from hiro_channel_sdk.models import EventPayload, MessageRouting, UnifiedMessage
+from hiro_channel_sdk.models import ContentItem, EventPayload, MessageRouting, UnifiedMessage
 
 _MODULES = ("hiro_channel_whatsapp.wa_client", "hiro_channel_whatsapp.plugin")
 
@@ -29,9 +29,19 @@ def modules(monkeypatch: pytest.MonkeyPatch, stub_neonize: None):
 class _Bridge:
     """What the channel asks the bridge about read receipts."""
 
-    def __init__(self) -> None:
+    def __init__(self, offline: Exception | None = None) -> None:
         self.read: list[str] = []
         self.forgotten: list[str] = []
+        self.sent: list[str] = []
+        self._offline = offline
+
+    async def deliver_text(self, jid: str, text: str) -> None:
+        if self._offline is not None:
+            raise self._offline
+        self.sent.append(text)
+
+    async def send_text(self, jid: str, text: str) -> None:
+        self.sent.append(text)
 
     def mark_read(self, wa_msg_id: str) -> None:
         self.read.append(wa_msg_id)
@@ -78,11 +88,35 @@ def test_a_message_carries_whatsapps_send_time_and_id(channel) -> None:
     assert routing.id == "wa-WA-1"
 
 
-@pytest.mark.parametrize(("answering", "read", "forgotten"), [(True, ["WA-1"], []), (False, [], ["WA-1"])])
-def test_blue_ticks_follow_the_cores_tick(channel, answering, read, forgotten) -> None:
+@pytest.mark.parametrize(("answering", "forgotten"), [(True, []), (False, ["WA-1"])])
+def test_the_cores_tick_gives_no_blue_ticks_and_a_missed_one_stays_unread(channel, answering, forgotten) -> None:
+    # Ground B, phase 6: blue ticks came with the tick, when Hiro starts, and the answer could still not come
     channel._bridge = _Bridge()
     asyncio.run(channel.send(_core_tick(answering)))
-    assert channel._bridge.read == read and channel._bridge.forgotten == forgotten
+    assert channel._bridge.read == [] and channel._bridge.forgotten == forgotten
+
+
+@pytest.mark.parametrize("how", ["deliver", "send"])
+def test_blue_ticks_come_when_the_reply_is_relayed(channel, how) -> None:
+    channel._bridge = _Bridge()
+    reply = UnifiedMessage(routing=MessageRouting(channel="whatsapp", direction="outbound", sender_id="server",
+                                                  metadata={"wa_msg_id": "WA-1", "wa_chat_jid": "201000000002@s"}),
+                           content=[ContentItem(content_type="text", body="Hello!")])
+    asyncio.run(getattr(channel, how)(reply))
+    assert channel._bridge.sent == ["Hello!"] and channel._bridge.read == ["WA-1"]
+
+
+def test_a_reply_whatsapp_didnt_take_gives_no_blue_ticks(channel, modules) -> None:
+    from hiro_channel_sdk.base import ChannelNotSent
+
+    wa, _plugin = modules
+    channel._bridge = _Bridge(offline=wa.WhatsAppNotConnected("offline"))
+    reply = UnifiedMessage(routing=MessageRouting(channel="whatsapp", direction="outbound", sender_id="server",
+                                                  metadata={"wa_msg_id": "WA-1", "wa_chat_jid": "201000000002@s"}),
+                           content=[ContentItem(content_type="text", body="Hello!")])
+    with pytest.raises(ChannelNotSent):
+        asyncio.run(channel.deliver(reply))
+    assert channel._bridge.read == []
 
 
 def test_the_bridge_marks_read_only_what_it_was_told(modules, tmp_path, monkeypatch) -> None:

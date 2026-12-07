@@ -317,6 +317,7 @@ class WhatsAppChannel(ChannelPlugin):
                         error=str(exc))
             raise ChannelNotSent(f"WhatsApp didn't send it: {exc}") from exc
         log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
+        self._read_answered(message)
 
     async def _send_text_message(self, message: UnifiedMessage, jid: str) -> None:
         text = _first_text_body(message.content)
@@ -325,6 +326,7 @@ class WhatsAppChannel(ChannelPlugin):
             return
         await self._bridge.send_text(jid, text)
         log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
+        self._read_answered(message)
 
     async def _send_event(self, message: UnifiedMessage, jid: str) -> None:
         # message.received (the core's tick) marks the message read when Hiro answers it; message.voiced is a voice
@@ -352,10 +354,16 @@ class WhatsAppChannel(ChannelPlugin):
         wa_msg_id = str(message.routing.metadata.get(WA_MSG_ID_METADATA_KEY) or "")
         if not wa_msg_id or self._bridge is None:
             return
-        if event.data.get(EVENT_DATA_ANSWERING, True):
-            self._bridge.mark_read(wa_msg_id)
-        else:
+        # Hiro answers it: blue ticks when its reply is relayed (_read_answered), not now: the turn can still fail
+        # (Ground B, phase 6). One the core reports as missed stays unread.
+        if not event.data.get(EVENT_DATA_ANSWERING, True):
             self._bridge.forget_unread(wa_msg_id)
+
+    def _read_answered(self, message: UnifiedMessage) -> None:
+        """The reply went: the message it answers gets its blue ticks (the reply carries its WhatsApp id)."""
+        wa_msg_id = str(message.routing.metadata.get(WA_MSG_ID_METADATA_KEY) or "")
+        if wa_msg_id and self._bridge is not None:
+            self._bridge.mark_read(wa_msg_id)
 
     async def _hand_again_later(self, msg_id: str) -> None:
         """A message the core answered not kept yet goes again after a moment, while it is still held."""

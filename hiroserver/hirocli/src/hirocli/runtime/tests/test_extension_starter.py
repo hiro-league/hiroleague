@@ -4,12 +4,13 @@ process must start with it off (a reply tagged as a business bot is accepted by 
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from hiro_channel_sdk.constants import ENV_PAIRING_CODE
+from hiro_channel_sdk.constants import ENV_CORE_PID, ENV_PAIRING_CODE
 from hirocli.domain.channel_catalog import channel_env
 from hirocli.domain.channel_config import ChannelConfig
 from hirocli.runtime import extension_starter
@@ -37,6 +38,7 @@ def test_whatsapp_starts_with_the_business_bot_tag_off(tmp_path: Path, monkeypat
     assert env[ENV_PAIRING_CODE] == "the-code"
     assert "the-code" not in cmd  # the code is never on the command line
     assert cmd[cmd.index("--key-dir") + 1] == str(tmp_path / "channels" / "whatsapp")
+    assert env[ENV_CORE_PID] == str(os.getpid())  # the plugin ends with the core (Ground B, phase 6)
 
 
 def test_a_channel_the_catalog_gives_nothing_keeps_the_servers_environment(tmp_path: Path, monkeypatch) -> None:

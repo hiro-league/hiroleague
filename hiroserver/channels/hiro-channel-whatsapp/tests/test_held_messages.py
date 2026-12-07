@@ -116,7 +116,7 @@ def test_a_message_is_held_until_the_cores_tick_says_kept(plugin_module: Any, tm
 
     plugin = asyncio.run(scenario())
     assert _held_ids(tmp_path) == []
-    assert plugin._bridge.read == ["WA-1"]  # kept and answered: blue ticks as before
+    assert plugin._bridge.read == []  # blue ticks wait for the reply
 
 
 def test_a_tick_from_a_core_before_the_kept_field_counts_as_kept(plugin_module: Any, tmp_path: Path) -> None:
