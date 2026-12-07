@@ -226,10 +226,10 @@ def _walk_done(**more) -> dict:
             "site_domain": None, **more}
 
 
-def test_cli_install_from_a_terminal_looks_for_keys_then_runs_itself_through_sudo(linux_as_user, monkeypatch) -> None:
+def test_cli_install_from_a_terminal_runs_itself_through_sudo_then_looks_for_keys(linux_as_user, monkeypatch) -> None:
     """Fixed: the person was told to type it again through sudo, which clears their terminal's variables, so the
-    install's key scan found nothing on Linux and Mac. It looks first, as them, then raises itself; the keys it found
-    are handed over once the run through sudo has made the link."""
+    install's key scan found nothing on Linux and Mac. It raises itself for the install, then looks as them, and hands
+    the keys it found over with the link the run through sudo made."""
     import json
 
     from hirocli.commands import service as cmd
@@ -257,12 +257,39 @@ def test_cli_install_from_a_terminal_looks_for_keys_then_runs_itself_through_sud
     result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
 
     assert result.exit_code == 0, result.output
-    assert order == ["looked", "sudo"]
+    assert order == ["sudo", "looked"]
     assert seen["args"][:5] == [EXE, "service", "install", "--user", "hiro"]
     assert seen["handed"] == (["a key found"], "http://localhost:7001/welcome#code", 7001)
     assert "sudo asks for your password" in result.output
     assert "installed and started" in result.output
     assert not Path(seen["args"][-1]).parent.exists()  # the report's folder is gone
+
+
+def test_cli_install_asks_for_no_keys_when_hiro_has_its_owner(linux_as_user, monkeypatch) -> None:
+    """Fixed: the install asked for keys and said "They wait for setup", then dropped them because Hiro had its owner
+    already (a workspace kept from an earlier install). With no setup link there is nobody to hand them to: no
+    question."""
+    import json
+
+    from hirocli.commands import service as cmd
+    from hirocli.commands.app import app
+
+    def through_sudo(args):
+        report = Path(args[args.index("--report") + 1])
+        report.write_text(json.dumps({"ok": True, "result": _walk_done(admin_port=7001)}), encoding="utf-8")
+        return 0
+
+    def looked(console):
+        raise AssertionError("the install looked for keys nobody can take")
+
+    monkeypatch.setattr(cmd, "_sudo_can_ask", lambda: True)
+    monkeypatch.setattr(cmd, "_through_sudo", through_sudo)
+    monkeypatch.setattr(cmd, "_look_for_keys", looked)
+    monkeypatch.setattr(cmd, "_announce_service_admin", lambda *a, **kw: None)
+    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+
+    assert result.exit_code == 0, result.output
+    assert "installed and started" in result.output
 
 
 def test_cli_install_when_sudo_does_not_run_it(linux_as_user, monkeypatch) -> None:
