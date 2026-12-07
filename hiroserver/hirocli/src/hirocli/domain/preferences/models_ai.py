@@ -25,7 +25,7 @@ import re
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .defaults import ThinkingLevel, pref_field
+from .defaults import ThinkingLevel, daily_limit_field, pref_field
 
 # Fallbacks after the profile itself (contract: "chain ≤ 3 after the profile itself").
 AI_MAX_FALLBACKS = 3
@@ -49,7 +49,7 @@ class AiProfile(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1)
     num_ctx: int | None = Field(default=None, ge=256, description="Local models only")
     instructions: str = Field(default="", max_length=8000, description="Appended to every question")
-    max_cost_day: float | None = Field(default=None, gt=0, description="USD a day (API models)")
+    max_cost_day: float = daily_limit_field()  # a plan tool's calls at its plan's price (PlanPrice)
     max_per_hour: int | None = Field(default=None, ge=1, description="Asks an hour (plan and local models)")
     # Any whole number from 1: the owner sets how many asks a profile may run together.
     at_once: int = Field(default=1, ge=1)
@@ -123,6 +123,27 @@ def ai_fallback_chain(profiles: dict[str, AiProfile], profile_id: str) -> list[s
     return chain
 
 
+class PlanPrice(BaseModel):
+    """What a plan tool's subscription costs a month and what it gives a month at API prices (Ground B, phase 5).
+
+    A plan call is counted at its API price (``ai_calls.estimate``); times ``ratio`` it is real dollars, so a plan
+    profile's daily limit reads like any other profile's, and the admin shows what the plan's use is worth."""
+
+    price_month: float = Field(gt=0, title="Price a month (USD)")
+    worth_month: float = Field(gt=0, title="Worth a month at API prices (USD)")
+
+    @property
+    def ratio(self) -> float:
+        return self.price_month / self.worth_month
+
+
+def default_plan_prices() -> dict[str, PlanPrice]:
+    """Michel's plans (December 7, 2026): Claude at $200 a month gives about $9,000 at API prices; Codex's worth isn't
+    measured yet, so it starts at the same ratio. The owner changes them in the admin."""
+    return {"claude_code": PlanPrice(price_month=200, worth_month=9000),
+            "codex": PlanPrice(price_month=20, worth_month=900)}
+
+
 # Local server kinds with per-server settings (one address each, kept in the credential store).
 AI_LOCAL_SERVER_KINDS: tuple[str, ...] = ("lm_studio", "ollama")
 
@@ -152,9 +173,19 @@ class AiPreferences(BaseModel):
     # "<extension name>" → the folders (absolute paths) its asks may name for a plan tool to read, with a use
     # that declares ``folder``. An extension not listed may name none. Set in the preferences file for now.
     folders: dict[str, list[str]] = pref_field(save_skip=True, default_factory=dict)
+    # Per plan tool (claude_code / codex): its plan's price and worth, so its calls count in real dollars.
+    plans: dict[str, PlanPrice] = pref_field(save_skip=True, default_factory=default_plan_prices)
 
     def local_server(self, kind: str) -> LocalServerSettings:
         return self.local_servers.get(kind) or LocalServerSettings()
+
+    def plan_ratio(self, model_id: str) -> float:
+        """What a dollar at API prices costs on the plan ``model_id`` runs on; 1.0 for any other model."""
+        provider = model_id.partition(":")[0]
+        if provider not in AI_PLAN_PROVIDERS:
+            return 1.0
+        price = self.plans.get(provider) or default_plan_prices()[provider]
+        return price.ratio
 
     @model_validator(mode="after")
     def _validate_links(self) -> "AiPreferences":
@@ -171,6 +202,9 @@ class AiPreferences(BaseModel):
                 raise ValueError(f"AI profile {pid!r} falls back to an unknown profile {profile.fallback!r}")
         for pid in self.profiles:
             _check_chain(self.profiles, pid)
+        for provider in self.plans:
+            if provider not in AI_PLAN_PROVIDERS:
+                raise ValueError(f"ai.plans: {provider!r} isn't a plan tool ({', '.join(AI_PLAN_PROVIDERS)})")
         for kind in self.local_servers:
             if kind not in AI_LOCAL_SERVER_KINDS:
                 raise ValueError(f"ai.local_servers: {kind!r} isn't a local server kind ({', '.join(AI_LOCAL_SERVER_KINDS)})")

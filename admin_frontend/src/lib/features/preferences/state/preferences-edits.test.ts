@@ -34,6 +34,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     llm: {
       chat_profile: null,
       vision_profile: null,
+      stt_max_cost_day: 1,
       default_stt: null,
       http_keepalive_s: 300,
       request_timeout_s: 180,
@@ -92,7 +93,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
           max_tokens: 2048,
           num_ctx: null,
           instructions: '',
-          max_cost_day: null,
+          max_cost_day: 1,
           max_per_hour: null,
           at_once: 1,
           fallback: null,
@@ -101,7 +102,8 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
       },
       uses: {},
       local_servers: {},
-      folders: {}
+      folders: {},
+      plans: {}
     },
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
@@ -222,7 +224,7 @@ describe('editsForSave', () => {
         style_prefix: '',
         style_suffix: '',
         seed: null,
-        max_cost_day: null
+        max_cost_day: 1
       }
     };
     expect(diffEdits(baseline, draft)).toEqual({});

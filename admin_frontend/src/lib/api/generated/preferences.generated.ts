@@ -12,6 +12,10 @@ export type HiroSChat = string | null;
 export type ReadingPictures = string | null;
 export type DefaultSpeechToTextModel = string | null;
 /**
+ * What listening to voice messages may spend a day; past it they aren't heard until midnight.
+ */
+export type SpeechToTextDailyLimitUSD = number;
+/**
  * How long idle HTTPS connections to model providers (OpenAI, DeepSeek) are kept warm before closing. Larger avoids a TLS handshake on the first call of each chat turn (~1s). Effective ceiling is the provider's own idle timeout (~60-240s). Takes effect on server restart.
  */
 export type ProviderConnectionKeepaliveSeconds = number;
@@ -328,9 +332,9 @@ export type StylePrefix = string;
 export type StyleSuffix = string;
 export type Seed = number | null;
 /**
- * USD a day
+ * USD a day; its calls stop until midnight once it is spent
  */
-export type CostPerDayUSD = number | null;
+export type DailyLimitUSD = number;
 export type Name = string;
 /**
  * Catalog id, provider:model
@@ -348,9 +352,9 @@ export type NumCtx = number | null;
  */
 export type Instructions = string;
 /**
- * USD a day (API models)
+ * USD a day; its calls stop until midnight once it is spent
  */
-export type MaxCostDay = number | null;
+export type DailyLimitUSD1 = number;
 /**
  * Asks an hour (plan and local models)
  */
@@ -361,15 +365,17 @@ export type Preset = string | null;
 export type UnloadIdleMin = number;
 export type Context = number;
 export type Batch = number;
+export type PriceAMonthUSD = number;
+export type WorthAMonthAtAPIPricesUSD = number;
 export type Label2 = string;
 export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
 /**
- * USD a day
+ * USD a day; its calls stop until midnight once it is spent
  */
-export type CostPerDayUSD1 = number | null;
+export type DailyLimitUSD2 = number;
 /**
  * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
  */
@@ -381,16 +387,16 @@ export type KeepSpokenClipsUpToMB = number;
 export type Name1 = string;
 export type Model3 = string;
 /**
- * USD a day
+ * USD a day; its calls stop until midnight once it is spent
  */
-export type CostPerDayUSD2 = number | null;
+export type DailyLimitUSD3 = number;
 export type Name2 = string;
 export type Model4 = string;
 export type Device = string | null;
 /**
- * USD a day
+ * USD a day; its calls stop until midnight once it is spent
  */
-export type CostPerDayUSD3 = number | null;
+export type DailyLimitUSD4 = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -426,6 +432,7 @@ export interface LLMPreferences {
   chat_profile: HiroSChat;
   vision_profile: ReadingPictures;
   default_stt: DefaultSpeechToTextModel;
+  stt_max_cost_day: SpeechToTextDailyLimitUSD;
   http_keepalive_s: ProviderConnectionKeepaliveSeconds;
   request_timeout_s: ProviderResponseTimeoutSeconds;
   max_retries: ProviderRetries;
@@ -703,7 +710,7 @@ export interface ImageProfile {
   style_prefix: StylePrefix;
   style_suffix: StyleSuffix;
   seed: Seed;
-  max_cost_day: CostPerDayUSD;
+  max_cost_day: DailyLimitUSD;
 }
 /**
  * ``prefs.ai``: the profiles and which profile each extension use asks.
@@ -713,6 +720,7 @@ export interface AiPreferences {
   uses: Uses;
   local_servers: LocalServers;
   folders: Folders;
+  plans: Plans;
 }
 export interface Profiles {
   [k: string]: AiProfile;
@@ -728,7 +736,7 @@ export interface AiProfile {
   max_tokens: MaxTokens;
   num_ctx: NumCtx;
   instructions: Instructions;
-  max_cost_day: MaxCostDay;
+  max_cost_day: DailyLimitUSD1;
   max_per_hour: MaxPerHour;
   at_once: AtOnce;
   fallback: Fallback;
@@ -751,6 +759,19 @@ export interface LocalServerSettings {
 export interface Folders {
   [k: string]: string[];
 }
+export interface Plans {
+  [k: string]: PlanPrice;
+}
+/**
+ * What a plan tool's subscription costs a month and what it gives a month at API prices (Ground B, phase 5).
+ *
+ * A plan call is counted at its API price (``ai_calls.estimate``); times ``ratio`` it is real dollars, so a plan
+ * profile's daily limit reads like any other profile's, and the admin shows what the plan's use is worth.
+ */
+export interface PlanPrice {
+  price_month: PriceAMonthUSD;
+  worth_month: WorthAMonthAtAPIPricesUSD;
+}
 /**
  * ``prefs.voice``: the voice profiles, which profile each speech use speaks with, and the clip cache.
  */
@@ -772,7 +793,7 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
-  max_cost_day: CostPerDayUSD1;
+  max_cost_day: DailyLimitUSD2;
 }
 export interface Uses1 {
   [k: string]: string | null;
@@ -793,7 +814,7 @@ export interface Profiles2 {
 export interface EmbeddingProfile2 {
   label: Name1;
   model: Model3;
-  max_cost_day: CostPerDayUSD2;
+  max_cost_day: DailyLimitUSD3;
 }
 export interface Uses2 {
   [k: string]: string | null;
@@ -815,7 +836,7 @@ export interface RerankProfile {
   label: Name2;
   model: Model4;
   device: Device;
-  max_cost_day: CostPerDayUSD3;
+  max_cost_day: DailyLimitUSD4;
 }
 export interface Uses3 {
   [k: string]: string | null;

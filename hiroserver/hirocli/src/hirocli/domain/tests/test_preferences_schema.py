@@ -68,7 +68,7 @@ def test_literal_enum_surfaces_on_leaf() -> None:
 
 def test_schema_payload_includes_version_and_fields() -> None:
     payload = workspace_preferences_schema_payload()
-    assert payload["preferences_version"] == 6
+    assert payload["preferences_version"] == 7
     assert "knowledge.chunking.chunk_size" in payload["fields"]
 
 

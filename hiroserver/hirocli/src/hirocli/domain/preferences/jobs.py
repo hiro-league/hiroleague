@@ -19,8 +19,8 @@ chain, so tuning profiles are gone: what used to be "a model setting + a tuning 
 
 An AI profile's limits (``max_cost_day`` / ``max_per_hour``) hold for these jobs as they hold for an app's asks:
 each call is counted under the profile that answered it, and a profile at its limit is passed over for its fallback;
-with none left the job stops until the limit frees (``resolvers.py``, ``services/ai_ask/usage.JobLimits``). A
-profile with no limit set runs the job whatever it spent.
+with none left the job stops until the limit frees (``resolvers.py``, ``services/ai_ask/usage.JobLimits``). Every
+profile has a daily limit (``defaults.daily_limit_field``).
 """
 
 from __future__ import annotations

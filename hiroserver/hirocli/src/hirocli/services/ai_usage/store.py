@@ -65,8 +65,13 @@ class UsageCall:
 @dataclass(frozen=True)
 class ProfileUsage:
     asks_today: int
-    cost_today: float
+    cost_today: float  # billed: API keys
     asks_this_hour: int
+    estimate_today: float = 0.0  # a plan's calls at API prices
+
+    def spent_today(self, plan_ratio: float = 1.0) -> float:
+        """Today's real dollars: the billed cost, plus a plan's calls at its plan's price (``PlanPrice.ratio``)."""
+        return self.cost_today + self.estimate_today * plan_ratio
 
 
 def hour_start(at: datetime) -> datetime:
@@ -170,7 +175,7 @@ def profile_usage(
     ensure_db(workspace_path)
     with sqlite3.connect(str(db_path(workspace_path))) as conn:
         today = conn.execute(
-            "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0) FROM ai_calls "
+            "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0), COALESCE(SUM(estimate), 0.0) FROM ai_calls "
             f"WHERE profile_id = ? AND hour >= ? AND result != 'failed' AND kind IN ({marks})",
             (profile_id, hour_key(local_day_start(now)), *kinds),
         ).fetchone()
@@ -179,7 +184,26 @@ def profile_usage(
             f"WHERE profile_id = ? AND hour = ? AND result != 'failed' AND kind IN ({marks})",
             (profile_id, hour_key(now), *kinds),
         ).fetchone()
-    return ProfileUsage(asks_today=int(today[0]), cost_today=float(today[1]), asks_this_hour=int(hour[0]))
+    return ProfileUsage(
+        asks_today=int(today[0]), cost_today=float(today[1]), asks_this_hour=int(hour[0]), estimate_today=float(today[2])
+    )
+
+
+def local_month_start(now: datetime) -> datetime:
+    """The first moment of the server's local month containing ``now``, as a UTC moment."""
+    return local_day_start(now).astimezone().replace(day=1).astimezone(UTC)
+
+
+def plan_month_worth(workspace_path: Path, provider: str, now: datetime | None = None) -> float:
+    """What a plan tool's calls of this month (the server's local month) would have cost at API prices."""
+    ensure_db(workspace_path)
+    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(estimate), 0.0) FROM ai_calls WHERE billing = 'plan' AND provider = ? AND hour >= ? "
+            "AND result != 'failed'",
+            (provider, hour_key(local_month_start(now or datetime.now(UTC)))),
+        ).fetchone()
+    return float(row[0])
 
 
 def read_rows(workspace_path: Path, start: datetime, end: datetime) -> list[dict[str, Any]]:

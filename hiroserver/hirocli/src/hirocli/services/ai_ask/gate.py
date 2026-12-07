@@ -52,7 +52,7 @@ from pydantic import ConfigDict, PrivateAttr
 from ...domain.credential_store import providers_generation
 from ..ai_usage import store
 from ..ai_usage.store import HIRO_SOURCE, UsageCall
-from .usage import PROFILE_KINDS, has_limits, meter_for, settle_counts_before_reads, why_limited
+from .usage import PROFILE_KINDS, meter_for, settle_counts_before_reads, why_limited
 
 if TYPE_CHECKING:
     from langchain_core.outputs import LLMResult
@@ -136,7 +136,7 @@ def noting_calls() -> Iterator[list[NotedCall]]:
 @dataclass(frozen=True)
 class Payer:
     """What a model or client was built for: the use, and the profile whose limits hold and that it is filed under.
-    ``profile_kind`` is one of ``usage.PROFILE_KINDS``; no profile (speech-to-text) = counted, never limited."""
+    ``profile_kind`` is one of ``usage.PROFILE_KINDS`` (``listen``: speech to text's one limit, ``LISTEN_PAYER``)."""
 
     use: str
     profile_kind: str = "ai"
@@ -165,11 +165,22 @@ class GateLimitReached(RuntimeError):
 # ------------------------------------------------------------------------------------------------- limits
 
 
-def _live_profile(workspace_path: Path, payer: Payer) -> Any:
-    """The payer's profile as the live preferences hold it now (a changed limit holds from the next call)."""
+@dataclass(frozen=True)
+class _ListenLimit:
+    """Speech to text's limit, read like a profile's (it has one model, ``llm.default_stt``, and no profile)."""
+
+    max_cost_day: float
+    label: str = "Speech to text"
+
+
+def _live_profile(workspace_path: Path, payer: Payer) -> tuple[Any, float]:
+    """The payer's profile as the live preferences hold it now (a changed limit holds from the next call), and what
+    a dollar at API prices costs on its plan (1.0 off a plan)."""
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     prefs = preferences_runtime_for(workspace_path).current
+    if payer.profile_kind == "listen":
+        return _ListenLimit(prefs.llm.stt_max_cost_day), 1.0
     profiles: dict[str, Any] = {
         "ai": prefs.ai.profiles,
         "voice": prefs.voice.profiles,
@@ -177,7 +188,9 @@ def _live_profile(workspace_path: Path, payer: Payer) -> Any:
         "rerank": prefs.rerank.profiles,
         "image": prefs.image_profiles,
     }.get(payer.profile_kind, {})
-    return profiles.get(payer.profile_id)
+    profile = profiles.get(payer.profile_id)
+    ratio = prefs.ai.plan_ratio(profile.model) if payer.profile_kind == "ai" and profile is not None else 1.0
+    return profile, ratio
 
 
 # The payers refused now, by (workspace, profile kind, profile id): said once when the refusals start and once when
@@ -191,14 +204,14 @@ def stop_reason(workspace_path: Path, payer: Payer, billing: str) -> str | None:
     if not payer.profile_id or payer.profile_kind not in PROFILE_KINDS or current_spender().turn:
         return None
     try:
-        profile = _live_profile(workspace_path, payer)
-        if profile is None or not has_limits(profile):
+        profile, plan_ratio = _live_profile(workspace_path, payer)
+        if profile is None:
             return None
         seen = meter_for(workspace_path).seen(payer.profile_kind, payer.profile_id)
     except Exception as exc:  # a limit we can't read must not stop the call (as an app's ask); it's logged
         log.error(f"❌ AI usage unreadable — {payer.profile_name or payer.profile_id}", error=str(exc), exc_info=True)
         return None
-    why = why_limited(profile, billing, seen)
+    why = why_limited(profile, billing, seen, plan_ratio=plan_ratio)
     key = (str(workspace_path), payer.profile_kind, payer.profile_id)
     label = getattr(profile, "label", "") or payer.profile_id
     with _REFUSING_LOCK:
@@ -209,7 +222,7 @@ def stop_reason(workspace_path: Path, payer: Payer, billing: str) -> str | None:
                 profile=payer.profile_id,
                 profile_kind=payer.profile_kind,
                 use=payer.use,
-                cost_today=round(seen.cost_today, 4),
+                spent_today=round(seen.spent_today(plan_ratio), 4),
             )
         elif not why and key in _REFUSING:
             _REFUSING.discard(key)

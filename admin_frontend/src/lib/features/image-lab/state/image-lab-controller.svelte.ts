@@ -8,6 +8,7 @@ import {
 import { patchPreferences } from '$lib/api/preferences';
 import { errorMessage } from '$kit/api/client';
 import { Action } from '$kit/state/action.svelte';
+import { DAILY_LIMIT_DEFAULT } from '$lib/catalog/daily-limit';
 import type { ToastKind } from '$kit/ui/toast.svelte';
 import {
   composeImagePrompt,
@@ -139,7 +140,7 @@ export function createImageLabController() {
           style_suffix: styleSuffix,
           seed,
           // The Lab doesn't edit the daily limit: overwriting a recipe keeps the one it has.
-          max_cost_day: profiles[id]?.max_cost_day ?? null
+          max_cost_day: profiles[id]?.max_cost_day ?? DAILY_LIMIT_DEFAULT
         }
       });
       notify('success', `Saved recipe "${id}".`);

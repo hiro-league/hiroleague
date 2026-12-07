@@ -12,6 +12,8 @@
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import SliderField from '$kit/ui/slider-field.svelte';
+  import DailyLimitField from '$lib/catalog/DailyLimitField.svelte';
+  import { dailyLimitProblem } from '$lib/catalog/daily-limit';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import AiProfileTryIt from './AiProfileTryIt.svelte';
   import type { AiController } from './ai-controller.svelte';
@@ -126,11 +128,16 @@
 
         <Section title="Budget">
           <div class="grid items-start gap-3 sm:grid-cols-2">
-            {#if kind === 'api'}
-              <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, the fallback asks. Empty = no limit.">
-                <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={ai.draft.budget.costPerDay} />
-              </Field>
-            {:else}
+            <DailyLimitField
+              id="{uid}-cost"
+              bind:value={ai.draft.budget.costPerDay}
+              hint={kind === 'plan'
+                ? "At your plan's price (Providers). Past it, the fallback asks."
+                : kind === 'local'
+                  ? 'A model on this machine is free.'
+                  : 'Past it, the fallback asks.'}
+            />
+            {#if kind !== 'api'}
               <Field
                 label="Questions per hour"
                 for="{uid}-per-hour"
@@ -185,7 +192,7 @@
     <Dialog.Footer>
       <Button variant="outline" onclick={() => ai.closeEditor()}>Cancel</Button>
       <Button
-        disabled={ai.saving || !d.name.trim() || !d.model || !!ai.draftCheck.message}
+        disabled={ai.saving || !d.name.trim() || !d.model || !!dailyLimitProblem(d.budget.costPerDay) || !!ai.draftCheck.message}
         onclick={() => void ai.saveProfile()}
       >
         {ai.saving ? 'Saving…' : 'Save'}

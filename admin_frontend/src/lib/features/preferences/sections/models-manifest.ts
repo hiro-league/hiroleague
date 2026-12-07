@@ -39,6 +39,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             // Profiles), replacing the default chat / TTS models and the default tuning profile.
             { kind: 'aiProfile', path: 'llm.chat_profile' },
             { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
+            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
+            { kind: 'number', path: 'llm.stt_max_cost_day' },
             { kind: 'aiProfile', path: 'llm.vision_profile' },
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.

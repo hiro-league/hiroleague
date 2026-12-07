@@ -3,7 +3,7 @@
     "path": "version",
     "nullable": false,
     "type": "integer",
-    "default": 6,
+    "default": 7,
     "title": "Version",
     "readOnly": true
   },
@@ -32,6 +32,15 @@
     "default": null,
     "title": "Default speech-to-text model",
     "model_kind": "stt"
+  },
+  "llm.stt_max_cost_day": {
+    "path": "llm.stt_max_cost_day",
+    "nullable": false,
+    "type": "number",
+    "default": 1.0,
+    "step": 0.25,
+    "title": "Speech to text: daily limit (USD)",
+    "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight."
   },
   "llm.http_keepalive_s": {
     "path": "llm.http_keepalive_s",
@@ -1044,6 +1053,13 @@
     "nullable": false,
     "type": "object",
     "title": "Folders",
+    "preferencesSaveSkip": true
+  },
+  "ai.plans": {
+    "path": "ai.plans",
+    "nullable": false,
+    "type": "object",
+    "title": "Plans",
     "preferencesSaveSkip": true
   },
   "voice.profiles": {
