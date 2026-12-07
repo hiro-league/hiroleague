@@ -36,35 +36,34 @@ def insert_attachment(
     duration_ms: int | None = None,
     metadata: dict[str, Any] | None = None,
     created_at: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> int:
-    """Insert a tracked attachment row and return its integer PK."""
-    ensure_data_db(workspace_path)
+    """Insert a tracked attachment row and return its integer PK. With ``conn``, inside the caller's save (committed
+    with it)."""
     ts = created_at or utc_iso(utc_now())
     meta_json = json.dumps(metadata or {}, ensure_ascii=False, separators=(",", ":"))
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
-        cursor = conn.execute(
+    if conn is not None:
+        return _insert(conn, (message_pk, slot_index, content_type, blob_id, media_type, size, media_path, filename,
+                              duration_ms, meta_json, ts))
+    ensure_data_db(workspace_path)
+    with sqlite3.connect(str(data_db_path(workspace_path))) as own:
+        row_id = _insert(own, (message_pk, slot_index, content_type, blob_id, media_type, size, media_path, filename,
+                               duration_ms, meta_json, ts))
+        own.commit()
+        return row_id
+
+
+def _insert(conn: sqlite3.Connection, values: tuple[Any, ...]) -> int:
+    cursor = conn.execute(
             """
             INSERT INTO message_attachments
                 (message_pk, slot_index, content_type, blob_id, media_type, size,
                  media_path, filename, duration_ms, metadata, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                message_pk,
-                slot_index,
-                content_type,
-                blob_id,
-                media_type,
-                size,
-                media_path,
-                filename,
-                duration_ms,
-                meta_json,
-                ts,
-            ),
+            values,
         )
-        conn.commit()
-        return cursor.lastrowid  # type: ignore[return-value]
+    return cursor.lastrowid  # type: ignore[return-value]
 
 
 def update_attachment_metadata(

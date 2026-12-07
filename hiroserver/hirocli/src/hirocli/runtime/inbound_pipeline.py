@@ -64,6 +64,9 @@ log = Logger.get("INBOUND")
 
 # What saving a message gives when a message with its id is kept already (_keep)
 _ALREADY_KEPT = object()
+# Messages saved at once, across every sender's lane (Ground B, phase 6): the lanes run side by side, and data.db has
+# one writer at a time.
+SAVING_AT_ONCE = 4
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
 
@@ -93,6 +96,7 @@ class InboundPipeline:
         self._emit = emit_outbound
         self._request_handler = request_handler
         self._event_handler = event_handler
+        self._saving = asyncio.Semaphore(SAVING_AT_ONCE)
 
     def _routing_tag(self, msg: UnifiedMessage) -> str:
         return f"{comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}"
@@ -149,10 +153,12 @@ class InboundPipeline:
                 # Kept first, then the tick: the tick meant "delivered" while the row was written only at the turn's
                 # ingest, so a turn that failed or a restart in between lost a message the device showed delivered
                 # (the architecture review of December 1, 2026). The tick still comes before the graph starts.
-                inbound_pk = await self._keep(msg)
-                # The tick says whether Hiro will answer: one sent too long ago is kept and reported as missed
+                async with self._saving:
+                    inbound_pk = await self._keep(msg)
+                # The tick says whether Hiro will answer (one sent too long ago is kept and reported as missed) and
+                # whether the message is kept (Ground B, phase 6: WhatsApp offers one not kept again)
                 answering = within_window(msg, self._answer_window_min())
-                await self._emit(EnvelopeFactory.ack_event(msg, answering=answering))
+                await self._emit(EnvelopeFactory.ack_event(msg, answering=answering, kept=inbound_pk is not None))
                 log.fineinfo(
                     f"{LOG_IN} message acked — {self._routing_tag(msg)}",
                     **comm_extras(msg, channel=msg.routing.channel),

@@ -383,6 +383,9 @@ EVENT_TYPE_MESSAGE_RECEIVED: str = "message.received"          # server acknowle
 # message.received's data: whether Hiro will answer the message (false: sent too long ago, it is kept and reported as
 # missed). The WhatsApp channel marks a message read (blue ticks) only when it is answered.
 EVENT_DATA_ANSWERING: str = "answering"
+# message.received's data: whether the core kept the message (false: it couldn't save it, or the sender's lane was full:
+# "not kept yet"). A channel that holds its messages (WhatsApp) offers one not kept again; absent means kept.
+EVENT_DATA_KEPT: str = "kept"
 EVENT_TYPE_MESSAGE_TRANSCRIBED: str = "message.transcribed"    # transcript is ready for a voice message (audio → text modality mirror)
 EVENT_TYPE_MESSAGE_VOICED: str = "message.voiced"              # spoken audio of a text reply (text → audio modality mirror)
 EVENT_TYPE_MESSAGE_CONTENT_ADDED: str = "message.content_added"  # new supplementary content attached to a message (photos, docs, etc.)

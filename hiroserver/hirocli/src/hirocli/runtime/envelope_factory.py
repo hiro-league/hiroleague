@@ -15,6 +15,7 @@ from hiro_channel_sdk.constants import (
     CONTENT_TYPE_FILE,
     CONTENT_TYPE_JSON,
     EVENT_DATA_ANSWERING,
+    EVENT_DATA_KEPT,
     EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_RESOURCE_CHANGED,
     EVENT_TYPE_MESSAGE_TRANSCRIBED,
@@ -93,9 +94,10 @@ class EnvelopeFactory:
     """Builders for the server-originated UnifiedMessage shapes used by the runtime."""
 
     @staticmethod
-    def ack_event(origin: UnifiedMessage, *, answering: bool = True) -> UnifiedMessage:
+    def ack_event(origin: UnifiedMessage, *, answering: bool = True, kept: bool = True) -> UnifiedMessage:
         """A ``message.received`` event acknowledging an inbound ``message``; ``answering`` says whether Hiro will
-        answer it (a message sent too long ago is kept and reported as missed)."""
+        answer it (a message sent too long ago is kept and reported as missed), ``kept`` whether the core kept it
+        (Ground B, phase 6: a channel that holds its messages offers one not kept again)."""
         # Carry text / transcript preview on routing.metadata so outbound log_scope matches the user-visible message.
         _ack_meta = dict(origin.routing.metadata or {})
         _pv_ack = message_text_preview_from_content(origin)
@@ -116,7 +118,7 @@ class EnvelopeFactory:
             event=EventPayload(
                 type=EVENT_TYPE_MESSAGE_RECEIVED,
                 ref_id=origin.routing.id,
-                data={EVENT_DATA_ANSWERING: answering},
+                data={EVENT_DATA_ANSWERING: answering, EVENT_DATA_KEPT: kept},
             ),
         )
 

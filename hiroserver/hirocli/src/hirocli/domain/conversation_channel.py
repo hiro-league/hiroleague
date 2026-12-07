@@ -213,16 +213,18 @@ def update_last_message_at(
     workspace_path: Path,
     channel_id: int,
     ts: str | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> None:
-    """Stamp last_message_at on a channel row (defaults to now)."""
-    ensure_data_db(workspace_path)
+    """Stamp last_message_at on a channel row (defaults to now). With ``conn``, inside the caller's save (committed
+    with it)."""
     timestamp = ts or utc_iso(utc_now())
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
-        conn.execute(
-            "UPDATE channels SET last_message_at = ? WHERE id = ?",
-            (timestamp, channel_id),
-        )
-        conn.commit()
+    if conn is not None:
+        conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
+        return
+    ensure_data_db(workspace_path)
+    with sqlite3.connect(str(data_db_path(workspace_path))) as own:
+        own.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
+        own.commit()
 
 
 def create_channel(

@@ -128,10 +128,12 @@ from ..domain.extensions import (
     touch_paired_extension,
 )
 from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
+from .envelope_factory import EnvelopeFactory
 from .extension_starter import ExtensionStarter
 from .outbound_sink import NOT_CONNECTED, NOT_SENT, REFUSED, TAKEN, UNSURE
 from .part_health import BACK_AFTER_S, RestartWaits, Restarts
 from .request_handler import CALLER_CHANNEL, CALLER_EXTENSION, RequestHandler
+from .sender_lanes import SenderLanes
 
 if TYPE_CHECKING:
     from ..domain.channel_config import ChannelConfig
@@ -219,6 +221,7 @@ class ExtensionManager:
         self._pending: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
         self._events: dict[str, _EventRoute] = {}
         self._on_chat: ChatHandler | None = None
+        self._lanes = SenderLanes()
         # The codes this manager made for the extensions it starts, by name: each works once, for that name only.
         self._start_codes: dict[str, str] = {}
         self._wrong_codes = 0
@@ -1052,8 +1055,13 @@ class ExtensionManager:
             return
         if msg.routing.channel != EXTENSION_CHANNEL:
             if conn.relays_chat:
-                # Someone else's frame, relayed in order: awaited here (a stream's chunks, a file's parts).
-                await self._relay_in(conn, data, msg)
+                # Someone else's frame, in its sender's lane: in order with the sender's others (a stream's chunks, a
+                # file's parts), while the connection reads on. Awaited here, one slow save held up every other
+                # sender's frames on the connection: every phone, on the devices gateway (Ground B, phase 6).
+                sender = f"{msg.routing.sender_id or 'unknown'} on {conn.name}"
+                if not self._lanes.enter(sender, self._relay_in(conn, data, msg),
+                                         name=f"relay-{conn.name}-{msg.routing.id}"):
+                    await self._not_kept_yet(conn, msg)
                 return
             log.warning(
                 f"⚠️ Frame for someone else from an extension that may not relay chat — kept as its own · {conn.name}",
@@ -1102,6 +1110,17 @@ class ExtensionManager:
                 self._run_event_handler(route.handler, conn, event_type, data),
                 name=f"extension-event-{event_type}",
             )
+
+    async def _not_kept_yet(self, conn: _Connection, msg: UnifiedMessage) -> None:
+        """A frame its sender's full lane refused. A chat message's tick says it isn't kept, and WhatsApp offers it
+        again; a phone gets no tick, and sends it again by itself (it takes any tick as delivered). Any other frame is
+        dropped: its sender asks again."""
+        if msg.message_type != MESSAGE_TYPE_MESSAGE or conn.name == MANDATORY_CHANNEL_NAME:
+            return
+        try:
+            await self._send_to(conn, EnvelopeFactory.ack_event(msg, answering=False, kept=False))
+        except ConnectionClosed:
+            log.info(f"🔌 Couldn't answer not kept yet, connection closed — {conn.name}", msg_id=msg.routing.id)
 
     async def _relay_in(self, conn: _Connection, data: dict[str, Any], msg: UnifiedMessage) -> None:
         """A frame a channel plugin relays for someone else: to chat (the communication manager), as a step of the

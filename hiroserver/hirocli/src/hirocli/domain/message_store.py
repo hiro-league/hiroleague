@@ -136,6 +136,9 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         created_at=None,
     )
 
+    # A message's attachments and its chat's last time go in one save (Ground B, phase 6): a save each held the
+    # sender's lane, and the tick, longer
+    attachments: list[dict[str, Any]] = []
     for slot_index, item in enumerate(msg.content):
         if item.content_type != CONTENT_TYPE_AUDIO:
             continue
@@ -187,29 +190,26 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         transcript = item.metadata.get("description")
         if isinstance(transcript, str):
             attachment_metadata["transcript"] = transcript
-        insert_attachment(
-            workspace_path,
-            message_pk=message_pk,
-            slot_index=slot_index,
-            content_type=item.content_type,
-            blob_id=blob_id,
-            media_type=mime,
-            size=size,
-            media_path=media_path,
-            filename=abs_path.name,
-            duration_ms=duration_ms,
-            metadata=attachment_metadata,
-        )
+        attachments.append({
+            "message_pk": message_pk, "slot_index": slot_index, "content_type": item.content_type,
+            "blob_id": blob_id, "media_type": mime, "size": size, "media_path": media_path,
+            "filename": abs_path.name, "duration_ms": duration_ms, "metadata": attachment_metadata,
+        })
+
+    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+        for attachment in attachments:
+            insert_attachment(workspace_path, conn=conn, **attachment)
+        update_last_message_at(workspace_path, channel_id, conn=conn)
+        conn.commit()
+    for attachment in attachments:
         log.info(
             "⬇️ Audio attachment stored — inbound · audio",
-            blob_id=blob_id,
-            size=size,
-            duration_ms=duration_ms,
-            slot_index=slot_index,
+            blob_id=attachment["blob_id"],
+            size=attachment["size"],
+            duration_ms=attachment["duration_ms"],
+            slot_index=attachment["slot_index"],
             msg_id=msg.routing.id,
         )
-
-    update_last_message_at(workspace_path, channel_id)
     return message_pk
 
 
