@@ -366,3 +366,32 @@ async def test_delivery_keeps_a_whatsapp_copy_that_couldnt_go_waiting(ws: Simple
     assert await Delivery(ctx, emit).deliver(event) == SENT  # the core's chat kept it
     row = reply_delivery.by_external_id(ws.path, "reminder:9:x")
     assert row is not None and (row.state, row.channel, row.to) == (reply_delivery.WAITING, "whatsapp", "201000000000")
+
+
+async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
+        ws: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The start's sweep sent the notice when Hiro was ready, while WhatsApp, starting beside it, wasn't: it was lost
+    from hirocli.runtime import missed_messages
+    from hirocli.runtime.missed_messages import MissedMessages
+
+    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 0.01)
+    sink = _Sink(connected=False)
+    pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
+    held = _inbound(ws.general, msg_id="wa:old")
+    held.routing.timestamp = utc_now() - timedelta(hours=3)
+    pk = await persist_inbound(ws.path, held)
+    notices = MissedMessages(_ctx(ws.path), pipeline.enqueue)  # type: ignore[arg-type]
+    await notices.miss(held, pk)
+    for _ in range(200):
+        if not [t for t in asyncio.all_tasks() if t.get_name().startswith("missed-notice-")]:
+            break
+        await asyncio.sleep(0.01)
+    await _drain(pipeline)
+    [row] = reply_delivery.waiting_on(ws.path, "whatsapp")
+    assert row.body.startswith("I missed your message") and sink.handed == []
+
+    sink.connected = True
+    pipeline.take_waiting("whatsapp")
+    await _drain(pipeline)
+    assert reply_delivery.by_external_id(ws.path, row.external_id).state == reply_delivery.SENT  # type: ignore[union-attr]
+    assert sink.handed[0]["content"][0]["body"] == row.body

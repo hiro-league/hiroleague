@@ -135,12 +135,13 @@ async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(
 async def test_the_waiting_copy_goes_when_quiet_hours_end(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _owner(ws)
     notices, channels, _frames = _setup(ws, _quiet_now(), monkeypatch)
-    soon = utc_now() + timedelta(milliseconds=50)
+    # Long enough that the notice is delivered before quiet hours end, even under the check's parallel load
+    soon = utc_now() + timedelta(seconds=1)
     monkeypatch.setattr(permission_gate, "quiet_until", lambda now, a, b: soon if now < soon else None)
 
     assert await notices.send("gateway", "down", 60) == SENT
     assert channels.calls == []
-    for _ in range(100):
+    for _ in range(500):
         if channels.calls:
             break
         await asyncio.sleep(0.01)

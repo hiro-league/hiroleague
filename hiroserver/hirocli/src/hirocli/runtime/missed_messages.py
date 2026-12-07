@@ -6,6 +6,10 @@ marked failed, and not run (no paid call). So is a message a stop cut off before
 sweep at the next start. Each conversation then gets one notice listing what was missed; the person sends again what
 they still need. A conversation's misses that arrive together (WhatsApp hands its held messages over in a burst) make
 one notice.
+
+The notice is saved waiting on its channel (Ground B, phase 6: the start's sweep sent it when Hiro was ready, while
+WhatsApp, starting beside it, often wasn't, and it was lost): its channel's send line hands it over when the channel
+is connected, or takes it when the channel signs in, inside the answer window counted from when it was saved.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
+from ..domain import reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, resolve_chat_channel_from_metadata
 from ..domain.message_store import (
     COMPLETED,
@@ -159,7 +164,9 @@ class MissedMessages:
             sender_id="server",
             content_type="text",
             body=words,
-            metadata={"notice": MISSED},
+            # Waiting on its channel, and the message it answers, so its send line can send it again
+            metadata={"notice": MISSED, "in_reply_to": group.last.routing.id,
+                      **reply_delivery.waiting(group.last.routing.channel)},
         )
         await self._emit(reply)
         log.info(
