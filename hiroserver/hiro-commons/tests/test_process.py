@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from hiro_commons import process
 
@@ -69,3 +73,65 @@ def test_another_accounts_process_is_running(monkeypatch) -> None:
     assert process.is_running(10)
     assert process.is_running(11)
     assert not process.is_running(12)
+
+
+# A plugin's process record carries its start time (Ground B, phase 6): a number reused after a power cut is never
+# acted on, and the core never ends itself or its own group.
+
+
+def test_a_plugins_record_carries_its_start_time(tmp_path: Path) -> None:
+    process.write_channel_pid(tmp_path, "whatsapp", os.getpid())
+
+    pid, create_time = process.read_channel_record(tmp_path, "whatsapp")
+    assert pid == os.getpid()
+    assert create_time is not None
+    assert process.running_channel_pid(tmp_path, "whatsapp") == os.getpid()
+
+
+def test_a_record_with_a_number_alone_is_not_the_cores_and_goes(tmp_path: Path) -> None:
+    # An older core's record, or one left by a power cut: the number may name any process now
+    target = process.channel_pid_file(tmp_path, "whatsapp")
+    target.parent.mkdir(parents=True)
+    target.write_text(str(os.getpid()), encoding="utf-8")
+
+    assert process.running_channel_pid(tmp_path, "whatsapp") is None
+    assert not target.exists()
+
+
+def test_a_number_reused_by_another_process_is_left_alone(tmp_path: Path) -> None:
+    target = process.channel_pid_file(tmp_path, "whatsapp")
+    target.parent.mkdir(parents=True)
+    target.write_text(f"{os.getpid()}\n12345.0", encoding="utf-8")  # this number, another process's start time
+
+    assert process.running_channel_pid(tmp_path, "whatsapp") is None
+    assert not target.exists()
+
+
+def test_the_core_never_ends_itself(monkeypatch) -> None:
+    sent: list[object] = []
+    warned: list[str] = []
+    # The structlog proxy writes through stdlib logging only once set up: read its warning where it is made
+    monkeypatch.setattr(process, "log", SimpleNamespace(warning=lambda words, **_: warned.append(words)))
+    monkeypatch.setattr(process.subprocess, "run", lambda *a, **k: sent.append(a))
+    monkeypatch.setattr(process.os, "kill", lambda *a: sent.append(a))
+    if sys.platform != "win32":
+        monkeypatch.setattr(process.os, "killpg", lambda *a: sent.append(a))
+
+    assert not process.kill_process(os.getpid(), include_tree=True)
+    assert sent == []
+    assert warned and "core's own group" in warned[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a process group is POSIX's")
+def test_a_reused_number_in_the_cores_own_group_is_never_signalled(monkeypatch) -> None:
+    # After a power cut the record's number belonged to a process in the core's own group: ending "its group" ended
+    # the core
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])  # same group as this test
+    try:
+        assert process.is_own_group(child.pid)
+        assert not process.kill_process(child.pid, include_tree=True)
+        assert child.poll() is None
+        assert not process.end_group(os.getpgrp())
+    finally:
+        child.kill()
+        child.wait()

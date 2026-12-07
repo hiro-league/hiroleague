@@ -281,6 +281,39 @@ def read_running_pid(base_path: Path, pid_filename: str) -> int | None:
     return None
 
 
+def is_own_group(pid: int) -> bool:
+    """True when `pid` is this process or sits in this process's own group (POSIX): a process the core must never
+    signal as a group. A plugin and the gateway lead groups of their own (``start_new_session``), so a recorded number
+    that lands in the core's group is a number reused after a power cut, never a plugin. Always False on Windows."""
+    if pid == os.getpid():
+        return True
+    if sys.platform == "win32":
+        return False
+    try:
+        return os.getpgid(pid) == os.getpgrp()
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def end_group(pgid: int) -> bool:
+    """End a POSIX process group by its id (the pid of the process that leads it): every process still in it, even once
+    its leader is gone (a launcher that died leaves the real plugin in the group). Never the core's own group. Returns
+    True when the signal was sent; nothing on Windows (a job holds the tree there)."""
+    if sys.platform == "win32":
+        return False
+    if pgid == os.getpgrp():
+        log.warning("⚠️ Refused to end the core's own process group", pgid=pgid)
+        return False
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:  # the whole group is gone already
+        return False
+    except PermissionError as exc:
+        log.warning("⚠️ Could not end a process group", pgid=pgid, error=str(exc))
+        return False
+    return True
+
+
 def kill_process(pid: int, *, include_tree: bool = False) -> bool:
     """Send termination signal. Returns True if the signal was sent.
 
@@ -288,7 +321,13 @@ def kill_process(pid: int, *, include_tree: bool = False) -> bool:
     processes — e.g. a channel plugin spawned via ``uv run`` where ``pid`` is the
     ``uv`` launcher and the real plugin is its child: signalling only the launcher
     would orphan the plugin (it keeps its network connections alive).
+
+    Never the core itself, nor (POSIX) a process in the core's own group: a fix, a number reused after a power cut
+    once pointed the group's end at the core's own group, and the core ended itself.
     """
+    if is_own_group(pid):
+        log.warning("⚠️ Refused to end a process in the core's own group: its number was reused", pid=pid)
+        return False
     try:
         if sys.platform == "win32":
             args = ["taskkill", "/PID", str(pid), "/F"]
@@ -313,19 +352,32 @@ def kill_process(pid: int, *, include_tree: bool = False) -> bool:
 
 
 def write_channel_pid(base_path: Path, channel_name: str, pid: int) -> None:
+    """A plugin's process record: its number, then its start time, as the server's own record (write_pid). A fix: a
+    number alone, read after a power cut, could name whatever process the system gave that number since."""
+    create_time = _proc_create_time(pid)
+    payload = str(pid) if create_time is None else f"{pid}\n{create_time}"
     target = channel_pid_file(base_path, channel_name)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(str(pid), encoding="utf-8")
+    target.write_text(payload, encoding="utf-8")
 
 
-def read_channel_pid(base_path: Path, channel_name: str) -> int | None:
+def read_channel_record(base_path: Path, channel_name: str) -> tuple[int | None, float | None]:
+    """A plugin's process record: ``(pid, start time)``; the start time is None for a record with a number alone."""
     target = channel_pid_file(base_path, channel_name)
-    if not target.exists():
+    return read_pid_record(target.parent, target.name)
+
+
+def running_channel_pid(base_path: Path, channel_name: str) -> int | None:
+    """The recorded plugin's pid, only when that very process still runs: its start time matches the record's. A
+    record with a number alone (an older core's, or one whose start time couldn't be read) is not the core's: it is
+    removed, never acted on; a plugin left from then is still found by its key folder at the start's sweep."""
+    pid, create_time = read_channel_record(base_path, channel_name)
+    if pid is None:
         return None
-    try:
-        return int(target.read_text(encoding="utf-8").strip())
-    except (ValueError, OSError):
-        return None
+    if create_time is not None and is_running(pid, create_time):
+        return pid
+    remove_channel_pid(base_path, channel_name)
+    return None
 
 
 def remove_channel_pid(base_path: Path, channel_name: str) -> None:

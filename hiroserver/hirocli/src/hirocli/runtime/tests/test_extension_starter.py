@@ -58,3 +58,25 @@ def test_a_plugin_of_this_workspace_is_found_by_its_key_dir(tmp_path: Path) -> N
         (6, ["notepad.exe"]),
     ])
     assert found == ([1, 2] if sys.platform == "win32" else [1])
+
+
+def test_a_number_reused_after_a_power_cut_is_never_ended(tmp_path: Path, monkeypatch) -> None:
+    # Ground B, phase 6: the record held a number alone, and the start ended whatever process had it now
+    import os
+
+    from hiro_commons.process import channel_pid_file
+
+    ended: list[int] = []
+    monkeypatch.setattr(extension_starter, "kill_process", lambda pid, **_: ended.append(pid))
+    record = channel_pid_file(tmp_path, "whatsapp")
+    record.parent.mkdir(parents=True)
+    ctx = SimpleNamespace(workspace_path=tmp_path)
+    starter = ExtensionStarter(ctx, "ws://127.0.0.1:1")  # type: ignore[arg-type]
+
+    record.write_text(str(os.getpid()), encoding="utf-8")  # a number alone
+    starter.kill_previous("whatsapp")
+    record.write_text(f"{os.getpid()}\n12345.0", encoding="utf-8")  # another process's start time
+    starter.terminate("whatsapp")
+
+    assert ended == []
+    assert not record.exists()

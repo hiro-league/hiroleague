@@ -9,8 +9,10 @@ Signing in, settings and frames are the manager's (extension_manager.py).
 A plugin is a tree of processes: from a source checkout ``uv``, then a venv's launcher, then the real Python; installed,
 an entry point's ``.exe``, then Python. Windows keeps only a parent pid, so once a launcher in the middle ends its
 children can't be found from here. So a plugin is always ended as a tree, while the tree is whole; on Windows each is
-held in a job that ends it with the server, however the server ends (a forced kill included); and the first start
-ends any plugin of this workspace an earlier server left running, found by its ``--key-dir``.
+held in a job that ends it with the server, however the server ends (a forced kill included); on Linux and macOS its
+whole process group is ended, even once its launcher is gone; and the first start ends any plugin of this workspace an
+earlier server left running, found by its ``--key-dir``. Its process record carries its start time: a number reused
+since is never ended.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import psutil
 from hiro_channel_sdk.constants import ENV_PAIRING_CODE
 from hiro_commons import logging_foundation
 from hiro_commons.log import Logger
-from hiro_commons.process import is_running, kill_process, read_channel_pid, remove_channel_pid, write_channel_pid
+from hiro_commons.process import kill_process, remove_channel_pid, running_channel_pid, write_channel_pid
 from hiro_commons.process_job import ProcessJob
 
 from ..domain.channel_catalog import channel_env
@@ -71,7 +73,9 @@ def _start_process(
         # Held at once: a launcher starts its child only after loading, and what it starts then joins the job.
         job.hold(proc.pid)
         return proc, job
-    return subprocess.Popen(cmd, start_new_session=True, close_fds=True, stdout=target, stderr=target, env=env), job
+    proc = subprocess.Popen(cmd, start_new_session=True, close_fds=True, stdout=target, stderr=target, env=env)
+    job.hold(proc.pid)  # its process group: ended whole, even once the launcher that leads it is gone
+    return proc, job
 
 
 def _same_path(a: str, b: Path) -> bool:
@@ -169,12 +173,13 @@ class ExtensionStarter:
         self._close_output(name)
 
     def kill_previous(self, name: str) -> None:
-        pid = read_channel_pid(self._ctx.workspace_path, name)
+        """End the plugin's previous process by its record, only when its number and start time still match: a number
+        reused since (a power cut) is left alone."""
+        pid = running_channel_pid(self._ctx.workspace_path, name)
         if pid is None:
             return
-        if is_running(pid):
-            log.info(f"Stopping the extension's previous process — {name}", pid=pid)
-            kill_process(pid, include_tree=True)
+        log.info(f"Stopping the extension's previous process — {name}", pid=pid)
+        kill_process(pid, include_tree=True)
         remove_channel_pid(self._ctx.workspace_path, name)
 
     def end_leftovers(self) -> None:
@@ -197,8 +202,8 @@ class ExtensionStarter:
         """End a plugin's process tree: the one this server started, then any by its recorded pid (a previous
         server's)."""
         self._end(name, at_shutdown=False)
-        pid = read_channel_pid(self._ctx.workspace_path, name)
-        if pid is not None and is_running(pid):
+        pid = running_channel_pid(self._ctx.workspace_path, name)
+        if pid is not None:
             kill_process(pid, include_tree=True)
         remove_channel_pid(self._ctx.workspace_path, name)
         self._close_output(name)

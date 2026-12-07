@@ -21,7 +21,7 @@ from hiro_commons.constants.network import DEFAULT_LOCALHOST
 from hiro_commons.constants.storage import RUN_DIR
 from hiro_commons.keys import public_key_to_b64
 from hiro_commons.log import Logger
-from hiro_commons.process import is_running, kill_process, read_pid, remove_pid, write_pid
+from hiro_commons.process import kill_process, read_running_pid, remove_pid, write_pid
 from hiro_commons.process_job import ProcessJob
 
 from hirocli.domain.features import feature_active
@@ -66,7 +66,9 @@ def _start(cmd: list[str], out: IO[str] | None) -> tuple[subprocess.Popen[bytes]
         )
         job.hold(proc.pid)
         return proc, job
-    return subprocess.Popen(cmd, start_new_session=True, close_fds=True, stdout=target, stderr=target), job
+    proc = subprocess.Popen(cmd, start_new_session=True, close_fds=True, stdout=target, stderr=target)
+    job.hold(proc.pid)  # its process group: ended whole, even once the launcher that leads it is gone
+    return proc, job
 
 
 class BuiltinGateway:
@@ -156,8 +158,9 @@ class BuiltinGateway:
 
     def _stop_previous(self) -> None:
         """A gateway left by a server that ended without stopping it would hold the port: stop it first."""
-        pid = read_pid(self._ctx.workspace_path, PID_FILENAME)
-        if pid is not None and is_running(pid):
+        # Only when its number and start time still match: a number reused since (a power cut) is left alone.
+        pid = read_running_pid(self._ctx.workspace_path, PID_FILENAME)
+        if pid is not None:
             log.info("Stopping a gateway left by the last run", pid=pid)
             kill_process(pid, include_tree=True)
         remove_pid(self._ctx.workspace_path, PID_FILENAME)
