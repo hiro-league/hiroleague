@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 
 from hiro_commons.constants.storage import CHANNEL_PHOTOS_DIR
+from hiro_commons.sqlite import opened
 from PIL import Image
 
 from hirocli.domain.character import packaged_default_character_photo_path
@@ -73,14 +74,13 @@ def write_channel_thumbnail_from_file(workspace_path: Path, channel_id: int, sou
 
 def seed_min_id_channel_thumbnail_if_missing(workspace_path: Path) -> None:
     """On workspace init, stamp the smallest channel id row with ``photo_512.webp``."""
-    import sqlite3
 
     from hirocli.domain.data_store import data_db_path
 
     db_path = data_db_path(workspace_path)
     if not db_path.is_file():
         return
-    with sqlite3.connect(str(db_path)) as conn:
+    with opened(str(db_path)) as conn:
         row = conn.execute("SELECT MIN(id) FROM channels").fetchone()
         if row is None or row[0] is None:
             return

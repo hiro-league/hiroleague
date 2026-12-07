@@ -27,8 +27,10 @@ import time
 from pathlib import Path
 
 from hiro_commons.constants.storage import DATA_DB_FILENAME, DB_DIR, WORKSPACE_DB_FILENAME
+from hiro_commons.sqlite import opened
 from hiro_memory.graph.constants import KUZU_DB_FILENAME
 from hiro_memory.knowledge.catalog_store import CatalogStore
+
 from hirocli.services.knowledge.constants import DB_FILENAME as KNOWLEDGE_DB_FILENAME
 from hirocli.services.knowledge.constants import QDRANT_DIR
 
@@ -37,12 +39,9 @@ SQLITE_FILES = (WORKSPACE_DB_FILENAME, DATA_DB_FILENAME, KNOWLEDGE_DB_FILENAME)
 
 def table_rows(db: Path) -> dict[str, int]:
     """Each table's rows in one SQLite file."""
-    con = sqlite3.connect(db)
-    try:
+    with opened(db) as con:
         tables = [t for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
         return {t: con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0] for t in tables}
-    finally:
-        con.close()
 
 
 def losses(name: str, before: dict[str, int], after: dict[str, int]) -> list[str]:
@@ -58,11 +57,8 @@ def losses(name: str, before: dict[str, int], after: dict[str, int]) -> list[str
 
 def sound(db: Path) -> str:
     """SQLite's own check of a database: "ok", or what is wrong."""
-    con = sqlite3.connect(db)
-    try:
+    with opened(db) as con:
         return "; ".join(row[0] for row in con.execute("PRAGMA integrity_check"))
-    finally:
-        con.close()
 
 
 def run_sqlite_steps(workspace: Path) -> None:

@@ -18,10 +18,12 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from hiro_commons.sqlite import opened
 
 from .data_store import data_db_path, ensure_data_db
 
@@ -85,7 +87,7 @@ def _row(values: tuple[Any, ...]) -> DeliveryRow:
 def by_external_id(workspace_path: Path, external_id: str) -> DeliveryRow | None:
     """The row a frame carries by its id, when it has a delivery state (blocking)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         values = conn.execute(
             f"SELECT {_COLUMNS} FROM messages WHERE external_id = ? AND sender_type = 'agent' "  # noqa: S608 — fixed columns
             "AND json_extract(metadata, '$.delivery') IS NOT NULL ORDER BY id DESC LIMIT 1",
@@ -97,7 +99,7 @@ def by_external_id(workspace_path: Path, external_id: str) -> DeliveryRow | None
 def waiting_on(workspace_path: Path, channel: str, *, limit: int = 200) -> list[DeliveryRow]:
     """A channel's waiting rows, oldest first (blocking)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         rows = conn.execute(
             f"SELECT {_COLUMNS} FROM messages WHERE sender_type = 'agent' "  # noqa: S608 — fixed columns
             "AND json_extract(metadata, '$.delivery') = ? AND json_extract(metadata, '$.delivery_channel') = ? "
@@ -138,5 +140,5 @@ def add_place(workspace_path: Path, row_id: int, place: str) -> None:
 @contextmanager
 def _writing(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     """One change of state: its turn, then data.db with the longer wait; committed, and the connection closed."""
-    with _writes, closing(sqlite3.connect(str(data_db_path(workspace_path)), timeout=WRITE_WAIT_S)) as conn, conn:
+    with _writes, opened(data_db_path(workspace_path), timeout=WRITE_WAIT_S) as conn:
         yield conn

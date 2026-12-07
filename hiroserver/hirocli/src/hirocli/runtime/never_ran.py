@@ -12,7 +12,6 @@ shows it.
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -20,6 +19,7 @@ from typing import Any
 
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 
 from ..domain.message_store import FAILED, patch_message_metadata
 from .comm_log import comm_peer_label
@@ -44,7 +44,7 @@ def has_reply(workspace_path: Path, inbound_id: str) -> bool:
     from ..domain.data_store import data_db_path, ensure_data_db
 
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         return conn.execute(
             "SELECT 1 FROM messages WHERE sender_type = 'agent' AND json_extract(metadata, '$.in_reply_to') = ? "
             "LIMIT 1", (inbound_id,)).fetchone() is not None

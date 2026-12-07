@@ -28,11 +28,14 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 from pydantic import BaseModel
 
@@ -102,12 +105,13 @@ def _now() -> str:
     return utc_iso(datetime.now(UTC))
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    conn = sqlite3.connect(str(db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    _seed_roles(conn)
-    return conn
+    with opened(db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        _seed_roles(conn)
+        yield conn
 
 
 def _seed_roles(conn: sqlite3.Connection) -> None:

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.constants.storage import CHARACTERS_DIR, DEFAULT_CHARACTER_ID
+from hiro_commons.sqlite import opened
 
 from .jobs import JOB_PRESETS, job_preset, unique_profile_id
 
@@ -403,7 +404,7 @@ def _default_character_id(workspace_path: Path) -> str:
         path = db_path(workspace_path)
         if not path.is_file():
             return DEFAULT_CHARACTER_ID
-        with sqlite3.connect(str(path)) as conn:
+        with opened(str(path)) as conn:
             row = conn.execute("SELECT id FROM characters WHERE is_default = 1 LIMIT 1").fetchone()
         return str(row[0]) if row and row[0] else DEFAULT_CHARACTER_ID
     except sqlite3.Error as exc:

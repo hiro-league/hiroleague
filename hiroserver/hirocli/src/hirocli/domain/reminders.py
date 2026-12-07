@@ -24,13 +24,15 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
-from datetime import date as Date
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from datetime import date as Date
 from itertools import count
 from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -218,12 +220,13 @@ _COLUMNS = ("title", "prompt", "about_person", "place", "date", "time", "part_of
             "repeat", "importance", "asked_by", "follow_up", "next_look", "stays_worth", "aspects")
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_data_db(workspace_path)
-    conn = sqlite3.connect(str(data_db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")  # a deleted reminder takes its records (the cascade)
-    return conn
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")  # a deleted reminder takes its records (the cascade)
+        yield conn
 
 
 def _to_row(fields: ReminderFields) -> dict[str, Any]:

@@ -10,11 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
+from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
+from hiro_memory.graph.constants import (
+    KNOWLEDGE_GRAPH_EDGE_UPSERTED,
+    KNOWLEDGE_GRAPH_INGEST_COMPLETED,
+    KNOWLEDGE_GRAPH_INGEST_PROGRESS,
+    KNOWLEDGE_GRAPH_NODE_UPSERTED,
+)
+from hiro_memory.graph.group_scope import KNOWLEDGE_GROUP_ID
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
-
-from hiro_commons.log import Logger
 
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
@@ -22,7 +29,6 @@ from hirocli.admin_svelte.workspace_ctx import _selected_workspace_id
 from hirocli.domain.character import list_characters_detailed
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.events import DomainEvent, get_domain_event_bus
-from hirocli.services.knowledge.graph_events import publish_graph_event
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.services.knowledge import KnowledgeService, create_knowledge_service
 from hirocli.services.knowledge.constants import (
@@ -33,13 +39,7 @@ from hirocli.services.knowledge.constants import (
     KNOWLEDGE_JOB_PROGRESS,
     KNOWLEDGE_JOB_STARTED,
 )
-from hiro_memory.graph.constants import (
-    KNOWLEDGE_GRAPH_EDGE_UPSERTED,
-    KNOWLEDGE_GRAPH_INGEST_COMPLETED,
-    KNOWLEDGE_GRAPH_INGEST_PROGRESS,
-    KNOWLEDGE_GRAPH_NODE_UPSERTED,
-)
-from hiro_memory.graph.group_scope import KNOWLEDGE_GROUP_ID
+from hirocli.services.knowledge.graph_events import publish_graph_event
 from hirocli.services.knowledge.live_registry import maybe_recover_abandoned_work
 
 log = Logger.get("ADMIN.KNOWLEDGE")
@@ -222,7 +222,7 @@ class UpdateMetadataBody(BaseModel):
 
 def _list_users(workspace_path: Path) -> list[dict[str, Any]]:
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as con:
+    with opened(str(data_db_path(workspace_path))) as con:
         con.row_factory = sqlite3.Row
         rows = con.execute("SELECT id, name, created_at FROM users ORDER BY name").fetchall()
         return [dict(row) for row in rows]

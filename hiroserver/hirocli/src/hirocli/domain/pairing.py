@@ -20,11 +20,11 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, Field
-
 from hiro_commons.constants.domain import DEFAULT_PAIRING_CODE_LENGTH, DEFAULT_PAIRING_CODE_TTL_SECONDS
 from hiro_commons.constants.storage import PAIRING_SESSION_FILENAME
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
+from pydantic import BaseModel, Field
 
 from .config import workspace_run_dir
 from .db import db_path, ensure_db
@@ -151,7 +151,7 @@ def clear_pairing_session(workspace_path: Path) -> None:
 
 def load_approved_devices(workspace_path: Path) -> list[ApprovedDevice]:
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT * FROM devices").fetchall()
         devices: list[ApprovedDevice] = []
@@ -189,7 +189,7 @@ def load_approved_devices(workspace_path: Path) -> list[ApprovedDevice]:
 def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -> None:
     """Replace the full device list in workspace.db."""
     ensure_db(workspace_path)
-    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, opened(str(db_path(workspace_path))) as conn:
         conn.execute("DELETE FROM devices")
         for device in devices:
             conn.execute(
@@ -216,7 +216,7 @@ def save_approved_devices(workspace_path: Path, devices: list[ApprovedDevice]) -
 def upsert_approved_device(workspace_path: Path, device: ApprovedDevice) -> None:
     """Insert or update a single approved device row."""
     ensure_db(workspace_path)
-    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             """
             INSERT INTO devices (device_id, device_public_key, paired_at, expires_at, metadata, device_name, person_id)
@@ -246,7 +246,7 @@ def upsert_approved_device(workspace_path: Path, device: ApprovedDevice) -> None
 def revoke_approved_device(workspace_path: Path, device_id: str) -> bool:
     """Delete a device row by device_id. Returns True if a row was removed."""
     ensure_db(workspace_path)
-    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(
             "DELETE FROM devices WHERE device_id = ?", (device_id,)
         )
@@ -266,7 +266,7 @@ def renew_device_pass(workspace_path: Path, device_id: str, days: int, now: date
     current = now or datetime.now(UTC)
     ends = current + timedelta(days=days)
     ensure_db(workspace_path)
-    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, opened(str(db_path(workspace_path))) as conn:
         row = conn.execute("SELECT expires_at FROM devices WHERE device_id = ?", (device_id,)).fetchone()
         if row is None:
             return None
@@ -299,7 +299,7 @@ def _devices_changed(workspace_path: Path) -> None:
 def get_device_name(workspace_path: Path, device_id: str) -> str | None:
     """Return the device_name for a given device_id, or None if not found or unset."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT device_name FROM devices WHERE device_id = ?", (device_id,)
@@ -310,7 +310,7 @@ def get_device_name(workspace_path: Path, device_id: str) -> str | None:
 def device_person_id(workspace_path: Path, device_id: str) -> str:
     """The person a paired device belongs to (Permissions phase 3), "" for a device that isn't paired."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute("SELECT person_id FROM devices WHERE device_id = ?", (device_id,)).fetchone()
         return str(row[0] or "") if row else ""
 
@@ -318,7 +318,7 @@ def device_person_id(workspace_path: Path, device_id: str) -> str:
 def device_ids_of(workspace_path: Path, person_id: str) -> set[str]:
     """The devices that belong to a person."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         rows = conn.execute("SELECT device_id FROM devices WHERE person_id = ?", (person_id,)).fetchall()
         return {str(r[0]) for r in rows}
 
@@ -326,7 +326,7 @@ def device_ids_of(workspace_path: Path, person_id: str) -> set[str]:
 def set_device_person(workspace_path: Path, device_id: str, person_id: str) -> bool:
     """Say whose a paired device is (the admin's Devices page). Returns False when no such device is paired."""
     ensure_db(workspace_path)
-    with _device_writes, sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with _device_writes, opened(str(db_path(workspace_path))) as conn:
         changed = conn.execute(
             "UPDATE devices SET person_id = ? WHERE device_id = ?", (person_id, device_id)
         ).rowcount

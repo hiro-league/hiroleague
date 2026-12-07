@@ -19,10 +19,14 @@ import ipaddress
 import json
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from hiro_commons.sqlite import opened
 
 from .db import db_path, ensure_db
 
@@ -261,11 +265,12 @@ def served(claims: list[SiteName], core: list[SiteName], others: list[OtherSite]
 # ---------------------------------------------------------------------------
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    conn = sqlite3.connect(str(db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 def _now() -> str:

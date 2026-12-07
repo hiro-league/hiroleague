@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
-
+from hiro_commons.sqlite import opened
 from hiro_memory.knowledge.converters import document_from_row, utc_now_iso
 from hiro_memory.knowledge.models import KnowledgeListDocumentsResult
 from hiro_memory.knowledge.runtime_owner import is_owner_token_alive
@@ -140,11 +141,13 @@ class CatalogStore:
                 documents=len(abandoned_paths),
             )
 
-    def connect(self) -> sqlite3.Connection:
-        con = sqlite3.connect(self.db_path)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA foreign_keys = ON")
-        return con
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """The catalog for one block, closed when it ends (``opened``)."""
+        with opened(self.db_path) as con:
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA foreign_keys = ON")
+            yield con
 
     def known_source_uris(self) -> set[str]:
         with self.connect() as con:
@@ -598,7 +601,7 @@ class CatalogStore:
         if not db_path.exists():
             return 0
         try:
-            with sqlite3.connect(db_path) as con:
+            with opened(db_path) as con:
                 row = con.execute(
                     "SELECT COALESCE(SUM(chunk_count), 0) FROM knowledge_documents"
                 ).fetchone()

@@ -7,14 +7,14 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.sqlite import opened
+from hiro_commons.timestamps import utc_iso, utc_now
 from pydantic import BaseModel
 
-from hiro_commons.timestamps import utc_iso, utc_now
-
-from .data_store import data_db_path, ensure_data_db, get_default_user_id
 from .conversation_channel_photo import remove_channel_photo_dir
-from .message_attachments import media_file_path
+from .data_store import data_db_path, ensure_data_db, get_default_user_id
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
+from .message_attachments import media_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ CHAT_CHANNEL_LOCAL_ID_PREFIX = "server-"
 def min_channel_id(workspace_path: Path) -> int | None:
     """Smallest channel primary key in the workspace, if any."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT MIN(id) FROM channels").fetchone()
         return int(row[0]) if row and row[0] is not None else None
 
@@ -67,7 +67,7 @@ def min_channel_id(workspace_path: Path) -> int | None:
 def _list_channels(workspace_path: Path) -> list[ConversationChannel]:
     """Return all channels ordered by most-recently-active first."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -84,7 +84,7 @@ def _get_channel_by_id(
 ) -> ConversationChannel | None:
     """Return a channel by id, or None if not found."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM channels WHERE id = ?",
@@ -101,7 +101,7 @@ def _get_channel_by_name(
 ) -> ConversationChannel | None:
     """Return a user-scoped channel by exact name, or None if not found."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM channels WHERE user_id = ? AND name = ?",
@@ -120,7 +120,7 @@ def _get_default_channel(
     Scoped to a user, only that user's: another person's General is never theirs (Permissions phase 3).
     """
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         if user_id is not None:
             row = conn.execute(
@@ -194,7 +194,7 @@ def update_last_message_at(
         conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
         return
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as own:
+    with opened(str(data_db_path(workspace_path))) as own:
         own.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
         own.commit()
 
@@ -216,7 +216,7 @@ def create_channel(
     ensure_data_db(workspace_path)
     timestamp = created_at or utc_iso(utc_now())
     desc = (description or "").strip()
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         existing = conn.execute(
             "SELECT * FROM channels WHERE user_id = ? AND name = ?",
@@ -305,7 +305,7 @@ def update_channel(
     new_desc = existing.description if description is None else description.strip()
 
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         if (existing.user_id, new_name) != (existing.user_id, existing.name):
             conflict = conn.execute(
@@ -359,7 +359,7 @@ def clear_channel_messages(workspace_path: Path, channel_id: int) -> int:
     ensure_data_db(workspace_path)
     media_paths_to_unlink: list[str] = []
 
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -447,7 +447,7 @@ def delete_channel(workspace_path: Path, channel_id: int) -> None:
         raise ValueError("Cannot delete the primary conversation channel (lowest channel id).")
 
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(
             """
             DELETE FROM message_attachments

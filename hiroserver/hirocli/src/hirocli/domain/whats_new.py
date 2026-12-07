@@ -11,9 +11,12 @@ version that keeps it, starts from the version it runs.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 
 from .. import __version__
 from .db import db_path, ensure_db
@@ -42,9 +45,11 @@ def changelog_text(package: Path | None = None) -> str:
     return ""
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    return sqlite3.connect(str(db_path(workspace_path)))
+    with opened(db_path(workspace_path)) as conn:
+        yield conn
 
 
 def seen(workspace_path: Path) -> str | None:

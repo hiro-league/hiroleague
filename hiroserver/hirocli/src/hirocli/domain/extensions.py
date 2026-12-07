@@ -29,9 +29,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
-
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
+from pydantic import BaseModel, Field
 
 from .config import workspace_run_dir
 from .db import db_path, ensure_db
@@ -210,7 +210,7 @@ def _row_to_extension(row: sqlite3.Row) -> PairedExtension:
 def list_paired_extensions(workspace_path: Path, *, kind: str | None = KIND_APP) -> list[PairedExtension]:
     """The extensions of one kind (the apps by default: uses, rights, sites and asks are theirs), or every one."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         if kind is None:
             rows = conn.execute(f"SELECT * FROM {TABLE} ORDER BY paired_at").fetchall()
@@ -227,7 +227,7 @@ def list_paired_extensions(workspace_path: Path, *, kind: str | None = KIND_APP)
 
 def get_paired_extension(workspace_path: Path, extension_id: str) -> PairedExtension | None:
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(f"SELECT * FROM {TABLE} WHERE extension_id = ?", (extension_id,)).fetchone()
     if row is None:
@@ -254,7 +254,7 @@ def add_paired_extension(workspace_path: Path, *, name: str, public_key: str, in
         last_seen=now,
         info=info,
     )
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             f"INSERT INTO {TABLE} (extension_id, name, kind, public_key, paired_at, last_seen, info, relays_chat, "
             "started_by_core) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)",
@@ -279,7 +279,7 @@ def rekey_paired_extension(
     LAN name all stay. None when the record is gone (removed meanwhile)."""
     ensure_db(workspace_path)
     now = utc_iso(datetime.now(UTC))
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(
             f"UPDATE {TABLE} SET public_key = ?, paired_at = ?, last_seen = ?, info = ? WHERE extension_id = ? "
             "AND kind = ?",
@@ -298,7 +298,7 @@ def pair_started_extension(
     plugin that lost its key pairs again and keeps its id. None when no such row exists (removed meanwhile)."""
     ensure_db(workspace_path)
     now = utc_iso(datetime.now(UTC))
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(
             f"UPDATE {TABLE} SET public_key = ?, paired_at = ?, last_seen = ?, info = ? "
             "WHERE name = ? AND started_by_core = 1",
@@ -314,7 +314,7 @@ def pair_started_extension(
 def touch_paired_extension(workspace_path: Path, extension_id: str, *, info: dict[str, Any] | None = None) -> None:
     """Record that the extension was seen now (and what it said about itself)."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         if info is None:
             conn.execute(
                 f"UPDATE {TABLE} SET last_seen = ? WHERE extension_id = ?",
@@ -347,7 +347,7 @@ def remove_paired_extension(workspace_path: Path, extension_id: str) -> bool:
     """Forget an app: its row and its key. Returns True when a row was removed. (A channel plugin is removed with
     channel_config.delete_channel_config.)"""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(f"DELETE FROM {TABLE} WHERE extension_id = ? AND kind = ?", (extension_id, KIND_APP))
         conn.commit()
         return cursor.rowcount > 0

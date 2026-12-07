@@ -16,11 +16,13 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import parse_iso8601_utc
 
 from . import held_events
@@ -54,11 +56,12 @@ def _iso(value: str) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_data_db(workspace_path)
-    conn = sqlite3.connect(str(data_db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 def _namer(workspace_path: Path) -> Callable[[str], str]:

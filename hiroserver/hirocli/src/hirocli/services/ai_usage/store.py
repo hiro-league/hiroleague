@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 
 from ...domain.db import db_path, ensure_db
 
@@ -128,7 +129,7 @@ def record_strict(workspace_path: Path, call: UsageCall, now: datetime | None = 
     """Count ``call`` in its hour; raises on a bad call or a DB error (tests, imports)."""
     _check(call)
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         _upsert(conn, hour_key(now or datetime.now(UTC)), call)
         conn.commit()
 
@@ -148,7 +149,7 @@ async def record_async(workspace_path: Path, call: UsageCall) -> None:
 def add_rows(workspace_path: Path, rows: list[tuple[str, UsageCall]]) -> int:
     """Add already-summed rows (``(hour key, call)``) in one transaction — the one-time HomeHiro import."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         for hour, call in rows:
             _check(call)
             _upsert(conn, hour, call)
@@ -168,7 +169,7 @@ def profile_usage(
     now = now or datetime.now(UTC)
     marks = ", ".join("?" * len(kinds))
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         today = conn.execute(
             "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0) FROM ai_calls "
             f"WHERE profile_id = ? AND hour >= ? AND result != 'failed' AND kind IN ({marks})",
@@ -188,7 +189,7 @@ def read_rows(workspace_path: Path, start: datetime, end: datetime) -> list[dict
     # An end inside an hour (a half-hour time zone's midnight) still takes that hour.
     end_key = hour_key(end_hour if end_hour == end.astimezone(UTC) else end_hour + timedelta(hours=1))
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.execute(
             "SELECT * FROM ai_calls WHERE hour >= ? AND hour < ? ORDER BY hour", (hour_key(start), end_key)

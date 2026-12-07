@@ -23,7 +23,6 @@ The gate decides; it never words, sends or keeps. The hub keeps what must wait i
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
@@ -31,11 +30,12 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Protocol
 
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso
 
-from ..domain.said import SAID_KEY, STARTED_KINDS, USE_STARTED
 from ..domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from ..domain.preferences.models_limits import LimitsPreferences
+from ..domain.said import SAID_KEY, STARTED_KINDS, USE_STARTED
 from .event_hub import CHOSEN_BY_HOUSE, CHOSEN_BY_PERSON, Event
 
 PASS, WAIT, DROP = "pass", "wait", "drop"
@@ -115,7 +115,7 @@ class StartedToday:
         """(started today, of them unanswered, the last one Hiro started at any time)."""
         ensure_data_db(self._path)
         day = utc_iso(house_day_start(self._now))
-        with sqlite3.connect(str(data_db_path(self._path))) as conn:
+        with opened(str(data_db_path(self._path))) as conn:
             if self._person:
                 users = [int(r[0]) for r in conn.execute("SELECT id FROM users WHERE person_id = ?", (self._person,))]
             else:
@@ -152,7 +152,7 @@ class StartedToday:
         from ..domain.db import db_path
         from ..services.ai_usage.store import hour_key, local_day_start
 
-        with sqlite3.connect(str(db_path(self._path))) as conn:
+        with opened(str(db_path(self._path))) as conn:
             row = conn.execute(
                 "SELECT COALESCE(SUM(cost), 0) FROM ai_calls WHERE use_id = ? AND person_id = ? AND hour >= ?",
                 (USE_STARTED, self._person, hour_key(local_day_start(self._now))),

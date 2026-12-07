@@ -17,10 +17,13 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from hiro_commons import switchboard
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .db import db_path, ensure_db
@@ -94,9 +97,11 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    return sqlite3.connect(str(db_path(workspace_path)))
+    with opened(db_path(workspace_path)) as conn:
+        yield conn
 
 
 def start_session(workspace_path: Path, person_id: str) -> tuple[str, datetime]:

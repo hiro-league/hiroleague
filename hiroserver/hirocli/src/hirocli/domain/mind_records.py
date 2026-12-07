@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from .data_store import data_db_path, ensure_data_db
@@ -153,11 +154,12 @@ def safely(what: str, write: Callable[..., T], *args: Any, **kwargs: Any) -> T |
         return None
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_data_db(workspace_path)
-    conn = sqlite3.connect(str(data_db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 _PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at"}

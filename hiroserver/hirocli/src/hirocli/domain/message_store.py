@@ -20,6 +20,7 @@ from typing import Any
 from hiro_channel_sdk.constants import CONTENT_TYPE_AUDIO, CONTENT_TYPE_TEXT
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .blob_store import DEFAULT_CHUNK_SIZE, chunk_count_for_size
@@ -55,7 +56,7 @@ async def list_unfinished_inbound(workspace_path: Path, *, since: str, before: s
 
 def _sync_unfinished_inbound(workspace_path: Path, since: str, before: str) -> list[dict[str, Any]]:
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -151,7 +152,7 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
             attachments.append(attachment)
 
     try:
-        with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+        with opened(str(data_db_path(workspace_path))) as conn:
             for attachment in attachments:
                 insert_attachment(workspace_path, conn=conn, **attachment)
             update_last_message_at(workspace_path, channel_id, conn=conn)
@@ -298,7 +299,7 @@ def _sync_update_body(
     body: str,
 ) -> None:
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(
             "UPDATE messages SET body = ? WHERE id = ?",
             (body, message_pk),
@@ -315,7 +316,7 @@ def _sync_patch_metadata(
         return
     ensure_data_db(workspace_path)
     expression, values = json_keys_set("metadata", patch)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(f"UPDATE messages SET metadata = {expression} WHERE id = ?",  # noqa: S608 (fixed names)
                      (*values, message_pk))
         conn.commit()
@@ -383,7 +384,7 @@ def _sync_save(
     ensure_data_db(workspace_path)
     ts = created_at or utc_iso(utc_now())
     meta_json = json.dumps(metadata or {}, ensure_ascii=False, separators=(",", ":"))
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         cursor = conn.execute(
             """
             INSERT INTO messages
@@ -414,7 +415,7 @@ def _sync_list(
     boundary on the next pull.
     """
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         order_clause = "ORDER BY created_at ASC, external_id ASC"
         if after and after_id:
@@ -466,7 +467,7 @@ def _sync_history(
     attachments_by_message: dict[int, list[dict[str, Any]]] = {
         pk: [] for pk in message_pks
     }
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             f"""

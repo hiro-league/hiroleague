@@ -36,12 +36,12 @@ from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger, log_scope
 from hiro_commons.logging_foundation import story
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import parse_iso8601_utc, utc_now
 
 from ..domain import reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..domain.reply_delivery import DeliveryRow
-
 from .comm_log import LOG_OUT, comm_extras, comm_kind, comm_peer_label
 from .outbound_sink import NOT_CONNECTED, REFUSED, TAKEN, UNSURE
 
@@ -67,7 +67,7 @@ def _answered(workspace_path: Any, external_id: str) -> UnifiedMessage | None:
     if not external_id:
         return None
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute("SELECT * FROM messages WHERE external_id = ? AND sender_type = 'user' ORDER BY id DESC "
                            "LIMIT 1", (external_id,)).fetchone()

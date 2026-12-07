@@ -19,14 +19,13 @@ it sees pictures and whether it is loaded; Ollama's ``GET /api/tags`` lists the 
 from __future__ import annotations
 
 import logging
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
-
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .credential_store import CredentialStore
@@ -182,7 +181,7 @@ def save_discovered_models(workspace_path: Path, provider_id: str, models: list[
     """Replace the kept list for ``provider_id`` with what the server reported now."""
     ensure_db(workspace_path)
     now = utc_iso(datetime.now(UTC))
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute("DELETE FROM local_models WHERE provider_id = ?", (provider_id,))
         conn.executemany(
             "INSERT INTO local_models (provider_id, name, display_name, vision, reasoning, loaded, seen_at) "
@@ -199,7 +198,7 @@ def list_discovered_models(workspace_path: Path, provider_id: str | None = None)
     if provider_id is not None:
         query += " WHERE provider_id = ?"
         args = (provider_id,)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         rows = conn.execute(query + " ORDER BY provider_id, name", args).fetchall()
     return [
         DiscoveredModel(
