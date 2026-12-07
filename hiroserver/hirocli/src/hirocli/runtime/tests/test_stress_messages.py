@@ -44,6 +44,7 @@ from hirocli.domain.data_store import data_db_path, get_default_user_id
 from hirocli.domain.message_store import COMPLETED, patch_message_metadata, save_message
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences import load_preferences
+from hirocli.domain.said import MISSED_NOTICE, SAID_KEY
 from hirocli.runtime import extension_manager as extension_manager_module
 from hirocli.runtime import part_health as part_health_module
 from hirocli.runtime.communication_manager import CommunicationManager
@@ -505,8 +506,10 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
 
 
 def _notices(core: _Core) -> list[str]:
-    return [n for (n,) in core.rows("SELECT external_id FROM messages WHERE json_extract(metadata, '$.notice') "
-                                    "IS NOT NULL")]
+    # The notice's mark is the one mark of what Hiro says (Ground B, phase 8): the old $.notice mark is moved into it at
+    # start, so a query for it found nothing and the case failed on every system
+    return [n for (n,) in core.rows("SELECT external_id FROM messages WHERE json_extract(metadata, ?) = ?",
+                                    f"$.{SAID_KEY}.kind", MISSED_NOTICE.name)]
 
 
 def _answered_or_noticed(core: _Core, msg_id: str) -> bool:
