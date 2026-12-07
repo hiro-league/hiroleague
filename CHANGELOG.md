@@ -2,6 +2,20 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.20 · build 22 - Mon, Dec 7, 2026, 6:07 PM
+
+### Core
+
+#### Added
+
+- Hiro knows what it told people through an app, a reminder or a check-in: a message sent for an app such as HomeHiro shows in Hiro's next answers to that person.
+
+#### Changed
+
+- A message an app sends is kept in each recipient's own chat, not only the owner's.
+- Hiro reads the conversation from the chat itself. Its own messages say who they were sent for, past tool uses show as one short line each, and a picture someone sent is remembered by its description in later turns.
+- The core's workspace database no longer grows with every turn. Hiro's old copies of past turns are removed at the first start after the upgrade.
+
 ## Hiro League 0.3.19 · build 21 - Mon, Dec 7, 2026, 1:02 PM
 
 ### Core
