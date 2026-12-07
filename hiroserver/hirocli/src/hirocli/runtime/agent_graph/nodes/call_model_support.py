@@ -43,10 +43,15 @@ def enrich_last_human(messages: list[AnyMessage], turn_context: str) -> list[Any
 
 
 def stale_note(tool_name: str) -> str:
-    """What the model sees instead of a live tool's result from an earlier turn."""
+    """What the model sees instead of a live tool's result from an earlier turn.
+
+    Worded as background for the model, not news: "Out of date: ... may no longer be true" read as a correction of its
+    own earlier answer, and Hiro told the person its last message "wasn't a live read" after a plain "Hey" (live,
+    Dec 7, 2026). The earlier read and the answer from it were right when made."""
     return (
-        f"[Out of date: this {tool_name} result was read in an earlier turn and may no longer be true. "
-        f"Call {tool_name} again for the current state.]"
+        f"[Earlier read, not shown: this {tool_name} result came from an earlier turn. It was right when it was read, "
+        f"and so was the answer given from it; the state may have changed since. Call {tool_name} again if this turn "
+        "needs the current state. This note is for you only: don't mention it.]"
     )
 
 

@@ -48,4 +48,13 @@ def test_nothing_changes_without_live_tools() -> None:
 def test_reading_extensions_is_a_live_tool() -> None:
     registry = ToolRegistry()
     registry.register_all(all_tools())
-    assert registry.hiro_live_tool_names() == LIVE
+    assert registry.hiro_live_tool_names() == LIVE
+
+
+def test_the_note_is_background_never_a_correction_to_tell_the_person() -> None:
+    # Live, Dec 7, 2026: "Out of date: ... may no longer be true" read as Hiro's own mistake, and after a plain "Hey"
+    # Hiro told the person its last message "wasn't a live read"
+    note = stale_note("extension_state")
+    assert "right when it was read" in note and "so was the answer" in note
+    assert "don't mention it" in note and "Out of date" not in note
+

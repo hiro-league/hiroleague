@@ -61,7 +61,7 @@ from .agent_graph import (
     GRAPH_VISION_COMPLETED,
 )
 from ..domain import reply_delivery
-from .comm_log import LOG_OUT, comm_extras, comm_peer_label
+from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
 if TYPE_CHECKING:
@@ -869,6 +869,8 @@ def _build_reply_envelope(
 ) -> UnifiedMessage:
     meta = dict(inbound.routing.metadata or {})
     meta[METADATA_LOG_REPLY_TO_MSG_ID] = inbound.routing.id
+    if inbound.routing.sender_id:
+        meta[REPLY_TO_PEER_KEY] = inbound.routing.sender_id
     user_pv = unified_message_text_preview(inbound)
     if user_pv:
         meta[METADATA_LOG_TEXT_PREVIEW] = user_pv
@@ -909,6 +911,8 @@ def _build_voiced_envelope(
 ) -> UnifiedMessage:
     meta = dict(inbound.routing.metadata or {})
     meta[METADATA_LOG_REPLY_TO_MSG_ID] = inbound.routing.id
+    if inbound.routing.sender_id:
+        meta[REPLY_TO_PEER_KEY] = inbound.routing.sender_id
     user_pv = unified_message_text_preview(inbound)
     meta[METADATA_LOG_TEXT_PREVIEW] = user_pv if user_pv else log_preview_snippet(reply_id)
     meta[METADATA_LOG_TRAFFIC_CLASS] = TRAFFIC_CLASS_OUTBOUND_LIFECYCLE

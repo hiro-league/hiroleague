@@ -140,7 +140,7 @@ class Delivery:
             number = "" if waits else number
         copy = ""
         if number:
-            copy = await self._whatsapp(number, words, name, event)
+            copy = await self._whatsapp(number, words, name, event, house=house)
             if copy == reply_delivery.SENT:
                 reached.append("whatsapp")
         # The core's chat always: the device app's chat gets it, and the conversation keeps it
@@ -261,7 +261,7 @@ class Delivery:
             return plain, False
         return written, True
 
-    async def _whatsapp(self, number: str, words: str, name: str, event: Event) -> str:
+    async def _whatsapp(self, number: str, words: str, name: str, event: Event, *, house: bool = False) -> str:
         """The WhatsApp copy: sent; waiting (WhatsApp isn't running or connected now: it goes when it is back);
         unsure (it may have arrived: never sent again); or "" (not sent here: the switchboard has WhatsApp off)."""
         mode = switchboard.mode("whatsapp")
@@ -283,8 +283,15 @@ class Delivery:
                                         timeout=SEND_TIMEOUT_S)
         except ChannelCallError as exc:
             if exc.reason in ("not_running", WHATSAPP_ERROR_NOT_CONNECTED):
-                log.info(f"Delivery: the WhatsApp copy to {name} waits — WhatsApp isn't connected now",
-                         error=exc.reason, sending_id=event.sending_id)
+                if house:
+                    # Said as it is: a notice of the house never waits as a row (its "back" notice follows), and the
+                    # line said "waits" for a copy that was never sent (live check, Dec 7, 2026)
+                    log.info(f"Delivery: the WhatsApp copy to {name} isn't sent — WhatsApp isn't connected now, and "
+                             "a notice of the house isn't kept to send later", error=exc.reason,
+                             sending_id=event.sending_id)
+                else:
+                    log.info(f"Delivery: the WhatsApp copy to {name} waits — WhatsApp isn't connected now",
+                             error=exc.reason, sending_id=event.sending_id)
                 return reply_delivery.WAITING
             # A send that timed out or failed in WhatsApp may have arrived: never sent again
             log.warning(f"⚠️ Delivery: not sent on WhatsApp to {name} — not sent again, since it may have arrived",

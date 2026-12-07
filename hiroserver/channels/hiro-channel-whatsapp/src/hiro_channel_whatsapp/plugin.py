@@ -53,7 +53,7 @@ from hiro_commons.log import Logger
 from . import __version__
 from .audio import TranscodeError, ensure_ffmpeg_on_path, transcode_to_ogg_opus
 from .config import WhatsAppChannelConfig
-from .held import HeldMessages
+from .held import Held, HeldMessages
 from .wa_client import WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
 
 # Onboarding lifecycle states (design §6.3) surfaced to the admin UI, ordered
@@ -193,7 +193,15 @@ class WhatsAppChannel(ChannelPlugin):
             return
         log.info(f"⬇️ WhatsApp hands the core {len(held)} message(s) it hasn't kept again", held=len(held))
         for message in held:
-            await self.emit(message)
+            await self._hand_held(message)
+
+    async def _hand_held(self, message: Held) -> None:
+        """A held message goes again: read again from WhatsApp's message as taken, so one a plugin failed to read goes
+        once a fixed plugin reads it; a frame the release before this one held goes as it is."""
+        if message.frame is not None:
+            await self.emit(UnifiedMessage.model_validate(message.frame))
+        elif message.inbound is not None:
+            await self._handle_inbound(message.inbound)
 
     async def on_stop(self) -> None:
         log.info("Stopping WhatsApp channel")
@@ -368,14 +376,11 @@ class WhatsAppChannel(ChannelPlugin):
     async def _hand_again_later(self, msg_id: str) -> None:
         """A message the core answered not kept yet goes again after a moment, while it is still held."""
         await asyncio.sleep(_HAND_AGAIN_AFTER_S)
-        held = self._held
-        if held is None or not held.holds(msg_id):
+        message = self._held.get(msg_id) if self._held is not None else None
+        if message is None:
             return
-        for message in held.all():
-            if message.routing.id == msg_id:
-                log.info("⬇️ WhatsApp hands the core again a message it didn't keep yet", msg_id=msg_id)
-                await self.emit(message)
-                return
+        log.info("⬇️ WhatsApp hands the core again a message it didn't keep yet", msg_id=msg_id)
+        await self._hand_held(message)
 
     async def _send_voice_note(self, event: EventPayload, jid: str) -> None:
         audio_b64 = str(event.data.get("audio") or "")
@@ -448,8 +453,10 @@ class WhatsAppChannel(ChannelPlugin):
     async def _handle_inbound(self, inbound: dict[str, Any]) -> None:
         # Hiro answers one-to-one messages only: a message in a group is ignored (Michel's decision, Permissions
         # phase 3; groups get a design of their own)
+        msg_id = _held_id(inbound)
         if inbound.get("is_group"):
             log.info("WhatsApp inbound ignored — a group message", chat=inbound.get("chat_jid"))
+            await self._release(msg_id)
             return
         # Allow-list is closed by default: only explicitly permitted numbers reach
         # the agent (unknown/LID-only senders with no phone match are dropped).
@@ -460,6 +467,7 @@ class WhatsAppChannel(ChannelPlugin):
                 sender=inbound.get("sender_jid"),
                 allowed=len(self._allowed_senders),
             )
+            await self._release(msg_id)  # one held before its sender was taken off the list goes too
             return
         kind = "voice" if inbound.get("has_audio") else "text"
         preview = inbound.get("text", "")[:80]
@@ -469,6 +477,30 @@ class WhatsAppChannel(ChannelPlugin):
             sender=inbound.get("sender_jid"),
             msg_id=inbound.get("msg_id"),
         )
+        # Held as taken, before it is read (Ground B, phase 6): WhatsApp has confirmed it already, so a message the
+        # plugin fails to read stays held and goes again at the next sign-in
+        if self._held is not None and msg_id:
+            await self._held.hold(msg_id, inbound)
+        try:
+            um = self._read_inbound(inbound, kind)
+        except Exception:  # anything in the reading: the message stays held, said with its traceback
+            log.error("❌ WhatsApp message couldn't be read — held, handed again at the next sign-in", msg_id=msg_id,
+                      exc_info=True)
+            return
+        if um is None:
+            await self._release(msg_id)
+            return
+        # The message's story starts here (the logging plan): its id is the message's own, and the frame carries this
+        # step on to the core, as the devices plugin's does
+        with message_story.hop("whatsapp.receive", um.routing.metadata, um.routing.id, area="WHATSAPP", kind=kind):
+            await self.emit(um)
+
+    async def _release(self, msg_id: str) -> None:
+        if self._held is not None and msg_id:
+            await self._held.release(msg_id)
+
+    def _read_inbound(self, inbound: dict[str, Any], kind: str) -> UnifiedMessage | None:
+        """WhatsApp's message as the core's frame; None when it has no text or audio (ignored, said)."""
         text = inbound.get("text") or ""
         # Build the content item: a voice note (P6) → audio, otherwise text. The
         # server's STT node transcribes audio; anything else with no text is dropped.
@@ -486,7 +518,7 @@ class WhatsAppChannel(ChannelPlugin):
             content = ContentItem(content_type="text", body=text)
         else:
             log.info("WhatsApp message ignored — no text or audio", kind=kind)
-            return
+            return None
         metadata: dict[str, Any] = {
             # Round-trip the reply target JID so the reply's send() can address it —
             # the server copies inbound metadata onto the outbound reply. reply_jid
@@ -514,22 +546,22 @@ class WhatsAppChannel(ChannelPlugin):
             recipient_id="server",
             metadata=metadata,
         )
-        if wa_msg_id := str(inbound.get("msg_id") or ""):
+        if msg_id := _held_id(inbound):
             # WhatsApp's own id names the message, so one it hands over twice (after a reconnect) is kept and answered
             # once: the core never answers an id it has already
-            routing.id = f"{WA_MESSAGE_ID_PREFIX}{wa_msg_id}"
+            routing.id = msg_id
         if sent_at := int(inbound.get("sent_at") or 0):
             # When the person sent it, not when it reached us: WhatsApp holds messages while the core is off and hands
             # them over at its start, and the core answers only recent ones (Michel, Dec 3, 2026)
             routing.timestamp = datetime.fromtimestamp(sent_at, timezone.utc)
-        um = UnifiedMessage(routing=routing, content=[content])
-        # The message's story starts here (the logging plan): its id is the message's own, and the frame carries this
-        # step on to the core, as the devices plugin's does
-        with message_story.hop("whatsapp.receive", um.routing.metadata, um.routing.id, area="WHATSAPP", kind=kind):
-            # Held until the core's tick says kept (Ground B, phase 6): WhatsApp has confirmed it already
-            if self._held is not None:
-                await self._held.hold(um)
-            await self.emit(um)
+        return UnifiedMessage(routing=routing, content=[content])
+
+
+
+def _held_id(inbound: dict[str, Any]) -> str:
+    """The id a message goes to the core under, and the core's tick names: WhatsApp's own, prefixed."""
+    wa_msg_id = str(inbound.get("msg_id") or "")
+    return f"{WA_MESSAGE_ID_PREFIX}{wa_msg_id}" if wa_msg_id else ""
 
 
 def _b64_param(params: dict[str, Any], key: str) -> bytes | None:

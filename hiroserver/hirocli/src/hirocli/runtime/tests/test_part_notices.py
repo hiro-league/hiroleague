@@ -116,6 +116,25 @@ async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
     assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "The devices channel is down, trying every 60 s"
 
 
+async def test_with_whatsapp_away_its_copy_is_said_not_sent_never_waiting(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    # Live check, Dec 7, 2026: the line said the copy "waits" while a notice of the house is never kept to send later
+    caplog.set_level(logging.INFO)
+    _owner(ws)
+    notices, channels, _ = _setup(ws, OPEN, monkeypatch)
+
+    async def away(channel: str, call: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+        raise delivery_module.ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
+
+    monkeypatch.setattr(channels, "call_channel", away)
+    assert await notices.send("devices", "down", 60) == SENT
+
+    lines = [r.getMessage() for r in caplog.records if "WhatsApp copy" in r.getMessage()]
+    assert lines and "isn't sent" in lines[0] and "waits" not in lines[0]
+    [kept] = _kept(ws)
+    assert "delivery" not in kept["metadata"]  # no waiting row for WhatsApp's send line to take
+
+
 async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _owner(ws)

@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 LOG_IN = "⬇️"
 LOG_OUT = "⬆️"
 
+# A reply's frame names no recipient (a phone's reply goes to every device of the person), so its "Sent" line said
+# "unknown": the sender of the message it answers rides with it, for the line only (live check, Dec 7, 2026)
+REPLY_TO_PEER_KEY = "hiro_reply_to_peer"
+
 _TEXT_SNIPPET_MAX = 120
 
 

@@ -127,7 +127,7 @@ from ..domain.extensions import (
     rekey_paired_extension,
     touch_paired_extension,
 )
-from .comm_log import LOG_IN, LOG_OUT, comm_extras, comm_kind, routing_requests_voice_reply
+from .comm_log import LOG_IN, LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_kind, routing_requests_voice_reply
 from .envelope_factory import EnvelopeFactory
 from .extension_starter import ExtensionStarter
 from .outbound_sink import NOT_CONNECTED, NOT_SENT, REFUSED, TAKEN, UNSURE
@@ -1223,8 +1223,9 @@ def _log_received(channel: str, device: str, um: UnifiedMessage) -> None:
 
 def _log_sent(channel: str, message: dict[str, Any], device_label: Callable[[str], str]) -> None:
     routing = message.get("routing", {}) if isinstance(message, dict) else {}
-    recipient_id = routing.get("recipient_id", "")
-    device = device_label(recipient_id) if recipient_id else "unknown"
+    # Who it is for: its recipient, or for a reply (which names none) the sender of the message it answers
+    peer = routing.get("recipient_id", "") or (routing.get("metadata") or {}).get(REPLY_TO_PEER_KEY, "")
+    device = device_label(peer) if peer else "unknown"
     try:
         um = UnifiedMessage.model_validate(message)
     except ValidationError:
