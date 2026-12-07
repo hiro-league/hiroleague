@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 import '../../../../application/audio/active_audio_notifier.dart';
 import '../../../../core/ui/theme/app_text_styles.dart';
 import '../../../../core/utils/message_formatters.dart';
+import '../../../../core/utils/text_direction.dart';
 import '../../../../domain/models/message/audio_attachment.dart';
 import '../../../../domain/models/message/message.dart';
 import '../../../../domain/models/message/message_status.dart';
@@ -440,6 +441,11 @@ class _ExpandableSection extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               text,
+              // A transcript or a voiced reply in the direction it is written in
+              textDirection: textDirectionOf(
+                text,
+                fallback: Directionality.of(context),
+              ),
               style: AppTextStyles.messageBody
                   .copyWith(color: contentColor.withValues(alpha: 0.85)),
             ),

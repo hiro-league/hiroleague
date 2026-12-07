@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/constants/app_strings.dart';
 import '../../../../domain/models/message/message_status.dart';
 
 /// WhatsApp-style delivery status indicator shown on outbound message bubbles.
@@ -34,14 +35,30 @@ class DeliveryIndicator extends StatelessWidget {
     final gray = defaultColor ?? cs.onSurface.withValues(alpha: 0.45);
     final blue = readColor ?? cs.primary;
 
-    return switch (status) {
+    final tick = switch (status) {
       MessageStatus.sending => Icon(Icons.access_time_rounded, size: 13, color: gray),
       MessageStatus.sent => Icon(Icons.check_rounded, size: 13, color: gray),
       MessageStatus.delivered => _DoubleCheck(color: gray),
       MessageStatus.read => _DoubleCheck(color: blue),
       MessageStatus.failed => Icon(Icons.error_outline_rounded, size: 13, color: cs.error),
     };
+    // A screen reader says what the tick means; before, it said nothing
+    // (Ground B phase 3).
+    return Semantics(
+      label: statusLabel(status),
+      excludeSemantics: true,
+      child: tick,
+    );
   }
+
+  /// What a tick says to a screen reader.
+  static String statusLabel(MessageStatus status) => switch (status) {
+    MessageStatus.sending => AppStrings.statusSending,
+    MessageStatus.sent => AppStrings.statusSent,
+    MessageStatus.delivered => AppStrings.statusDelivered,
+    MessageStatus.read => AppStrings.statusRead,
+    MessageStatus.failed => AppStrings.statusFailed,
+  };
 }
 
 /// Two overlapping check marks — mimics the WhatsApp double-tick.
