@@ -422,7 +422,7 @@ async def _main(
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
         ("loop watch", run_loop_stall_sentinel()),
-        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
+        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated weekly.
         ("AI background", run_ai_background(ctx)),
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review

@@ -243,7 +243,7 @@ export type PlanPrice = {
   month_plan_value: number;
 };
 
-/** The nightly / on-demand npm update (`services/plans/updates.UpdateState`). */
+/** The weekly / on-demand npm update (`services/plans/updates.UpdateState`). */
 export type PlanUpdates = {
   folder: string;
   running: boolean;
