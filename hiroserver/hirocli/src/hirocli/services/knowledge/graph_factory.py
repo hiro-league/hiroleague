@@ -106,7 +106,7 @@ def _limited_spec_source(
         if resolved is not None:
             return _spec(resolved)
         if limits.stopped:
-            raise GraphLimitReached(f"The graph's AI limit is used: {limits.words()}")
+            raise GraphLimitReached(f"The graph's AI limit is used: {limits.words()}", limits.words())
         return built[size]
 
     return spec_for

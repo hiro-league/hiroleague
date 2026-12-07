@@ -19,9 +19,10 @@ own work) or an app (its name), the use it is for when the spender names one (an
 (``usage_person``, set by a chat turn) and a label. **What pays** is the model's ``Payer``: the profile whose limits
 hold and under which the call is filed, and the use it was built for (``chat``, ``memory``, ``vision``…).
 
-**A person's turn** is checked when it starts (the job resolvers with ``JobLimits``), never in the middle: the turn
-runs under ``spending(turn=True)``, so a turn that started finishes. Every other call (an app's, the memory sweep, an
-ingest, a tool) is checked before each call, and refused with ``GateLimitReached`` at its profile's limit.
+**Every call is checked before it runs** (a person's turn, an app's ask, the memory sweep, an ingest, a tool), and
+refused with ``GateLimitReached`` at its profile's limit. A turn checks its profiles when it starts too (the job
+resolvers with ``JobLimits``), and each round of its reply again: a turn that runs past the limit moves to a backup
+under its limit, or stops with the limit's words (``agent_manager``).
 
 **Keys.** A model the gate builds holds the key it was built with. ``GatedEmbedder`` and ``GatedReranker`` build their
 client again when the credentials change (``credential_store.providers_generation``), so a saved key is used from the
@@ -76,7 +77,6 @@ class Spender:
     use: str = ""  # the use the spender names (an app's use id, "notify"); "" = the model's own
     person_id: str | None = None  # None = the turn's person (usage_person)
     label: str = ""
-    turn: bool = False  # a person's turn: its limits were checked when it started
 
 
 _NOBODY_NAMED = Spender()  # no spender set: Hiro, for the model's own use
@@ -88,7 +88,7 @@ def current_spender() -> Spender:
 
 
 def begin_spending(**changes: Any) -> Token[Spender]:
-    """From here, calls are spent as ``changes`` say (``source=``, ``use=``, ``person_id=``, ``label=``, ``turn=``);
+    """From here, calls are spent as ``changes`` say (``source=``, ``use=``, ``person_id=``, ``label=``);
     ``end_spending`` with the token puts back what was before."""
     return _SPENDER.set(replace(current_spender(), **changes))
 
@@ -159,7 +159,12 @@ def profile_payer(prefs: Any, profile_kind: str, profile_id: str | None, use: st
 
 
 class GateLimitReached(RuntimeError):
-    """A call refused because its profile's limit is used. The message is words for a person."""
+    """A call refused because its profile's limit is used. The message is words for a person; ``why`` is the
+    profile's own words ("Chat: its $1 for today is used (again after midnight)"), for a reply that names it."""
+
+    def __init__(self, message: str, why: str = "") -> None:
+        super().__init__(message)
+        self.why = why or message
 
 
 # ------------------------------------------------------------------------------------------------- limits
@@ -200,8 +205,8 @@ _REFUSING_LOCK = threading.Lock()
 
 
 def stop_reason(workspace_path: Path, payer: Payer, billing: str) -> str | None:
-    """Why a call for ``payer`` can't run now, in words; None when it can (or in a person's turn)."""
-    if not payer.profile_id or payer.profile_kind not in PROFILE_KINDS or current_spender().turn:
+    """Why a call for ``payer`` can't run now, in words; None when it can."""
+    if not payer.profile_id or payer.profile_kind not in PROFILE_KINDS:
         return None
     try:
         profile, plan_ratio = _live_profile(workspace_path, payer)
@@ -234,7 +239,7 @@ def check(workspace_path: Path, payer: Payer, billing: str) -> None:
     """Raise ``GateLimitReached`` when the payer's profile is at its limit."""
     why = stop_reason(workspace_path, payer, billing)
     if why:
-        raise GateLimitReached(f"The AI limit is used — {why}")
+        raise GateLimitReached(f"The AI limit is used — {why}", why)
 
 
 # ------------------------------------------------------------------------------------------------- counting
