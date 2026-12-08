@@ -1,11 +1,14 @@
 <script lang="ts">
   // mockup
   // One wake, in the side panel: its blocks in order (the trigger, the gate's answer, what the turn was shown, Hiro's
-  // decision, the message, the answer), then the owner's note. A block the wake never reached is dashed.
+  // decision, the message, the answer), then the owner's note. A block the wake never reached is dashed. A block collapses, and stays collapsed
+  // from one wake to the next.
   //
   // Built from: the UI kit's SectionLabel; shadcn-svelte's Table and Badge; the admin's DetailFieldGrid; this
   // folder's OwnerNoteBox. The numbered blocks follow EventJourney's "Through the parts".
   import type { Snippet } from 'svelte';
+  import { ChevronDown } from '@lucide/svelte';
+  import { Button } from '$kit/components/ui/button/index.js';
   import * as Table from '$kit/components/ui/table/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import SectionLabel from '$kit/ui/section-label.svelte';
@@ -16,10 +19,19 @@
   import OwnerNoteBox from './OwnerNoteBox.svelte';
   import type { OwnerNote, Wake } from './initiation-mock';
 
-  let { w, now, onnote }: { w: Wake; now: number; onnote: (n: OwnerNote) => void } = $props();
+  interface Props {
+    w: Wake;
+    now: number;
+    onnote: (n: OwnerNote) => void;
+    /** The blocks the owner collapsed, by block. */
+    collapsed: Record<string, boolean>;
+    ontoggle: (block: string) => void;
+  }
+  let { w, now, onnote, collapsed, ontoggle }: Props = $props();
 </script>
 
-{#snippet block(n: number, title: string, reached: boolean, body: Snippet)}
+{#snippet block(n: number, id: string, title: string, reached: boolean, body: Snippet)}
+  {@const closed = !!collapsed[id]}
   <li class={cn('grid gap-2 rounded-md border px-3 py-2.5', !reached && 'border-dashed text-muted-foreground')}>
     <div class="flex items-center gap-3 text-sm">
       <span
@@ -30,8 +42,19 @@
       >
       <span class="font-medium">{title}</span>
       {#if !reached}<span class="text-xs">Not reached</span>{/if}
+      {#if reached}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="ml-auto size-6"
+          aria-expanded={!closed}
+          aria-controls="wake-block-{id}"
+          title={closed ? `Expand ${title}` : `Collapse ${title}`}
+          onclick={() => ontoggle(id)}><ChevronDown class={cn('transition-transform', closed && '-rotate-90')} /></Button
+        >
+      {/if}
     </div>
-    {#if reached}{@render body()}{/if}
+    {#if reached}<div id="wake-block-{id}" class="grid gap-2" hidden={closed}>{@render body()}</div>{/if}
   </li>
 {/snippet}
 
@@ -113,11 +136,23 @@
             <span class="text-sm text-muted-foreground">None</span>
           {/each}
         </div>
-        <div class="grid gap-1.5">
-          <span class="text-xs font-medium text-muted-foreground">How Hiro reaches out</span>
-          <p class="text-sm text-muted-foreground">{s.way}</p>
-        </div>
       </div>
+    </div>
+    <div class="grid gap-1.5">
+      <span class="text-xs font-medium text-muted-foreground">Last messages</span>
+      <ol class="grid gap-1">
+        {#each s.recent as x, i (i)}
+          <li class="grid grid-cols-[9rem_4rem_1fr] gap-3 text-sm">
+            <span class="tabular-nums text-muted-foreground">{dateTime(x.at, { now })}</span>
+            <span class="font-medium">{x.who}</span>
+            <span class="text-muted-foreground">{x.text}</span>
+          </li>
+        {/each}
+      </ol>
+    </div>
+    <div class="grid gap-1.5">
+      <span class="text-xs font-medium text-muted-foreground">Hiro's reaching-out prompt</span>
+      <p class="rounded-md border bg-muted/30 px-3 py-2 text-sm whitespace-pre-wrap">{s.way}</p>
     </div>
   {/if}
 {/snippet}
@@ -163,12 +198,12 @@
   <div class="grid gap-3">
     <SectionLabel level={3}>Blocks</SectionLabel>
     <ol class="grid gap-2">
-      {@render block(1, 'Trigger', true, trigger)}
-      {@render block(2, 'Gate', true, gate)}
-      {@render block(3, 'What the turn was shown', !!w.shown, shown)}
-      {@render block(4, 'Decision', !!w.decision, decision)}
-      {@render block(5, 'Message', !!w.message, message)}
-      {@render block(6, 'Answer', !!w.message, answer)}
+      {@render block(1, 'trigger', 'Trigger', true, trigger)}
+      {@render block(2, 'gate', 'Gate', true, gate)}
+      {@render block(3, 'shown', 'What the turn was shown', !!w.shown, shown)}
+      {@render block(4, 'decision', 'Decision', !!w.decision, decision)}
+      {@render block(5, 'message', 'Message', !!w.message, message)}
+      {@render block(6, 'answer', 'Answer', !!w.message, answer)}
     </ol>
   </div>
   <OwnerNoteBox note={w.note} onsave={onnote} />

@@ -1,15 +1,15 @@
 <script lang="ts">
   // mockup
   // Settings > Reminders and limits > Initiation (Hiro Row 1 - Mind B, phase 1): how often Hiro wakes to decide
-  // whether to start a conversation, and the owner's switch, person by person, for whom Hiro may write to first.
+  // whether to start a conversation, and the owner's toggle, person by person, for whom Hiro can initiate conversation to.
   // The values stay in the page; nothing is saved.
   //
-  // Built from: the UI kit's Field, PickSelect, SectionLabel, PanelRow and MockupBadge.
+  // Built from: the UI kit's Field, Segmented and MockupBadge; shadcn-svelte's Toggle Group and Input.
   import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
+  import * as ToggleGroup from '$kit/components/ui/toggle-group/index.js';
+  import { Input } from '$kit/components/ui/input/index.js';
   import Field from '$kit/ui/field.svelte';
-  import PickSelect from '$kit/ui/pick-select.svelte';
-  import SectionLabel from '$kit/ui/section-label.svelte';
-  import PanelRow from '$kit/ui/panel-row.svelte';
+  import Segmented from '$kit/ui/segmented.svelte';
   import MockupBadge from '$kit/ui/mockup-badge.svelte';
   import { MOCK_PEOPLE } from '$lib/features/hiro-knows/hiro-knows-mock';
 
@@ -17,26 +17,33 @@
   let { ctrl: _ctrl }: { ctrl: PreferencesController } = $props();
 
   const FREQUENCIES = [
-    { value: '30', label: 'Every 30 minutes' },
-    { value: '60', label: 'Every hour' },
-    { value: '120', label: 'Every 2 hours' },
-    { value: '240', label: 'Every 4 hours' }
+    { value: '00:30', label: '30 minutes' },
+    { value: '01:00', label: '1 hour' },
+    { value: '02:00', label: '2 hours' },
+    { value: '04:00', label: '4 hours' },
+    { value: 'custom', label: 'Custom' }
   ];
-  let frequency = $state('60');
-  let writesTo = $state<Record<string, boolean>>({ karim: true, nadia: true, yara: false });
+  let frequency = $state('01:00');
+  let custom = $state('01:30');
+  let initiatesTo = $state<string[]>(['karim', 'nadia']);
+  const ITEM = 'h-8 px-3 text-sm data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground';
 </script>
 
 <div class="grid gap-4 font-sans">
-  <div class="flex items-end gap-3">
-    <Field label="Wake frequency" help="How often Hiro wakes for each person to decide whether to start a conversation." class="w-56">
-      <PickSelect label="Wake frequency" value={frequency} options={FREQUENCIES} onchange={(v) => (frequency = v)} />
-    </Field>
-    <MockupBadge class="mb-2" />
-  </div>
-  <div class="grid max-w-md gap-1">
-    <SectionLabel level={4}>Hiro may write first to</SectionLabel>
-    {#each MOCK_PEOPLE as p (p.id)}
-      <PanelRow label={p.name} checked={writesTo[p.id]} onchange={(v) => (writesTo[p.id] = v)} />
-    {/each}
-  </div>
+  <Field label="Wake frequency" help="How often Hiro wakes for each person to decide whether to start a conversation.">
+    <div class="flex flex-wrap items-center gap-3">
+      <Segmented label="Wake frequency" size="sm" options={FREQUENCIES} value={frequency} onchange={(v) => (frequency = v)} />
+      {#if frequency === 'custom'}
+        <Input class="h-8 w-24 tabular-nums" aria-label="Custom wake frequency, hours and minutes" placeholder="HH:MM" pattern="[0-9]{2}:[0-5][0-9]" bind:value={custom} />
+      {/if}
+      <MockupBadge />
+    </div>
+  </Field>
+  <Field label="Hiro can initiate conversation to">
+    <ToggleGroup.Root type="multiple" variant="outline" spacing={1.5} aria-label="Hiro can initiate conversation to" bind:value={initiatesTo} class="flex-wrap">
+      {#each MOCK_PEOPLE as p (p.id)}
+        <ToggleGroup.Item value={p.id} class={ITEM}>{p.name}</ToggleGroup.Item>
+      {/each}
+    </ToggleGroup.Root>
+  </Field>
 </div>

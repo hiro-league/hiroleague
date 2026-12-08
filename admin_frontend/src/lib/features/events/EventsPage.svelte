@@ -43,7 +43,7 @@
     // The reminder agent's tab follows the reminders feature: switched off, it hides
     ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : []),
     // mockup
-    ...(initiationMock.on ? [{ id: 'initiation' as const, label: 'Initiation', count: initiation.wakes.length }] : [])
+    ...(initiationMock.on ? [{ id: 'initiation' as const, label: 'Initiation', count: initiation.allWakes.length }] : [])
   ]);
 
   const ALL = 'all';

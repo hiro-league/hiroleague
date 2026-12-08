@@ -17,7 +17,7 @@
   import { adminMemorySource } from './state/memory-source';
   // mockup: the Mind B tabs (Hiro Row 1 - Mind B, phase 1), on mock data
   import FilterBar from '$kit/ui/filter-bar.svelte';
-  import PickSelect from '$kit/ui/pick-select.svelte';
+  import OptionChips from '$kit/ui/option-chips.svelte';
   import MockupBadge from '$kit/ui/mockup-badge.svelte';
   import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
   import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
@@ -81,13 +81,7 @@
     {/snippet}
     {#if MOCK_TABS.includes(tabPrefs.activeTab)}
       <FilterBar class="items-center">
-        <PickSelect
-          label="Person"
-          class="h-8 w-44 text-xs"
-          value={knows.person}
-          options={knows.people.map((p) => ({ value: p.id, label: p.name }))}
-          onchange={(v) => (knows.person = v)}
-        />
+        <OptionChips label="Person" value={knows.person} options={knows.people.map((p) => ({ id: p.id, label: p.name }))} onchange={(v) => (knows.person = v)} />
         <MockupBadge />
       </FilterBar>
     {/if}

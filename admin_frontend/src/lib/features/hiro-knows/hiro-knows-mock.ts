@@ -87,6 +87,23 @@ const ABOUT_YOU_TEXT = `Get to know the person, the way a friend does over time.
   and follow them.
 - Never write what you learned yourself: memory extraction keeps it.`;
 
+// A made-up second skill, to show the tab with more than one
+const WIND_DOWN_TEXT = `Help the person put a heavy day down before they sleep.
+
+- Only in the evening, and only when their day sounded heavy.
+- Ask one light question about the day, never about what went wrong.
+- When they answer short, wish them a good night and stop.
+- Not two evenings in a row.`;
+
+const windDown = (status: string, record: SkillEntry[]): Skill => ({
+  id: 'wind-down',
+  name: 'Evening wind-down',
+  applies: "When the person's day sounded heavy, in the evening",
+  status,
+  text: WIND_DOWN_TEXT,
+  record
+});
+
 const facts = (rows: [string, string][]): AboutFact[] => rows.map(([group, text], i) => ({ id: `f${i + 1}`, group, text }));
 
 export function mockKnowledge(now: number): Record<string, Knowledge> {
@@ -132,7 +149,11 @@ export function mockKnowledge(now: number): Record<string, Knowledge> {
             { id: 'a5', what: 'Who do you call most in the family?', at: ago(11), ended: 'answered' },
             { id: 'a6', what: 'What is your work, exactly?', at: ago(15), ended: 'answered' }
           ]
-        }
+        },
+        windDown('Used 2 times. Last used 4 days ago, answered.', [
+          { id: 'w1', what: 'What was the best ten minutes of today?', at: ago(4), ended: 'answered' },
+          { id: 'w2', what: 'What are you watching tonight?', at: ago(9), ended: 'answered' }
+        ])
       ]
     },
     nadia: {
@@ -157,7 +178,8 @@ export function mockKnowledge(now: number): Record<string, Knowledge> {
             { id: 'a1', what: 'Which novel are you reading now?', at: ago(0), ended: 'open' },
             { id: 'a2', what: 'What do you teach?', at: ago(5), ended: 'answered' }
           ]
-        }
+        },
+        windDown('Used once. Last used 2 days ago, no answer.', [{ id: 'w1', what: 'Did the walk help tonight?', at: ago(2), ended: 'open' }])
       ]
     },
     yara: {
@@ -171,7 +193,8 @@ export function mockKnowledge(now: number): Record<string, Knowledge> {
           status: 'Knows nothing yet. No question asked.',
           text: ABOUT_YOU_TEXT,
           record: []
-        }
+        },
+        windDown('Not used yet.', [])
       ]
     }
   };

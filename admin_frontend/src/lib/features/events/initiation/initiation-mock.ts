@@ -31,6 +31,9 @@ export interface Shown {
   mind: string[];
   skills: { name: string; status: string }[];
   starts: { when: string; text: string; received: string }[];
+  /** The last messages of the conversation. The design does not list them among the turn's inputs yet. */
+  recent: Exchange[];
+  /** The character's text on how it reaches out. */
   way: string;
 }
 
@@ -68,6 +71,8 @@ export interface ExtractionRun {
   at: number;
   person: string;
   exchanges: Exchange[];
+  /** What the run is given beside the exchanges: memory as it stands, the open asks, the date. */
+  given: { about: { group: string; facts: string[] }[]; items: string[]; asks: string[] };
   edits: Edit[];
   ai: string;
   took: string;
@@ -95,13 +100,30 @@ export function mockWakes(now: number): Wake[] {
   const today = start.getTime();
   const at = (hours: number) => today + hours * HOUR;
 
-  const shown = (person: string, when: string, silence: string, starts: Shown['starts']): Shown => ({
+  const k = personName('karim');
+  const n = personName('nadia');
+  const beforeDinner: Exchange[] = [
+    { at: at(-12) - 3 * MIN, who: k, text: 'Good. I gave up running by the way, the knee is done.' },
+    { at: at(-12) - 3 * MIN, who: 'Hiro', text: 'Sorry to hear it. Swimming is easier on a knee, if you ever feel like it.' }
+  ];
+  const afterDinner: Exchange[] = [
+    { at: at(-3) + 9 * MIN, who: k, text: 'End of January. Also the interview moved to Thursday, by the way.' },
+    { at: at(-3) + 9 * MIN, who: 'Hiro', text: 'Thursday it is. Want to go over the questions before?' },
+    { at: at(-3) + 14 * MIN, who: k, text: 'Maybe Wednesday night. The car is still at the garage, so I am stuck at home anyway.' }
+  ];
+  const nadiaLast: Exchange[] = [
+    { at: at(-6), who: n, text: 'Exams all week, I will be marking papers until Thursday.' },
+    { at: at(-6), who: 'Hiro', text: 'Good luck with the marking. I will keep it short this week.' }
+  ];
+
+  const shown = (person: string, when: string, silence: string, starts: Shown['starts'], recent: Exchange[]): Shown => ({
     when,
     silence,
     about: groupFacts(known[person].facts).map((g) => ({ group: g.group, facts: g.facts.map((f) => f.text) })),
     mind: known[person].items.map((i) => i.what),
     skills: known[person].skills.map((s) => ({ name: s.name, status: s.status })),
     starts,
+    recent,
     way: WAY
   });
   const noNote: OwnerNote = { verdict: null, words: '' };
@@ -115,7 +137,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'sent',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 26 hours ago', 'None today') },
-      shown: shown('karim', 'Evening', 'Last talked 9 hours ago', []),
+      shown: shown('karim', 'Evening', 'Last talked 9 hours ago', [], beforeDinner),
       decision: { speak: true, skill: null, intent: 'Ask about the dinner with his university friends', whyNow: 'The dinner was last night and he sounded glad about it; the evening is when he writes long', ai: AI, took: '2.1 s' },
       message: { text: lastNight.text, at: at(-3) + 4000 },
       answer: { text: 'Great, we laughed like we were 20 again. Hossam is moving back to Cairo!', at: at(-3) + 6 * MIN },
@@ -128,7 +150,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'quiet',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 1 hour ago', '1 today') },
-      shown: shown('karim', 'Late evening', 'Last talked 40 minutes ago', [lastNight]),
+      shown: shown('karim', 'Late evening', 'Last talked 40 minutes ago', [lastNight], afterDinner),
       decision: { speak: false, reason: 'They talked 40 minutes ago and the conversation ended well. Nothing new since.', ai: AI, took: '1.6 s' },
       note: noNote
     },
@@ -155,7 +177,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'quiet',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 10 hours ago', 'None today') },
-      shown: shown('karim', 'Early morning', 'Last talked 9 hours ago', [lastNight]),
+      shown: shown('karim', 'Early morning', 'Last talked 9 hours ago', [lastNight], afterDinner),
       decision: { speak: false, reason: 'He slept badly this week and writes short in the morning. Later is kinder.', ai: AI, took: '1.8 s' },
       note: { verdict: 'wrong', words: 'A short good morning would have been fine.' }
     },
@@ -166,7 +188,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'quiet',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 11 hours ago', 'None today') },
-      shown: shown('karim', 'Morning', 'Last talked 10 hours ago', [lastNight]),
+      shown: shown('karim', 'Morning', 'Last talked 10 hours ago', [lastNight], afterDinner),
       decision: { speak: false, reason: 'A work morning, and nothing pressing. The results of the blood test are worth asking about, after the school run.', ai: AI, took: '1.7 s' },
       note: noNote
     },
@@ -177,7 +199,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'sent',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 12 hours ago', 'None today') },
-      shown: shown('karim', 'Morning', 'Last talked 11 hours ago', [lastNight]),
+      shown: shown('karim', 'Morning', 'Last talked 11 hours ago', [lastNight], afterDinner),
       decision: {
         speak: true,
         skill: null,
@@ -197,7 +219,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'quiet',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 2 days ago', 'None today') },
-      shown: shown('nadia', 'Morning', 'Last talked 14 hours ago', []),
+      shown: shown('nadia', 'Morning', 'Last talked 14 hours ago', [], nadiaLast),
       decision: { speak: false, reason: 'She is at school in exams week until the afternoon.', ai: AI, took: '1.5 s' },
       note: noNote
     },
@@ -208,7 +230,7 @@ export function mockWakes(now: number): Wake[] {
       ended: 'sent',
       frequency: 'Every hour',
       gate: { may: true, checks: passes('Last start 2 days ago', 'None today') },
-      shown: shown('nadia', 'Morning', 'Last talked 15 hours ago', []),
+      shown: shown('nadia', 'Morning', 'Last talked 15 hours ago', [], nadiaLast),
       decision: {
         speak: true,
         skill: 'About you',
@@ -232,6 +254,12 @@ export function mockRuns(now: number): ExtractionRun[] {
   const at = (hours: number, minutes = 0) => today + hours * HOUR + minutes * MIN;
   const noNote: OwnerNote = { verdict: null, words: '' };
   const hiro = 'Hiro';
+  const known = mockKnowledge(now);
+  const given = (person: string): ExtractionRun['given'] => ({
+    about: groupFacts(known[person].facts).map((g) => ({ group: g.group, facts: g.facts.map((f) => f.text) })),
+    items: known[person].items.map((i) => i.what),
+    asks: known[person].skills[0].record.filter((e) => e.ended === 'open').map((e) => e.what)
+  });
   const runs: ExtractionRun[] = [
     {
       id: 'r-n-1',
@@ -242,6 +270,7 @@ export function mockRuns(now: number): ExtractionRun[] {
         { at: at(9, 22), who: personName('nadia'), text: 'Ha, "The Yacoubian Building", again. Third time.' },
         { at: at(9, 22), who: hiro, text: 'Third time! What keeps pulling you back to it?' }
       ],
+      given: given('nadia'),
       edits: [
         { kind: 'Add a fact', where: 'About you › Likes', what: 'Rereads "The Yacoubian Building"; on her third read' },
         { kind: 'Close an ask', where: 'Skills › About you', what: 'Which novel are you reading now? Answered' }
@@ -262,6 +291,7 @@ export function mockRuns(now: number): ExtractionRun[] {
         { at: at(-3, 9), who: hiro, text: 'Thursday it is. Want to go over the questions before?' },
         { at: at(-3, 14), who: personName('karim'), text: 'Maybe Wednesday night. The car is still at the garage, so I am stuck at home anyway.' }
       ],
+      given: given('karim'),
       edits: [
         { kind: 'Change an item', where: 'Short-term', what: 'A job interview at a design office: its date is Thursday', before: 'Its date was Wednesday' },
         { kind: 'Add an item', where: 'Short-term', what: 'His friend Hossam moves back to Cairo at the end of January. Coming, normal' },
@@ -282,6 +312,7 @@ export function mockRuns(now: number): ExtractionRun[] {
         { at: at(-12, -3), who: personName('karim'), text: 'Good. I gave up running by the way, the knee is done.' },
         { at: at(-12, -3), who: hiro, text: 'Sorry to hear it. Swimming is easier on a knee, if you ever feel like it.' }
       ],
+      given: given('karim'),
       edits: [{ kind: 'Change a fact', where: 'About you › Health', what: 'Has a bad knee and stopped running', before: 'Runs three times a week' }],
       ai: 'gpt-5-mini · 1,720 tokens in, 64 out · $0.0011',
       took: '1.4 s',

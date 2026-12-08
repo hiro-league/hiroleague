@@ -2,7 +2,7 @@
   // mockup
   // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): each skill with the parts the design gives it: when it
   // applies (its index line), its status for the person picked, its text, and its record with that person. About you
-  // is the only skill.
+  // is the design's one skill; Evening wind-down is made up, to show two.
   //
   // Built from: the UI kit's Panel, SectionLabel and TableShell; shadcn-svelte's Table and Badge; the admin's
   // DetailFieldGrid.
