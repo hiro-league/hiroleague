@@ -34,7 +34,7 @@ from hiro_channel_sdk.log_scope_fields import (
     unified_message_log_scope,
 )
 from hiro_channel_sdk import message_story
-from hiro_commons.logging_foundation import story
+from hiro_commons.logging_foundation import story, words
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
 from hiro_commons.one_at_a_time import OneAtATime
@@ -609,7 +609,14 @@ class AgentManager:
                     # The logging plan's phase 6a: the turn is a named story (a conversation), titled with its person
                     # (Permissions phase 3: the inbound check wrote the writer on the message)
                     who = str(msg.routing.metadata.get(PERSON_NAME_METADATA_KEY) or "") or comm_peer_label(msg, self._ctx)
-                    story.named(stories.CHAT_TURN.name, title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
+                    # Ground B, phase 4: unless the owner keeps the words in the logs, the title holds none; the
+                    # story names its message, and the Stories page reads its words from the chat
+                    if words.kept():
+                        story.named(stories.CHAT_TURN.name,
+                                    title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
+                    else:
+                        story.named(stories.CHAT_TURN.name, title=f"{who} · {comm_kind(msg)}",
+                                    **{"story.message": msg.routing.id})
                     await self._handle_inner(msg, inbound_pk=inbound_pk)
             except Exception as exc:
                 log.error(

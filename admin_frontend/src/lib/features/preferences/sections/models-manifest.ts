@@ -61,6 +61,19 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
+    // the logs folder may grow (the oldest days go first past it)
+    {
+      kind: 'card',
+      id: 'logs',
+      title: 'Logs',
+      bodyId: 'preferences-section-logs',
+      collapsible: true,
+      body: [
+        { kind: 'toggle', path: 'logs.keep_conversation_text' },
+        { kind: 'number', path: 'logs.folder_limit_mb' }
+      ]
+    },
     // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.
     {
       kind: 'card',

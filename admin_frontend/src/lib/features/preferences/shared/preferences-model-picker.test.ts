@@ -93,6 +93,7 @@ function makeDraft(): WorkspacePreferences {
     rerank: { profiles: {}, uses: {} },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
+    logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] }
   };
 }

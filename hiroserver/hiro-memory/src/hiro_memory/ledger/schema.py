@@ -52,6 +52,9 @@ GRAPH_LEDGER_COLUMNS = [
 ]
 
 LEDGER_LOGGER_PREFIX = "AGENT.GRAPH.LEDGER"
+# The columns that hold a person's words or Hiro's: written as their size unless the owner keeps conversation text in
+# the logs (hiro_commons.logging_foundation.words; the sink's row write applies it)
+WORDS_COLUMNS = ("input_preview", "output_preview")
 
 
 # Declared error-handling policy for a node (review §2.2). DESCRIPTIVE, not enforced by the

@@ -349,7 +349,7 @@ class ModelCatalog:
     def pricing_version(self) -> str:
         """Stable fingerprint for repricing rows: ``{catalog_version}:{hash12}``.
 
-        Written to ``graph.log`` as a single CSV cell (colon is intentional, not a parse bug):
+        Written to the run ledger (``graph-<day>.csv``) as a single CSV cell (colon is intentional, not a parse bug):
         catalog YAML ``catalog_version`` plus the first 12 hex chars of SHA-256 over sorted model
         ``id`` + ``pricing`` payloads.
         """

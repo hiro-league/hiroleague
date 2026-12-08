@@ -32,6 +32,7 @@ from threading import Lock
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import words
 
 log = Logger.get("SVC.KNOWLEDGE.GRAPH.RETRIEVAL_TRACE")
 
@@ -201,7 +202,7 @@ current_capture: ContextVar[RetrievalCapture | None] = ContextVar(
 
 
 def trace_dir(workspace_path: Path) -> Path:
-    """Sidecar directory: ``<workspace>/logs/retrieval_trace`` (beside graph.log)."""
+    """Sidecar directory: ``<workspace>/logs/retrieval_trace`` (beside the run ledger's daily files)."""
     return Path(workspace_path) / "logs" / TRACE_DIRNAME
 
 
@@ -224,6 +225,10 @@ def write_trace_sidecar(
     ``search_memory`` sub-queries, each writing its own trace under the same run_id);
     it lets the eval trajectory UI open the pipeline trace for a specific sub-query.
     ``None`` for non-agentic searches (chat / single recall)."""
+    # Ground B, phase 4: a trace holds the person's words and Hiro's (queries, facts, answers), so it is written only
+    # while the owner keeps conversation text in the logs; its readers then answer as they do with tracing off
+    if not words.kept():
+        return
     try:
         directory = trace_dir(workspace_path)
         directory.mkdir(parents=True, exist_ok=True)

@@ -45,6 +45,26 @@ ENV_CORE_URL: str = "HIRO_CORE_URL"
 ENV_CORE_PID: str = "HIRO_CORE_PID"
 
 # ---------------------------------------------------------------------------
+# The phone app and the core: their versions (rules in device_versions.py)
+# ---------------------------------------------------------------------------
+
+# The message format every UnifiedMessage carries in ``version``. Its first number changes only when a reader of the
+# old one can't read the new; a reader takes any second number under its first, so an app reads a core one step
+# ahead and the core reads an app one step behind. It stays "0.1" while phones that read only "0.1" are in use.
+MESSAGE_FORMAT_VERSION: str = "0.1"
+# The oldest phone app the core talks to. The gateway refuses an older one at sign-in (auth_failed with
+# AUTH_FAILED_UPDATE_APP), and the app says "Update the app". An app that says no version is the one before versions,
+# 0.1.0. Raised by hand when a change leaves older apps behind: a new first number of the format, or a request they
+# lack.
+OLDEST_DEVICE_APP: str = "0.1.0"
+# Sign-in frames' fields for the versions (protocol/auth-frames.schema.json): the app's in auth_response, the core's
+# and the oldest app's in auth_ok, and auth_failed's code for an app below OLDEST_DEVICE_APP.
+AUTH_APP_VERSION: str = "app_version"
+AUTH_CORE_VERSION: str = "core_version"
+AUTH_OLDEST_APP: str = "oldest_app"
+AUTH_FAILED_UPDATE_APP: str = "update_app"
+
+# ---------------------------------------------------------------------------
 # WebSocket close codes (Hiro application range 4000–4999)
 # ---------------------------------------------------------------------------
 

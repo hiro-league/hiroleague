@@ -323,6 +323,14 @@ export type MostLeftUnansweredInADayPerPerson = number;
  * The AI cost of wording the messages Hiro starts to one person. Once reached, check-ins wait for the next day. 0 = no limit.
  */
 export type MostSpentOnThemInADayInDollarsPerPerson = number;
+/**
+ * Off, the logs, Graph Runs and the memory traces name each message by its size; Graph Runs and Stories read its words from the chat when you open them. On, they keep the words too.
+ */
+export type KeepConversationTextInLogsAndDiagnostics = boolean;
+/**
+ * Past it, the oldest days of every part's logs are deleted first. Today's are always kept.
+ */
+export type LogsFolderSizeLimitMB = number;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -413,6 +421,7 @@ export interface WorkspacePreferences {
   reminders: RemindersPreferences;
   features: FeaturesPreferences;
   limits: LimitsPreferences;
+  logs: LogsPreferences;
   image_profiles: ImageProfiles;
   ai: AiPreferences;
   voice: VoicePreferences;
@@ -688,6 +697,13 @@ export interface LimitsPreferences {
   most_per_day: MostMessagesHiroStartsInADayPerPerson;
   most_unanswered: MostLeftUnansweredInADayPerPerson;
   most_spent: MostSpentOnThemInADayInDollarsPerPerson;
+}
+/**
+ * What the core's logs keep.
+ */
+export interface LogsPreferences {
+  keep_conversation_text: KeepConversationTextInLogsAndDiagnostics;
+  folder_limit_mb: LogsFolderSizeLimitMB;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

@@ -221,5 +221,9 @@ class ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
       Colors.red,
       msg,
     ),
+    updateApp: () => (
+      Colors.red,
+      AppStrings.updateAppStatus,
+    ),
   );
 }

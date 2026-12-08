@@ -25,7 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from hiro_channel_sdk.constants import METHOD_LOGS_REPORT
-from hiro_commons.logging_foundation import line, story
+from hiro_commons.logging_foundation import line, story, words
 
 from ..services import log_store
 from .request_handler import DEVICES_ONLY, RequestContext, RequestRefused
@@ -38,8 +38,6 @@ _SEEN_MAX = 5000
 _seen: OrderedDict[str, None] = OrderedDict()
 
 _LEVELS = {"WARNING": 13, "ERROR": 17}
-# A person's words: never in a line from the phone (the core's own lines keep only a short preview, on purpose).
-_WORDS = frozenset({"text", "body", "content", "transcript", "prompt", "caption", "message_text"})
 
 
 def _cut(value: Any, size: int) -> str:
@@ -53,7 +51,8 @@ def _safe_fields(fields: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in list(fields.items())[:20]:
         name = _cut(key, 60)
-        if line.is_secret(name) or name.lower() in _WORDS:
+        # A person's words: never in a line from the phone, kept or not
+        if line.is_secret(name) or words.is_words(name):
             out[name] = line.HIDDEN
         elif value is None or isinstance(value, (bool, int, float)):
             out[name] = value

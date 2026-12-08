@@ -20,7 +20,8 @@
         "device_id": { "type": "string" },
         "attestation": { "type": "object" },
         "nonce_signature": { "type": "string", "minLength": 1 },
-        "device_name": { "type": "string" }
+        "device_name": { "type": "string" },
+        "app_version": { "type": "string" }
       }
     },
     {
@@ -28,7 +29,9 @@
       "required": ["type", "device_id"],
       "properties": {
         "type": { "const": "auth_ok" },
-        "device_id": { "type": "string", "minLength": 1 }
+        "device_id": { "type": "string", "minLength": 1 },
+        "core_version": { "type": "string" },
+        "oldest_app": { "type": "string" }
       }
     },
     {
@@ -36,7 +39,8 @@
       "required": ["type", "reason"],
       "properties": {
         "type": { "const": "auth_failed" },
-        "reason": { "type": "string", "minLength": 1 }
+        "reason": { "type": "string", "minLength": 1 },
+        "code": { "enum": ["update_app"] }
       }
     }
   ]

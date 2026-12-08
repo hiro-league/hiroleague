@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["version", "message_type", "routing", "content"],
   "properties": {
-    "version": { "const": "0.1" },
+    "version": { "type": "string", "pattern": "^0\\.[0-9]+$" },
     "message_type": {
       "enum": ["message", "event", "request", "response", "stream"]
     },

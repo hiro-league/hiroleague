@@ -1,7 +1,9 @@
-"""Workspace-scoped graph ledger file IO."""
+"""Workspace-scoped graph ledger file IO: the run ledger's rows, one CSV file a day in the workspace's logs folder
+(``logs/graph-<YYYY-MM-DD>.csv``), kept as every log is (30 days, then a monthly archive for 12 months)."""
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import time
 from collections import OrderedDict
@@ -9,24 +11,49 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Callable, Iterable
 
-from hiro_commons.log import Logger
-from hiro_commons.logging_foundation import story
+from hiro_commons.log import CSV_SUFFIX, Logger
+from hiro_commons.logging_foundation import daily, story, words
 
 from .context import current_run, current_substep
 from .helpers import blank_zero_float, format_cost, preview, row_kind, slug, to_float
 from .identity import resolve_ledger_identity
 from .pricing import price_row
-from .schema import GRAPH_LEDGER_COLUMNS, LEDGER_LOGGER_PREFIX, LedgerEntry, RunAccumulator
+from .schema import GRAPH_LEDGER_COLUMNS, LEDGER_LOGGER_PREFIX, WORDS_COLUMNS, LedgerEntry, RunAccumulator
 
-log = Logger.get("AGENT.GRAPH.LEDGER")
+# Not under the ledger's own area: its events are the ledger's rows, never log lines
+log = Logger.get("MEMORY.LEDGER")
 
 
 CatalogLoader = Callable[[], Any]
 RowCounter = Callable[[Path, dict[str, Any]], None]
 
+LEDGER_NAME = "graph"  # its files: graph-<YYYY-MM-DD>.csv
+
+
+def ledger_folder(workspace_path: Path) -> Path:
+    return Path(workspace_path) / "logs"
+
+
+def ledger_files(folder: Path) -> list[Path]:
+    """The run ledger's daily files in a logs folder, oldest first (today's last)."""
+    return [path for _day, path in reversed(daily.files(Path(folder), LEDGER_NAME, CSV_SUFFIX))]
+
+
+def read_ledger_rows(folder: Path) -> list[dict[str, str]]:
+    """Every row of the run ledger's daily files in a logs folder, oldest first. A file that can't be read is said in
+    the log and skipped."""
+    rows: list[dict[str, str]] = []
+    for path in ledger_files(folder):
+        try:
+            with path.open(encoding="utf-8", errors="replace") as fh:
+                rows += list(csv.DictReader(fh))
+        except OSError:
+            log.warning("⚠️ Run ledger: a day's file couldn't be read", file=path.name, exc_info=True)
+    return rows
+
 
 class LedgerSink:
-    """Workspace-scoped writer for ``logs/graph.log``.
+    """Workspace-scoped writer for the run ledger's daily files, ``logs/graph-<YYYY-MM-DD>.csv``.
 
     The library knows no prices and keeps no usage counts: the owner hands in ``catalog_loader`` (the
     model catalog that prices each node row) and ``on_row`` (called with every priced row, e.g. the
@@ -47,8 +74,8 @@ class LedgerSink:
         self.workspace_path = Path(workspace_path)
         self._catalog_loader = catalog_loader
         self._on_row = on_row
-        self.path = self.workspace_path / "logs" / "graph.log"
-        digest = hashlib.blake2s(str(self.path).encode("utf-8"), digest_size=4).hexdigest()
+        self.folder = ledger_folder(self.workspace_path)
+        digest = hashlib.blake2s(str(self.folder).encode("utf-8"), digest_size=4).hexdigest()
         self._module = f"{LEDGER_LOGGER_PREFIX}.{digest}"
         self._logger = Logger.get(self._module)
         self._lock = Lock()
@@ -57,14 +84,15 @@ class LedgerSink:
         self._sub_step_indexes: OrderedDict[tuple[str, int], int] = OrderedDict()
         self._catalog: Any | None = None
         with self._open_lock:
-            if self.path not in self._opened:
+            if self.folder not in self._opened:
                 Logger.add_file_sink(
-                    str(self.path),
+                    self.folder,
+                    LEDGER_NAME,
                     level="INFO",
                     csv_columns=GRAPH_LEDGER_COLUMNS,
                     include_prefix=self._module,
                 )
-                self._opened[self.path] = self._module
+                self._opened[self.folder] = self._module
 
     @property
     def catalog(self) -> Any:
@@ -160,22 +188,22 @@ class LedgerSink:
             payload = {column: priced.get(column, "") for column in GRAPH_LEDGER_COLUMNS}
             # The row joins its story by the story's id: the one current where the row is written (a chat's run).
             payload["story_id"] = priced.get("story_id") or story.current_id() or ""
+            if not words.kept():
+                # Ground B, phase 4: a person's words and Hiro's stay in the chat unless the owner keeps them in the
+                # logs; the row keeps their size, and Graph Runs reads the words from the chat when it shows the run
+                for column in WORDS_COLUMNS:
+                    if payload[column] not in ("", None):
+                        payload[column] = words.size_of(payload[column])
             self._logger.info("graph_ledger", **payload)
 
     def read_run_costs(self, run_ids: Iterable[str]) -> dict[str, float]:
-        import csv
-
         wanted = {str(r) for r in run_ids if r}
-        if not wanted or not self.path.exists():
+        if not wanted:
             return {}
         out: dict[str, float] = {}
-        try:
-            with self.path.open(encoding="utf-8", errors="replace") as fh:
-                for row in csv.DictReader(fh):
-                    if row.get("row_kind") == "run" and row.get("run_id") in wanted:
-                        out[str(row.get("run_id"))] = to_float(row.get("cost_usd"))
-        except OSError:
-            self._logger.warning("⚠️ ledger — read_run_costs failed · path=%s", self.path)
+        for row in read_ledger_rows(self.folder):
+            if row.get("row_kind") == "run" and row.get("run_id") in wanted:
+                out[str(row.get("run_id"))] = to_float(row.get("cost_usd"))
         return out
 
     def write_run_row(
