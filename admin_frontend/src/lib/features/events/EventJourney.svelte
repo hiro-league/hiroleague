@@ -18,7 +18,7 @@
   import JourneyStrip from './JourneyStrip.svelte';
   import type { PanelSteps } from './panel-steps.svelte';
 
-  import type { FlowBox, FlowPath } from './PartsFlow.svelte';
+  import type { FlowBox, FlowPath } from './PathFlow.svelte';
   // mockup: the initiation system's parts, as a mock event names them
   import { FLOW_PART_NAME } from './initiation/one-flow-mock';
 
@@ -37,16 +37,16 @@
   };
 
   /** A part's block: its place in the panel, and the step it collapses with (the same part in every event). */
-  const parts = $derived(e.steps.map((s, i) => ({ s, id: `event-part-${i}`, key: `event-part-${s.part}` })));
+  const parts = $derived(e.steps.map((s, i) => ({ s, n: i + 3, id: `event-part-${i}`, key: `event-part-${s.part}` })));
   /** The event's path through the flow: each part it went through jumps to its block; the gate to its rules too. */
   const path = $derived.by(() => {
     const out: FlowPath = {};
-    if (e.kind === 'person_message') out.messages = [{ id: 'event-facts', label: 'Event' }];
+    if (e.kind === 'person_message') out.messages = [{ id: 'event-facts', n: 1, label: 'Event' }];
     for (const p of parts) {
       const box = BOX[p.s.part];
-      if (box) (out[box] ??= []).push({ id: p.id, label: clock(p.s.at) });
+      if (box) (out[box] ??= []).push({ id: p.id, n: p.n, label: `${partName(p.s.part)}, ${clock(p.s.at)}` });
     }
-    if (out.gate) out.gate = [{ id: 'event-gate', label: 'Rules' }, ...out.gate];
+    if (out.gate) out.gate = [{ id: 'event-gate', n: 2, label: 'At the gate' }, ...out.gate];
     return out;
   });
   /** A jump opens the block: a part's by the step it collapses with. */
@@ -79,7 +79,7 @@
 
 <JourneyStrip {path} {extras} onjump={openBlock} />
 <ol class="grid gap-2">
-  <JourneyBlock id="event-facts" title="Event" closed={!!steps.collapsed['event-facts']} ontoggle={() => steps.toggle('event-facts')}>
+  <JourneyBlock id="event-facts" n={1} title="Event" closed={!!steps.collapsed['event-facts']} ontoggle={() => steps.toggle('event-facts')}>
     <DetailFieldGrid rows={facts} />
     {#if e.storyId}
       <a href={storyLink(e.storyId)} class="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
@@ -87,7 +87,7 @@
       </a>
     {/if}
   </JourneyBlock>
-  <JourneyBlock id="event-gate" title="At the gate" closed={!!steps.collapsed['event-gate']} ontoggle={() => steps.toggle('event-gate')}>
+  <JourneyBlock id="event-gate" n={2} title="At the gate" closed={!!steps.collapsed['event-gate']} ontoggle={() => steps.toggle('event-gate')}>
     {#each e.judgements as j, i (i)}
       <div class="grid gap-2 rounded-md border px-3 py-2.5">
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -113,9 +113,9 @@
     {/each}
   </JourneyBlock>
 
-  {#each parts as p, i (p.id)}
+  {#each parts as p (p.id)}
     {@const s = p.s}
-    <JourneyBlock id={p.id} n={i + 1} title={partName(s.part)} closed={!!steps.collapsed[p.key]} ontoggle={() => steps.toggle(p.key)}>
+    <JourneyBlock id={p.id} n={p.n} title={partName(s.part)} closed={!!steps.collapsed[p.key]} ontoggle={() => steps.toggle(p.key)}>
       {#snippet meta()}
         <span class="tabular-nums text-muted-foreground">{clock(s.at)}</span>
         {#if s.took}<span class="text-xs text-muted-foreground">took {s.took}</span>{/if}

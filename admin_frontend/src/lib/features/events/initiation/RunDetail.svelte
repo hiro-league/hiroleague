@@ -16,7 +16,7 @@
   import JourneyBlock from '../JourneyBlock.svelte';
   import JourneyStrip from '../JourneyStrip.svelte';
   import type { PanelSteps } from '../panel-steps.svelte';
-  import type { FlowPath } from '../PartsFlow.svelte';
+  import type { FlowPath } from '../PathFlow.svelte';
   import type { ExtractionRun, OwnerNote } from './initiation-mock';
 
   interface Props {
@@ -34,11 +34,14 @@
   ]);
   /** The run's path through the flow: the conversation's turns it read, then memory extraction. */
   const path: FlowPath = {
-    messages: [{ id: 'run-exchanges', label: 'Exchanges' }],
-    turn: [{ id: 'run-exchanges', label: 'Exchanges' }],
+    messages: [{ id: 'run-exchanges', n: 1, label: 'Exchanges read' }],
+    // the way the messages took to the turn: on the path, with no block of their own here
+    hub: [],
+    gate: [],
+    turn: [{ id: 'run-exchanges', n: 1, label: 'Exchanges read' }],
     extraction: [
-      { id: 'run-given', label: 'Also given' },
-      { id: 'run-edits', label: 'Edits' }
+      { id: 'run-given', n: 2, label: 'Also given' },
+      { id: 'run-edits', n: 3, label: 'Edits' }
     ]
   };
 </script>

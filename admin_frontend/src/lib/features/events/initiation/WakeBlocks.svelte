@@ -17,7 +17,7 @@
   import JourneyBlock from '../JourneyBlock.svelte';
   import JourneyStrip from '../JourneyStrip.svelte';
   import type { PanelSteps } from '../panel-steps.svelte';
-  import type { FlowPath } from '../PartsFlow.svelte';
+  import type { FlowPath } from '../PathFlow.svelte';
   import type { OwnerNote, Wake } from './initiation-mock';
 
   interface Props {
@@ -38,18 +38,18 @@
   ]);
   /** The wake's path through the flow, each part with the blocks it stands for. */
   const path = $derived.by((): FlowPath => ({
-    scheduler: [{ id: 'wake-trigger', label: 'Trigger' }],
-    trigger: [{ id: 'wake-trigger', label: 'Trigger' }],
-    gate: [{ id: 'wake-gate', label: 'Gate' }],
+    scheduler: [{ id: 'wake-trigger', n: 1, label: 'Trigger' }],
+    trigger: [{ id: 'wake-trigger', n: 1, label: 'Trigger' }],
+    gate: [{ id: 'wake-gate', n: 2, label: 'Gate' }],
     ...(w.shown && {
       initiation: [
-        { id: 'wake-shown', label: 'Shown' },
-        { id: 'wake-decision', label: 'Decision' }
+        { id: 'wake-shown', n: 3, label: 'What the turn was shown' },
+        { id: 'wake-decision', n: 4, label: 'Decision' }
       ]
     }),
-    ...(w.message && { hub: [{ id: 'wake-message', label: 'Message' }] }),
-    ...(w.message?.sentAt && { delivery: [{ id: 'wake-message', label: 'Sent' }] }),
-    ...(w.answer && { messages: [{ id: 'wake-answer', label: 'Answer' }] })
+    ...(w.message && { hub: [{ id: 'wake-message', n: 5, label: 'Message' }] }),
+    ...(w.message?.sentAt && { delivery: [{ id: 'wake-message', n: 5, label: 'Message' }] }),
+    ...(w.answer && { messages: [{ id: 'wake-answer', n: 6, label: 'Answer' }] })
   }));
 </script>
 
