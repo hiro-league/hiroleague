@@ -147,6 +147,13 @@ class _Core:
 
     async def echo_up(self) -> None:
         await _wait_for("the echo channel is connected", lambda: "echo" in self.manager.get_connected_channels())
+        # The core's settings reach the plugin after it connects; a mode a case sets before them was put back to the
+        # settings' mode (the lab caught "each reply waits" failing that way), so wait for them first
+        deadline = time.monotonic() + 30
+        while not (await self.call("echo.received")).get("configured"):
+            if time.monotonic() > deadline:
+                raise AssertionError("not reached in 30 s: the echo channel has the core's settings")
+            await asyncio.sleep(0.05)
 
     async def stop(self) -> None:
         """A clean stop: the core stops its plugins."""
@@ -312,7 +319,9 @@ async def test_a_channel_that_cant_send_marks_nothing_sent_and_each_goes_once_it
         await core.call("echo.stop")  # signs in again in its settings' mode (record): what waits goes
         await _wait_for("each reply went", lambda: len(_taken(workspace)) == 5, timeout=60)
         assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(5))
-        assert set(core.states().values()) == {reply_delivery.SENT}
+        # The channel takes a reply before its answer reaches the core, so the last one may still be handed over
+        # here: the lab caught it on Ubuntu
+        await _wait_for("each reply is marked sent", lambda: set(core.states().values()) == {reply_delivery.SENT})
     finally:
         await core.stop()
 
@@ -495,6 +504,11 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
     core.hiro.slow["person-2"] = 30  # person 2's turn is cut off by the kill
     await core.say(1, 3)
     await core.say(2, 2)
+    # Each reply is saved as waiting before its hand-over, so the count alone could be reached while the last was still
+    # with the channel: the kill then left it handed over, which is never sent again (Windows 11 in the lab). Wait for
+    # the channel's three "not sent" answers too
+    await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
+    await _wait_for_not_sent(core, 3)
     await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
     await _wait_for("person 2's messages are kept", lambda: len(core.kept("p2-")) == 2)
     core.kill()
@@ -515,6 +529,15 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
         assert len(_taken(workspace)) == len(set(_taken(workspace)))
     finally:
         await again.stop()
+
+
+async def _wait_for_not_sent(core: _Core, count: int, timeout: float = 30.0) -> None:
+    """Until the echo channel has answered ``count`` replies "can't send now"."""
+    deadline = time.monotonic() + timeout
+    while int((await core.call("echo.received")).get("not_sent", 0)) < count:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"not reached in {timeout:.0f} s: the channel answered {count} replies 'not sent'")
+        await asyncio.sleep(0.05)
 
 
 def _notices(core: _Core) -> list[str]:
