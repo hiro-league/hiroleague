@@ -32,7 +32,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
         from ..tools.character import CharacterListTool
 
         try:
-            result = CharacterListTool().execute(workspace=workspace)
+            result = run_tool(CharacterListTool(), workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -73,7 +73,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
         from ..tools.character import CharacterGetTool
 
         try:
-            result = CharacterGetTool().execute(character_id=character_id, workspace=workspace)
+            result = run_tool(CharacterGetTool(), character_id=character_id, workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -239,18 +239,23 @@ def register(character_app: typer.Typer, console: Console) -> None:
         ),
     ) -> None:
         """Copy an image into the character folder as photo.<ext>."""
+        import base64
+
         from ..tools.character import CharacterUploadPhotoTool
 
         try:
-            result = CharacterUploadPhotoTool().execute(
+            # Read here, where the person named the file; the running core, the workspace's one writer, writes it
+            result = run_tool(
+                CharacterUploadPhotoTool(),
                 character_id=character_id,
-                photo_path=str(photo_file.resolve()),
+                photo_base64=base64.b64encode(photo_file.read_bytes()).decode("ascii"),
+                photo_suffix=photo_file.suffix,
                 workspace=workspace,
             )
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
-        except FileNotFoundError as exc:
+        except (ValueError, OSError) as exc:  # an unknown character, the file unreadable
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
 

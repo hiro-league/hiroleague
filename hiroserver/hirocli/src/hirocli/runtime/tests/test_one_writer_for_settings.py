@@ -186,3 +186,18 @@ def test_nothing_outside_the_preferences_layer_saves_the_file_itself() -> None:
         and re.search(r"\bsave_preferences\(", path.read_text(encoding="utf-8"))
     )
     assert direct == [], direct
+
+
+def test_the_core_writes_its_pid_before_it_reads_any_settings() -> None:
+    """Ground B: the core read its preferences, then wrote its pid. A command's save in between saw no core, wrote the
+    file only, and the core's next save wrote it away. With the pid first, the one writer hands every save it makes
+    after that to the starting core (it waits for its port), and a save before it is in the file the core reads."""
+    import ast
+
+    tree = ast.parse((SRC / "runtime" / "server_process.py").read_text(encoding="utf-8"))
+    main = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_main")
+    first: dict[str, int] = {}
+    for node in ast.walk(main):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            first[node.func.id] = min(first.get(node.func.id, node.lineno), node.lineno)
+    assert first["write_pid"] < first["load_config"] < first["_build_context"]

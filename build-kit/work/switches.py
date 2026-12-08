@@ -23,7 +23,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PRESETS = HERE / "presets.toml"
-FILE = "switchboard.json"
 DEFAULT = "Safe"
 
 _spec = importlib.util.spec_from_file_location(
@@ -33,6 +32,7 @@ sys.modules[_spec.name] = board  # its dataclasses look their module up by name
 _spec.loader.exec_module(board)
 SYSTEMS: dict[str, tuple[str, tuple[str, ...]]] = board.SYSTEMS
 ENV = board.ENV
+FILE = board.FILE  # the core looks for it there too, beside an environment's workspace (switchboard.for_workspace)
 
 
 class SwitchError(ValueError):

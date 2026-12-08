@@ -71,3 +71,13 @@ def test_the_file_says_sign_in_and_as_nobody_is_on(tmp_path, presets):
     assert sw.describe_sign_in(rec) == "sign-in off (everyone is Maro)"
     assert sw.sign_in("as", None) == {"mode": "on"} and sw.sign_in("off") == {"mode": "off"}
     assert sw.describe_sign_in(None) == "sign-in on"
+
+
+def test_the_core_finds_an_environments_file_beside_its_workspace(tmp_path, monkeypatch):
+    # A command run with no core, from a terminal that names no file, reads it there (switchboard.for_workspace)
+    import hiro_work as hw
+
+    monkeypatch.setattr(hw, "ROOT", tmp_path)
+    sw.write(hw.data_dir(3), 3, "Safe")
+    assert sw.board.for_workspace(hw.core_workspace(3)).mode("ai") == "fake"
+    assert sw.board.for_workspace(hw.core_workspace(3)).place == "env3"

@@ -5,6 +5,7 @@ link to a page turns into the right address. The manager and an app's client run
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,24 @@ from hirocli.runtime.page_links import address
 from hirocli.runtime.resource_changes_from_extensions import ResourceChangesFromExtensions, change_from
 from hirocli.runtime.sign_in_for_extensions import Site
 from hirocli.runtime.tests.test_extension_manager_channels import _core, _free_port, _wait_for
+
+# A deadline that only stops a test that hangs: what a test waits for is a record or a task's end, never a time
+_BACKSTOP_S = 60.0
+
+
+class _Heard(logging.Handler):
+    """Sets its event, on the test's loop, when a record holding `words` is logged (from any thread)."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, words: str) -> None:
+        super().__init__(logging.DEBUG)
+        self.event = asyncio.Event()
+        self._loop = loop
+        self._words = words
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if self._words in record.getMessage():
+            self._loop.call_soon_threadsafe(self.event.set)
+
 
 HOME_INFO = {
     "name": "home",
@@ -99,22 +118,29 @@ def test_an_offer_that_fits_no_type_is_refused_at_sign_in(tmp_path: Path, caplog
         port = _free_port()
         manager, _chat = _core(workspace, port)
         server = asyncio.create_task(manager.run())
-        await _wait_for(lambda: manager.listen_state()["listening"])
+        await _wait_for(lambda: manager.listen_state()["listening"], timeout=_BACKSTOP_S)
         code = start_extension_pairing(workspace, code_length=6, ttl_seconds=60).code
         # Built without the SDK's own check, as an app on another SDK might send it: a "knows" entry with no method
         info = ExtensionInfo.model_construct(name="odd", version="0.0.1", offers={"knows": [{"name": "No method"}]})
         client = ExtensionClient(f"ws://127.0.0.1:{port}", info, ExtensionCredentials(tmp_path / "odd"))
         client.pair(code)
         running = asyncio.create_task(client.run())
-        await _wait_for(lambda: any("Extension refused" in r.getMessage() for r in caplog.records))
+        # Fix: the refusal's record is waited for, and the client's end, with a generous deadline as a backstop only:
+        # fixed 5 s deadlines failed when the check ran on every core
+        refused_heard = _Heard(asyncio.get_running_loop(), "Extension refused")
+        logging.getLogger().addHandler(refused_heard)
+        try:
+            await asyncio.wait_for(refused_heard.event.wait(), _BACKSTOP_S)
+        finally:
+            logging.getLogger().removeHandler(refused_heard)
         [refused] = [r for r in caplog.records if "Extension refused" in r.getMessage()]
         assert refused.levelname == "WARNING"
         assert "offers.knows.0.method" in str(getattr(refused, "attributes", None) or refused.__dict__)
         assert list_paired_extensions(workspace) == []
         await client.stop()
-        await asyncio.wait_for(running, 5)
+        await asyncio.wait_for(running, _BACKSTOP_S)
         manager._ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, _BACKSTOP_S)
 
     asyncio.run(scenario())
 

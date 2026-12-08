@@ -574,18 +574,19 @@ class ExtensionManager:
 
     # -- starting and stopping the ones the core runs -------------------------
 
-    async def activate(self, channel_name: str) -> None:
+    async def activate(self, channel_name: str) -> bool:
         """Start a configured channel plugin live. No-op if it already runs. Switched on (the admin's Start again on a
-        part that is down included), it gets a fresh count of restarts and starts now."""
+        part that is down included), it gets a fresh count of restarts and starts now. False when its process
+        couldn't start (the starter logged why; it is tried again until a deactivate): the switch can be undone."""
         async with self._starting:
             if self._starter.running(channel_name):
                 log.info(f"Extension already running — {channel_name}")
-                return
+                return True
             cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, channel_name)
             if cfg is None:
                 raise ValueError(f"Channel '{channel_name}' is not configured.")
             self._new_turn(channel_name)
-            await self._launch(cfg)
+            return await self._launch(cfg)
 
     def _new_turn(self, name: str) -> int:
         """Switched on or off: a waiting restart or a watch of the turn before leaves the plugin alone."""
@@ -605,12 +606,15 @@ class ExtensionManager:
         tasks.keep(self._watch(cfg.name, proc, turn), name=f"extension-watch-{cfg.name}")
         return True
 
-    async def _launch(self, cfg: ChannelConfig) -> None:
-        """Start a plugin; one that couldn't start is tried again as one that stopped (its command may be back)."""
-        if not await self._start(cfg):
-            turn = self._turns.get(cfg.name, 0)
-            tasks.keep(self._start_again(cfg.name, turn, 0.0, None, "it couldn't start"),
-                       name=f"extension-restart-{cfg.name}")
+    async def _launch(self, cfg: ChannelConfig) -> bool:
+        """Start a plugin; one that couldn't start is tried again as one that stopped (its command may be back).
+        Whether it started now."""
+        if await self._start(cfg):
+            return True
+        turn = self._turns.get(cfg.name, 0)
+        tasks.keep(self._start_again(cfg.name, turn, 0.0, None, "it couldn't start"),
+                   name=f"extension-restart-{cfg.name}")
+        return False
 
     async def _watch(self, name: str, proc: subprocess.Popen[bytes], turn: int) -> None:
         """Wait for a plugin's process to end. Polled (cheap, no thread held for the plugin's life); one that ended on

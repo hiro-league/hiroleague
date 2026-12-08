@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from hirocli.domain.preferences import WorkspacePreferences, load_preferences, save_preferences
 from hirocli.runtime.preferences_runtime import PreferencePathError, WorkspacePreferencesRuntime
@@ -100,7 +99,7 @@ def test_runtime_update_rejects_unknown_path(tmp_path) -> None:
 def test_runtime_update_rejects_invalid_value(tmp_path) -> None:
     runtime = WorkspacePreferencesRuntime(tmp_path)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(PreferencePathError, match="greater than or equal to 1"):  # the writer's words
         runtime.update("chat.max_messages", 0)
 
     assert runtime.chat.max_messages == 6

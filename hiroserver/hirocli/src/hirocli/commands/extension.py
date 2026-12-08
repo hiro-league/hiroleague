@@ -177,8 +177,8 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         from ..tools.extension_install import ExtensionInstallsTool
 
         try:
-            result = ExtensionListTool().execute(workspace=workspace)
-            installed = ExtensionInstallsTool().execute(workspace=workspace).installs
+            result = run_tool(ExtensionListTool(), workspace=workspace)
+            installed = run_tool(ExtensionInstallsTool(), workspace=workspace).installs
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

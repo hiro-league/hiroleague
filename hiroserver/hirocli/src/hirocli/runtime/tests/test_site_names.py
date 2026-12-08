@@ -335,6 +335,7 @@ class _FakeCaddy:
 
     def __init__(self) -> None:
         self.loads: list[tuple[str, str]] = []
+        self.loaded = threading.Event()  # set at each load: a test waits on it, never on a fixed time
         self.refuse = ""
         self.drop = 0  # the next calls closed unanswered, as Caddy's old admin listener does after a load on Windows
         fake = self
@@ -343,6 +344,7 @@ class _FakeCaddy:
             def do_POST(self) -> None:  # noqa: N802 — http.server's name
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
                 fake.loads.append((self.headers.get("Content-Type") or "", body))
+                fake.loaded.set()
                 if fake.refuse:
                     payload = json.dumps({"error": fake.refuse}).encode()
                     self.send_response(400)
@@ -514,6 +516,68 @@ def test_a_round_of_trying_again_that_fails_is_logged_and_the_loop_goes_on(tmp_p
     asyncio.run(names._retry())  # returns: the loop's next round comes
     assert any(r.levelno == logging.ERROR and "a round of serving the names failed" in r.getMessage()
                for r in caplog.records)
+
+
+# A wait for something the test's own server or task does: on an event, this long only as a backstop (a fix: a fixed
+# 4 s poll failed on a busy machine, where the start took longer)
+WAIT_BACKSTOP_S = 30.0
+
+
+class _SlowPublisher(_Publisher):
+    """Announcing waits until the test lets it go, as probing each name on the LAN takes seconds."""
+
+    def __init__(self, ip: str) -> None:
+        super().__init__(ip)
+        self.go_on = asyncio.Event()
+        self.synced = asyncio.Event()  # set once it announced
+        self.closed = False
+
+    async def sync(self, names: set[str]) -> None:
+        await self.go_on.wait()
+        await super().sync(names)
+        self.synced.set()
+
+    async def close(self) -> None:
+        self.closed = True
+        await super().close()
+
+
+def test_at_start_the_front_door_is_loaded_before_the_names_are_announced(tmp_path: Path, caddy) -> None:
+    # The fix: the start announced every name (seconds each) before loading Caddy, and a slow Windows 11 install
+    # gave up waiting for the front door (64 s against the install's 60 s). Announcing runs on in the background.
+    async def go() -> None:
+        names = _names(tmp_path, caddy)
+        slow = _SlowPublisher("192.168.1.10")
+        names._publisher = slow
+        names._publisher_for_ip = lambda: slow  # type: ignore[method-assign]
+        running = asyncio.create_task(names.run())
+        assert await asyncio.to_thread(caddy.loaded.wait, WAIT_BACKSTOP_S)
+        assert len(caddy.loads) == 1 and slow.names == set()  # served by the front door, not announced yet
+        slow.go_on.set()
+        await asyncio.wait_for(slow.synced.wait(), WAIT_BACKSTOP_S)
+        assert slow.names == {"hiro.local", "gate.hiro.local"} and len(caddy.loads) == 1  # no second load
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+        assert slow.closed
+
+    asyncio.run(go())
+
+
+def test_stopping_while_the_names_are_announced_stops_the_announcing(tmp_path: Path, caddy) -> None:
+    async def go() -> None:
+        names = _names(tmp_path, caddy)
+        slow = _SlowPublisher("192.168.1.10")  # never let go: still announcing when the server stops
+        names._publisher = slow
+        names._publisher_for_ip = lambda: slow  # type: ignore[method-assign]
+        running = asyncio.create_task(names.run())
+        assert await asyncio.to_thread(caddy.loaded.wait, WAIT_BACKSTOP_S)
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(running, WAIT_BACKSTOP_S)
+        assert slow.closed and not [t for t in asyncio.all_tasks() if t.get_name() == "site-names-announce"]
+
+    asyncio.run(go())
 
 
 def test_a_call_caddy_drops_while_its_admin_restarts_is_sent_once_more(tmp_path: Path, caddy) -> None:

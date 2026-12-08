@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.credential_store import CredentialStore, EnvKeysRefused
 from hirocli.domain.model_catalog import get_model_catalog
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.provider import (
@@ -192,6 +192,8 @@ class ProvidersPageService:
             entry, _ = resolve_workspace(workspace_id)
             store = CredentialStore(Path(entry.path), entry.id)
             n = store.import_detected_env_keys()
+        except EnvKeysRefused as refused:  # expected in a test environment with fake AI: its words, no traceback
+            return Result.failure(str(refused))
         except Exception as exc:
             log.warning("⚠️ Provider key scan failed — HiroAdmin · providers", workspace_id=workspace_id, error=str(exc), exc_info=True)
             return Result.failure(str(exc))

@@ -134,12 +134,14 @@ def register(ai_app: typer.Typer, uses_app: typer.Typer, console: Console) -> No
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
         """Import HomeHiro's LLM profiles, defaults and local servers as AI profiles (once)."""
-        from ..services.ai_ask.import_homehiro import ImportError_
+        from ..services.ai_ask.import_homehiro import ImportError_, read_plan
         from ..tools.ai import AiImportHomeHiroTool
 
         log.info("hiro ai import-homehiro", dry_run=dry_run)
         try:
-            result = AiImportHomeHiroTool().execute(db_path=str(db_path), dry_run=dry_run, workspace=workspace)
+            # The person's file is read here; the core, the one writer, writes what it holds
+            plan = read_plan(db_path.expanduser())
+            result = run_tool(AiImportHomeHiroTool(), plan=plan.to_dict(), dry_run=dry_run, workspace=workspace)
         except (WorkspaceError, ImportError_, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -166,12 +168,14 @@ def register(ai_app: typer.Typer, uses_app: typer.Typer, console: Console) -> No
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
         """Phase 7b: add HomeHiro's LLM usage history to the core's AI usage (once; safe to run again)."""
-        from ..services.ai_usage.import_homehiro import UsageImportError
+        from ..services.ai_usage.import_homehiro import UsageImportError, read_usage
         from ..tools.ai import AiUsageImportHomeHiroTool
 
         log.info("hiro ai import-homehiro-usage", dry_run=dry_run)
         try:
-            r = AiUsageImportHomeHiroTool().execute(db_path=str(db_path), dry_run=dry_run, workspace=workspace)
+            # The person's file is read here; the core, the one writer of its database, adds the rows
+            usage = read_usage(db_path.expanduser())
+            r = run_tool(AiUsageImportHomeHiroTool(), usage=usage.to_dict(), dry_run=dry_run, workspace=workspace)
         except (WorkspaceError, UsageImportError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

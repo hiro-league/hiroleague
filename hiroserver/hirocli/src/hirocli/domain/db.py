@@ -33,7 +33,9 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,6 +53,8 @@ _log = logging.getLogger(__name__)
 # Per-process cache: paths for which ensure_db has already run successfully.
 # Keyed by the resolved string workspace path.
 _initialized: set[str] = set()
+_first_open_locks: dict[str, threading.Lock] = {}
+_first_open_guard = threading.Lock()
 
 # ---------------------------------------------------------------------------
 # DDL — CREATE TABLE statements for fresh databases
@@ -472,9 +476,22 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    """Add any column in _EXPECTED_COLUMNS that its table lacks (a table not made yet is skipped)."""
+    add_missing_columns(conn, _EXPECTED_COLUMNS)
+
+
+def first_open_lock(database: Path) -> threading.Lock:
+    """The lock a database's first open in this process holds (``ensure_db``, ``ensure_data_db``). A fix (Ground B):
+    two threads opening a new workspace at once both ran its setup, and data.db's bare ALTER failed on the column the
+    other had just added."""
+    with _first_open_guard:
+        return _first_open_locks.setdefault(str(database), threading.Lock())
+
+
+def add_missing_columns(conn: sqlite3.Connection, expected: Iterable[tuple[str, str, str]]) -> None:
+    """Add any (table, column, definition) in ``expected`` that its table lacks (a table not made yet is skipped):
+    workspace.db's and data.db's one way."""
     table_existing: dict[str, set[str]] = {}
-    for table, col_name, col_def in _EXPECTED_COLUMNS:
+    for table, col_name, col_def in expected:
         if table not in table_existing:
             table_existing[table] = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if not table_existing[table]:
@@ -705,7 +722,13 @@ def ensure_db(workspace_path: Path) -> None:
     key = str(workspace_path.resolve())
     if key in _initialized:
         return
+    with first_open_lock(db_path(workspace_path)):
+        if key in _initialized:
+            return
+        _set_up_workspace_db(workspace_path, key)
 
+
+def _set_up_workspace_db(workspace_path: Path, key: str) -> None:
     # Ensure the consolidated db/ folder exists before SQLite opens the file.
     db_path(workspace_path).parent.mkdir(parents=True, exist_ok=True)
 

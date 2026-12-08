@@ -14,6 +14,9 @@ RESULTS="$2"
 AREAS="$3"
 export PATH="$HOME/.local/bin:$PATH"
 export PYTHONIOENCODING=utf-8 COLUMNS=160 NO_COLOR=1
+# A check runs its command in a bash of its own (steps.sh: limited): what it reads must be exported. A fix: the
+# install's "logs kept" step had no RESULTS and kept nothing
+export BUNDLE RESULTS
 # shellcheck source=steps.sh
 . "$BUNDLE/steps.sh"
 # The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release: what the areas

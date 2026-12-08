@@ -165,7 +165,6 @@ class MessageSendTool(Tool):
         channel_id: int,
         workspace: str | None = None,
         *,
-        workspace_path: Path | None = None,
         text: str | None = None,
         audio_path: str | None = None,
         audio_base64: str | None = None,
@@ -187,22 +186,10 @@ class MessageSendTool(Tool):
                 "message_send has no runtime context — register tools with ToolRegistry(runtime=…).",
             )
 
-        # Use the running server's workspace only: a single Hiro process owns one DB + CommManager pair.
+        # The running server's workspace only: a single Hiro process owns one DB + CommManager pair. Another named in
+        # ``workspace`` is refused before this runs, by the control port's check point (port_policy); the admin runs
+        # it in-process only for its own workspace.
         resolved_workspace_path = rt.comm_manager.ctx.workspace_path.resolve()
-        if workspace_path is not None:
-            explicit = await asyncio.to_thread(lambda: Path(workspace_path).expanduser().resolve())
-            if explicit != resolved_workspace_path:
-                raise ValueError(
-                    "workspace_path does not match this server's workspace filesystem root.",
-                )
-        elif workspace is not None:
-            ws_entry, _ = resolve_workspace(workspace)
-            caller_path = await asyncio.to_thread(Path(ws_entry.path).resolve)
-            if caller_path != resolved_workspace_path:
-                raise ValueError(
-                    "workspace parameter does not match this server's workspace — "
-                    f"started on {resolved_workspace_path}, caller asked for {caller_path}.",
-                )
 
         channel_row = _get_channel_by_id(resolved_workspace_path, channel_id)
         if channel_row is None:

@@ -22,7 +22,7 @@ from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
-from .db import use_wal
+from .db import add_missing_columns, first_open_lock, use_wal
 
 log = Logger.get("DATA_STORE")
 
@@ -360,7 +360,13 @@ def ensure_data_db(workspace_path: Path) -> None:
     key = str(workspace_path.resolve())
     if key in _initialized:
         return
+    with first_open_lock(data_db_path(workspace_path)):  # two first opens at once (db.first_open_lock)
+        if key in _initialized:
+            return
+        _set_up_data_db(workspace_path, key)
 
+
+def _set_up_data_db(workspace_path: Path, key: str) -> None:
     data_dir(workspace_path).mkdir(parents=True, exist_ok=True)
     media_dir(workspace_path).mkdir(parents=True, exist_ok=True)
     # data.db now lives under db/, not data/ — ensure that folder exists too.
@@ -389,15 +395,8 @@ def ensure_data_db(workspace_path: Path) -> None:
             )
             raise
 
-        table_existing: dict[str, set[str]] = {}
-        for table, col_name, col_def in _EXPECTED_COLUMNS:
-            if table not in table_existing:
-                table_existing[table] = {
-                    row[1] for row in conn.execute(f"PRAGMA table_info({table})")
-                }
-            if col_name not in table_existing[table]:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
-                table_existing[table].add(col_name)
+        # workspace.db's one way, which takes a column another process added meanwhile (a bare ALTER failed on it)
+        add_missing_columns(conn, _EXPECTED_COLUMNS)
         # One chat user per person (Permissions phase 3); made after the column, which an old data.db lacks
         conn.execute(_USERS_PERSON_INDEX)
         # Ground B, phase 8: the marks from before move into the one mark of what Hiro says, once

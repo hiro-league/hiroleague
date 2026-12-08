@@ -687,20 +687,26 @@ def replace_character_photo(
     source_file: Path,
 ) -> str:
     """Replace ``photo.*`` in the character folder; returns the new filename (e.g. ``photo.png``)."""
-    seed_default_characters(workspace_path)
-    cid = character_id.strip()
     src = source_file.resolve()
     if not src.is_file():
         raise FileNotFoundError(f"Photo file not found: {src}")
+    # Read bytes first — source may be the same file
+    return replace_character_photo_bytes(workspace_path, character_id, src.read_bytes(), src.suffix)
+
+
+def replace_character_photo_bytes(workspace_path: Path, character_id: str, image_bytes: bytes, suffix: str) -> str:
+    """Replace ``photo.*`` in the character folder with ``image_bytes`` (``suffix``: the file's, e.g. ``.jpg``);
+    returns the new filename. The bytes come from wherever the photo was read: the running core writes them."""
+    seed_default_characters(workspace_path)
+    cid = character_id.strip()
     cdir = character_dir(workspace_path, cid)
     if not (cdir / CHARACTER_JSON_NAME).is_file():
         raise FileNotFoundError(f"Unknown character id: {cid}")
-    ext = src.suffix.lower() if src.suffix else ".png"
+    ext = suffix.lower() if suffix else ".png"
     if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
         ext = ".png"
-    # Read bytes first — source may be the same file. The new photo is saved safely before the old ones go (a fix,
-    # Ground B: the old photo was deleted first, so a failed write left the character with none)
-    image_bytes = src.read_bytes()
+    # The new photo is saved safely before the old ones go (a fix, Ground B: the old photo was deleted first, so a
+    # failed write left the character with none)
     dest_name = f"photo{ext}"
     files.write_bytes(cdir / dest_name, image_bytes, keep_previous=False)
     for p in list(cdir.glob("photo.*")):

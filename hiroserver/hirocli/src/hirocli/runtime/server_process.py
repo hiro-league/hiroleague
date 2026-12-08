@@ -48,6 +48,7 @@ from hirocli.domain.character import seed_default_characters
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.db import ensure_db
 from hirocli.domain.events import get_domain_event_bus
+from hirocli.domain.features import feature_active
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.event_handler import EventHandler
@@ -62,7 +63,7 @@ from hirocli.runtime.server_context import ServerContext
 from hirocli.runtime.service_watch import watch_service_wrapper
 from hirocli.services.metrics import MetricsCollector
 from hirocli.tools import all_tools
-from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy
+from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy_for
 from hirocli.tools.server_control import ensure_mandatory_devices_channel
 
 log = Logger.get("SERVER")
@@ -220,6 +221,18 @@ async def _resume_upgrades(workspace_path: Path) -> None:
         log.info(f"Upgrade resumed at start — {line}")
 
 
+async def _knowledge_manager(ctx: ServerContext, credential_store: Any) -> Any:
+    """The knowledge stack (a KnowledgeManager), built off the loop, and only while the knowledge feature is shown in
+    the feature ledger (domain/features.py); None when hidden. A fix: it was built on the loop at every start, hidden
+    or not (13 to 23 s on a slow Windows 11), and the rest of the start waited behind it."""
+    if not feature_active("knowledge"):
+        log.info("Knowledge is hidden (the feature ledger): its stack isn't built")
+        return None
+    from hirocli.runtime.knowledge_manager import KnowledgeManager
+
+    return await asyncio.to_thread(KnowledgeManager, ctx, credential_store=credential_store)
+
+
 async def _main(
     foreground: bool = False,
     workspace_path: Path | None = None,
@@ -240,6 +253,10 @@ async def _main(
     if workspace_name is None:
         workspace_name = os.environ.get(ENV_WORKSPACE) or workspace_path.name
 
+    # The pid first, before any settings are read (a fix, Ground B): a command's save between this core reading them
+    # and its pid was written to the file only, and this core's next save wrote it away. The one writer
+    # (preferences_runtime) hands a save to a core whose pid it sees, waiting for its port.
+    write_pid(workspace_path, PID_FILENAME)
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
@@ -279,13 +296,19 @@ async def _main(
         log_dir=str(ctx.log_dir),
     )
 
-    write_pid(workspace_path, PID_FILENAME)
     # The control port's token for this start, beside the pid file: what can't read the workspace can't call the port
     http_app.state.control_token = new_token(workspace_path)
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
     ensure_data_db(workspace_path)
+    # Apps' LAN names: claimed by extensions, published (mDNS) and proxied (Caddy) by the core. A fix: started as soon
+    # as the data store is there, so the front door serves the core's names within seconds; it came after the
+    # knowledge stack and the agent, and a slow Windows 11 install gave up waiting for it (64 s against 60 s).
+    from hirocli.runtime.site_names import SiteNames
+
+    ctx.site_names = SiteNames(ctx)
+    site_names_task = asyncio.create_task(ctx.site_names.run(), name="site_names")
 
     # --- Launch the admin UI as early as possible ---
     # Once `ctx` is built (line above) and both DBs exist, the admin UI has
@@ -312,14 +335,13 @@ async def _main(
 
     from hirocli.domain.credential_store import CredentialStore
     from hirocli.domain.workspace import close_core_folders, ensure_workspace_mark, workspace_id_for_path
-    from hirocli.runtime.knowledge_manager import KnowledgeManager
 
     close_core_folders(workspace_path)  # Linux and the Mac: 0700, so no other account reads the family's files
     wid = workspace_id_for_path(workspace_path)
     if wid is not None:
         ensure_workspace_mark(workspace_path, wid)  # so this workspace's own purge can delete its folder
     cred_store = CredentialStore(workspace_path, wid) if wid is not None else None
-    knowledge_manager = KnowledgeManager(ctx, credential_store=cred_store)
+    knowledge_manager = await _knowledge_manager(ctx, cred_store)
 
     # --- HTTP app state (tools registered after CommunicationManager exists — see below).
     http_app.state.ctx = ctx
@@ -336,16 +358,13 @@ async def _main(
 
     # --- Wire communication + channel stacks ---
     comm_manager, resource_change_broadcaster, extension_manager = _wire_runtime(ctx)
-    # Apps' LAN names: claimed by extensions, published (mDNS) and proxied (Caddy) by the core.
-    from hirocli.runtime.site_names import SiteNames
-
-    ctx.site_names = SiteNames(ctx)
     http_app.state.channel_info_provider = extension_manager.get_channel_info
     metrics_collector.set_child_pid_provider(extension_manager.get_child_processes)
 
-    # The registry serves the control port's /invoke: its check point keeps cli-only tools and a named writer off it
+    # The registry serves the control port's /invoke: its check point keeps cli-only tools and a named writer off it,
+    # and every tool in this core's own workspace (a fix, Ground B: a tool fell back to the registry's default)
     tool_registry = ToolRegistry(
-        policy=port_policy,
+        policy=port_policy_for(wid),
         runtime=RuntimeContext(comm_manager=comm_manager, loop=ctx.loop),
     )
     tool_registry.register_all(all_tools())
@@ -424,10 +443,9 @@ async def _main(
         # Device chat's relay, beside the server while Devices is on; the devices channel connects to it.
         ("gateway", BuiltinGateway(ctx).run()),
         ("extension socket", extension_manager.run()),
-        ("site names", ctx.site_names.run()),
+        ("site names", site_names_task),
         ("reply sender", comm_manager.serve()),
         ("Hiro", agent_manager.serve()),
-        ("knowledge", knowledge_manager.serve()),
         ("metrics", metrics_collector.run()),
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
@@ -440,6 +458,8 @@ async def _main(
         # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
         ("upgrades", _resume_upgrades(workspace_path)),
     ]
+    if knowledge_manager is not None:
+        coros.append(("knowledge", knowledge_manager.serve()))
     if admin_task is not None:
         coros.append(("admin", admin_task))
     if os.environ.get(ENV_SERVICE_MANAGER) == "winsw":

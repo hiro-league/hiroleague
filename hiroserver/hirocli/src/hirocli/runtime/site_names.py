@@ -17,6 +17,7 @@ A machine with neither keeps the claims, and the claim's answer says so.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -162,14 +163,19 @@ class SiteNames:
         bus = get_domain_event_bus()
         bus.subscribe(DomainEventType.EXTENSION_REMOVED, self._on_change)
         bus.subscribe(DomainEventType.SITES_CHANGED, self._on_change)
+        announcing: asyncio.Task[None] | None = None
         try:
             await self._follow_address()
             async with self._lock:
-                sites, _ = await self._apply()
+                sites, _ = await self._apply(announce=False)
+            # A fix: the front door serves the names first, and they are announced on the LAN in the background,
+            # kept here and stopped with the rest. Probing each name takes seconds, and a slow Windows 11 install
+            # gave up waiting for the front door behind it (64 s against the install's 60 s).
+            announcing = asyncio.create_task(self._retry(), name="site-names-announce")
             names = ", ".join(s.name for s in sites)
             if self._ip() or self._door:
                 log.info(f"✅ Site names ready — {len(sites)} name(s)", names=names,
-                         announced=bool(self._ip()), front_door=self._door.admin.caddy if self._door else "")
+                         announcing=bool(self._ip()), front_door=self._door.admin.caddy if self._door else "")
             elif sites:
                 log.info("Site names kept, not served — this machine isn't set up (hiro extension names, "
                          "hiro service install)", names=names)
@@ -178,13 +184,18 @@ class SiteNames:
                 if await self._follow_address() or self._door_failed:
                     await self._retry()
         finally:
+            if announcing is not None:
+                announcing.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await announcing
             bus.unsubscribe(DomainEventType.EXTENSION_REMOVED, self._on_change)
             bus.unsubscribe(DomainEventType.SITES_CHANGED, self._on_change)
             if self._publisher is not None:
                 await self._publisher.close()
 
     async def _retry(self) -> None:
-        """One round of trying the front door again: a round that fails is logged, and the next one comes."""
+        """One round of serving the names (the front door, then the LAN): the first announcing at start, and each try
+        again. A round that fails is logged, and the next one comes."""
         try:
             async with self._lock:
                 await self._apply()
@@ -231,13 +242,21 @@ class SiteNames:
 
     # -- serving -------------------------------------------------------------------------------
 
-    async def _apply(self) -> tuple[list[Site], tuple[bool, str]]:
-        """Announce exactly the served names and load them into the front door; (the sites, (proxied, note))."""
+    async def _apply(self, *, announce: bool = True) -> tuple[list[Site], tuple[bool, str]]:
+        """Load exactly the served names into the front door, then announce them (unless ``announce`` is off); (the
+        sites, (proxied, note)). The front door goes first: announcing a name waits seconds for the LAN."""
         workspace = Path(self._ctx.workspace_path)
         claims = await asyncio.to_thread(list_claims, workspace)
         others = await asyncio.to_thread(list_other_sites, workspace)
         plan = served(claims, self._core_names(), others)
         self._say_clashes(plan.clashes)
+        loaded = await self._load(plan.sites)
+        if announce:
+            await self._announce({s.name for s in plan.sites if s.announce})
+        return plan.sites, loaded
+
+    async def _announce(self, names: set[str]) -> None:
+        """Announce exactly ``names`` on the address they go on now; the old address's announcer stops."""
         old = self._publisher
         publisher = self._publisher_for_ip()
         if old is not None and old is not publisher:
@@ -246,8 +265,7 @@ class SiteNames:
             if publisher is None:
                 self._publisher = None
         if publisher is not None:
-            await publisher.sync({s.name for s in plan.sites if s.announce})
-        return plan.sites, await self._load(plan.sites)
+            await publisher.sync(names)
 
     async def _load(self, sites: list[Site]) -> tuple[bool, str]:
         """Load the front door's whole configuration when it changed; (Caddy has it, a note when not)."""

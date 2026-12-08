@@ -62,6 +62,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "CharacterUploadPhotoTool": ".character",
     # channel
     "ChannelConfigSetTool": ".channel",
+    "ChannelConfigShowTool": ".channel",
     "ChannelDisableTool": ".channel",
     "ChannelEnableTool": ".channel",
     "ChannelInstallTool": ".channel",
@@ -291,6 +292,7 @@ def all_tools() -> list[Tool]:
     from .ai_plans import PlanSignInTool, PlanSignOutTool, PlanStatusTool, PlanTestTool, PlanUpdateTool
     from .channel import (
         ChannelConfigSetTool,
+        ChannelConfigShowTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,
@@ -539,6 +541,7 @@ def all_tools() -> list[Tool]:
         ChannelDisableTool(),
         ChannelRemoveTool(),
         ChannelConfigSetTool(),  # `hiro channel config --set`, run by the running core (its one writer)
+        ChannelConfigShowTool(),  # `hiro channel config`, read where the databases' writer is
         ConversationChannelListTool(),
         ConversationChannelCreateTool(),
         ConversationChannelUpdateTool(),
@@ -625,6 +628,7 @@ def all_tools() -> list[Tool]:
 if TYPE_CHECKING:  # pragma: no cover
     from .channel import (  # noqa: F401
         ChannelConfigSetTool,
+        ChannelConfigShowTool,
         ChannelDisableTool,
         ChannelEnableTool,
         ChannelInstallTool,
