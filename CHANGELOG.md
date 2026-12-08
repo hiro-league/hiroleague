@@ -2,7 +2,68 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
-## Hiro League 0.3.21 · build 23 - Tue, Dec 8, 2026, 12:53 PM
+## Hiro League 0.3.22 · build 24 - Tue, Dec 8, 2026, 1:36 PM
+
+### Core
+
+#### Added
+
+- Every AI, voice, embedding, reranker and image profile has a daily limit, which can't be removed. A new profile starts at $1 a day; at the upgrade each existing profile gets $1, or twice its busiest day of the last month when that is more.
+- Speech to text has its own daily limit in Preferences, beside its model.
+- A plan tool's panel (Claude Code, Codex) sets the plan's price and worth, shows what this month's asks were worth, and shows its daily limit in both plan dollars and API prices.
+- Preferences › General › Logs has "Keep conversation text in logs and diagnostics", and a size limit for the logs folder (2 GB by default).
+
+#### Changed
+
+- The family's words are kept out of the logs, the stories and Graph Runs unless the owner turns that setting on. A new house starts with it off; an existing house keeps the words, as before.
+- Every reply's AI rounds count against their profile's daily limit, a person's own turn included. Past the limit the reply moves to a backup profile under its limit; when every one is at its limit, the person is told which limit stopped it.
+- A voice note past speech to text's daily limit is answered with that limit, instead of "couldn't understand the audio".
+- The reminder agent says its daily limit is used, instead of "couldn't be reached".
+- The admin asks you to confirm a daily limit over $20.
+- Codex asks count against their profile at the plan's price, like Claude Code's.
+- Claude Code and Codex update once a week, and only when a newer version is out. The Update button does the same.
+- The logs folder keeps to its size limit: files older than 30 days go first, then the oldest files; today's logs are always kept.
+- The setup item "Spoken replies" is done only when Hiro's voice is picked and Google's key is set.
+
+#### Fixed
+
+- No AI cost is lost when its save fails: it is kept aside and added at the next save, and the daily limits count it meanwhile.
+- A memory step that falls back to another profile on the same model is no longer refused for the first profile's limit.
+- Knowledge indexed with a Gemini embedding model fits the knowledge store again.
+- On a Mac the core no longer runs out of open files under load.
+- A reply waiting to be sent after a restart goes out even when the database is busy, instead of failing with "database is locked".
+- The first messages to a new house no longer lose a missed-messages notice when they arrive together.
+
+### Device app
+
+#### Added
+
+- An app too old for the core says "Update the app", instead of "Pair again". The web version reloads itself.
+- Arabic messages, transcripts and spoken replies read right to left and start at the right side of their bubble. A phone set to Arabic lays the whole app out right to left.
+- Screen readers read each delivery tick: sending, sent, delivered, read or not sent.
+
+#### Changed
+
+- Release builds are signed with the release key, so a new build installs over the last one.
+
+### Backend kit
+
+#### Added
+
+- `hiro_commons.sqlite.opened` opens a SQLite connection for one block, commits or rolls back as `with sqlite3.connect()` does, then closes it.
+- `hiro_commons.open_files.raise_open_files_limit` raises a process's open-files limit up to what the system allows.
+
+#### Changed
+
+- A log field named for a person's words is written as its size unless the process keeps the words (`hiro_commons.logging_foundation.words`).
+
+### Channel SDK
+
+#### Added
+
+- The device app and the core exchange their versions at sign-in. A core one step ahead still talks to the app, and the core refuses an app older than `OLDEST_DEVICE_APP` with `auth_failed` code `update_app`.
+
+## Hiro League 0.3.21 · build 23 - Tue, Dec 8, 2026, 12:53 PM [FAILED]
 
 ### Core
 
