@@ -408,6 +408,11 @@ async def _main(
     scheduler.register(app_upgrade.PART, partial(app_upgrade.run_job, workspace_path), label="App upgrades",
                        allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
                        describe=app_upgrade.describe(workspace_path))
+    # The notice of what Hiro missed: a conversation's misses gathered a few seconds, then one notice, by its own id
+    from hirocli.runtime import missed_messages
+
+    scheduler.register(missed_messages.PART, agent_manager.missed.run_job, label="Missed messages", allowed=5,
+                       ending=KEPT, describe=missed_messages.describe)
     # Knowledge: an import held as a job while it runs, resumed when a stop cut it off; a local model's download the
     # owner asked for. Both safe to run again: an import skips the files already ready, a download keeps its cache
     from hirocli.services.knowledge import service as knowledge_service

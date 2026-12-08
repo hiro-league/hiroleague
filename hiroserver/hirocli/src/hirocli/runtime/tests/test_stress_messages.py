@@ -52,7 +52,10 @@ from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
+from hirocli.domain.events import get_domain_event_bus
+from hirocli.runtime import missed_messages
 from hirocli.runtime.missed_messages import MissedMessages
+from hirocli.runtime.scheduler import Scheduler
 from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.request_handler import RequestHandler
 
@@ -134,6 +137,10 @@ class _Core:
         self.manager.on_channel_ready(self.comm.take_waiting)
         self.hiro = _Hiro(workspace, self.comm)
         self.comm.attach_agent_manager(self.hiro)  # type: ignore[arg-type]
+        # The runner, with the parts whose jobs the message side sets (Ground B phase 10): the missed-messages notice
+        self.missed = MissedMessages(self.ctx, self.comm.enqueue_outbound)  # type: ignore[arg-type]
+        self.scheduler = Scheduler(workspace, self.ctx.stop_event)
+        self.scheduler.register(missed_messages.PART, self.missed.run_job, label="Missed messages", allowed=5)
         self._running: list[asyncio.Task[Any]] = []
         self.longest_stall = 0.0
 
@@ -141,8 +148,9 @@ class _Core:
         self.notices.append((name, state))
 
     async def start(self) -> None:
+        get_domain_event_bus().attach_loop(asyncio.get_running_loop())  # the job table's changes wake the runner
         self._running = [asyncio.create_task(self.manager.run()), asyncio.create_task(self.comm.serve()),
-                         asyncio.create_task(self._watch_loop())]
+                         asyncio.create_task(self._watch_loop()), asyncio.create_task(self.scheduler.run())]
         await self.echo_up()
 
     async def echo_up(self) -> None:
@@ -518,7 +526,7 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
     again = _Core(workspace, port=port)  # the next start: its settings' mode (record) again
     await again.start()
     try:
-        await MissedMessages(again.ctx, again.comm.enqueue_outbound).sweep(utc_now() + timedelta(seconds=1))
+        await again.missed.sweep(utc_now() + timedelta(seconds=1))
         await _wait_for("person 1's waiting replies went", lambda: {f"reply-p1-{i}" for i in range(3)} <= set(
             _taken(workspace)), timeout=30)
         await _wait_for("every message has an answer or a notice", lambda: all(

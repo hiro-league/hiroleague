@@ -374,7 +374,6 @@ async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
     from hirocli.runtime import missed_messages
     from hirocli.runtime.missed_messages import MissedMessages
 
-    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 0.01)
     sink = _Sink(connected=False)
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
     held = _inbound(ws.general, msg_id="wa:old")
@@ -382,10 +381,11 @@ async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
     pk = await persist_inbound(ws.path, held)
     notices = MissedMessages(_ctx(ws.path), pipeline.enqueue)  # type: ignore[arg-type]
     await notices.miss(held, pk)
-    for _ in range(200):
-        if not [t for t in asyncio.all_tasks() if t.get_name().startswith("missed-notice-")]:
-            break
-        await asyncio.sleep(0.01)
+    from hirocli.domain import wake_ups
+    from hirocli.runtime.scheduler import JobRun
+
+    [job] = wake_ups.of_part(ws.path, missed_messages.PART)  # the notice's job, as the runner runs it
+    await notices.run_job(JobRun(ws.path, job))
     await _drain(pipeline)
     [row] = reply_delivery.waiting_on(ws.path, "whatsapp")
     assert row.body.startswith("I missed your message") and sink.handed == []
