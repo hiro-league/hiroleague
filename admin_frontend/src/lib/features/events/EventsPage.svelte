@@ -1,19 +1,18 @@
 <script lang="ts">
   // The Conversation journeys page, at /events (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
-  // blocks. At the top, the day (with ‹ › and Today) and the parts in the order an event goes through them, with what
+  // blocks. At the header's right, the day (with ‹ › and Today); under it the parts in the order an event goes through them, with what
   // each did that day. Then four tabs: the events (each opens its journey: the gate's every rule and each part's in
   // and out), what the gate holds now, the scheduler's wake-ups, and the reminder agent's look rounds. Read from the
   // core's records (lib/api/mind-events.ts). The initiation system is in the same flow (mockup): its parts in the
   // strip, its messages among the events, and its wakes and memory extraction's runs as two more tabs.
   //
-  // Built from: the UI kit's PageHeader, PageTabs, SectionLabel, FilterBar, SearchInput, ResourceView and DetailSheet;
+  // Built from: the UI kit's PageHeader, PageTabs, FilterBar, SearchInput, ResourceView and DetailSheet;
   // shadcn-svelte's Toggle Group and Button; Lucide's chevrons; this folder's pieces.
   import { ChevronLeft, ChevronRight } from '@lucide/svelte';
   import * as ToggleGroup from '$kit/components/ui/toggle-group/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
-  import SectionLabel from '$kit/ui/section-label.svelte';
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import SearchInput from '$kit/ui/search-input.svelte';
   import ResourceView from '$kit/ui/resource-view.svelte';
@@ -112,28 +111,25 @@
     {#snippet tabs()}
       <PageTabs tabs={pageTabs} value={c.tab} onchange={(id: EventsTab) => (c.tab = id)} label="Conversation journeys tabs" />
     {/snippet}
+    <!-- The day is the whole page's: the flow's counts and every list follow it -->
+    {#snippet actions()}
+      {#if initiationMock.on}<MockupBadge />{/if}
+      <span class="text-sm font-medium tabular-nums">{dayLine}</span>
+      <Button variant="outline" size="icon-sm" onclick={() => c.moveDay(-1)} title="The day before" aria-label="The day before"><ChevronLeft /></Button>
+      <Button variant="outline" size="sm" disabled={c.day === c.today} onclick={c.toToday}>Today</Button>
+      <Button variant="outline" size="icon-sm" disabled={c.day >= c.today} onclick={() => c.moveDay(1)} title="The day after" aria-label="The day after"><ChevronRight /></Button>
+    {/snippet}
   </PageHeader>
 
-  <div class="grid gap-2">
-    <SectionLabel level={2}>
-      {dayLine}
-      {#snippet actions()}
-        {#if initiationMock.on}<MockupBadge />{/if}
-        <Button variant="outline" size="icon-sm" onclick={() => c.moveDay(-1)} title="The day before" aria-label="The day before"><ChevronLeft /></Button>
-        <Button variant="outline" size="sm" disabled={c.day === c.today} onclick={c.toToday}>Today</Button>
-        <Button variant="outline" size="icon-sm" disabled={c.day >= c.today} onclick={() => c.moveDay(1)} title="The day after" aria-label="The day after"><ChevronRight /></Button>
-      {/snippet}
-    </SectionLabel>
-    <PartsFlow
-      {counts}
-      picked={c.filters.part}
-      onpick={c.pickPart}
-      messages={initiationMock.on
-        ? { line: plural(allEvents.filter((e) => e.kind === MESSAGE).length, 'message'), picked: onlyMessages, onpick: pickMessages }
-        : undefined}
-      initiation={initiationMock.on ? { counts: initiation.counts, picked: (p) => FLOW_TAB[p] === c.tab, onpick: (p) => (c.tab = FLOW_TAB[p]) } : undefined}
-    />
-  </div>
+  <PartsFlow
+    {counts}
+    picked={c.filters.part}
+    onpick={c.pickPart}
+    messages={initiationMock.on
+      ? { line: plural(allEvents.filter((e) => e.kind === MESSAGE).length, 'message'), picked: onlyMessages, onpick: pickMessages }
+      : undefined}
+    initiation={initiationMock.on ? { counts: initiation.counts, picked: (p) => FLOW_TAB[p] === c.tab, onpick: (p) => (c.tab = FLOW_TAB[p]) } : undefined}
+  />
 
   <!-- The filters sit under the flow, over the list they filter, so the flow keeps its place from tab to tab -->
   {#if c.tab === 'events'}
