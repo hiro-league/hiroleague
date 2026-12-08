@@ -423,7 +423,10 @@ def _listener(code: str) -> tuple[subprocess.Popen[str], str]:
     proc = subprocess.Popen([sys.executable, "-c", "import socket, sys, time; s = socket.create_server(('127.0.0.1', 0)); "  # noqa: S603
                              f"print(s.getsockname()[1], flush=True); {code}"], stdout=subprocess.PIPE, text=True)
     assert proc.stdout is not None
-    return proc, proc.stdout.readline().strip()
+    port = proc.stdout.readline().strip()
+    # A listener that died at its start printed no port, and the script then took the page for the port
+    assert port.isdigit(), f"the listener didn't start (exit {proc.wait(timeout=5)})"
+    return proc, port
 
 
 def _end_wedged(port: str) -> subprocess.CompletedProcess[str]:
@@ -445,7 +448,9 @@ def test_a_cache_that_listens_but_doesnt_answer_is_ended() -> None:
 
 @pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
 def test_a_cache_that_answers_is_left_running() -> None:
-    answering, port = _listener("c, _ = s.accept(); c.recv(1024); c.sendall(b'HTTP/1.0 200 OK\r\n\r\n'); time.sleep(120)")
+    # A raw string: the escapes are the listener's own. Written plain, they were real line breaks in its code, which then
+    # failed at its start (on Simone, where ss runs this test; the PC skips it)
+    answering, port = _listener(r"c, _ = s.accept(); c.recv(1024); c.sendall(b'HTTP/1.0 200 OK\r\n\r\n'); time.sleep(120)")
     try:
         assert _end_wedged(port).stderr == ""
         assert answering.poll() is None

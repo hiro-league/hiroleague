@@ -15,7 +15,7 @@
 #   - admin_frontend: unit tests (vitest);
 #   - ui-kit: the shared UI kit's own check (svelte-check, ESLint, vitest);
 #   - device_apps: the phone app (Flutter): its generated code, the analyzer (its types and lints) and its tests, the
-#     wire format's fixtures (protocol/) among them;
+#     wire format's fixtures (protocol/) among them; skipped where Flutter isn't installed (Simone);
 #   - build-kit: the shared build, check and deploy scripts read by bash (`bash -n`: no syntax error reaches a deploy);
 #   - build-kit: hiro-work's tests (build-kit/work: the environments' commands);
 #   - hiroserver: the tested versions, uv.lock's, in the hiroleague package's pins (scripts/tested_versions.py);
@@ -51,8 +51,14 @@ part "ui-kit: check" "ui-kit" \
 # The phone app: its generated code first (freezed, riverpod, drift: not in git), then Flutter's analyzer and its
 # tests, with the wire format's schemas and fixtures it is tested against. Before, nothing ran them, and the 30-day
 # phone fault got through (Ground B phase 3).
-part "device_apps: analyze and tests" "device_apps protocol" \
-    bash -c "cd '${REPO_ROOT}/device_apps' && flutter pub get --enforce-lockfile && dart run build_runner build --delete-conflicting-outputs && flutter analyze && flutter test"
+# Where Flutter isn't installed (Simone builds no phone app, and the deploy's check stopped on it) the part is skipped,
+# and the output says so; it is never recorded as passed there.
+if command -v flutter >/dev/null 2>&1; then
+    part "device_apps: analyze and tests" "device_apps protocol" \
+        bash -c "cd '${REPO_ROOT}/device_apps' && flutter pub get --enforce-lockfile && dart run build_runner build --delete-conflicting-outputs && flutter analyze && flutter test"
+else
+    echo "==> device_apps: analyze and tests: skipped, Flutter isn't installed here (the phone app is checked where it is)"
+fi
 # The apps' deploy, nightly check and check engine run from here on the server and the PC: a syntax error would stop
 # every app's deploy.
 part "build-kit: bash -n" "build-kit" \
