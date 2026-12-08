@@ -17,6 +17,7 @@
   import JourneyBlock from '../JourneyBlock.svelte';
   import JourneyStrip from '../JourneyStrip.svelte';
   import type { PanelSteps } from '../panel-steps.svelte';
+  import type { FlowPath } from '../PartsFlow.svelte';
   import type { OwnerNote, Wake } from './initiation-mock';
 
   interface Props {
@@ -35,6 +36,21 @@
     { id: 'wake-message', label: 'Message', reached: !!w.message, body: message },
     { id: 'wake-answer', label: 'Answer', reached: !!w.message?.sentAt, body: answer }
   ]);
+  /** The wake's path through the flow, each part with the blocks it stands for. */
+  const path = $derived.by((): FlowPath => ({
+    scheduler: [{ id: 'wake-trigger', label: 'Trigger' }],
+    trigger: [{ id: 'wake-trigger', label: 'Trigger' }],
+    gate: [{ id: 'wake-gate', label: 'Gate' }],
+    ...(w.shown && {
+      initiation: [
+        { id: 'wake-shown', label: 'Shown' },
+        { id: 'wake-decision', label: 'Decision' }
+      ]
+    }),
+    ...(w.message && { hub: [{ id: 'wake-message', label: 'Message' }] }),
+    ...(w.message?.sentAt && { delivery: [{ id: 'wake-message', label: 'Sent' }] }),
+    ...(w.answer && { messages: [{ id: 'wake-answer', label: 'Answer' }] })
+  }));
 </script>
 
 {#snippet trigger()}
@@ -193,7 +209,7 @@
   {/if}
 {/snippet}
 
-<JourneyStrip steps={blocks} onjump={steps.open} />
+<JourneyStrip {path} extras onjump={steps.open} />
 <div class="grid gap-6">
   <ol class="grid gap-2">
     {#each blocks as b, i (b.id)}

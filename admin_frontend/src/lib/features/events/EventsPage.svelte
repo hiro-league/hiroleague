@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Events page (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
+  // The Conversation journeys page, at /events (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
   // blocks. At the top, the day (with ‹ › and Today) and the parts in the order an event goes through them, with what
   // each did that day. Then four tabs: the events (each opens its journey: the gate's every rule and each part's in
   // and out), what the gate holds now, the scheduler's wake-ups, and the reminder agent's look rounds. Read from the
@@ -85,7 +85,7 @@
 </script>
 
 <svelte:head>
-  <title>Events - Hiro Admin</title>
+  <title>Conversation journeys - Hiro Admin</title>
 </svelte:head>
 
 {#snippet toggles(label: string, labels: Record<string, string>, on: string[], set: (v: string[]) => void)}
@@ -108,25 +108,10 @@
 {/snippet}
 
 <section class={ADMIN_PAGE_MAX_W}>
-  <PageHeader title="Events">
+  <PageHeader title="Conversation journeys">
     {#snippet tabs()}
-      <PageTabs tabs={pageTabs} value={c.tab} onchange={(id: EventsTab) => (c.tab = id)} label="Events page tabs" />
+      <PageTabs tabs={pageTabs} value={c.tab} onchange={(id: EventsTab) => (c.tab = id)} label="Conversation journeys tabs" />
     {/snippet}
-    {#if c.tab === 'events'}
-      <FilterBar class="items-center gap-x-5 gap-y-2">
-        {@render toggles('Kind', kindLabels, c.filters.kinds, (v) => (c.filters.kinds = v))}
-        {@render toggles('Gate', VERDICT_LABEL, c.filters.verdicts, (v) => (c.filters.verdicts = v as Verdict[]))}
-        <SearchInput bind:value={c.filters.query} placeholder="Search events" class="w-44" />
-        {#if c.filters.part}
-          <span class="text-xs text-muted-foreground">Worked on by <span class="font-medium text-foreground">{PART_NAME[c.filters.part]}</span></span>
-        {/if}
-      </FilterBar>
-    {:else if c.tab === 'wakes' || c.tab === 'runs'}
-      <!-- mockup -->
-      <FilterBar class="items-center gap-x-5 gap-y-2">
-        {@render toggles('Person', peopleLabels, initiation.persons, (v) => (initiation.persons = v))}
-      </FilterBar>
-    {/if}
   </PageHeader>
 
   <div class="grid gap-2">
@@ -149,6 +134,23 @@
       initiation={initiationMock.on ? { counts: initiation.counts, picked: (p) => FLOW_TAB[p] === c.tab, onpick: (p) => (c.tab = FLOW_TAB[p]) } : undefined}
     />
   </div>
+
+  <!-- The filters sit under the flow, over the list they filter, so the flow keeps its place from tab to tab -->
+  {#if c.tab === 'events'}
+    <FilterBar class="items-center gap-x-5 gap-y-2">
+      {@render toggles('Kind', kindLabels, c.filters.kinds, (v) => (c.filters.kinds = v))}
+      {@render toggles('Gate', VERDICT_LABEL, c.filters.verdicts, (v) => (c.filters.verdicts = v as Verdict[]))}
+      <SearchInput bind:value={c.filters.query} placeholder="Search events" class="w-44" />
+      {#if c.filters.part}
+        <span class="text-xs text-muted-foreground">Worked on by <span class="font-medium text-foreground">{PART_NAME[c.filters.part]}</span></span>
+      {/if}
+    </FilterBar>
+  {:else if c.tab === 'wakes' || c.tab === 'runs'}
+    <!-- mockup -->
+    <FilterBar class="items-center gap-x-5 gap-y-2">
+      {@render toggles('Person', peopleLabels, initiation.persons, (v) => (initiation.persons = v))}
+    </FilterBar>
+  {/if}
 
   {#if c.tab === 'events'}
     <ResourceView resource={c.eventsData} errorTitle="Could not read the events" loadingLabel="Reading the events…">
@@ -190,5 +192,5 @@
   title={open?.about ?? ''}
   description={open?.kindLabel ?? ''}
 >
-  {#if open}<EventJourney e={open} now={c.now} steps={c.steps} />{/if}
+  {#if open}<EventJourney e={open} now={c.now} steps={c.steps} extras={initiationMock.on} />{/if}
 </DetailSheet>

@@ -38,7 +38,7 @@
   {#if meta}{@render meta()}{/if}
 {/snippet}
 
-<li id={blockId(id)} class={cn('grid scroll-mt-14 gap-2 rounded-md border px-3 py-2.5', !reached && 'border-dashed text-muted-foreground')}>
+<li id={blockId(id)} class={cn('grid scroll-mt-44 gap-2 rounded-md border px-3 py-2.5', !reached && 'border-dashed text-muted-foreground')}>
   {#if reached}
     <button
       type="button"

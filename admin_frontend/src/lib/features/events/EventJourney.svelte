@@ -18,15 +18,37 @@
   import JourneyStrip from './JourneyStrip.svelte';
   import type { PanelSteps } from './panel-steps.svelte';
 
-  let { e, now, steps }: { e: HubEvent; now: number; steps: PanelSteps } = $props();
+  import type { FlowBox, FlowPath } from './PartsFlow.svelte';
+  // mockup: the initiation system's parts, as a mock event names them
+  import { FLOW_PART_NAME } from './initiation/one-flow-mock';
+
+  /** extras: the flow also draws the people's messages and the initiation system's parts (mockup). */
+  let { e, now, steps, extras = false }: { e: HubEvent; now: number; steps: PanelSteps; extras?: boolean } = $props();
+
+  const BOX: Record<string, FlowBox> = {
+    scheduler: 'scheduler',
+    reminders: 'reminders',
+    hub: 'hub',
+    gate: 'gate',
+    turn: 'turn',
+    delivery: 'delivery',
+    [FLOW_PART_NAME.trigger]: 'trigger',
+    [FLOW_PART_NAME.initiation]: 'initiation'
+  };
 
   /** A part's block: its place in the panel, and the step it collapses with (the same part in every event). */
   const parts = $derived(e.steps.map((s, i) => ({ s, id: `event-part-${i}`, key: `event-part-${s.part}` })));
-  const strip = $derived([
-    { id: 'event-facts', label: 'Event' },
-    { id: 'event-gate', label: 'At the gate' },
-    ...parts.map((p) => ({ id: p.id, label: partName(p.s.part) }))
-  ]);
+  /** The event's path through the flow: each part it went through jumps to its block; the gate to its rules too. */
+  const path = $derived.by(() => {
+    const out: FlowPath = {};
+    if (e.kind === 'person_message') out.messages = [{ id: 'event-facts', label: 'Event' }];
+    for (const p of parts) {
+      const box = BOX[p.s.part];
+      if (box) (out[box] ??= []).push({ id: p.id, label: clock(p.s.at) });
+    }
+    if (out.gate) out.gate = [{ id: 'event-gate', label: 'Rules' }, ...out.gate];
+    return out;
+  });
   /** A jump opens the block: a part's by the step it collapses with. */
   const openBlock = (id: string) => steps.open(parts.find((p) => p.id === id)?.key ?? id);
 
@@ -55,7 +77,7 @@
   ]);
 </script>
 
-<JourneyStrip steps={strip} onjump={openBlock} />
+<JourneyStrip {path} {extras} onjump={openBlock} />
 <ol class="grid gap-2">
   <JourneyBlock id="event-facts" title="Event" closed={!!steps.collapsed['event-facts']} ontoggle={() => steps.toggle('event-facts')}>
     <DetailFieldGrid rows={facts} />

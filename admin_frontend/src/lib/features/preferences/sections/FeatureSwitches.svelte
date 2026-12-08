@@ -35,7 +35,7 @@
   <div class="flex items-center gap-2">
     <CheckboxField
       label="Initiation"
-      help="Initiation: Hiro starts a conversation by itself, the wakes that decide it, and their view on the Events page."
+      help="Initiation: Hiro starts a conversation by itself, the wakes that decide it, and their view on the Conversation journeys page."
       class="flex-1"
       bind:checked={initiationMock.on}
     />

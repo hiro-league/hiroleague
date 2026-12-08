@@ -16,6 +16,7 @@
   import JourneyBlock from '../JourneyBlock.svelte';
   import JourneyStrip from '../JourneyStrip.svelte';
   import type { PanelSteps } from '../panel-steps.svelte';
+  import type { FlowPath } from '../PartsFlow.svelte';
   import type { ExtractionRun, OwnerNote } from './initiation-mock';
 
   interface Props {
@@ -31,6 +32,15 @@
     { id: 'run-given', label: 'Also given', body: given },
     { id: 'run-edits', label: 'Edits', body: edits }
   ]);
+  /** The run's path through the flow: the conversation's turns it read, then memory extraction. */
+  const path: FlowPath = {
+    messages: [{ id: 'run-exchanges', label: 'Exchanges' }],
+    turn: [{ id: 'run-exchanges', label: 'Exchanges' }],
+    extraction: [
+      { id: 'run-given', label: 'Also given' },
+      { id: 'run-edits', label: 'Edits' }
+    ]
+  };
 </script>
 
 {#snippet exchanges()}
@@ -109,7 +119,7 @@
   </TableShell>
 {/snippet}
 
-<JourneyStrip steps={blocks} onjump={steps.open} />
+<JourneyStrip {path} extras onjump={steps.open} />
 <div class="grid gap-6">
   <ol class="grid gap-2">
     {#each blocks as b, i (b.id)}
