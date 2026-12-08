@@ -171,6 +171,8 @@ def record(workspace_path: Path, call: UsageCall, now: datetime | None = None) -
             if wait is None:
                 _keep_aside(workspace_path, hour, call, exc)
                 return
+            # A save that fails once (the database busy) is usually saved on the next try: a debug line, not a warning
+            log.debug(f"AI call save failed — trying again in {wait} s", error=str(exc), error_type=type(exc).__name__)
             time.sleep(wait)
     add_kept_aside(workspace_path)
 
