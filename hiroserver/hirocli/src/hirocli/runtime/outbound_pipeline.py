@@ -1,18 +1,21 @@
 """OutboundPipeline — one send line per channel, each with its own sender, that delivers messages to the OutboundSink.
 
-The only writer is ``enqueue()`` (used by the CommunicationManager façade and by AgentManager via
+The only writer of frames is ``enqueue()`` (used by the CommunicationManager façade and by AgentManager via
 ``comm_manager.enqueue_outbound``). Each channel has its own line and sender (Ground B, phase 6): a stuck WhatsApp
 holds only WhatsApp's replies, never a phone's tick or reply. ``run()`` keeps the senders. A line holds at most
-``LINE_LIMIT`` jobs: past it a reply waits on its row and goes when the line has room again (the line then takes its
-channel's waiting rows); any other frame is dropped. Full and room again are each logged once.
+``LINE_LIMIT`` frames: past it a reply waits on its row and goes when the line has room again (its channel's outbox
+then takes the waiting places); any other frame is dropped. Full and room again are each logged once.
 
-A reply with a delivery state on its row (Ground B, phase 6: ``domain/reply_delivery.py``) goes out only through here:
-the line takes its row (waiting → handed over), hands it over as a call the plugin answers, and writes what came of
-it (sent, unsure, refused, or waiting again). A row older than the answer window is expired instead. When a channel is
-ready to send (signed in, or its outside service back), :meth:`take_waiting` puts a job on the same queue that takes
-the channel's waiting rows, oldest first: a live reply and a waiting one take the same way out, so none is handed over
-twice. That round is the story ``core.replies_sent_again`` ("3 replies sent again on WhatsApp"); none when nothing
-waits. Every other frame (an event, a tick, a voice note) is written to the socket as before.
+Only a send line hands a person a message (Ground B, phase 10). A message the one way to speak saved has a place for
+each way it goes out (``domain/reply_delivery.py``): the line takes a place (waiting → handed over), hands it over as
+a call the channel answers, and writes what came of it (sent, unsure, refused, or waiting again with its next try). A
+place past its trying time is expired instead, and one before its earliest time waits. A place of a kind that doesn't
+wait ends refused when its channel can't take it now. Three things go out this way: a reply (its frame, built from the
+message it answers), a copy in the device app's chat (a frame for each device of the person), and a WhatsApp copy to a
+number (WhatsApp's send call). A reply comes as a frame on the line; the one way to speak hands its other places over
+with :meth:`hand_place` and waits for the answer; the outbox (``runtime/outbox.py``) hands a channel's waiting places
+over again with :meth:`resend_waiting`, oldest first, in the story ``core.outbox_round``. Every other frame (an event,
+a tick, a voice note) is written to the socket as before.
 
 Asymmetry note: inbound is callback-driven (``InboundPipeline.receive`` is
 called directly by ExtensionManager), so it has no worker. Symmetrising the
@@ -25,23 +28,25 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk import message_story
-from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE, WHATSAPP_CALL_SEND
+from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE, WHATSAPP_CALL_SEND, WHATSAPP_ERROR_NOT_CONNECTED
 from hiro_channel_sdk.log_scope_fields import unified_message_log_scope
-from hiro_channel_sdk.models import UnifiedMessage
+from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
+from hiro_commons import switchboard, tasks
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger, log_scope
 from hiro_commons.logging_foundation import story
 from hiro_commons.sqlite import opened
-from hiro_commons.timestamps import parse_iso8601_utc, utc_now
+from hiro_commons.timestamps import utc_now
 
 from ..domain import reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..domain.reply_delivery import DeliveryRow
+from ..domain.said import SAID_KEY
 from .comm_log import LOG_OUT, comm_extras, comm_kind, comm_peer_label
 from .outbound_sink import NOT_CONNECTED, REFUSED, TAKEN, UNSURE
 
@@ -95,14 +100,17 @@ async def _device_targets(ctx: ServerContext, msg: UnifiedMessage) -> list[str] 
 
 
 @dataclass(frozen=True)
-class TakeWaiting:
-    """A job on a send line: take the channel's waiting replies (it is ready to send)."""
+class Handed:
+    """What came of handing one place over: its state after the channel's first answer, and for a WhatsApp copy that
+    didn't go, words for a person and WhatsApp's reason."""
 
-    channel: str
+    state: str
+    error: str = ""
+    reason: str = ""
 
 
 def _what_came_of(outcomes: list[str]) -> str:
-    """A reply's state from its hand-overs' answers (one per device on the devices channel): sent when one took it;
+    """A place's state from its hand-overs' answers (one per device on the devices channel): sent when one took it;
     unsure when one may have; refused when every one refused it for good; else waiting again (nothing took it, the
     channel closed, or no device to hand it to)."""
     if TAKEN in outcomes:
@@ -119,7 +127,7 @@ class _Line:
 
     def __init__(self, channel: str) -> None:
         self.channel = channel
-        self.queue: asyncio.Queue[UnifiedMessage | TakeWaiting] = asyncio.Queue(maxsize=LINE_LIMIT)
+        self.queue: asyncio.Queue[UnifiedMessage] = asyncio.Queue(maxsize=LINE_LIMIT)
         self.full = False
         self.dropped = 0
 
@@ -141,7 +149,7 @@ class OutboundPipeline:
             self._new_line.set()
         return line
 
-    def _put(self, line: _Line, job: UnifiedMessage | TakeWaiting) -> bool:
+    def _put(self, line: _Line, job: UnifiedMessage) -> bool:
         """The job on its line; False when the line is full (said once, until it has room again)."""
         try:
             line.queue.put_nowait(job)
@@ -153,11 +161,6 @@ class OutboundPipeline:
                 log.warning(f"⚠️ {LOG_OUT} The ({line.channel}) send line is full — replies wait on their rows, other "
                             "frames are dropped, until it has room", channel=line.channel, limit=LINE_LIMIT)
             return False
-
-    def take_waiting(self, channel: str) -> None:
-        """The channel is ready to send: its waiting replies go, through the line, after what is queued already. A
-        full line takes them when it has room again."""
-        self._put(self._line(channel), TakeWaiting(channel))
 
     async def join(self) -> None:
         """Until every line has sent what it holds (tests, and a stop that drains)."""
@@ -225,30 +228,23 @@ class OutboundPipeline:
         while True:
             job = await line.queue.get()
             try:
-                if isinstance(job, TakeWaiting):
-                    await self._take_waiting(job.channel)
-                else:
-                    await self._dispatch(job)
+                await self._dispatch(job)
             except Exception as exc:
-                if isinstance(job, TakeWaiting):
-                    log.error(f"❌ {LOG_OUT} The replies waiting for ({job.channel}) couldn't be taken; the next "
-                              "sign-in tries again", channel=job.channel, error=str(exc), exc_info=True)
-                else:
-                    log.error(f"❌ {LOG_OUT} Not sent — the message failed; the next goes on",
-                              **comm_extras(job, error=str(exc)), exc_info=True)
+                log.error(f"❌ {LOG_OUT} Not sent — the message failed; the next goes on",
+                          **comm_extras(job, error=str(exc)), exc_info=True)
             finally:
                 line.queue.task_done()
                 self._room_again(line)
 
     def _room_again(self, line: _Line) -> None:
-        """A full line with half its room free again takes its channel's waiting replies."""
+        """A full line with half its room free again: its channel's outbox takes the waiting replies now."""
         if not line.full or line.queue.qsize() > LINE_LIMIT // 2:
             return
         line.full = False
         log.info(f"{LOG_OUT} The ({line.channel}) send line has room again — its waiting replies go",
                  channel=line.channel, dropped=line.dropped)
         line.dropped = 0
-        line.queue.put_nowait(TakeWaiting(line.channel))
+        tasks.keep(self._wake(line.channel, utc_now()), name=f"outbox-wake-{line.channel}")
 
     async def _dispatch(self, msg: UnifiedMessage) -> None:
         """Send one message to its channel: as it is, or one frame per device of its conversation's person."""
@@ -303,47 +299,90 @@ class OutboundPipeline:
                 frame["routing"]["recipient_id"] = device_id
                 await self._send(msg, frame)
 
-    # -- a reply with a delivery state ------------------------------------------------------------------------------
+    # -- a message's places ----------------------------------------------------------------------------------------
 
     async def _row_of(self, msg: UnifiedMessage) -> DeliveryRow | None:
-        """The waiting row a frame is the reply of, on this channel; None for any other frame."""
+        """The place on this frame's channel of the message it is the reply of; None for any other frame."""
         if msg.message_type != MESSAGE_TYPE_MESSAGE or not msg.routing.id:
             return None
-        row = await asyncio.to_thread(reply_delivery.by_external_id, self._ctx.workspace_path, msg.routing.id)
-        if row is None or row.channel != msg.routing.channel:
-            return None  # a reminder's app copy is not its WhatsApp copy's hand-over
+        row = await asyncio.to_thread(reply_delivery.by_external_id, self._ctx.workspace_path, msg.routing.id,
+                                      msg.routing.channel)
+        if row is None:
+            return None
         if row.state != reply_delivery.WAITING:
             log.info(f"{LOG_OUT} Not handed over again — the reply is {row.state}", **comm_extras(msg))
             return _SKIP
         return row
 
-    def _answer_window(self) -> timedelta:
-        prefs_runtime = getattr(self._ctx, "preferences", None)
-        if prefs_runtime is not None:
-            return timedelta(minutes=int(prefs_runtime.current.chat.answer_window_min))
-        from ..domain.preferences import load_preferences
+    async def _wake(self, channel: str, at: Any) -> None:
+        """The channel's outbox looks again at ``at`` (a place waits again, or a full line has room)."""
+        from . import outbox
 
-        return timedelta(minutes=int(load_preferences(self._ctx.workspace_path).chat.answer_window_min))
+        await asyncio.to_thread(outbox.wake, self._ctx.workspace_path, channel, at)
 
-    async def _hand_over(self, row: DeliveryRow, msg: UnifiedMessage, targets: list[str] | None) -> str:
-        """Take the row, hand its frame over (once per device on the devices channel), and write what came of it.
-        Answers the row's state afterwards."""
-        path = self._ctx.workspace_path
-        if row is _SKIP:
-            return ""
-        if utc_now() - parse_iso8601_utc(row.created_at) > self._answer_window():
-            if await asyncio.to_thread(reply_delivery.move, path, row.id, reply_delivery.EXPIRED,
+    async def _take(self, row: DeliveryRow) -> str | None:
+        """Take a waiting place before handing it over: answers its state when it doesn't go now (expired past its
+        trying time, waiting before its earliest time or while its channel is away, "" when another took it first);
+        None once it is taken (handed over)."""
+        path, now = self._ctx.workspace_path, utc_now()
+        if now >= row.until:
+            if await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, reply_delivery.EXPIRED,
                                        from_state=reply_delivery.WAITING):
-                log.warning(f"⚠️ {LOG_OUT} Expired — the reply waited past the answer window; not sent",
-                            **comm_extras(msg, saved_at=row.created_at))
+                log.warning(f"⚠️ {LOG_OUT} Expired — a message waited past its trying time; not sent",
+                            channel=row.channel, msg_id=row.external_id, saved_at=row.created_at)
             return reply_delivery.EXPIRED
-        if not self._sink.channel_connected(row.channel):
-            log.info(f"{LOG_OUT} Waits — the ({row.channel}) channel isn't connected; it goes when it signs in",
-                     **comm_extras(msg))
+        if row.earliest is not None and now < row.earliest:
+            await self._wake(row.channel, row.earliest)
             return reply_delivery.WAITING
-        if not await asyncio.to_thread(reply_delivery.move, path, row.id, reply_delivery.HANDED_OVER,
+        if not self._ready(row):
+            log.info(f"{LOG_OUT} Waits — the ({row.channel}) channel isn't connected; it goes when it signs in",
+                     channel=row.channel, msg_id=row.external_id)
+            return await self._not_now(row, reply_delivery.WAITING)
+        if not await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, reply_delivery.HANDED_OVER,
                                        from_state=reply_delivery.WAITING):
             return ""  # another way took it first
+        return None
+
+    def _ready(self, row: DeliveryRow) -> bool:
+        if row.to and switchboard.mode("whatsapp") == switchboard.FAKE:
+            return True  # a test environment's stand-in only logs it
+        return self._sink.channel_connected(row.channel)
+
+    async def _not_now(self, row: DeliveryRow, state: str) -> str:
+        """A place that didn't go now: waiting again with its next try (its channel's outbox tries it then), or refused
+        when its kind doesn't wait. Answers its state."""
+        path = self._ctx.workspace_path
+        froms = (reply_delivery.WAITING, reply_delivery.HANDED_OVER)
+        if state != reply_delivery.WAITING:
+            await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, state, from_state=froms)
+            return state
+        if not row.waits:
+            await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, reply_delivery.REFUSED,
+                                    from_state=froms)
+            return reply_delivery.REFUSED  # this kind ends not sent: its asker hears so now
+        from .scheduler import retry_wait
+
+        next_try = utc_now() + retry_wait(row.failures + 1)
+        await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, reply_delivery.WAITING,
+                                from_state=froms, next_try=next_try)
+        await self._wake(row.channel, next_try)
+        return reply_delivery.WAITING
+
+    async def _went(self, row: DeliveryRow) -> str:
+        path = self._ctx.workspace_path
+        await asyncio.to_thread(reply_delivery.move, path, row.id, row.channel, reply_delivery.SENT)
+        await asyncio.to_thread(reply_delivery.add_place, path, row.id,
+                                "app" if row.channel == MANDATORY_CHANNEL_NAME and not row.in_reply_to else row.channel)
+        return reply_delivery.SENT
+
+    async def _hand_over(self, row: DeliveryRow, msg: UnifiedMessage, targets: list[str] | None) -> str:
+        """Take a place, hand its frame over (once per device on the devices channel), and write what came of it.
+        Answers the place's state afterwards."""
+        if row is _SKIP:
+            return ""
+        state = await self._take(row)
+        if state is not None:
+            return state
         frames: list[dict[str, Any]] = []
         if targets is None:
             frames.append(msg.model_dump(mode="json"))
@@ -355,82 +394,132 @@ class OutboundPipeline:
             frames.append(frame)
         outcomes = [await self._sink.hand_over(row.channel, frame) for frame in frames]
         state = _what_came_of(outcomes)
-        await asyncio.to_thread(reply_delivery.move, path, row.id, state)
+        if state == reply_delivery.SENT:
+            return await self._went(row)
         if state == reply_delivery.WAITING and not frames:
             log.info(f"{LOG_OUT} Waits — no device of the person is connected", **comm_extras(msg))
         elif state == reply_delivery.WAITING and NOT_CONNECTED not in outcomes:
             log.info(f"{LOG_OUT} Waits — the ({row.channel}) channel couldn't send it now", **comm_extras(msg))
-        return state
+        return await self._not_now(row, state)
 
-    async def _take_waiting(self, channel: str) -> None:
-        """The channel is ready: hand over its waiting replies, oldest first. A story of its own when any wait."""
+    async def hand_place(self, row_id: int, channel: str, *,
+                         media: Mapping[str, Any] | None = None) -> Handed:
+        """Hand one place of a saved message over now and answer what came of it (the one way to speak waits for each
+        place's first answer). ``media`` is a WhatsApp copy's picture or voice note."""
+        row = await asyncio.to_thread(reply_delivery.place_of, self._ctx.workspace_path, row_id, channel)
+        if row is None:
+            raise ValueError(f"Message {row_id} has no place on {channel!r}")
+        if row.state != reply_delivery.WAITING:
+            return Handed(row.state)
+        return await self._hand(row, media=media)
+
+    async def _hand(self, row: DeliveryRow, *, media: Mapping[str, Any] | None = None) -> Handed:
+        """One place, by what it is: a WhatsApp copy to a number, a reply, or a copy in the device app's chat."""
+        if row.to:
+            return await self._hand_copy(row, media)
+        if row.in_reply_to:
+            answered = await asyncio.to_thread(_answered, self._ctx.workspace_path, row.in_reply_to)
+            if answered is None:
+                await asyncio.to_thread(reply_delivery.move, self._ctx.workspace_path, row.id, row.channel,
+                                        reply_delivery.EXPIRED, from_state=reply_delivery.WAITING)
+                log.warning(f"⚠️ {LOG_OUT} A waiting reply names no message it answers: not sent", row_id=row.id)
+                return Handed(reply_delivery.EXPIRED)
+            from .graph_event_subscriber import _build_reply_envelope
+
+            msg = _build_reply_envelope(answered, row.words, row.external_id)
+        else:
+            msg = _app_frame(row.external_id, row.channel_id, row.words, row.said)
+        return Handed(await self._hand_over(row, msg, await _device_targets(self._ctx, msg)))
+
+    async def _hand_copy(self, row: DeliveryRow, media: Mapping[str, Any] | None) -> Handed:
+        """A WhatsApp copy to a number: WhatsApp's send call, answered once WhatsApp took it."""
+        state = await self._take(row)
+        if state in (reply_delivery.WAITING, reply_delivery.REFUSED) and not self._ready(row):
+            return Handed(state, "WhatsApp isn't running in HiroLeague", "not_running")  # its asker hears why
+        if state is not None:
+            return Handed(state)
+        handed = await self._call_whatsapp(row.to, row.words, row.external_id, media)
+        if handed.state == reply_delivery.SENT:
+            return Handed(await self._went(row))
+        return Handed(await self._not_now(row, handed.state), handed.error, handed.reason)
+
+    async def send_once(self, channel: str, *, sending_id: str, words: str, to: str = "",
+                        conversation_id: int | None = None, said: Mapping[str, Any] | None = None,
+                        media: Mapping[str, Any] | None = None) -> Handed:
+        """A message with no row to keep its state (a number nobody in the family list has, or one whose keep
+        failed): handed over once, never again."""
+        if to:
+            return await self._call_whatsapp(to, words, sending_id, media)
+        if conversation_id is None:
+            return Handed(reply_delivery.REFUSED, "It names no conversation")
+        msg = _app_frame(sending_id, conversation_id, words, said or {})
+        targets = await _device_targets(self._ctx, msg)
+        outcomes = []
+        for device_id in targets or []:
+            frame = msg.model_dump(mode="json")
+            frame["routing"]["recipient_id"] = device_id
+            outcomes.append(await self._sink.hand_over(channel, frame))
+        return Handed(_what_came_of(outcomes))
+
+    async def _call_whatsapp(self, to: str, words: str, sending_id: str,
+                             media: Mapping[str, Any] | None) -> Handed:
+        """One WhatsApp send: sent, waiting (WhatsApp isn't running or connected now) or unsure (it may have arrived:
+        never sent again), with words for a person when it wasn't sent. A test environment's stand-in only logs it."""
+        from .extension_manager import ChannelCallError
+        from .whatsapp_for_extensions import SEND_TIMEOUT_S, WHATSAPP_CHANNEL
+
+        sent_media = {k: v for k, v in (media or {}).items() if k != "transcript"}
+        kind = "picture" if "image_b64" in sent_media else "voice" if "voice_b64" in sent_media else "text"
+        if switchboard.mode("whatsapp") == switchboard.FAKE:
+            log.info(f"{LOG_OUT} WhatsApp is a stand-in here — the message is only logged", sending_id=sending_id,
+                     chars=len(words))
+            return Handed(reply_delivery.SENT)
+        call = getattr(self._sink, "call_channel", None)
+        try:
+            if call is None:
+                raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
+            await call(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, {"to": to, "text": words, **sent_media},
+                       timeout=SEND_TIMEOUT_S)
+        except ChannelCallError as exc:
+            reason = "WhatsApp isn't running in HiroLeague" if exc.reason == "not_running" else str(exc)
+            if exc.reason in ("not_running", WHATSAPP_ERROR_NOT_CONNECTED):
+                log.info(f"{LOG_OUT} A WhatsApp copy isn't sent now — WhatsApp isn't connected", error=exc.reason,
+                         sending_id=sending_id)
+                return Handed(reply_delivery.WAITING, reason, exc.reason)
+            # A send that timed out or failed in WhatsApp may have arrived: never sent again
+            log.warning(f"⚠️ {LOG_OUT} A WhatsApp copy not sent — not sent again, since it may have arrived",
+                        error=str(exc), sending_id=sending_id)
+            return Handed(reply_delivery.UNSURE, reason, exc.reason)
+        log.info(f"{LOG_OUT} Sent on WhatsApp", sending_id=sending_id, chars=len(words), kind=kind)
+        return Handed(reply_delivery.SENT)
+
+    async def resend_waiting(self, channel: str) -> int:
+        """The outbox's round: hand over the channel's waiting places that are due, oldest first, as a story of its
+        own when any are due. Answers how many still wait."""
         from . import stories
 
-        rows = await asyncio.to_thread(reply_delivery.waiting_on, self._ctx.workspace_path, channel)
+        path = self._ctx.workspace_path
+        rows = await asyncio.to_thread(reply_delivery.waiting_on, path, channel, due_by=utc_now())
         if not rows:
-            return
-        with stories.started(stories.REPLIES_SENT_AGAIN, "server.resend", area="OUTBOUND", own=True,
-                             title=f"{len(rows)} replies waiting for {channel}", channel=channel, waiting=len(rows)):
-            sent = 0
+            return 0
+        with stories.started(stories.OUTBOX_ROUND, "server.resend", area="OUTBOUND", own=True,
+                             title=f"{len(rows)} messages waiting for {channel}", channel=channel, waiting=len(rows)):
+            came: dict[str, int] = {}
             for row in rows:
                 try:
-                    state = await self._resend(row)
-                except Exception:  # one reply that fails never stops the others
-                    log.error(f"❌ {LOG_OUT} A waiting reply couldn't be sent again", channel=channel,
+                    state = (await self._hand(row)).state
+                except Exception:  # one place that fails never stops the others
+                    log.error(f"❌ {LOG_OUT} A waiting message couldn't be sent again", channel=channel,
                               row_id=row.id, exc_info=True)
                     continue
-                sent += state == reply_delivery.SENT
-            title = f"{sent} replies sent again on {channel}" if sent else f"No reply sent again on {channel}"
+                came[state or "taken already"] = came.get(state or "taken already", 0) + 1
+            sent = came.get(reply_delivery.SENT, 0)
+            rest = ", ".join(f"{n} {state.replace('_', ' ')}" for state, n in sorted(came.items())
+                             if state != reply_delivery.SENT)
+            title = f"{sent} messages sent again on {channel}" + (f", {rest}" if rest else "")
             story.retitle(title)
-            log.info(f"{LOG_OUT} {title} — {len(rows)} waited", channel=channel, sent=sent, waited=len(rows))
-
-    async def _resend(self, row: DeliveryRow) -> str:
-        """One waiting reply again: its frame built from the message it answers, or a WhatsApp copy to a number."""
-        if row.to:
-            return await self._resend_copy(row)
-        answered = await asyncio.to_thread(_answered, self._ctx.workspace_path, row.in_reply_to)
-        if answered is None:
-            await asyncio.to_thread(reply_delivery.move, self._ctx.workspace_path, row.id, reply_delivery.EXPIRED,
-                                    from_state=reply_delivery.WAITING)
-            log.warning(f"⚠️ {LOG_OUT} A waiting reply names no message it answers: not sent", row_id=row.id)
-            return reply_delivery.EXPIRED
-        from .graph_event_subscriber import _build_reply_envelope
-
-        msg = _build_reply_envelope(answered, row.body, row.external_id)
-        targets = await _device_targets(self._ctx, msg)
-        return await self._hand_over(row, msg, targets)
-
-    async def _resend_copy(self, row: DeliveryRow) -> str:
-        """A reminder's WhatsApp copy to a number: the channel's send call, answered once WhatsApp took it."""
-        path = self._ctx.workspace_path
-        if utc_now() - parse_iso8601_utc(row.created_at) > self._answer_window():
-            await asyncio.to_thread(reply_delivery.move, path, row.id, reply_delivery.EXPIRED,
-                                    from_state=reply_delivery.WAITING)
-            return reply_delivery.EXPIRED
-        call = getattr(self._sink, "call_channel", None)
-        if call is None or not self._sink.channel_connected(row.channel):
-            return reply_delivery.WAITING
-        if not await asyncio.to_thread(reply_delivery.move, path, row.id, reply_delivery.HANDED_OVER,
-                                       from_state=reply_delivery.WAITING):
-            return ""
-        from .extension_manager import ChannelCallError
-
-        try:
-            await call(row.channel, WHATSAPP_CALL_SEND, {"to": row.to, "text": row.body},
-                       timeout=self._ctx_send_limit())
-        except ChannelCallError as exc:
-            state = reply_delivery.UNSURE if exc.reason in ("timeout", "internal_error") else reply_delivery.WAITING
-            await asyncio.to_thread(reply_delivery.move, path, row.id, state)
-            log.warning(f"⚠️ {LOG_OUT} A reminder's WhatsApp copy not sent again — it is {state}", row_id=row.id,
-                        error=exc.reason)
-            return state
-        await asyncio.to_thread(reply_delivery.move, path, row.id, reply_delivery.SENT)
-        await asyncio.to_thread(reply_delivery.add_place, path, row.id, "whatsapp")
-        return reply_delivery.SENT
-
-    def _ctx_send_limit(self) -> float:
-        prefs_runtime = getattr(self._ctx, "preferences", None)
-        return float(prefs_runtime.current.channels.send_time_limit_s) if prefs_runtime is not None else 30.0
+            log.info(f"{LOG_OUT} {title} — {len(rows)} were due", channel=channel, sent=sent, due=len(rows))
+        return came.get(reply_delivery.WAITING, 0)
 
     async def _send(self, msg: UnifiedMessage, frame: dict) -> None:
         """One frame to the sink: a frame that fails is logged, and its message's other frames still go."""
@@ -438,3 +527,13 @@ class OutboundPipeline:
             await self._sink.send_to_channel(msg.routing.channel, frame)
         except Exception as exc:
             log.error(f"❌ {LOG_OUT} Not sent — a frame failed", **comm_extras(msg, error=str(exc)), exc_info=True)
+
+
+def _app_frame(sending_id: str, conversation_id: int, words: str, said: Mapping[str, Any]) -> UnifiedMessage:
+    """A message for the device app's chat: a frame for the conversation's person (the line finds their devices)."""
+    return UnifiedMessage(
+        message_type=MESSAGE_TYPE_MESSAGE,
+        routing=MessageRouting(id=sending_id, channel=MANDATORY_CHANNEL_NAME, direction="outbound", sender_id="server",
+                               metadata={CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id), SAID_KEY: dict(said)}),
+        content=[ContentItem(content_type="text", body=words)],
+    )

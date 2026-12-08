@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from hiro_commons.constants.storage import DB_DIR
 from hiro_commons.log import Logger
+from hiro_commons.timestamps import utc_now
 from hiro_memory.knowledge.agent import KnowledgeAgentGraph, build_qdrant_filter
 from hiro_memory.knowledge.answer import answer_result, answer_state, run_answer
 from hiro_memory.knowledge.catalog_store import CatalogStore
@@ -47,7 +48,9 @@ from hiro_memory.knowledge.settings import KnowledgeChunkingSettings
 from hiro_memory.knowledge.vector_store import KnowledgeVectorStore
 from hiro_memory.ledger.node_group import LedgerSinkRef
 
+from hirocli.domain import held_jobs, wake_ups
 from hirocli.domain.db import use_wal_file
+from hirocli.domain.jobs_view import JobDetails
 from hirocli.domain.events import DomainEvent, get_domain_event_bus
 from hirocli.domain.preferences import load_preferences
 from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
@@ -78,6 +81,8 @@ from hirocli.services.knowledge.preview import FilePreviewResult, read_file_prev
 if TYPE_CHECKING:
     from hiro_memory.knowledge.models import KnowledgeAnswerComparison
 
+    from hirocli.runtime.scheduler import JobRun
+
     from hirocli.domain.preferences import WorkspacePreferences
     from hirocli.services.ai_ask.gate import Payer
 
@@ -87,6 +92,39 @@ log = Logger.get("SVC.KNOWLEDGE")
 def _resolved_paths(paths: Sequence[str]) -> list[str]:
     """The ingest's paths, absolute (resolving touches the disk, so it runs off the event loop)."""
     return [str(Path(p).expanduser().resolve()) for p in paths if str(p).strip()]
+
+
+# The job table's parts (Ground B phase 10): an import the core runs, held as a job while it runs (its key is the
+# import's id), and a local model's download the owner asked for, run by the runner (its key is "<kind>:<model>")
+IMPORT_PART = "knowledge-import"
+DOWNLOAD_PART = "model-download"
+DOWNLOAD_KINDS = ("reranker", "embedder")
+
+
+def download_purpose(kind: str, model_id: str) -> str:
+    return f"{kind}:{model_id}"
+
+
+def import_details(job: wake_ups.Job) -> JobDetails:
+    """How the Background work page shows an import's job."""
+    return JobDetails([("Files", str(job.data.get("files") or "?"))], "/knowledge")
+
+
+def download_details(job: wake_ups.Job) -> JobDetails:
+    """How the Background work page shows a model download's job."""
+    return JobDetails([("Model", str(job.data.get("model") or "")), ("Kind", str(job.data.get("kind") or ""))],
+                      "/knowledge")
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    """End a download's process: terminate, then kill when it doesn't end."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 @dataclass
@@ -139,14 +177,11 @@ class KnowledgeService(KnowledgeIndex):
         self._reranker_key: tuple[str, int, str, str] | None = None
         self._reranker_compressor: Any | None = None
         self._reranker_calibrated: bool = True
-        # In-flight local-reranker downloads (killable spawn processes), keyed by model_id, and
-        # terminal error messages for the last failed download. The downloaded marker is the
-        # source of truth for "ready". Surfaced via reranker_options() for the admin poll.
+        # In-flight local-model downloads (killable spawn processes), keyed by model_id, for their progress. Each is
+        # a job of the job table, run by the runner (run_download): its failures and its last error are the job's.
+        # The downloaded marker is the source of truth for "ready".
         self._reranker_jobs: dict[str, _DownloadJob] = {}
-        self._reranker_errors: dict[str, str] = {}
-        # In-flight local-embedder downloads + last terminal errors (same mechanism as rerankers).
         self._embedder_jobs: dict[str, _DownloadJob] = {}
-        self._embedder_errors: dict[str, str] = {}
         self.owner_token = current_owner_token()
         self.knowledge_path.mkdir(parents=True, exist_ok=True)
         self.qdrant_path.mkdir(parents=True, exist_ok=True)
@@ -201,11 +236,10 @@ class KnowledgeService(KnowledgeIndex):
                 task.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks.values(), return_exceptions=True)
-        # Terminate any in-flight download processes so they don't outlive the service.
-        for model_id in list(self._reranker_jobs):
-            self.cancel_reranker_download(model_id)
-        for model_id in list(self._embedder_jobs):
-            self.cancel_embedder_download(model_id)
+        # Terminate any in-flight download processes so they don't outlive the service; their jobs stay, so a
+        # download a stop cut off goes on at the next start
+        for entry in [*self._reranker_jobs.values(), *self._embedder_jobs.values()]:
+            _stop_process(entry.process)
         self.vector_store.close()
         unregister_live_service(self)
 
@@ -252,6 +286,10 @@ class KnowledgeService(KnowledgeIndex):
         }
         totals = {"requested": len(clean_paths), "skipped": 0, "ingested": 0, "failed": 0, "chunks": 0}
         await asyncio.to_thread(self._insert_job, job_id, "running", totals, {}, params)
+        # Held as a job while it runs (Ground B phase 10): a stop in the middle is resumed by run_import
+        holding = await asyncio.to_thread(
+            held_jobs.hold, self.workspace_path, IMPORT_PART, job_id,
+            what=f"Import {len(clean_paths)} file(s) into knowledge", data={"files": len(clean_paths)})
         self._publish(
             KNOWLEDGE_JOB_STARTED,
             {
@@ -262,7 +300,7 @@ class KnowledgeService(KnowledgeIndex):
             },
         )
         task = asyncio.create_task(
-            self._run_ingest_job_story(job_id, clean_paths, params),
+            self._run_held_import(job_id, clean_paths, params, holding),
             name=f"knowledge-ingest-{job_id}",
         )
         self._tasks[job_id] = task
@@ -417,91 +455,16 @@ class KnowledgeService(KnowledgeIndex):
         return {"model_id": model_id, "status": "ready"}
 
     def start_reranker_download(self, model_id: str) -> dict[str, Any]:
-        """Start a download in a killable spawn process and return immediately.
+        """Ask for a local reranker's download, as a job the runner runs (``run_download``), and return at once.
 
         The admin UI polls ``reranker_options`` for live ``downloading`` (with byte progress) →
-        ``ready`` / ``error``, and may ``cancel_reranker_download`` to terminate the process.
+        ``ready`` / ``error``, and may ``cancel_reranker_download`` to stop it (blocking: call it off the loop).
         """
-        from hirocli.services.knowledge.download_markers import (
-            dir_size_bytes,
-            parse_size_label,
-        )
-        from hirocli.services.knowledge.reranker_registry import (
-            get_local_reranker,
-            is_downloaded,
-            reranker_cache_dir,
-        )
-
-        spec = get_local_reranker(model_id)
-        if spec is None:
-            raise KeyError(f"Unknown local reranker: {model_id}")
-        cache = reranker_cache_dir(self.workspace_path)
-        if is_downloaded(spec, cache):
-            return {"model_id": model_id, "status": "ready"}
-        existing = self._reranker_jobs.get(model_id)
-        if existing is not None and existing.process.poll() is None:
-            return {"model_id": model_id, "status": "downloading"}
-        self._reranker_errors.pop(model_id, None)
-        # Run in an isolated subprocess so the download can be truly terminated (an
-        # asyncio.to_thread cannot be killed). A subprocess (vs. multiprocessing) avoids
-        # re-importing the server's __main__ on Windows spawn.
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "hirocli.services.knowledge.download_entry",
-                "reranker",
-                model_id,
-                str(cache),
-            ],
-        )
-        self._reranker_jobs[model_id] = _DownloadJob(
-            process=proc,
-            baseline_bytes=dir_size_bytes(cache),
-            expected_bytes=parse_size_label(spec.size_label),
-        )
-        log.info("⬇️ Reranker download started — %s", model_id, size=spec.size_label)
-        return {"model_id": model_id, "status": "downloading"}
+        return self._start_download("reranker", model_id)
 
     def cancel_reranker_download(self, model_id: str) -> dict[str, Any]:
-        """Terminate an in-flight local-reranker download (best-effort kill of the subprocess)."""
-        job = self._reranker_jobs.pop(model_id, None)
-        if job is None:
-            return {"model_id": model_id, "status": "available"}
-        job.cancelled = True
-        try:
-            if job.process.poll() is None:
-                job.process.terminate()
-                try:
-                    job.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    job.process.kill()
-        except Exception:
-            log.warning("⚠️ Reranker download cancel failed — %s", model_id, exc_info=True)
-        self._reranker_errors.pop(model_id, None)
-        log.info("🛑 Reranker download cancelled — %s", model_id)
-        return {"model_id": model_id, "status": "cancelled"}
-
-    def _poll_reranker_jobs(self) -> None:
-        """Reap finished download subprocesses: success → marker (ready); non-zero exit → error."""
-        from hirocli.services.knowledge.reranker_registry import (
-            get_local_reranker,
-            is_downloaded,
-            reranker_cache_dir,
-        )
-
-        cache = reranker_cache_dir(self.workspace_path)
-        for model_id, job in list(self._reranker_jobs.items()):
-            if job.process.poll() is None:
-                continue
-            self._reranker_jobs.pop(model_id, None)
-            if job.cancelled:
-                continue
-            spec = get_local_reranker(model_id)
-            if spec is not None and is_downloaded(spec, cache):
-                continue  # success — marker present
-            self._reranker_errors[model_id] = f"download failed (exit {job.process.returncode})"
-            log.error("❌ Reranker download failed — %s · exit %s", model_id, job.process.returncode)
+        """Stop a local reranker's download: its job goes, and its process is terminated (blocking)."""
+        return self._cancel_download("reranker", model_id)
 
     def reranker_options(self) -> list[dict[str, Any]]:
         """Local reranker registry rows with per-model download status + byte progress."""
@@ -512,14 +475,14 @@ class KnowledgeService(KnowledgeIndex):
             reranker_cache_dir,
         )
 
-        self._poll_reranker_jobs()
+        asked = self._download_jobs("reranker")
         cache = reranker_cache_dir(self.workspace_path)
         current_bytes: int | None = None  # computed once, only if a download is active
         rows: list[dict[str, Any]] = []
         for spec in list_local_rerankers():
             downloaded = is_downloaded(spec, cache)
             job = self._reranker_jobs.get(spec.id)
-            error = self._reranker_errors.get(spec.id)
+            error = self._download_error(asked.get(spec.id))
             percent: int | None = None
             downloaded_bytes: int | None = None
             total_bytes: int | None = None
@@ -535,6 +498,8 @@ class KnowledgeService(KnowledgeIndex):
                     percent = min(99, int(downloaded_bytes / job.expected_bytes * 100))
             elif error:
                 status = "error"
+            elif spec.id in asked:
+                status = "downloading"  # asked: the runner starts it in a moment
             else:
                 status = "available"
             rows.append(
@@ -573,84 +538,111 @@ class KnowledgeService(KnowledgeIndex):
         return {"model_id": model_id, "status": "ready"}
 
     def start_embedder_download(self, model_id: str) -> dict[str, Any]:
-        """Start a local-embedder download in a killable spawn process and return immediately."""
-        from hirocli.services.knowledge.download_markers import (
-            dir_size_bytes,
-            parse_size_label,
-        )
-        from hirocli.services.knowledge.embedder_registry import (
-            embedder_cache_dir,
-            get_local_embedder,
-            is_downloaded,
-        )
-
-        spec = get_local_embedder(model_id)
-        if spec is None:
-            raise KeyError(f"Unknown local embedder: {model_id}")
-        cache = embedder_cache_dir(self.workspace_path)
-        if is_downloaded(spec, cache):
-            return {"model_id": model_id, "status": "ready"}
-        existing = self._embedder_jobs.get(model_id)
-        if existing is not None and existing.process.poll() is None:
-            return {"model_id": model_id, "status": "downloading"}
-        self._embedder_errors.pop(model_id, None)
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "hirocli.services.knowledge.download_entry",
-                "embedder",
-                model_id,
-                str(cache),
-            ],
-        )
-        self._embedder_jobs[model_id] = _DownloadJob(
-            process=proc,
-            baseline_bytes=dir_size_bytes(cache),
-            expected_bytes=parse_size_label(spec.size_label),
-        )
-        log.info("⬇️ Embedder download started — %s", model_id, size=spec.size_label)
-        return {"model_id": model_id, "status": "downloading"}
+        """Ask for a local embedder's download, as a job the runner runs, and return at once (blocking)."""
+        return self._start_download("embedder", model_id)
 
     def cancel_embedder_download(self, model_id: str) -> dict[str, Any]:
-        """Terminate an in-flight local-embedder download (best-effort kill of the subprocess)."""
-        job = self._embedder_jobs.pop(model_id, None)
-        if job is None:
+        """Stop a local embedder's download: its job goes, and its process is terminated (blocking)."""
+        return self._cancel_download("embedder", model_id)
+
+    # --- A local model's download as a job (Ground B phase 10) ------------------------------------------------------
+
+    def _download_lane(self, kind: str) -> tuple[Callable[[str], Any], Path, Callable[[Any, Path], bool],
+                                                 dict[str, _DownloadJob]]:
+        """A kind of local model's spec finder, cache folder, downloaded check and in-flight downloads."""
+        if kind == "reranker":
+            from hirocli.services.knowledge import reranker_registry as registry
+
+            return (registry.get_local_reranker, registry.reranker_cache_dir(self.workspace_path),
+                    registry.is_downloaded, self._reranker_jobs)
+        if kind == "embedder":
+            from hirocli.services.knowledge import embedder_registry as registry
+
+            return (registry.get_local_embedder, registry.embedder_cache_dir(self.workspace_path),
+                    registry.is_downloaded, self._embedder_jobs)
+        raise KeyError(f"No local model of kind {kind!r}")
+
+    def _start_download(self, kind: str, model_id: str) -> dict[str, Any]:
+        find, cache, is_downloaded, _ = self._download_lane(kind)
+        spec = find(model_id)
+        if spec is None:
+            raise KeyError(f"Unknown local {kind}: {model_id}")
+        if is_downloaded(spec, cache):
+            return {"model_id": model_id, "status": "ready"}
+        purpose = download_purpose(kind, model_id)
+        job = wake_ups.get(self.workspace_path, DOWNLOAD_PART, purpose)
+        if job is None or job.running_since is None:  # a new download, or one that failed asked again now
+            wake_ups.set_job(self.workspace_path, DOWNLOAD_PART, purpose, utc_now(),
+                             what=f"Download the {kind} {spec.display_name}", data={"kind": kind, "model": model_id})
+            log.info(f"⬇️ {kind.title()} download asked — {model_id}", size=spec.size_label)
+        return {"model_id": model_id, "status": "downloading"}
+
+    def _cancel_download(self, kind: str, model_id: str) -> dict[str, Any]:
+        _, _, _, downloads = self._download_lane(kind)
+        gone = wake_ups.remove(self.workspace_path, DOWNLOAD_PART, download_purpose(kind, model_id))
+        entry = downloads.get(model_id)
+        if entry is not None:
+            entry.cancelled = True
+            try:
+                _stop_process(entry.process)
+            except OSError:  # it ended meanwhile: nothing left to stop
+                log.warning(f"⚠️ {kind.title()} download: its process couldn't be stopped — {model_id}",
+                            exc_info=True)
+        if entry is None and not gone:
             return {"model_id": model_id, "status": "available"}
-        job.cancelled = True
-        try:
-            if job.process.poll() is None:
-                job.process.terminate()
-                try:
-                    job.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    job.process.kill()
-        except Exception:
-            log.warning("⚠️ Embedder download cancel failed — %s", model_id, exc_info=True)
-        self._embedder_errors.pop(model_id, None)
-        log.info("🛑 Embedder download cancelled — %s", model_id)
+        log.info(f"🛑 {kind.title()} download cancelled — {model_id}")
         return {"model_id": model_id, "status": "cancelled"}
 
-    def _poll_embedder_jobs(self) -> None:
-        """Reap finished embedder download subprocesses: success → marker (ready); else error."""
-        from hirocli.services.knowledge.embedder_registry import (
-            embedder_cache_dir,
-            get_local_embedder,
-            is_downloaded,
-        )
+    async def run_download(self, run: JobRun) -> None:
+        """The runner's call for a download job: the download runs in a killable process, and the run ends with it.
+        A stop cuts it off (the process ends with the core): at the next start it goes on, the cache keeping what
+        was fetched. A failed download is tried again, then kept failed for the owner."""
+        from hirocli.runtime.scheduler import JobFailed
+        from hirocli.services.knowledge.download_markers import dir_size_bytes, parse_size_label
 
-        cache = embedder_cache_dir(self.workspace_path)
-        for model_id, job in list(self._embedder_jobs.items()):
-            if job.process.poll() is None:
-                continue
-            self._embedder_jobs.pop(model_id, None)
-            if job.cancelled:
-                continue
-            spec = get_local_embedder(model_id)
-            if spec is not None and is_downloaded(spec, cache):
-                continue  # success — marker present
-            self._embedder_errors[model_id] = f"download failed (exit {job.process.returncode})"
-            log.error("❌ Embedder download failed — %s · exit %s", model_id, job.process.returncode)
+        kind, model_id = str(run.data.get("kind") or ""), str(run.data.get("model") or "")
+        try:
+            find, cache, is_downloaded, downloads = self._download_lane(kind)
+        except KeyError as exc:
+            raise JobFailed(f"No local model of kind “{kind}”") from exc
+        spec = find(model_id)
+        if spec is None:
+            raise JobFailed(f"No local {kind} is called “{model_id}”")
+        if await asyncio.to_thread(is_downloaded, spec, cache):
+            return
+        # Run in an isolated subprocess so the download can be truly terminated (an asyncio.to_thread cannot be
+        # killed). A subprocess (vs. multiprocessing) avoids re-importing the server's __main__ on Windows spawn.
+        command = [sys.executable, "-m", "hirocli.services.knowledge.download_entry", kind, model_id, str(cache)]
+        baseline = await asyncio.to_thread(dir_size_bytes, cache)
+        proc = await asyncio.to_thread(subprocess.Popen, command)
+        entry = _DownloadJob(process=proc, baseline_bytes=baseline, expected_bytes=parse_size_label(spec.size_label))
+        downloads[model_id] = entry
+        log.info(f"⬇️ {kind.title()} download started — {model_id}", size=spec.size_label)
+        try:
+            code = await asyncio.to_thread(proc.wait)
+        finally:
+            if downloads.get(model_id) is entry:
+                downloads.pop(model_id)
+            # The core stops while it downloads: the process ends with it, and its job goes on at the next start
+            await asyncio.to_thread(_stop_process, proc)
+        if entry.cancelled:
+            return
+        if await asyncio.to_thread(is_downloaded, spec, cache):
+            log.info(f"✅ {kind.title()} downloaded — {model_id}")
+            return
+        raise JobFailed(f"The download of {spec.display_name} failed (exit {code})")
+
+    def _download_jobs(self, kind: str) -> dict[str, wake_ups.Job]:
+        """The download jobs of one kind of model, by model."""
+        return {str(job.data.get("model")): job for job in wake_ups.of_part(self.workspace_path, DOWNLOAD_PART)
+                if job.data.get("kind") == kind}
+
+    @staticmethod
+    def _download_error(job: wake_ups.Job | None) -> str | None:
+        """The last error of a download job that failed and isn't running again now."""
+        if job is None or job.running_since is not None or not (job.failed or job.failures):
+            return None
+        return job.last_error or "download failed"
 
     def embedder_options(self) -> list[dict[str, Any]]:
         """Local embedder registry rows with per-model download status + byte progress."""
@@ -661,14 +653,14 @@ class KnowledgeService(KnowledgeIndex):
             list_local_embedders,
         )
 
-        self._poll_embedder_jobs()
+        asked = self._download_jobs("embedder")
         cache = embedder_cache_dir(self.workspace_path)
         current_bytes: int | None = None  # computed once, only if a download is active
         rows: list[dict[str, Any]] = []
         for spec in list_local_embedders():
             downloaded = is_downloaded(spec, cache)
             job = self._embedder_jobs.get(spec.id)
-            error = self._embedder_errors.get(spec.id)
+            error = self._download_error(asked.get(spec.id))
             percent: int | None = None
             downloaded_bytes: int | None = None
             total_bytes: int | None = None
@@ -684,6 +676,8 @@ class KnowledgeService(KnowledgeIndex):
                     percent = min(99, int(downloaded_bytes / job.expected_bytes * 100))
             elif error:
                 status = "error"
+            elif spec.id in asked:
+                status = "downloading"  # asked: the runner starts it in a moment
             else:
                 status = "available"
             rows.append(
@@ -1052,6 +1046,31 @@ class KnowledgeService(KnowledgeIndex):
             raise KeyError(f"Unknown knowledge document: {document_id}")
         tags = await asyncio.to_thread(self.catalog.tags_for_document, document_id)
         return document_from_row(row, tags=tags)
+
+    async def _run_held_import(self, job_id: str, paths: list[str], params: dict[str, Any],
+                               holding: held_jobs.Held) -> None:
+        """The import, its job released when it ends. A stop cancels it: its job stays marked running, so the next
+        start resumes it (``run_import``)."""
+        try:
+            await self._run_ingest_job_story(job_id, paths, params)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # its record says it failed (_run_ingest_job): the job's run says so too
+            await asyncio.to_thread(held_jobs.release, self.workspace_path, holding, error=wake_ups.UNEXPECTED)
+            raise
+        await asyncio.to_thread(held_jobs.release, self.workspace_path, holding)
+
+    async def run_import(self, run: JobRun) -> None:
+        """The runner's call for an import job, which only runs when a stop cut its import off: it goes on, without
+        forcing, so the files already ready are skipped. An import its record no longer shows running is done."""
+        row = await asyncio.to_thread(self.catalog.job_row, run.purpose)
+        if row is None or row["status"] != "running":
+            return
+        params = json.loads(row["params_json"] or "{}")
+        params["force_reingest"] = False
+        paths = [str(p) for p in params.get("paths") or []]
+        log.info(f"Knowledge: an import a stop cut off goes on — {len(paths)} file(s)", job_id=run.purpose)
+        await self._run_ingest_job_story(run.purpose, paths, params)
 
     async def _run_ingest_job_story(self, job_id: str, paths: list[str], params: dict[str, Any]) -> None:
         """The job as a named story of its own (the logging plan's phase 6a): it runs on after the request that

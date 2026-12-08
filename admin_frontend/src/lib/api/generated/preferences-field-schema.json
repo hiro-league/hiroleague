@@ -797,6 +797,16 @@
     "min": 1,
     "max": 1440
   },
+  "chat.trying_hours": {
+    "path": "chat.trying_hours",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "How long a message keeps trying (hours)",
+    "description": "A reminder or a notice that can't reach WhatsApp or the app now is tried again until then.",
+    "min": 1,
+    "max": 72
+  },
   "chat.preferred_answering_language": {
     "path": "chat.preferred_answering_language",
     "nullable": false,

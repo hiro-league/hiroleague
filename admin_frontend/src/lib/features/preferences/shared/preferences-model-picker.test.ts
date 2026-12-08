@@ -75,6 +75,7 @@ function makeDraft(): WorkspacePreferences {
       max_tool_rounds: 10,
       turn_time_limit_s: 120,
       answer_window_min: 10,
+      trying_hours: 10,
       preferred_answering_language: 'en'
     },
     channels: {

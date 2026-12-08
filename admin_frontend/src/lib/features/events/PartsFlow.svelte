@@ -1,12 +1,13 @@
 <script lang="ts">
   // Hiro's parts in the order an event goes through them (the design's diagram, drawn flat): the scheduler and
   // the reminder system send, the event hub receives, the permission gate passes, holds or drops, then a conversation
-  // turn or delivery. Under each, what it did that day. A click on a part shows the events it worked on (the scheduler
-  // opens its wake-ups); a second click shows all again.
+  // turn or delivery. Under each, what it did that day. A click on a part shows the events it worked on; a second click
+  // shows all again. The scheduler is a link to Background work, where its jobs are.
   //
   // Built from: Lucide's arrows. New: the flow (closest: the design's Diagram 1, and the Logs page's Graph runs, which
   // draw a turn's steps, not the parts around it).
   import { ArrowRight } from '@lucide/svelte';
+  import { resolve } from '$app/paths';
   import { cn } from '$lib/utils';
   import { PART_NAME, type PartKey } from './events-model';
 
@@ -19,6 +20,15 @@
 </script>
 
 {#snippet part(key: PartKey)}
+  {#if key === 'scheduler'}
+    <a
+      href={resolve('/background-work')}
+      class="grid min-w-0 gap-0.5 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:bg-accent/40"
+    >
+      <span class="text-sm font-medium">{PART_NAME[key]}</span>
+      <span class="text-xs text-primary">{counts[key]}</span>
+    </a>
+  {:else}
   <button
     type="button"
     class={cn(
@@ -31,6 +41,7 @@
     <span class="text-sm font-medium">{PART_NAME[key]}</span>
     <span class="text-xs text-muted-foreground tabular-nums">{counts[key]}</span>
   </button>
+  {/if}
 {/snippet}
 
 {#snippet arrow()}

@@ -89,7 +89,8 @@ def _assert_waiting_reply(ws: SimpleNamespace, sent: list[UnifiedMessage] | None
     """One reply: saved waiting on the message's channel, and its frame (when the test sees it) is the saved row."""
     [reply] = _replies(ws.path)
     # Phase 8: the one mark says it is a reply that never ran, and why
-    assert (reply["delivery"], reply["delivery_channel"], reply["said"]["kind"], reply["said"]["code"]) == (
+    [(channel, place)] = reply["places"].items()
+    assert (place["state"], channel, reply["said"]["kind"], reply["said"]["code"]) == (
         reply_delivery.WAITING, "devices", "never_ran", kind)
     if sent is None:
         return reply

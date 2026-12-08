@@ -187,44 +187,32 @@ def test_what_the_gate_holds_now_with_its_record_or_without(ws: Path) -> None:
     assert held["older"]["review_at"] == mind_events._iso(mind_records.stamp(review))
 
 
-def test_the_wake_ups_that_ran_say_what_they_set_off_and_today_what_waits(ws: Path) -> None:
-    today = mind_events.house_today()
-    user = get_default_user_id(ws)
-    pill = reminder_store.add(ws, user, reminder_store.ReminderFields(title="Take the pill", prompt="The pill."),
-                              by_whom="person")
+def test_a_jobs_runs_say_what_they_set_off(ws: Path) -> None:
     ran = utc_now() - timedelta(minutes=5)
-    mind_records.wake_up_ran(ws, Woken(reminder_store.KEEPER, reminder_store.due_purpose(pill.id), ran, ran, 86400),
-                             took_ms=12, outcome="done", story_id="due-story")
     mind_records.record_event(ws, _event(ran, sending_id="due", story_id="due-story", outcome="Sent to the app"))
-    mind_records.wake_up_ran(ws, Woken(held_events.GATE, held_events.REVIEW, ran, ran), took_ms=3, outcome="done",
-                             story_id="review-story")
     mind_records.record_event(ws, _event(ran - timedelta(days=1), sending_id="held", story_id="first-story",
                                          judgements=[mind_records.judgement(ran, _verdict("wait"), "review-story")]))
-    mind_records.wake_up_ran(ws, Woken(reminder_store.KEEPER, reminder_store.look_purpose(user), ran, ran),
-                             took_ms=1, outcome="failed", words="Failed: tried again in 1 min", story_id="look-story")
-    wake_ups.set_wake_up(ws, reminder_store.KEEPER, reminder_store.look_purpose(user), utc_now() + timedelta(hours=1))
-    rows = mind_events.wake_ups_of_day(ws, today)
-    ran_rows = [r for r in rows if r["state"] == "ran"]
-    assert [r["what"] for r in ran_rows] == ['Due: "Take the pill"', "Review what the gate holds",
-                                             "Next looks for The owner"]
-    assert ran_rows[0]["set_off"] == "Due reminder: Sent to the app" and ran_rows[0]["repeats"] == "Every day"
-    assert ran_rows[0]["set_by"] == "Reminder keeper"
-    assert ran_rows[1]["set_off"] == "A gate review: 1 held again"
-    assert ran_rows[2]["set_off"] == "Failed: tried again in 1 min"
-    waiting = [r for r in rows if r["state"] == "waiting"]
-    assert [w["what"] for w in waiting] == ["Next looks for The owner"]
-    assert all(r["state"] == "ran" for r in mind_events.wake_ups_of_day(ws, today - timedelta(days=1)))
+    set_off = mind_events.set_off_since(ws, ran - timedelta(days=7))
+    assert set_off("due-story") == "Due reminder: Sent to the app"
+    assert set_off("review-story") == "A gate review: 1 held again"
+    assert set_off("nothing") == ""
 
 
-def test_a_repeating_reminders_due_wake_up_comes_back_as_its_reminder_does(ws: Path) -> None:
+def test_a_reminders_job_says_what_it_is_for_and_comes_back_as_its_reminder_does(ws: Path) -> None:
     user = get_default_user_id(ws)
     plants = reminder_store.add(ws, user, reminder_store.ReminderFields(
         title="Water the plants", prompt="Water them.", date=(utc_now() + timedelta(days=2)).date().isoformat(),
         repeat=reminder_store.Repeat(unit="week", every=2)), by_whom="person")
-    # Each due wake-up is set once, for the reminder's next time: the reminder says how it comes back
-    wake_ups.set_wake_up(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id), utc_now() + timedelta(days=2))
-    (row,) = [r for r in mind_events.wake_ups_of_day(ws, mind_events.house_today()) if r["state"] == "waiting"]
-    assert (row["what"], row["repeats"]) == ('Due: "Water the plants"', "Every 2 weeks")
+    # Each due job is set once, for the reminder's next time: the reminder says how it comes back
+    wake_ups.set_job(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id), utc_now() + timedelta(days=2))
+    job = wake_ups.get(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id))
+    assert job is not None
+    details = mind_events.reminder_job_details(ws)(job)
+    assert (details.title, details.lines, details.link) == (
+        'Due: "Water the plants"', [("For", 'Due: "Water the plants"'), ("Comes back", "Every 2 weeks")], "/reminders")
+    wake_ups.set_job(ws, held_events.GATE, held_events.REVIEW, utc_now())
+    review = wake_ups.get(ws, held_events.GATE, held_events.REVIEW)
+    assert review is not None and mind_events.gate_job_details(ws)(review).title == "Review what the gate holds"
 
 
 def test_a_days_look_rounds_newest_first(ws: Path) -> None:

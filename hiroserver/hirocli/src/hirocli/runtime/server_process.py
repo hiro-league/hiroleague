@@ -28,6 +28,7 @@ from hiro_commons.env_file import EnvFileError, load_env_file
 from hiro_commons.log import Logger
 from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
+from hiro_commons.timestamps import utc_now
 
 from hirocli.constants import (
     ENV_ADMIN_UI,
@@ -55,6 +56,7 @@ from hirocli.runtime.event_handler import EventHandler
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.http_server import app as http_app, run_http_server
 from hirocli.runtime.infra_event_handlers import InfraEventHandlers
+from hirocli.runtime.outbox import Outbox
 from hirocli.runtime.resource_changes_from_extensions import ResourceChangesFromExtensions
 from hirocli.runtime.request_handler import RequestHandler
 from hirocli.runtime.resource_change_broadcaster import ResourceChangeBroadcaster
@@ -67,6 +69,9 @@ from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy_for
 from hirocli.tools.server_control import ensure_mandatory_devices_channel
 
 log = Logger.get("SERVER")
+# When this process started (before the admin, which may hold work as a job at once): the runner counts as cut off
+# only the jobs marked running before it
+_PROCESS_STARTED = utc_now()
 
 
 # ---------------------------------------------------------------------------
@@ -151,8 +156,11 @@ def _wire_runtime(
     resource_change_broadcaster.start()
 
     extension_manager.set_chat_handler(comm_manager.receive)
-    # A channel ready to send (signed in, or WhatsApp online again) takes the replies that wait for it (Ground B, 6)
-    extension_manager.on_channel_ready(comm_manager.take_waiting)
+    # Only the send lines hand a person a message; the outbox sends again what waits (Ground B, phase 10). A channel
+    # ready to send (signed in, or WhatsApp online again) makes its waiting messages due now.
+    ctx.send_lines = comm_manager.send_lines
+    ctx.outbox = Outbox(ctx.workspace_path, comm_manager.send_lines)
+    extension_manager.on_channel_ready(ctx.outbox.signed_in)
     # InfraEventHandlers answers the devices channel (pairing, the allowed devices) through the manager.
     infra_handlers.set_extension_manager(extension_manager)
     infra_handlers.set_resource_change_broadcaster(resource_change_broadcaster)
@@ -211,14 +219,6 @@ async def _logged_part(name: str, part, ctx: ServerContext) -> None:
     except Exception:
         log.error(f"❌ Server part stopped with an error: {name}", part=name, exc_info=True)
         ctx.part_health.stopped(name, reason="it ended with an error")
-
-
-async def _resume_upgrades(workspace_path: Path) -> None:
-    """An installed app's upgrade a restart cut off goes on at the start (services/app_upgrade.py), off the loop."""
-    from hirocli.services.app_upgrade import resume
-
-    for line in await asyncio.to_thread(resume, workspace_path):
-        log.info(f"Upgrade resumed at start — {line}")
 
 
 async def _knowledge_manager(ctx: ServerContext, credential_store: Any) -> Any:
@@ -387,12 +387,12 @@ async def _main(
     ctx.agent_manager = agent_manager
 
     # --- The scheduler, and the parts it wakes (Hiro Row 1 - Mind A) ---
-    from hirocli.domain import held_events
+    from hirocli.domain import held_events, mind_events
     from hirocli.domain.reminders import KEEPER
     from hirocli.runtime.delivery import Delivery
     from hirocli.runtime.event_hub import DELIVERY
     from hirocli.runtime.permission_gate import limits_changed
-    from hirocli.runtime.scheduler import Scheduler
+    from hirocli.runtime.scheduler import NEVER, Scheduler
     from hirocli.services.reminders.keeper import ReminderKeeper
 
     # Delivery: the hub's route for what Hiro starts (a due reminder, a check-in), after the gate
@@ -400,15 +400,60 @@ async def _main(
     # A part that goes down, and comes back, is told to the owner through the hub and delivery (Ground B, phase 6)
     from hirocli.runtime.part_notices import PartNotices
 
-    ctx.part_health.on_turn(PartNotices(workspace_path, comm_manager.hub).tell)
-    scheduler = Scheduler(workspace_path, stop_event)
+    part_notices = PartNotices(workspace_path, comm_manager.hub)
+    ctx.part_health.on_turn(part_notices.tell)
+    scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED)
+    # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
+    scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
-    scheduler.register(KEEPER, reminder_keeper.wake)
+    # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
+    scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True,
+                       describe=mind_events.reminder_job_details(workspace_path))
     # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
-    scheduler.register(held_events.GATE, comm_manager.hub.review)
+    scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
+                       tell_owner=True, describe=mind_events.gate_job_details(workspace_path))
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
+    # A conversation's memory save: a window that fails 3 times is skipped, so its later windows are remembered
+    from hirocli.runtime.scheduler import SKIP
+    from hirocli.services.memory import memory_saves
+
+    scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
+                       ending=SKIP, describe=memory_saves.describe(workspace_path))
+    # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
+    # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
+    from functools import partial
+
+    from hirocli.runtime.scheduler import KEPT
+    from hirocli.services import app_upgrade
+
+    scheduler.register(app_upgrade.PART, partial(app_upgrade.run_job, workspace_path), label="App upgrades",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=app_upgrade.describe(workspace_path))
+    # The notice of what Hiro missed: a conversation's misses gathered a few seconds, then one notice, by its own id
+    from hirocli.runtime import missed_messages
+
+    scheduler.register(missed_messages.PART, agent_manager.missed.run_job, label="Missed messages", allowed=5,
+                       ending=KEPT, describe=missed_messages.describe)
+    # Knowledge: an import held as a job while it runs, resumed when a stop cut it off; a local model's download the
+    # owner asked for. Both safe to run again: an import skips the files already ready, a download keeps its cache
+    from hirocli.services.knowledge import service as knowledge_service
+
+    scheduler.register(knowledge_service.IMPORT_PART, knowledge_manager.run_import, label="Knowledge imports",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.import_details)
+    scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.download_details)
+    # The outbox: one job per channel sends again what waits for it; it never gives up while a message waits, and a
+    # round is safe to run again (each place is taken once). Before any send line opens, the messages a stop left
+    # handed over are settled.
+    from hirocli.runtime import outbox
+
+    scheduler.register(outbox.PART, ctx.outbox.run_job, label="Outbox", ending=NEVER, tell_owner=True,
+                       may_run_again=True, describe=outbox.describe(workspace_path))
+    await outbox.settle_at_start(workspace_path)
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:
@@ -455,8 +500,6 @@ async def _main(
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review
         ("scheduler", scheduler.run()),
-        # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
-        ("upgrades", _resume_upgrades(workspace_path)),
     ]
     if knowledge_manager is not None:
         coros.append(("knowledge", knowledge_manager.serve()))

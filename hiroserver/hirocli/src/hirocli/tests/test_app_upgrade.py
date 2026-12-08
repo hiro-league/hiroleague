@@ -1,8 +1,10 @@
 """Upgrading an installed app (services/app_upgrade.py). The system, the app's predeploy steps and its health are
-faked: what is checked is the order of the steps, what is recorded, what is put back, and what a restart does."""
+faked: what is checked is the order of the steps, what is recorded, what is put back, and what a restart does: the
+upgrade is held as a job while it runs (Ground B phase 10), and the job's handler finishes one a stop cut off."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import os
@@ -14,7 +16,7 @@ import pytest
 
 from hiro_channel_sdk.manifest import MANIFEST_FILE, Manifest, render_manifest
 from hirocli import app_system
-from hirocli.domain import installs
+from hirocli.domain import held_jobs, installs, wake_ups
 from hirocli.domain.config import Config, save_config
 from hirocli.domain.hiro_home import ENV_HIRO_HOME, app_folder
 from hirocli.domain.packages import PackageRefused, keep_package, stored_package
@@ -246,7 +248,7 @@ def _cut_off_at(workspace: Path, step: str, *, switched: bool) -> None:
 def test_a_restart_before_the_switch_drops_the_new_release(workspace: Path, monkeypatch) -> None:
     fake = Fake(monkeypatch)
     _cut_off_at(workspace, app_upgrade.TRYING, switched=False)
-    assert app_upgrade.resume(workspace) == [f"{KEY}: stays on 0.1.0"]
+    assert "stays on 0.1.0" in app_upgrade.finish_cut_off(workspace, KEY)
     assert fake.events == [] and fake.steps == [] and not app_folder(KEY).release("0.1.1").exists()
     assert installs.get_install(workspace, KEY).state == installs.RUNNING
 
@@ -261,11 +263,11 @@ def test_a_restart_from_the_switch_on_goes_back_and_can_go_back_again(workspace:
     fake = Fake(monkeypatch)
     fake.running = False
     _cut_off_at(workspace, step, switched=switched)
-    [line] = app_upgrade.resume(workspace)
+    line = app_upgrade.finish_cut_off(workspace, KEY)
     assert "stays on 0.1.0" in line and _current("0.1.0") and fake.running
     assert [s for s, *_ in fake.steps] == (["restore"] if restored else [])
     assert installs.get_install(workspace, KEY).state == installs.RUNNING
-    assert app_upgrade.resume(workspace) == []  # nothing left to do
+    assert app_upgrade.finish_cut_off(workspace, KEY) == ""  # nothing left to do
 
 
 def test_going_back_that_fails_leaves_it_failed_with_words_and_no_loop(workspace: Path, monkeypatch) -> None:
@@ -276,11 +278,11 @@ def test_going_back_that_fails_leaves_it_failed_with_words_and_no_loop(workspace
         raise app_system.ServiceError("the service won't start")
 
     monkeypatch.setattr(app_system, "start", broken)
-    [line] = app_upgrade.resume(workspace)
+    line = app_upgrade.finish_cut_off(workspace, KEY)
     assert "couldn't go back" in line
     row = installs.get_install(workspace, KEY)
     assert row.state == installs.FAILED and "Remove it" in row.step
-    assert app_upgrade.resume(workspace) == []
+    assert app_upgrade.finish_cut_off(workspace, KEY) == ""
 
 
 def test_while_it_upgrades_it_isnt_started_stopped_or_upgraded_again(workspace: Path, monkeypatch) -> None:
@@ -303,3 +305,109 @@ def test_only_what_the_new_version_newly_asks_waits(workspace: Path, monkeypatch
     after = manifest("0.1.1", asks=(optional, AppAsk(permission=PEOPLE_SEE)))
     row = installs.get_install(workspace, KEY)
     assert app_upgrade.new_asks(workspace, row, after, before) == ["read the people list: names, WhatsApp numbers, roles"]
+
+
+# ---------------------------------------------------------------------------
+# The upgrade as a job (Ground B phase 10)
+# ---------------------------------------------------------------------------
+
+
+def _runs(workspace: Path) -> list[tuple[str, str]]:
+    from hiro_commons.sqlite import opened
+
+    from hirocli.domain.data_store import data_db_path
+
+    with opened(data_db_path(workspace)) as conn:
+        return [(r[0], r[1]) for r in conn.execute(
+            "SELECT outcome, error FROM wake_up_runs WHERE part = ? ORDER BY id", (app_upgrade.PART,))]
+
+
+def test_an_upgrade_is_held_as_a_job_while_it_runs(workspace: Path, monkeypatch) -> None:
+    fake = Fake(monkeypatch)
+    seen: list[bool] = []
+    tried = app_upgrade.run_predeploy
+
+    def predeploy(release, m, folder, step, copy, allowed=None):
+        job = wake_ups.get(workspace, app_upgrade.PART, KEY)
+        seen.append(job is not None and job.running_since is not None and job.data == {"install": KEY, "to": "0.1.1"})
+        return tried(release, m, folder, step, copy, allowed)
+
+    monkeypatch.setattr(app_upgrade, "run_predeploy", predeploy)
+    assert app_upgrade.upgrade(workspace, KEY, package(workspace, manifest("0.1.1"))).outcome == "upgraded"
+    assert seen and all(seen) and fake.events == ["stop", "start"]
+    assert wake_ups.get(workspace, app_upgrade.PART, KEY) is None  # it ended: the job goes, its run kept
+    assert _runs(workspace) == [("done", "")]
+
+
+def test_an_upgrade_that_fails_unexpectedly_is_left_to_its_job(workspace: Path, monkeypatch) -> None:
+    Fake(monkeypatch)
+
+    def broken(release, m, folder, step, copy, allowed=None):
+        if step == "settled":
+            raise RuntimeError("a bug")
+        return "migrations-seconds=2" if step == "trial" else ""
+
+    monkeypatch.setattr(app_upgrade, "run_predeploy", broken)
+    with pytest.raises(RuntimeError):
+        app_upgrade.upgrade(workspace, KEY, package(workspace, manifest("0.1.1")))
+    job = wake_ups.get(workspace, app_upgrade.PART, KEY)
+    assert job is not None and job.failures == 1 and job.running_since is None  # due now, for its handler
+    assert _runs(workspace) == [("failed", wake_ups.UNEXPECTED)]
+
+
+@pytest.mark.parametrize(("step", "switched"), [(app_upgrade.TRYING, False), (app_upgrade.CHECKING, True)])
+def test_an_upgrade_a_stop_cut_off_is_finished_by_its_job_at_the_start(workspace: Path, monkeypatch, step: str,
+                                                                       switched: bool) -> None:
+    from hiro_commons.timestamps import utc_now
+
+    from hirocli.domain.events import get_domain_event_bus
+    from hirocli.runtime.scheduler import KEPT, Scheduler
+
+    fake = Fake(monkeypatch)
+    fake.running = not switched
+    held_jobs.hold(workspace, app_upgrade.PART, KEY, what="Upgrade Hello 0.1.0 → 0.1.1", data={"install": KEY})
+    _cut_off_at(workspace, step, switched=switched)  # the core stopped here: the job is still marked running
+
+    async def start() -> None:
+        get_domain_event_bus().attach_loop(asyncio.get_running_loop())
+        stop = asyncio.Event()
+        scheduler = Scheduler(workspace, stop, started=utc_now() + timedelta(seconds=2))  # the next process
+        scheduler.register(app_upgrade.PART, lambda run: app_upgrade.run_job(workspace, run), label="App upgrades",
+                           allowed=3, ending=KEPT)
+        running = asyncio.create_task(scheduler.run())
+        for _ in range(250):
+            if wake_ups.get(workspace, app_upgrade.PART, KEY) is None:
+                break
+            await asyncio.sleep(0.02)
+        stop.set()
+        await asyncio.wait_for(running, timeout=5)
+
+    asyncio.run(start())
+    assert wake_ups.get(workspace, app_upgrade.PART, KEY) is None
+    row = installs.get_install(workspace, KEY)
+    assert (row.state, row.version) == (installs.RUNNING, "0.1.0") and _current("0.1.0") and fake.running
+    assert [o for o, _ in _runs(workspace)] == ["cut off", "done"]
+
+
+def test_an_upgrade_that_couldnt_go_back_fails_its_job_for_the_owner(workspace: Path, monkeypatch) -> None:
+    from hirocli.runtime.scheduler import JobFailed, JobRun
+
+    Fake(monkeypatch)
+    held_jobs.hold(workspace, app_upgrade.PART, KEY, what="Upgrade Hello", data={"install": KEY})
+    _cut_off_at(workspace, app_upgrade.CHECKING, switched=True)
+
+    def broken(service: str) -> None:
+        raise app_system.ServiceError("the service won't start")
+
+    monkeypatch.setattr(app_system, "start", broken)
+    run = JobRun(workspace, wake_ups.get(workspace, app_upgrade.PART, KEY))
+    with pytest.raises(JobFailed, match="couldn't go back"):
+        asyncio.run(app_upgrade.run_job(workspace, run))
+    with pytest.raises(JobFailed, match="Remove it"):  # tried again: still failed, never a loop of going back
+        asyncio.run(app_upgrade.run_job(workspace, run))
+
+
+def test_the_start_sweep_of_upgrades_is_gone() -> None:
+    from hirocli.runtime import server_process
+
+    assert not hasattr(app_upgrade, "resume") and not hasattr(server_process, "_resume_upgrades")
