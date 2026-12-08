@@ -4,6 +4,7 @@ import {
   loadedWords,
   planAccountWords,
   planToolStatus,
+  planLimitWords,
   planWorthWords,
   serverStatus,
   aiProvidersFromCatalog,
@@ -205,6 +206,13 @@ describe('local-server and plan-tool rows', () => {
     queue_note: '',
     price: { price_month: 200, worth_month: 9000, month_api_value: 412, month_plan_value: 9.16 }
   };
+
+  it("says a plan profile's daily limit in plan dollars and at API prices", () => {
+    expect(planLimitWords(73, tool.price)).toBe('$73.00 of your $200.00 plan a day ≈ $3285.00 at API prices.');
+    expect(planLimitWords(null, tool.price)).toBeNull();
+    expect(planLimitWords(73, { ...tool.price, worth_month: null })).toBeNull();
+    expect(planLimitWords(73, undefined)).toBeNull();
+  });
 
   it("says what this month's plan asks were worth", () => {
     expect(planWorthWords(tool.price)).toBe('This month: worth $412.00 at API prices, about $9.16 of your $200.00 plan.');

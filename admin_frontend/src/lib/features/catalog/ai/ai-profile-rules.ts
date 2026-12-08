@@ -341,6 +341,14 @@ export function planWorthWords(price: PlanPrice): string {
   return `This month: worth ${formatUsd(price.month_api_value)} at API prices, about ${formatUsd(price.month_plan_value)} of ${plan}.`;
 }
 
+/** A plan profile's daily limit in both dollars (Michel, December 8, 2026: "$73" alone read as API dollars):
+ * "$73.00 of your $200.00 plan a day ≈ $3285.00 at API prices." Null while the limit or the plan's price is unknown. */
+export function planLimitWords(limit: number | null | undefined, price: PlanPrice | undefined): string | null {
+  if (limit == null || !(limit > 0) || !price?.price_month || !price.worth_month) return null;
+  const atApi = (limit * price.worth_month) / price.price_month;
+  return `${formatUsd(limit)} of your ${formatUsd(price.price_month)} plan a day ≈ ${formatUsd(atApi)} at API prices.`;
+}
+
 export function planToolInfo(
   tool: PlanToolStatus,
   updates: PlanUpdates | null,

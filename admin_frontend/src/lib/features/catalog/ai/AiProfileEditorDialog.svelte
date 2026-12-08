@@ -17,7 +17,7 @@
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import AiProfileTryIt from './AiProfileTryIt.svelte';
   import type { AiController } from './ai-controller.svelte';
-  import { chainLabel, MAX_FALLBACKS, THINKING_LABELS } from './ai-profile-rules';
+  import { chainLabel, MAX_FALLBACKS, planLimitWords, THINKING_LABELS } from './ai-profile-rules';
 
   let { ai }: { ai: AiController } = $props();
   const uid = $props.id();
@@ -26,6 +26,10 @@
   const provider = $derived(ai.draftModel.provider);
   const model = $derived(ai.draftModel.model);
   const kind = $derived(provider?.kind ?? 'api');
+  // A plan profile's limit is in plan dollars: the line under it says what that is at API prices too.
+  const planLimit = $derived(
+    kind === 'plan' ? planLimitWords(d.budget.costPerDay, ai.plans.find((t) => t.id === provider?.id)?.price) : null
+  );
   const levels = $derived(model?.thinking ?? []);
   const temperatureOff = $derived(!!ai.draftTemperatureNote);
   const fallbackOptions = $derived(ai.profiles.filter((p) => p.id !== d.id));
@@ -131,6 +135,7 @@
             <DailyLimitField
               id="{uid}-cost"
               bind:value={ai.draft.budget.costPerDay}
+              note={planLimit}
               hint={kind === 'plan'
                 ? "At your plan's price (Providers). Past it, the fallback asks."
                 : kind === 'local'
