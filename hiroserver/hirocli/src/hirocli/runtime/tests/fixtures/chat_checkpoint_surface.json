@@ -15,6 +15,7 @@
     "reply_text",
     "request_voice_reply",
     "routing_metadata",
+    "skill_in_use",
     "text_inputs",
     "thread_id",
     "tools_enabled",

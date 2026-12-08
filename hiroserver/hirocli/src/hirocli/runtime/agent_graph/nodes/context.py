@@ -15,7 +15,8 @@ Writes ``messages`` (RemoveAll + the history from the chat) and ``turn_context``
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,8 @@ from ..context_assembly import (
     memory_grounding_block,
     now_block,
     search_conclusion_block,
+    skill_in_use_block,
+    skills_block,
     tools_block,
 )
 from hiro_memory.ledger import graph_logged, observe
@@ -46,6 +49,39 @@ log = Logger.get("AGENT.GRAPH")
 def house_now() -> datetime:
     """Now in the house's time (the server's own zone), for the turn's "now" line; tests fix it."""
     return datetime.now().astimezone()
+
+
+@dataclass(frozen=True)
+class TurnSkills:
+    """What a turn is shown of the skills (Mind B): one line per skill, and the skill in use with its text."""
+
+    lines: list[str] = field(default_factory=list)
+    in_use_id: str = ""
+    in_use_name: str = ""
+    in_use_text: str = ""
+
+
+def turn_skills(workspace_path: Path, *, channel_id: int, current_id: str, user_id: int, character_id: str,
+                quiet: timedelta, now: datetime) -> TurnSkills:
+    """The skills as this turn sees them (blocking): each skill's index line with its status for this person and
+    character, and the skill the conversation has in use, read from the chat (``services/skills/in_use.py``). With
+    no skill, nothing is read but the skills' folders."""
+    from ....domain import skill_records
+    from ....services.memory.windowed_ingest import ordered_turns
+    from ....services.skills import registry
+    from ....services.skills.in_use import in_use_from
+
+    skills = registry.load(workspace_path)
+    if not skills:
+        return TurnSkills()
+    with_record = [s for s in skills if s.status]
+    record = skill_records.entries(workspace_path, user_id, character_id) if with_record and user_id else []
+    lines = [registry.index_line(s, registry.status_line(s, [e for e in record if e.skill == s.id])) for s in skills]
+    rows = ordered_turns(chat_history.read_rows(workspace_path, channel_id, current_id)) if channel_id else []
+    used = in_use_from(rows, skills, now, quiet)
+    if used is None:
+        return TurnSkills(lines=lines)
+    return TurnSkills(lines=lines, in_use_id=used.id, in_use_name=used.name, in_use_text=used.text)
 
 
 class ContextNodes(NodeGroup):
@@ -93,6 +129,7 @@ class ContextNodes(NodeGroup):
         memories = state.get("retrieved_memories") or []
         draft = state.get("memory_draft")
         now = house_now()
+        skills = await self._turn_skills(state, now)
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
         # empty); the citation instruction, the recall-loop conclusion (P4), and the memory-grounding
         # nudge (P4) are conditional. Knowledge renders from the structured sources (tagged,
@@ -104,6 +141,8 @@ class ContextNodes(NodeGroup):
                 now_block(now),
                 instructions_block(self.prefs.chat_instructions()),
                 tools_block(list(state.get("tool_lines") or [])),
+                skills_block(skills.lines),
+                skill_in_use_block(skills.in_use_name, skills.in_use_text),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
                 search_conclusion_block(draft),
@@ -121,8 +160,25 @@ class ContextNodes(NodeGroup):
             input=(
                 f"knowledge: {len(sources)} · "
                 f"memories: {len(state.get('retrieved_memories') or [])}"
+                # the skills only when there are some: a house with none keeps its ledger rows as they were
+                + (f" · skills: {len(skills.lines)}, in use: {skills.in_use_name or 'none'}" if skills.lines else "")
             ),
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context)}",
         )
-        return {"turn_context": turn_context}
+        return {"turn_context": turn_context, "skill_in_use": skills.in_use_id}
+
+    async def _turn_skills(self, state: GraphState, now: datetime) -> TurnSkills:
+        """The turn's skills, read off the loop; none while the skills are off (they follow memory's own setting)."""
+        from ....services.skills import registry
+
+        if not registry.on(self.prefs.current):
+            return TurnSkills()
+        skills = await asyncio.to_thread(
+            turn_skills, Path(self.services.workspace_path), channel_id=int(state.get("chat_channel_id") or 0),
+            current_id=str(state.get("inbound_id") or ""), user_id=int(state.get("data_user_id") or 0),
+            character_id=str(state.get("character_id") or ""), quiet=self.prefs.quiet_gap(), now=now)
+        if skills.in_use_id:
+            log.fineinfo(f"Skills: {skills.in_use_name} is in use in this conversation", skill=skills.in_use_id,
+                     chat_channel_id=int(state.get("chat_channel_id") or 0))
+        return skills
