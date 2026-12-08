@@ -18,7 +18,18 @@
 
   function jump(id: string) {
     onjump(id);
-    document.getElementById(blockId(id))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const block = document.getElementById(blockId(id));
+    block?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // The last blocks can't scroll up to the strip, so the block jumped to also shows it: its border lights for a
+    // moment, then fades.
+    block?.animate(
+      [
+        { boxShadow: '0 0 0 2px var(--primary)', borderColor: 'var(--primary)', offset: 0 },
+        { boxShadow: '0 0 0 2px var(--primary)', borderColor: 'var(--primary)', offset: 0.7 },
+        { boxShadow: '0 0 0 2px transparent', offset: 1 }
+      ],
+      { duration: 1400, easing: 'ease-out' }
+    );
   }
 </script>
 
