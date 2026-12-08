@@ -368,7 +368,7 @@ async def _main(
     ctx.agent_manager = agent_manager
 
     # --- The scheduler, and the parts it wakes (Hiro Row 1 - Mind A) ---
-    from hirocli.domain import held_events
+    from hirocli.domain import held_events, mind_events
     from hirocli.domain.reminders import KEEPER
     from hirocli.runtime.delivery import Delivery
     from hirocli.runtime.event_hub import DELIVERY
@@ -388,12 +388,13 @@ async def _main(
     scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
     # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
-    scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True)
+    scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True,
+                       describe=mind_events.reminder_job_details(workspace_path))
     # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
     scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
-                       tell_owner=True)
+                       tell_owner=True, describe=mind_events.gate_job_details(workspace_path))
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review

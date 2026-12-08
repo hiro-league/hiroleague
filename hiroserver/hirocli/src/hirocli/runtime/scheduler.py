@@ -29,7 +29,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ from hiro_commons.timestamps import human_datetime, utc_now
 
 from ..domain import mind_records, wake_ups
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
+from ..domain.jobs_view import JobDetails, PartTerms, no_details
 from ..domain.wake_ups import Job
 
 log = Logger.get("SCHEDULER")
@@ -86,15 +87,6 @@ class JobFailed(Exception):
         self.words = words
 
 
-@dataclass(frozen=True)
-class JobDetails:
-    """A job as its part describes it on the Background work page: labelled lines from its data, and a link to the
-    part's own page ("" = none)."""
-
-    lines: list[tuple[str, str]] = field(default_factory=list)
-    link: str = ""
-
-
 class JobRun:
     """The job a handler is running, with a way to record each finished step."""
 
@@ -122,10 +114,6 @@ Describe = Callable[[Job], JobDetails]
 GaveUp = Callable[["Registration", Job, str], Awaitable[None]]
 
 
-def _no_details(_job: Job) -> JobDetails:
-    return JobDetails()
-
-
 @dataclass(frozen=True)
 class Registration:
     """A part's terms for its jobs."""
@@ -137,7 +125,7 @@ class Registration:
     ending: str = KEPT
     tell_owner: bool = False
     may_run_again: bool = False
-    describe: Describe = _no_details
+    describe: Describe = no_details
 
 
 class Scheduler:
@@ -153,7 +141,7 @@ class Scheduler:
         self._gave_up: GaveUp | None = None
 
     def register(self, part: str, handler: Handler, *, label: str, allowed: int = ALLOWED, ending: str = KEPT,
-                 tell_owner: bool = False, may_run_again: bool = False, describe: Describe = _no_details) -> None:
+                 tell_owner: bool = False, may_run_again: bool = False, describe: Describe = no_details) -> None:
         """The part ``part``'s jobs run through ``handler``; register before :meth:`run`."""
         if ending not in ENDINGS:
             raise ValueError(f"A job's ending is one of {ENDINGS}, not {ending!r}")
@@ -163,6 +151,11 @@ class Scheduler:
 
     def registration(self, part: str) -> Registration | None:
         return self._parts.get(part)
+
+    def terms(self) -> dict[str, PartTerms]:
+        """Each part's terms, as the Background work page shows them."""
+        return {r.part: PartTerms(r.label, r.allowed, r.ending, r.tell_owner, r.may_run_again, r.describe)
+                for r in self._parts.values()}
 
     def on_gave_up(self, tell: GaveUp) -> None:
         """How the owner is told that a job of a part that asked for it has no tries left."""

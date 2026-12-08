@@ -28,7 +28,9 @@ from hiro_commons.timestamps import parse_iso8601_utc
 from . import held_events
 from . import reminders as reminder_store
 from .data_store import data_db_path, ensure_data_db, person_of_chat_user
-from .mind_records import WAKE_UP_PARTS, repeats_words, stamp
+from .jobs_view import JobDetails
+from .mind_records import repeats_words, stamp
+from .wake_ups import Job
 
 # A route's name, as the page's parts name it
 _ROUTE_PART = {"conversation turn": "turn", "delivery": "delivery"}
@@ -193,6 +195,21 @@ def _purpose_words(workspace_path: Path, part: str, purpose: str, name_of: Calla
     return words(workspace_path, purpose, name_of) if words is not None else purpose
 
 
+def job_words(workspace_path: Path) -> Callable[[str, str], str]:
+    """How the Background work page names a job that holds no words of its own (a reminder's, the gate's review): by
+    its part's words for its key. People's names are read once, when first needed."""
+    names: list[Callable[[str], str]] = []
+
+    def words(part: str, purpose: str) -> str:
+        if part not in _PURPOSES:
+            return purpose
+        if not names:
+            names.append(_namer(workspace_path))
+        return _purpose_words(workspace_path, part, purpose, names[0])
+
+    return words
+
+
 def _set_off(story_id: str, events: list[sqlite3.Row], rounds: list[sqlite3.Row]) -> str:
     """What a wake-up that ran set off, from the records kept in its story: the events it sent, the held events it
     judged again, its look round."""
@@ -214,38 +231,36 @@ def _set_off(story_id: str, events: list[sqlite3.Row], rounds: list[sqlite3.Row]
     return "; ".join(said)
 
 
-def wake_ups_of_day(workspace_path: Path, day: date, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The wake-ups the scheduler ran on the house's ``day``, the earliest first; on today, also every wake-up still
-    waiting (the list as it is now), after them."""
-    start, end = day_bounds(day)
+def set_off_since(workspace_path: Path, since: datetime) -> Callable[[str], str]:
+    """What a job's run set off, by the run's story, for the runs since ``since``: the events it sent, the held events
+    it judged again, its look round (the Background work page's runs)."""
+    start = stamp(since)
     with _connect(workspace_path) as conn:
-        runs = conn.execute("SELECT * FROM wake_up_runs WHERE ran_at >= ? AND ran_at < ? ORDER BY ran_at, id",
-                            (start, end)).fetchall()
         touched = conn.execute("SELECT story_id, kind_label, outcome, judgements FROM hub_events "
-                               "WHERE updated_at >= ?", (start,)).fetchall() if runs else []
-        rounds = conn.execute("SELECT story_id, outcome FROM look_rounds WHERE at >= ? AND at < ?",
-                              (start, end)).fetchall() if runs else []
-        waiting = conn.execute("SELECT * FROM wake_ups ORDER BY at, id").fetchall() \
-            if day == house_today(now) else []
-    name_of = _namer(workspace_path) if runs or waiting else (lambda p: p)
-    out = [{
-        "id": f"ran-{r['id']}", "at": _iso(r["ran_at"]), "due_at": _iso(r["due_at"]),
-        "what": _purpose_words(workspace_path, r["part"], r["purpose"], name_of), "part": r["part"],
-        "set_by": WAKE_UP_PARTS.get(r["part"], r["part"]),
-        "repeats": _repeats(workspace_path, r["part"], r["purpose"], int(r["every_s"])),
-        "state": "ran", "outcome": r["outcome"], "took_ms": int(r["took_ms"]),
-        "set_off": r["words"] if r["outcome"] == "failed" else _set_off(r["story_id"], touched, rounds),
-        "story_id": r["story_id"],
-    } for r in runs]
-    out += [{
-        "id": f"waiting-{w['part']}-{w['purpose']}", "at": _iso(stamp(parse_iso8601_utc(w["at"]))),
-        "due_at": _iso(stamp(parse_iso8601_utc(w["at"]))),
-        "what": _purpose_words(workspace_path, w["part"], w["purpose"], name_of), "part": w["part"],
-        "set_by": WAKE_UP_PARTS.get(w["part"], w["part"]),
-        "repeats": _repeats(workspace_path, w["part"], w["purpose"], int(w["every_s"])),
-        "state": "waiting", "outcome": "", "took_ms": 0, "set_off": "", "story_id": "",
-    } for w in waiting]
-    return out
+                               "WHERE updated_at >= ?", (start,)).fetchall()
+        rounds = conn.execute("SELECT story_id, outcome FROM look_rounds WHERE at >= ?", (start,)).fetchall()
+    return lambda story_id: _set_off(story_id, touched, rounds)
+
+
+def reminder_job_details(workspace_path: Path) -> Callable[[Job], JobDetails]:
+    """How the Background work page shows a reminder's job: what it is for, how it comes back, a link to Reminders."""
+
+    def details(job: Job) -> JobDetails:
+        title = _purpose_words(workspace_path, job.part, job.purpose, _namer(workspace_path))
+        return JobDetails([("For", title), ("Comes back", _repeats(workspace_path, job.part, job.purpose,
+                                                                    job.every_s))], "/reminders", title)
+
+    return details
+
+
+def gate_job_details(workspace_path: Path) -> Callable[[Job], JobDetails]:
+    """How the Background work page shows the gate's review: what it is for, a link to the Events page."""
+
+    def details(job: Job) -> JobDetails:
+        title = _gate_words(workspace_path, job.purpose, lambda p: p)
+        return JobDetails([("For", title)], "/events", title)
+
+    return details
 
 
 # -- look rounds --------------------------------------------------------------------------------------------------------

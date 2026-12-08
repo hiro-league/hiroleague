@@ -1,22 +1,23 @@
 <script lang="ts">
   // The jobs, one row each: the work in plain words, the feature that added it, where it stands, its failures, when
-  // it is due next (or ran last) and its last error. The pointer on a row lights the job's path in the flow above; a
-  // click opens the job in the side panel.
+  // it is due (or ran last, once it ended) and its last error. The pointer on a row lights the job's path in the flow
+  // above; a click opens the job in the side panel.
   //
   // Built from: the UI kit's TableShell and StatusDot; shadcn-svelte's Table; the kit's category colours.
   import * as Table from '$kit/components/ui/table/index.js';
   import TableShell from '$kit/ui/table-shell.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
-  import { CAT } from '$kit/ui/category';
+  import { CAT, categoryOf } from '$kit/ui/category';
   import { dateTime } from '$kit/format/time';
   import { cn } from '$lib/utils';
-  import { FEATURE_CAT, FEATURE_NAME, STATE_NAME, failuresLine, type Job, type JobState } from './jobs-model';
+  import type { JobData, JobState } from '$lib/api/jobs';
+  import { STATE_NAME, failuresLine, whenOf } from './jobs-model';
 
   interface Props {
-    jobs: Job[];
+    jobs: JobData[];
     now: number;
-    onopen: (job: Job) => void;
-    onhover: (job: Job | null) => void;
+    onopen: (job: JobData) => void;
+    onhover: (job: JobData | null) => void;
   }
   let { jobs, now, onopen, onhover }: Props = $props();
 
@@ -51,7 +52,7 @@
         >
           <Table.Cell class="font-medium">{job.what}</Table.Cell>
           <Table.Cell>
-            <span class={cn('rounded-md border px-1.5 py-0.5 text-xs', CAT.chip[FEATURE_CAT[job.feature]])}>{FEATURE_NAME[job.feature]}</span>
+            <span class={cn('rounded-md border px-1.5 py-0.5 text-xs', CAT.chip[categoryOf(job.feature)])}>{job.feature}</span>
           </Table.Cell>
           <Table.Cell>
             <span class="inline-flex items-center gap-2">
@@ -59,8 +60,8 @@
             </span>
           </Table.Cell>
           <Table.Cell class="tabular-nums text-muted-foreground">{failuresLine(job)}</Table.Cell>
-          <Table.Cell class="tabular-nums">{dateTime(job.due, { now })}</Table.Cell>
-          <Table.Cell class="max-w-64 truncate text-muted-foreground" title={job.lastError ?? ''}>{job.lastError ?? ''}</Table.Cell>
+          <Table.Cell class="tabular-nums">{dateTime(whenOf(job), { now })}</Table.Cell>
+          <Table.Cell class="max-w-64 truncate text-muted-foreground" title={job.last_error}>{job.last_error}</Table.Cell>
         </Table.Row>
       {/each}
     </Table.Body>
