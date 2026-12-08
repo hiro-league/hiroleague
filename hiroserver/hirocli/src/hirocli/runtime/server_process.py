@@ -28,6 +28,7 @@ from hiro_commons.env_file import EnvFileError, load_env_file
 from hiro_commons.log import Logger
 from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
+from hiro_commons.timestamps import utc_now
 
 from hirocli.constants import (
     ENV_ADMIN_UI,
@@ -66,6 +67,9 @@ from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy
 from hirocli.tools.server_control import ensure_mandatory_devices_channel
 
 log = Logger.get("SERVER")
+# When this process started (before the admin, which may hold work as a job at once): the runner counts as cut off
+# only the jobs marked running before it
+_PROCESS_STARTED = utc_now()
 
 
 # ---------------------------------------------------------------------------
@@ -210,14 +214,6 @@ async def _logged_part(name: str, part, ctx: ServerContext) -> None:
     except Exception:
         log.error(f"❌ Server part stopped with an error: {name}", part=name, exc_info=True)
         ctx.part_health.stopped(name, reason="it ended with an error")
-
-
-async def _resume_upgrades(workspace_path: Path) -> None:
-    """An installed app's upgrade a restart cut off goes on at the start (services/app_upgrade.py), off the loop."""
-    from hirocli.services.app_upgrade import resume
-
-    for line in await asyncio.to_thread(resume, workspace_path):
-        log.info(f"Upgrade resumed at start — {line}")
 
 
 async def _main(
@@ -383,7 +379,7 @@ async def _main(
 
     part_notices = PartNotices(workspace_path, comm_manager.hub)
     ctx.part_health.on_turn(part_notices.tell)
-    scheduler = Scheduler(workspace_path, stop_event)
+    scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
     scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
@@ -402,6 +398,16 @@ async def _main(
 
     scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
                        ending=SKIP, describe=memory_saves.describe(workspace_path))
+    # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
+    # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
+    from functools import partial
+
+    from hirocli.runtime.scheduler import KEPT
+    from hirocli.services import app_upgrade
+
+    scheduler.register(app_upgrade.PART, partial(app_upgrade.run_job, workspace_path), label="App upgrades",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=app_upgrade.describe(workspace_path))
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:
@@ -449,8 +455,6 @@ async def _main(
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review
         ("scheduler", scheduler.run()),
-        # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
-        ("upgrades", _resume_upgrades(workspace_path)),
     ]
     if admin_task is not None:
         coros.append(("admin", admin_task))

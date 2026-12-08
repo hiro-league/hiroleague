@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -63,13 +63,14 @@ Handler = Callable[[JobRun], Awaitable[Any]]
 
 
 async def _with_scheduler(ws: Path, parts: dict[str, Handler], body: Callable[[Scheduler], Awaitable[Any]],
-                          **terms: Any) -> Any:
+                          started: datetime | None = None, **terms: Any) -> Any:
     """Run ``body`` beside a running runner over ``ws``, the bus carrying the table's changes, then stop it; each
     part registers with ``terms``."""
     bus = get_domain_event_bus()
     bus.attach_loop(asyncio.get_running_loop())
     stop = asyncio.Event()
-    scheduler = Scheduler(ws, stop)
+    # A process started after any run a test left marked (a stop cut it off), unless the test says when
+    scheduler = Scheduler(ws, stop, started=started or utc_now() + timedelta(seconds=2))
     for part, handler in parts.items():
         scheduler.register(part, handler, label=part.title(), **terms)
     running = asyncio.create_task(scheduler.run())
@@ -380,3 +381,28 @@ def test_set_again_starts_the_work_afresh_and_run_again_never_touches_a_running_
                                                                                       "", 0, "")
     wake_ups.mark_running(ws, fresh, now)
     assert not wake_ups.run_again(ws, "memory", "save:3", now)
+
+
+def test_work_its_caller_holds_is_never_started_by_the_runner(ws: Path) -> None:
+    # An upgrade or an import runs in its caller, held as a job marked running (domain/held_jobs.py)
+    from hiro_commons.sqlite import opened
+
+    from hirocli.domain import held_jobs
+    from hirocli.domain.data_store import data_db_path
+
+    started: list[str] = []
+
+    async def handler(run: JobRun) -> None:
+        started.append(run.purpose)
+
+    async def body(_s: Scheduler) -> None:
+        await asyncio.to_thread(held_jobs.hold, ws, "upgrade", "net", what="Upgrade NetHiro")
+        with opened(data_db_path(ws)) as conn:  # even when its time has come
+            conn.execute("UPDATE wake_ups SET at = ? WHERE part = 'upgrade'",
+                         (wake_ups.stamp(utc_now() - timedelta(seconds=5)),))
+        wake_ups.tell(ws)
+        await asyncio.sleep(0.3)
+
+    # This process's runner: the work held as it starts up is no stop's
+    asyncio.run(_with_scheduler(ws, {"upgrade": handler}, body, started=utc_now()))
+    assert started == [] and wake_ups.get(ws, "upgrade", "net").running_since is not None

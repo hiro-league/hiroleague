@@ -62,8 +62,7 @@ SKIP = "skip"  # removed, with a warning: its work is lost, and the part goes on
 NEVER = "never"  # never given up: tried again after the longest wait, the owner told once
 ENDINGS = (KEPT, SKIP, NEVER)
 
-# What the owner reads when a run failed with an error nobody expected (its traceback is in the logs)
-UNEXPECTED = "Something went wrong; the logs have the details"
+UNEXPECTED = wake_ups.UNEXPECTED
 
 
 def retry_wait(failures: int) -> timedelta:
@@ -131,9 +130,12 @@ class Registration:
 class Scheduler:
     """The runner over one workspace's job table."""
 
-    def __init__(self, workspace_path: Path, stop_event: asyncio.Event) -> None:
+    def __init__(self, workspace_path: Path, stop_event: asyncio.Event, *, started: datetime | None = None) -> None:
         self._workspace_path = workspace_path
         self._stop = stop_event
+        # When this process started: a job marked running from before was cut off by a stop; one marked since is
+        # work held in this process (an upgrade the admin started before the runner ran)
+        self._started = started or utc_now()
         self._parts: dict[str, Registration] = {}
         self._poked = asyncio.Event()
         self._running: dict[tuple[str, str], asyncio.Task[None]] = {}
@@ -202,7 +204,7 @@ class Scheduler:
         """The jobs a stop cut off: each counts one failure and is recorded as a run cut off; one with no tries left
         ends as its part registered."""
         now = utc_now()
-        for job in await asyncio.to_thread(wake_ups.cut_off, self._workspace_path):
+        for job in await asyncio.to_thread(wake_ups.cut_off, self._workspace_path, self._started):
             failures = job.failures + 1
             since = job.running_since or now
             log.warning(f"⚠️ Runner: \"{job.what or job.purpose}\" was running when the core stopped — counted as a "

@@ -108,7 +108,8 @@ def jobs(workspace_path: Path, terms: dict[str, PartTerms], now: datetime,
     held = wake_ups.every_job(workspace_path)
     in_table = {(j.part, j.purpose) for j in held}
     for job in held:
-        is_running = running(job.part, job.purpose) if running is not None else job.running_since is not None
+        # The runner's own run, or work its caller holds as a job while it runs (an upgrade, an import)
+        is_running = job.running_since is not None or (running is not None and running(job.part, job.purpose))
         state = RUNNING if is_running else FAILED if job.failed else WAITING
         out.append(_one(job, state, terms.get(job.part), runs.get((job.part, job.purpose), []), words_of, set_off))
     for key, its_runs in runs.items():

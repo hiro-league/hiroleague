@@ -39,6 +39,8 @@ from .data_store import data_db_path, ensure_data_db
 
 # The words a run a stop cut off leaves as its error
 CUT_OFF = "The core stopped during this run"
+# What the owner reads when a run failed with an error nobody expected (its traceback is in the logs)
+UNEXPECTED = "Something went wrong; the logs have the details"
 
 
 @dataclass(frozen=True)
@@ -160,10 +162,11 @@ def every_job(workspace_path: Path) -> list[Job]:
 
 
 def due(workspace_path: Path, now: datetime) -> list[Job]:
-    """The jobs whose time has come, the earliest first; a failed one waits for the owner."""
+    """The jobs whose time has come, the earliest first; a failed one waits for the owner, and one marked running is
+    running already (the runner's own, or work its caller holds, ``domain/held_jobs.py``)."""
     with _connect(workspace_path) as conn:
-        rows = conn.execute("SELECT * FROM wake_ups WHERE at <= ? AND failed = 0 ORDER BY at, id",
-                            (stamp(now),)).fetchall()
+        rows = conn.execute("SELECT * FROM wake_ups WHERE at <= ? AND failed = 0 AND running_since = '' "
+                            "ORDER BY at, id", (stamp(now),)).fetchall()
     return [_from_row(r) for r in rows]
 
 
@@ -177,18 +180,23 @@ def earliest(workspace_path: Path) -> datetime | None:
 def next_after(workspace_path: Path, now: datetime) -> datetime | None:
     """The time of the earliest job still ahead of ``now``, or None."""
     with _connect(workspace_path) as conn:
-        row = conn.execute("SELECT MIN(at) AS at FROM wake_ups WHERE at > ? AND failed = 0", (stamp(now),)).fetchone()
+        row = conn.execute("SELECT MIN(at) AS at FROM wake_ups WHERE at > ? AND failed = 0 AND running_since = ''",
+                           (stamp(now),)).fetchone()
     return parse_iso8601_utc(row["at"]) if row and row["at"] else None
 
 
-def cut_off(workspace_path: Path) -> list[Job]:
-    """At start, before any job runs: every job still marked running was cut off by a stop. Each counts one failure,
-    with :data:`CUT_OFF` as its error, and is no longer marked running; its time stays, so it runs again at once, from
-    the step it recorded. Answers the jobs as they were (their failures before this one)."""
+def cut_off(workspace_path: Path, started: datetime) -> list[Job]:
+    """At start, before any job runs: every job still marked running from before the process ``started`` was cut off
+    by a stop (one marked since is work held in this process, ``domain/held_jobs.py``). Each counts one failure, with
+    :data:`CUT_OFF` as its error, and is no longer marked running; it is due now at the latest (work its caller held
+    had a time far ahead), so it runs again at once, from the step it recorded. Answers the jobs as they were (their
+    failures before this one)."""
+    now, before = stamp(utc_now()), stamp(started)
     with _connect(workspace_path) as conn:
-        rows = conn.execute("SELECT * FROM wake_ups WHERE running_since != ''").fetchall()
-        conn.execute("UPDATE wake_ups SET failures = failures + 1, last_error = ?, running_since = '', updated_at = ? "
-                     "WHERE running_since != ''", (CUT_OFF, stamp(utc_now())))
+        rows = conn.execute("SELECT * FROM wake_ups WHERE running_since != '' AND running_since < ?",
+                            (before,)).fetchall()
+        conn.execute("UPDATE wake_ups SET failures = failures + 1, last_error = ?, running_since = '', updated_at = ?, "
+                     "at = MIN(at, ?) WHERE running_since != '' AND running_since < ?", (CUT_OFF, now, now, before))
         conn.commit()
     return [_from_row(r) for r in rows]
 
