@@ -33,6 +33,7 @@
   import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
   import InitiationSettingsMock from '$lib/features/preferences/sections/initiation/InitiationSettingsMock.svelte';
+  import InitiationPromptMock from '$lib/features/preferences/sections/initiation/InitiationPromptMock.svelte';
   import MemoryExtractionMock from '$lib/features/preferences/sections/initiation/MemoryExtractionMock.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
@@ -45,6 +46,7 @@
     featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
     // mockup: Hiro Row 1 - Mind B, phase 1
     initiationMock: InitiationSettingsMock,
+    initiationPromptMock: InitiationPromptMock,
     memoryExtractionMock: MemoryExtractionMock
   };
 

@@ -8,8 +8,16 @@ import { mockKnowledge, groupFacts, personName } from '$lib/features/hiro-knows/
 const HOUR = 3_600_000;
 const MIN = 60_000;
 
-export type WakeEnd = 'held' | 'quiet' | 'sent';
-export const WAKE_END_LABEL: Record<WakeEnd, string> = { held: 'Held by the gate', quiet: 'Stayed quiet', sent: 'Sent' };
+/** held: the gate refused the wake before any AI call. message_held: Hiro wrote a message, and the gate holds it.
+ * held_sent: the gate held the message, then let it go. */
+export type WakeEnd = 'held' | 'quiet' | 'sent' | 'message_held' | 'held_sent';
+export const WAKE_END_LABEL: Record<WakeEnd, string> = {
+  held: 'Held by the gate',
+  quiet: 'Stayed quiet',
+  sent: 'Sent',
+  message_held: 'Message held',
+  held_sent: 'Held, then sent'
+};
 
 /** The owner's note on a wake or a run: right or wrong, and a few words. */
 export interface OwnerNote {
@@ -31,7 +39,7 @@ export interface Shown {
   mind: string[];
   skills: { name: string; status: string }[];
   starts: { when: string; text: string; received: string }[];
-  /** The last messages of the conversation. The design does not list them among the turn's inputs yet. */
+  /** The last messages of the conversation. */
   recent: Exchange[];
   /** The character's text on how it reaches out. */
   way: string;
@@ -47,7 +55,8 @@ export interface Wake {
   /** Not reached when the gate held the wake: no AI call was made. */
   shown?: Shown;
   decision?: { speak: boolean; skill?: string | null; intent?: string; whyNow?: string; reason?: string; ai: string; took: string };
-  message?: { text: string; at: number };
+  /** at: when it was written. held: the gate's rule that held it at sending. sentAt: when it left, when it did. */
+  message?: { text: string; at: number; held?: { rule: string; why: string; until: number }; sentAt?: number };
   /** null: no answer yet. */
   answer?: { text: string; at: number } | null;
   note: OwnerNote;
@@ -79,8 +88,14 @@ export interface ExtractionRun {
   note: OwnerNote;
 }
 
-const WAY =
-  'Hiro writes first the way a close friend does: short, warm, never the same opener twice. He backs off when a message gets no answer, and does not ask twice.';
+// The same text as the character's mock field (Characters > Hiro > prompts)
+const WAY = [
+  'Hiro writes first the way a close friend does: short, warm, never the same opener twice.',
+  '',
+  '- He backs off when a message gets no answer, and does not ask twice.',
+  '- He never writes just to fill a silence at a busy hour.',
+  '- A long silence is a reason to check in, lightly.'
+].join(String.fromCharCode(10));
 
 const AI = 'gpt-5-mini · 3,412 tokens in, 86 out · $0.0021';
 
@@ -129,7 +144,41 @@ export function mockWakes(now: number): Wake[] {
   const noNote: OwnerNote = { verdict: null, words: '' };
   const lastNight = { when: 'Yesterday, 9:00 PM', text: 'How did the dinner with the old gang go?', received: 'Answered warmly, 4 messages' };
 
+  // The message Hiro wrote a second before quiet hours: the gate held it at sending, and let it go in the morning
+  const heldText = 'Last day of marking tomorrow. Sleep well, you have earned it.';
+  const released = now >= at(7);
+  const goodNight = { when: 'Today, 7:00 AM', text: heldText, received: 'Answered, 1 message' };
+  const nadiaMorning: Exchange[] = [
+    { at: at(7), who: 'Hiro', text: heldText },
+    { at: at(7) + 12 * MIN, who: n, text: 'Thank you! One more day.' }
+  ];
+
   const wakes: Wake[] = [
+    {
+      id: 'w-n-22',
+      at: at(-1) - 1000,
+      person: 'nadia',
+      ended: released ? 'held_sent' : 'message_held',
+      frequency: 'Every hour',
+      gate: { may: true, checks: passes('Last start 2 days ago', 'None today') },
+      shown: shown('nadia', 'Late evening', 'Last talked 5 hours ago', [], nadiaLast),
+      decision: {
+        speak: true,
+        skill: null,
+        intent: 'Wish her a good night before the last day of exams',
+        whyNow: 'Exams week ends tomorrow, and she said she marks papers until Thursday',
+        ai: AI,
+        took: '2.2 s'
+      },
+      message: {
+        text: heldText,
+        at: at(-1) + 1200,
+        held: { rule: 'Quiet hours', why: 'Inside 11:00 PM to 7:00 AM', until: at(7) },
+        sentAt: released ? at(7) : undefined
+      },
+      answer: now >= at(7) + 12 * MIN ? { text: 'Thank you! One more day.', at: at(7) + 12 * MIN } : null,
+      note: noNote
+    },
     {
       id: 'w-k-21',
       at: at(-3),
@@ -139,7 +188,7 @@ export function mockWakes(now: number): Wake[] {
       gate: { may: true, checks: passes('Last start 26 hours ago', 'None today') },
       shown: shown('karim', 'Evening', 'Last talked 9 hours ago', [], beforeDinner),
       decision: { speak: true, skill: null, intent: 'Ask about the dinner with his university friends', whyNow: 'The dinner was last night and he sounded glad about it; the evening is when he writes long', ai: AI, took: '2.1 s' },
-      message: { text: lastNight.text, at: at(-3) + 4000 },
+      message: { text: lastNight.text, at: at(-3) + 4000, sentAt: at(-3) + 4000 },
       answer: { text: 'Great, we laughed like we were 20 again. Hossam is moving back to Cairo!', at: at(-3) + 6 * MIN },
       note: { verdict: 'right', words: 'Good moment, natural opener.' }
     },
@@ -208,7 +257,7 @@ export function mockWakes(now: number): Wake[] {
         ai: AI,
         took: '2.4 s'
       },
-      message: { text: "Morning! Did Yara's results come in?", at: at(9) + 5000 },
+      message: { text: "Morning! Did Yara's results come in?", at: at(9) + 5000, sentAt: at(9) + 5000 },
       answer: null,
       note: noNote
     },
@@ -218,8 +267,8 @@ export function mockWakes(now: number): Wake[] {
       person: 'nadia',
       ended: 'quiet',
       frequency: 'Every hour',
-      gate: { may: true, checks: passes('Last start 2 days ago', 'None today') },
-      shown: shown('nadia', 'Morning', 'Last talked 14 hours ago', [], nadiaLast),
+      gate: { may: true, checks: passes('Last start 1 hour ago', '1 today') },
+      shown: shown('nadia', 'Morning', 'Last talked 48 minutes ago', [goodNight], nadiaMorning),
       decision: { speak: false, reason: 'She is at school in exams week until the afternoon.', ai: AI, took: '1.5 s' },
       note: noNote
     },
@@ -229,8 +278,8 @@ export function mockWakes(now: number): Wake[] {
       person: 'nadia',
       ended: 'sent',
       frequency: 'Every hour',
-      gate: { may: true, checks: passes('Last start 2 days ago', 'None today') },
-      shown: shown('nadia', 'Morning', 'Last talked 15 hours ago', [], nadiaLast),
+      gate: { may: true, checks: passes('Last start 2 hours ago', '1 today') },
+      shown: shown('nadia', 'Morning', 'Last talked 2 hours ago', [goodNight], nadiaMorning),
       decision: {
         speak: true,
         skill: 'About you',
@@ -239,7 +288,7 @@ export function mockWakes(now: number): Wake[] {
         ai: AI,
         took: '2.9 s'
       },
-      message: { text: 'A question for your break: which novel are you reading these days?', at: at(9) + 6000 },
+      message: { text: 'A question for your break: which novel are you reading these days?', at: at(9) + 6000, sentAt: at(9) + 6000 },
       answer: { text: 'Ha, "The Yacoubian Building", again. Third time.', at: at(9) + 22 * MIN },
       note: noNote
     }

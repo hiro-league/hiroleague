@@ -24,7 +24,9 @@
     { value: 'custom', label: 'Custom' }
   ];
   let frequency = $state('01:00');
-  let custom = $state('01:30');
+  let customHours = $state(1);
+  let customMinutes = $state(30);
+  const uid = $props.id();
   let initiatesTo = $state<string[]>(['karim', 'nadia']);
   const ITEM = 'h-8 px-3 text-sm data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground';
 </script>
@@ -34,7 +36,13 @@
     <div class="flex flex-wrap items-center gap-3">
       <Segmented label="Wake frequency" size="sm" options={FREQUENCIES} value={frequency} onchange={(v) => (frequency = v)} />
       {#if frequency === 'custom'}
-        <Input class="h-8 w-24 tabular-nums" aria-label="Custom wake frequency, hours and minutes" placeholder="HH:MM" pattern="[0-9]{2}:[0-5][0-9]" bind:value={custom} />
+        <div class="flex items-center gap-1.5 text-sm">
+          <span>Every</span>
+          <Input id="{uid}-hours" class="h-8 w-16 tabular-nums" type="number" min={0} max={48} step={1} bind:value={customHours} />
+          <label for="{uid}-hours" class="text-muted-foreground">hours</label>
+          <Input id="{uid}-minutes" class="h-8 w-16 tabular-nums" type="number" min={0} max={59} step={5} bind:value={customMinutes} />
+          <label for="{uid}-minutes" class="text-muted-foreground">minutes</label>
+        </div>
       {/if}
       <MockupBadge />
     </div>

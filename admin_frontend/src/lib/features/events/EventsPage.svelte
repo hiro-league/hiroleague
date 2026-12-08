@@ -3,7 +3,8 @@
   // blocks. At the top, the day (with ‹ › and Today) and the parts in the order an event goes through them, with what
   // each did that day. Then four tabs: the events (each opens its journey: the gate's every rule and each part's in
   // and out), what the gate holds now, the scheduler's wake-ups, and the reminder agent's look rounds. Read from the
-  // core's records (lib/api/mind-events.ts).
+  // core's records (lib/api/mind-events.ts). The initiation system is in the same flow (mockup): its parts in the
+  // strip, its messages among the events, and its wakes and memory extraction's runs as two more tabs.
   //
   // Built from: the UI kit's PageHeader, PageTabs, SectionLabel, FilterBar, SearchInput, ResourceView and DetailSheet;
   // shadcn-svelte's Toggle Group and Button; Lucide's chevrons; this folder's pieces.
@@ -20,30 +21,47 @@
   import { day, dayOf, shortDate, weekday } from '$kit/format/time';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import { EventsPage, type EventsTab } from './events-page.svelte';
-  import { KIND_LABEL, PART_NAME, VERDICT_LABEL, type Verdict } from './events-model';
+  import { KIND_LABEL, PART_NAME, VERDICT_LABEL, filterEvents, partCounts, type Verdict } from './events-model';
   import PartsFlow from './PartsFlow.svelte';
   import EventsTable from './EventsTable.svelte';
   import EventJourney from './EventJourney.svelte';
   import GateAndScheduler from './GateAndScheduler.svelte';
   import LookRounds from './LookRounds.svelte';
   import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
-  // mockup: the Initiation tab (Hiro Row 1 - Mind B, phase 1), on mock data; it follows the mock `initiation` switch
+  // mockup: the initiation system in the page's flow (Hiro Row 1 - Mind B, phase 1), on mock data; it follows the
+  // mock `initiation` switch
+  import MockupBadge from '$kit/ui/mockup-badge.svelte';
   import { initiationMock } from '$lib/shell/initiation-mock.svelte';
   import { InitiationView } from './initiation/initiation-view.svelte';
   import InitiationTab from './initiation/InitiationTab.svelte';
-
-  const initiation = new InitiationView();
+  import { START_KIND, START_KIND_LABEL } from './initiation/one-flow-mock';
 
   const c = new EventsPage();
+  const initiation = new InitiationView(() => c.day);
+
+  // mockup: the messages Hiro started sit among the day's events, and those the gate holds in its waiting list
+  const allEvents = $derived(initiationMock.on ? [...c.allEvents, ...initiation.events] : c.allEvents);
+  const events = $derived(initiationMock.on ? filterEvents(allEvents, c.filters) : c.events);
+  const held = $derived(initiationMock.on ? [...initiation.held, ...c.held] : c.held);
+  const counts = $derived(initiationMock.on ? partCounts(allEvents, c.wakeups, c.rounds) : c.counts);
+  const open = $derived(c.open ?? (initiationMock.on ? (allEvents.find((e) => e.id === c.openId) ?? null) : null));
+  const kindLabels = $derived(initiationMock.on ? { ...KIND_LABEL, [START_KIND]: START_KIND_LABEL } : KIND_LABEL);
+  const peopleLabels = Object.fromEntries(initiation.people.map((p) => [p.id, p.name]));
+  const FLOW_TAB = { trigger: 'wakes', initiation: 'wakes', extraction: 'runs' } as const;
 
   const pageTabs = $derived([
-    { id: 'events' as const, label: 'Events', count: c.allEvents.length },
-    { id: 'held' as const, label: 'Held at the gate', count: c.held.length, countTone: 'warn' as const },
+    { id: 'events' as const, label: 'Events', count: allEvents.length },
+    { id: 'held' as const, label: 'Held at the gate', count: held.length, countTone: 'warn' as const },
     { id: 'wakeups' as const, label: 'Wake-ups', count: c.wakeups.length },
     // The reminder agent's tab follows the reminders feature: switched off, it hides
     ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : []),
     // mockup
-    ...(initiationMock.on ? [{ id: 'initiation' as const, label: 'Initiation', count: initiation.allWakes.length }] : [])
+    ...(initiationMock.on
+      ? [
+          { id: 'wakes' as const, label: 'Initiation wakes', count: initiation.dayWakes.length },
+          { id: 'runs' as const, label: 'Memory extraction', count: initiation.dayRuns.length }
+        ]
+      : [])
   ]);
 
   const ALL = 'all';
@@ -86,12 +104,17 @@
     {/snippet}
     {#if c.tab === 'events'}
       <FilterBar class="items-center gap-x-5 gap-y-2">
-        {@render toggles('Kind', KIND_LABEL, c.filters.kinds, (v) => (c.filters.kinds = v))}
+        {@render toggles('Kind', kindLabels, c.filters.kinds, (v) => (c.filters.kinds = v))}
         {@render toggles('Gate', VERDICT_LABEL, c.filters.verdicts, (v) => (c.filters.verdicts = v as Verdict[]))}
         <SearchInput bind:value={c.filters.query} placeholder="Search events" class="w-44" />
         {#if c.filters.part}
           <span class="text-xs text-muted-foreground">Worked on by <span class="font-medium text-foreground">{PART_NAME[c.filters.part]}</span></span>
         {/if}
+      </FilterBar>
+    {:else if c.tab === 'wakes' || c.tab === 'runs'}
+      <!-- mockup -->
+      <FilterBar class="items-center gap-x-5 gap-y-2">
+        {@render toggles('Person', peopleLabels, initiation.persons, (v) => (initiation.persons = v))}
       </FilterBar>
     {/if}
   </PageHeader>
@@ -100,21 +123,27 @@
     <SectionLabel level={2}>
       {dayLine}
       {#snippet actions()}
+        {#if initiationMock.on}<MockupBadge />{/if}
         <Button variant="outline" size="icon-sm" onclick={() => c.moveDay(-1)} title="The day before" aria-label="The day before"><ChevronLeft /></Button>
         <Button variant="outline" size="sm" disabled={c.day === c.today} onclick={c.toToday}>Today</Button>
         <Button variant="outline" size="icon-sm" disabled={c.day >= c.today} onclick={() => c.moveDay(1)} title="The day after" aria-label="The day after"><ChevronRight /></Button>
       {/snippet}
     </SectionLabel>
-    <PartsFlow counts={c.counts} picked={c.filters.part} onpick={c.pickPart} />
+    <PartsFlow
+      {counts}
+      picked={c.filters.part}
+      onpick={c.pickPart}
+      initiation={initiationMock.on ? { counts: initiation.counts, picked: (p) => FLOW_TAB[p] === c.tab, onpick: (p) => (c.tab = FLOW_TAB[p]) } : undefined}
+    />
   </div>
 
   {#if c.tab === 'events'}
     <ResourceView resource={c.eventsData} errorTitle="Could not read the events" loadingLabel="Reading the events…">
-      {#snippet children(_data)}<EventsTable events={c.events} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}<EventsTable {events} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else if c.tab === 'held'}
     <ResourceView resource={c.heldData} errorTitle="Could not read what the gate holds" loadingLabel="Reading what the gate holds…">
-      {#snippet children(_data)}<GateAndScheduler show="held" held={c.held} wakeups={[]} now={c.now} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}<GateAndScheduler show="held" {held} wakeups={[]} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else if c.tab === 'wakeups'}
     <ResourceView
@@ -126,8 +155,8 @@
     >
       {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} wakeups={c.wakeups} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
-  {:else if c.tab === 'initiation'}
-    <InitiationTab c={initiation} />
+  {:else if c.tab === 'wakes' || c.tab === 'runs'}
+    <InitiationTab c={initiation} list={c.tab} />
   {:else}
     <ResourceView
       resource={c.looksData}
@@ -143,10 +172,10 @@
 
 <!-- As wide as the kit's widest editing panel: the gate's rules and each part's in and out need the room -->
 <DetailSheet
-  bind:open={() => c.open !== null, (v) => { if (!v) c.openId = null; }}
+  bind:open={() => open !== null, (v) => { if (!v) c.openId = null; }}
   class="data-[side=right]:sm:max-w-5xl"
-  title={c.open?.about ?? ''}
-  description={c.open?.kindLabel ?? ''}
+  title={open?.about ?? ''}
+  description={open?.kindLabel ?? ''}
 >
-  {#if c.open}<EventJourney e={c.open} now={c.now} />{/if}
+  {#if open}<EventJourney e={open} now={c.now} />{/if}
 </DetailSheet>

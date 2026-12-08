@@ -138,6 +138,15 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // mockup (Hiro Row 1 - Mind B, phase 1): the initiation turn's AI profile and its prompt
+    {
+      kind: 'card',
+      id: 'agentInitiation',
+      title: 'Initiation',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentInitiation,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'initiationPromptMock', paths: [] }]
+    },
     {
       kind: 'card',
       id: 'agentMemory',

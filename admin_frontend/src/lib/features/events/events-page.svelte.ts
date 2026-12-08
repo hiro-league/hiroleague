@@ -17,8 +17,8 @@ import {
   type PartKey
 } from './events-model';
 
-// initiation: the Mind B mockup (Hiro Row 1 - Mind B, phase 1)
-export type EventsTab = 'events' | 'held' | 'wakeups' | 'looks' | 'initiation';
+// wakes, runs: the Mind B mockup (Hiro Row 1 - Mind B, phase 1)
+export type EventsTab = 'events' | 'held' | 'wakeups' | 'looks' | 'wakes' | 'runs';
 
 /** How often the lists are read again: nothing tells the page when a part works. */
 const EVERY = 30_000;

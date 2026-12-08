@@ -1,13 +1,14 @@
 <script lang="ts">
   // mockup
-  // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): each skill with the parts the design gives it: when it
-  // applies (its index line), its status for the person picked, its text, and its record with that person. About you
-  // is the design's one skill; Evening wind-down is made up, to show two.
+  // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): a sub tab per skill, with the parts the design gives it:
+  // when it applies (its index line), its status for the person picked, its text, and its record with that person.
+  // About you is the design's one skill; Evening wind-down is made up, to show two.
   //
-  // Built from: the UI kit's Panel, SectionLabel and TableShell; shadcn-svelte's Table and Badge; the admin's
+  // Built from: the UI kit's Subtabs, Panel, SectionLabel and TableShell; shadcn-svelte's Table and Badge; the admin's
   // DetailFieldGrid.
   import * as Table from '$kit/components/ui/table/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
+  import Subtabs from '$kit/ui/subtabs.svelte';
   import Panel from '$kit/ui/panel.svelte';
   import SectionLabel from '$kit/ui/section-label.svelte';
   import TableShell from '$kit/ui/table-shell.svelte';
@@ -21,9 +22,11 @@
   const END_VARIANT = { open: 'warning', answered: 'secondary', refused: 'outline' } as const;
 </script>
 
-<div class="grid gap-4">
-  {#each c.known.skills as s (s.id)}
-    <Panel title={s.name}>
+<div class="grid gap-3">
+  <Subtabs ariaLabel="Skills" tabs={c.known.skills.map((s) => ({ id: s.id, label: s.name }))} active={c.skill.id} onSelect={(id) => (c.skillId = id)} />
+  {#key c.skill.id}
+    {@const s = c.skill}
+    <Panel>
       <div class="grid gap-5">
         <DetailFieldGrid
           rows={[
@@ -64,5 +67,5 @@
         </div>
       </div>
     </Panel>
-  {/each}
+  {/key}
 </div>
