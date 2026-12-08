@@ -253,6 +253,10 @@ export type TimeLimitPerAnswerS = number;
  * An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.
  */
 export type AnswerMessagesSentWithinMin = number;
+/**
+ * A reminder or a notice that can't reach WhatsApp or the app now is tried again until then.
+ */
+export type HowLongAMessageKeepsTryingHours = number;
 export type PreferredAnsweringLanguage = string;
 /**
  * A reply a channel doesn't take in this time is not sent again, since it may have arrived.
@@ -645,6 +649,7 @@ export interface ChatPreferences {
   max_tool_rounds: ToolRoundsPerTurn;
   turn_time_limit_s: TimeLimitPerAnswerS;
   answer_window_min: AnswerMessagesSentWithinMin;
+  trying_hours: HowLongAMessageKeepsTryingHours;
   preferred_answering_language: PreferredAnsweringLanguage;
 }
 /**

@@ -24,12 +24,13 @@ from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime.notify import handle_notify
 from hirocli.runtime.request_handler import RequestRefused
 from hirocli.tools.extension_state import ExtensionStateTool
+from hirocli.runtime.tests.send_lines import Channels, Taking, with_send_lines
 
 OWNER = "201001234569"
 SARA = "201112223334"
 
 
-class FakeChannels:
+class FakeChannels(Taking):
     def __init__(self, fail_for: set[str] | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
         self.fail_for = fail_for or set()
@@ -65,6 +66,9 @@ class FakeAgent:
 def _ctx(workspace: Path, channels: FakeChannels | None, agent: FakeAgent | None = None) -> SimpleNamespace:
     server_ctx = SimpleNamespace(workspace_path=workspace, agent_manager=agent, extension_manager=channels,
                                  channel_status={})
+    # No channels: WhatsApp isn't running (its send line finds it away)
+    with_send_lines(server_ctx, channels if channels is not None else Channels(connected=False))
+    server_ctx.extension_manager = channels
     return SimpleNamespace(server_ctx=server_ctx, msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
                            workspace_path=workspace)
 

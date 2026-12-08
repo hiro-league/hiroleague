@@ -47,6 +47,7 @@ from hirocli.runtime.event_hub import (
     EventHub,
 )
 from hirocli.runtime.permission_gate import PermissionGate, limits_changed
+from hirocli.runtime.tests.send_lines import Taking, with_send_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -239,9 +240,14 @@ class _Agent:
         return True
 
 
-class _Channels:
+class _Channels(Taking):
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.handed: list[dict[str, Any]] = []
+
+    async def hand_over(self, channel_name: str, frame: dict[str, Any]) -> str:
+        self.handed.append(frame)  # the app's copy
+        return await super().hand_over(channel_name, frame)
 
     async def call_channel(self, channel: str, call: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
         self.calls.append(params)
@@ -249,14 +255,12 @@ class _Channels:
 
 
 def _delivery(ws: Path, agent: _Agent) -> tuple[Delivery, list[Any], _Channels]:
-    frames: list[Any] = []
     channels = _Channels()
 
-    async def emit(frame: Any) -> None:
-        frames.append(frame)
+    async def emit(frame: Any) -> None: ...
 
-    ctx = SimpleNamespace(workspace_path=ws, agent_manager=agent, extension_manager=channels)
-    return Delivery(ctx, emit), frames, channels  # type: ignore[arg-type]
+    ctx = with_send_lines(SimpleNamespace(workspace_path=ws, agent_manager=agent), channels)
+    return Delivery(ctx, emit), channels.handed, channels  # type: ignore[arg-type]
 
 
 def _due(ws: Path, *, wording: bool = True) -> Event:
@@ -286,8 +290,8 @@ async def test_delivery_words_sends_to_the_app_and_keeps_it_marked(ws: Path) -> 
     await _settle_tasks()
     assert "Remind them of the dentist." in agent.instructions[0]
     [frame] = frames
-    assert frame.content[0].body == "Hey! The dentist is in an hour."
-    assert frame.routing.metadata["said"]["why"] == "Due reminder"
+    assert frame["content"][0]["body"] == "Hey! The dentist is in an hour."
+    assert frame["routing"]["metadata"]["said"]["why"] == "Due reminder"
     [kept] = _kept(ws)
     assert kept["id"] == "reminder:7:2026-12-05T13:00:00Z" and kept["body"] == "Hey! The dentist is in an hour."
     assert kept["metadata"]["said"] == {"kind": "reminder", "by": "hiro", "started": True, "why": "Due reminder",
@@ -308,7 +312,7 @@ async def test_delivery_sends_the_plain_words_when_the_character_cant(
     caplog.set_level(logging.WARNING, logger="SPEAK")  # the one way to speak words it (Ground B, phase 8)
     delivery, frames, _ = _delivery(ws, _Agent(fail=True))
     assert await delivery.deliver(_due(ws)) == SENT
-    assert frames[0].content[0].body == "Reminder: Dentist (Today, 3:00 PM)"
+    assert frames[0]["content"][0]["body"] == "Reminder: Dentist (Today, 3:00 PM)"
     [line] = [r for r in caplog.records if "couldn't word" in r.getMessage()]
     assert line.levelno == logging.WARNING
 
@@ -317,7 +321,7 @@ async def test_a_plain_reminder_is_sent_with_no_ai_call(ws: Path) -> None:
     agent = _Agent()
     delivery, frames, _ = _delivery(ws, agent)
     await delivery.deliver(_due(ws, wording=False))
-    assert agent.instructions == [] and frames[0].content[0].body.startswith("Reminder: Dentist")
+    assert agent.instructions == [] and frames[0]["content"][0]["body"].startswith("Reminder: Dentist")
 
 
 async def test_delivery_reaches_the_core_chat_always_and_whatsapp_by_the_persons_choice(

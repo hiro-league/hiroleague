@@ -33,6 +33,7 @@ from hirocli.runtime.event_hub import DELIVERY, DUE_REMINDER, REMINDER_CHECK_IN,
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.scheduler import Scheduler
 from hirocli.services.ai_ask import gate as ai_gate
+from hirocli.runtime.tests.send_lines import with_send_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -66,7 +67,7 @@ def _hub(ws: Path, limits: LimitsPreferences = OPEN) -> EventHub:
     async def emit(_frame: Any) -> None:
         return None
 
-    ctx = SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws), extension_manager=None)
+    ctx = with_send_lines(SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws)))
     hub = EventHub(gate=PermissionGate(ws, lambda: limits), workspace_path=ws)
     hub.route(DELIVERY, Delivery(ctx, emit).deliver)  # type: ignore[arg-type]
     return hub
@@ -120,7 +121,7 @@ async def test_held_then_passed_at_a_review_keeps_the_rule_that_held_it(ws: Path
     async def emit(_frame: Any) -> None:
         return None
 
-    ctx = SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws), extension_manager=None)
+    ctx = with_send_lines(SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws)))
     hub.route(DELIVERY, Delivery(ctx, emit).deliver)  # type: ignore[arg-type]
     event = REMINDER_CHECK_IN.event(for_person="", sending_id="check_in:3:x", carries=_carries(ws))
     await hub.receive(event)

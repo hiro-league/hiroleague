@@ -53,9 +53,10 @@ from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
 from hirocli.domain.events import get_domain_event_bus
-from hirocli.runtime import missed_messages
+from hirocli.runtime import missed_messages, outbox
 from hirocli.runtime.missed_messages import MissedMessages
-from hirocli.runtime.scheduler import Scheduler
+from hirocli.runtime.outbox import Outbox
+from hirocli.runtime.scheduler import NEVER, Scheduler
 from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.request_handler import RequestHandler
 
@@ -100,10 +101,11 @@ class _Hiro:
             await asyncio.sleep(self.slow.get(msg.routing.sender_id, 0.0))
             reply_id = f"reply-{msg.routing.id}"
             body = f"re: {msg.content[0].metadata.get('description') or msg.content[0].body}"
+            until = utc_now() + timedelta(minutes=10)  # its answer window, as the one way to speak gives it
             await save_message(self._workspace, external_id=reply_id, channel_id=int(conversation.id),
                                sender_type="agent", sender_id="server", content_type="text", body=body,
                                metadata={"in_reply_to": msg.routing.id,
-                                         **reply_delivery.waiting(msg.routing.channel)})
+                                         **reply_delivery.waiting(msg.routing.channel, until=until)})
             self.answered.append(msg.routing.id)
             if inbound_pk is not None:  # the turn's end, as the agent writes it
                 await patch_message_metadata(self._workspace, inbound_pk, {"agent": {"status": COMPLETED}})
@@ -134,13 +136,18 @@ class _Core:
         self.manager = ExtensionManager(self.ctx, RequestHandler(self.ctx))  # type: ignore[arg-type]
         self.comm = CommunicationManager(self.ctx, sink=self.manager)  # type: ignore[arg-type]
         self.manager.set_chat_handler(self.comm.receive)
-        self.manager.on_channel_ready(self.comm.take_waiting)
+        # The send lines and the outbox, as the core wires them (Ground B phase 10)
+        self.ctx.send_lines = self.comm.send_lines
+        self.ctx.outbox = self.outbox = Outbox(workspace, self.comm.send_lines)
+        self.manager.on_channel_ready(self.outbox.signed_in)
         self.hiro = _Hiro(workspace, self.comm)
         self.comm.attach_agent_manager(self.hiro)  # type: ignore[arg-type]
         # The runner, with the parts whose jobs the message side sets (Ground B phase 10): the missed-messages notice
+        # and the outbox
         self.missed = MissedMessages(self.ctx, self.comm.enqueue_outbound)  # type: ignore[arg-type]
         self.scheduler = Scheduler(workspace, self.ctx.stop_event)
         self.scheduler.register(missed_messages.PART, self.missed.run_job, label="Missed messages", allowed=5)
+        self.scheduler.register(outbox.PART, self.outbox.run_job, label="Outbox", ending=NEVER)
         self._running: list[asyncio.Task[Any]] = []
         self.longest_stall = 0.0
 
@@ -149,6 +156,7 @@ class _Core:
 
     async def start(self) -> None:
         get_domain_event_bus().attach_loop(asyncio.get_running_loop())  # the job table's changes wake the runner
+        await outbox.settle_at_start(self.workspace)  # before any send line opens, as the core does
         self._running = [asyncio.create_task(self.manager.run()), asyncio.create_task(self.comm.serve()),
                          asyncio.create_task(self._watch_loop()), asyncio.create_task(self.scheduler.run())]
         await self.echo_up()
@@ -200,10 +208,10 @@ class _Core:
                                         "AND external_id LIKE ? ORDER BY id", f"{prefix}%")]
 
     def states(self) -> dict[str, str]:
-        """Each reply's delivery state, by the message it answers."""
+        """Each reply's delivery state (its one place's), by the message it answers."""
         return {r[0]: r[1] for r in self.rows(
-            "SELECT json_extract(metadata, '$.in_reply_to'), json_extract(metadata, '$.delivery') FROM messages "
-            "WHERE sender_type = 'agent' AND json_extract(metadata, '$.delivery') IS NOT NULL")}
+            "SELECT json_extract(m.metadata, '$.in_reply_to'), json_extract(p.value, '$.state') FROM messages m, "
+            "json_each(m.metadata, '$.places') p WHERE m.sender_type = 'agent'")}
 
     def assert_no_stall(self) -> None:
         assert self.longest_stall < LOOP_STALL_S, f"the core's loop stalled {self.longest_stall:.2f} s"

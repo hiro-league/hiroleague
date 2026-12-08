@@ -15,6 +15,8 @@ DEFAULT_MAX_TOOL_ROUNDS = 10
 DEFAULT_TURN_TIME_LIMIT_S = 120
 # The window a message is answered in (ChatPreferences notes).
 DEFAULT_ANSWER_WINDOW_MIN = 10
+# How long a message Hiro sends keeps trying to reach a place that can't take it now (ChatPreferences notes).
+DEFAULT_TRYING_HOURS = 10
 
 
 class ChatPreferences(BaseModel):
@@ -85,6 +87,15 @@ class ChatPreferences(BaseModel):
         le=1440,
         title="Answer messages sent within (min)",
         description="An older message, such as one sent while Hiro was off, is not answered; the person is told it was missed.",
+    )
+    # How long a message Hiro sends keeps trying to reach a place that can't take it now: WhatsApp away, no device of
+    # the person connected (Ground B, phase 10; Michel: 10 hours, the usual practice). A reply keeps its answer window.
+    trying_hours: int = pref_field(
+        default=DEFAULT_TRYING_HOURS,
+        ge=1,
+        le=72,
+        title="How long a message keeps trying (hours)",
+        description="A reminder or a notice that can't reach WhatsApp or the app now is tried again until then.",
     )
     # Placeholder until a real per-character/per-chat language setting exists; chat retrieval does
     # not constrain answer language today (the persona decides). Kept so it can be threaded later.

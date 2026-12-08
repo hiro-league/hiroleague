@@ -434,6 +434,12 @@ def ensure_data_db(workspace_path: Path) -> None:
         moved = move_old_marks(conn)
         if moved:
             log.info(f"Chat: {moved} message mark(s) moved into the one mark of what Hiro says", moved=moved)
+        # Ground B, phase 10: each message's one delivery state becomes its one place, once
+        from .reply_delivery import places_for_old_states
+
+        placed = places_for_old_states(conn)
+        if placed:
+            log.info(f"Chat: {placed} message delivery state(s) became one place each", placed=placed)
         # Ground B, phase 10: the conversations the hourly memory sweep would have saved get their save job, once
         from .memory_ingest_cursor import saves_for_pending
 

@@ -55,6 +55,7 @@ from hirocli.runtime.event_handler import EventHandler
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.http_server import app as http_app, run_http_server
 from hirocli.runtime.infra_event_handlers import InfraEventHandlers
+from hirocli.runtime.outbox import Outbox
 from hirocli.runtime.resource_changes_from_extensions import ResourceChangesFromExtensions
 from hirocli.runtime.request_handler import RequestHandler
 from hirocli.runtime.resource_change_broadcaster import ResourceChangeBroadcaster
@@ -154,8 +155,11 @@ def _wire_runtime(
     resource_change_broadcaster.start()
 
     extension_manager.set_chat_handler(comm_manager.receive)
-    # A channel ready to send (signed in, or WhatsApp online again) takes the replies that wait for it (Ground B, 6)
-    extension_manager.on_channel_ready(comm_manager.take_waiting)
+    # Only the send lines hand a person a message; the outbox sends again what waits (Ground B, phase 10). A channel
+    # ready to send (signed in, or WhatsApp online again) makes its waiting messages due now.
+    ctx.send_lines = comm_manager.send_lines
+    ctx.outbox = Outbox(ctx.workspace_path, comm_manager.send_lines)
+    extension_manager.on_channel_ready(ctx.outbox.signed_in)
     # InfraEventHandlers answers the devices channel (pairing, the allowed devices) through the manager.
     infra_handlers.set_extension_manager(extension_manager)
     infra_handlers.set_resource_change_broadcaster(resource_change_broadcaster)
@@ -423,6 +427,14 @@ async def _main(
     scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
                        allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
                        describe=knowledge_service.download_details)
+    # The outbox: one job per channel sends again what waits for it; it never gives up while a message waits, and a
+    # round is safe to run again (each place is taken once). Before any send line opens, the messages a stop left
+    # handed over are settled.
+    from hirocli.runtime import outbox
+
+    scheduler.register(outbox.PART, ctx.outbox.run_job, label="Outbox", ending=NEVER, tell_owner=True,
+                       may_run_again=True, describe=outbox.describe(workspace_path))
+    await outbox.settle_at_start(workspace_path)
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:

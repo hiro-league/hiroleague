@@ -1,12 +1,12 @@
-"""Replies reach people (Ground B, phase 6): a reply's delivery state lives on its row, and it counts as sent only when
-its plugin said WhatsApp or the gateway took it.
+"""Replies reach people (Ground B, phases 6 and 10): a message's delivery state lives on its row, one place for each way
+it goes out, and a place counts as sent only when its plugin said WhatsApp or the gateway took it.
 
 - A reply is saved waiting; its channel's send line takes it (handed over), and the plugin's answer makes it sent; a
   plugin that couldn't send makes it waiting again; a refusal for good makes it refused; no answer makes it unsure,
   never sent again.
 - A reply whose channel isn't connected waits, and goes once when the channel is ready (signed in, or WhatsApp back):
-  a live reply and a waiting one take the same way out, so none is handed over twice.
-- A waiting reply older than the answer window, counted from when it was saved, is expired.
+  the outbox hands its waiting places to the same send line, and a place is taken once, so none goes twice.
+- A waiting reply past its trying time (its answer window, from when it was saved) is expired.
 - A reminder's WhatsApp copy that couldn't go waits on its row, and is sent with WhatsApp's send call when it is back.
 - The hand-over answers what the plugin said; the SDK's runner turns a plugin's "not now" and "never" into its codes.
 
@@ -31,13 +31,14 @@ from hiro_channel_sdk.extension import ExtensionRequestError
 from hiro_channel_sdk.models import ChannelInfo, ContentItem, EventPayload, MessageRouting, UnifiedMessage
 from hiro_channel_sdk.runner import PluginRunner
 from hiro_commons.logging_foundation.line import ATTRIBUTES
-from hiro_commons.timestamps import utc_iso, utc_now
+from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
-from hirocli.domain import reply_delivery
+from hirocli.domain import reply_delivery, wake_ups
 from hirocli.domain.conversation_channel import _list_channels
 from hirocli.domain.data_store import data_db_path, get_default_user_id
 from hirocli.domain.message_store import persist_inbound, save_message
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
+from hirocli.domain.preferences.models_chat import ChatPreferences
 from hirocli.runtime import speak as speak_module
 from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
@@ -84,7 +85,7 @@ def ws(tmp_path: Path) -> SimpleNamespace:
 
 
 def _ctx(path: Path, window_min: int = 15) -> SimpleNamespace:
-    chat = SimpleNamespace(answer_window_min=window_min)
+    chat = ChatPreferences(answer_window_min=window_min)
     return SimpleNamespace(workspace_path=path, device_names=SimpleNamespace(resolve=lambda d: d),
                            preferences=SimpleNamespace(current=SimpleNamespace(chat=chat,
                                                                                channels=ChannelsPreferences())))
@@ -98,19 +99,26 @@ def _inbound(general: int, msg_id: str = "wa:1", channel: str = "whatsapp") -> U
 
 
 async def _reply(ws: SimpleNamespace, inbound: UnifiedMessage, reply_id: str = "reply-1", *,
-                 saved: str | None = None) -> UnifiedMessage:
-    """A reply as the reply writer saves it (waiting on its channel), and its frame."""
+                 saved: str | None = None, window_min: int = 15) -> UnifiedMessage:
+    """A reply as the one way to speak saves it (waiting on its channel, for its answer window), and its frame."""
     await persist_inbound(ws.path, inbound)
+    until = (parse_iso8601_utc(saved) if saved else utc_now()) + timedelta(minutes=window_min)
     await save_message(ws.path, external_id=reply_id, channel_id=ws.general, sender_type="agent", sender_id="server",
                        content_type="text", body="Hello!", created_at=saved,
-                       metadata={"in_reply_to": inbound.routing.id, **reply_delivery.waiting(inbound.routing.channel)})
+                       metadata={"in_reply_to": inbound.routing.id,
+                                 **reply_delivery.waiting(inbound.routing.channel, until=until)})
     return _build_reply_envelope(inbound, "Hello!", reply_id)
 
 
 def _state(ws: SimpleNamespace, external_id: str) -> str:
-    row = reply_delivery.by_external_id(ws.path, external_id)
-    assert row is not None
+    [row] = reply_delivery.places_of(ws.path, external_id).values()
     return row.state
+
+
+async def _signs_in(pipeline: OutboundPipeline, ws: SimpleNamespace, channel: str) -> int:
+    """The channel signs in: its waiting places are due now, and its outbox's round hands them over."""
+    reply_delivery.due_now(ws.path, channel, utc_now())
+    return await pipeline.resend_waiting(channel)
 
 
 async def _drain(pipeline: OutboundPipeline) -> None:
@@ -149,15 +157,14 @@ async def test_a_reply_sent_while_its_channel_is_away_goes_once_when_it_is_back(
     assert _state(ws, "reply-1") == reply_delivery.WAITING and sink.handed == []
 
     sink.connected = True
-    pipeline.take_waiting("whatsapp")  # it signed in
-    pipeline.take_waiting("whatsapp")  # and its WhatsApp came online right after
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")  # it signed in
+    await _signs_in(pipeline, ws, "whatsapp")  # and its WhatsApp came online right after
     assert _state(ws, "reply-1") == reply_delivery.SENT
     [frame] = sink.handed  # once, never twice
     assert frame["routing"]["id"] == "reply-1" and frame["content"][0]["body"] == "Hello!"
     assert frame["routing"]["metadata"]["wa_chat_jid"] == "20100@s.whatsapp.net"  # where its answer goes
-    named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.replies_sent_again"]
-    assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "1 replies waiting for whatsapp"
+    named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.outbox_round"]
+    assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "1 messages waiting for whatsapp"
 
 
 async def test_an_unsure_reply_is_never_sent_again(ws: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:
@@ -165,8 +172,8 @@ async def test_an_unsure_reply_is_never_sent_again(ws: SimpleNamespace, caplog: 
     sink.answers = [UNSURE]
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
     await pipeline.enqueue(await _reply(ws, _inbound(ws.general)))
-    pipeline.take_waiting("whatsapp")
     await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")
     assert _state(ws, "reply-1") == reply_delivery.UNSURE and len(sink.handed) == 1
 
 
@@ -177,8 +184,7 @@ async def test_a_reply_past_the_answer_window_is_expired_not_sent(
     pipeline = OutboundPipeline(_ctx(ws.path, window_min=15), sink)  # type: ignore[arg-type]
     await _reply(ws, _inbound(ws.general), saved=utc_iso(utc_now() - timedelta(minutes=16)))
     sink.connected = True
-    pipeline.take_waiting("whatsapp")
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")
     assert _state(ws, "reply-1") == reply_delivery.EXPIRED and sink.handed == []
     assert any(r.levelno == logging.WARNING and "Expired" in r.getMessage() for r in caplog.records)
 
@@ -189,8 +195,7 @@ async def test_the_waiting_go_oldest_first(ws: SimpleNamespace) -> None:
     for n in range(3):
         await _reply(ws, _inbound(ws.general, msg_id=f"wa:{n}"), reply_id=f"reply-{n}")
     sink.connected = True
-    pipeline.take_waiting("whatsapp")
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")
     assert [f["routing"]["id"] for f in sink.handed] == ["reply-0", "reply-1", "reply-2"]
 
 
@@ -199,8 +204,7 @@ async def test_another_channels_waiting_reply_stays(ws: SimpleNamespace) -> None
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
     await _reply(ws, _inbound(ws.general))
     sink.connected = True
-    pipeline.take_waiting("devices")
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "devices")
     assert _state(ws, "reply-1") == reply_delivery.WAITING and sink.handed == []
 
 
@@ -215,38 +219,40 @@ async def test_a_frame_with_no_delivery_state_is_written_as_before(ws: SimpleNam
 async def test_a_reminders_whatsapp_copy_waits_and_goes_when_whatsapp_is_back(ws: SimpleNamespace) -> None:
     await save_message(ws.path, external_id="reminder:1:x", channel_id=ws.general, sender_type="agent",
                        sender_id="server", content_type="text", body="Dentist at 3 PM",
-                       metadata={"sent_to": ["app"], **reply_delivery.waiting("whatsapp", to="201000000000")})
+                       metadata={"sent_to": ["app"], **reply_delivery.waiting("whatsapp", to="201000000000",
+                                                                               until=utc_now() + timedelta(hours=10))})
     sink = _Sink()
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
-    pipeline.take_waiting("whatsapp")
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")
     assert sink.calls == [{"to": "201000000000", "text": "Dentist at 3 PM"}]
     with sqlite3.connect(str(data_db_path(ws.path))) as conn:
         metadata = json.loads(conn.execute("SELECT metadata FROM messages WHERE external_id = 'reminder:1:x'")
                               .fetchone()[0])
-    assert metadata["delivery"] == reply_delivery.SENT and metadata["sent_to"] == ["app", "whatsapp"]
+    assert metadata["places"]["whatsapp"]["state"] == reply_delivery.SENT and metadata["sent_to"] == ["app", "whatsapp"]
 
 
 async def test_a_reminders_copy_whatsapp_doesnt_answer_is_unsure(ws: SimpleNamespace) -> None:
     await save_message(ws.path, external_id="reminder:2:x", channel_id=ws.general, sender_type="agent",
                        sender_id="server", content_type="text", body="Dentist",
-                       metadata=reply_delivery.waiting("whatsapp", to="201000000000"))
+                       metadata=reply_delivery.waiting("whatsapp", to="201000000000",
+                                                       until=utc_now() + timedelta(hours=10)))
     sink = _Sink()
     sink.call_fails = "timeout"
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
-    pipeline.take_waiting("whatsapp")
-    await _drain(pipeline)
+    await _signs_in(pipeline, ws, "whatsapp")
     assert _state(ws, "reminder:2:x") == reply_delivery.UNSURE
 
 
 async def test_taking_a_row_is_once(ws: SimpleNamespace) -> None:
     await _reply(ws, _inbound(ws.general))
-    row = reply_delivery.by_external_id(ws.path, "reply-1")
+    row = reply_delivery.by_external_id(ws.path, "reply-1", "whatsapp")
     assert row is not None
-    assert reply_delivery.move(ws.path, row.id, reply_delivery.HANDED_OVER, from_state=reply_delivery.WAITING)
-    assert not reply_delivery.move(ws.path, row.id, reply_delivery.HANDED_OVER, from_state=reply_delivery.WAITING)
+    taken = (row.id, "whatsapp", reply_delivery.HANDED_OVER)
+    assert reply_delivery.move(ws.path, *taken, from_state=reply_delivery.WAITING)
+    assert not reply_delivery.move(ws.path, *taken, from_state=reply_delivery.WAITING)
     with pytest.raises(ValueError):
-        reply_delivery.move(ws.path, row.id, "lost")
+        reply_delivery.move(ws.path, row.id, "whatsapp", "lost")
+    assert not reply_delivery.move(ws.path, row.id, "devices", reply_delivery.SENT)  # no such place: nothing made
 
 
 # -- the hand-over call ----------------------------------------------------------------------------------------------
@@ -354,18 +360,18 @@ async def test_delivery_keeps_a_whatsapp_copy_that_couldnt_go_waiting(ws: Simple
         conn.commit()
     monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.REAL)
 
-    class _Away:
-        async def call_channel(self, *_a: Any, **_k: Any) -> dict[str, Any]:
-            raise ChannelCallError("WhatsApp isn't running", "not_running")
-
     async def emit(_frame: Any) -> None: ...
 
-    ctx = SimpleNamespace(workspace_path=ws.path, agent_manager=None, extension_manager=_Away())
+    ctx = _ctx(ws.path)
+    ctx.agent_manager = None
+    ctx.device_targeting = SimpleNamespace(for_conversation=lambda conversation: [])
+    ctx.send_lines = OutboundPipeline(ctx, _Sink(connected=False))  # type: ignore[arg-type]
     event = DUE_REMINDER.event(for_person=owner.person_id, sending_id="reminder:9:x",
                                carries={USER: get_default_user_id(ws.path), TEXT: "Dentist at 3 PM"}, wording=False)
     assert await Delivery(ctx, emit).deliver(event) == SENT  # the core's chat kept it
-    row = reply_delivery.by_external_id(ws.path, "reminder:9:x")
-    assert row is not None and (row.state, row.channel, row.to) == (reply_delivery.WAITING, "whatsapp", "201000000000")
+    row = reply_delivery.by_external_id(ws.path, "reminder:9:x", "whatsapp")
+    assert row is not None and (row.state, row.to, row.failures) == (reply_delivery.WAITING, "201000000000", 1)
+    assert wake_ups.get(ws.path, "outbox", "whatsapp") is not None  # its outbox tries again
 
 
 async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
@@ -381,7 +387,6 @@ async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
     pk = await persist_inbound(ws.path, held)
     notices = MissedMessages(_ctx(ws.path), pipeline.enqueue)  # type: ignore[arg-type]
     await notices.miss(held, pk)
-    from hirocli.domain import wake_ups
     from hirocli.runtime.scheduler import JobRun
 
     [job] = wake_ups.of_part(ws.path, missed_messages.PART)  # the notice's job, as the runner runs it
@@ -391,9 +396,8 @@ async def test_a_missed_notice_waits_for_its_channel_and_goes_when_it_signs_in(
     assert row.body.startswith("I missed your message") and sink.handed == []
 
     sink.connected = True
-    pipeline.take_waiting("whatsapp")
-    await _drain(pipeline)
-    assert reply_delivery.by_external_id(ws.path, row.external_id).state == reply_delivery.SENT  # type: ignore[union-attr]
+    await _signs_in(pipeline, ws, "whatsapp")
+    assert _state(ws, row.external_id) == reply_delivery.SENT
     assert sink.handed[0]["content"][0]["body"] == row.body
 
 
@@ -464,6 +468,9 @@ async def test_a_full_send_line_keeps_replies_waiting_and_takes_them_when_it_has
     sink.release.set()
     await asyncio.wait_for(pipeline.join(), 5)
     worker.cancel()
+    # With room again, WhatsApp's outbox is due now; its round takes the ones past the limit
+    await _until(lambda: wake_ups.get(ws.path, "outbox", "whatsapp") is not None)
+    await pipeline.resend_waiting("whatsapp")
     assert [_state(ws, i) for i in ids] == [reply_delivery.SENT] * 5  # the ones past the limit went when it had room
     assert [f["routing"]["id"] for f in sink.handed] == ids  # oldest first, each once
     assert any("has room again" in r.getMessage() for r in caplog.records)
