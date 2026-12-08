@@ -108,9 +108,9 @@
 >
   {#key c.openId}
     {#if c.openWake}
-      <WakeBlocks w={c.openWake} now={c.now} onnote={c.saveNote} collapsed={c.collapsed} ontoggle={c.toggleStep} />
+      <WakeBlocks w={c.openWake} now={c.now} onnote={c.saveNote} steps={c.steps} />
     {:else if c.openRun}
-      <RunDetail r={c.openRun} now={c.now} onnote={c.saveNote} collapsed={c.collapsed} ontoggle={c.toggleStep} />
+      <RunDetail r={c.openRun} now={c.now} onnote={c.saveNote} steps={c.steps} />
     {/if}
   {/key}
 </DetailSheet>

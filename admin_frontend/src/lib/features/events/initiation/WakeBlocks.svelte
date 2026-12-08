@@ -1,68 +1,41 @@
 <script lang="ts">
   // mockup
   // One wake, in the side panel: its blocks in order (the trigger, the gate's answer, what the turn was shown, Hiro's
-  // decision, the message, the answer), then the owner's note. A block the wake never reached is dashed. A click on a
-  // block's name or its chevron collapses it, and it stays collapsed from one wake to the next. What the turn was
-  // shown is in sections, each under its header.
+  // decision, the message, the answer), then the owner's note, under the strip that jumps to a block. A block the
+  // wake never reached is dashed. What the turn was shown is in sections, each under its header.
   //
-  // Built from: the UI kit's SectionLabel; shadcn-svelte's Table and Badge; Lucide's chevron; the admin's
-  // DetailFieldGrid; this folder's OwnerNoteBox. The numbered blocks follow EventJourney's "Through the parts".
-  import type { Snippet } from 'svelte';
-  import { ChevronDown } from '@lucide/svelte';
+  // Built from: shadcn-svelte's Table and Badge; the admin's DetailFieldGrid; the Events page's JourneyStrip and
+  // JourneyBlock; this folder's OwnerNoteBox.
   import * as Table from '$kit/components/ui/table/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
-  import SectionLabel from '$kit/ui/section-label.svelte';
   import { dateTime } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
   import { cn } from '$lib/utils';
   import { personName } from '$lib/features/hiro-knows/hiro-knows-mock';
   import OwnerNoteBox from './OwnerNoteBox.svelte';
-  import { GROUP_BODY, GROUP_HEAD } from './panel-class';
+  import { GROUP_BODY, GROUP_HEAD } from '../panel-class';
+  import JourneyBlock from '../JourneyBlock.svelte';
+  import JourneyStrip from '../JourneyStrip.svelte';
+  import type { PanelSteps } from '../panel-steps.svelte';
   import type { OwnerNote, Wake } from './initiation-mock';
 
   interface Props {
     w: Wake;
     now: number;
     onnote: (n: OwnerNote) => void;
-    /** The blocks the owner collapsed, by block. */
-    collapsed: Record<string, boolean>;
-    ontoggle: (block: string) => void;
+    steps: PanelSteps;
   }
-  let { w, now, onnote, collapsed, ontoggle }: Props = $props();
-</script>
+  let { w, now, onnote, steps }: Props = $props();
 
-{#snippet block(n: number, id: string, title: string, reached: boolean, body: Snippet)}
-  {@const closed = !!collapsed[id]}
-  <li class={cn('grid gap-2 rounded-md border px-3 py-2.5', !reached && 'border-dashed text-muted-foreground')}>
-    {#snippet head()}
-      <span
-        class={cn(
-          'grid size-5 place-items-center rounded-full text-[11px] font-semibold tabular-nums',
-          reached ? 'bg-primary text-primary-foreground' : 'border border-dashed'
-        )}>{n}</span
-      >
-      <span class="font-medium">{title}</span>
-    {/snippet}
-    {#if reached}
-      <button
-        type="button"
-        class="-mx-1 flex items-center gap-3 rounded px-1 text-left text-sm hover:bg-accent/40"
-        aria-expanded={!closed}
-        aria-controls="wake-block-{id}"
-        onclick={() => ontoggle(id)}
-      >
-        {@render head()}
-        <ChevronDown class={cn('ml-auto size-4 text-muted-foreground transition-transform', closed && '-rotate-90')} aria-hidden="true" />
-      </button>
-    {:else}
-      <div class="flex items-center gap-3 text-sm">
-        {@render head()}
-        <span class="text-xs">Not reached</span>
-      </div>
-    {/if}
-    {#if reached}<div id="wake-block-{id}" class="grid gap-2" hidden={closed}>{@render body()}</div>{/if}
-  </li>
-{/snippet}
+  const blocks = $derived([
+    { id: 'wake-trigger', label: 'Trigger', reached: true, body: trigger },
+    { id: 'wake-gate', label: 'Gate', reached: true, body: gate },
+    { id: 'wake-shown', label: 'What the turn was shown', reached: !!w.shown, body: shown },
+    { id: 'wake-decision', label: 'Decision', reached: !!w.decision, body: decision },
+    { id: 'wake-message', label: 'Message', reached: !!w.message, body: message },
+    { id: 'wake-answer', label: 'Answer', reached: !!w.message?.sentAt, body: answer }
+  ]);
+</script>
 
 {#snippet trigger()}
   <DetailFieldGrid
@@ -220,17 +193,14 @@
   {/if}
 {/snippet}
 
+<JourneyStrip steps={blocks} onjump={steps.open} />
 <div class="grid gap-6">
-  <div class="grid gap-3">
-    <SectionLabel level={3}>Blocks</SectionLabel>
-    <ol class="grid gap-2">
-      {@render block(1, 'trigger', 'Trigger', true, trigger)}
-      {@render block(2, 'gate', 'Gate', true, gate)}
-      {@render block(3, 'shown', 'What the turn was shown', !!w.shown, shown)}
-      {@render block(4, 'decision', 'Decision', !!w.decision, decision)}
-      {@render block(5, 'message', 'Message', !!w.message, message)}
-      {@render block(6, 'answer', 'Answer', !!w.message?.sentAt, answer)}
-    </ol>
-  </div>
+  <ol class="grid gap-2">
+    {#each blocks as b, i (b.id)}
+      <JourneyBlock id={b.id} n={i + 1} title={b.label} reached={b.reached} closed={!!steps.collapsed[b.id]} ontoggle={() => steps.toggle(b.id)}>
+        {@render b.body()}
+      </JourneyBlock>
+    {/each}
+  </ol>
   <OwnerNoteBox note={w.note} onsave={onnote} />
 </div>

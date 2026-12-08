@@ -2,6 +2,7 @@
 // the day picked, the tab in view, the events' filters, the part picked in the flow, and the event open in the side
 // panel. Each tab's list is a Resource, read again for another day and every half minute.
 import { Resource } from '$kit/state/resource.svelte';
+import { PanelSteps } from './panel-steps.svelte';
 import { getMindEvents, getMindHeld, getMindLooks, getMindWakeUps } from '$lib/api/mind-events';
 import {
   dayKey,
@@ -49,6 +50,9 @@ export class EventsPage {
   readonly open = $derived(
     this.openId === null ? null : (this.allEvents.find((e) => e.id === this.openId) ?? this.held.find((e) => e.id === this.openId) ?? null)
   );
+
+  /** The side panels' steps the owner collapsed. */
+  readonly steps = new PanelSteps();
 
   /** A part picked in the flow: the events it worked on, or all again when it is picked twice. */
   pickPart = (part: PartKey) => {

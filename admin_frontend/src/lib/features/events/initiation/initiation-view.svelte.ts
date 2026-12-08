@@ -1,11 +1,13 @@
 // mockup
 // The initiation system on the Events page (Hiro Row 1 - Mind B, phase 1), on mock data: the day's wakes and memory
 // extraction's runs with their person filter, the events the wakes' messages are, the one open in the side panel,
-// the panel's steps the owner collapsed, and the owner's note. The notes change the page's own copy only; nothing is
+// and the owner's note. The notes change the page's own copy only; nothing is
 // saved.
 import { MOCK_PEOPLE } from '$lib/features/hiro-knows/hiro-knows-mock';
 import { dayKey, type HeldEvent, type HubEvent } from '../events-model';
 import { mockRuns, mockWakes, type OwnerNote } from './initiation-mock';
+import type { PanelSteps } from '../panel-steps.svelte';
+import { sampleReminders } from './sample-reminders-mock';
 import { flowCounts, heldEvent, wakeEvent } from './one-flow-mock';
 
 const has = <T,>(x: T | null): x is T => x !== null;
@@ -16,13 +18,19 @@ export class InitiationView {
   allWakes = $state(mockWakes(this.now));
   allRuns = $state(mockRuns(this.now));
 
-  /** @param day the day the page shows, YYYY-MM-DD */
-  constructor(private readonly day: () => string) {}
+  /** @param day the day the page shows, YYYY-MM-DD
+   * @param steps the side panels' steps the owner collapsed, the page's own */
+  constructor(
+    private readonly day: () => string,
+    readonly steps: PanelSteps
+  ) {}
   private readonly onDay = (at: number) => dayKey(new Date(at)) === this.day();
 
   readonly dayWakes = $derived.by(() => this.allWakes.filter((w) => this.onDay(w.at)));
   readonly dayRuns = $derived.by(() => this.allRuns.filter((r) => this.onDay(r.at)));
   readonly counts = $derived(flowCounts(this.dayWakes, this.dayRuns));
+  /** Sample rows of the reminder side, so the mockup shows both systems in the one flow. */
+  readonly sample = $derived.by(() => sampleReminders(this.now, this.day(), (at) => dayKey(new Date(at))));
   /** The day's messages Hiro started, as events: with the reminders' events in the Events tab. */
   readonly events = $derived.by((): HubEvent[] => this.allWakes.map(wakeEvent).filter(has).filter((e) => this.onDay(e.at)));
   /** Those the gate holds now. */
@@ -38,11 +46,6 @@ export class InitiationView {
   readonly openWake = $derived(this.allWakes.find((w) => w.id === this.openId) ?? null);
   readonly openRun = $derived(this.allRuns.find((r) => r.id === this.openId) ?? null);
 
-  /** The panel's steps the owner collapsed, by step; they stay collapsed from one wake or run to the next. */
-  collapsed = $state<Record<string, boolean>>({});
-  toggleStep = (step: string) => {
-    this.collapsed[step] = !this.collapsed[step];
-  };
 
   show = (id: string) => {
     this.openId = id;

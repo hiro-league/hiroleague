@@ -1,19 +1,34 @@
 <script lang="ts">
   // One event's journey, in the side panel: its facts (the event's shape in the design), what the gate judged each
   // time (every rule in order and its answer, and until when it waits), and each part it went through, with what that
-  // part took in and gave out, how long it took and the AI it used. Its story links to the Logs page.
+  // part took in and gave out, how long it took and the AI it used. Its story links to the Logs page. Each is a block
+  // that collapses, under the strip that jumps to one.
   //
-  // Built from: the UI kit's SectionLabel; shadcn-svelte's Badge and Table; the admin's DetailFieldGrid.
+  // Built from: shadcn-svelte's Badge and Table; the admin's DetailFieldGrid; this folder's JourneyStrip and
+  // JourneyBlock.
   import { ExternalLink } from '@lucide/svelte';
   import * as Table from '$kit/components/ui/table/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
-  import SectionLabel from '$kit/ui/section-label.svelte';
   import { clock, dateTime } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
   import { cn } from '$lib/utils';
   import { CHOSEN_LABEL, PART_NAME, partName, storyLink, type HubEvent, type RuleCheck } from './events-model';
 
-  let { e, now }: { e: HubEvent; now: number } = $props();
+  import JourneyBlock from './JourneyBlock.svelte';
+  import JourneyStrip from './JourneyStrip.svelte';
+  import type { PanelSteps } from './panel-steps.svelte';
+
+  let { e, now, steps }: { e: HubEvent; now: number; steps: PanelSteps } = $props();
+
+  /** A part's block: its place in the panel, and the step it collapses with (the same part in every event). */
+  const parts = $derived(e.steps.map((s, i) => ({ s, id: `event-part-${i}`, key: `event-part-${s.part}` })));
+  const strip = $derived([
+    { id: 'event-facts', label: 'Event' },
+    { id: 'event-gate', label: 'At the gate' },
+    ...parts.map((p) => ({ id: p.id, label: partName(p.s.part) }))
+  ]);
+  /** A jump opens the block: a part's by the step it collapses with. */
+  const openBlock = (id: string) => steps.open(parts.find((p) => p.id === id)?.key ?? id);
 
   const ANSWER: Record<RuleCheck['answer'], { label: string; variant: 'secondary' | 'outline' | 'warning' | 'destructive' }> = {
     pass: { label: 'Pass', variant: 'secondary' },
@@ -40,18 +55,17 @@
   ]);
 </script>
 
-<div class="grid gap-6">
-  <div class="grid gap-3">
+<JourneyStrip steps={strip} onjump={openBlock} />
+<ol class="grid gap-2">
+  <JourneyBlock id="event-facts" title="Event" closed={!!steps.collapsed['event-facts']} ontoggle={() => steps.toggle('event-facts')}>
     <DetailFieldGrid rows={facts} />
     {#if e.storyId}
       <a href={storyLink(e.storyId)} class="flex w-fit items-center gap-1.5 text-xs text-primary hover:underline">
         <ExternalLink class="size-3.5" />Its story in Logs
       </a>
     {/if}
-  </div>
-
-  <div class="grid gap-3">
-    <SectionLabel level={3}>At the gate</SectionLabel>
+  </JourneyBlock>
+  <JourneyBlock id="event-gate" title="At the gate" closed={!!steps.collapsed['event-gate']} ontoggle={() => steps.toggle('event-gate')}>
     {#each e.judgements as j, i (i)}
       <div class="grid gap-2 rounded-md border px-3 py-2.5">
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -75,32 +89,26 @@
         </Table.Root>
       </div>
     {/each}
-  </div>
+  </JourneyBlock>
 
-  <div class="grid gap-3">
-    <SectionLabel level={3}>Through the parts</SectionLabel>
-    <ol class="grid gap-2">
-      {#each e.steps as s, i (i)}
-        <li class="grid gap-2 rounded-md border px-3 py-2.5">
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <span class="grid size-5 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground tabular-nums">{i + 1}</span>
-            <span class="font-medium">{partName(s.part)}</span>
-            <span class="tabular-nums text-muted-foreground">{clock(s.at)}</span>
-            {#if s.took}<span class="text-xs text-muted-foreground">took {s.took}</span>{/if}
-            {#if s.ai}<span class="text-xs text-muted-foreground">AI: {s.ai}</span>{/if}
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="grid content-start gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Took in</span>
-              <DetailFieldGrid rows={s.tookIn.map((f) => ({ ...f, wrap: true }))} />
-            </div>
-            <div class="grid content-start gap-1">
-              <span class="text-xs font-medium text-muted-foreground">Gave out</span>
-              <DetailFieldGrid rows={s.gaveOut.map((f) => ({ ...f, wrap: true }))} />
-            </div>
-          </div>
-        </li>
-      {/each}
-    </ol>
-  </div>
-</div>
+  {#each parts as p, i (p.id)}
+    {@const s = p.s}
+    <JourneyBlock id={p.id} n={i + 1} title={partName(s.part)} closed={!!steps.collapsed[p.key]} ontoggle={() => steps.toggle(p.key)}>
+      {#snippet meta()}
+        <span class="tabular-nums text-muted-foreground">{clock(s.at)}</span>
+        {#if s.took}<span class="text-xs text-muted-foreground">took {s.took}</span>{/if}
+        {#if s.ai}<span class="text-xs text-muted-foreground">AI: {s.ai}</span>{/if}
+      {/snippet}
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="grid content-start gap-1">
+          <span class="text-xs font-medium text-muted-foreground">Took in</span>
+          <DetailFieldGrid rows={s.tookIn.map((f) => ({ ...f, wrap: true }))} />
+        </div>
+        <div class="grid content-start gap-1">
+          <span class="text-xs font-medium text-muted-foreground">Gave out</span>
+          <DetailFieldGrid rows={s.gaveOut.map((f) => ({ ...f, wrap: true }))} />
+        </div>
+      </div>
+    </JourneyBlock>
+  {/each}
+</ol>

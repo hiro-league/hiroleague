@@ -19,6 +19,7 @@
   import ResourceView from '$kit/ui/resource-view.svelte';
   import DetailSheet from '$kit/ui/detail-sheet.svelte';
   import { day, dayOf, shortDate, weekday } from '$kit/format/time';
+  import { plural } from '$kit/format/number';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import { EventsPage, type EventsTab } from './events-page.svelte';
   import { KIND_LABEL, PART_NAME, VERDICT_LABEL, filterEvents, partCounts, type Verdict } from './events-model';
@@ -37,13 +38,22 @@
   import { START_KIND, START_KIND_LABEL } from './initiation/one-flow-mock';
 
   const c = new EventsPage();
-  const initiation = new InitiationView(() => c.day);
+  const initiation = new InitiationView(() => c.day, c.steps);
 
   // mockup: the messages Hiro started sit among the day's events, and those the gate holds in its waiting list
-  const allEvents = $derived(initiationMock.on ? [...c.allEvents, ...initiation.events] : c.allEvents);
+  // and sample rows of the reminder side show with them
+  const allEvents = $derived(initiationMock.on ? [...c.allEvents, ...initiation.events, ...initiation.sample.events] : c.allEvents);
   const events = $derived(initiationMock.on ? filterEvents(allEvents, c.filters) : c.events);
-  const held = $derived(initiationMock.on ? [...initiation.held, ...c.held] : c.held);
-  const counts = $derived(initiationMock.on ? partCounts(allEvents, c.wakeups, c.rounds) : c.counts);
+  const held = $derived(initiationMock.on ? [...initiation.held, ...initiation.sample.held, ...c.held] : c.held);
+  const wakeups = $derived(initiationMock.on ? [...c.wakeups, ...initiation.sample.wakeups].sort((a, b) => b.at - a.at) : c.wakeups);
+  const rounds = $derived(initiationMock.on ? [...c.rounds, ...initiation.sample.rounds] : c.rounds);
+  const counts = $derived(initiationMock.on ? partCounts(allEvents, wakeups, rounds) : c.counts);
+  const MESSAGE = 'person_message';
+  const onlyMessages = $derived(c.tab === 'events' && c.filters.kinds.length === 1 && c.filters.kinds[0] === MESSAGE);
+  const pickMessages = () => {
+    c.filters.kinds = onlyMessages ? [] : [MESSAGE];
+    c.tab = 'events';
+  };
   const open = $derived(c.open ?? (initiationMock.on ? (allEvents.find((e) => e.id === c.openId) ?? null) : null));
   const kindLabels = $derived(initiationMock.on ? { ...KIND_LABEL, [START_KIND]: START_KIND_LABEL } : KIND_LABEL);
   const peopleLabels = Object.fromEntries(initiation.people.map((p) => [p.id, p.name]));
@@ -52,9 +62,9 @@
   const pageTabs = $derived([
     { id: 'events' as const, label: 'Events', count: allEvents.length },
     { id: 'held' as const, label: 'Held at the gate', count: held.length, countTone: 'warn' as const },
-    { id: 'wakeups' as const, label: 'Wake-ups', count: c.wakeups.length },
+    { id: 'wakeups' as const, label: 'Wake-ups', count: wakeups.length },
     // The reminder agent's tab follows the reminders feature: switched off, it hides
-    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : []),
+    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: rounds.length }] : []),
     // mockup
     ...(initiationMock.on
       ? [
@@ -133,6 +143,9 @@
       {counts}
       picked={c.filters.part}
       onpick={c.pickPart}
+      messages={initiationMock.on
+        ? { line: plural(allEvents.filter((e) => e.kind === MESSAGE).length, 'message'), picked: onlyMessages, onpick: pickMessages }
+        : undefined}
       initiation={initiationMock.on ? { counts: initiation.counts, picked: (p) => FLOW_TAB[p] === c.tab, onpick: (p) => (c.tab = FLOW_TAB[p]) } : undefined}
     />
   </div>
@@ -148,24 +161,24 @@
   {:else if c.tab === 'wakeups'}
     <ResourceView
       resource={c.wakeupsData}
-      empty={(d) => d.wake_ups.length === 0}
+      empty={() => wakeups.length === 0}
       emptyMessage="No wake-ups this day"
       errorTitle="Could not read the wake-ups"
       loadingLabel="Reading the wake-ups…"
     >
-      {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} wakeups={c.wakeups} now={c.now} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} {wakeups} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else if c.tab === 'wakes' || c.tab === 'runs'}
     <InitiationTab c={initiation} list={c.tab} />
   {:else}
     <ResourceView
       resource={c.looksData}
-      empty={(d) => d.rounds.length === 0}
+      empty={() => rounds.length === 0}
       emptyMessage="No look rounds this day"
       errorTitle="Could not read the look rounds"
       loadingLabel="Reading the look rounds…"
     >
-      {#snippet children(_data)}<LookRounds rounds={c.rounds} now={c.now} />{/snippet}
+      {#snippet children(_data)}<LookRounds {rounds} now={c.now} />{/snippet}
     </ResourceView>
   {/if}
 </section>
@@ -177,5 +190,5 @@
   title={open?.about ?? ''}
   description={open?.kindLabel ?? ''}
 >
-  {#if open}<EventJourney e={open} now={c.now} />{/if}
+  {#if open}<EventJourney e={open} now={c.now} steps={c.steps} />{/if}
 </DetailSheet>

@@ -2,55 +2,36 @@
   // mockup
   // One run of memory extraction, in the side panel: the exchanges it read, what else it was given (About you and
   // short-term memory as they stood, the open asks), every edit it made (to About you, to short-term memory, to a
-  // skill's record), then the owner's note. A click on a part's name or its chevron collapses it, and it stays
-  // collapsed from one run to the next.
+  // skill's record), then the owner's note, under the strip that jumps to a block.
   //
-  // Built from: the UI kit's SectionLabel and TableShell; shadcn-svelte's Table, Badge and Button; Lucide's chevron;
-  // this folder's OwnerNoteBox.
-  import type { Snippet } from 'svelte';
-  import { ChevronDown } from '@lucide/svelte';
+  // Built from: the UI kit's TableShell; shadcn-svelte's Table and Badge; the Events page's JourneyStrip and
+  // JourneyBlock; this folder's OwnerNoteBox.
   import * as Table from '$kit/components/ui/table/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
-  import { Button } from '$kit/components/ui/button/index.js';
-  import SectionLabel from '$kit/ui/section-label.svelte';
   import TableShell from '$kit/ui/table-shell.svelte';
   import { dateTime, day } from '$kit/format/time';
   import { cn } from '$lib/utils';
   import OwnerNoteBox from './OwnerNoteBox.svelte';
-  import { GROUP_BODY, GROUP_HEAD } from './panel-class';
+  import { GROUP_BODY, GROUP_HEAD } from '../panel-class';
+  import JourneyBlock from '../JourneyBlock.svelte';
+  import JourneyStrip from '../JourneyStrip.svelte';
+  import type { PanelSteps } from '../panel-steps.svelte';
   import type { ExtractionRun, OwnerNote } from './initiation-mock';
 
   interface Props {
     r: ExtractionRun;
     now: number;
     onnote: (n: OwnerNote) => void;
-    /** The parts the owner collapsed, by part. */
-    collapsed: Record<string, boolean>;
-    ontoggle: (part: string) => void;
+    steps: PanelSteps;
   }
-  let { r, now, onnote, collapsed, ontoggle }: Props = $props();
-</script>
+  let { r, now, onnote, steps }: Props = $props();
 
-{#snippet part(id: string, title: string, body: Snippet)}
-  {@const closed = !!collapsed[id]}
-  <div class="grid gap-3">
-    <SectionLabel level={3}>
-      <button type="button" class="uppercase hover:text-foreground" aria-expanded={!closed} aria-controls="run-part-{id}" onclick={() => ontoggle(id)}>{title}</button>
-      {#snippet actions()}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="size-6"
-          tabindex={-1}
-          aria-hidden="true"
-          title={closed ? `Expand ${title}` : `Collapse ${title}`}
-          onclick={() => ontoggle(id)}><ChevronDown class={cn('transition-transform', closed && '-rotate-90')} /></Button
-        >
-      {/snippet}
-    </SectionLabel>
-    <div id="run-part-{id}" hidden={closed}>{@render body()}</div>
-  </div>
-{/snippet}
+  const blocks = $derived([
+    { id: 'run-exchanges', label: 'Exchanges read', body: exchanges },
+    { id: 'run-given', label: 'Also given', body: given },
+    { id: 'run-edits', label: 'Edits', body: edits }
+  ]);
+</script>
 
 {#snippet exchanges()}
   <ol class="grid gap-1.5">
@@ -128,10 +109,17 @@
   </TableShell>
 {/snippet}
 
+<JourneyStrip steps={blocks} onjump={steps.open} />
 <div class="grid gap-6">
-  <span class="text-xs text-muted-foreground">took {r.took} · AI: {r.ai}</span>
-  {@render part('exchanges', 'Exchanges read', exchanges)}
-  {@render part('given', 'Also given', given)}
-  {@render part('edits', 'Edits', edits)}
+  <ol class="grid gap-2">
+    {#each blocks as b, i (b.id)}
+      <JourneyBlock id={b.id} n={i + 1} title={b.label} closed={!!steps.collapsed[b.id]} ontoggle={() => steps.toggle(b.id)}>
+        {#snippet meta()}
+          {#if i === 2}<span class="text-xs text-muted-foreground">took {r.took} · AI: {r.ai}</span>{/if}
+        {/snippet}
+        {@render b.body()}
+      </JourneyBlock>
+    {/each}
+  </ol>
   <OwnerNoteBox note={r.note} onsave={onnote} />
 </div>

@@ -20,9 +20,11 @@
     onpick: (part: PartKey) => void;
     /** mockup: the initiation system's three parts, each with its line and whether its tab shows; none while the
      *  feature is switched off. */
+    /** mockup: the people's own messages, the hub's other sender; its line, and whether the events show only them. */
+    messages?: { line: string; picked: boolean; onpick: () => void };
     initiation?: { counts: Record<FlowPart, string>; picked: (part: FlowPart) => boolean; onpick: (part: FlowPart) => void };
   }
-  let { counts, picked, onpick, initiation }: Props = $props();
+  let { counts, picked, onpick, messages, initiation }: Props = $props();
 </script>
 
 {#snippet box(name: string, line: string, on: boolean, onclick: () => void)}
@@ -57,6 +59,7 @@
 
 <div class="flex flex-wrap items-stretch gap-2" role="group" aria-label="Hiro's parts, in the order an event goes through them">
   <div class="grid gap-2">
+    {#if messages}{@render box('Your messages', messages.line, messages.picked, messages.onpick)}{/if}
     {@render part('scheduler')}
     {@render part('reminders')}
     {#if initiation}
