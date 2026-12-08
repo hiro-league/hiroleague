@@ -3,7 +3,7 @@
 A story is listed only when its feature names it (`story.named`), and only with a declared name; the apps declare
 theirs in `Extension(stories=...)`, the core here. Importing this module declares them in the process.
 
-    with stories.started(stories.MEMORY_SWEEP, "memory.sweep", area="AGENT"):
+    with stories.started(stories.KNOWLEDGE_INGEST, "knowledge.ingest", area="KNOWLEDGE"):
         ...
 """
 
@@ -18,7 +18,6 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.logging_foundation.story import Declared
 
 CHAT_TURN = Declared("core.chat_turn", "conversation", "Chat turn")
-MEMORY_SWEEP = Declared("core.memory_sweep", "round", "Memory sweep")
 KNOWLEDGE_INGEST = Declared("core.knowledge_ingest", "job", "Knowledge ingest")
 GRAPH_INGEST = Declared("core.graph_ingest", "job", "Knowledge graph ingest")
 TRY_PROFILE = Declared("core.try_profile", "action", "Try an AI profile")
@@ -52,7 +51,7 @@ PART_STATE = Declared("core.part_state", "event", "A part's state")
 # ("3 replies sent again on whatsapp"); none when nothing waits
 REPLIES_SENT_AGAIN = Declared("core.replies_sent_again", "round", "Replies sent again")
 
-STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
+STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
            REPLIES_SENT_AGAIN)

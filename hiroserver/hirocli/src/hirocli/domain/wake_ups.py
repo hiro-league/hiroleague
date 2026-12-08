@@ -95,21 +95,23 @@ def _from_row(row: sqlite3.Row) -> Job:
 
 
 def set_in(conn: sqlite3.Connection, part: str, purpose: str, at: datetime, *, every_s: int = 0, what: str = "",
-           data: dict[str, Any] | None = None) -> None:
+           data: dict[str, Any] | None = None, failed_once: str = "") -> None:
     """Set (or move) the job of ``part`` for ``purpose`` to ``at``, inside the caller's transaction. Set again, it is
     new work: its step, failures and error start afresh, and a failed one waits again. ``what`` and ``data`` left out
-    keep what the job holds."""
+    keep what the job holds. ``failed_once`` (the error's words) sets it as work that already failed once outside a
+    run (a memory save a turn tried itself), so its tries count from there."""
     now = stamp(utc_now())
+    failures = 1 if failed_once else 0
     conn.execute(
-        "INSERT INTO wake_ups (part, purpose, at, every_s, version, created_at, updated_at, what, data) "
-        "VALUES (?,?,?,?,1,?,?,?,?) "
+        "INSERT INTO wake_ups (part, purpose, at, every_s, version, created_at, updated_at, what, data, failures, "
+        "last_error) VALUES (?,?,?,?,1,?,?,?,?,?,?) "
         "ON CONFLICT(part, purpose) DO UPDATE SET at = excluded.at, every_s = excluded.every_s, "
-        "version = wake_ups.version + 1, updated_at = excluded.updated_at, step = '', failures = 0, "
-        "last_error = '', failed = 0, "
+        "version = wake_ups.version + 1, updated_at = excluded.updated_at, step = '', "
+        "failures = excluded.failures, last_error = excluded.last_error, failed = 0, "
         "what = CASE WHEN ? THEN excluded.what ELSE wake_ups.what END, "
         "data = CASE WHEN ? THEN excluded.data ELSE wake_ups.data END",
-        (part, purpose, stamp(at), max(0, every_s), now, now, what, json.dumps(data or {}), bool(what),
-         data is not None),
+        (part, purpose, stamp(at), max(0, every_s), now, now, what, json.dumps(data or {}), failures, failed_once,
+         bool(what), data is not None),
     )
 
 
@@ -119,10 +121,10 @@ def remove_in(conn: sqlite3.Connection, part: str, purpose: str) -> bool:
 
 
 def set_job(workspace_path: Path, part: str, purpose: str, at: datetime, *, every_s: int = 0, what: str = "",
-            data: dict[str, Any] | None = None) -> None:
+            data: dict[str, Any] | None = None, failed_once: str = "") -> None:
     """Set (or move) a job, and tell a running runner."""
     with _connect(workspace_path) as conn:
-        set_in(conn, part, purpose, at, every_s=every_s, what=what, data=data)
+        set_in(conn, part, purpose, at, every_s=every_s, what=what, data=data, failed_once=failed_once)
         conn.commit()
     tell(workspace_path)
 

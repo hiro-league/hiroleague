@@ -434,6 +434,12 @@ def ensure_data_db(workspace_path: Path) -> None:
         moved = move_old_marks(conn)
         if moved:
             log.info(f"Chat: {moved} message mark(s) moved into the one mark of what Hiro says", moved=moved)
+        # Ground B, phase 10: the conversations the hourly memory sweep would have saved get their save job, once
+        from .memory_ingest_cursor import saves_for_pending
+
+        saves = saves_for_pending(conn, utc_iso(utc_now().replace(microsecond=0)))
+        if saves:
+            log.info(f"Memory: {saves} conversation(s) with turns not yet saved get their save job", saves=saves)
 
         conn.commit()
 

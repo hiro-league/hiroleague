@@ -266,13 +266,14 @@ class Scheduler:
                       step=run.step, exc_info=True)
             await self._failed(registration, job, run, UNEXPECTED, woke, started, story_id)
         else:
+            # The run is kept before the job moves or goes, so a stop between the two never loses how it ended
             if isinstance(answer, Later):
-                await asyncio.to_thread(wake_ups.put_off, self._workspace_path, job, answer.at)
                 await asyncio.to_thread(self._record, woke, self._took(started), "later", story_id, run.step, "",
                                         f"Put off until {human_datetime(answer.at)}")
+                await asyncio.to_thread(wake_ups.put_off, self._workspace_path, job, answer.at)
             else:
-                await asyncio.to_thread(self._done, job)
                 await asyncio.to_thread(self._record, woke, self._took(started), "done", story_id, run.step)
+                await asyncio.to_thread(self._done, job)
         finally:
             self._running.pop(key, None)
             self.poke()

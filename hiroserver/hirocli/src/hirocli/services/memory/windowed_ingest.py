@@ -12,7 +12,6 @@ from graph state/prefs and calls :func:`ingest_pending_windows`.
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,7 @@ from typing import Any
 from hiro_commons.log import Logger
 from hiro_commons.one_at_a_time import OneAtATime
 
-from hirocli.domain.memory_ingest_cursor import advance_cursor, count_window_failure, get_cursor
+from hirocli.domain.memory_ingest_cursor import advance_cursor, get_cursor
 from hirocli.domain.message_store import FAILED, list_messages
 from hirocli.domain.said import in_history
 from hirocli.services.ai_ask.gate import GateLimitReached
@@ -31,18 +30,19 @@ from hiro_memory.ledger import record_child
 
 log = Logger.get("SVC.MEMORY.WINDOWED_INGEST")
 
-# A window whose save keeps failing is tried this many times (each try pays its AI extraction), then skipped: its
-# conversation's later windows are remembered (Ground B; before, one bad window stopped the conversation's memory).
-MAX_WINDOW_TRIES = 3
-
 # A conversation's windows are ingested one pass at a time: the memory step runs after its turn, so two of one
-# conversation's passes (two turns, or a turn and the idle sweep) could read the same pending turns and ingest a window
+# conversation's passes (two turns, or a turn and its save's job) could read the same pending turns and ingest a window
 # twice before either moved the watermark
 _passes = OneAtATime()
 
 # An inbound row whose turn never ran (the core's missed-messages notice reports it), and that notice itself: neither
 # is a conversation Hiro had, so memory leaves both out (runtime/missed_messages.py)
 _NOT_RUN = frozenset({"missed", "interrupted"})
+
+
+class WindowFailed(Exception):
+    """A window's save failed (its AI extraction, the graph): its place is unmoved, and its conversation's save job
+    tries it again. The failure's own error is its cause, logged where it was caught."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,8 @@ class WindowIngestResult:
 
     facts: int = 0
     triggers: tuple[str, ...] = field(default_factory=tuple)
+    # Why the windows wait, in words, when the graph's AI limit is used (nothing stored, the place unmoved)
+    held: str = ""
 
     @property
     def windows(self) -> int:
@@ -153,6 +155,7 @@ async def ingest_pending_windows(
     ledger_sink: Any | None = None,
     force_flush: bool = False,
     current_message_id: str = "",
+    last_try: bool = False,
 ) -> WindowIngestResult:
     """Ingest whatever complete windows are now pending for ``channel_id``; return a
     :class:`WindowIngestResult` (facts + per-window flush triggers for observability/tuning).
@@ -164,7 +167,10 @@ async def ingest_pending_windows(
     advance the watermark PER WINDOW — so a mid-loop failure leaves earlier windows committed and
     retries the rest, never re-ingesting. One pass at a time per conversation (``_passes``).
 
-    ``current_message_id`` is the turn's own message: a conversation's first watermark is pinned just before it."""
+    ``current_message_id`` is the turn's own message: a conversation's first watermark is pinned just before it.
+
+    A window that fails raises, its place unmoved, and the conversation's save job tries it again
+    (``memory_saves.py``); on the job's ``last_try`` it is skipped instead, so the later windows are remembered."""
     async with _passes.hold(channel_id):
         return await _ingest_pending_windows(
             memory,
@@ -184,6 +190,7 @@ async def ingest_pending_windows(
             ledger_sink=ledger_sink,
             force_flush=force_flush,
             current_message_id=current_message_id,
+            last_try=last_try,
         )
 
 
@@ -206,6 +213,7 @@ async def _ingest_pending_windows(
     ledger_sink: Any | None,
     force_flush: bool,
     current_message_id: str,
+    last_try: bool,
 ) -> WindowIngestResult:
     cursor = await asyncio.to_thread(get_cursor, workspace_path, channel_id)
 
@@ -219,7 +227,7 @@ async def _ingest_pending_windows(
         if not rows:
             return WindowIngestResult()
         # Just before the turn's own message: messages that came after it may be saved already (they wait their
-        # turn), and its reply too (memory runs after the turn). Without it (the idle sweep), the last but one.
+        # turn), and its reply too (memory runs after the turn). Without it (the save's job), the last but one.
         ids = [str(r.get("external_id") or "") for r in rows]
         at = ids.index(current_message_id) if current_message_id in ids else len(rows) - 1
         prior = rows[at - 1] if at >= 1 else None
@@ -259,14 +267,14 @@ async def _ingest_pending_windows(
         user_name=user_name,
         character_name=character_name,
         estimate_tokens=estimate_tokens,
-        # Idle sweep forces the trailing sub-N window out (an abandoned conversation).
+        # The save's job forces the trailing sub-N window out once the conversation is quiet.
         flush_all=force_flush,
     )
     if not windows:
         return WindowIngestResult()
 
-    # The graph's AI profiles at their limits: the windows wait, their place unmoved, so a later turn or the idle
-    # sweep stores them once a limit frees, without a failed ingest on every turn meanwhile. (A limit reached in the
+    # The graph's AI profiles at their limits: the windows wait, their place unmoved, so a later turn or the save's
+    # job stores them once a limit frees, without a failed ingest on every turn meanwhile. (A limit reached in the
     # middle refuses the graph's next call, GraphLimitReached: the window fails before its place moves.)
     from hirocli.services.knowledge.graph_factory import graph_limit_words
 
@@ -278,7 +286,7 @@ async def _ingest_pending_windows(
             len(windows),
             reason=held,
         )
-        return WindowIngestResult()
+        return WindowIngestResult(held=held)
 
     total_facts = 0
     triggers: list[str] = []
@@ -311,8 +319,15 @@ async def _ingest_pending_windows(
         except (MemoryClosed, GateLimitReached):
             raise  # not the window's fault: it waits, unmoved and uncounted, for the next memory or a freed limit
         except Exception as exc:
-            if not await _skip_after_last_try(workspace_path, channel_id, window, exc):
-                raise  # its place unmoved: tried again by the next turn or the idle sweep
+            if not last_try:
+                log.warning(
+                    "⚠️ memory window failed — its save's job tries it again · ch=%s",
+                    channel_id,
+                    window=window.watermark_id, error_type=type(exc).__name__, error=str(exc),
+                )
+                # Its place unmoved: the job counts the failure and tries it again
+                raise WindowFailed(f"memory window {window.watermark_id} failed") from exc
+            await _skip(workspace_path, channel_id, window, exc)
             continue
         window_facts = int(getattr(result, "stored_count", 0) or 0)
         total_facts += window_facts
@@ -337,18 +352,9 @@ async def _ingest_pending_windows(
     return WindowIngestResult(facts=total_facts, triggers=tuple(triggers))
 
 
-async def _skip_after_last_try(workspace_path: Path, channel_id: int, window: Any, exc: BaseException) -> bool:
-    """Count the window's failed try; after ``MAX_WINDOW_TRIES`` its place moves past it, it is shown skipped in
-    Graph Runs (under the turn whose save tried it) and said in the log, and True is returned. Before that, False:
-    the caller fails the save and the window is tried again (each try pays its AI extraction once)."""
-    tries = await asyncio.to_thread(count_window_failure, workspace_path, channel_id, window.watermark_id)
-    if tries < MAX_WINDOW_TRIES:
-        log.warning(
-            "⚠️ memory window failed — try %d of %d · ch=%s",
-            tries, MAX_WINDOW_TRIES, channel_id,
-            window=window.watermark_id, error_type=type(exc).__name__, error=str(exc),
-        )
-        return False
+async def _skip(workspace_path: Path, channel_id: int, window: Any, exc: BaseException) -> None:
+    """The window failed on its save's last try: its place moves past it, it is shown skipped in Graph Runs (under the
+    save that tried it) and said in the log, so the conversation's later windows are remembered."""
     await asyncio.to_thread(
         advance_cursor,
         workspace_path,
@@ -359,84 +365,19 @@ async def _skip_after_last_try(workspace_path: Path, channel_id: int, window: An
     record_child(
         node="memory_window",
         status="error",
-        output=f"skipped after {tries} failed tries: {type(exc).__name__}",
+        output=f"skipped after its last try: {type(exc).__name__}",
         decision=("skipped", "failed_tries"),
         fail={"code": "window_skipped", "message": str(exc), "decision": "skipped"},
     )
     log.warning(
-        "⚠️ memory window skipped after %d failed tries — its facts aren't remembered · ch=%s",
-        tries, channel_id,
+        "⚠️ memory window skipped after its last try — its facts aren't remembered · ch=%s",
+        channel_id,
         window=window.watermark_id, exchanges=window.exchange_count, error_type=type(exc).__name__,
         error=str(exc),
     )
-    return True
 
 
-async def sweep_idle_conversations(
-    memory: Any,
-    *,
-    workspace_path: Path,
-    idle_flush_hours: int,
-    window_turns: int,
-    session_gap_minutes: int,
-    chunk_min_tokens: int,
-    user_name: str,
-    now: dt.datetime | None = None,
-    ledger_sink: Any | None = None,
-) -> int:
-    """Backstop for abandoned conversations: flush the pending (sub-N) turns of any conversation
-    idle longer than ``idle_flush_hours`` so its memories still land even though the user never
-    returned to trigger a normal flush. Runs out-of-band (a periodic sweep), so there is no current
-    reply to splice; ``force_flush=True`` pushes the trailing partial window out. Returns total
-    facts stored. Per-channel failures are logged and skipped — one bad channel never aborts the
-    sweep."""
-    from hirocli.domain.conversation_channel import _get_channel_by_id
-    from hirocli.domain.memory_ingest_cursor import list_idle_pending_channels
-
-    cutoff = (now or dt.datetime.now(dt.UTC)) - dt.timedelta(hours=max(1, int(idle_flush_hours)))
-    # Database reads off the loop (Ground B), as the message store's are
-    channel_ids = await asyncio.to_thread(list_idle_pending_channels, workspace_path, idle_before=cutoff.isoformat())
-    total_facts = 0
-    for channel_id in channel_ids:
-        channel = await asyncio.to_thread(_get_channel_by_id, workspace_path, channel_id)
-        if channel is None:
-            continue
-        try:
-            memory_user_id, person_name, character_name = await asyncio.to_thread(
-                _speakers, workspace_path, channel, user_name)
-            total_facts += (await ingest_pending_windows(
-                memory,
-                workspace_path=workspace_path,
-                channel_id=channel_id,
-                user_id=memory_user_id,
-                run_id=str(channel_id),
-                character_id=channel.character_id,
-                # Each conversation's own person (Permissions phase 3): the owner keeps the preference
-                user_name=person_name,
-                character_name=character_name,
-                window_turns=window_turns,
-                session_gap_minutes=session_gap_minutes,
-                chunk_min_tokens=chunk_min_tokens,
-                current_reply_id="",
-                current_reply_text="",
-                current_reply_at="",
-                ledger_sink=ledger_sink,
-                force_flush=True,
-            )).facts
-        except Exception:
-            log.warning(
-                "⚠️ memory idle sweep — channel %s failed (skipped)", channel_id, exc_info=True
-            )
-    if channel_ids:
-        log.info(
-            "✅ memory idle sweep — swept %d idle conversation(s) · facts=%d",
-            len(channel_ids),
-            total_facts,
-        )
-    return total_facts
-
-
-def _speakers(workspace_path: Path, channel: Any, preferred_user_name: str) -> tuple[int, str, str]:
+def speakers(workspace_path: Path, channel: Any, preferred_user_name: str) -> tuple[int, str, str]:
     """A conversation's memory user, its person's name and its character's name (blocking: database reads)."""
     from hirocli.domain.character import get_character_name
     from hirocli.domain.memory import resolve_memory_user_id, speaker_name
@@ -448,4 +389,4 @@ def _speakers(workspace_path: Path, channel: Any, preferred_user_name: str) -> t
     )
 
 
-__all__ = ["WindowIngestResult", "ingest_pending_windows", "sweep_idle_conversations"]
+__all__ = ["WindowFailed", "WindowIngestResult", "ingest_pending_windows", "speakers"]

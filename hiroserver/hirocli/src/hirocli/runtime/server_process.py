@@ -396,6 +396,12 @@ async def _main(
     scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
                        tell_owner=True, describe=mind_events.gate_job_details(workspace_path))
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
+    # A conversation's memory save: a window that fails 3 times is skipped, so its later windows are remembered
+    from hirocli.runtime.scheduler import SKIP
+    from hirocli.services.memory import memory_saves
+
+    scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
+                       ending=SKIP, describe=memory_saves.describe(workspace_path))
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:
