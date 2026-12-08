@@ -150,20 +150,29 @@ _DDL = [
         created_at  TEXT NOT NULL DEFAULT ''
     )
     """,
-    # Hiro Row 1 - Mind A, the scheduler: the set times of every part that needs one (``domain/wake_ups.py``). One row
-    # per part and what it is for (unique together): its time (UTC), how often it repeats (seconds, 0 = once) and a
-    # version each change moves, so a run that ends removes it only when nobody set it again meanwhile. Kept until
-    # its work is recorded as done.
+    # The job table (Hiro Row 1 - Mind A's scheduler, grown in Ground B phase 10; ``domain/wake_ups.py``): one piece
+    # of work a part wants done, unique by the part and its key (``purpose``): its time (UTC), how often it repeats
+    # (seconds, 0 = once) and a version each new time moves, so a run that ends removes it only when nobody set it
+    # again meanwhile. It carries the work in plain words, the data the work needs (JSON), the step a run reached, the
+    # failures in a row, the last error, when the run now going started ("" = not running) and whether it failed
+    # for good (1: kept for the owner). Kept until its work is done; a failed one until the owner clears it.
     """
     CREATE TABLE IF NOT EXISTS wake_ups (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        part        TEXT NOT NULL,
-        purpose     TEXT NOT NULL,
-        at          TEXT NOT NULL,
-        every_s     INTEGER NOT NULL DEFAULT 0,
-        version     INTEGER NOT NULL DEFAULT 0,
-        created_at  TEXT NOT NULL DEFAULT '',
-        updated_at  TEXT NOT NULL DEFAULT ''
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        part           TEXT NOT NULL,
+        purpose        TEXT NOT NULL,
+        at             TEXT NOT NULL,
+        every_s        INTEGER NOT NULL DEFAULT 0,
+        version        INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT '',
+        what           TEXT NOT NULL DEFAULT '',
+        data           TEXT NOT NULL DEFAULT '{}',
+        step           TEXT NOT NULL DEFAULT '',
+        failures       INTEGER NOT NULL DEFAULT 0,
+        last_error     TEXT NOT NULL DEFAULT '',
+        running_since  TEXT NOT NULL DEFAULT '',
+        failed         INTEGER NOT NULL DEFAULT 0
     )
     """,
     # Hiro Row 1 - Mind A, the permission gate's waiting list (``domain/held_events.py``): one event the gate holds,
@@ -215,8 +224,9 @@ _DDL = [
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_events_sending ON hub_events(sending_id)",
     "CREATE INDEX IF NOT EXISTS idx_hub_events_at ON hub_events(at)",
-    # One wake-up the scheduler ran (the wake-up list keeps only what waits): the part, what for, when it was due and
-    # when it ran, how it ended, and its story.
+    # One run of a job (the job table keeps only what waits): the part, its key, when it was due and when it ran, how
+    # it ended, and its story; the work in plain words, the job's added time, the step it reached and its error, so a
+    # job's times and runs stay after the job is gone. Kept 30 days.
     """
     CREATE TABLE IF NOT EXISTS wake_up_runs (
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -228,7 +238,11 @@ _DDL = [
         took_ms   INTEGER NOT NULL DEFAULT 0,
         outcome   TEXT NOT NULL DEFAULT '',
         words     TEXT NOT NULL DEFAULT '',
-        story_id  TEXT NOT NULL DEFAULT ''
+        story_id  TEXT NOT NULL DEFAULT '',
+        what      TEXT NOT NULL DEFAULT '',
+        added_at  TEXT NOT NULL DEFAULT '',
+        step      TEXT NOT NULL DEFAULT '',
+        error     TEXT NOT NULL DEFAULT ''
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_wake_up_runs_ran ON wake_up_runs(ran_at)",
@@ -315,6 +329,20 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("memory_ingest_cursors", "updated_at",       "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "failing_window",   "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "failed_tries",     "INTEGER NOT NULL DEFAULT 0"),
+    # wake_ups, grown into the job table (Ground B phase 10): the work in plain words, its data (JSON), the step a run
+    # reached, the failures in a row, the last error, when the run now going started, and whether it failed for good
+    ("wake_ups", "what",          "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "data",          "TEXT NOT NULL DEFAULT '{}'"),
+    ("wake_ups", "step",          "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "failures",      "INTEGER NOT NULL DEFAULT 0"),
+    ("wake_ups", "last_error",    "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "running_since", "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "failed",        "INTEGER NOT NULL DEFAULT 0"),
+    # wake_up_runs: the work in plain words, the job's added time, the step a run reached and its error
+    ("wake_up_runs", "what",     "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "added_at", "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "step",     "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "error",    "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"

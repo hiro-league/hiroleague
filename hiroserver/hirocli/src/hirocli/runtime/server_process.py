@@ -373,7 +373,7 @@ async def _main(
     from hirocli.runtime.delivery import Delivery
     from hirocli.runtime.event_hub import DELIVERY
     from hirocli.runtime.permission_gate import limits_changed
-    from hirocli.runtime.scheduler import Scheduler
+    from hirocli.runtime.scheduler import NEVER, Scheduler
     from hirocli.services.reminders.keeper import ReminderKeeper
 
     # Delivery: the hub's route for what Hiro starts (a due reminder, a check-in), after the gate
@@ -381,14 +381,19 @@ async def _main(
     # A part that goes down, and comes back, is told to the owner through the hub and delivery (Ground B, phase 6)
     from hirocli.runtime.part_notices import PartNotices
 
-    ctx.part_health.on_turn(PartNotices(workspace_path, comm_manager.hub).tell)
+    part_notices = PartNotices(workspace_path, comm_manager.hub)
+    ctx.part_health.on_turn(part_notices.tell)
     scheduler = Scheduler(workspace_path, stop_event)
+    # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
+    scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
-    scheduler.register(KEEPER, reminder_keeper.wake)
+    # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
+    scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True)
     # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
-    scheduler.register(held_events.GATE, comm_manager.hub.review)
+    scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
+                       tell_owner=True)
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review

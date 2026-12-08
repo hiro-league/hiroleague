@@ -202,7 +202,7 @@ def test_the_wake_ups_that_ran_say_what_they_set_off_and_today_what_waits(ws: Pa
                                          judgements=[mind_records.judgement(ran, _verdict("wait"), "review-story")]))
     mind_records.wake_up_ran(ws, Woken(reminder_store.KEEPER, reminder_store.look_purpose(user), ran, ran),
                              took_ms=1, outcome="failed", words="Failed: tried again in 1 min", story_id="look-story")
-    wake_ups.set_wake_up(ws, reminder_store.KEEPER, reminder_store.look_purpose(user), utc_now() + timedelta(hours=1))
+    wake_ups.set_job(ws, reminder_store.KEEPER, reminder_store.look_purpose(user), utc_now() + timedelta(hours=1))
     rows = mind_events.wake_ups_of_day(ws, today)
     ran_rows = [r for r in rows if r["state"] == "ran"]
     assert [r["what"] for r in ran_rows] == ['Due: "Take the pill"', "Review what the gate holds",
@@ -222,7 +222,7 @@ def test_a_repeating_reminders_due_wake_up_comes_back_as_its_reminder_does(ws: P
         title="Water the plants", prompt="Water them.", date=(utc_now() + timedelta(days=2)).date().isoformat(),
         repeat=reminder_store.Repeat(unit="week", every=2)), by_whom="person")
     # Each due wake-up is set once, for the reminder's next time: the reminder says how it comes back
-    wake_ups.set_wake_up(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id), utc_now() + timedelta(days=2))
+    wake_ups.set_job(ws, reminder_store.KEEPER, reminder_store.due_purpose(plants.id), utc_now() + timedelta(days=2))
     (row,) = [r for r in mind_events.wake_ups_of_day(ws, mind_events.house_today()) if r["state"] == "waiting"]
     assert (row["what"], row["repeats"]) == ('Due: "Water the plants"', "Every 2 weeks")
 

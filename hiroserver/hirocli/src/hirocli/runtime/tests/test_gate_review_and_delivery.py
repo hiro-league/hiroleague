@@ -190,7 +190,7 @@ async def test_a_review_woken_before_anything_is_due_keeps_the_wake_up(ws: Path)
     """Found running it (December 5, 2026): a review that judged nothing left what it held with no wake-up at all."""
     hub, route, _ = _hub(ws, _Limits(_quiet_now()))
     await hub.receive(_check_in())
-    wake_ups.set_wake_up(ws, held_events.GATE, held_events.REVIEW, utc_now())  # woken early
+    wake_ups.set_job(ws, held_events.GATE, held_events.REVIEW, utc_now())  # woken early
     await hub.review("review")
     [item] = held_events.held(ws)
     wake = wake_ups.get(ws, held_events.GATE, held_events.REVIEW)

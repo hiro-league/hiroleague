@@ -164,18 +164,18 @@ async def test_the_scheduler_keeps_each_wake_up_it_ran_in_its_story(ws: Path) ->
 
     seen: list[Any] = []
 
-    async def part(purpose: str) -> None:
+    async def part(run: Any) -> None:
         seen.append(mind_records.current_wake())
-        if purpose == "bad":
+        if run.purpose == "bad":
             raise RuntimeError("the part failed")
 
     bus = get_domain_event_bus()
     bus.attach_loop(asyncio.get_running_loop())
     stop = asyncio.Event()
     scheduler = Scheduler(ws, stop)
-    scheduler.register("test", part)
-    wake_ups.set_wake_up(ws, "test", "good", utc_now() - timedelta(minutes=1))
-    wake_ups.set_wake_up(ws, "test", "bad", utc_now() - timedelta(minutes=1))
+    scheduler.register("test", part, label="Test")
+    wake_ups.set_job(ws, "test", "good", utc_now() - timedelta(minutes=1))
+    wake_ups.set_job(ws, "test", "bad", utc_now() - timedelta(minutes=1))
     running = asyncio.create_task(scheduler.run())
     try:
         for _ in range(250):
@@ -190,5 +190,5 @@ async def test_the_scheduler_keeps_each_wake_up_it_ran_in_its_story(ws: Path) ->
     with sqlite3.connect(str(data_db_path(ws))) as conn:
         runs = dict(conn.execute("SELECT purpose, outcome || '|' || words || '|' || story_id FROM wake_up_runs"))
     assert runs["good"].startswith("done||") and len(runs["good"].split("|")[2]) == 32
-    assert runs["bad"].startswith("failed|Failed: tried again in 1 min|")
+    assert runs["bad"].startswith("failed|Tried again in 1 min|")
     assert {w.purpose for w in seen if w is not None} == {"good", "bad"}

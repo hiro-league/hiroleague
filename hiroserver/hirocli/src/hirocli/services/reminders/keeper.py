@@ -57,7 +57,7 @@ from ...runtime.event_hub import (
     EventHub,
     EventKind,
 )
-from ...runtime.scheduler import retry_wait
+from ...runtime.scheduler import JobRun, retry_wait
 from ..ai_ask.gate import noting_calls
 from . import agent
 from .agent import LOOK_READS, LookItem, ReminderAgentError
@@ -283,6 +283,10 @@ class ReminderKeeper:
         wake-ups again from now; switched off, the wake-ups that come do nothing."""
         await self.prepare()
 
+    async def run_job(self, run: JobRun) -> None:
+        """The runner's call for one of the keeper's jobs (a look, a due reminder, a check-in), by its key."""
+        await self.wake(run.purpose)
+
     async def wake(self, purpose: str) -> None:
         """The scheduler's call: ``purpose`` is what the wake-up is for. Nothing while reminders are switched off."""
         if await self._off():
@@ -414,7 +418,7 @@ class ReminderKeeper:
                 return
             again = utc_now() + retry_wait(tries)
             for r, _ in items:  # each one's wake-up, so none sends the message again before then
-                await asyncio.to_thread(wake_ups.set_wake_up, path, KEEPER, purpose(r.id), again)
+                await asyncio.to_thread(wake_ups.set_job, path, KEEPER, purpose(r.id), again)
             log.warning(f"⚠️ Reminders: \"{titles}\" not sent — tried again {human_datetime(again)}",
                         reminder_id=first.id, tries=tries, sending_id=event.sending_id)
             story.retitle(f"{why}: {titles} for {name}: not sent, tried again {human_datetime(again)}")
