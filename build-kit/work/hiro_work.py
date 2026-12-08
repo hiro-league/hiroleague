@@ -889,7 +889,14 @@ def refresh_data(env: int, task: str | None = None, source: str = "env0") -> Non
     try:
         for group, (src, dst) in groups.items():
             with step(task, env, "data copy", group):
-                dst.mkdir(parents=True)
+                # exist_ok: a fix. The core's workspace is in the machine's registry, and hirocli's load_state and
+                # load_config make a workspace's folder when they read it (`hiro status`, the admin's dashboard and
+                # Workspaces page read every registered one). One read after set_aside made env2's core/default
+                # again, empty, and two starts stopped here (Dec 8, 2026). What a read makes, the copy fills.
+                if dst.exists():
+                    say(f"  {group}: its folder was made again while the copy ran (a read of the core's workspaces, "
+                        "such as `hiro status`): copied into it")
+                dst.mkdir(parents=True, exist_ok=True)
                 if kind == "vanilla":
                     if group == data.CORE:
                         (dst / "config.json").write_text("{}", encoding="utf-8")  # the defaults; configure sets ports
