@@ -330,7 +330,7 @@ async def list_rerankers(
     try:
         service, owned = await _resolve_service(request, workspace_id)
         try:
-            return _success({"local": service.reranker_options()})
+            return _success({"local": await run_in_threadpool(service.reranker_options)})
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -356,7 +356,7 @@ async def download_reranker(
         try:
             if owned:
                 return _success(await service.download_reranker(body.model_id))
-            return _success(service.start_reranker_download(body.model_id))
+            return _success(await run_in_threadpool(service.start_reranker_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -381,7 +381,7 @@ async def cancel_reranker_download(
         try:
             if owned:
                 return _success({"model_id": body.model_id, "status": "available"})
-            return _success(service.cancel_reranker_download(body.model_id))
+            return _success(await run_in_threadpool(service.cancel_reranker_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -407,7 +407,7 @@ async def list_embedders(
     try:
         service, owned = await _resolve_service(request, workspace_id)
         try:
-            return _success({"local": service.embedder_options()})
+            return _success({"local": await run_in_threadpool(service.embedder_options)})
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -428,7 +428,7 @@ async def download_embedder(
         try:
             if owned:
                 return _success(await service.download_embedder(body.model_id))
-            return _success(service.start_embedder_download(body.model_id))
+            return _success(await run_in_threadpool(service.start_embedder_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -453,7 +453,7 @@ async def cancel_embedder_download(
         try:
             if owned:
                 return _success({"model_id": body.model_id, "status": "available"})
-            return _success(service.cancel_embedder_download(body.model_id))
+            return _success(await run_in_threadpool(service.cancel_embedder_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:

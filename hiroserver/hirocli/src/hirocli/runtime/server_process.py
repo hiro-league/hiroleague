@@ -408,6 +408,16 @@ async def _main(
     scheduler.register(app_upgrade.PART, partial(app_upgrade.run_job, workspace_path), label="App upgrades",
                        allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
                        describe=app_upgrade.describe(workspace_path))
+    # Knowledge: an import held as a job while it runs, resumed when a stop cut it off; a local model's download the
+    # owner asked for. Both safe to run again: an import skips the files already ready, a download keeps its cache
+    from hirocli.services.knowledge import service as knowledge_service
+
+    scheduler.register(knowledge_service.IMPORT_PART, knowledge_manager.run_import, label="Knowledge imports",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.import_details)
+    scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.download_details)
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:
