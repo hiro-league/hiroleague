@@ -24,7 +24,7 @@ import re
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .defaults import pref_field
+from .defaults import daily_limit_field, pref_field
 
 VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # No dots: a use key is one segment of a preferences PATCH path ("voice.uses.home:speak").
@@ -46,8 +46,7 @@ class VoiceProfile(BaseModel):
     voice_label: str = Field(default="", max_length=128)
     # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
     style: str = Field(default="", max_length=2000)
-    # The AI gate stops this profile's calls once they cost this much today (USD, the server's day); None = no limit.
-    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
+    max_cost_day: float = daily_limit_field()
 
     @field_validator("label")
     @classmethod

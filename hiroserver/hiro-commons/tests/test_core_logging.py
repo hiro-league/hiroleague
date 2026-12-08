@@ -97,33 +97,38 @@ def test_a_librarys_traceback_lands_at_any_level(folder):
 def test_the_run_ledgers_rows_never_reach_the_log(folder):
     Logger.start(folder, name="server", service="core", console=False)
     Logger.get("AGENT.GRAPH.LEDGER.ab12").info("node_done")  # no ledger file open: still not a log line
-    handler = Logger.add_file_sink(str(folder / "graph.log"), level="INFO", csv_columns=["event"],
+    handler = Logger.add_file_sink(folder, "graph", level="INFO", csv_columns=["event"],
                                    include_prefix="AGENT.GRAPH.LEDGER.cd34")
     try:
         Logger.get("AGENT.GRAPH.LEDGER.cd34").info("turn_done")
-        handler.flush()
-        assert (folder / "graph.log").read_text(encoding="utf-8").splitlines() == ["event", "turn_done"]
+        (day_file,) = [path for _day, path in daily.files(folder, "graph", ".csv")]
+        assert day_file.name == f"graph-{core_log._today().isoformat()}.csv"
+        assert day_file.read_text(encoding="utf-8").splitlines() == ["event", "turn_done"]
         assert lines(folder) == []
     finally:
         Logger.remove_file_sink(handler)
         handler.close()
 
 
-def test_a_ledger_file_starts_with_its_header_after_a_rollover(folder):
-    # Ground B: the file a rollover opened had no header, so Graph Runs read its first row as one and showed nothing
+def test_a_ledger_file_is_one_a_day_each_with_its_header_and_old_days_go_to_the_archive(folder, monkeypatch):
+    # Ground B, phase 4: the run ledger follows the rule of every log (it was one file rotated by size)
+    from datetime import date, timedelta
+
     Logger.start(folder, name="server", service="core", console=False)
-    handler = Logger.add_file_sink(str(folder / "graph.log"), level="INFO", csv_columns=["event", "n"],
-                                   include_prefix="AGENT.GRAPH.LEDGER.ef56", max_bytes=200, backup_count=2)
+    first = date(2026, 11, 1)
+    old = folder / daily.file_name("graph", first - timedelta(days=40), suffix=".csv")
+    old.write_text("event,n\nold,0\n", encoding="utf-8")
+    handler = Logger.add_file_sink(folder, "graph", level="INFO", csv_columns=["event", "n"],
+                                   include_prefix="AGENT.GRAPH.LEDGER.ef56")
     try:
-        for n in range(40):
+        for n, day in enumerate((first, first, first + timedelta(days=1))):
+            monkeypatch.setattr(core_log, "_today", lambda day=day: day)
             Logger.get("AGENT.GRAPH.LEDGER.ef56").info("node_done", n=n)
-        handler.flush()
-        files = [folder / "graph.log", folder / "graph.log.1", folder / "graph.log.2"]
-        assert all(path.exists() for path in files)
-        for path in files:
-            text = path.read_text(encoding="utf-8").splitlines()
-            assert text[0] == "event,n"
-            assert "event,n" not in text[1:]
+        days = {d: path.read_text(encoding="utf-8").splitlines() for d, path in daily.files(folder, "graph", ".csv")}
+        assert days == {first: ["event,n", "node_done,0", "node_done,1"],
+                        first + timedelta(days=1): ["event,n", "node_done,2"]}
+        assert not old.exists()  # past the kept days: in its month's archive
+        assert [path.name for _m, path in daily.archives(folder, "graph", ".csv")] == ["graph-2026-09.csv.gz"]
     finally:
         Logger.remove_file_sink(handler)
         handler.close()
@@ -160,10 +165,16 @@ def test_the_self_test_passes_in_the_server_and_the_cli(folder, name, service):
 def test_the_self_test_passes_in_the_gateway_and_a_plugin(folder, component):
     from hiro_channel_sdk import log_setup
 
-    log_setup.init(component, folder, level="INFO")
-    results = foundation.self_test(startup=foundation.watch_loop)  # log_setup.run() watches their loop
-    assert [net for net, ok in results.items() if not ok] == []
-    assert daily.files(folder, component)
+    from hiro_commons.logging_foundation import words
+
+    try:
+        log_setup.init(component, folder, level="INFO")
+        assert words.kept() is False  # the core's relays keep no one's words
+        results = foundation.self_test(startup=foundation.watch_loop)  # log_setup.run() watches their loop
+        assert [net for net, ok in results.items() if not ok] == []
+        assert daily.files(folder, component)
+    finally:
+        words.keep(True)  # the switch is the process's: the next tests start from a process that never said
 
 
 def test_a_kept_task_that_fails_is_logged_and_let_go(folder):

@@ -381,6 +381,20 @@ async def test_a_spec_source_that_refuses_stops_the_call() -> None:
         await client._generate_response(_msgs(), response_model=_Foo)
 
 
+def test_one_model_run_by_two_profiles_is_built_once_for_each() -> None:
+    """A fallback profile on the same model pays its own calls: its model is its own, not the first profile's."""
+    built: list[str] = []
+    fake = _FakeChat(parsed=_Foo(name="m"))
+    client = GraphitiLLMClient(
+        medium=GraphitiModelSpec("openai:gpt-medium", _tuning()),
+        model_builder=lambda spec: built.append(spec.profile_id) or fake,
+    )
+    client._model_for(GraphitiModelSpec("openai:gpt-medium", _tuning(), "main", "Main"))
+    client._model_for(GraphitiModelSpec("openai:gpt-medium", _tuning(), "spare", "Spare"))
+    client._model_for(GraphitiModelSpec("openai:gpt-medium", _tuning(), "spare", "Spare"))
+    assert built == ["main", "spare"]
+
+
 def test_forget_models_builds_each_model_again_at_the_next_call() -> None:
     """The caller's keys changed: the models built so far are dropped, and the next call builds its model again."""
     built: list[str] = []

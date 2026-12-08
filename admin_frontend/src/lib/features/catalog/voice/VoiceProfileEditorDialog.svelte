@@ -18,6 +18,8 @@
   import { Input } from '$kit/components/ui/input/index.js';
   import { Textarea } from '$kit/components/ui/textarea/index.js';
   import Field from '$kit/ui/field.svelte';
+  import DailyLimitField from '$lib/catalog/DailyLimitField.svelte';
+  import { DAILY_LIMIT_DEFAULT, dailyLimitProblem } from '$lib/catalog/daily-limit';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import type { VoiceProfileFields, VoiceProfileRow } from '$lib/api/voice';
@@ -52,7 +54,7 @@
     voice: 'kore',
     voice_label: 'Kore',
     style: '',
-    max_cost_day: null
+    max_cost_day: DAILY_LIMIT_DEFAULT
   };
   // The profile being edited. UI kit step 5, rule 1 (every editor with Save asks before its changes are lost):
   // leaving the page while the dialog is open with edits asks first; a closed dialog never does.
@@ -176,9 +178,7 @@
           <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder="e.g. Warm and calm, medium pace, a slight smile in the voice." />
         </Field>
 
-        <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, this profile's clips are refused until midnight. Empty = no limit.">
-          <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={d.max_cost_day} />
-        </Field>
+        <DailyLimitField id="{uid}-cost" bind:value={d.max_cost_day} hint="Past it, this profile's clips are refused until midnight." />
       </div>
 
       <div class="grid content-start self-start lg:sticky lg:top-0">
@@ -210,7 +210,7 @@
           }}><Copy size={13} /> Duplicate</Button
         >
         <Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-        <Button onclick={form.save} disabled={saving || !d.label.trim() || !d.voice.trim() || (!!current && !dirty)}>Save</Button>
+        <Button onclick={form.save} disabled={saving || !d.label.trim() || !d.voice.trim() || !!dailyLimitProblem(d.max_cost_day) || (!!current && !dirty)}>Save</Button>
       </span>
     </Dialog.Footer>
   </Dialog.Content>

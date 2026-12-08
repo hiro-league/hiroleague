@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
@@ -79,6 +79,7 @@ class NodeError(TypedDict):
     node: str
     item_index: int | None
     error: str
+    words: NotRequired[str]  # an expected refusal's words for the person (an AI limit's)
 
 
 class ReplyAudio(TypedDict):

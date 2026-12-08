@@ -135,7 +135,7 @@ def test_uses_are_kept_asks_answer_and_refresh_marks_new_and_removed(tmp_path: P
         listed = await client.request("ai.profiles")
         assert listed["uses"] == {"sites": "sites"}
         [row] = listed["profiles"]
-        assert (row["id"], row["kind"], row["provider"], row["budget_hint"]) == ("sites", "api", "google", "no limit")
+        assert (row["id"], row["kind"], row["provider"], row["budget_hint"]) == ("sites", "api", "google", "$1 a day")
 
         # ai.ask on the use's profile; the answer has the contract's shape.
         answer = await client.request(

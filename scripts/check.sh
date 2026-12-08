@@ -8,12 +8,14 @@
 #   ./scripts/check.sh --serial # one part at a time
 #
 # The engine (when a part runs or is skipped, which run side by side, the summary) is build-kit/check-engine.sh, shared
-# by every Hiro repo. The parts are HiroLeague's own, in four lanes that run side by side (the text before ":"; parts
+# by every Hiro repo. The parts are HiroLeague's own, in five lanes that run side by side (the text before ":"; parts
 # in one lane run in turn), every part even when one fails (exits 1 if any did, naming them):
 #   - admin_frontend: generated files (preferences types and the features registry, made from hiroserver's code);
 #   - admin_frontend: svelte-check;
 #   - admin_frontend: unit tests (vitest);
 #   - ui-kit: the shared UI kit's own check (svelte-check, ESLint, vitest);
+#   - device_apps: the phone app (Flutter): its generated code, the analyzer (its types and lints) and its tests, the
+#     wire format's fixtures (protocol/) among them;
 #   - build-kit: the shared build, check and deploy scripts read by bash (`bash -n`: no syntax error reaches a deploy);
 #   - build-kit: hiro-work's tests (build-kit/work: the environments' commands);
 #   - hiroserver: the tested versions, uv.lock's, in the hiroleague package's pins (scripts/tested_versions.py);
@@ -24,10 +26,11 @@
 #     it, use Ctrl-Break or close the terminal; a running Hiro server may hold the venv's lock: `hiro stop` first).
 #
 # Without --all a part is skipped when its files are the same as on GitHub's dev (origin/dev), or as when it last
-# passed here. Files nothing here checks (device_apps, docs, *.md outside these folders...) never start a part.
+# passed here. Files nothing here checks (docs, *.md outside these folders...) never start a part.
 #
 # It installs nothing: admin_frontend's and ui-kit's packages come from `npm install` in each (first-time setup); `uv run` keeps the
-# Python workspace in sync by itself.
+# Python workspace in sync by itself, and `flutter pub get --enforce-lockfile` the phone app's packages, as its lock
+# says.
 
 BASE_BRANCH="origin/dev"
 # shellcheck source=../build-kit/check-engine.sh
@@ -35,14 +38,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/../build-kit/check-engine.sh" "$@"
 
 part "admin_frontend: generated files" "admin_frontend hiroserver" \
     bash -c "cd '${REPO_ROOT}/admin_frontend' && npm run check:prefs-types && npm run check:features"
-part "admin_frontend: svelte-check" "admin_frontend" \
+# The admin reads the UI kit as source ($kit: ui-kit/src/lib): a kit change checks the admin too (Ground B phase 3:
+# before, a kit change that broke the admin passed)
+part "admin_frontend: svelte-check" "admin_frontend ui-kit/src/lib" \
     bash -c "cd '${REPO_ROOT}/admin_frontend' && npm run check:svelte"
-part "admin_frontend: unit tests" "admin_frontend" \
+part "admin_frontend: unit tests" "admin_frontend ui-kit/src/lib" \
     bash -c "cd '${REPO_ROOT}/admin_frontend' && npm run test:unit"
 # The shared UI kit (@hiroleague/ui): its own svelte-check, ESLint and tests. Every app reads ui-kit/src/lib as source,
 # so a change there is checked here before it reaches them.
 part "ui-kit: check" "ui-kit" \
     bash -c "cd '${REPO_ROOT}/ui-kit' && npm run check"
+# The phone app: its generated code first (freezed, riverpod, drift: not in git), then Flutter's analyzer and its
+# tests, with the wire format's schemas and fixtures it is tested against. Before, nothing ran them, and the 30-day
+# phone fault got through (Ground B phase 3).
+part "device_apps: analyze and tests" "device_apps protocol" \
+    bash -c "cd '${REPO_ROOT}/device_apps' && flutter pub get --enforce-lockfile && dart run build_runner build --delete-conflicting-outputs && flutter analyze && flutter test"
 # The apps' deploy, nightly check and check engine run from here on the server and the PC: a syntax error would stop
 # every app's deploy.
 part "build-kit: bash -n" "build-kit" \
@@ -67,7 +77,8 @@ part "hiroserver: tested versions" "hiroserver/uv.lock hiroserver/pyproject.toml
 # The lint every Hiro League repo follows (build-kit/ruff-rules.toml, which each app's pyproject extends too), over
 # every package of the core
 part "hiroserver: ruff" "hiroserver build-kit/ruff-rules.toml"     bash -c "cd '${REPO_ROOT}/hiroserver' && uv run ruff check"
-part "hiroserver: commons and SDK tests" "hiroserver/hiro-commons hiroserver/hiro-channel-sdk ${ws}" \
+# The SDK's tests read the wire format's schemas and fixtures (protocol/): a change there runs them (Ground B phase 3)
+part "hiroserver: commons and SDK tests" "hiroserver/hiro-commons hiroserver/hiro-channel-sdk protocol ${ws}" \
     "${REPO_ROOT}/scripts/run-tests.sh" -q hiro-commons hiro-channel-sdk
 part "hiroserver: extension kit tests" "hiroserver/hiro-extension-kit hiroserver/hiro-channel-sdk hiroserver/hiro-commons ${ws}" \
     "${REPO_ROOT}/scripts/run-tests.sh" -q -n auto hiro-extension-kit

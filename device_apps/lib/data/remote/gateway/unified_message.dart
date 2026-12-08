@@ -260,9 +260,9 @@ class UnifiedMessage {
 
   void _validateSemantics() {
     const ctx = 'UnifiedMessage';
-    if (version != UnifiedMessageWire.version) {
+    if (!UnifiedMessageWire.readable(version)) {
       throw FormatException(
-        '$ctx: unsupported version "$version", expected "${UnifiedMessageWire.version}"',
+        '$ctx: unsupported version "$version", this app reads ${UnifiedMessageWire.version}',
       );
     }
 

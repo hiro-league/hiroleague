@@ -12,10 +12,12 @@
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import SliderField from '$kit/ui/slider-field.svelte';
+  import DailyLimitField from '$lib/catalog/DailyLimitField.svelte';
+  import { dailyLimitProblem } from '$lib/catalog/daily-limit';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import AiProfileTryIt from './AiProfileTryIt.svelte';
   import type { AiController } from './ai-controller.svelte';
-  import { chainLabel, MAX_FALLBACKS, THINKING_LABELS } from './ai-profile-rules';
+  import { chainLabel, MAX_FALLBACKS, planLimitWords, THINKING_LABELS } from './ai-profile-rules';
 
   let { ai }: { ai: AiController } = $props();
   const uid = $props.id();
@@ -24,6 +26,10 @@
   const provider = $derived(ai.draftModel.provider);
   const model = $derived(ai.draftModel.model);
   const kind = $derived(provider?.kind ?? 'api');
+  // A plan profile's limit is in plan dollars: the line under it says what that is at API prices too.
+  const planLimit = $derived(
+    kind === 'plan' ? planLimitWords(d.budget.costPerDay, ai.plans.find((t) => t.id === provider?.id)?.price) : null
+  );
   const levels = $derived(model?.thinking ?? []);
   const temperatureOff = $derived(!!ai.draftTemperatureNote);
   const fallbackOptions = $derived(ai.profiles.filter((p) => p.id !== d.id));
@@ -126,11 +132,17 @@
 
         <Section title="Budget">
           <div class="grid items-start gap-3 sm:grid-cols-2">
-            {#if kind === 'api'}
-              <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, the fallback asks. Empty = no limit.">
-                <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={ai.draft.budget.costPerDay} />
-              </Field>
-            {:else}
+            <DailyLimitField
+              id="{uid}-cost"
+              bind:value={ai.draft.budget.costPerDay}
+              note={planLimit}
+              hint={kind === 'plan'
+                ? "At your plan's price (Providers). Past it, the fallback asks."
+                : kind === 'local'
+                  ? 'A model on this machine is free.'
+                  : 'Past it, the fallback asks.'}
+            />
+            {#if kind !== 'api'}
               <Field
                 label="Questions per hour"
                 for="{uid}-per-hour"
@@ -185,7 +197,7 @@
     <Dialog.Footer>
       <Button variant="outline" onclick={() => ai.closeEditor()}>Cancel</Button>
       <Button
-        disabled={ai.saving || !d.name.trim() || !d.model || !!ai.draftCheck.message}
+        disabled={ai.saving || !d.name.trim() || !d.model || !!dailyLimitProblem(d.budget.costPerDay) || !!ai.draftCheck.message}
         onclick={() => void ai.saveProfile()}
       >
         {ai.saving ? 'Saving…' : 'Save'}

@@ -11,13 +11,23 @@ answered calls went without a price (``unpriced``: counted at $0), as HomeHiro's
 Rows are kept for good (the AI usage page reads any range); a profile's limits read today's and
 this hour's rows (``profile_usage``). Synchronous sqlite3: async callers use ``record_async``.
 Counting must never break the call it counts, so ``record`` / ``record_async`` log and swallow errors.
+
+**A count is never lost.** A save that fails (the database busy past its wait, the disk full) is
+tried again a few times; still failing, the call is kept aside in ``db/ai_calls_kept_aside.jsonl``
+(one line per call, with its hour), and the next count that saves adds them to ``ai_calls``. A
+profile's limits read the calls kept aside meanwhile, so a failed save never frees a limit. The
+file is gone once its calls are added.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sqlite3
-from dataclasses import dataclass
+import threading
+import time
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,6 +43,11 @@ HIRO_SOURCE = "hiro"
 KINDS = ("question", "speech", "transcription", "image", "embedding", "rerank")
 BILLINGS = ("api", "plan", "local")
 RESULTS = ("ok", "fell back", "failed")
+
+# A save that fails is tried again after each of these waits (s), then kept aside (module notes).
+SAVE_WAITS = (0.2, 1.0)
+KEPT_ASIDE_FILENAME = "ai_calls_kept_aside.jsonl"
+_ASIDE_LOCK = threading.Lock()
 
 # The columns that make a row (its key) and the ones it sums.
 _KEY = ("hour", "kind", "source", "use_id", "profile_id", "provider", "model", "billing", "person_id", "label", "result")
@@ -66,8 +81,13 @@ class UsageCall:
 @dataclass(frozen=True)
 class ProfileUsage:
     asks_today: int
-    cost_today: float
+    cost_today: float  # billed: API keys
     asks_this_hour: int
+    estimate_today: float = 0.0  # a plan's calls at API prices
+
+    def spent_today(self, plan_ratio: float = 1.0) -> float:
+        """Today's real dollars: the billed cost, plus a plan's calls at its plan's price (``PlanPrice.ratio``)."""
+        return self.cost_today + self.estimate_today * plan_ratio
 
 
 def hour_start(at: datetime) -> datetime:
@@ -135,11 +155,104 @@ def record_strict(workspace_path: Path, call: UsageCall, now: datetime | None = 
 
 
 def record(workspace_path: Path, call: UsageCall, now: datetime | None = None) -> None:
-    """Count ``call``; a failure is logged, never raised (the call itself counts more than its count)."""
+    """Count ``call``; a failure is logged, never raised (the call itself counts more than its count). A save that
+    fails is tried again, then kept aside and added later (module notes). Blocking: it may wait between tries."""
     try:
-        record_strict(workspace_path, call, now)
-    except Exception as exc:
+        _check(call)
+    except ValueError as exc:
+        # A bad call would never save: logged, not kept
         log.error(f"❌ AI call not counted — {call.source} · {call.use or call.kind}", error=str(exc), exc_info=True)
+        return
+    hour = hour_key(now or datetime.now(UTC))
+    for wait in (*SAVE_WAITS, None):
+        try:
+            record_strict(workspace_path, call, now)
+            break
+        except Exception as exc:  # any failure to save: tried again, then kept aside (never lost)
+            if wait is None:
+                _keep_aside(workspace_path, hour, call, exc)
+                return
+            # A save that fails once (the database busy) is usually saved on the next try: a debug line, not a warning
+            log.debug(f"AI call save failed — trying again in {wait} s", error=str(exc), error_type=type(exc).__name__)
+            time.sleep(wait)
+    add_kept_aside(workspace_path)
+
+
+def kept_aside_path(workspace_path: Path) -> Path:
+    return db_path(workspace_path).parent / KEPT_ASIDE_FILENAME
+
+
+def _keep_aside(workspace_path: Path, hour: str, call: UsageCall, error: BaseException) -> None:
+    """A call whose save failed every try, kept in the side file until a save works again."""
+    path = kept_aside_path(workspace_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _ASIDE_LOCK, path.open("a", encoding="utf-8") as aside:
+            aside.write(json.dumps({"hour": hour, **asdict(call)}) + "\n")
+    except OSError as exc:
+        log.error(f"❌ AI call not counted — {call.source} · {call.use or call.kind}: its save and its side file "
+                  "both failed", error=str(error), side_error=str(exc), exc_info=True)
+        return
+    log.warning(f"⚠️ AI call kept aside — its save failed: {call.source} · {call.use or call.kind}; added once a save "
+                "works again", error=str(error), error_type=type(error).__name__, cost=call.cost)
+
+
+def _read_aside(path: Path) -> list[tuple[str, UsageCall]]:
+    """The calls a side file holds. A line that can't be read (cut by a crash) is left out, with a warning."""
+    calls: list[tuple[str, UsageCall]] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            fields = json.loads(line)
+            calls.append((str(fields.pop("hour")), UsageCall(**fields)))
+        except (ValueError, KeyError, TypeError) as exc:
+            log.warning("⚠️ AI usage: a call kept aside can't be read — left out", line=number, error=str(exc))
+    return calls
+
+
+def add_kept_aside(workspace_path: Path) -> int:
+    """Add the calls kept aside to ``ai_calls``, in one transaction; how many. The file is taken first (renamed), so
+    a call kept aside meanwhile, by this process or another, waits for the next time; a failed add puts them back."""
+    path = kept_aside_path(workspace_path)
+    if not path.exists():
+        return 0
+    taking = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.adding")
+    with _ASIDE_LOCK:
+        try:
+            os.replace(path, taking)
+        except FileNotFoundError:
+            return 0  # another process took them
+    calls = _read_aside(taking)
+    try:
+        add_rows(workspace_path, calls)
+    except Exception as exc:  # the database failed again: the calls go back to the side file
+        with _ASIDE_LOCK, path.open("a", encoding="utf-8") as aside:
+            aside.write(taking.read_text(encoding="utf-8"))
+        taking.unlink()
+        log.warning("⚠️ AI usage: the calls kept aside can't be added yet — kept for the next save", calls=len(calls),
+                    error=str(exc))
+        return 0
+    taking.unlink()
+    log.info(f"✅ AI usage: {len(calls)} call(s) kept aside are counted now", calls=len(calls))
+    return len(calls)
+
+
+def _aside_usage(workspace_path: Path, profile_id: str, kinds: tuple[str, ...], day: str, hour: str) -> ProfileUsage:
+    """What the calls kept aside add to a profile's usage today and this hour (``profile_usage``)."""
+    path = kept_aside_path(workspace_path)
+    if not path.exists():
+        return ProfileUsage(0, 0.0, 0, 0.0)
+    asks = asks_hour = 0
+    cost = estimate = 0.0
+    for at, call in _read_aside(path):
+        if call.profile_id != profile_id or call.kind not in kinds or call.result == "failed" or at < day:
+            continue
+        asks += call.requests
+        asks_hour += call.requests if at == hour else 0
+        cost += call.cost
+        estimate += call.estimate
+    return ProfileUsage(asks, cost, asks_hour, estimate)
 
 
 async def record_async(workspace_path: Path, call: UsageCall) -> None:
@@ -168,10 +281,11 @@ def profile_usage(
     """
     now = now or datetime.now(UTC)
     marks = ", ".join("?" * len(kinds))
+    aside = _aside_usage(workspace_path, profile_id, kinds, hour_key(local_day_start(now)), hour_key(now))
     ensure_db(workspace_path)
     with opened(str(db_path(workspace_path))) as conn:
         today = conn.execute(
-            "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0) FROM ai_calls "
+            "SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(cost), 0.0), COALESCE(SUM(estimate), 0.0) FROM ai_calls "
             f"WHERE profile_id = ? AND hour >= ? AND result != 'failed' AND kind IN ({marks})",
             (profile_id, hour_key(local_day_start(now)), *kinds),
         ).fetchone()
@@ -180,7 +294,29 @@ def profile_usage(
             f"WHERE profile_id = ? AND hour = ? AND result != 'failed' AND kind IN ({marks})",
             (profile_id, hour_key(now), *kinds),
         ).fetchone()
-    return ProfileUsage(asks_today=int(today[0]), cost_today=float(today[1]), asks_this_hour=int(hour[0]))
+    return ProfileUsage(
+        asks_today=int(today[0]) + aside.asks_today,
+        cost_today=float(today[1]) + aside.cost_today,
+        asks_this_hour=int(hour[0]) + aside.asks_this_hour,
+        estimate_today=float(today[2]) + aside.estimate_today,
+    )
+
+
+def local_month_start(now: datetime) -> datetime:
+    """The first moment of the server's local month containing ``now``, as a UTC moment."""
+    return local_day_start(now).astimezone().replace(day=1).astimezone(UTC)
+
+
+def plan_month_worth(workspace_path: Path, provider: str, now: datetime | None = None) -> float:
+    """What a plan tool's calls of this month (the server's local month) would have cost at API prices."""
+    ensure_db(workspace_path)
+    with opened(db_path(workspace_path)) as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(estimate), 0.0) FROM ai_calls WHERE billing = 'plan' AND provider = ? AND hour >= ? "
+            "AND result != 'failed'",
+            (provider, hour_key(local_month_start(now or datetime.now(UTC)))),
+        ).fetchone()
+    return float(row[0])
 
 
 def read_rows(workspace_path: Path, start: datetime, end: datetime) -> list[dict[str, Any]]:

@@ -119,15 +119,15 @@ def test_a_call_past_its_profiles_limit_is_refused_before_the_provider(tmp_path:
     _model(tmp_path, Payer("vision")).invoke("four")
 
 
-def test_a_persons_turn_finishes_past_the_limit_and_the_work_after_it_is_checked(tmp_path: Path, monkeypatch) -> None:
+def test_a_persons_turn_is_checked_before_every_round(tmp_path: Path, monkeypatch) -> None:
     _live(monkeypatch, {"ai": {"profiles": {"main": {"label": "Main", "model": "google:gemini-3.8-flash", "max_cost_day": 0.2}}}})
     model = _model(tmp_path)
-    with spending(turn=True):
-        model.invoke("one")
-        model.invoke("two")  # the turn was checked when it started: it isn't cut in the middle
-        with spending(turn=False), pytest.raises(GateLimitReached):
-            model.invoke("the memory save after the turn")
-    assert model.calls == 2
+    with spending(source="hiro", person_id="maro"):
+        model.invoke("one")  # $0.25: past its $0.20 once it ran
+        with pytest.raises(GateLimitReached) as raised:
+            model.invoke("the next round of the same reply")
+    assert model.calls == 1
+    assert raised.value.why == "Main: its $0.2 for today is used (again after midnight)"
 
 
 def test_the_meter_adds_each_count_without_reading_the_usage_again(tmp_path: Path, monkeypatch) -> None:
@@ -213,11 +213,13 @@ def test_a_rerank_is_counted_with_the_tokens_it_processed(tmp_path: Path) -> Non
 # ── Speech to text ───────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(tmp_path: Path) -> None:
+def _gemini_stt() -> Any:
+    """A speech-to-text provider that hears "hello", counting its calls."""
     from hirocli.services.stt.provider import ModelInfo, STTProvider, TranscriptionResult
-    from hirocli.services.stt.service import STTService
 
     class _Gemini(STTProvider):
+        calls = 0
+
         @property
         def name(self) -> str:
             return "gemini"
@@ -229,16 +231,38 @@ def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(
             return [ModelInfo(model_id="gemini-stt-test", provider="gemini", display_name="Test")]
 
         async def transcribe(self, audio_bytes: bytes, *, model: str | None = None, **kwargs: object) -> TranscriptionResult:
+            self.calls += 1
             return TranscriptionResult(text="hello", usage_metadata={"audio_tokens": 50, "output_tokens": 5})
 
-    stt = STTService([_Gemini()], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    return _Gemini()
+
+
+def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(tmp_path: Path, monkeypatch) -> None:
+    from hirocli.services.stt.service import STTService
+
+    _live(monkeypatch, {})
+    stt = STTService([_gemini_stt()], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
     with spending(person_id="cp-mom"):
         assert asyncio.run(stt.transcribe("aGVsbG8=", audio_seconds=2.0)).text == "hello"
     (row,) = _rows(tmp_path)
     assert (row["kind"], row["source"], row["use_id"], row["provider"], row["model"], row["person_id"]) == (
         "transcription", "hiro", "voice_notes", "google", "gemini-stt-test", "cp-mom",
     )
-    assert (row["tokens_in"], row["tokens_out"], row["profile_id"]) == (50, 5, "")
+    assert (row["tokens_in"], row["tokens_out"], row["profile_id"]) == (50, 5, "listen")
+
+
+def test_a_voice_note_past_speech_to_texts_daily_limit_is_refused_before_the_provider(tmp_path: Path, monkeypatch) -> None:
+    from hirocli.services.stt.service import LISTEN_PAYER, STTService
+
+    _live(monkeypatch, {"llm": {"stt_max_cost_day": 0.4}})
+    provider = _gemini_stt()
+    stt = STTService([provider], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    for _ in range(2):  # $0.50 today, past its $0.40
+        gate.record(tmp_path, LISTEN_PAYER, kind="transcription", model_id="google:gemini-stt-test", cost=0.25)
+    with pytest.raises(GateLimitReached) as raised:
+        asyncio.run(stt.transcribe("aGVsbG8="))
+    assert raised.value.why == "Speech to text: its $0.4 for today is used (again after midnight)"
+    assert provider.calls == 0
 
 
 # ── A saved key and memory ───────────────────────────────────────────────────────────────────────

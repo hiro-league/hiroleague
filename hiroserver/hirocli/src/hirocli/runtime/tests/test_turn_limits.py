@@ -4,6 +4,7 @@
   without tools; it never goes silent.
 - A turn still without its reply at its time limit (``chat.turn_time_limit_s``) is stopped: the person is told, and
   the conversation's saved history stays whole for the next turn. The time stops counting once the reply is out.
+- A turn whose AI profile reaches its limit between rounds is stopped: the person reads which limit (Ground B).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
 from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED, GRAPH_RUN_COMPLETED, GRAPH_RUN_FAILED
 from hirocli.runtime.agent_graph.nodes.llm import LAST_ANSWER_FALLBACK
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
+from hirocli.services.ai_ask.gate import GateLimitReached
 from hirocli.runtime.tests.graph_fakes import (
     FakeMemory,
     echo_tool,
@@ -265,6 +267,37 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     mgr._current_preferences().chat.turn_time_limit_s = 30
     await mgr._handle_inner(_inbound("and now?"), inbound_pk=None)
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["next turn's reply"]
+
+
+class LimitedAfterOneRound(ScriptedChatModel):
+    """A model whose AI profile reaches its limit after its first round: the gate refuses the next one."""
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> Any:
+        rounds = self.__dict__.setdefault("rounds", [])
+        rounds.append(1)
+        if len(rounds) > 1:
+            raise GateLimitReached("The AI limit is used — Main: its $1 for today is used (again after midnight)",
+                                   "Main: its $1 for today is used (again after midnight)")
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_profile_reaches_its_limit_between_rounds_stops_with_the_limits_words(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    model = LimitedAfterOneRound(responses=[ai_tool_call("echo_tool", {"text": "lights"}), ai_text("never")])
+    compiled, _, graph = _build(tmp_path, model)
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
+    monkeypatch.setattr(am, "tools_offered", lambda *a: ["echo_tool"])
+
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+
+    words = "I can't answer right now: my AI limit is used (Main: its $1 for today is used (again after midnight))."
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == [words]
+    assert subscriber.payloads(GRAPH_RUN_FAILED)[-1]["code"] == "ai_limit"
+    line = _lines(caplog, "AGENT", "Turn stopped at the AI limit")
+    assert len(line) == 1 and line[0].levelno == logging.WARNING
 
 
 @pytest.mark.asyncio

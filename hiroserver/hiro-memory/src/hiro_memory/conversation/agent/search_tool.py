@@ -13,6 +13,7 @@ import time
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import words
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from hiro_memory.settings import RetrievalAgentLimits
@@ -414,7 +415,8 @@ class SearchMemoryTool:
         log.info(
             "⬇️ search_memory — agent · sub_queries=%d · q0='%s'",
             len(indexed),
-            _preview(indexed[0][1].query) if indexed else "",
+            # The query is phrased from the family's words: in the line only while the owner keeps them
+            words.shown(_preview(indexed[0][1].query)) if indexed else "",
         )
 
         sub_results = await asyncio.gather(*[self._run_one(sid=sid, q=q) for sid, q in indexed])

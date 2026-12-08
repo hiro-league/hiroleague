@@ -3,7 +3,7 @@
     "path": "version",
     "nullable": false,
     "type": "integer",
-    "default": 6,
+    "default": 7,
     "title": "Version",
     "readOnly": true
   },
@@ -32,6 +32,15 @@
     "default": null,
     "title": "Default speech-to-text model",
     "model_kind": "stt"
+  },
+  "llm.stt_max_cost_day": {
+    "path": "llm.stt_max_cost_day",
+    "nullable": false,
+    "type": "number",
+    "default": 1.0,
+    "step": 0.25,
+    "title": "Speech to text: daily limit (USD)",
+    "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight."
   },
   "llm.http_keepalive_s": {
     "path": "llm.http_keepalive_s",
@@ -1011,6 +1020,24 @@
     "min": 0,
     "max": 100
   },
+  "logs.keep_conversation_text": {
+    "path": "logs.keep_conversation_text",
+    "nullable": false,
+    "type": "boolean",
+    "default": false,
+    "title": "Keep conversation text in logs and diagnostics",
+    "description": "Off, the logs, Graph Runs and the memory traces name each message by its size; Graph Runs and Stories read its words from the chat when you open them. On, they keep the words too."
+  },
+  "logs.folder_limit_mb": {
+    "path": "logs.folder_limit_mb",
+    "nullable": false,
+    "type": "integer",
+    "default": 2048,
+    "title": "Logs folder size limit (MB)",
+    "description": "Past it, the oldest days of every part's logs are deleted first. Today's are always kept.",
+    "min": 50,
+    "max": 1000000
+  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,
@@ -1044,6 +1071,13 @@
     "nullable": false,
     "type": "object",
     "title": "Folders",
+    "preferencesSaveSkip": true
+  },
+  "ai.plans": {
+    "path": "ai.plans",
+    "nullable": false,
+    "type": "object",
+    "title": "Plans",
     "preferencesSaveSkip": true
   },
   "voice.profiles": {

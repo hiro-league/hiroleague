@@ -6,6 +6,7 @@
  */
 import type { UsageRow } from '$lib/features/ai-usage/ai-usage';
 import { apiRequest } from './client';
+import { patchPreferences } from './preferences';
 import type { AiProfile as AiProfilePrefs } from './generated/preferences.generated';
 
 export type AiProfileKind = 'api' | 'local' | 'plan';
@@ -230,9 +231,19 @@ export type PlanToolStatus = {
   models_problem: string | null;
   sign_in: PlanSignIn;
   queue_note: string;
+  price: PlanPrice;
 };
 
-/** The nightly / on-demand npm update (`services/plans/updates.UpdateState`). */
+/** A plan tool's plan (`services/plans/ops.plan_price`, Ground B phase 5): its price and worth a month
+ * (`ai.plans`), and this month's asks at API prices and at the plan's price. */
+export type PlanPrice = {
+  price_month: number | null;
+  worth_month: number | null;
+  month_api_value: number;
+  month_plan_value: number;
+};
+
+/** The weekly / on-demand npm update (`services/plans/updates.UpdateState`). */
 export type PlanUpdates = {
   folder: string;
   running: boolean;
@@ -278,6 +289,12 @@ export type LocalServerSettingsBody = {
   context?: number | null;
   batch?: number | null;
 };
+
+/** Save a plan's price and worth a month (`ai.plans.<tool>`): its calls count at that price against its profiles'
+ * daily limits. */
+export async function savePlanPrice(tool: string, priceMonth: number, worthMonth: number): Promise<void> {
+  await patchPreferences({ [`ai.plans.${tool}`]: { price_month: priceMonth, worth_month: worthMonth } });
+}
 
 export async function getPlans(fresh = false): Promise<PlansPayload> {
   return apiRequest<PlansPayload>(`/ai/plans${fresh ? '?fresh=true' : ''}`, { timeoutMs: 60_000 });

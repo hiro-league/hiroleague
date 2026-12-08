@@ -80,7 +80,10 @@ def _start_logging(workspace_path: Path, config: Config, foreground: bool) -> No
     Logger.set_level(config.log_level)
     if config.module_log_levels:
         Logger.set_module_levels(config.module_log_levels)
-    Logger.start(resolve_log_dir(workspace_path, config), name="server", service="core", console=foreground)
+    # A service has no one at its console: its output goes to a file nothing trims (the Mac's launchd log) or the
+    # journal, so only a terminal run gets the colour console; the daily files hold every line (Ground B, phase 4)
+    console = foreground and os.environ.get(ENV_SERVICE_MANAGER) in (None, "", TERMINAL_MANAGER)
+    Logger.start(resolve_log_dir(workspace_path, config), name="server", service="core", console=console)
 
 
 def _build_context(
@@ -257,6 +260,10 @@ async def _main(
     logging_foundation.watch_loop()
     # The lines the apps (and the device app) send are kept in the same folder (logs.send; services/log_store.py)
     log_store.start(ctx.log_dir)
+    # The family's words in the logs, and the folder's size, as the owner set them (Preferences › General › Logs)
+    from hirocli.runtime.log_keeping import LogKeeping
+
+    LogKeeping(ctx).start()
 
     log.info("🚀 Hiro Server starting...", workspace=workspace_name, foreground=foreground, admin=admin)
     # Before anything reads a provider key: they come from the environment when the keyring is off (a service).
@@ -425,7 +432,7 @@ async def _main(
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
         ("loop watch", run_loop_stall_sentinel()),
-        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
+        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated weekly.
         ("AI background", run_ai_background(ctx)),
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review

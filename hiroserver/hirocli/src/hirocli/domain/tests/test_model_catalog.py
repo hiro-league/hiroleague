@@ -114,6 +114,16 @@ def test_clear_cache_is_robust_when_get_model_catalog_is_monkeypatched(
     clear_model_catalog_cache()
 
 
+def test_every_embedding_model_says_its_real_vector_size() -> None:
+    """A store is made for the size the catalog says: Gemini's once said 768 and its vectors came back 3072 long."""
+    catalog = reload_model_catalog()
+    sized = {m.id: m.embedding_dimensions for m in catalog.list_models() if m.supports_kind("embedding")}
+    assert all(sized.values()), sized
+    assert sized["google:gemini-embedding-001"] == 3072
+    assert sized["ollama:nomic-embed-text"] == 768
+    assert sized["openai:text-embedding-3-small"] == 1536
+
+
 def test_reload_model_catalog_refreshes_process_cache() -> None:
     """``reload_model_catalog`` must clear LRU cache so a new singleton is loaded."""
     first = get_model_catalog()

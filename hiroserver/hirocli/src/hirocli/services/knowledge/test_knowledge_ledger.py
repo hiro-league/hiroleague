@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ from hiro_memory.ledger import (
     LedgerSink,
     RunAccumulator,
     current_run,
+    read_ledger_rows,
 )
 from hiro_memory.knowledge.agent import KnowledgeAgentGraph
 from hiro_memory.ledger.node_group import LedgerSinkRef
@@ -35,16 +35,8 @@ def _setup_logger() -> None:
     LedgerSink._opened.clear()
 
 
-def _graph_log_path(workspace: Path) -> Path:
-    return workspace / "logs" / "graph.log"
-
-
 def _read_rows(workspace: Path) -> list[dict[str, str]]:
-    path = _graph_log_path(workspace)
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8", newline="") as fh:
-        return list(csv.DictReader(fh))
+    return read_ledger_rows(workspace / "logs")
 
 
 class FakeRetrievalService:

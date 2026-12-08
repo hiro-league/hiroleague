@@ -164,6 +164,8 @@ class ModelSpec(BaseModel):
     )
     model_class: str | None = None
     context_window: int | None = None
+    # An embedding model's vector size (its own full size), sent to its provider with each call.
+    embedding_dimensions: int | None = None
     modalities: list[str] = Field(default_factory=list)
     features: list[str] = Field(default_factory=list)
     # Effort / thinking-level values this model actually accepts, in the vendor's own words:
@@ -347,7 +349,7 @@ class ModelCatalog:
     def pricing_version(self) -> str:
         """Stable fingerprint for repricing rows: ``{catalog_version}:{hash12}``.
 
-        Written to ``graph.log`` as a single CSV cell (colon is intentional, not a parse bug):
+        Written to the run ledger (``graph-<day>.csv``) as a single CSV cell (colon is intentional, not a parse bug):
         catalog YAML ``catalog_version`` plus the first 12 hex chars of SHA-256 over sorted model
         ``id`` + ``pricing`` payloads.
         """

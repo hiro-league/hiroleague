@@ -35,7 +35,7 @@ export type AiProviderOption = {
 };
 
 export type AiProfileBudget = {
-  /** API: USD a day (null = no limit). */
+  /** USD a day, every profile (a plan's calls at its plan's price); null only while it is being typed. */
   costPerDay: number | null;
   /** Plan tools and local: questions an hour (null = no limit). */
   perHour: number | null;

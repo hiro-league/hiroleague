@@ -177,7 +177,7 @@ def environment(workspace_path: Path, kind: PlanKind) -> dict[str, str]:
         {
             kind.home_var: str(tool_home(workspace_path, kind)),
             "NO_COLOR": "1",
-            # One way of updating: the core's nightly npm run (updates.py), not the tools' own updaters.
+            # One way of updating: the core's weekly npm run (updates.py), not the tools' own updaters.
             "DISABLE_AUTOUPDATER": "1",
             "PYTHONIOENCODING": "utf-8",  # for the fake tools in the tests
         }
@@ -198,7 +198,7 @@ def run(
     """Run the tool once and wait (blocks: call from a thread). ``stdin``: text for its input (a prompt: no
     quoting through npm's .cmd on Windows, and not in the process list), else its input is closed. At the
     time limit the tool and whatever it started are ended."""
-    # Fix: the nightly update removed the tools for the minutes npm ran, and asks then found none. A run now
+    # Fix: the update removed the tools for the minutes npm ran, and asks then found none. A run now
     # holds the tools (in_use), and the update puts its new copy in place only while none runs.
     in_use.enter(workspace_path, kind)
     try:

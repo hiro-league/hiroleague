@@ -64,6 +64,26 @@ def test_graph_index_marker_roundtrip(tmp_path: Path) -> None:
     assert not is_graph_indexed(tmp_path)
 
 
+def test_an_indexed_graph_keeps_the_width_its_vectors_are_stored_with(tmp_path: Path) -> None:
+    from hiro_memory.graph.graph_index_marker import graph_index_marker_path, indexed_width
+
+    from hirocli.services.knowledge.graph_factory import kept_graph_width
+
+    gemini = "google:gemini-embedding-001"
+    assert kept_graph_width(tmp_path, gemini) is None  # not indexed: the embedder's own width
+    mark_graph_indexed(tmp_path, 3072)
+    assert indexed_width(tmp_path) == 3072 and kept_graph_width(tmp_path, gemini) == 3072
+    # A graph indexed before the catalog said each model's size: its marker says 1, and Gemini's vectors were cut
+    # to 768 then. It keeps 768, and its next ingest writes it in the marker.
+    graph_index_marker_path(tmp_path).write_text("1", encoding="utf-8")
+    assert kept_graph_width(tmp_path, gemini) == 768
+    assert kept_graph_width(tmp_path, "openai:text-embedding-3-small") is None  # its own width then and now
+    mark_graph_indexed(tmp_path, 768)
+    assert indexed_width(tmp_path) == 768
+    mark_graph_indexed(tmp_path, 3072)  # never changed once written
+    assert indexed_width(tmp_path) == 768
+
+
 def test_graph_has_data_false_without_db(tmp_path: Path) -> None:
     import asyncio
 

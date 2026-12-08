@@ -4,12 +4,11 @@ At the ``ledger`` observability tier the graphiti fact-search renders as its sin
 node plus (when a catalogued cross-encoder ran) ONE priced ``rerank`` roll-up child carrying the
 model + processed tokens. RRF/MMR / local rerankers add no child. The deep per-stage breakdown
 lives only in the ``trace`` sidecar (not exercised here). We open a real ``LedgerEntry``, flush,
-write rows, and read ``logs/graph.log``. No graphiti, no network. (docs §12.2)
+write rows, and read the run ledger (``logs/graph-<day>.csv``). No graphiti, no network. (docs §12.2)
 """
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,7 @@ from hiro_memory.graph.graphiti_search import GraphitiExpansion, RankedFact
 from hiro_memory.graph.ledger_tracer import RerankUsage
 from hiro_memory.graph.retrieval_ledger import flush_graph_expand
 
-from hiro_memory.ledger import LedgerSink
+from hiro_memory.ledger import LedgerSink, read_ledger_rows
 
 from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
 
@@ -56,8 +55,7 @@ def _flush_and_read(
     entry = sink.open_entry(_GE, {}, None, captures=frozenset({"decision"}))
     flush_graph_expand(entry, _expansion(), rerank_usage=rerank_usage)
     sink.write_rows(entry.rows(include_parent=True))
-    with (tmp_path / "logs" / "graph.log").open(encoding="utf-8") as fh:
-        rows = list(csv.DictReader(fh))
+    rows = read_ledger_rows(tmp_path / "logs")
     return {r["node"]: r for r in rows if r["row_kind"] == "node"}
 
 

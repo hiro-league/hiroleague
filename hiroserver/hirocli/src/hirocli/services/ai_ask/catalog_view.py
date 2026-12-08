@@ -32,13 +32,9 @@ from ..ai_usage.store import ProfileUsage, profile_usage
 
 def budget_hint(profile: AiProfile, kind: str) -> str:
     """The profile's limits in words: "$1 a day · 2 at once"."""
-    parts: list[str] = []
-    if kind == "api" and profile.max_cost_day is not None:
-        parts.append(f"${profile.max_cost_day:g} a day")
+    parts = [f"${profile.max_cost_day:g} a day"]
     if kind in ("plan", "local") and profile.max_per_hour is not None:
         parts.append(f"{profile.max_per_hour} an hour")
-    if not parts:
-        parts.append("no limit")
     if profile.at_once > 1:
         parts.append(f"{profile.at_once} at once")
     return " · ".join(parts)
@@ -85,7 +81,8 @@ def profile_rows(
                 "budget_hint": budget_hint(profile, kind),
                 "today": {
                     "asks": used.asks_today,
-                    "cost": round(used.cost_today, 6),
+                    # Real dollars: a plan's calls at its plan's price, as the daily limit reads them
+                    "cost": round(used.spent_today(prefs.ai.plan_ratio(profile.model)), 6),
                     "this_hour": used.asks_this_hour,
                 },
                 "fallback": profile.fallback,

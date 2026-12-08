@@ -4,8 +4,8 @@ Every TICK seconds:
 
 - unloads the local models the core loaded once idle for their server's minutes (local_servers.py);
 - tidies plan tool sign-ins (notes how ended ones ended, stops ones not finished in 15 minutes);
-- every UPDATE_CHECK_EVERY, runs the plan tools' nightly npm update when it is due (after 4 AM local, once
-  a day) in a workspace that uses plan tools (services/plans/updates.py) — a quiet hour, in a thread.
+- every UPDATE_CHECK_EVERY, runs the plan tools' weekly npm update when it is due (from 4 AM local, a week
+  after the last run) in a workspace that uses plan tools (services/plans/updates.py) — a quiet hour, in a thread.
 
 Errors are logged and the loop goes on: it never stops the rest of the core.
 """
@@ -56,9 +56,9 @@ async def run_ai_background(ctx: ServerContext) -> None:
                 next_update_check = time.monotonic() + UPDATE_CHECK_EVERY
                 uses_plans = any(p.model.split(":", 1)[0] in AI_PLAN_PROVIDERS for p in prefs.ai.profiles.values())
                 try:
-                    if await asyncio.to_thread(updater.nightly_due, ctx.workspace_path, uses_plans=uses_plans):
+                    if await asyncio.to_thread(updater.update_due, ctx.workspace_path, uses_plans=uses_plans):
                         updater.update(ctx.workspace_path, background=True)
                 except Exception as exc:
-                    log.error("❌ Plan tools nightly update check failed", error=str(exc), exc_info=True)
+                    log.error("❌ Plan tools weekly update check failed", error=str(exc), exc_info=True)
     finally:
         signins.stop_all()  # a running sign-in's program ends with the server

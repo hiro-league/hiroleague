@@ -5,6 +5,7 @@
 export type PreferencePath =
   | 'ai.folders'
   | 'ai.local_servers'
+  | 'ai.plans'
   | 'ai.profiles'
   | 'ai.uses'
   | 'channels.restart_first_s'
@@ -79,7 +80,10 @@ export type PreferencePath =
   | 'llm.http_keepalive_s'
   | 'llm.max_retries'
   | 'llm.request_timeout_s'
+  | 'llm.stt_max_cost_day'
   | 'llm.vision_profile'
+  | 'logs.folder_limit_mb'
+  | 'logs.keep_conversation_text'
   | 'media.input.file'
   | 'media.input.image'
   | 'media.input.video'

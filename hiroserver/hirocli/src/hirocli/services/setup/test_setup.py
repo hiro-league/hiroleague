@@ -71,6 +71,19 @@ def test_a_fresh_workspace_has_its_two_needed_items_open(ctx: Context) -> None:
     assert items["name"].done  # the core has a name as shipped
 
 
+def test_spoken_replies_are_done_only_with_a_voice_picked_and_its_providers_key(ctx: Context) -> None:
+    from hirocli.domain.preferences import save_preferences
+    from hirocli.domain.preferences.models_voice import VoiceProfile
+
+    prefs = load_preferences(ctx.path)
+    prefs.voice.profiles["hiro"] = VoiceProfile(label="Hiro", model="google:gemini-3.8-flash-tts", voice="kore")
+    prefs.voice.hiro_profile = "hiro"
+    save_preferences(ctx.path, prefs)
+    assert not by_id(ctx)["voice"].done  # picked, but no Google key: no reply is ever spoken
+    core_items.CredentialStore(ctx.path, ctx.workspace_id).set_api_key("google", GOOD_KEY)
+    assert by_id(ctx)["voice"].done
+
+
 def test_reading_never_calls_out(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
     def no_call(*_a: object, **_k: object) -> None:
         raise AssertionError("an item's done is read from what is stored")
