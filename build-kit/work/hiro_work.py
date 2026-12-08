@@ -1990,10 +1990,12 @@ def servers(env: int) -> dict[str, Server]:
         # The device web app (device chat's Flutter app), only when named: `up <env> device-web`. It pairs with the
         # environment's own gateway (ws://127.0.0.1:7N17, the address the admin's pairing code gives). Its generated
         # code (freezed, riverpod, drift) is out of git, so the code generator runs first (quick once it has run).
+        # Flutter's web hot reload mode (on by default) starts the app only for the first page that connects to
+        # the web-server device: every later load or tab stays white. Turned off, every load starts the app.
         "device-web": Server("device-web", core / "device_apps",
                              "flutter.bat pub get && dart.bat run build_runner build --delete-conflicting-outputs && "
                              f"flutter.bat run -d web-server --web-hostname 127.0.0.1 --web-port {p['device-web']} "
-                             "--dart-define=HIRO_ENV=dev", p["device-web"]),
+                             "--no-web-experimental-hot-reload --dart-define=HIRO_ENV=dev", p["device-web"]),
     }
     if env:  # the provider keys in the PC's environment, blanked unless the task asks for AI (data.py)
         out["core"].env[switches.ENV] = str(data_dir(env) / switches.FILE)
