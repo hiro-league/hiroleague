@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
-from hiro_commons.logging_foundation import story
+from hiro_commons.logging_foundation import story, words
 from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
 from ...domain import mind_records
@@ -383,7 +383,9 @@ class ReminderKeeper:
             return
         name = await asyncio.to_thread(person_name, path, first.user_id)
         why = str(event.carries[WHY])
-        titles = ", ".join(r.title for r, _ in items)
+        # A reminder's title is the family's words: in the story's title only while the owner keeps them (Ground B, phase 4)
+        titles = (", ".join(r.title for r, _ in items) if words.kept()
+                  else f"{len(items)} reminder" + ("s" if len(items) > 1 else ""))
         if len(items) > 1:
             log.info(f"Reminders: {len(items)} reminders at one moment for {name} — one message",
                      reminder_ids=[r.id for r, _ in items], event_kind=kind.name)

@@ -15,5 +15,5 @@ from hirocli.domain.model_catalog import get_model_catalog
 
 
 def workspace_ledger_sink(workspace_path: Path) -> LedgerSink:
-    """A ledger for ``<workspace>/logs/graph.log`` that prices every row."""
+    """A ledger for ``<workspace>/logs/graph-<YYYY-MM-DD>.csv`` that prices every row."""
     return LedgerSink(workspace_path, catalog_loader=get_model_catalog)

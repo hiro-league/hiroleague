@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,8 @@ from hiro_memory.ledger import (
     current_run,
     current_substep,
     graph_logged,
+    ledger_files,
+    read_ledger_rows,
 )
 from hiro_memory.ledger.pricing import price_row
 
@@ -460,10 +461,8 @@ def _state(inbound_id: str) -> dict[str, Any]:
 
 
 def _rows(tmp_path: Path) -> list[dict[str, str]]:
-    path = tmp_path / "logs" / "graph.log"
-    assert path.exists()
-    with path.open(encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+    assert ledger_files(tmp_path / "logs")
+    return read_ledger_rows(tmp_path / "logs")
 
 
 @pytest.mark.asyncio

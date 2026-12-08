@@ -79,6 +79,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     channels: { ...DEFAULT_CHANNELS },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
+    logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).

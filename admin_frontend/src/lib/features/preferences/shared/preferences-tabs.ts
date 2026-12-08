@@ -156,6 +156,8 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   { prefix: 'reminders', tab: 'reminders' },
   // The owner's switches for whole features (reminders first) open the General tab
   { prefix: 'features', tab: 'models' },
+  // Ground B, phase 4: whether the family's words stay in the logs, and the logs folder's size (General → Logs)
+  { prefix: 'logs', tab: 'models' },
   { prefix: 'reminders.agent_profile', tab: 'agent' },
   { prefix: 'reminders.agent_prompt', tab: 'agent' },
   { prefix: 'reminders.note_prompt', tab: 'agent' },

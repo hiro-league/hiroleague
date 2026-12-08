@@ -20,7 +20,8 @@ Only the Stable parts of OpenTelemetry are used: its log data model's field name
 OpenTelemetry package is needed for that.
 
 A field whose name says it holds a secret (a password, a token, a key, a cookie) is written as "[hidden]": no secret
-in a line, even when a caller passes one by mistake.
+in a line, even when a caller passes one by mistake. A field named for a person's words is written as its size unless
+the process keeps the words (words.py).
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
+
+from . import words
 
 # The attributes every LogRecord has; anything else on a record came from `extra=` and is one of the line's fields.
 _RECORD_KEYS = frozenset(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"message", "asctime", "taskName"}
@@ -92,7 +95,7 @@ def fields_of(record: logging.LogRecord) -> dict[str, Any]:
     for key, v in record.__dict__.items():
         if key not in _RECORD_KEYS and key not in _OURS and not key.startswith("_"):
             found[key] = v
-    return hide_secrets(found)
+    return words.hide_words(hide_secrets(found))
 
 
 def hide_secrets(fields: dict[str, Any]) -> dict[str, Any]:

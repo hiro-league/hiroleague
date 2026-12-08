@@ -171,6 +171,10 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "most_unanswered": 3,
     "most_spent": 0.2
   },
+  "logs": {
+    "keep_conversation_text": false,
+    "folder_limit_mb": 2048
+  },
   "image_profiles": {
     "image_playground": {
       "label": "Playground",

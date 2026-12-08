@@ -80,6 +80,8 @@ export type PreferencePath =
   | 'llm.max_retries'
   | 'llm.request_timeout_s'
   | 'llm.vision_profile'
+  | 'logs.folder_limit_mb'
+  | 'logs.keep_conversation_text'
   | 'media.input.file'
   | 'media.input.image'
   | 'media.input.video'
