@@ -59,7 +59,8 @@ function makeDraft(): WorkspacePreferences {
           max_episode_chars: 300,
           max_summary_chars: 400
         }
-      }
+      },
+      person: { profile: null, prompt: '', extraction_turns: 3, short_term_size: 30, new_items_per_run: 5 }
     },
     knowledge: {
       ...DEFAULT_KNOWLEDGE,

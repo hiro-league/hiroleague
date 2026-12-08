@@ -1,0 +1,244 @@
+"""The two memories Hiro keeps of a person (Hiro Row 1 - Mind B): About you and short-term memory.
+
+- An item's life is settled by its dates: live, outcome not known once its own date passed, expired once the day it
+  stops mattering passed, closed when the person says so. A new date makes it live again.
+- Each edit memory extraction returns is applied, or left out with its reason while the others are applied.
+- A changed item is the same item, and the day it was last spoken of is set by code.
+- A closed or expired item is never read back, and the sweep removes it.
+- A person's short-term memory is held to its size: the longest not spoken of leave first, the lightest among equals.
+- A person's memories are their own: another person, or another character, reads none of them.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from hiro_commons.sqlite import opened
+
+from hirocli.domain import person_memory as pm
+from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
+from hirocli.domain.memory_ingest_cursor import get_read_to
+from hirocli.domain.person_memory import Edits, FactEdit, Item, ItemEdit
+
+TODAY = "2026-12-06"
+HIRO = "hiro"
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Path:
+    ensure_data_db(tmp_path)
+    return tmp_path
+
+
+def _apply(ws: Path, edits: Edits, *, day: str = TODAY, today: str = TODAY, size: int = 30, most_new: int = 5,
+           user: int | None = None, character: str = HIRO, **kw) -> list[dict[str, str]]:
+    return pm.apply(ws, user or get_default_user_id(ws), character, edits, day=day, today=today, size=size,
+                    most_new=most_new, **kw)
+
+
+def _item(what: str = "blood test results", **kw) -> ItemEdit:
+    return ItemEdit(**{"kind": "coming", "what": what, "matters_until": "2026-12-12", **kw})
+
+
+def _items(ws: Path, today: str = TODAY) -> list[Item]:
+    return pm.items(ws, get_default_user_id(ws), HIRO, today)
+
+
+def _kinds(done: list[dict[str, str]]) -> list[str]:
+    return [d["kind"] for d in done]
+
+
+# -- an item's life ----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("closed", "own", "until", "today", "state"), [
+    (False, "", "2026-12-12", "2026-12-06", pm.LIVE),
+    (False, "2026-12-08", "2026-12-12", "2026-12-08", pm.LIVE),  # its own day itself: still coming
+    (False, "2026-12-08", "2026-12-12", "2026-12-09", pm.OUTCOME_NOT_KNOWN),
+    (False, "2026-12-08", "2026-12-12", "2026-12-12", pm.OUTCOME_NOT_KNOWN),  # the last day it matters
+    (False, "2026-12-08", "2026-12-12", "2026-12-13", pm.EXPIRED),
+    (False, "", "2026-12-12", "2026-12-13", pm.EXPIRED),
+    (True, "2026-12-08", "2026-12-12", "2026-12-06", pm.CLOSED),
+    (True, "", "2026-12-12", "2026-12-20", pm.CLOSED),
+])
+def test_an_items_state_follows_its_dates(closed: bool, own: str, until: str, today: str, state: str) -> None:
+    assert pm.state_of(closed=closed, own_date=own, matters_until=until, today=today) == state
+
+
+def test_an_item_goes_through_its_life(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item(own_date="2026-12-08")]))
+    assert [i.state for i in _items(ws, "2026-12-08")] == [pm.LIVE]
+    # Its own date passes: the outcome isn't known, and it is still read
+    waiting = _items(ws, "2026-12-09")
+    assert [i.state for i in waiting] == [pm.OUTCOME_NOT_KNOWN]
+    # The person gives it a new date: the same item, live again
+    done = _apply(ws, Edits(items=[_item(id=waiting[0].id, own_date="2026-12-11", matters_until="2026-12-14")]),
+                  day="2026-12-09", today="2026-12-09")
+    assert _kinds(done) == [pm.ITEM_CHANGED]
+    again = _items(ws, "2026-12-09")
+    assert [(i.id, i.state, i.own_date) for i in again] == [(waiting[0].id, pm.LIVE, "2026-12-11")]
+    # The day it stops mattering passes: it is gone from what is read
+    assert _items(ws, "2026-12-15") == []
+
+
+def test_an_item_whose_outcome_isnt_known_closes_when_the_person_tells_how_it_went(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item(own_date="2026-12-08")]))
+    item = _items(ws, "2026-12-09")[0]
+    done = _apply(ws, Edits(closed_items=[item.id], items=[
+        ItemEdit(kind="happened", what="the blood test came back fine", matters_until="2026-12-11")]),
+        day="2026-12-09", today="2026-12-09")
+    assert sorted(_kinds(done)) == [pm.ITEM_ADDED, pm.ITEM_CLOSED]
+    assert [i.what for i in _items(ws, "2026-12-09")] == ["the blood test came back fine"]
+
+
+def test_a_changed_item_is_the_same_item_and_code_sets_when_it_was_last_spoken_of(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("job interview on Tuesday", own_date="2026-12-08", weight="normal")]),
+           day="2026-12-04", today="2026-12-04")
+    first = _items(ws)[0]
+    assert (first.said_on, first.last_spoken_of) == ("2026-12-04", "2026-12-04")
+    done = _apply(ws, Edits(items=[_item("job interview, moved to Thursday", id=first.id, own_date="2026-12-10",
+                                         weight="major", matters_until="2026-12-14")]))
+    assert done[0]["kind"] == pm.ITEM_CHANGED and "Tuesday" in done[0]["before"]
+    changed = _items(ws)
+    assert len(changed) == 1 and changed[0].id == first.id
+    assert (changed[0].own_date, changed[0].weight, changed[0].matters_until) == ("2026-12-10", "major", "2026-12-14")
+    assert (changed[0].said_on, changed[0].last_spoken_of) == ("2026-12-04", TODAY)
+
+
+def test_a_closed_or_expired_item_is_never_read_back_and_the_sweep_removes_it(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("dinner at Sara's parents", matters_until="2026-12-07"),
+                            _item("the car's service"), _item("the school play")]))
+    over = next(i for i in _items(ws) if i.what == "the car's service")
+    assert _kinds(_apply(ws, Edits(closed_items=[over.id]))) == [pm.ITEM_CLOSED]
+    assert [i.what for i in _items(ws, "2026-12-08")] == ["the school play"]  # one closed, one past its day
+    with opened(data_db_path(ws)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM short_term_items").fetchone()[0] == 3  # kept until the sweep
+    assert pm.sweep(ws, "2026-12-08") == 2
+    with opened(data_db_path(ws)) as conn:
+        assert [r[0] for r in conn.execute("SELECT what FROM short_term_items")] == ["the school play"]
+    assert pm.sweep(ws, "2026-12-08") == 0
+
+
+# -- the size --------------------------------------------------------------------------------------------------------
+
+
+def _held(id_: int, spoken: str, weight: str = "normal") -> Item:
+    return Item(id=id_, kind="going_on", what=f"item {id_}", weight=weight, last_spoken_of=spoken,  # type: ignore[arg-type]
+                matters_until="2027-01-01")
+
+
+def test_past_its_size_the_longest_not_spoken_of_leave_first_the_lightest_among_equals() -> None:
+    held = [_held(1, "2026-12-01", "major"), _held(2, "2026-12-05"), _held(3, "2026-12-03", "major"),
+            _held(4, "2026-12-03", "minor"), _held(5, "2026-12-06", "minor")]
+    assert pm.leaving(held, 5) == []
+    assert [i.id for i in pm.leaving(held, 4)] == [1]  # the longest not spoken of, whatever it weighs
+    assert [i.id for i in pm.leaving(held, 2)] == [1, 4, 3]  # of one day, the lightest first
+
+
+def test_a_persons_short_term_memory_is_held_to_its_size(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("an old worry")]), day="2026-12-01", today="2026-12-01")
+    _apply(ws, Edits(items=[_item("the trip")]), day="2026-12-03", today="2026-12-03")
+    done = _apply(ws, Edits(items=[_item("the exam")]), size=2)
+    assert _kinds(done) == [pm.ITEM_ADDED, pm.ITEM_LEFT] and done[1]["what"] == "an old worry"
+    assert [i.what for i in _items(ws)] == ["the exam", "the trip"]
+
+
+def test_an_item_past_its_day_doesnt_count_toward_the_size(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("last week's party", matters_until="2026-12-02")]),
+           day="2026-12-01", today="2026-12-01")
+    _apply(ws, Edits(items=[_item("the trip")]), day="2026-12-03", today="2026-12-03")
+    done = _apply(ws, Edits(items=[_item("the exam")]), size=2)
+    assert _kinds(done) == [pm.ITEM_ADDED]
+    assert [i.what for i in _items(ws)] == ["the exam", "the trip"]
+
+
+def test_one_runs_new_items_are_capped_and_the_heaviest_are_kept(ws: Path) -> None:
+    done = _apply(ws, Edits(items=[_item("a haircut", weight="minor"), _item("the operation", weight="major"),
+                                   _item("dinner with friends", weight="normal")]), most_new=2)
+    assert _kinds(done) == [pm.NOT_APPLIED, pm.ITEM_ADDED, pm.ITEM_ADDED]
+    assert "2 new items" in done[0]["why"]
+    assert sorted(i.what for i in _items(ws)) == ["dinner with friends", "the operation"]
+
+
+# -- facts -----------------------------------------------------------------------------------------------------------
+
+
+def _about(ws: Path, character: str = HIRO) -> dict[str, list[str]]:
+    return {g.name: [f.fact for f in g.facts] for g in pm.about(ws, get_default_user_id(ws), character)}
+
+
+def test_a_fact_is_added_under_a_group_that_fits_or_a_new_one(ws: Path) -> None:
+    done = _apply(ws, Edits(facts=[FactEdit(group="Work", fact="his own software projects"),
+                                   FactEdit(group="Family", fact="married to Sara"),
+                                   FactEdit(group="work", fact="works from home")]))
+    assert _kinds(done) == [pm.FACT_ADDED] * 3
+    assert _about(ws) == {"Work": ["his own software projects", "works from home"], "Family": ["married to Sara"]}
+
+
+def test_a_fact_is_changed_in_place_and_a_group_left_empty_goes(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Home", fact="lives in Cairo")]))
+    fact = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
+    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, group="Places", fact="lives in Alexandria")]))
+    assert done[0]["kind"] == pm.FACT_CHANGED and done[0]["before"] == "Home: lives in Cairo"
+    assert _about(ws) == {"Places": ["lives in Alexandria"]}
+    assert pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0].id == fact.id
+
+
+def test_a_fact_already_known_isnt_added_twice(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Family", fact="Two kids")]))
+    done = _apply(ws, Edits(facts=[FactEdit(group="family", fact="two kids")]))
+    assert _kinds(done) == [pm.NOT_APPLIED] and done[0]["why"] == "already known"
+    assert _about(ws) == {"Family": ["Two kids"]}
+
+
+# -- edits that can't be applied -------------------------------------------------------------------------------------
+
+
+def test_an_edit_that_cant_be_applied_is_left_out_and_the_others_are_applied(ws: Path) -> None:
+    done = _apply(ws, Edits(
+        facts=[FactEdit(id=999, group="Work", fact="a fact of nobody's"), FactEdit(group="Work", fact="a real one")],
+        items=[_item("no day", matters_until="soon"), _item("a wrong own day", own_date="Thursday"),
+               _item("already over", matters_until="2026-12-01"), _item("no such item", id=999),
+               _item("a real item")],
+        closed_items=[999]))
+    assert _kinds(done) == [pm.NOT_APPLIED, pm.FACT_ADDED, pm.NOT_APPLIED, pm.NOT_APPLIED, pm.NOT_APPLIED,
+                            pm.NOT_APPLIED, pm.ITEM_ADDED, pm.NOT_APPLIED]
+    assert all(d["why"] for d in done if d["kind"] == pm.NOT_APPLIED)
+    assert _about(ws) == {"Work": ["a real one"]}
+    assert [i.what for i in _items(ws)] == ["a real item"]
+
+
+def test_an_item_matters_at_least_until_its_own_day(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item(own_date="2026-12-20", matters_until="2026-12-10")]))
+    assert _items(ws)[0].matters_until == "2026-12-20"
+
+
+# -- whose they are ----------------------------------------------------------------------------------------------------
+
+
+def test_a_persons_memories_are_their_own(ws: Path) -> None:
+    owner = get_default_user_id(ws)
+    with opened(data_db_path(ws)) as conn:
+        other = conn.execute("INSERT INTO users (name, created_at, person_id) VALUES ('person:p2', '', 'p2')").lastrowid
+        conn.commit()
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")], items=[_item("the school trip")]))
+    assert pm.about(ws, other, HIRO) == [] and pm.items(ws, other, HIRO, TODAY) == []
+    assert pm.about(ws, owner, "another-character") == [] and pm.items(ws, owner, "another-character", TODAY) == []
+    # Another person's edit can't reach them by their ids
+    fact = pm.about(ws, owner, HIRO)[0].facts[0]
+    item = pm.items(ws, owner, HIRO, TODAY)[0]
+    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, group="Work", fact="changed")],
+                            items=[_item("changed", id=item.id)], closed_items=[item.id]), user=other)
+    assert _kinds(done) == [pm.NOT_APPLIED] * 3
+    assert _about(ws) == {"Work": ["a teacher"]} and [i.what for i in _items(ws)] == ["the school trip"]
+
+
+# -- the bookmark ------------------------------------------------------------------------------------------------------
+
+
+def test_the_bookmark_moves_with_the_edits(ws: Path) -> None:
+    assert get_read_to(ws, 1) is None
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")]),
+           bookmark=pm.Bookmark(1, "u7", "2026-12-06T10:00:00Z"))
+    assert get_read_to(ws, 1) == {"last_read_id": "u7", "last_read_at": "2026-12-06T10:00:00Z"}

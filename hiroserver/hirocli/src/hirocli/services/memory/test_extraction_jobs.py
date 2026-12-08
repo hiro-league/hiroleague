@@ -1,0 +1,366 @@
+"""Memory extraction as a job (Hiro Row 1 - Mind B): the one writer of About you and short-term memory.
+
+- A turn sets its conversation's job: due now once enough exchanges wait, else for when the conversation is quiet.
+- A run reads the exchanges past the bookmark, applies the edits and moves the bookmark, and keeps the run.
+- A failed AI call leaves the bookmark: the next run reads the same exchanges; on the last try they are passed over.
+- No model to run now, an AI limit used, or memory switched off asks for a later time: no failure counted.
+- A conversation's older history isn't read: its first bookmark is set just before the turn that sets it.
+- The run is the story core.memory_extraction, titled with the person and what it changed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from hiro_commons.logging_foundation.line import ATTRIBUTES
+from hiro_commons.sqlite import opened
+from hiro_commons.timestamps import utc_iso, utc_now
+
+from hirocli.domain import person_memory as pm
+from hirocli.domain import wake_ups
+from hirocli.domain.conversation_channel import create_channel, delete_channel
+from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
+from hirocli.domain.memory_ingest_cursor import SWEEP_PURPOSE, get_read_to, save_purpose
+from hirocli.domain.message_store import _sync_save
+from hirocli.domain.person_memory import Edits, FactEdit, ItemEdit
+from hirocli.runtime.scheduler import JobFailed, JobRun, Later
+from hirocli.services.memory import extraction, extraction_jobs
+from hirocli.services.memory.extraction import ExtractionError
+from hirocli.services.memory.extraction_jobs import ALLOWED, LIMIT_WAIT, OFF_WAIT, PART, MemoryExtractions, to_read
+
+CHARACTER = "agent-a"
+
+
+class _FakeModel:
+    """Memory extraction's model: answers each call with the next scripted answer (or raises it), and keeps what it
+    was sent."""
+
+    def __init__(self) -> None:
+        self.answers: list[Any] = []
+        self.sent: list[str] = []
+
+    async def ainvoke(self, messages: list[Any]) -> Any:
+        self.sent.append(messages[-1].content)
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return {"raw": None, "parsed": answer, "parsing_error": None}
+
+
+@pytest.fixture
+def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    ensure_data_db(tmp_path)
+    prefs = SimpleNamespace(current=SimpleNamespace(memory=SimpleNamespace(person=SimpleNamespace(prompt="PROMPT"))))
+    monkeypatch.setattr("hirocli.runtime.preferences_runtime.preferences_runtime_for", lambda _path: prefs)
+    return tmp_path
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> _FakeModel:
+    fake = _FakeModel()
+    monkeypatch.setattr(extraction, "_model", lambda _path: (fake, "fake:model", ""))
+    return fake
+
+
+def _prefs(*, enabled: bool = True, remembering: bool = True, turns: int = 2, size: int = 30) -> SimpleNamespace:
+    return SimpleNamespace(memory=SimpleNamespace(
+        enabled=enabled, user_name="Misho",
+        extraction=SimpleNamespace(enabled=remembering, idle_flush_hours=12),
+        person=SimpleNamespace(extraction_turns=turns, short_term_size=size, new_items_per_run=5)))
+
+
+def _at(minutes_ago: float) -> str:
+    return utc_iso(utc_now() - timedelta(minutes=minutes_ago))
+
+
+def _exchange(ws: Path, cid: int, n: int, said: str, *, minutes_ago: float, answered: bool = True) -> str:
+    """One exchange of a conversation: the person's message ``u<cid>-<n>`` and, when answered, Hiro's reply."""
+    uid = f"u{cid}-{n}"
+    _sync_save(ws, external_id=uid, channel_id=cid, user_id=None, sender_type="user", sender_id="x",
+               content_type="text", body=said, metadata=None, created_at=_at(minutes_ago))
+    if answered:
+        _sync_save(ws, external_id=f"a{cid}-{n}", channel_id=cid, user_id=None, sender_type="agent", sender_id="x",
+                   content_type="text", body="I see.", metadata={"in_reply_to": uid}, created_at=_at(minutes_ago - 0.1))
+    return uid
+
+
+def _conversation(ws: Path, name: str = "Kitchen") -> int:
+    return create_channel(ws, name=name, character_id=CHARACTER).id
+
+
+def _turn(ws: Path, cid: int, message_id: str, prefs: SimpleNamespace | None = None) -> None:
+    extraction_jobs.after_turn(ws, cid, (prefs or _prefs()).memory, message_id=message_id)
+
+
+def _job(ws: Path, cid: int) -> wake_ups.Job:
+    job = wake_ups.get(ws, PART, save_purpose(cid))
+    assert job is not None
+    return job
+
+
+def _run(ws: Path, cid: int, prefs: SimpleNamespace | None = None) -> Later | None:
+    part = MemoryExtractions(ws, lambda: prefs or _prefs())
+    return asyncio.run(part.run(JobRun(ws, _job(ws, cid))))
+
+
+def _two_exchanges(ws: Path) -> int:
+    """A conversation with two exchanges past its bookmark, its job due now."""
+    cid = _conversation(ws)
+    first = _exchange(ws, cid, 1, "I work on my own software projects", minutes_ago=10)
+    _turn(ws, cid, first)
+    second = _exchange(ws, cid, 2, "My blood test results come on Tuesday", minutes_ago=5)
+    _turn(ws, cid, second)
+    return cid
+
+
+def _edits() -> Edits:
+    until = (utc_now().astimezone() + timedelta(days=5)).date().isoformat()
+    return Edits(facts=[FactEdit(group="Work", fact="his own software projects")],
+                 items=[ItemEdit(kind="coming", what="blood test results", weight="major", matters_until=until)])
+
+
+def _runs(ws: Path) -> list[dict[str, Any]]:
+    with opened(data_db_path(ws)) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute("SELECT * FROM extraction_runs ORDER BY id")]
+
+
+def _held(ws: Path) -> tuple[list[str], list[str]]:
+    user, today = get_default_user_id(ws), utc_now().astimezone().date().isoformat()
+    return ([f.fact for g in pm.about(ws, user, CHARACTER) for f in g.facts],
+            [i.what for i in pm.items(ws, user, CHARACTER, today)])
+
+
+# -- what is read ------------------------------------------------------------------------------------------------------
+
+
+def _row(ext: str, sender: str, reply_to: str = "") -> dict[str, Any]:
+    return {"external_id": ext, "sender_type": sender, "body": ext,
+            "metadata": {"in_reply_to": reply_to} if reply_to else {}}
+
+
+def test_a_message_still_waiting_for_its_reply_is_left_for_the_next_run() -> None:
+    rows = [_row("u1", "user"), _row("a1", "agent", "u1"), _row("own", "agent"), _row("u2", "user"),
+            _row("u3", "user")]
+    assert [r["external_id"] for r in to_read(rows, quiet=False)] == ["u1", "a1"]
+    assert [r["external_id"] for r in to_read(rows, quiet=True)] == ["u1", "a1", "own", "u2", "u3"]
+    assert to_read([_row("own", "agent")], quiet=True) == []  # the person said nothing
+
+
+# -- a turn sets the job -------------------------------------------------------------------------------------------------
+
+
+def test_a_turn_sets_the_job_for_when_the_conversation_is_quiet_then_now_once_enough_exchanges_wait(ws: Path) -> None:
+    cid = _conversation(ws)
+    first = _exchange(ws, cid, 1, "hello", minutes_ago=10)
+    _turn(ws, cid, first)
+    assert _job(ws, cid).at > utc_now() + timedelta(hours=11)
+    second = _exchange(ws, cid, 2, "more", minutes_ago=5)
+    _turn(ws, cid, second)
+    assert _job(ws, cid).at <= utc_now()
+
+
+def test_a_conversations_older_history_isnt_read(ws: Path, model: _FakeModel) -> None:
+    cid = _conversation(ws)
+    _exchange(ws, cid, 1, "something from long ago", minutes_ago=600)
+    new = _exchange(ws, cid, 2, "I moved to Alexandria", minutes_ago=5)
+    _turn(ws, cid, new, _prefs(turns=1))
+    assert get_read_to(ws, cid) == {"last_read_id": f"a{cid}-1", "last_read_at": _read_at(ws, f"a{cid}-1")}
+    model.answers.append(Edits())
+    _run(ws, cid, _prefs(turns=1))
+    assert "Alexandria" in model.sent[0] and "long ago" not in model.sent[0]
+
+
+def _read_at(ws: Path, external_id: str) -> str:
+    with opened(data_db_path(ws)) as conn:
+        return str(conn.execute("SELECT created_at FROM messages WHERE external_id = ?", (external_id,)).fetchone()[0])
+
+
+def test_nothing_is_set_while_memory_or_remembering_is_off(ws: Path) -> None:
+    cid = _conversation(ws)
+    uid = _exchange(ws, cid, 1, "hello", minutes_ago=5)
+    _turn(ws, cid, uid, _prefs(enabled=False))
+    _turn(ws, cid, uid, _prefs(remembering=False))
+    assert wake_ups.get(ws, PART, save_purpose(cid)) is None
+
+
+# -- a run ---------------------------------------------------------------------------------------------------------------
+
+
+def test_a_run_writes_the_edits_moves_the_bookmark_and_keeps_the_run(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    model.answers.append(_edits())
+    assert _run(ws, cid) is None
+    assert _held(ws) == (["his own software projects"], ["blood test results"])
+    assert get_read_to(ws, cid)["last_read_id"] == f"u{cid}-2"  # type: ignore[index]
+    # It was given both exchanges, with who said what, and the notes as they stood
+    assert "Misho: I work on my own software projects" in model.sent[0]
+    assert "Misho: My blood test results come on Tuesday" in model.sent[0] and "agent-a: I see." in model.sent[0]
+    assert "ABOUT Misho: nothing yet" in model.sent[0]
+    [run] = _runs(ws)
+    assert run["outcome"] == "1 fact, 1 item" and run["person"] == "Misho" and run["channel_id"] == cid
+    assert '"kind": "fact_added"' in run["edits"] and "blood test results" in run["edits"]
+    assert "My blood test results come on Tuesday" in run["exchanges"]
+
+
+def test_the_next_run_is_given_the_notes_with_their_ids_and_reads_only_what_is_new(ws: Path,
+                                                                                    model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    model.answers.append(_edits())
+    _run(ws, cid)
+    for n, said in ((3, "The results came back fine"), (4, "I'm relieved")):
+        _turn(ws, cid, _exchange(ws, cid, n, said, minutes_ago=3 - n * 0.5))
+    item = pm.items(ws, get_default_user_id(ws), CHARACTER, utc_now().astimezone().date().isoformat())[0]
+    model.answers.append(Edits(closed_items=[item.id]))
+    _run(ws, cid)
+    assert f"[{item.id}] coming · major" in model.sent[1] and "] his own software projects" in model.sent[1]
+    assert "The results came back fine" in model.sent[1] and "I work on my own" not in model.sent[1]
+    assert _held(ws) == (["his own software projects"], [])
+
+
+def test_too_few_exchanges_wait_until_the_conversation_is_quiet(ws: Path, model: _FakeModel) -> None:
+    cid = _conversation(ws)
+    _turn(ws, cid, _exchange(ws, cid, 1, "hello", minutes_ago=5))
+    wake_ups.set_job(ws, PART, save_purpose(cid), utc_now())  # woken early
+    assert _run(ws, cid) is None
+    assert model.sent == [] and _job(ws, cid).at > utc_now() + timedelta(hours=11)
+
+
+def test_a_quiet_conversation_is_read_whatever_it_holds(ws: Path, model: _FakeModel) -> None:
+    cid = _conversation(ws)
+    _turn(ws, cid, _exchange(ws, cid, 1, "I have two kids", minutes_ago=13 * 60))
+    _exchange(ws, cid, 2, "and a dog", minutes_ago=13 * 60 - 1, answered=False)
+    wake_ups.set_job(ws, PART, save_purpose(cid), utc_now())
+    model.answers.append(Edits(facts=[FactEdit(group="Family", fact="two kids and a dog")]))
+    assert _run(ws, cid) is None
+    assert "and a dog" in model.sent[0]
+    assert _held(ws)[0] == ["two kids and a dog"] and get_read_to(ws, cid)["last_read_id"] == f"u{cid}-2"  # type: ignore[index]
+
+
+# -- failures ------------------------------------------------------------------------------------------------------------
+
+
+def test_a_failed_call_leaves_the_bookmark_and_the_next_run_reads_the_same_exchanges(
+        ws: Path, model: _FakeModel, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING)
+    cid = _two_exchanges(ws)
+    before = get_read_to(ws, cid)
+    model.answers.append(RuntimeError("the provider is away"))
+    with pytest.raises(JobFailed) as failed:
+        _run(ws, cid)
+    assert failed.value.words == extraction_jobs.FAILED_WORDS
+    assert get_read_to(ws, cid) == before and _held(ws) == ([], [])
+    warnings = [r for r in caplog.records if "its AI call failed" in r.getMessage()]
+    assert len(warnings) == 1 and warnings[0].levelno == logging.WARNING
+    assert [r["outcome"] for r in _runs(ws)] == ["failed"]
+    # A turn meanwhile leaves the failing job to its tries
+    wake_ups.failed_once(ws, _job(ws, cid), "failed", utc_now())
+    _turn(ws, cid, _exchange(ws, cid, 3, "one more thing", minutes_ago=1))
+    assert _job(ws, cid).failures == 1
+    model.answers.append(_edits())
+    assert _run(ws, cid) is None
+    assert "I work on my own software projects" in model.sent[1] and "one more thing" in model.sent[1]
+    assert _held(ws) == (["his own software projects"], ["blood test results"])
+
+
+def test_an_answer_that_cant_be_read_is_a_failure(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    model.answers.append(None)  # no structured answer
+    with pytest.raises(JobFailed):
+        _run(ws, cid)
+    assert get_read_to(ws, cid)["last_read_id"] == ""  # type: ignore[index]
+
+
+def test_on_its_last_try_the_exchanges_are_passed_over(ws: Path, model: _FakeModel,
+                                                        caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING)
+    cid = _two_exchanges(ws)
+    for _ in range(ALLOWED - 1):
+        wake_ups.failed_once(ws, _job(ws, cid), "failed", utc_now())
+    model.answers.append(RuntimeError("still away"))
+    assert _run(ws, cid) is None
+    assert get_read_to(ws, cid)["last_read_id"] == f"u{cid}-2" and _held(ws) == ([], [])  # type: ignore[index]
+    assert [r["outcome"] for r in _runs(ws)] == ["passed over"]
+    assert any("passed over after 3 tries" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(("error", "wait"), [
+    (ExtractionError("Memory extraction is off: it has no AI profile.", waits=True), OFF_WAIT),
+    (ExtractionError("Memory extraction waits: its AI limit is used.", waits=True, limit=True), LIMIT_WAIT),
+])
+def test_no_model_or_a_used_limit_asks_for_a_later_time_with_no_failure(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, error: ExtractionError, wait: timedelta) -> None:
+    cid = _two_exchanges(ws)
+
+    def no_model(_path: Path) -> Any:
+        raise error
+
+    monkeypatch.setattr(extraction, "_model", no_model)
+    before = get_read_to(ws, cid)
+    answer = _run(ws, cid)
+    assert isinstance(answer, Later) and abs((answer.at - utc_now()) - wait) < timedelta(minutes=1)
+    assert get_read_to(ws, cid) == before and _runs(ws) == []
+
+
+def test_memory_switched_off_asks_for_a_later_time(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    assert isinstance(_run(ws, cid, _prefs(enabled=False)), Later)
+    assert isinstance(_run(ws, cid, _prefs(remembering=False)), Later)
+    assert model.sent == []
+
+
+def test_a_deleted_conversation_takes_its_bookmark_and_its_job_does_nothing(ws: Path, model: _FakeModel) -> None:
+    _conversation(ws, "First")  # the primary conversation can't be deleted
+    cid = _conversation(ws, "Second")
+    _turn(ws, cid, _exchange(ws, cid, 1, "hello", minutes_ago=5))
+    delete_channel(ws, cid)
+    assert get_read_to(ws, cid) is None
+    assert _run(ws, cid) is None and model.sent == []
+
+
+# -- the sweep and the story ---------------------------------------------------------------------------------------------
+
+
+def test_the_daily_sweep_is_set_once_and_removes_what_is_over(ws: Path) -> None:
+    extraction_jobs.plan_sweep(ws)
+    sweep = wake_ups.get(ws, PART, SWEEP_PURPOSE)
+    assert sweep is not None and sweep.every_s == 86400
+    extraction_jobs.plan_sweep(ws)
+    assert wake_ups.get(ws, PART, SWEEP_PURPOSE).version == sweep.version  # type: ignore[union-attr]
+    user, today = get_default_user_id(ws), utc_now().astimezone().date()
+    pm.apply(ws, user, CHARACTER, Edits(items=[ItemEdit(kind="happened", what="the party",
+                                                         matters_until=(today - timedelta(days=1)).isoformat())]),
+             day=(today - timedelta(days=3)).isoformat(), today=(today - timedelta(days=3)).isoformat(), size=30,
+             most_new=5)
+    asyncio.run(MemoryExtractions(ws, _prefs).run(JobRun(ws, sweep)))
+    with opened(data_db_path(ws)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM short_term_items").fetchone()[0] == 0
+
+
+def test_a_run_is_the_memory_extraction_story_titled_with_the_person_and_what_it_changed(
+        ws: Path, model: _FakeModel, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    cid = _two_exchanges(ws)
+    model.answers.append(_edits())
+    _run(ws, cid)
+    fields = [getattr(r, ATTRIBUTES, {}) or {} for r in caplog.records]
+    named = [f for f in fields if f.get("story.name") == "core.memory_extraction"]
+    assert named and named[0]["story.kind"] == "job"
+    titles = {f.get("story.title") for f in named}
+    assert "Misho: reading 2 exchange(s)" in titles and "Misho: 1 fact, 1 item" in titles
+
+
+def test_a_run_with_too_few_exchanges_names_no_story(ws: Path, model: _FakeModel,
+                                                      caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    cid = _conversation(ws)
+    _turn(ws, cid, _exchange(ws, cid, 1, "hello", minutes_ago=5))
+    _run(ws, cid)
+    assert not [r for r in caplog.records if (getattr(r, ATTRIBUTES, {}) or {}).get("story.name")]

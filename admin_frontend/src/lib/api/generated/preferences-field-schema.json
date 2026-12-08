@@ -380,6 +380,53 @@
     "min": 40,
     "max": 4000
   },
+  "memory.person.profile": {
+    "path": "memory.person.profile",
+    "nullable": true,
+    "type": "string",
+    "default": null,
+    "title": "Memory extraction",
+    "description": "The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = Hiro's chat profile.",
+    "ai_profile_ref": true
+  },
+  "memory.person.prompt": {
+    "path": "memory.person.prompt",
+    "nullable": false,
+    "type": "string",
+    "default": "You keep two notes about one person, from their talks with a character of Hiro, a household assistant. You never talk to the person. You are given the person, the character, today's date, the two notes as they stand, and the new exchanges of their conversation, each line with its day and time and who said it.\n\nThe two notes:\n- **About them:** lasting facts, under headings. Each fact has an id.\n- **On their mind:** things that fade. Each item has an id, a kind (`happened`, `coming` or `going_on`), a weight, its own day when it has one, and the day it stops mattering.\n\nReturn edits only. Nothing new means no edits.\n\n## Facts\n\n- A lasting fact about them that the notes lack: add it. Put it under a heading that fits, or make a new one when none does (Work, Family, Health, and whatever else this person shares).\n- A fact they correct or that has changed: change that fact, by its id. Never add a second fact that says the same thing or the opposite.\n- One short line each, in plain words, with the names and details they gave.\n\n## Items\n\n- Something that happened, is coming or is going on, that they would still care about tomorrow: add it, with its kind, its weight, its own day when it has one, and `matters_until`: the day a close friend would stop bringing it up.\n- Its weight is how much it weighs on them: `minor` (a haircut), `normal` (a dinner with friends), `major` (an operation, an exam, a loss).\n- Work every day out from the day of the line that says it (\"tomorrow\", \"on Thursday\", \"next week\").\n- When they say more about an item the notes hold, change that item, by its id, and give it whole: a new day (the interview moved to Thursday), better words, another weight, another last day. Never add a second item for the same thing.\n- An item marked \"outcome not known\" has passed its own day. When they tell how it went, close it; when what happened still matters, add that as an item of its own (`happened`). When they give it a new day, change its day. When they speak of it without saying how it went, leave it as it is.\n- An item they say is over or no longer matters: close it, by its id.\n- Keep what a friend would remember and nothing else. Small talk, a passing mood and what was asked of the character are no items.\n\n## Never\n\n- Only what the person said or confirmed. Nothing the character said, guessed or suggested, unless the person agreed to it.\n- Nothing about anyone else, unless it is a fact or an item of this person's own life (their sister's wedding next month).\n- No date, name or detail they did not give or plainly imply.\n",
+    "title": "Memory extraction prompt"
+  },
+  "memory.person.extraction_turns": {
+    "path": "memory.person.extraction_turns",
+    "nullable": false,
+    "type": "integer",
+    "default": 3,
+    "title": "Turns per memory extraction",
+    "description": "Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.",
+    "min": 1,
+    "max": 50
+  },
+  "memory.person.short_term_size": {
+    "path": "memory.person.short_term_size",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "Short-term memory size",
+    "description": "The most items on a person's mind Hiro holds at once. Past it, the items the person has not spoken of for the longest time leave first.",
+    "min": 1,
+    "max": 200
+  },
+  "memory.person.new_items_per_run": {
+    "path": "memory.person.new_items_per_run",
+    "nullable": false,
+    "type": "integer",
+    "default": 5,
+    "title": "New short-term items per extraction",
+    "description": "The most new items one memory extraction may add; the heaviest are kept.",
+    "advanced": true,
+    "min": 1,
+    "max": 50
+  },
   "knowledge.embedder_profile": {
     "path": "knowledge.embedder_profile",
     "nullable": true,

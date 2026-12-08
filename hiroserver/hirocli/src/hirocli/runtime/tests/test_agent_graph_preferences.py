@@ -339,6 +339,29 @@ async def test_a_turn_sets_its_conversations_save_job(tmp_path, monkeypatch) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_turn_sets_memory_extractions_job_whatever_the_long_term_write_does(tmp_path, monkeypatch) -> None:
+    """Hiro Row 1 - Mind B: memory extraction is a job of its own, set by each turn. A long-term save that is failing
+    (its job tries it) doesn't hold it back, and neither does a workspace with no memory graph."""
+    from hirocli.domain import wake_ups
+    from hirocli.services.memory import extraction_jobs, memory_saves
+
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    _enable_memory(runtime)
+    graph = MemoryNodes(make_agent_services(tmp_path, memory=_MemoryService(), preferences=runtime))
+    memory_saves.after_turn(tmp_path, 12, 12, failed=True)
+    calls: list[dict] = []
+    _patch_ingest(monkeypatch, returns=1, sink=calls)
+
+    await graph.memory_ingest_node(dict(_TURN), [].append)
+    assert calls == []  # the failing save is its job's
+    assert wake_ups.get(tmp_path, extraction_jobs.PART, "conversation-12") is not None
+
+    no_graph = MemoryNodes(make_agent_services(tmp_path, memory=None, preferences=runtime))
+    await no_graph.memory_ingest_node({**_TURN, "chat_channel_id": 13}, [].append)
+    assert wake_ups.get(tmp_path, extraction_jobs.PART, "conversation-13") is not None
+
+
+@pytest.mark.asyncio
 async def test_store_turn_memory_threads_ledger_sink_and_leaves_row_usage_blank(
     tmp_path, monkeypatch
 ) -> None:

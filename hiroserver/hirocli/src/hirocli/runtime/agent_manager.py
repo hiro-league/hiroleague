@@ -347,6 +347,10 @@ class AgentManager:
         from ..services.memory.memory_saves import MemorySaves
 
         self.memory_saves = MemorySaves(ctx.workspace_path, lambda: self._memory, self._current_preferences)
+        # Memory extraction as a job (Hiro Row 1 - Mind B): it needs the preferences, not the memory graph
+        from ..services.memory.extraction_jobs import MemoryExtractions
+
+        self.memory_extractions = MemoryExtractions(ctx.workspace_path, self._current_preferences)
         # Memories a settings change replaced, closing once their saves end (a stop closes them too)
         self._retiring: set[Any] = set()
         # Set once serve has stopped, its memory saves included (the server waits for it before cancelling parts)
