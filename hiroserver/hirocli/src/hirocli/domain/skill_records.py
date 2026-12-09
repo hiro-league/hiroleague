@@ -26,6 +26,11 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from .data_store import data_db_path, ensure_data_db
 
 
+# The About you skill (``hirocli/skills/about_you``): an entry is one question asked, which ends answered or refused
+ABOUT_YOU = "about_you"
+ANSWERED, REFUSED = "answered", "refused"
+
+
 class SkillRecordError(ValueError):
     """An entry that can't be kept or ended as asked, in words."""
 
@@ -99,6 +104,39 @@ def end(workspace_path: Path, entry_id: int, how: str, at: datetime | None = Non
     if not changed:
         raise SkillRecordError(f"Skill entry {entry_id} has ended already ({row['ended']}).")
     return _from_row(row)
+
+
+def end_in(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, entry_id: int, how: str,
+           now: str) -> str | None:
+    """End this person's open entry of ``skill`` inside the caller's transaction (memory extraction's, which closes an
+    ask with the facts it wrote). Answers what the entry was; None when the person has no such open entry."""
+    row = conn.execute("SELECT what FROM skill_record_entries WHERE id = ? AND user_id = ? AND character_id = ? "
+                       "AND skill = ? AND ended = ''", (entry_id, user_id, character_id, skill)).fetchone()
+    if row is None:
+        return None
+    conn.execute("UPDATE skill_record_entries SET ended = ?, ended_at = ? WHERE id = ?", (how, now, entry_id))
+    return str(row[0])
+
+
+def keep_ended_in(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, what: str, how: str,
+                  now: str) -> bool:
+    """Keep a thing ``skill`` did with this person that started and ended in one conversation (a question asked and
+    answered or refused there), inside the caller's transaction. The same thing still open is ended; the same thing
+    kept with the same ending is kept once. Answers whether anything changed."""
+    what = _one_line(what)
+    if not what:
+        return False
+    whose = "user_id = ? AND character_id = ? AND skill = ? AND what = ? COLLATE NOCASE"
+    values = (user_id, character_id, skill, what)
+    still = conn.execute(f"SELECT id FROM skill_record_entries WHERE {whose} AND ended = ''", values).fetchone()  # noqa: S608
+    if still is not None:
+        conn.execute("UPDATE skill_record_entries SET ended = ?, ended_at = ? WHERE id = ?", (how, now, still[0]))
+        return True
+    if conn.execute(f"SELECT 1 FROM skill_record_entries WHERE {whose} AND ended = ?", (*values, how)).fetchone():  # noqa: S608
+        return False
+    conn.execute("INSERT INTO skill_record_entries (user_id, character_id, skill, what, started_at, ended, ended_at) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (user_id, character_id, skill, what, now, how, now))
+    return True
 
 
 def entries(workspace_path: Path, user_id: int, character_id: str, skill: str = "", *,

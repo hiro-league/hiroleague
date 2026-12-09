@@ -25,12 +25,12 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from hirocli.domain import person_memory as pm
-from hirocli.domain import wake_ups
+from hirocli.domain import skill_records, wake_ups
 from hirocli.domain.conversation_channel import create_channel, delete_channel
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.memory_ingest_cursor import SWEEP_PURPOSE, get_read_to, save_purpose
 from hirocli.domain.message_store import _sync_save
-from hirocli.domain.person_memory import Edits, FactEdit, ItemEdit
+from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, ItemEdit
 from hirocli.runtime.scheduler import JobFailed, JobRun, Later
 from hirocli.services.memory import extraction, extraction_jobs
 from hirocli.services.memory.extraction import ExtractionError
@@ -398,4 +398,41 @@ def test_a_run_keeps_what_it_was_given(ws: Path, model: _FakeModel) -> None:
              day="2026-01-01", today="2026-01-01", size=30, most_new=5)
     model.answers.append(_edits())
     _run(ws, cid)
-    assert json.loads(_runs(ws)[-1]["given"]) == {"about": [{"group": "Family", "facts": ["two kids"]}], "items": []}
+    assert json.loads(_runs(ws)[-1]["given"]) == {"about": [{"group": "Family", "facts": ["two kids"]}], "items": [],
+                                                  "asks": []}
+
+
+# -- the About you skill's questions -----------------------------------------------------------------------------------
+
+
+def test_a_run_is_given_the_questions_that_wait_and_ends_the_ones_the_person_answered_or_refused(
+        ws: Path, model: _FakeModel) -> None:
+    me = get_default_user_id(ws)
+    age = skill_records.start(ws, me, CHARACTER, skill_records.ABOUT_YOU, "his age")
+    skill_records.start(ws, me, CHARACTER, skill_records.ABOUT_YOU, "his weekends")
+    done = skill_records.start(ws, me, CHARACTER, skill_records.ABOUT_YOU, "his work")
+    skill_records.end(ws, done.id, "answered")
+    skill_records.start(ws, me, "another", skill_records.ABOUT_YOU, "another character's question")
+    cid = _two_exchanges(ws)
+    model.answers.append(Edits(facts=[FactEdit(group="Basics", fact="He is 44")],
+                               asks=[AskEdit(id=age.id, ended="answered"),
+                                     AskEdit(question="what he earns", ended="refused")]))
+    assert _run(ws, cid) is None
+    # It was given the open questions of this person's with this character, each with its id, and no other
+    assert f"- [{age.id}] his age (asked " in model.sent[0] and "his weekends" in model.sent[0]
+    assert "QUESTIONS ASKED (what agent-a asked Misho about themselves" in model.sent[0]
+    assert "his work" not in model.sent[0] and "another character's question" not in model.sent[0]
+    assert [(e.what, e.ended) for e in skill_records.entries(ws, me, CHARACTER, skill_records.ABOUT_YOU)] == [
+        ("his age", "answered"), ("his weekends", ""), ("his work", "answered"), ("what he earns", "refused")]
+    run = _runs(ws)[-1]
+    assert run["outcome"] == "1 fact, 2 questions"
+    assert json.loads(run["given"])["asks"] == ["his age", "his weekends"]
+    assert [(e["kind"], e["what"]) for e in json.loads(run["edits"])][1:] == [
+        ("ask_answered", "his age"), ("ask_refused", "what he earns")]
+
+
+def test_with_no_question_waiting_a_run_is_told_so(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    model.answers.append(Edits())
+    _run(ws, cid)
+    assert "QUESTIONS ASKED: none waiting" in model.sent[0]

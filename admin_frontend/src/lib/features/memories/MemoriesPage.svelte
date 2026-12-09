@@ -15,20 +15,20 @@
   import type { MemoriesTabPreference } from '$lib/preferences/keys';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { adminMemorySource } from './state/memory-source';
-  // What Hiro knows about a person (Hiro Row 1 - Mind B): About you and short-term memory, from the core
+  // What Hiro knows about a person (Hiro Row 1 - Mind B): About you, short-term memory and the skills as they stand
+  // for them, from the core
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import OptionChips from '$kit/ui/option-chips.svelte';
   import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
   import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
   import ShortTermTab from '$lib/features/hiro-knows/ShortTermTab.svelte';
-  // mockup: the Skills tab, on mock data
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
-  import { SkillsMock } from '$lib/features/hiro-knows/skills-mock.svelte';
+  import { PersonSkills } from '$lib/features/hiro-knows/person-skills.svelte';
   import SkillsTab from '$lib/features/hiro-knows/SkillsTab.svelte';
 
   const knows = new HiroKnowsTabs();
-  const skills = new SkillsMock();
-  const PERSON_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term'];
+  // The Skills tab shows the same person and character as the two tabs before it
+  const skills = new PersonSkills(() => knows.who);
+  const PERSON_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term', 'skills'];
 
   // The memories table and the entity graph are the UI kit's pieces (kit memory/), fed by the admin's
   // data source: its own API calls for the selected workspace, and the knowledge events stream for live
@@ -61,7 +61,6 @@
     { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
     { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
     { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
-    // mockup
     { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
   ];
 </script>
@@ -99,12 +98,6 @@
             onchange={(v) => (knows.pickedCharacter = v)}
           />
         {/if}
-      </FilterBar>
-    {:else if tabPrefs.activeTab === 'skills'}
-      <!-- mockup -->
-      <FilterBar class="items-center">
-        <OptionChips label="Person" value={skills.person} options={skills.people.map((p) => ({ id: p.id, label: p.name }))} onchange={(v) => (skills.person = v)} />
-        <MockupBadge />
       </FilterBar>
     {/if}
   </PageHeader>

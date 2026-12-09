@@ -54,8 +54,8 @@ ABOUT_YOU = (
 WIND_DOWN = "name: Evening wind-down\nwhen: it is late and the person is still up\n\nKeep it short and calm."
 
 
-def _open_count(record: Any) -> str:
-    still = sum(1 for e in record if e.open)
+def _open_count(standing: registry.Standing) -> str:
+    still = sum(1 for e in standing.record if e.open)
     return f"{still} question(s) open." if still else "Nothing asked yet."
 
 
@@ -305,7 +305,9 @@ def test_a_name_that_is_no_skill_is_answered_in_words_with_the_skills_there_are(
     answer = _hiro_calls(house, {"skill": "the news"})
     assert "skill='', text=''" in answer
     assert "There is no skill named 'the news'. Your skills: About you, Evening wind-down." in answer
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]  # an expected miss, no problem line
+    # An expected miss, no problem line from the skills. Fix: the test read every area's lines, and failed when the
+    # bus warned of a dropped event (the preferences' first save, after another test's loop had gone) in its worker.
+    assert not [r for r in caplog.records if r.name == "SKILLS" and r.levelno >= logging.WARNING]
 
 
 def test_the_tool_only_reads(house: Path) -> None:

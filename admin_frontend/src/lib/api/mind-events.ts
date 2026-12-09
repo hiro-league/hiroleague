@@ -138,7 +138,7 @@ export type ExtractionRunData = {
   story_id: string;
   exchanges: SaidData[];
   edits: { kind: string; where: string; what: string; before: string; why: string }[];
-  given: { about: GroupFactsData[]; items: string[] } | null;
+  given: { about: GroupFactsData[]; items: string[]; asks?: string[] } | null;
   note: OwnerNoteData;
 };
 export type MindExtractionRunsData = { day: string; runs: ExtractionRunData[] };

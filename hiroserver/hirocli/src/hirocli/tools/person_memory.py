@@ -6,6 +6,9 @@ Not Hiro's tools (``available_to_hiro`` stays "never"): memory has no tool, it i
 written after it by memory extraction. A correction here is in the next turn with no more work, since every turn reads
 the store.
 
+``person_memory_skills`` reads the skills as they stand for one person: each skill's index line, its status for them,
+its text and its record with them (``services/skills``, ``domain/skill_records.py``). It only reads.
+
 A person is named by their id in the family list, or their name. Their memories are kept per character: with no
 character named, the house's default one (Hiro).
 """
@@ -46,6 +49,18 @@ class PersonMemoryResult:
     today: str = ""  # the house's day the items' states were read on, YYYY-MM-DD
     groups: list[dict[str, Any]] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class PersonSkillsResult:
+    """Hiro's skills as they stand for one person: each with when it applies, its status for them (the line every
+    turn of theirs shows), its text, and its record with them, the newest first. None while memory is off: the skills
+    follow memory's own setting."""
+
+    person_id: str = ""
+    name: str = ""
+    character_id: str = ""
+    skills: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -134,6 +149,39 @@ class PersonMemoryListTool(Tool):
     def execute(self, person: str, character: str | None = None, workspace: str | None = None, *,
                 workspace_path: Path | None = None) -> PersonMemoryResult:
         return _known(_whose(person, character, workspace, workspace_path))
+
+
+class PersonMemorySkillsTool(Tool):
+    name = "person_memory_skills"
+    description = (
+        "Hiro's skills as they stand for one person: each skill's name, when it applies, its status for them, its "
+        "text, and its record with them (for About you: each question asked, when, and whether it is open, answered "
+        "or refused)"
+    )
+    params = {"person": _PERSON, "character": _CHARACTER, "workspace": _WORKSPACE}
+
+    def execute(self, person: str, character: str | None = None, workspace: str | None = None, *,
+                workspace_path: Path | None = None) -> PersonSkillsResult:
+        from ..domain import person_memory, skill_records
+        from ..runtime.preferences_runtime import preferences_runtime_for
+        from ..services.skills import registry
+
+        who = _whose(person, character, workspace, workspace_path)
+        result = PersonSkillsResult(person_id=who.person_id, name=who.name, character_id=who.character_id)
+        if not registry.on(preferences_runtime_for(who.workspace_path).current):
+            return result
+        known = who.user_id is not None
+        about = person_memory.about(who.workspace_path, who.user_id, who.character_id) if known else []
+        record = skill_records.entries(who.workspace_path, who.user_id, who.character_id) if known else []
+        for skill in registry.load(who.workspace_path):
+            own = [e for e in record if e.skill == skill.id]
+            result.skills.append({
+                "id": skill.id, "name": skill.name, "when": skill.when, "text": skill.text, "built_in": skill.built_in,
+                "status": registry.status_line(skill, registry.Standing(record=own, about=about)),
+                "record": [{"id": e.id, "what": e.what, "started_at": e.started_at, "ended": e.ended,
+                            "ended_at": e.ended_at} for e in reversed(own)],
+            })
+        return result
 
 
 # -- correct ------------------------------------------------------------------------------------------------------------

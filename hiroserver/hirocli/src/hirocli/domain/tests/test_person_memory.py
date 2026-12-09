@@ -21,7 +21,8 @@ from hiro_commons.sqlite import opened
 from hirocli.domain import person_memory as pm
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.memory_ingest_cursor import get_read_to
-from hirocli.domain.person_memory import Edits, FactEdit, Item, ItemEdit
+from hirocli.domain import skill_records
+from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, Item, ItemEdit
 
 TODAY = "2026-12-06"
 HIRO = "hiro"
@@ -209,6 +210,50 @@ def test_an_edit_that_cant_be_applied_is_left_out_and_the_others_are_applied(ws:
     assert all(d["why"] for d in done if d["kind"] == pm.NOT_APPLIED)
     assert _about(ws) == {"Work": ["a real one"]}
     assert [i.what for i in _items(ws)] == ["a real item"]
+
+
+# -- the About you skill's questions --------------------------------------------------------------------------------
+
+
+def _asked(ws: Path) -> list[tuple[str, str]]:
+    return [(e.what, e.ended) for e in skill_records.entries(ws, get_default_user_id(ws), HIRO, skill_records.ABOUT_YOU)]
+
+
+def test_a_question_the_person_answered_or_refused_is_ended_with_the_edits(ws: Path) -> None:
+    me = get_default_user_id(ws)
+    age = skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "his age")
+    pay = skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "what he earns")
+    skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "his weekends")
+    done = _apply(ws, Edits(facts=[FactEdit(group="Basics", fact="He is 44")],
+                            asks=[AskEdit(id=age.id, ended="answered"), AskEdit(id=pay.id, ended="refused")]))
+    assert _kinds(done) == [pm.FACT_ADDED, pm.ASK_ANSWERED, pm.ASK_REFUSED]
+    assert [(d["where"], d["what"]) for d in done[1:]] == [(pm.ASKED, "his age"), (pm.ASKED, "what he earns")]
+    assert _asked(ws) == [("his age", "answered"), ("what he earns", "refused"), ("his weekends", "")]
+
+
+def test_a_question_asked_and_ended_in_the_conversation_is_kept_whole_and_once(ws: Path) -> None:
+    done = _apply(ws, Edits(asks=[AskEdit(question="  where he grew   up ", ended="answered"),
+                                  AskEdit(question="his salary", ended="refused")]))
+    assert _kinds(done) == [pm.ASK_ANSWERED, pm.ASK_REFUSED]
+    assert _asked(ws) == [("where he grew up", "answered"), ("his salary", "refused")]
+    # The same refusal read again keeps one; the same thing still open is the one that ends
+    skill_records.start(ws, get_default_user_id(ws), HIRO, skill_records.ABOUT_YOU, "His pets")
+    again = _apply(ws, Edits(asks=[AskEdit(question="His Salary", ended="refused"),
+                                   AskEdit(question="his pets", ended="answered")]))
+    assert _kinds(again) == [pm.NOT_APPLIED, pm.ASK_ANSWERED] and again[0]["why"] == "it is kept already"
+    assert _asked(ws) == [("where he grew up", "answered"), ("his salary", "refused"), ("His pets", "answered")]
+
+
+def test_a_question_that_isnt_this_persons_open_one_is_left_out(ws: Path) -> None:
+    me = get_default_user_id(ws)
+    ended = skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "his age")
+    skill_records.end(ws, ended.id, "answered")
+    other = skill_records.start(ws, me, "mira", skill_records.ABOUT_YOU, "his work")  # another character's question
+    done = _apply(ws, Edits(asks=[AskEdit(id=ended.id, ended="refused"), AskEdit(id=other.id, ended="answered"),
+                                  AskEdit(id=999, ended="answered"), AskEdit(ended="refused")]))
+    assert _kinds(done) == [pm.NOT_APPLIED] * 4 and all(d["why"] for d in done)
+    assert _asked(ws) == [("his age", "answered")]
+    assert skill_records.entries(ws, me, "mira", skill_records.ABOUT_YOU)[0].open
 
 
 def test_an_item_matters_at_least_until_its_own_day(ws: Path) -> None:

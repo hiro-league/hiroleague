@@ -12,7 +12,7 @@ A skill is a folder holding one text file, ``skill.md``: its name, when it appli
 
 The lines before the first empty line are its fields (a line that starts with a space carries the field above on);
 everything after is the text Hiro reads when it picks the skill. ``status`` is only for a skill with a record: it
-names the code that builds its status line (:func:`register_status`).
+names the code that builds its status line (:func:`register_status`; About you's is ``about_you.py``).
 
 The built-in skills are part of the core's package (``hirocli/skills/<id>/``); the skills a house adds are in its
 workspace (``<workspace>/skills/<id>/``). A folder's name is the skill's id. A skill file that can't be read is left
@@ -38,6 +38,7 @@ from typing import Any
 from hiro_commons.constants.storage import SKILLS_DIR
 from hiro_commons.log import Logger
 
+from ...domain.person_memory import Group
 from ...domain.skill_records import Entry
 
 log = Logger.get("SKILLS")
@@ -49,8 +50,17 @@ BUILT_IN_DIR = Path(__file__).resolve().parent.parent.parent / "skills"
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _FIELDS = ("name", "when", "status")
 
-# The code that builds a skill's status line from its record for one person, by the name the skill's file gives
-StatusBuilder = Callable[[Sequence[Entry]], str]
+@dataclass(frozen=True)
+class Standing:
+    """What a skill's status line is built from, for one person and character: the skill's own record with them, and
+    what Hiro knows about them (their About you memory, in its groups)."""
+
+    record: Sequence[Entry] = ()
+    about: Sequence[Group] = ()
+
+
+# The code that builds a skill's status line for one person, by the name the skill's file gives
+StatusBuilder = Callable[[Standing], str]
 _STATUS: dict[str, StatusBuilder] = {}
 
 
@@ -149,9 +159,10 @@ def find(skills: Sequence[Skill], wanted: str) -> Skill | None:
     return next((s for s in skills if key in (_key(s.id), _key(s.name))), None)
 
 
-def status_line(skill: Skill, record: Sequence[Entry]) -> str:
-    """The skill's status for one person, one line built by code from its record; "" for a skill with no record. A
-    builder that fails, or a name nobody registered, gives no status and one line in the log."""
+def status_line(skill: Skill, standing: Standing) -> str:
+    """The skill's status for one person, one line built by code from its record and what Hiro knows about them; ""
+    for a skill with no record. A builder that fails, or a name nobody registered, gives no status and one line in
+    the log."""
     if not skill.status:
         return ""
     builder = _STATUS.get(skill.status)
@@ -160,7 +171,7 @@ def status_line(skill: Skill, record: Sequence[Entry]) -> str:
                     skill=skill.id)
         return ""
     try:
-        return " ".join(str(builder(record) or "").split())
+        return " ".join(str(builder(standing) or "").split())
     except Exception:  # a skill's own code: guarded, so a turn is never lost to it
         log.error(f"❌ Skills: building the status of {skill.name} failed — it shows none", skill=skill.id,
                   exc_info=True)

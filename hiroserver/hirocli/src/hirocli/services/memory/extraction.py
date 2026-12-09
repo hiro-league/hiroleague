@@ -4,7 +4,8 @@ and returns edits to the two memories Hiro keeps of a person (``domain/person_me
 One AI call each run, the "Memory extraction" job (``memory.person.profile``, falling back to Hiro's chat profile),
 through the AI gate, with structured output. Its prompt is the owner's (``memory.person.prompt``). It is given the
 person, the character, today's date, About you and short-term memory as they stand (each fact and item with its id),
-and the new exchanges with their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
+the questions of the About you skill's that still wait for an answer (each with its id), and the new exchanges with
+their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
 
 It writes nothing: what its edits mean for the store is ``person_memory.apply``, called by its job
 (``extraction_jobs.py``). A call that can't be made or an answer that can't be read is an :class:`ExtractionError`
@@ -22,9 +23,11 @@ from pathlib import Path
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
+from hiro_commons.timestamps import parse_iso8601_utc
 from pydantic import ValidationError
 
 from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Group, Item
+from ...domain.skill_records import Entry
 from ..ai_ask import structured
 
 log = Logger.get("SVC.MEMORY.EXTRACTION")
@@ -70,10 +73,19 @@ def _item_line(item: Item) -> str:
     return "- " + " · ".join(parts) + f": {item.what}"
 
 
+def _ask_line(ask: Entry) -> str:
+    try:
+        on = f" (asked {parse_iso8601_utc(ask.started_at).astimezone().strftime('%Y-%m-%d')})"
+    except ValueError:  # an entry with no readable time is listed without its day
+        on = ""
+    return f"- [{ask.id}] {ask.what}{on}"
+
+
 def context_text(*, person: str, character: str, today: datetime, groups: list[Group], items: list[Item],
-                 said: list[Said]) -> str:
+                 said: list[Said], asks: list[Entry] | None = None) -> str:
     """What memory extraction is told, besides its prompt: who, the day, the two notes as they stand with their ids,
-    and the new exchanges, dated."""
+    the questions the character asked that still wait (the About you skill's open entries, with their ids), and the
+    new exchanges, dated."""
     lines = [
         f"The person: {person}",
         f"The character: {character}",
@@ -93,15 +105,23 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
         lines += [_item_line(i) for i in items]
     else:
         lines.append("ON THEIR MIND: nothing now")
+    lines.append("")
+    if asks:
+        lines.append(f"QUESTIONS ASKED (what {character} asked {person} about themselves, still waiting; each with "
+                     "its id):")
+        lines += [_ask_line(a) for a in asks]
+    else:
+        lines.append("QUESTIONS ASKED: none waiting")
     lines += ["", "THE NEW EXCHANGES:"]
     lines += [f"[{s.at.strftime('%a %Y-%m-%d %H:%M')}] {s.who}: {s.words}" for s in said]
     return "\n".join(lines)
 
 
-def given(groups: list[Group], items: list[Item]) -> dict[str, object]:
-    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood."""
+def given(groups: list[Group], items: list[Item], asks: list[Entry] | None = None) -> dict[str, object]:
+    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood, and the
+    questions that waited for an answer."""
     return {"about": [{"group": g.name, "facts": [f.fact for f in g.facts]} for g in groups if g.facts],
-            "items": [i.what for i in items]}
+            "items": [i.what for i in items], "asks": [a.what for a in asks or []]}
 
 
 def _model(workspace_path: Path) -> tuple[object, str, str]:
@@ -116,7 +136,7 @@ def _model(workspace_path: Path) -> tuple[object, str, str]:
 
 
 async def ask(workspace_path: Path, *, person: str, character: str, today: datetime, groups: list[Group],
-              items: list[Item], said: list[Said]) -> Edits:
+              items: list[Item], said: list[Said], asks: list[Entry] | None = None) -> Edits:
     """Memory extraction's edits for the exchanges ``said``; ExtractionError when there are none to use (logged
     here, once)."""
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -125,7 +145,8 @@ async def ask(workspace_path: Path, *, person: str, character: str, today: datet
     from ..ai_ask.gate import GateLimitReached
 
     prompt = preferences_runtime_for(workspace_path).current.memory.person.prompt
-    text = context_text(person=person, character=character, today=today, groups=groups, items=items, said=said)
+    text = context_text(person=person, character=character, today=today, groups=groups, items=items, said=said,
+                        asks=asks)
     with story.step("memory.extraction", area="MEMORY", line=False, lines=len(said)):
         try:
             # Off the loop: resolving reads AI usage for a profile's limits, and building sets a provider client up
@@ -154,7 +175,7 @@ async def ask(workspace_path: Path, *, person: str, character: str, today: datet
                         elapsed_ms=int((time.perf_counter() - started) * 1000))
             raise ExtractionError("Memory extraction's AI couldn't be reached, so nothing was kept.") from exc
     log.info(f"Memory extraction: {len(said)} line(s) read for {person}", model=model_id, facts=len(edits.facts),
-             items=len(edits.items), closed=len(edits.closed_items),
+             items=len(edits.items), closed=len(edits.closed_items), questions=len(edits.asks),
              elapsed_ms=int((time.perf_counter() - started) * 1000))
     return edits
 

@@ -7,7 +7,8 @@
 
 Both are kept per person (their chat user) and character, as long-term memory is. **Memory extraction is their one
 writer** (``services/memory/extraction.py``): it hands its edits to :func:`apply`, which checks each one, writes them
-and moves the conversation's bookmark in one transaction. No turn of Hiro's writes here. **The owner corrects them**
+and moves the conversation's bookmark in one transaction; a question of the About you skill's that the person answered
+or refused is ended there too (``domain/skill_records.py``). No turn of Hiro's writes here. **The owner corrects them**
 on the admin's Memories page (``tools/person_memory.py``): a fact's words or group, a group's name or a merge into
 another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
 never moves the day a fact was said or an item was last spoken of.
@@ -55,8 +56,11 @@ MOST_NAME, MOST_FACT, MOST_ITEM = 60, 300, 300
 # What became of an edit, as its extraction run keeps it
 FACT_ADDED, FACT_CHANGED = "fact_added", "fact_changed"
 ITEM_ADDED, ITEM_CHANGED, ITEM_CLOSED, ITEM_LEFT = "item_added", "item_changed", "item_closed", "item_left"
+# A question of the About you skill's, ended by what the person said (``domain/skill_records.py``)
+ASK_ANSWERED, ASK_REFUSED = "ask_answered", "ask_refused"
 NOT_APPLIED = "not_applied"
 SHORT_TERM = "Short-term"
+ASKED = "Questions asked"
 
 
 class PersonMemoryError(ValueError):
@@ -116,12 +120,25 @@ class ItemEdit(BaseModel):
     matters_until: str = Field(description="The day a close friend would stop bringing it up, YYYY-MM-DD")
 
 
+class AskEdit(BaseModel):
+    """Memory extraction's edit of a question the character asked the person about themselves (an entry of the About
+    you skill's record): how it ended. One of the questions listed (its id), or one asked in the exchanges read
+    that isn't listed (no id, the question in a few words)."""
+
+    id: int | None = Field(default=None, description="The id of the question, when it is one of the questions "
+                                                     "listed; null for a question asked in these exchanges")
+    question: str = Field(default="", description="For a question with no id: what was asked, in a few words")
+    ended: Literal["answered", "refused"] = Field(description="answered, or refused (they declined or dodged it)")
+
+
 class Edits(BaseModel):
     """What memory extraction returns: edits only. Nothing new means no edits."""
 
     facts: list[FactEdit] = Field(default_factory=list, description="Facts to add or change")
     items: list[ItemEdit] = Field(default_factory=list, description="Items to add or change")
     closed_items: list[int] = Field(default_factory=list, description="The ids of the items the person says are over")
+    asks: list[AskEdit] = Field(default_factory=list, description="Questions the character asked the person about "
+                                                                  "themselves that they answered or refused")
 
 
 @dataclass(frozen=True)
@@ -325,6 +342,26 @@ def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_
     return _done(ITEM_CLOSED, SHORT_TERM, row["what"])
 
 
+def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: AskEdit, now: str) -> dict[str, str]:
+    """End a question of the About you skill's as the person answered or refused it: the open entry it names, or one
+    kept whole for a question asked and ended in the exchanges read."""
+    from . import skill_records
+
+    kind = ASK_ANSWERED if edit.ended == skill_records.ANSWERED else ASK_REFUSED
+    if edit.id is not None:
+        what = skill_records.end_in(conn, user_id, character_id, skill_records.ABOUT_YOU, int(edit.id), edit.ended, now)
+        if what is None:
+            return _done(NOT_APPLIED, ASKED, f"close question {edit.id}",
+                         why=f"no open question {edit.id} of this person's")
+        return _done(kind, ASKED, what)
+    question = _one_line(edit.question, MOST_ITEM)
+    if not question:
+        return _done(NOT_APPLIED, ASKED, "a question with no id", why="it doesn't say what was asked")
+    if not skill_records.keep_ended_in(conn, user_id, character_id, skill_records.ABOUT_YOU, question, edit.ended, now):
+        return _done(NOT_APPLIED, ASKED, question, why="it is kept already")
+    return _done(kind, ASKED, question)
+
+
 def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *, day: str, today: str, size: int,
           most_new: int, bookmark: Bookmark | None = None) -> list[dict[str, str]]:
     """Write memory extraction's edits for one person and character, and move the conversation's ``bookmark``, in one
@@ -334,7 +371,8 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
     fact was said then. ``today`` settles each item's state. An edit that can't be applied (an id that isn't this
     person's, a day that isn't one) is left out with its reason, and the others are applied. A run's new items are
     held to ``most_new``, the heaviest kept; then the person's short-term memory is held to ``size``
-    (:func:`leaving`)."""
+    (:func:`leaving`). A question of the About you skill's that the person answered or refused is ended in the same
+    transaction as the facts it gave (:func:`_apply_ask`)."""
     user_id, now = int(user_id), utc_iso(utc_now())
     done: list[dict[str, str]] = []
     with _connect(workspace_path) as conn:
@@ -354,6 +392,8 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
             done.append(_apply_item(conn, user_id, character_id, item, day, today, now))
         for item_id in edits.closed_items:
             done.append(_close_item(conn, user_id, character_id, int(item_id), now))
+        for ask in edits.asks:
+            done.append(_apply_ask(conn, user_id, character_id, ask, now))
         for gone in leaving(_items(conn, user_id, character_id, today), size):
             conn.execute("DELETE FROM short_term_items WHERE id = ?", (gone.id,))
             done.append(_done(ITEM_LEFT, SHORT_TERM, gone.what, why=f"short-term memory holds {size} items"))

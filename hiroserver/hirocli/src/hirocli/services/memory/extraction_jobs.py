@@ -5,7 +5,8 @@
   quiet ``memory.extraction.idle_flush_hours``, so a conversation that stops is read whatever it holds.
 - **A run** (:meth:`MemoryExtractions.run`) reads the exchanges past the bookmark, asks memory extraction for its
   edits in one AI call (``extraction.py``), and hands them to ``person_memory.apply``, which writes them and moves the
-  bookmark in one transaction. It keeps the run for the Events page (``mind_records.extraction_run``).
+  bookmark in one transaction. It is given the About you skill's questions that still wait, and its edits end the
+  ones the person answered or refused. It keeps the run for the Events page (``mind_records.extraction_run``).
 - **A failed AI call** leaves the bookmark where it is: the job counts the failure and reads the same exchanges
   again. It is allowed :data:`ALLOWED` failures: on its last try the exchanges are passed over, so the conversation's
   later ones are read. The long-term write is a job of its own and is never held back.
@@ -31,7 +32,7 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.one_at_a_time import OneAtATime
 from hiro_commons.timestamps import parse_iso8601_utc, utc_now
 
-from ...domain import mind_records, person_memory, wake_ups
+from ...domain import mind_records, person_memory, skill_records, wake_ups
 from ...domain.jobs_view import JobDetails
 from ...domain.memory_ingest_cursor import (
     EXTRACTION_PART,
@@ -181,12 +182,14 @@ def _said(turns: list[dict[str, Any]], person: str, character: str) -> list[Said
 
 
 def _summary(done: list[dict[str, str]]) -> str:
-    """What a run changed, in a few words: "2 facts, 1 item", "nothing new"."""
+    """What a run changed, in a few words: "2 facts, 1 item, 1 question", "nothing new"."""
     facts = sum(1 for d in done if d["kind"] in (person_memory.FACT_ADDED, person_memory.FACT_CHANGED))
     items = sum(1 for d in done if d["kind"] in (person_memory.ITEM_ADDED, person_memory.ITEM_CHANGED,
                                                   person_memory.ITEM_CLOSED))
     left = sum(1 for d in done if d["kind"] == person_memory.ITEM_LEFT)
-    said = [f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((facts, "fact"), (items, "item")) if n]
+    asks = sum(1 for d in done if d["kind"] in (person_memory.ASK_ANSWERED, person_memory.ASK_REFUSED))
+    said = [f"{n} {word}{'' if n == 1 else 's'}"
+            for n, word in ((facts, "fact"), (items, "item"), (asks, "question")) if n]
     if left:
         said.append(f"{left} left")
     return ", ".join(said) or "nothing new"
@@ -251,6 +254,9 @@ class MemoryExtractions:
         today = _house_day(now)
         groups = await asyncio.to_thread(person_memory.about, path, user_id, channel.character_id)
         items = await asyncio.to_thread(person_memory.items, path, user_id, channel.character_id, today)
+        # The About you skill's questions that still wait: the person's answer or refusal ends them
+        asks = await asyncio.to_thread(skill_records.entries, path, user_id, channel.character_id,
+                                       skill_records.ABOUT_YOU, open_only=True)
         started = time.perf_counter()
         count = exchanges_in(turns)
         calls: list[Any] = []
@@ -259,7 +265,7 @@ class MemoryExtractions:
             try:
                 with noting_calls() as calls:
                     edits = await extraction.ask(path, person=person, character=character, today=now.astimezone(),
-                                                 groups=groups, items=items, said=said)
+                                                 groups=groups, items=items, said=said, asks=asks)
             except ExtractionError as exc:
                 if exc.waits:  # the call wasn't made: no failure, the same exchanges later
                     story.retitle(f"{person}: not read, {exc.words}")
@@ -286,7 +292,7 @@ class MemoryExtractions:
                          channel=channel_id, exchanges=count, edits=len(done),
                          not_applied=sum(1 for d in done if d["kind"] == person_memory.NOT_APPLIED))
                 await self._record(now, channel, user_id, person, started, calls, summary, said, done,
-                                   given=extraction.given(groups, items))
+                                   given=extraction.given(groups, items, asks))
         if not quiet and len(turns) < len(ordered_turns(rows)):  # what is left waits for the conversation to go quiet
             await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
         return None
