@@ -59,6 +59,14 @@ def may_write_log(folder: Path) -> bool:
     return os.access(there, os.W_OK)
 
 
+def own_log_folder() -> Path:
+    """This account's own folder for its commands' log, when the workspace's isn't theirs to write (platformdirs: Linux
+    ~/.local/state/hiro/log, the Mac ~/Library/Logs/hiro)."""
+    from platformdirs import user_log_dir
+
+    return Path(user_log_dir("hiro", appauthor=False))
+
+
 @app.callback(invoke_without_command=True)
 def _cli_init(ctx: typer.Context) -> None:
     utf8_streams()
@@ -90,8 +98,8 @@ def _cli_init(ctx: typer.Context) -> None:
         folder = resolve_log_dir(Path(entry.path), config)
         if not may_write_log(folder):
             # A fix (Ground B, phase 13): a person in the hiro group reads the core's workspace but may not write its
-            # logs; every command printed a "Logging error" traceback. Their commands log on the console only.
-            return
+            # logs; every command printed a "Logging error" traceback. Their commands' log is in their own folder.
+            folder = own_log_folder()
         Logger.start(folder, name="cli", service="cli")
     except Exception as exc:
         Logger.get("CLI").debug("No workspace log for this command (no workspace yet?)", error=str(exc))

@@ -60,3 +60,33 @@ def test_an_installed_app_is_found_by_its_paired_id_through_the_core(through_cor
     assert out.exit_code == 0, out.output
     assert through_core["tools"] == ["extension_installs", "extension_list"]
     assert through_core["removed"] == [("ws-1", "example.hello", False)]
+
+
+def test_a_channel_is_found_through_the_core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.domain import channel_config
+    from hirocli.tools.channel import ChannelListResult
+
+    asked: list[str] = []
+    stepped: list[tuple] = []
+
+    def run_tool(tool, **params):
+        asked.append(tool.name)
+        if tool.name == "extension_installs":
+            return InstallsResult(installs=[])
+        if tool.name == "extension_list":
+            return ExtensionListResult(extensions=[])
+        return ChannelListResult(channels=[{"name": "whatsapp", "enabled": True, "command": "", "config_keys": []}])
+
+    def opened_itself(*_a, **_k):
+        raise AssertionError("the command opened the core's databases itself")
+
+    monkeypatch.setattr(workspace_server_client, "run_tool", run_tool)
+    monkeypatch.setattr(channel_config, "load_channel_config", opened_itself)
+    monkeypatch.setattr(workspace, "resolve_workspace",
+                        lambda name=None: (SimpleNamespace(path=str(tmp_path), id="ws-1"), None))
+    monkeypatch.setattr(extension_install, "channel_step",
+                        lambda console, tool, name, params, ws: stepped.append((tool, name, params)) or True)
+    out = CliRunner().invoke(_group(), ["remove", "whatsapp"])
+    assert out.exit_code == 0, out.output
+    assert asked[-1] == "channel_list"
+    assert stepped == [("extension_remove_channel", "whatsapp", {"purge": False})]

@@ -94,19 +94,20 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         """Remove a channel by its name: stopped, its row and its program gone; with purge its folder (its key and
         its account's link, such as WhatsApp's) and its secrets. False when no channel has that name."""
         import sys
-        from pathlib import Path
 
         import httpx
 
-        from ..domain.channel_config import load_channel_config
-        from ..domain.workspace import resolve_workspace
+        from ..domain.workspace_server_client import CoreUnreachable, run_tool
+        from ..tools.channel import ChannelListTool
 
+        # Read through the running core (run_tool), never by opening its databases here: a fix (Ground B, phase 13),
+        # a person in the hiro group, who only reads them, got "attempt to write a readonly database"
         try:
-            entry, _ = resolve_workspace(workspace)
-        except WorkspaceError as exc:
+            channels = run_tool(ChannelListTool(), workspace=workspace).channels
+        except (WorkspaceError, CoreUnreachable) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
-        if load_channel_config(Path(entry.path), name) is None:
+        if not any(c["name"] == name for c in channels):
             return False
         log.info("hiro extension remove: channel", channel=name, purge=purge)
         if purge and not yes:

@@ -151,3 +151,16 @@ def test_a_service_cores_folders_are_read_by_its_group(monkeypatch) -> None:
     for manager, reads in (("systemd", True), ("launchd", True), ("winsw", False), ("", False)):
         monkeypatch.setenv("HIRO_SERVICE_MANAGER", manager)
         assert workspace.service_group_reads() is reads
+
+
+def test_a_folder_this_account_may_not_look_in_holds_no_registry_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    # `sudo -u hiro hiro ...` on a Mac keeps the person's HOME: their folder isn't the core's account's own registry
+    real = Path.stat
+
+    def denied(self: Path, *args, **kwargs):
+        if self.parent == tmp_path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    assert workspace._has_registry(tmp_path) is False

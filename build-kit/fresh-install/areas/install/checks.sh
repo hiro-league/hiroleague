@@ -38,7 +38,7 @@ use_next_sign_in() {
 # as_core <hiro arguments...>: the core's own program, as the core's account, through the install's passwordless
 # line: how an administrator works on the stopped core's data (the hiro group only reads it). From / : the person's
 # folder may be closed to the core's account.
-as_core() { sudo -n -u "$CORE_ACCOUNT" sh -c 'cd / && exec "$0" "$@"' "$CORE_HIRO" "$@"; }
+as_core() { (cd / && sudo -n -u "$CORE_ACCOUNT" "$CORE_HIRO" "$@"); }
 
 core_py() { signed_in "$(uv tool dir)/hiroleague/bin/python" "$@"; }
 state() { core_py "$STATE" "$@"; }
@@ -231,7 +231,8 @@ core_account_set() {  # the account, no login shell, its home the data folder; t
   if [ "$(uname -s)" = Darwin ]; then
     dscl . -read "/Users/$CORE_ACCOUNT" UserShell NFSHomeDirectory IsHidden || return 1
     shell="$(dscl . -read "/Users/$CORE_ACCOUNT" UserShell | awk '{print $2}')"
-    home="$(dscl . -read "/Users/$CORE_ACCOUNT" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')"
+    # A value with a space goes on a line of its own, under "NFSHomeDirectory:": the lines joined
+    home="$(dscl . -read "/Users/$CORE_ACCOUNT" NFSHomeDirectory | tr '\n' ' ' | sed -e 's/^NFSHomeDirectory: *//' -e 's/ *$//')"
     user="$(plutil -extract UserName raw "/Library/LaunchDaemons/$LABEL.plist")"
     env="$(plutil -extract EnvironmentVariables.HIRO_DATA_DIR raw "/Library/LaunchDaemons/$LABEL.plist")"
   else

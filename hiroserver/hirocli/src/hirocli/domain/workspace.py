@@ -120,12 +120,13 @@ def _data_dir_override() -> Path | None:
 
 
 def _has_registry(folder: Path) -> bool:
+    """A registry of this account's own in ``folder`` (its own data folder, from HOME)."""
     try:
         (folder / REGISTRY_FILENAME).stat()
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
+        # A folder this account may not even look in isn't its own: `sudo -u hiro hiro ...` on a Mac keeps the
+        # person's HOME. A fix (Ground B, phase 13): that read the person's folder as the core's own and refused.
         return False
-    except PermissionError:  # there, but not this account's to read: _read_registry says so in words
-        return True
     return True
 
 
