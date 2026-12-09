@@ -1,9 +1,9 @@
-"""The Events page's reads (Hiro Row 1 - Mind A): one day of what Hiro's parts did, from the records the parts keep
+"""The Events page's reads (Hiro Row 1 - Mind A): one day, or a span of days, of what Hiro's parts did, from the records the parts keep
 (``domain/mind_records.py``), the gate's waiting list (``domain/held_events.py``) and the scheduler's wake-up list
 (``domain/wake_ups.py``). Each read answers plain values in the shape the admin route declares; the page draws them.
 
 - **A day is the house's** (the server's own zone, as the reminders and the gate count days): from its midnight to the
-  next.
+  next. A span runs from its first day's midnight to the midnight after its last, at most :data:`MAX_SPAN_DAYS` days.
 - **People are named:** an event's person id becomes their name ("" is the owner, as delivery reads it).
 - **What a wake-up is for** is said by its part (:data:`_PURPOSES`, one entry per part that sets wake-ups); what one
   that ran set off is read from the records kept in its story.
@@ -43,10 +43,15 @@ def house_today(now: datetime | None = None) -> date:
     return (now or datetime.now(UTC)).astimezone().date()
 
 
-def day_bounds(day: date) -> tuple[str, str]:
-    """The house's day as stored moments: its midnight, and the next day's (a day of 23 or 25 hours included)."""
+# The longest span the page may ask for: a month of records, read at once and sent whole
+MAX_SPAN_DAYS = 31
+
+
+def day_bounds(day: date, last: date | None = None) -> tuple[str, str]:
+    """The house's day, or the days from it to ``last``, as stored moments: the first day's midnight, and the
+    midnight after the last (a day of 23 or 25 hours included)."""
     start = datetime.combine(day, time()).astimezone()
-    end = datetime.combine(day + timedelta(days=1), time()).astimezone()
+    end = datetime.combine((last or day) + timedelta(days=1), time()).astimezone()
     return stamp(start), stamp(end)
 
 
@@ -101,9 +106,9 @@ def _event(row: sqlite3.Row, name_of: Callable[[str], str]) -> dict[str, Any]:
     }
 
 
-def events_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
-    """The events the hub received on the house's ``day``, newest first."""
-    start, end = day_bounds(day)
+def events_of_day(workspace_path: Path, day: date, last: date | None = None) -> list[dict[str, Any]]:
+    """The events the hub received on the house's ``day`` (or from it to ``last``), newest first."""
+    start, end = day_bounds(day, last)
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM hub_events WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
                             (start, end)).fetchall()
@@ -266,9 +271,10 @@ def gate_job_details(workspace_path: Path) -> Callable[[Job], JobDetails]:
 # -- look rounds --------------------------------------------------------------------------------------------------------
 
 
-def looks_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
-    """The reminder agent's look rounds on the house's ``day``, newest first, each with what came of each reminder."""
-    start, end = day_bounds(day)
+def looks_of_day(workspace_path: Path, day: date, last: date | None = None) -> list[dict[str, Any]]:
+    """The reminder agent's look rounds on the house's ``day`` (or from it to ``last``), newest first, each with what
+    came of each reminder."""
+    start, end = day_bounds(day, last)
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM look_rounds WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
                             (start, end)).fetchall()
@@ -336,22 +342,22 @@ def _wake(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def wakes_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
-    """The time trigger's wakes on the house's ``day``, newest first, each with what the gate answered, what the turn
+def wakes_of_day(workspace_path: Path, day: date, last: date | None = None) -> list[dict[str, Any]]:
+    """The time trigger's wakes on the house's ``day`` (or from it to ``last``), newest first, each with what the gate answered, what the turn
     was shown and decided, its message with what became of it, the person's answer and the owner's note. ``ended``:
     held (the gate refused the wake), not_run, quiet, failed, or for a wake that wrote a message: sent, message_held,
     held_sent, dropped, not_sent."""
-    start, end = day_bounds(day)
+    start, end = day_bounds(day, last)
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM initiation_wakes WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
                             (start, end)).fetchall()
         return [_wake(conn, r) for r in rows]
 
 
-def extraction_runs_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
-    """Memory extraction's runs on the house's ``day``, newest first: the exchanges each read, what it was given,
+def extraction_runs_of_day(workspace_path: Path, day: date, last: date | None = None) -> list[dict[str, Any]]:
+    """Memory extraction's runs on the house's ``day`` (or from it to ``last``), newest first: the exchanges each read, what it was given,
     what became of each edit, and the owner's note."""
-    start, end = day_bounds(day)
+    start, end = day_bounds(day, last)
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM extraction_runs WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
                             (start, end)).fetchall()
@@ -372,3 +378,15 @@ def parse_day(value: str | None, now: datetime | None = None) -> date:
     except ValueError as exc:
         raise ValueError(f"\"{value}\" isn't a day: write it YYYY-MM-DD") from exc
 
+
+def parse_span(first: str | None, last: str | None, now: datetime | None = None) -> tuple[date, date]:
+    """The days the page asks for: ``first`` (today when none) to ``last`` (``first`` when none). ValueError with
+    words when either isn't a day, the last comes before the first, or the span is longer than
+    :data:`MAX_SPAN_DAYS`."""
+    start = parse_day(first, now)
+    end = parse_day(last, now) if last else start
+    if end < start:
+        raise ValueError(f"The last day, {end.isoformat()}, comes before the first, {start.isoformat()}")
+    if (end - start).days + 1 > MAX_SPAN_DAYS:
+        raise ValueError(f"Pick at most {MAX_SPAN_DAYS} days at once")
+    return start, end

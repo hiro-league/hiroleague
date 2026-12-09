@@ -1,27 +1,28 @@
 <script lang="ts">
   // The Conversation journeys page, at /events (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
-  // blocks. At the header's right, the day (with ‹ › and Today); under it the parts in the order an event goes through them, with what
-  // each did that day. Then the tabs: the events (each opens its journey: the gate's every rule and each part's in
+  // blocks. At the header's right, the days (today by default; a span picked on the calendar, ‹ › stepping by its length, and
+  // shortcuts); under it the parts in the order an event goes through them, with what each did those days (the span's totals).
+  // Over more than one day, each list is grouped by day, the newest first. Then the tabs: the events (each opens its journey: the gate's every rule and each part's in
   // and out), what the gate holds now, and the reminder agent's look rounds (the scheduler's jobs are on Background work). Read from the
   // core's records (lib/api/mind-events.ts). The initiation system is in the same flow while its feature is on: its
   // parts in the strip, its messages among the events, and its wakes and memory extraction's runs as two more tabs.
   //
-  // Built from: the UI kit's PageHeader, PageTabs, FilterBar, SearchInput, ResourceView and DetailSheet;
-  // shadcn-svelte's Toggle Group and Button; Lucide's chevrons; this folder's pieces.
-  import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+  // Built from: the UI kit's PageHeader, PageTabs, FilterBar, SearchInput, Segmented, ResourceView and DetailSheet;
+  // shadcn-svelte's Toggle Group; the admin's DayRangePicker (shadcn-svelte's Range Calendar); this folder's pieces.
   import * as ToggleGroup from '$kit/components/ui/toggle-group/index.js';
-  import { Button } from '$kit/components/ui/button/index.js';
+  import Segmented from '$kit/ui/segmented.svelte';
+  import DayRangePicker from '$lib/components/page/DayRangePicker.svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import SearchInput from '$kit/ui/search-input.svelte';
   import ResourceView from '$kit/ui/resource-view.svelte';
   import DetailSheet from '$kit/ui/detail-sheet.svelte';
-  import { day, dayOf, shortDate, weekday } from '$kit/format/time';
   import { plural } from '$kit/format/number';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import { EventsPage, type EventsTab } from './events-page.svelte';
-  import { KIND_LABEL, PART_NAME, VERDICT_LABEL, type Verdict } from './events-model';
+  import { KIND_LABEL, PART_NAME, SHORTCUTS, VERDICT_LABEL, type Shortcut, type Verdict } from './events-model';
+  import DayGroups from './DayGroups.svelte';
   import PartsFlow from './PartsFlow.svelte';
   import EventsTable from './EventsTable.svelte';
   import EventJourney from './EventJourney.svelte';
@@ -35,7 +36,7 @@
 
   const c = new EventsPage();
   const initiationOn = $derived(isFeatureOn('initiation'));
-  const initiation = new InitiationView(() => c.day, c.steps, () => initiationOn);
+  const initiation = new InitiationView(() => c.days, c.steps, () => initiationOn);
   // Switched off while one of its tabs shows: back to the events
   $effect(() => {
     if (!initiationOn && (c.tab === 'wakes' || c.tab === 'runs')) c.tab = 'events';
@@ -74,10 +75,6 @@
   const ITEM = 'h-7 px-2.5 text-xs data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground';
   /** A click on All (or unpicking the last one) clears the group; any other drops All. */
   const picked = (on: string[], next: string[]) => (on.length > 0 && next.includes(ALL) ? [] : next.filter((v) => v !== ALL));
-  const dayLine = $derived.by(() => {
-    const d = dayOf(c.day);
-    return `${day(d, c.now)} · ${weekday(d)}, ${shortDate(d, false, c.now)}`;
-  });
 </script>
 
 <svelte:head>
@@ -108,12 +105,10 @@
     {#snippet tabs()}
       <PageTabs tabs={pageTabs} value={c.tab} onchange={(id: EventsTab) => (c.tab = id)} label="Conversation journeys tabs" />
     {/snippet}
-    <!-- The day is the whole page's: the flow's counts and every list follow it -->
+    <!-- The days are the whole page's: the flow's counts and every list follow them (what the gate holds is now's) -->
     {#snippet actions()}
-      <span class="text-sm font-medium tabular-nums">{dayLine}</span>
-      <Button variant="outline" size="icon-sm" onclick={() => c.moveDay(-1)} title="The day before" aria-label="The day before"><ChevronLeft /></Button>
-      <Button variant="outline" size="sm" disabled={c.day === c.today} onclick={c.toToday}>Today</Button>
-      <Button variant="outline" size="icon-sm" disabled={c.day >= c.today} onclick={() => c.moveDay(1)} title="The day after" aria-label="The day after"><ChevronRight /></Button>
+      <DayRangePicker span={c.span} now={c.now} canLater={c.canLater} onpick={c.setSpan} onshift={c.shift} hint="Pick the first day, then the last (up to 31 days)." />
+      <Segmented label="Days shown" options={SHORTCUTS} value={c.shortcut} onchange={(s: Shortcut) => c.pick(s)} />
     {/snippet}
   </PageHeader>
 
@@ -145,23 +140,31 @@
 
   {#if c.tab === 'events'}
     <ResourceView resource={c.eventsData} errorTitle="Could not read the events" loadingLabel="Reading the events…">
-      {#snippet children(_data)}<EventsTable events={c.events} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}
+        <DayGroups items={c.events} many={c.many} now={c.now}>
+          {#snippet children(events)}<EventsTable {events} onopen={c.show} />{/snippet}
+        </DayGroups>
+      {/snippet}
     </ResourceView>
   {:else if c.tab === 'held'}
     <ResourceView resource={c.heldData} errorTitle="Could not read what the gate holds" loadingLabel="Reading what the gate holds…">
       {#snippet children(_data)}<HeldAtGate held={c.held} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else if c.tab === 'wakes' || c.tab === 'runs'}
-    <InitiationTab c={initiation} list={c.tab} onevent={showEvent} />
+    <InitiationTab c={initiation} list={c.tab} many={c.many} onevent={showEvent} />
   {:else}
     <ResourceView
       resource={c.looksData}
       empty={() => c.rounds.length === 0}
-      emptyMessage="No look rounds this day"
+      emptyMessage={c.many ? 'No look rounds these days' : 'No look rounds this day'}
       errorTitle="Could not read the look rounds"
       loadingLabel="Reading the look rounds…"
     >
-      {#snippet children(_data)}<LookRounds rounds={c.rounds} now={c.now} />{/snippet}
+      {#snippet children(_data)}
+        <DayGroups items={c.rounds} many={c.many} now={c.now}>
+          {#snippet children(rounds)}<LookRounds {rounds} now={c.now} />{/snippet}
+        </DayGroups>
+      {/snippet}
     </ResourceView>
   {/if}
 </section>

@@ -54,8 +54,21 @@ def test_each_route_answers_the_days_records(client: TestClient) -> None:
 
 def test_another_day_has_its_own_records_and_a_day_that_isnt_one_is_refused(client: TestClient) -> None:
     yesterday = (mind_events.house_today() - timedelta(days=1)).isoformat()
-    assert client.get(f"/api/mind/events?day={yesterday}").json() == {"day": yesterday, "events": []}
+    assert client.get(f"/api/mind/events?day={yesterday}").json() == {"day": yesterday, "to": yesterday, "events": []}
     assert client.get("/api/mind/looks?day=yesterday").status_code == 422
+
+
+def test_a_span_of_days_answers_its_records_and_a_span_that_isnt_one_is_refused_in_words(client: TestClient) -> None:
+    today = mind_events.house_today()
+    first = (today - timedelta(days=6)).isoformat()
+    events = client.get(f"/api/mind/events?day={first}&to={today.isoformat()}").json()
+    assert (events["day"], events["to"]) == (first, today.isoformat())
+    assert [e["id"] for e in events["events"]] == ["reminder:1:x"]
+    assert client.get("/api/mind/looks").json()["to"] == today.isoformat()  # one day: its last day is itself
+    backwards = client.get(f"/api/mind/looks?day={today.isoformat()}&to={first}")
+    assert backwards.status_code == 400 and "comes before the first" in backwards.json()["detail"]
+    too_long = client.get(f"/api/mind/wakes?day={(today - timedelta(days=40)).isoformat()}&to={today.isoformat()}")
+    assert too_long.status_code == 400 and "at most 31 days" in too_long.json()["detail"]
 
 
 # -- the Initiation view (Hiro Row 1 - Mind B) ---------------------------------------------------------------------------
@@ -97,7 +110,7 @@ def test_the_wakes_and_the_extraction_runs_answer_their_shape(client: TestClient
     [run] = client.get("/api/mind/extraction-runs").json()["runs"]
     assert run["edits"][0]["what"] == "gave up running" and run["given"]["about"][0]["group"] == "Work"
     yesterday = (mind_events.house_today() - timedelta(days=1)).isoformat()
-    assert client.get(f"/api/mind/wakes?day={yesterday}").json() == {"day": yesterday, "wakes": []}
+    assert client.get(f"/api/mind/wakes?day={yesterday}").json() == {"day": yesterday, "to": yesterday, "wakes": []}
 
 
 def test_the_owners_note_is_saved_and_a_note_that_cant_be_kept_is_refused_in_words(client: TestClient,

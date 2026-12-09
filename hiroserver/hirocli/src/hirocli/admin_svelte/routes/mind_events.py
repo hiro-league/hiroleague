@@ -1,14 +1,15 @@
 """The Events page's routes (Hiro Row 1 - Mind A): one day of what Hiro's parts did, for debugging them. Each route
 calls its tool (``tools/mind_events.py``). Under ``/mind``: ``/events`` is the admin's live stream (``events.py``).
 
-- ``GET /mind/events?day=YYYY-MM-DD``: the events the hub received that day.
+- ``GET /mind/events?day=YYYY-MM-DD[&to=YYYY-MM-DD]``: the events the hub received that day (or from it to ``to``).
 - ``GET /mind/held``: what the gate holds now.
 - ``GET /mind/looks?day=``: the reminder agent's look rounds that day.
 - ``GET /mind/wakes?day=``: the time trigger's wakes that day (Hiro Row 1 - Mind B).
 - ``GET /mind/extraction-runs?day=``: memory extraction's runs that day.
 - ``PUT /mind/note``: the owner's note on a wake or a run.
 
-A day is the house's; none is today.
+A day is the house's; none is today. Every route that takes ``day`` also takes ``to``, a span's last day (at most 31
+days in all), and answers both; a span that isn't one is refused with words (400).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -34,7 +36,8 @@ from hirocli.tools.mind_events import (
 
 mind_events_router = APIRouter()
 
-DayQuery = Query(None, description="The house's day, YYYY-MM-DD (default: today)")
+DayQuery = Query(None, description="The house's day, YYYY-MM-DD (default: today); a span's first day")
+ToQuery = Query(None, description="A span's last day, YYYY-MM-DD (default: the day alone)")
 
 
 class FactOut(BaseModel):
@@ -105,6 +108,7 @@ class HubEventOut(BaseModel):
 
 class MindEventsOut(BaseModel):
     day: str
+    to: str
     events: list[HubEventOut]
 
 
@@ -139,6 +143,7 @@ class LookRoundOut(BaseModel):
 
 class MindLooksOut(BaseModel):
     day: str
+    to: str
     rounds: list[LookRoundOut]
 
 
@@ -231,6 +236,7 @@ class WakeOut(BaseModel):
 
 class MindWakesOut(BaseModel):
     day: str
+    to: str
     wakes: list[WakeOut]
 
 
@@ -266,6 +272,7 @@ class ExtractionRunOut(BaseModel):
 
 class MindExtractionRunsOut(BaseModel):
     day: str
+    to: str
     runs: list[ExtractionRunOut]
 
 
@@ -292,24 +299,31 @@ def _day(day: date | None) -> str | None:
     return day.isoformat() if day is not None else None
 
 
-def _events(workspace_id: str | None, day: date | None) -> MindEventsOut:
-    result = MindEventsTool().execute(_day(day), workspace_path=_workspace(workspace_id))
-    return MindEventsOut.model_validate(asdict(result))
+def _span(tool: Any, workspace_id: str | None, day: date | None, to: date | None) -> dict[str, Any]:
+    """A day-or-span tool's answer, with a span that isn't one refused in words."""
+    try:
+        return asdict(tool.execute(_day(day), workspace_path=_workspace(workspace_id), to=_day(to)))
+    except ValueError as exc:  # parse_span's words: the last day before the first, or too many days
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _events(workspace_id: str | None, day: date | None, to: date | None) -> MindEventsOut:
+    return MindEventsOut.model_validate(_span(MindEventsTool(), workspace_id, day, to))
 
 
 def _held(workspace_id: str | None) -> MindHeldOut:
     return MindHeldOut.model_validate(asdict(MindHeldTool().execute(workspace_path=_workspace(workspace_id))))
 
 
-def _looks(workspace_id: str | None, day: date | None) -> MindLooksOut:
-    result = MindLooksTool().execute(_day(day), workspace_path=_workspace(workspace_id))
-    return MindLooksOut.model_validate(asdict(result))
+def _looks(workspace_id: str | None, day: date | None, to: date | None) -> MindLooksOut:
+    return MindLooksOut.model_validate(_span(MindLooksTool(), workspace_id, day, to))
 
 
 @mind_events_router.get("/mind/events", response_model=MindEventsOut)
-async def mind_events(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindEventsOut:
-    """The events the hub received on the house's day, newest first."""
-    return await run_in_threadpool(_events, workspace_id, day)
+async def mind_events(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+                      to: date | None = ToQuery) -> MindEventsOut:
+    """The events the hub received on the house's day (or span), newest first."""
+    return await run_in_threadpool(_events, workspace_id, day, to)
 
 
 @mind_events_router.get("/mind/held", response_model=MindHeldOut)
@@ -319,19 +333,18 @@ async def mind_held(workspace_id: SelectedWorkspaceIdDep) -> MindHeldOut:
 
 
 @mind_events_router.get("/mind/looks", response_model=MindLooksOut)
-async def mind_looks(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindLooksOut:
-    """The reminder agent's look rounds on the house's day, newest first."""
-    return await run_in_threadpool(_looks, workspace_id, day)
+async def mind_looks(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+                     to: date | None = ToQuery) -> MindLooksOut:
+    """The reminder agent's look rounds on the house's day (or span), newest first."""
+    return await run_in_threadpool(_looks, workspace_id, day, to)
 
 
-def _wakes(workspace_id: str | None, day: date | None) -> MindWakesOut:
-    result = MindWakesTool().execute(_day(day), workspace_path=_workspace(workspace_id))
-    return MindWakesOut.model_validate(asdict(result))
+def _wakes(workspace_id: str | None, day: date | None, to: date | None) -> MindWakesOut:
+    return MindWakesOut.model_validate(_span(MindWakesTool(), workspace_id, day, to))
 
 
-def _runs(workspace_id: str | None, day: date | None) -> MindExtractionRunsOut:
-    result = MindExtractionRunsTool().execute(_day(day), workspace_path=_workspace(workspace_id))
-    return MindExtractionRunsOut.model_validate(asdict(result))
+def _runs(workspace_id: str | None, day: date | None, to: date | None) -> MindExtractionRunsOut:
+    return MindExtractionRunsOut.model_validate(_span(MindExtractionRunsTool(), workspace_id, day, to))
 
 
 def _note(workspace_id: str | None, body: NoteIn) -> NoteOut:
@@ -346,16 +359,17 @@ def _note(workspace_id: str | None, body: NoteIn) -> NoteOut:
 
 
 @mind_events_router.get("/mind/wakes", response_model=MindWakesOut)
-async def mind_wakes(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindWakesOut:
-    """The time trigger's wakes on the house's day, newest first."""
-    return await run_in_threadpool(_wakes, workspace_id, day)
+async def mind_wakes(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+                     to: date | None = ToQuery) -> MindWakesOut:
+    """The time trigger's wakes on the house's day (or span), newest first."""
+    return await run_in_threadpool(_wakes, workspace_id, day, to)
 
 
 @mind_events_router.get("/mind/extraction-runs", response_model=MindExtractionRunsOut)
 async def mind_extraction_runs(workspace_id: SelectedWorkspaceIdDep,
-                               day: date | None = DayQuery) -> MindExtractionRunsOut:
-    """Memory extraction's runs on the house's day, newest first."""
-    return await run_in_threadpool(_runs, workspace_id, day)
+                               day: date | None = DayQuery, to: date | None = ToQuery) -> MindExtractionRunsOut:
+    """Memory extraction's runs on the house's day (or span), newest first."""
+    return await run_in_threadpool(_runs, workspace_id, day, to)
 
 
 @mind_events_router.put("/mind/note", response_model=NoteOut)

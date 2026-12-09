@@ -1,6 +1,8 @@
-// The Events page (Hiro Row 1 - Mind A): what Hiro's parts did on one of the house's days, for debugging them.
+// The Events page (Hiro Row 1 - Mind A): what Hiro's parts did on one of the house's days, or a span of them, for
+// debugging them. Each read takes the first and the last day (`day`, `to`), and answers them.
 // Answered by the core (admin_svelte/routes/mind_events.py); the shapes follow its *Out models.
 import { api } from '$kit/api/client';
+import type { Days } from '$lib/features/events/events-model';
 
 export type FactData = { label: string; value: string };
 
@@ -54,7 +56,7 @@ export type HubEventData = {
   steps: EventStepData[];
 };
 
-export type MindEventsData = { day: string; events: HubEventData[] };
+export type MindEventsData = { day: string; to: string; events: HubEventData[] };
 
 export type HeldEventData = HubEventData & { held_by: string; held_words: string; review_at: string };
 export type MindHeldData = { held: HeldEventData[] };
@@ -77,13 +79,13 @@ export type LookRoundData = {
   story_id: string;
   items: LookItemData[];
 };
-export type MindLooksData = { day: string; rounds: LookRoundData[] };
+export type MindLooksData = { day: string; to: string; rounds: LookRoundData[] };
 
-const onDay = (path: string, day: string) => `${path}?${new URLSearchParams({ day })}`;
+const onDays = (path: string, d: Days) => `${path}?${new URLSearchParams({ day: d.first, to: d.last })}`;
 
-export const getMindEvents = (day: string, signal?: AbortSignal) => api<MindEventsData>(onDay('mind/events', day), { signal });
+export const getMindEvents = (days: Days, signal?: AbortSignal) => api<MindEventsData>(onDays('mind/events', days), { signal });
 export const getMindHeld = (signal?: AbortSignal) => api<MindHeldData>('mind/held', { signal });
-export const getMindLooks = (day: string, signal?: AbortSignal) => api<MindLooksData>(onDay('mind/looks', day), { signal });
+export const getMindLooks = (days: Days, signal?: AbortSignal) => api<MindLooksData>(onDays('mind/looks', days), { signal });
 
 // ---- the Initiation view (Hiro Row 1 - Mind B): the time trigger's wakes and memory extraction's runs
 
@@ -125,7 +127,7 @@ export type WakeData = {
   story_id: string;
   note: OwnerNoteData;
 };
-export type MindWakesData = { day: string; wakes: WakeData[] };
+export type MindWakesData = { day: string; to: string; wakes: WakeData[] };
 
 export type ExtractionRunData = {
   id: string;
@@ -141,11 +143,11 @@ export type ExtractionRunData = {
   given: { about: GroupFactsData[]; items: string[]; asks?: string[] } | null;
   note: OwnerNoteData;
 };
-export type MindExtractionRunsData = { day: string; runs: ExtractionRunData[] };
+export type MindExtractionRunsData = { day: string; to: string; runs: ExtractionRunData[] };
 
-export const getMindWakes = (day: string, signal?: AbortSignal) => api<MindWakesData>(onDay('mind/wakes', day), { signal });
-export const getMindExtractionRuns = (day: string, signal?: AbortSignal) =>
-  api<MindExtractionRunsData>(onDay('mind/extraction-runs', day), { signal });
+export const getMindWakes = (days: Days, signal?: AbortSignal) => api<MindWakesData>(onDays('mind/wakes', days), { signal });
+export const getMindExtractionRuns = (days: Days, signal?: AbortSignal) =>
+  api<MindExtractionRunsData>(onDays('mind/extraction-runs', days), { signal });
 
 /** Leave the owner's note on a wake or a run. */
 export const putMindNote = (kind: 'wake' | 'run', recordId: number, verdict: 'right' | 'wrong', words: string) =>

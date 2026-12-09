@@ -4,6 +4,7 @@
 // the core's answers, lib/api/mind-events.ts), the filters and the counts per part. Pure: no Svelte.
 import { usd } from '$kit/format/money';
 import { count, decimal, plural } from '$kit/format/number';
+import { midnight, type DaySpan } from '$lib/format/day-span';
 import type {
   AiCallData,
   EventStepData,
@@ -203,7 +204,7 @@ export function toLookRound(r: LookRoundData): LookRound {
 /** The link to a story in the Logs page's Stories tab; the tab itself when there is none. */
 export const storyLink = (storyId: string) => (storyId ? `/logs?tab=stories&story=${encodeURIComponent(storyId)}` : '/logs?tab=stories');
 
-// ---- the page's day
+// ---- the page's days
 
 /** A day as the core asks for it: "2026-12-05" (the browser's, the home's, day). */
 export function dayKey(d: Date): string {
@@ -215,6 +216,83 @@ export function dayKey(d: Date): string {
 export function shiftDay(key: string, by: number): string {
   const [y, m, d] = key.split('-').map(Number);
   return dayKey(new Date(y, m - 1, d + by));
+}
+
+/** The days the page shows: a first and a last day, YYYY-MM-DD, the last included (the same day for one). */
+export interface Days {
+  first: string;
+  last: string;
+}
+
+/** The most days the core reads at once (domain/mind_events.py, MAX_SPAN_DAYS). */
+export const MAX_DAYS = 31;
+
+export type Shortcut = 'today' | 'yesterday' | '7d' | '30d';
+export const SHORTCUTS: { value: Shortcut; label: string }[] = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: '7d', label: '7 days' },
+  { value: '30d', label: '30 days' }
+];
+
+/** A shortcut's days, up to today. */
+export function shortcutDays(s: Shortcut, today: string): Days {
+  if (s === 'yesterday') {
+    const y = shiftDay(today, -1);
+    return { first: y, last: y };
+  }
+  const back = { today: 0, '7d': 6, '30d': 29 }[s];
+  return { first: shiftDay(today, -back), last: today };
+}
+
+/** The shortcut the days are, or null for days picked on the calendar. */
+export const shortcutOf = (d: Days, today: string): Shortcut | null =>
+  SHORTCUTS.find((x) => {
+    const s = shortcutDays(x.value, today);
+    return s.first === d.first && s.last === d.last;
+  })?.value ?? null;
+
+const keyTime = (key: string) => {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d).getTime();
+};
+
+/** How many days: 1 for one day. */
+export const dayCount = (d: Days) => Math.round((midnight(keyTime(d.last), 1) - keyTime(d.first)) / 86_400_000);
+
+/** The days as the calendar picker holds them: the first day's midnight to the midnight after the last. */
+export const toSpan = (d: Days): DaySpan => ({ from: keyTime(d.first), to: midnight(keyTime(d.last), 1) });
+
+/** Days picked on the calendar, kept to what the core reads: never past today, and at most MAX_DAYS, ending on the
+ * last day picked. */
+export function fromSpan(s: DaySpan, today: string): Days {
+  const picked = dayKey(new Date(midnight(s.to, -1)));
+  const last = picked > today ? today : picked;
+  const first = dayKey(new Date(s.from));
+  const earliest = shiftDay(last, -(MAX_DAYS - 1));
+  return { first: first < earliest ? earliest : first > last ? last : first, last };
+}
+
+/** The same number of days before (-1) or after (1); null after, when it would start after today. */
+export function shiftDays(d: Days, dir: -1 | 1, today: string): Days | null {
+  const n = dayCount(d) * dir;
+  const out = { first: shiftDay(d.first, n), last: shiftDay(d.last, n) };
+  return out.first > today ? null : out;
+}
+
+/** A list in groups of one day each, the newest day first; each group keeps the list's own order. */
+export function byDay<T extends { at: number }>(items: T[]): { key: string; start: number; items: T[] }[] {
+  const groups = new Map<string, { key: string; start: number; items: T[] }>();
+  for (const x of items) {
+    const key = dayKey(new Date(x.at));
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, start: keyTime(key), items: [] };
+      groups.set(key, g);
+    }
+    g.items.push(x);
+  }
+  return [...groups.values()].sort((a, b) => b.start - a.start);
 }
 
 // ---- filters and counts

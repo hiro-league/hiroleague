@@ -1,10 +1,11 @@
 // The initiation system on the Conversation journeys page (Hiro Row 1 - Mind B), read from the core
-// (lib/api/mind-events.ts): the day's wakes and memory extraction's runs with their person filter, the one open in
-// the side panel, and the owner's note, saved on its record. Each list is a Resource, read again for another day
+// (lib/api/mind-events.ts): the days' wakes and memory extraction's runs with their person filter, the one open in
+// the side panel, and the owner's note, saved on its record. Each list is a Resource, read again for other days
 // and every half minute; neither is read while the feature is switched off.
 import { Resource } from '$kit/state/resource.svelte';
 import { getMindExtractionRuns, getMindWakes, putMindNote } from '$lib/api/mind-events';
 import type { PanelSteps } from '../panel-steps.svelte';
+import type { Days } from '../events-model';
 import { flowCounts, toRun, toWake, type OwnerNote } from './initiation-model';
 
 const EVERY = 30_000;
@@ -12,17 +13,17 @@ const EVERY = 30_000;
 export class InitiationView {
   readonly now = Date.now();
 
-  /** @param day the day the page shows, YYYY-MM-DD
+  /** @param days the days the page shows
    * @param steps the side panels' steps the owner collapsed, the page's own
    * @param on whether the feature is switched on */
   constructor(
-    private readonly day: () => string,
+    private readonly days: () => Days,
     readonly steps: PanelSteps,
     private readonly on: () => boolean
   ) {}
 
-  readonly wakesData = new Resource((signal) => (this.on() ? getMindWakes(this.day(), signal) : Promise.resolve(null)), { every: EVERY });
-  readonly runsData = new Resource((signal) => (this.on() ? getMindExtractionRuns(this.day(), signal) : Promise.resolve(null)), { every: EVERY });
+  readonly wakesData = new Resource((signal) => (this.on() ? getMindWakes(this.days(), signal) : Promise.resolve(null)), { every: EVERY });
+  readonly runsData = new Resource((signal) => (this.on() ? getMindExtractionRuns(this.days(), signal) : Promise.resolve(null)), { every: EVERY });
 
   readonly dayWakes = $derived((this.wakesData.data?.wakes ?? []).map(toWake));
   readonly dayRuns = $derived((this.runsData.data?.runs ?? []).map(toRun));
