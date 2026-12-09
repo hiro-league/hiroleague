@@ -1,0 +1,6 @@
+# The release key's settings (Ground B phase 3). Copy to android/key.properties (never committed) and fill in from
+# LastPass. storeFile is the key file's full path, kept outside the repo.
+storeFile=C:/hiro/secrets/hiro-phone-release.jks
+storePassword=
+keyAlias=hiro-phone
+keyPassword=

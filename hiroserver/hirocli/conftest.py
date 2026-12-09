@@ -24,6 +24,7 @@ from platformdirs import user_data_dir
 
 from hiro_commons import logging_foundation
 from hiro_commons.log import Logger
+from hiro_commons.open_files import raise_open_files_limit
 from hirocli.constants import APP_NAME, ENV_DATA_DIR
 from hirocli.domain import workspace as _workspace
 
@@ -38,6 +39,10 @@ os.environ["LANGCHAIN_TRACING_V2"] = "false"
 
 Logger.set_level("DEBUG")
 Logger.setup(console=False)
+
+# The tests run the core's code in this process, as the core raises its own limit at start: on a Mac the stress suite ran
+# out of the 256 open files a process gets (Ground B, phase 14)
+raise_open_files_limit()
 
 
 def _real_folders() -> tuple[Path, ...]:

@@ -46,6 +46,19 @@ abstract final class AppStrings {
       'This device is no longer paired with Hiro.';
   static const String pairAgainAction = 'Pair again';
 
+  // What a message's tick says to a screen reader
+  static const String statusSending = 'Sending';
+  static const String statusSent = 'Sent';
+  static const String statusDelivered = 'Delivered';
+  static const String statusRead = 'Read';
+  static const String statusFailed = 'Not sent';
+
+  // Update the app (the core refused this app as too old)
+  static const String updateAppBody =
+      'This app is older than your Hiro. Update the app to keep chatting.';
+  static const String updateAppAction = 'Update the app';
+  static const String updateAppStatus = 'Update the app';
+
   // Chat — input bar
   static const String chatInputHint = 'Type a message\u2026';
   static const String chatConnecting = 'Connecting to gateway\u2026';

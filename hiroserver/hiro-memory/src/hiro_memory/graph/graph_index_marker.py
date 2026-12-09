@@ -3,7 +3,9 @@
 The Kuzu graph DB is exclusively locked while the server runs, so it can't be opened externally to
 count nodes for the embedder lock. Instead the ingest path writes a tiny sentinel file next to the
 DB on the first successful episode write; the graph-embedder lock (UI badge + pre-save write-guard)
-reads it. Conservative on purpose: group-scoped deletes do NOT clear it, because changing a
+reads it. It holds the width the graph's vectors are stored with (``indexed_width``): the graph keeps
+it, as Kuzu casts a query's vector to it. A marker written before it held one says ``1``.
+Conservative on purpose: group-scoped deletes do NOT clear it, because changing a
 dimension-bound embedder after ANY ingest could orphan stored vectors — so it stays set until the
 graph is fully reset (``clear_graph_indexed``).
 """
@@ -33,14 +35,28 @@ def is_graph_indexed(workspace_path: Path) -> bool:
         return False
 
 
-def mark_graph_indexed(workspace_path: Path) -> None:
-    """Record that the graph now holds data (idempotent). Best-effort — never breaks ingest."""
+def indexed_width(workspace_path: Path) -> int | None:
+    """The width the graph's vectors are stored with, as its marker holds it; None when it holds none (not indexed,
+    or a marker written before it held one)."""
+    try:
+        text = graph_index_marker_path(workspace_path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    width = int(text) if text.isdigit() else 0
+    return width if width > 1 else None
+
+
+def mark_graph_indexed(workspace_path: Path, width: int | None = None) -> None:
+    """Record that the graph now holds data, stored ``width`` wide (idempotent; a marker without a width gets it).
+    Best-effort — never breaks ingest."""
     try:
         path = graph_index_marker_path(workspace_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
-            path.write_text("1", encoding="utf-8")
-            log.info("🔒 Graph embedder locked — HiroServer · first graph ingest recorded")
+        first = not path.exists()
+        if first or (width and indexed_width(workspace_path) is None):
+            path.write_text(str(width or 1), encoding="utf-8")
+        if first:
+            log.info("🔒 Graph embedder locked — HiroServer · first graph ingest recorded", width=width)
     except OSError:
         log.warning("⚠️ Could not write graph-indexed marker — HiroServer", exc_info=True)
 

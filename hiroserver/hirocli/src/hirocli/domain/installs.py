@@ -22,11 +22,14 @@ import hmac
 import json
 import secrets
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from hiro_channel_sdk.approvals import ApprovedItem
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .db import db_path, ensure_db
@@ -89,11 +92,12 @@ def _row(row: sqlite3.Row) -> Install:
     )
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    conn = sqlite3.connect(str(db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 def list_installs(workspace_path: Path) -> list[Install]:

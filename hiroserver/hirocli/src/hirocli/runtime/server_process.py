@@ -26,6 +26,7 @@ from typing import Any
 from hiro_commons import logging_foundation, tasks
 from hiro_commons.env_file import EnvFileError, load_env_file
 from hiro_commons.log import Logger
+from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
 
 from hirocli.constants import (
@@ -79,7 +80,10 @@ def _start_logging(workspace_path: Path, config: Config, foreground: bool) -> No
     Logger.set_level(config.log_level)
     if config.module_log_levels:
         Logger.set_module_levels(config.module_log_levels)
-    Logger.start(resolve_log_dir(workspace_path, config), name="server", service="core", console=foreground)
+    # A service has no one at its console: its output goes to a file nothing trims (the Mac's launchd log) or the
+    # journal, so only a terminal run gets the colour console; the daily files hold every line (Ground B, phase 4)
+    console = foreground and os.environ.get(ENV_SERVICE_MANAGER) in (None, "", TERMINAL_MANAGER)
+    Logger.start(resolve_log_dir(workspace_path, config), name="server", service="core", console=console)
 
 
 def _build_context(
@@ -239,6 +243,8 @@ async def _main(
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
+    # Ground B, phase 14: a Mac's 256 open files ran out under load; the plugins started below inherit the new limit
+    raise_open_files_limit()
     stop_event = asyncio.Event()
     ctx = _build_context(workspace_path, workspace_name, stop_event, config)
     # No part runs yet: what a server that crashed left in the status goes.
@@ -254,6 +260,10 @@ async def _main(
     logging_foundation.watch_loop()
     # The lines the apps (and the device app) send are kept in the same folder (logs.send; services/log_store.py)
     log_store.start(ctx.log_dir)
+    # The family's words in the logs, and the folder's size, as the owner set them (Preferences › General › Logs)
+    from hirocli.runtime.log_keeping import LogKeeping
+
+    LogKeeping(ctx).start()
 
     log.info("🚀 Hiro Server starting...", workspace=workspace_name, foreground=foreground, admin=admin)
     # Before anything reads a provider key: they come from the environment when the keyring is off (a service).
@@ -422,7 +432,7 @@ async def _main(
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
         ("loop watch", run_loop_stall_sentinel()),
-        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated nightly.
+        # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated weekly.
         ("AI background", run_ai_background(ctx)),
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review

@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 import '../../../../application/audio/active_audio_notifier.dart';
 import '../../../../core/ui/theme/app_text_styles.dart';
 import '../../../../core/utils/message_formatters.dart';
+import '../../../../core/utils/text_direction.dart';
 import '../../../../domain/models/message/audio_attachment.dart';
 import '../../../../domain/models/message/message.dart';
 import '../../../../domain/models/message/message_status.dart';
@@ -438,10 +439,20 @@ class _ExpandableSection extends StatelessWidget {
               : CrossFadeState.showSecond,
           firstChild: Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              text,
-              style: AppTextStyles.messageBody
-                  .copyWith(color: contentColor.withValues(alpha: 0.85)),
+            // A transcript or a voiced reply in the direction it is written
+            // in, starting at its own side of the bubble
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                text,
+                textDirection: textDirectionOf(
+                  text,
+                  fallback: Directionality.of(context),
+                ),
+                textAlign: TextAlign.start,
+                style: AppTextStyles.messageBody
+                    .copyWith(color: contentColor.withValues(alpha: 0.85)),
+              ),
             ),
           ),
           secondChild: const SizedBox.shrink(),

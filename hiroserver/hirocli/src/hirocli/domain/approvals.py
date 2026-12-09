@@ -18,12 +18,9 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
-from pydantic import ValidationError
 
 from hiro_channel_sdk.approvals import (
     APPS_ASK,
@@ -35,6 +32,8 @@ from hiro_channel_sdk.approvals import (
     AppAsk,
     ApprovedItem,
 )
+from hiro_commons.sqlite import opened
+from pydantic import ValidationError
 
 from .db import db_path, ensure_db
 
@@ -236,7 +235,7 @@ def _items(raw: str | None) -> list[ApprovedItem] | None:
 def read(workspace_path: Path, extension_id: str) -> Approval | None:
     """The app's approval, or None when it has no record."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute(
             f"SELECT approved, asked_claim, declined FROM {TABLE} WHERE extension_id = ?", (extension_id,)
         ).fetchone()
@@ -249,7 +248,7 @@ def read(workspace_path: Path, extension_id: str) -> Approval | None:
 def write(workspace_path: Path, extension_id: str, approved: list[ApprovedItem] | None) -> None:
     ensure_db(workspace_path)
     value = None if approved is None else json.dumps([i.model_dump() for i in approved])
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(f"UPDATE {TABLE} SET approved = ? WHERE extension_id = ?", (value, extension_id))
         conn.commit()
 
@@ -257,14 +256,14 @@ def write(workspace_path: Path, extension_id: str, approved: list[ApprovedItem] 
 def set_declined(workspace_path: Path, extension_id: str, declined: frozenset[tuple[str, str]]) -> None:
     ensure_db(workspace_path)
     value = json.dumps([{"permission": p, "subject": s} for p, s in sorted(declined)])
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(f"UPDATE {TABLE} SET declined = ? WHERE extension_id = ?", (value, extension_id))
         conn.commit()
 
 
 def set_asked_claim(workspace_path: Path, extension_id: str, claim: str) -> None:
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(f"UPDATE {TABLE} SET asked_claim = ? WHERE extension_id = ?", (claim, extension_id))
         conn.commit()
 

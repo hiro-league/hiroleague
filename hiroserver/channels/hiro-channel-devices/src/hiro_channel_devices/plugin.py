@@ -384,7 +384,8 @@ class DevicesChannel(ChannelPlugin):
         await self._forward_device_event("device_connected", msg)
 
     async def _forward_device_event(self, event: str, msg: dict) -> None:
-        """A device's connection event from the gateway, to the core: its id, name, connections and addresses."""
+        """A device's connection event from the gateway, to the core: its id, name, connections, addresses and the
+        phone app's version."""
         device_id = msg.get("device_id")
         if not isinstance(device_id, str) or not device_id:
             log.warning(f"⚠️ Device event missing device_id — {event}")
@@ -399,6 +400,9 @@ class DevicesChannel(ChannelPlugin):
         addresses = msg.get("addresses")
         if isinstance(addresses, list):
             event_data["addresses"] = [str(a) for a in addresses]
+        app_version = msg.get("app_version")
+        if isinstance(app_version, str) and app_version:
+            event_data["app_version"] = app_version
         await self.emit_event(event, event_data)
 
     async def _handle_device_disconnected(self, msg: dict) -> None:

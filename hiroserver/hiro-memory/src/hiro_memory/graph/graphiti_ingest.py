@@ -718,7 +718,9 @@ async def ingest_episodes(
             if workspace_path is not None and stats.episodes_processed > 0:
                 from hiro_memory.graph.graph_index_marker import mark_graph_indexed
 
-                mark_graph_indexed(workspace_path)
+                # The width its vectors were stored with, kept from now on (graph_index_marker)
+                width = getattr(getattr(graphiti, "embedder", None), "width", None)
+                mark_graph_indexed(workspace_path, width if isinstance(width, int) else None)
         return stats
 
 

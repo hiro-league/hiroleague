@@ -19,10 +19,13 @@ again.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
 from .data_store import data_db_path, ensure_data_db
@@ -44,11 +47,12 @@ def stamp(moment: datetime) -> str:
     return utc_iso(moment.replace(microsecond=0))
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_data_db(workspace_path)
-    conn = sqlite3.connect(str(data_db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 def _from_row(row: sqlite3.Row) -> WakeUp:

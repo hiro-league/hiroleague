@@ -11,7 +11,8 @@ It is also the stand-in channel of the core's stress suite (Ground B, phase 6), 
   ``refuse`` (refused for good) or ``hang`` (never answered);
 - ``echo.say``: emit ``count`` messages from ``sender`` (``voice`` adds a voice note), each held until the core's tick
   says it is kept; one the core answers "not kept yet" goes again a moment later, as WhatsApp's do;
-- ``echo.received``: the replies and frames it took, and what it holds still;
+- ``echo.received``: the replies and frames it took, what it holds still, how many it answered "not sent", and
+  whether the core's settings have come (a case waits for them before it sets a mode);
 - ``echo.stop``: the process ends at once, as a crash does (killing it is the suite's own).
 
 Its settings may name the mode it starts in (``mode``), so a stand-in started again keeps it; with
@@ -48,6 +49,8 @@ class EchoChannel(ChannelPlugin):
         self._delay_s = 0.0
         self._taken: list[dict[str, Any]] = []  # replies and frames taken, in order
         self._held: dict[str, UnifiedMessage] = {}  # emitted, not kept by the core yet
+        self._not_sent = 0  # replies answered "can't send now"
+        self._configured = False  # the core's settings came
 
     @property
     def info(self) -> ChannelInfo:
@@ -62,6 +65,7 @@ class EchoChannel(ChannelPlugin):
         mode = str(config.get("mode") or "")
         if mode in MODES:
             self._mode, self._delay_s = mode, float(config.get("delay_s") or 0.0)
+        self._configured = True
 
     async def on_start(self) -> None:
         log.info("✅ EchoChannel started")
@@ -114,6 +118,7 @@ class EchoChannel(ChannelPlugin):
             await asyncio.sleep(self._delay_s)
             self._take(message)
         elif self._mode == "not_sent":
+            self._not_sent += 1
             raise ChannelNotSent("the stand-in can't send now")
         elif self._mode == "refuse":
             raise ChannelRefused("the stand-in refuses it for good")
@@ -131,7 +136,8 @@ class EchoChannel(ChannelPlugin):
         if name == "echo.say":
             return {"said": await self._say(params)}
         if name == "echo.received":
-            return {"taken": self._taken, "held": list(self._held)}
+            return {"taken": self._taken, "held": list(self._held), "not_sent": self._not_sent,
+                    "configured": self._configured}
         if name == "echo.stop":
             log.info("EchoChannel ends now, as a crash does")
             asyncio.get_running_loop().call_later(0.05, os._exit, 3)

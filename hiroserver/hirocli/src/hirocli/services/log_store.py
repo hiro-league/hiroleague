@@ -21,6 +21,11 @@ Two calls:
   store keeps, per stream, the last place it wrote (`received.json` in the log folder), and drops what is at or
   before it: a batch sent again after the link dropped mid-answer is kept once. The answer is that last place, which
   the app's sender starts from next time (hiro_channel_sdk.log_sender).
+
+When the logs folder is past the owner's limit with today's files alone (runtime/log_keeping.py), the store keeps no
+more of these lines for the rest of the house's day (`pause_today`): a part that sends without end is what fills a
+disk. `receive` still moves its last place forward, so the app doesn't send the same batch again; each stream gets one
+warning a day, and one line when the pause ends with how many of its lines were left out.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from typing import IO, Any
 
 from hiro_channel_sdk.manifest import dashed
 from hiro_commons.log import Logger
-from hiro_commons.logging_foundation import daily, line
+from hiro_commons.logging_foundation import daily, line, words
 
 log = Logger.get("LOG_STORE")
 
@@ -46,6 +51,14 @@ APP_PREFIX = "app-"
 _OWN = frozenset({"server", "cli", "gateway"})
 _OWN_PREFIXES = ("channel-",)
 RECEIVED_FILE = "received.json"
+# The files in the logs folder that hold state, not lines: the folder's size limit never deletes them (daily.limit).
+# Never deleted by the folder's size limit: the store's own state, and the crash file every process holds open for a
+# native crash's report (deleted while open on Linux, a crash's report would be lost until the next start)
+STATE_FILES = frozenset({RECEIVED_FILE, "crash.log"})
+
+
+def _today() -> date:
+    return datetime.now().astimezone().date()  # the house's day, as the foundation names its files
 
 
 def app_stream(name: str) -> str:
@@ -83,7 +96,8 @@ def _normalized(raw: Mapping[str, Any] | str, stream: str) -> str | None:
         return None
     attributes = obj.get("Attributes")
     if isinstance(attributes, dict):
-        obj["Attributes"] = line.hide_secrets(attributes)
+        # The other parts' lines follow the owner's choice too: their words go unless the owner keeps them
+        obj["Attributes"] = words.hide_words(line.hide_secrets(attributes))
     elif attributes is not None:
         obj.pop("Attributes")
     resource = obj.get("Resource")
@@ -102,7 +116,7 @@ class _File:
         self.fh: IO[str] | None = None
 
     def append(self, texts: list[str]) -> None:
-        today = datetime.now().astimezone().date()  # the house's day, as the foundation names its files
+        today = _today()
         if self.fh is None or self.day != today:
             self.close()
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -124,12 +138,20 @@ class LogStore:
         self._lock = threading.Lock()
         self._files: dict[str, _File] = {}
         self._received: dict[str, str] = self._read_received()
+        self._paused_on: date | None = None  # the day the folder's limit stopped the other parts' lines
+        self._left_out: dict[str, int] = {}  # per stream, the lines left out in this pause
+        self._warned_on: dict[str, date] = {}  # per stream, the day it was last told its lines are left out
 
     # --- writing -------------------------------------------------------------------------------------------------
 
     def write(self, stream: str, lines: Sequence[Mapping[str, Any] | str]) -> int:
-        """Append these lines to the stream's file of today; the number kept (a line that isn't one is dropped)."""
+        """Append these lines to the stream's file of today; the number kept (a line that isn't one is dropped, and
+        none while the folder's limit pauses the store)."""
         check_stream(stream)
+        if lines:
+            with self._lock:
+                if self._leave_out(stream, len(lines)):
+                    return 0
         texts = [t for raw in lines if (t := _normalized(raw, stream)) is not None]
         if len(texts) < len(lines):
             log.warning("⚠️ Log store: lines sent that weren't log lines were dropped", stream=stream,
@@ -160,9 +182,11 @@ class LogStore:
                 fresh.append(item[1])
                 if newest is None or at > newest[0]:
                     newest = (at, str(item[0]))
-            texts = [t for raw in fresh if (t := _normalized(raw, stream)) is not None]
-            if texts:
-                self._file(stream).append(texts)
+            # Paused, the batch is left out but its place still moves on: the app would otherwise send it forever
+            if not (fresh and self._leave_out(stream, len(fresh))):
+                texts = [t for raw in fresh if (t := _normalized(raw, stream)) is not None]
+                if texts:
+                    self._file(stream).append(texts)
             if newest is not None:
                 self._received[stream] = newest[1]
                 self._save_received()
@@ -172,6 +196,17 @@ class LogStore:
         with self._lock:
             return self._received.get(stream)
 
+    def pause_today(self, over: bool) -> None:
+        """`over`: keep none of the other parts' lines for the rest of the house's day (it ends by itself tomorrow);
+        not `over`: keep them again now."""
+        with self._lock:
+            if not over:
+                if self._paused_on is not None:
+                    self._lift()
+                return
+            if self._paused_day() is None:
+                self._paused_on = _today()
+
     def close(self) -> None:
         with self._lock:
             for f in self._files.values():
@@ -179,6 +214,34 @@ class LogStore:
             self._files.clear()
 
     # --- inside ----------------------------------------------------------------------------------------------------
+
+    def _paused_day(self) -> date | None:
+        """Under the lock: the day lines are left out, when they are now. A pause from an earlier day has ended: it is
+        lifted here."""
+        if self._paused_on is not None and self._paused_on != _today():
+            self._lift()
+        return self._paused_on
+
+    def _leave_out(self, stream: str, count: int) -> bool:
+        """Under the lock: when paused, count `count` of the stream's lines as left out (one warning a day per stream)
+        and say so; otherwise False, and the lines are kept."""
+        day = self._paused_day()
+        if day is None:
+            return False
+        so_far = self._left_out[stream] = self._left_out.get(stream, 0) + count
+        if self._warned_on.get(stream) != day:
+            self._warned_on[stream] = day
+            log.warning(f"⚠️ Log store: {stream}'s lines left out today — the logs folder is past its limit",
+                        stream=stream, left_out=so_far)
+        return True
+
+    def _lift(self) -> None:
+        """Under the lock: end the pause, with one line per stream saying how many of its lines were left out."""
+        for stream, count in sorted(self._left_out.items()):
+            log.info(f"✅ Log store: {stream}'s lines kept again — {count} were left out while the logs folder was "
+                     f"past its limit", stream=stream, left_out=count)
+        self._left_out.clear()
+        self._paused_on = None
 
     def _file(self, stream: str) -> _File:
         f = self._files.get(stream)
@@ -244,3 +307,9 @@ def write(stream: str, lines: Sequence[Mapping[str, Any] | str]) -> int:
 def receive(stream: str, items: Sequence[Sequence[Any]], *, restart: bool = False) -> str | None:
     """An app's batch into the server's store (see LogStore.receive)."""
     return store().receive(stream, items, restart=restart)
+
+
+def pause_today(over: bool) -> None:
+    """Pause the server's store for the rest of today, or lift the pause (see LogStore.pause_today)."""
+    if _store is not None:  # only the server keeps a store: with none open, there is nothing to pause
+        _store.pause_today(over)

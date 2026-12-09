@@ -13,6 +13,7 @@ from threading import Lock
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import words
 
 from hiro_memory.graph.retrieval_trace import trace_dir
 
@@ -395,6 +396,10 @@ def write_agent_retrieval_trace(
     ``slot``, so the sidecar is opened in write mode (a re-run with the same ``run_id``/``slot``
     overwrites the previous snapshot instead of appending duplicate rows).
     """
+    # Ground B, phase 4: a trace holds the person's words and Hiro's (queries, facts, answers), so it is written only
+    # while the owner keeps conversation text in the logs; its readers then answer as they do with tracing off
+    if not words.kept():
+        return
     if not events:
         return
     try:
@@ -431,6 +436,8 @@ def write_agent_recall_result(
     (``{run}__{slot}.result.json``) mirrors what eval stores in ``row_json`` so that dialog can render
     the SAME Overview + Facts/Entities/Episodes tables (with counts) a memory-eval row shows.
     """
+    if not words.kept():  # the recalled facts and the draft answer are words, as the transcript (above)
+        return
     try:
         directory = agent_trace_dir(workspace_path)
         directory.mkdir(parents=True, exist_ok=True)

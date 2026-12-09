@@ -221,6 +221,7 @@ class GatewayNotifier extends _$GatewayNotifier {
         deviceId: deviceId,
       ),
       GatewayClientDisconnected() => const GatewayState.disconnected(),
+      GatewayClientError(updateApp: true) => const GatewayState.updateApp(),
       GatewayClientError(:final message) => GatewayState.error(message),
     };
     if (update is! GatewayClientConnected) deviceProblems.disconnected();

@@ -3,14 +3,13 @@
 A fake Graphiti client simulates ``add_episode`` by firing the adapter usage/embed
 sinks (``record_episode_llm_usage`` / ``record_episode_embed``) with canned
 ``GraphitiLLMUsage`` for each internal operation — exactly what the real
-``GraphitiLLMClient`` does. We then read ``logs/graph.log`` and assert the run row plus
+``GraphitiLLMClient`` does. We then read the run ledger (``logs/graph-<day>.csv``) and assert the run row plus
 the SINGLE per-episode row carrying the rolled-up token usage (the per-operation
 breakdown now lives only in the ``trace`` sidecar). No Kuzu, no network, no LLM.
 """
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
 from pathlib import Path
 from typing import Any
@@ -18,7 +17,7 @@ from typing import Any
 import pytest
 
 from hiro_commons.log import Logger
-from hiro_memory.ledger import LedgerSink
+from hiro_memory.ledger import LedgerSink, ledger_files, read_ledger_rows
 from hiro_memory.graph.graphiti_adapters import GraphitiLLMUsage
 from hiro_memory.graph.graphiti_ingest import (
     GraphitiEpisodeInput,
@@ -89,10 +88,8 @@ def _setup_logger() -> Any:
 
 
 def _rows(tmp_path: Path) -> list[dict[str, str]]:
-    path = tmp_path / "logs" / "graph.log"
-    assert path.exists()
-    with path.open(encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+    assert ledger_files(tmp_path / "logs")
+    return read_ledger_rows(tmp_path / "logs")
 
 
 @pytest.mark.asyncio
@@ -171,12 +168,12 @@ async def test_rejected_role_still_writes_a_run_row(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_no_ledger_sink_is_silent(tmp_path: Path) -> None:
-    """Without a sink the ingest still runs but writes no graph.log (tests/CLI path)."""
+    """Without a sink the ingest still runs but writes no ledger file (tests/CLI path)."""
     g = _FakeGraphiti()
     eps = [GraphitiEpisodeInput(chunk_id="c1", document_id="d", text="hi")]
     stats = await ingest_episodes(g, eps, source_role="user_document", group_id="kb_main")
     assert stats.episodes_processed == 1
-    assert not (tmp_path / "logs" / "graph.log").exists()
+    assert not ledger_files(tmp_path / "logs")
 
 
 @pytest.mark.asyncio

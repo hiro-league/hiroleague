@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 from hiro_channel_sdk.base import ChannelPlugin
+from hiro_channel_sdk.constants import ENV_PAIRING_CODE
 from hiro_channel_sdk.models import ChannelInfo, UnifiedMessage
 from hiro_channel_sdk.runner import PluginRunner
 from hiro_commons.one_at_a_time import OneAtATime
@@ -44,6 +45,7 @@ from hirocli.domain.data_store import data_db_path, get_default_user_id
 from hirocli.domain.message_store import COMPLETED, patch_message_metadata, save_message
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences import load_preferences
+from hirocli.domain.said import MISSED_NOTICE, SAID_KEY
 from hirocli.runtime import extension_manager as extension_manager_module
 from hirocli.runtime import part_health as part_health_module
 from hirocli.runtime.communication_manager import CommunicationManager
@@ -145,6 +147,13 @@ class _Core:
 
     async def echo_up(self) -> None:
         await _wait_for("the echo channel is connected", lambda: "echo" in self.manager.get_connected_channels())
+        # The core's settings reach the plugin after it connects; a mode a case sets before them was put back to the
+        # settings' mode (the lab caught "each reply waits" failing that way), so wait for them first
+        deadline = time.monotonic() + 30
+        while not (await self.call("echo.received")).get("configured"):
+            if time.monotonic() > deadline:
+                raise AssertionError("not reached in 30 s: the echo channel has the core's settings")
+            await asyncio.sleep(0.05)
 
     async def stop(self) -> None:
         """A clean stop: the core stops its plugins."""
@@ -310,7 +319,9 @@ async def test_a_channel_that_cant_send_marks_nothing_sent_and_each_goes_once_it
         await core.call("echo.stop")  # signs in again in its settings' mode (record): what waits goes
         await _wait_for("each reply went", lambda: len(_taken(workspace)) == 5, timeout=60)
         assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(5))
-        assert set(core.states().values()) == {reply_delivery.SENT}
+        # The channel takes a reply before its answer reaches the core, so the last one may still be handed over
+        # here: the lab caught it on Ubuntu
+        await _wait_for("each reply is marked sent", lambda: set(core.states().values()) == {reply_delivery.SENT})
     finally:
         await core.stop()
 
@@ -451,19 +462,30 @@ async def test_a_process_record_whose_number_another_process_took_is_left_alone(
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a plugin with its core already: the process job")
 def test_a_plugin_ends_when_the_core_that_started_it_ends(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # A crashed core, or a foreground start's closed terminal, left the plugin running on Mac and Linux
+    # The plugin is given a pairing code and a socket that takes its connection and never answers, so it stays up trying
+    # to sign in: with neither, it ended by itself at once ("no pairing code left"), and the case failed on Linux and
+    # passed on a Mac only while the plugin was still starting at its fixed 1 s look
     core_stand_in = _sleeper()
     monkeypatch.setenv("HIRO_CORE_PID", str(core_stand_in.pid))
-    plugin = subprocess.Popen(["hiro-channel-echo", "--hiro-ws", f"ws://127.0.0.1:{_free_port()}",  # noqa: S607
-                               "--key-dir", str(workspace / "echo-keys"), "--log-dir", str(workspace / "logs")])
-    try:
-        time.sleep(1)
-        assert plugin.poll() is None
-        core_stand_in.kill()
-        core_stand_in.wait()
-        plugin.wait(timeout=30)  # it ends within its check of the core (raises if it outlived it)
-    finally:
-        plugin.kill()
-        core_stand_in.kill()
+    monkeypatch.setenv(ENV_PAIRING_CODE, "000000")
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(30)
+        plugin = subprocess.Popen(["hiro-channel-echo", "--hiro-ws",  # noqa: S607
+                                   f"ws://127.0.0.1:{listener.getsockname()[1]}", "--key-dir",
+                                   str(workspace / "echo-keys"), "--log-dir", str(workspace / "logs")])
+        try:
+            connection, _ = listener.accept()  # it is up and signing in
+            with connection:
+                assert plugin.poll() is None
+                core_stand_in.kill()
+                core_stand_in.wait()
+                plugin.wait(timeout=30)  # it ends within its check of the core (raises if it outlived it)
+            ended_with_core = [p for p in (workspace / "logs").glob("channel-echo-*")
+                               if "the core that started it has ended" in p.read_text(encoding="utf-8")]
+            assert ended_with_core, "the plugin ended for another reason than its core's end"
+        finally:
+            plugin.kill()
+            core_stand_in.kill()
 
 
 def _sleeper() -> subprocess.Popen[bytes]:
@@ -482,6 +504,11 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
     core.hiro.slow["person-2"] = 30  # person 2's turn is cut off by the kill
     await core.say(1, 3)
     await core.say(2, 2)
+    # Each reply is saved as waiting before its hand-over, so the count alone could be reached while the last was still
+    # with the channel: the kill then left it handed over, which is never sent again (Windows 11 in the lab). Wait for
+    # the channel's three "not sent" answers too
+    await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
+    await _wait_for_not_sent(core, 3)
     await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
     await _wait_for("person 2's messages are kept", lambda: len(core.kept("p2-")) == 2)
     core.kill()
@@ -504,9 +531,20 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
         await again.stop()
 
 
+async def _wait_for_not_sent(core: _Core, count: int, timeout: float = 30.0) -> None:
+    """Until the echo channel has answered ``count`` replies "can't send now"."""
+    deadline = time.monotonic() + timeout
+    while int((await core.call("echo.received")).get("not_sent", 0)) < count:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"not reached in {timeout:.0f} s: the channel answered {count} replies 'not sent'")
+        await asyncio.sleep(0.05)
+
+
 def _notices(core: _Core) -> list[str]:
-    return [n for (n,) in core.rows("SELECT external_id FROM messages WHERE json_extract(metadata, '$.notice') "
-                                    "IS NOT NULL")]
+    # The notice's mark is the one mark of what Hiro says (Ground B, phase 8): the old $.notice mark is moved into it at
+    # start, so a query for it found nothing and the case failed on every system
+    return [n for (n,) in core.rows("SELECT external_id FROM messages WHERE json_extract(metadata, ?) = ?",
+                                    f"$.{SAID_KEY}.kind", MISSED_NOTICE.name)]
 
 
 def _answered_or_noticed(core: _Core, msg_id: str) -> bool:

@@ -2,7 +2,7 @@
  * Pure rules for AI profiles: model lookup, fallback chains (no loops, at most 3), budgets, and the
  * plain-words notes the pages show. No Svelte, no I/O — shared by the controller and the views.
  */
-import type { LocalServerStatus, PlanToolStatus, PlanUpdates } from '$lib/api/ai';
+import type { LocalServerStatus, PlanPrice, PlanToolStatus, PlanUpdates } from '$lib/api/ai';
 import type { CatalogProviderRow } from '$lib/api/catalog';
 import { dateTime } from '$lib/format/time';
 import type {
@@ -141,35 +141,30 @@ export function formatUsd(value: number): string {
 
 /** Budget in plain words, for the profile list. */
 export function budgetLabel(profile: AiProfile, kind: AiProviderKind): string {
-  const atOnce = `${profile.budget.atOnce} at once`;
-  if (kind === 'api') {
-    const cap = profile.budget.costPerDay;
-    return `${cap == null ? 'No daily limit' : `${formatUsd(cap)} a day`} · ${atOnce}`;
-  }
-  const cap = profile.budget.perHour;
-  return `${cap == null ? 'No hourly limit' : `${cap} an hour`} · ${atOnce}`;
+  const parts = [`${formatUsd(profile.budget.costPerDay ?? 0)} a day`];
+  if (kind !== 'api' && profile.budget.perHour != null) parts.push(`${profile.budget.perHour} an hour`);
+  parts.push(`${profile.budget.atOnce} at once`);
+  return parts.join(' · ');
 }
 
 /** Today's use in plain words, against the budget. */
 export function usageLabel(profile: AiProfile, kind: AiProviderKind): string {
   const { todayAsks, todayCost, thisHour } = profile.usage;
   const asks = `${todayAsks} ask${todayAsks === 1 ? '' : 's'}`;
-  if (kind === 'api') {
-    const cap = profile.budget.costPerDay;
-    return `${formatUsd(todayCost)}${cap == null ? '' : ` of ${formatUsd(cap)}`} today · ${asks}`;
-  }
-  const cap = profile.budget.perHour;
-  return `${thisHour}${cap == null ? '' : ` of ${cap}`} this hour · ${asks} today`;
+  const day = `${formatUsd(todayCost)} of ${formatUsd(profile.budget.costPerDay ?? 0)} today · ${asks}`;
+  const hourCap = profile.budget.perHour;
+  return kind !== 'api' && hourCap != null ? `${day} · ${thisHour} of ${hourCap} this hour` : day;
 }
 
-/** Share of the budget used (0–1), or null when there is no limit. */
+/** Share of the budget used (0–1): the day's dollars, or the hour's asks when that is further along. */
 export function usageShare(profile: AiProfile, kind: AiProviderKind): number | null {
-  if (kind === 'api') {
-    const cap = profile.budget.costPerDay;
-    return cap ? Math.min(1, profile.usage.todayCost / cap) : null;
-  }
-  const cap = profile.budget.perHour;
-  return cap ? Math.min(1, profile.usage.thisHour / cap) : null;
+  const dayCap = profile.budget.costPerDay;
+  const hourCap = kind === 'api' ? null : profile.budget.perHour;
+  const shares = [
+    dayCap ? profile.usage.todayCost / dayCap : null,
+    hourCap ? profile.usage.thisHour / hourCap : null
+  ].filter((s): s is number => s !== null);
+  return shares.length ? Math.min(1, Math.max(...shares)) : null;
 }
 
 /** Why temperature is off for this provider (and thinking level), or null when it is used. */
@@ -338,6 +333,20 @@ export function signInExpiryWords(tool: PlanToolStatus, now: Date = new Date()):
 export function planAccountWords(tool: PlanToolStatus): string | null {
   if (!tool.signed_in) return null;
   return [tool.plan ? `${tool.plan} plan` : null, tool.account].filter(Boolean).join(' · ') || 'Signed in';
+}
+
+/** "This month: worth $412.00 at API prices, about $9.16 of your $200.00 plan." */
+export function planWorthWords(price: PlanPrice): string {
+  const plan = price.price_month == null ? 'your plan' : `your ${formatUsd(price.price_month)} plan`;
+  return `This month: worth ${formatUsd(price.month_api_value)} at API prices, about ${formatUsd(price.month_plan_value)} of ${plan}.`;
+}
+
+/** A plan profile's daily limit in both dollars (Michel, December 8, 2026: "$73" alone read as API dollars):
+ * "$73.00 of your $200.00 plan a day ≈ $3285.00 at API prices." Null while the limit or the plan's price is unknown. */
+export function planLimitWords(limit: number | null | undefined, price: PlanPrice | undefined): string | null {
+  if (limit == null || !(limit > 0) || !price?.price_month || !price.worth_month) return null;
+  const atApi = (limit * price.worth_month) / price.price_month;
+  return `${formatUsd(limit)} of your ${formatUsd(price.price_month)} plan a day ≈ ${formatUsd(atApi)} at API prices.`;
 }
 
 export function planToolInfo(

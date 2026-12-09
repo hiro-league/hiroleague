@@ -1,0 +1,5 @@
+{
+  "type": "auth_failed",
+  "reason": "update the app",
+  "code": "update_app"
+}

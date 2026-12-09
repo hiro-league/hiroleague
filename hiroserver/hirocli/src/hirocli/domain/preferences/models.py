@@ -37,6 +37,7 @@ from .models_channels import ChannelsPreferences
 from .models_features import FeaturesPreferences
 from .models_chat import DEFAULT_MAX_HISTORY_MESSAGES, ChatPreferences
 from .models_limits import LimitsPreferences
+from .models_logs import LogsPreferences
 from .models_reminders import RemindersPreferences
 from .models_graph import (
     GraphObservability,
@@ -172,9 +173,9 @@ __all__ = [
 class WorkspacePreferences(BaseModel):
     """Root preferences object persisted as preferences.json."""
 
-    # 5 = embedding and reranker profiles (``models_search``); 4 = AI profiles for Hiro's jobs. Older
-    # files are converted once on load (``convert_v4``, then ``convert_v5``, from ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=6)
+    # 7 = every profile has a daily limit; 6 = voices on Gemini; 5 = embedding and reranker profiles; 4 = AI profiles
+    # for Hiro's jobs. Older files are converted once on load (``convert_v4`` … ``convert_v7``, ``io.load_preferences``).
+    version: int = pref_field(read_only=True, default=7)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)
@@ -192,6 +193,8 @@ class WorkspacePreferences(BaseModel):
     features: FeaturesPreferences = Field(default_factory=FeaturesPreferences)
     # The permission gate's limits on what Hiro starts (Hiro Row 1 - Mind A).
     limits: LimitsPreferences = Field(default_factory=LimitsPreferences)
+    # The logs: whether the family's words stay in them, and their folder's size limit (Ground B, phase 4).
+    logs: LogsPreferences = Field(default_factory=LogsPreferences)
     image_profiles: dict[str, ImageProfile] = pref_field(
         save_skip=True,
         default_factory=default_image_profiles,
@@ -209,6 +212,16 @@ class WorkspacePreferences(BaseModel):
     # Catalog's Profiles tab edits them). Hiro's own four searching uses are fields in graph and knowledge.
     embedding: EmbeddingPreferences = Field(default_factory=EmbeddingPreferences)
     rerank: RerankPreferences = Field(default_factory=RerankPreferences)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _keep_words_of_a_house(cls, data: object) -> object:
+        """A house whose preferences were saved before ``logs`` existed keeps the words in its logs, as it did: the
+        owner turns it off (Ground B, phase 4). A saved file always has its ``version``; a new house has no file,
+        so it starts with the default, off. Once saved, the file holds the choice."""
+        if isinstance(data, dict) and "version" in data and "logs" not in data:
+            return {**data, "logs": {"keep_conversation_text": True}}
+        return data
 
     @model_validator(mode="before")
     @classmethod

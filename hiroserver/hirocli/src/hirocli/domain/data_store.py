@@ -19,6 +19,7 @@ from typing import Any
 
 from hiro_commons.constants.storage import DATA_DB_FILENAME, DATA_DIR, DB_DIR, MEDIA_DIR
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .db import use_wal
@@ -366,7 +367,7 @@ def ensure_data_db(workspace_path: Path) -> None:
     data_db_path(workspace_path).parent.mkdir(parents=True, exist_ok=True)
 
     db = str(data_db_path(workspace_path))
-    with sqlite3.connect(db) as conn:
+    with opened(db) as conn:
         use_wal(conn)
         # SQLite needs foreign_keys=ON per-connection; without it the
         # ON DELETE CASCADE on message_attachments(message_pk) is a no-op.
@@ -452,7 +453,7 @@ def _seed_defaults(conn: sqlite3.Connection, workspace_path: Path) -> None:
 def get_default_user_id(workspace_path: Path) -> int:
     """Return the seeded default user id."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute(
             "SELECT id FROM users WHERE name = ?",
             (_DEFAULT_USER_NAME,),
@@ -473,7 +474,7 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
     if not person_id:
         return get_default_user_id(workspace_path)
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT id FROM users WHERE person_id = ?", (person_id,)).fetchone()
         if row is not None:
             return int(row[0])
@@ -500,7 +501,7 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
 def person_of_chat_user(workspace_path: Path, user_id: int) -> str:
     """The person a chat user is, "" when it is nobody's yet (the seeded user before its owner talks)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT person_id FROM users WHERE id = ?", (user_id,)).fetchone()
         return str(row[0]) if row else ""
 

@@ -39,6 +39,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             // Profiles), replacing the default chat / TTS models and the default tuning profile.
             { kind: 'aiProfile', path: 'llm.chat_profile' },
             { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
+            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
+            { kind: 'number', path: 'llm.stt_max_cost_day' },
             { kind: 'aiProfile', path: 'llm.vision_profile' },
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.
@@ -57,6 +59,19 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'llm.max_retries' }
           ]
         }
+      ]
+    },
+    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
+    // the logs folder may grow (the oldest days go first past it)
+    {
+      kind: 'card',
+      id: 'logs',
+      title: 'Logs',
+      bodyId: 'preferences-section-logs',
+      collapsible: true,
+      body: [
+        { kind: 'toggle', path: 'logs.keep_conversation_text' },
+        { kind: 'number', path: 'logs.folder_limit_mb' }
       ]
     },
     // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.

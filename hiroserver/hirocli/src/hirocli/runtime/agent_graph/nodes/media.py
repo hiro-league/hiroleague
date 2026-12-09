@@ -26,6 +26,7 @@ from ..events import (
 from ..graph_kit import emit, emit_for, IDENTITY_PEER_KEYS
 from ..outcomes import NodeOutcome, emit_outcome
 from hiro_memory.ledger import graph_logged, observe
+from ....services.ai_ask.gate import GateLimitReached
 from ..node_group import NodeGroup
 from ..state import (
     AudioItem,
@@ -201,6 +202,14 @@ class MediaNodes(NodeGroup):
                 mime_type=item["mime_type"],
                 audio_seconds=float(item.get("duration_ms") or 0) / 1000 or None,
             )
+        except GateLimitReached as exc:
+            # Expected: speech to text's daily limit is used. The person is told which limit, not "couldn't understand".
+            observe(fail={"code": "ai_limit", "message": exc.why})
+            log.warning(f"⚠️ stt — voice note not heard: the AI limit is used — {inbound_id}",
+                        item=item["item_index"], why=exc.why)
+            emit(writer, GRAPH_ERROR, {"inbound_id": inbound_id, "node": "stt", "error": "ai_limit"})
+            return {"errors": [{"node": "stt", "item_index": item["item_index"], "error": "ai_limit",
+                                "words": exc.why}]}
         except Exception as exc:
             observe(fail={"code": "stt_failed", "message": str(exc)})
             log.error(
@@ -391,8 +400,13 @@ class MediaNodes(NodeGroup):
         errs = state.get("errors", []) or []
         stt_failed = any(e.get("node") == "stt" for e in errs)
         vision_failed = any(e.get("node") == "vision" for e in errs)
+        stt_limited = next((e.get("words") or "" for e in errs if e.get("node") == "stt" and e.get("error") == "ai_limit"),
+                           None)
 
-        if stt_failed and vision_failed:
+        if stt_limited is not None and not vision_failed:
+            reply_text = f"I can't listen to voice messages right now: my AI limit is used ({stt_limited})."
+            detail = "stt_ai_limit"
+        elif stt_failed and vision_failed:
             reply_text = "Sorry, I couldn't process the audio or image. Please try again."
             detail = "stt_and_vision_failed"
         elif stt_failed:

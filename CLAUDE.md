@@ -48,7 +48,7 @@ persists on Save.
   `knowledge/fastembed_cache` stay outside `db/`.
 - **The Kuzu graph DB** (`<workspace>/db/graphiti_kuzu.db`) is exclusively locked while the server runs: it can't be
   opened or even copied. To query it: `hiro stop`, inspect, then `hiro start`.
-- **Readable while the server runs** (no lock): the Graph Runs ledger `<workspace>/logs/graph.log` (CSV), the
+- **Readable while the server runs** (no lock): the Graph Runs ledger `<workspace>/logs/graph-<day>.csv` (one CSV a day), the
   per-stage retrieval traces `<workspace>/logs/retrieval_trace/*.jsonl` (the recall agent's in `retrieval_trace/agent/`)
   and the ingest traces `<workspace>/logs/ingest_trace/*.jsonl`. Live settings are in `<workspace>/preferences.json`.
 - **The memory eval** (its corpora, runs and results) is EvalHiro's (`../evalhiro`). The core serves it `ai.chat`,

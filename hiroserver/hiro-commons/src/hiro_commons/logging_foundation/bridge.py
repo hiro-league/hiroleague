@@ -6,9 +6,9 @@ wires it here instead: each event becomes a standard logging record of the logge
 become the line's Attributes, and its exception stays an exception. Standard logging is the front door; this is the
 side door for code written for structlog.
 
-- The `Logger`'s file sinks still get their events first (the memory library's run ledger, `graph.log`: a sink of its
-  own). An event that a sink of its own takes (one opened for its area alone, `include_prefix`) is that file's row,
-  not a log line, so it goes no further.
+- The `Logger`'s file sinks still get their events first (the memory library's run ledger, `graph-<day>.csv`: a sink
+  of its own). An event that a sink of its own takes (one opened for its area alone, `include_prefix`) is that file's
+  row, not a log line, so it goes no further.
 - The core's scope fields (device, message id, method, text preview, traffic class and subclass) ride along as
   fields, as in the core's files.
 - Which events pass: each area's standard logger decides (its level, or its parent's), unless the process has its own

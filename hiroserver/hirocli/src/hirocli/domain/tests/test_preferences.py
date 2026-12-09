@@ -187,7 +187,7 @@ def test_load_preferences_missing_file_persists_defaults(tmp_path: Path) -> None
     assert not preferences_file(ws).exists()
     prefs = load_preferences(ws)
     assert preferences_file(ws).is_file()
-    assert prefs.version == 6
+    assert prefs.version == 7
     assert prefs.media.input.voice is True
     assert prefs.chat.max_messages == 6
 

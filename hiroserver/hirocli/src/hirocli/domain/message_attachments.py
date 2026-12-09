@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .data_store import data_db_path, data_dir, ensure_data_db, json_keys_set
@@ -46,7 +47,7 @@ def insert_attachment(
         return _insert(conn, (message_pk, slot_index, content_type, blob_id, media_type, size, media_path, filename,
                               duration_ms, meta_json, ts))
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as own:
+    with opened(str(data_db_path(workspace_path))) as own:
         row_id = _insert(own, (message_pk, slot_index, content_type, blob_id, media_type, size, media_path, filename,
                                duration_ms, meta_json, ts))
         own.commit()
@@ -85,7 +86,7 @@ def update_attachment_metadata(
     ensure_data_db(workspace_path)
     # One statement (Ground B, phase 6): read, changed and written back, a field another writer set could be lost
     expression, values = json_keys_set("metadata", metadata_patch)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(
             f"UPDATE message_attachments SET metadata = {expression} WHERE message_pk = ? AND slot_index = ?",  # noqa: S608
             (*values, message_pk, slot_index),
@@ -99,7 +100,7 @@ def list_attachments_for_message(
 ) -> list[dict[str, Any]]:
     """Return attachments for one message, ordered by slot."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -120,7 +121,7 @@ def get_attachment(
 ) -> dict[str, Any] | None:
     """Return one attachment by owning message PK and slot."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             """
@@ -142,7 +143,7 @@ def get_attachment_by_message_external_id(
     """Return one attachment by public message id and slot; with ``user_id``, only from that chat user's
     conversations (a device asks for its person's, Permissions phase 3)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             """
@@ -171,7 +172,7 @@ def find_by_blob_id(workspace_path: Path, blob_id: str, user_id: int | None = No
     conversations (Permissions phase 3): the same bytes in two people's conversations are two rows.
     """
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             """

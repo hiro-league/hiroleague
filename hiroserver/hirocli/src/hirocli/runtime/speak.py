@@ -25,7 +25,6 @@ one that wasn't a reply ("a reminder, Today 8:00 AM"); memory reads the chat by 
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -37,6 +36,7 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons import switchboard
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 
 from ..domain import reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
@@ -150,7 +150,7 @@ def _kept_already(workspace_path: Path, sending_id: str) -> bool:
     from ..domain.data_store import data_db_path, ensure_data_db
 
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         return conn.execute("SELECT 1 FROM messages WHERE external_id = ?", (sending_id,)).fetchone() is not None
 
 

@@ -9,6 +9,7 @@ import '../../application/sync/character_photo_notifier.dart';
 import '../../core/constants/app_strings.dart';
 import '../../domain/models/channel/channel.dart';
 import '../chat/widgets/pair_again_banner.dart';
+import '../chat/widgets/update_app_banner.dart';
 
 class ChannelListScreen extends ConsumerStatefulWidget {
   const ChannelListScreen({super.key});
@@ -45,6 +46,7 @@ class _ChannelListScreenState extends ConsumerState<ChannelListScreen> {
       body: Column(
         children: [
           const PairAgainBanner(),
+          const UpdateAppBanner(),
           Expanded(
             child: channelsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -130,6 +132,7 @@ class _GatewayStatusChip extends StatelessWidget {
       connecting: (_) => 'Connecting…',
       connected: (c) => 'Online · ${c.deviceId}',
       error: (e) => 'Error · ${e.message}',
+      updateApp: (_) => AppStrings.updateAppStatus,
     );
 
     return Padding(

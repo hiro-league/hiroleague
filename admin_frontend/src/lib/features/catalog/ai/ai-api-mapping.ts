@@ -5,6 +5,7 @@
 import type { AiJobRow, AiLocalModel, AiProfileRow, AiTryPayload, AiUsesExtension, PlanToolStatus } from '$lib/api/ai';
 import type { AiProfile as AiProfilePrefs } from '$lib/api/generated/preferences.generated';
 import type { AiCatalogModelRow, AiJob, AiProfile, AiThinking, AiTryResult, AiUse, AiUsesGroup } from './ai-types';
+import { DAILY_LIMIT_DEFAULT } from '$lib/catalog/daily-limit';
 
 /** A row of `GET /ai/profiles` → the profile the list and editor work with. */
 export function profileFromRow(row: AiProfileRow): AiProfile {
@@ -60,7 +61,8 @@ export function profileToPrefs(profile: AiProfile): AiProfilePrefs {
     num_ctx: positiveOrNull(profile.context),
     // Extra instructions are optional: empty means none.
     instructions: profile.instructions.trim(),
-    max_cost_day: positiveOrNull(profile.budget.costPerDay),
+    // Every profile has one: the editor refuses an empty one before Save
+    max_cost_day: profile.budget.costPerDay ?? DAILY_LIMIT_DEFAULT,
     max_per_hour: positiveOrNull(profile.budget.perHour) === null ? null : Math.round(profile.budget.perHour ?? 0),
     at_once: Math.max(1, Math.round(profile.budget.atOnce || 1)),
     fallback: profile.fallbackId || null,

@@ -97,10 +97,8 @@ export class VoiceController {
   /** Save a profile (new: `id` null → an id from its name). Resolves with its id; a refused save throws. */
   save = async (id: string | null, fields: VoiceProfileFields): Promise<string> => {
     const pid = id ?? voiceProfileId(fields.label, new Set(this.profiles.map((p) => p.id)));
-    // An empty or non-positive limit is no limit (the backend wants > 0 or null).
-    const max = fields.max_cost_day;
-    const limit = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : null;
-    await patchPreferences({ [`voice.profiles.${pid}`]: { ...fields, max_cost_day: limit } });
+    // Every profile has a daily limit (the editor refuses an empty one)
+    await patchPreferences({ [`voice.profiles.${pid}`]: { ...fields } });
     await this.load();
     return pid;
   };

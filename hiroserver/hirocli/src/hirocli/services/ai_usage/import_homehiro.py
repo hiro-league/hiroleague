@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.sqlite import opened
+
 from ...domain.db import db_path, ensure_db
 from ...domain.preferences import WorkspacePreferences
 from .store import RESULTS, UsageCall, add_rows, hour_key
@@ -116,7 +118,7 @@ def _read(db_file: Path) -> tuple[list[dict[str, Any]], dict[str, str]]:
 
 def _first_home_hour(workspace_path: Path) -> str | None:
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute("SELECT MIN(hour) FROM ai_calls WHERE source = ?", (SOURCE,)).fetchone()
     return row[0] if row and row[0] else None
 

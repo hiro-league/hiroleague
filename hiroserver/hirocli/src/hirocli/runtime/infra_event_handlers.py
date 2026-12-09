@@ -296,7 +296,12 @@ class InfraEventHandlers:
             return
         # A device that connects keeps its pass (Ground B phase 2, Q3)
         self._ctx.device_passes.seen(device_id)
-        self._keep_links(device_id, data, default_connections=1)
+        links = self._keep_links(device_id, data, default_connections=1)
+        # Which app it runs, as it said at sign-in (Ground B phase 3): before, the core never knew
+        log.info(
+            f"📱 Device connected — {data.get('device_name') or device_id} · app {links['app_version'] or 'unknown'}",
+            device_id=device_id, app_version=links["app_version"],
+        )
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.handle_device_connected(device_id)
             log.fineinfo(
@@ -336,12 +341,16 @@ class InfraEventHandlers:
             log.fineinfo("Device connections changed", device_id=device_id, connections=links["connections"])
 
     def _keep_links(self, device_id: str, data: dict[str, Any], *, default_connections: int) -> dict[str, Any]:
-        """Keep what the gateway says of a device's connections, for the Devices page."""
+        """Keep what the gateway says of a device's connections, for the Devices page, and the app version it said at
+        sign-in (kept from before when this event doesn't carry it)."""
         connections = data.get("connections")
         addresses = data.get("addresses")
+        app_version = data.get("app_version")
         links = {
             "connections": connections if isinstance(connections, int) else default_connections,
             "addresses": sorted({str(a) for a in addresses}) if isinstance(addresses, list) else [],
+            "app_version": app_version if isinstance(app_version, str) and app_version
+            else self._ctx.device_links.get(device_id, {}).get("app_version"),
         }
         self._ctx.device_links[device_id] = links
         return links

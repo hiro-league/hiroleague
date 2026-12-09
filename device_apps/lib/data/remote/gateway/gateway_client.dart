@@ -27,10 +27,12 @@ class GatewayClientConnected extends GatewayClientUpdate {
 class GatewayClientDisconnected extends GatewayClientUpdate {}
 
 class GatewayClientError extends GatewayClientUpdate {
-  GatewayClientError(this.message, {this.permanent = false});
+  GatewayClientError(this.message, {this.permanent = false, this.updateApp = false});
   final String message;
   // Permanent errors (e.g. auth rejected) should not trigger reconnect.
   final bool permanent;
+  // Refused as older than the oldest app the core talks to (Ground B phase 3).
+  final bool updateApp;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,7 +158,7 @@ class GatewayClient {
       } on AuthException catch (e) {
         // Auth failures are permanent — attestation is invalid
         _log.error('Auth failed — stopping reconnect loop', error: e);
-        _emit(GatewayClientError(e.message, permanent: true));
+        _emit(GatewayClientError(e.message, permanent: true, updateApp: e.updateApp));
         return;
       } catch (e) {
         _log.warning('Connection lost', fields: {'attempt': attempt, 'error': '$e'});

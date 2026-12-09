@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from .defaults import (
+    DAILY_LIMIT_DEFAULT,
     DEFAULT_IMAGE_PLAYGROUND_PROFILE_ID,
     pref_field,
 )
@@ -37,6 +38,12 @@ class LLMPreferences(BaseModel):
     )
     default_stt: str | None = pref_field(
         model_kind="stt", default=None, title="Default speech-to-text model"
+    )
+    # Ground B, phase 5: what listening to voice messages may spend a day; past it, voice messages aren't heard until
+    # midnight (the AI gate). Every profile's daily limit, for the one speech-to-text model.
+    stt_max_cost_day: float = pref_field(
+        default=DAILY_LIMIT_DEFAULT, gt=0, step=0.25, title="Speech to text: daily limit (USD)",
+        description="What listening to voice messages may spend a day; past it they aren't heard until midnight.",
     )
     # Warm-keepalive window (seconds) for outbound HTTPS connections to model providers (OpenAI +
     # DeepSeek, chat + embeddings). Human-paced chat turns are usually >5s apart — the SDK default —

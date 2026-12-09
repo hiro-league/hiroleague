@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import re
 from pathlib import Path
 from typing import Any
 
-from hiro_memory.ledger import GRAPH_LEDGER_COLUMNS
+from hiro_memory.ledger import GRAPH_LEDGER_COLUMNS, read_ledger_rows
 
 _FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 # Timing fields vary run-to-run; the gate compares everything else byte-for-byte.
@@ -23,9 +22,9 @@ def _stable_preview(value: str) -> str:
     return _REPLY_ID_PATTERN.sub("reply-<uuid>", value)
 
 
-def read_graph_log_rows(path: Path) -> list[dict[str, str]]:
-    with path.open(encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+def read_graph_log_rows(folder: Path) -> list[dict[str, str]]:
+    """The rows of the run ledger's daily files in a logs folder."""
+    return read_ledger_rows(folder)
 
 
 def normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, str]]:

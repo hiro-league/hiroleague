@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/ui/theme/app_text_styles.dart';
 import '../../../../core/utils/message_formatters.dart';
+import '../../../../core/utils/text_direction.dart';
 import '../../../../domain/models/message/message.dart';
 import '../../../../domain/models/message/message_content.dart';
 import 'delivery_indicator.dart';
@@ -64,9 +65,19 @@ class TextBubble extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
               ],
-              Text(
-                content.text,
-                style: AppTextStyles.messageBody.copyWith(color: textColor),
+              // Each message in the direction it is written in, starting at
+              // its own side of the bubble (Ground B phase 3)
+              SizedBox(
+                width: double.infinity,
+                child: Text(
+                  content.text,
+                  textDirection: textDirectionOf(
+                    content.text,
+                    fallback: Directionality.of(context),
+                  ),
+                  textAlign: TextAlign.start,
+                  style: AppTextStyles.messageBody.copyWith(color: textColor),
+                ),
               ),
               const SizedBox(height: 4),
               Row(

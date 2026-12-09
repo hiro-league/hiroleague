@@ -39,9 +39,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
-
 from hiro_commons.constants.domain import DEFAULT_ATTESTATION_EXPIRY_DAYS
 from hiro_commons.constants.storage import DB_DIR, WORKSPACE_DB_FILENAME
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .core_features import CORE_SOURCE, every_core_key
@@ -683,11 +683,8 @@ def use_wal(conn: sqlite3.Connection) -> None:
 def use_wal_file(path: Path) -> None:
     """``use_wal`` for a database the core opens through a library of its own (the knowledge catalog)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
-    try:
+    with opened(path) as conn:
         use_wal(conn)
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -713,8 +710,7 @@ def ensure_db(workspace_path: Path) -> None:
     db_path(workspace_path).parent.mkdir(parents=True, exist_ok=True)
 
     # isolation_level=None: each statement commits by itself, and the copy runs its own transaction.
-    conn = sqlite3.connect(str(db_path(workspace_path)), isolation_level=None)
-    try:
+    with opened(db_path(workspace_path), isolation_level=None) as conn:
         use_wal(conn)
         for ddl in _DDL:
             conn.execute(ddl)
@@ -725,8 +721,6 @@ def ensure_db(workspace_path: Path) -> None:
         filled = _fill_person_roles(conn)
         given = _give_core_to_admin_roles(conn)
         devices = _give_devices_to_owner(conn)
-    finally:
-        conn.close()
     if renewed:
         _log.info("Devices: %d paired device(s) got a fresh pass, renewed from now on each time they connect", renewed)
     if devices:

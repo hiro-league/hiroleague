@@ -162,6 +162,36 @@ class ModelTuning(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Every profile's daily limit (Ground B, phase 5)
+# ---------------------------------------------------------------------------
+
+# What a profile may spend a day (USD, the server's day) before the AI gate stops its calls. Every profile has one and
+# it can't be removed: a limit nobody set stopped nothing. A profile the core, an app or a person makes starts at
+# DAILY_LIMIT_DEFAULT, small enough that its owner sees it and raises it; the admin questions one above $20
+# (``admin_frontend/src/lib/catalog/daily-limit.ts``). A plan tool's calls count at its plan's price
+# (``models_ai.PlanPrice``), so every limit reads in real dollars.
+DAILY_LIMIT_DEFAULT = 1.0
+
+# The kinds of profile with a daily limit, and the calls of each its limit reads (``ai_calls.kind``). Speech to text
+# has one model and one limit (``llm.stt_max_cost_day``); its calls are counted under LISTEN_PROFILE_ID.
+PROFILE_CALL_KINDS: dict[str, tuple[str, ...]] = {
+    "ai": ("question",),
+    "voice": ("speech",),
+    "embedding": ("embedding",),
+    "rerank": ("rerank",),
+    "image": ("image",),
+    "listen": ("transcription",),
+}
+LISTEN_PROFILE_ID = "listen"
+
+
+def daily_limit_field() -> Any:
+    """The ``max_cost_day`` field every kind of profile has (see above)."""
+    return Field(default=DAILY_LIMIT_DEFAULT, gt=0, title="Daily limit (USD)",
+                 description="USD a day; its calls stop until midnight once it is spent")
+
+
+# ---------------------------------------------------------------------------
 # Image generation profiles
 # ---------------------------------------------------------------------------
 
@@ -187,8 +217,7 @@ class ImageProfile(BaseModel):
     style_suffix: str = ""
     # None = random seed per call; pin for reproducibility experiments.
     seed: int | None = None
-    # The AI gate stops this profile's calls once they cost this much today (USD, the server's day); None = no limit.
-    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
+    max_cost_day: float = daily_limit_field()
 
 
 DEFAULT_IMAGE_PLAYGROUND_PROFILE_ID = "image_playground"

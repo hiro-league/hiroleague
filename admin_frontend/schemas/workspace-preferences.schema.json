@@ -44,6 +44,14 @@
           "preferencesSaveSkip": true,
           "title": "Folders",
           "type": "object"
+        },
+        "plans": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PlanPrice"
+          },
+          "preferencesSaveSkip": true,
+          "title": "Plans",
+          "type": "object"
         }
       },
       "title": "AiPreferences",
@@ -52,7 +60,8 @@
         "profiles",
         "uses",
         "local_servers",
-        "folders"
+        "folders",
+        "plans"
       ]
     },
     "AiProfile": {
@@ -138,18 +147,11 @@
           "type": "string"
         },
         "max_cost_day": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "USD a day (API models)",
-          "title": "Max Cost Day"
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
         },
         "max_per_hour": {
           "anyOf": [
@@ -412,18 +414,11 @@
           "type": "string"
         },
         "max_cost_day": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "USD a day",
-          "title": "Cost per day (USD)"
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
         }
       },
       "required": [
@@ -711,18 +706,11 @@
           "title": "Seed"
         },
         "max_cost_day": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "USD a day",
-          "title": "Cost per day (USD)"
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
         }
       },
       "title": "ImageProfile",
@@ -1075,6 +1063,14 @@
           "model_kind": "stt",
           "title": "Default speech-to-text model"
         },
+        "stt_max_cost_day": {
+          "default": 1.0,
+          "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight.",
+          "exclusiveMinimum": 0,
+          "step": 0.25,
+          "title": "Speech to text: daily limit (USD)",
+          "type": "number"
+        },
         "http_keepalive_s": {
           "advanced": true,
           "default": 300,
@@ -1132,6 +1128,7 @@
         "chat_profile",
         "vision_profile",
         "default_stt",
+        "stt_max_cost_day",
         "http_keepalive_s",
         "request_timeout_s",
         "max_retries",
@@ -1240,6 +1237,31 @@
         "unload_idle_min",
         "context",
         "batch"
+      ]
+    },
+    "LogsPreferences": {
+      "description": "What the core's logs keep.",
+      "properties": {
+        "keep_conversation_text": {
+          "default": false,
+          "description": "Off, the logs, Graph Runs and the memory traces name each message by its size; Graph Runs and Stories read its words from the chat when you open them. On, they keep the words too.",
+          "title": "Keep conversation text in logs and diagnostics",
+          "type": "boolean"
+        },
+        "folder_limit_mb": {
+          "default": 2048,
+          "description": "Past it, the oldest days of every part's logs are deleted first. Today's are always kept.",
+          "maximum": 1000000,
+          "minimum": 50,
+          "title": "Logs folder size limit (MB)",
+          "type": "integer"
+        }
+      },
+      "title": "LogsPreferences",
+      "type": "object",
+      "required": [
+        "keep_conversation_text",
+        "folder_limit_mb"
       ]
     },
     "MediaPreferences": {
@@ -1554,6 +1576,27 @@
         "night"
       ]
     },
+    "PlanPrice": {
+      "description": "What a plan tool's subscription costs a month and what it gives a month at API prices (Ground B, phase 5).\n\nA plan call is counted at its API price (``ai_calls.estimate``); times ``ratio`` it is real dollars, so a plan\nprofile's daily limit reads like any other profile's, and the admin shows what the plan's use is worth.",
+      "properties": {
+        "price_month": {
+          "exclusiveMinimum": 0,
+          "title": "Price a month (USD)",
+          "type": "number"
+        },
+        "worth_month": {
+          "exclusiveMinimum": 0,
+          "title": "Worth a month at API prices (USD)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "price_month",
+        "worth_month"
+      ],
+      "title": "PlanPrice",
+      "type": "object"
+    },
     "PromptProfile": {
       "description": "One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is\ncode-owned (re-seeded from its constant on every load); the owner adds their own beside it.",
       "properties": {
@@ -1707,18 +1750,11 @@
           "title": "Device"
         },
         "max_cost_day": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "USD a day",
-          "title": "Cost per day (USD)"
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
         }
       },
       "required": [
@@ -1883,18 +1919,11 @@
           "type": "string"
         },
         "max_cost_day": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "USD a day",
-          "title": "Cost per day (USD)"
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
         }
       },
       "required": [
@@ -1912,7 +1941,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 6,
+      "default": 7,
       "readOnly": true,
       "title": "Version",
       "type": "integer"
@@ -1946,6 +1975,9 @@
     },
     "limits": {
       "$ref": "#/$defs/LimitsPreferences"
+    },
+    "logs": {
+      "$ref": "#/$defs/LogsPreferences"
     },
     "image_profiles": {
       "additionalProperties": {
@@ -1983,6 +2015,7 @@
     "reminders",
     "features",
     "limits",
+    "logs",
     "image_profiles",
     "ai",
     "voice",

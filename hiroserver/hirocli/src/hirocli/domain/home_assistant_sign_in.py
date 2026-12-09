@@ -18,9 +18,13 @@ are admin_svelte/routes/sign_in_ways.py (the owner's) and routes/auth.py (the si
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from hiro_commons.sqlite import opened
 
 from .db import db_path, ensure_db
 from .people import list_people
@@ -65,9 +69,11 @@ class HaSignIn:
         return self.link_address or self.address
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    return sqlite3.connect(str(db_path(workspace_path)))
+    with opened(db_path(workspace_path)) as conn:
+        yield conn
 
 
 def read(workspace_path: Path) -> HaSignIn:

@@ -19,12 +19,12 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
-
 from hiro_commons import files
 from hiro_commons.constants.storage import CHARACTERS_DIR, DEFAULT_CHARACTER_ID
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
+from pydantic import BaseModel, Field
 
 from .db import db_path, ensure_db
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
@@ -274,7 +274,7 @@ def seed_default_characters(workspace_path: Path) -> None:
     """Copy packaged ``hiro`` if missing and ensure workspace.db index row exists (idempotent)."""
     ensure_db(workspace_path)
     _copy_packaged_hiro_if_needed(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         _ensure_hiro_db_row(conn, workspace_path)
         conn.commit()
 
@@ -282,7 +282,7 @@ def seed_default_characters(workspace_path: Path) -> None:
 def default_character_id(workspace_path: Path) -> str:
     """Return the id of the default character (``is_default = 1``), usually ``hiro``."""
     seed_default_characters(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute(
             "SELECT id FROM characters WHERE is_default = 1 LIMIT 1"
         ).fetchone()
@@ -308,7 +308,7 @@ def save_default_character_prompt(workspace_path: Path, prompt: str) -> None:
     ch.prompt = prompt.strip()
     save_character_to_disk(workspace_path, ch)
     now = utc_iso(utc_now())
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             "UPDATE characters SET updated_at = ? WHERE id = ?",
             (now, cid),
@@ -338,7 +338,7 @@ def normalize_character_id(character_id: str) -> str:
 def character_index_row_exists(workspace_path: Path, character_id: str) -> bool:
     """Return True if *character_id* exists in the workspace.db index."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute(
             "SELECT 1 FROM characters WHERE id = ?", (character_id,)
         ).fetchone()
@@ -355,7 +355,7 @@ def get_character_name(workspace_path: Path, character_id: str) -> str:
     if not cid:
         return ""
     try:
-        with sqlite3.connect(str(db_path(workspace_path))) as conn:
+        with opened(str(db_path(workspace_path))) as conn:
             row = conn.execute(
                 "SELECT name FROM characters WHERE id = ?", (cid,)
             ).fetchone()
@@ -369,7 +369,7 @@ def get_character_detail(workspace_path: Path, character_id: str) -> dict[str, A
     """Merge DB index row with on-disk content for tools and APIs."""
     seed_default_characters(workspace_path)
     cid = character_id.strip()
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             """
@@ -403,7 +403,7 @@ def get_character_detail(workspace_path: Path, character_id: str) -> dict[str, A
 def list_characters_detailed(workspace_path: Path) -> list[dict[str, Any]]:
     """List all indexed characters with merged disk fields."""
     seed_default_characters(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
@@ -480,7 +480,7 @@ def create_character(
     save_character_to_disk(workspace_path, ch)
     now = utc_iso(utc_now())
     folder_rel = f"{CHARACTERS_DIR}/{cid}"
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             """
             INSERT INTO characters (id, name, is_default, folder_path, created_at, updated_at)
@@ -529,7 +529,7 @@ def update_character(
         ch.extras = dict(extras)
     save_character_to_disk(workspace_path, ch)
     now = utc_iso(utc_now())
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             "UPDATE characters SET name = ?, updated_at = ? WHERE id = ?",
             (ch.name, now, cid),
@@ -544,7 +544,7 @@ def delete_character(workspace_path: Path, character_id: str) -> bool:
     """Remove character folder and DB row. Raises ValueError if *character_id* is the default."""
     seed_default_characters(workspace_path)
     cid = character_id.strip()
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         row = conn.execute(
             "SELECT is_default FROM characters WHERE id = ?", (cid,)
         ).fetchone()
@@ -555,7 +555,7 @@ def delete_character(workspace_path: Path, character_id: str) -> bool:
     d = character_dir(workspace_path, cid)
     if d.is_dir():
         shutil.rmtree(d)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute("DELETE FROM characters WHERE id = ?", (cid,))
         conn.commit()
     logger.info("Deleted character", character_id=cid, workspace=str(workspace_path))
@@ -707,7 +707,7 @@ def replace_character_photo(
         if p.is_file() and p.name != dest_name:
             p.unlink()
     now = utc_iso(utc_now())
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             "UPDATE characters SET updated_at = ? WHERE id = ?",
             (now, cid),

@@ -53,6 +53,24 @@ def tool_status(workspace_path: Path, kind: PlanKind, *, fresh: bool = False) ->
         "models_problem": models_problem,
         "sign_in": signins.state(workspace_path, kind).to_dict(),
         "queue_note": "Waiting asks take their turn; an app is told it's busy and asks again.",
+        "price": plan_price(workspace_path, kind),
+    }
+
+
+def plan_price(workspace_path: Path, kind: PlanKind) -> dict[str, Any]:
+    """The tool's plan: its price and worth a month (``ai.plans``), and what this month's asks were worth at API
+    prices and at the plan's price (Ground B, phase 5: a plan profile's daily limit reads its calls at that price)."""
+    from ...domain.preferences import load_preferences
+    from ..ai_usage.store import plan_month_worth
+
+    price = load_preferences(workspace_path).ai.plans.get(kind.id)
+    worth = plan_month_worth(workspace_path, kind.id)
+    ratio = price.ratio if price else 1.0
+    return {
+        "price_month": price.price_month if price else None,
+        "worth_month": price.worth_month if price else None,
+        "month_api_value": round(worth, 2),
+        "month_plan_value": round(worth * ratio, 2),
     }
 
 

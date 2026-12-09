@@ -1,17 +1,18 @@
 """Installing and updating the plan tools with npm into ``<workspace>/plans/tools`` (ported from HomeHiro's
 agents/updates.py).
 
-The core installs Claude Code and Codex there and updates both to their latest versions once a night after
-UPDATE_HOUR (the server's local time), run by the AI background job (services/ai_background.py), or when the
-admin presses Update (``plan_update``). The tools' own updaters stay off (cli.py): one way of updating, logged
-and shown on the admin. npm (and Node.js, which runs the tools) must be on PATH; without it the run fails with
-a clear message and nothing else changes.
+The core installs Claude Code and Codex there and updates both to their latest versions once a week, from
+UPDATE_HOUR (the server's local time) of the day a week after the last run, run by the AI background job
+(services/ai_ask/background.py), or when the admin presses Update (``plan_update``). Each run asks the registry
+for the latest versions first (``npm view``) and installs only when one is newer than what is installed. The
+tools' own updaters stay off (cli.py): one way of updating, logged and shown on the admin. npm (and Node.js,
+which runs the tools) must be on PATH; without it the run fails with a clear message and nothing else changes.
 
 The tools are never taken away while they may be asked: npm installs the new versions in a folder beside the
 tools (``tools-new``), and that folder takes the tools' place at a moment no tool runs (``cli.in_use``), which a
 run starting just then waits for. A run that fails, or tools that never pause, leave the tools as they were.
 
-The nightly run only happens in a workspace that uses plan tools: one whose tools folder exists (installed
+The weekly run only happens in a workspace that uses plan tools: one whose tools folder exists (installed
 once by Update) or with an AI profile on a plan tool, so a fresh workspace never downloads ~500 MB unasked.
 """
 
@@ -34,8 +35,10 @@ from .kinds import PLAN_KINDS
 
 log = Logger.get("PLANS")
 
-UPDATE_HOUR = 4  # local time: after this, once a day
+UPDATE_HOUR = 4  # local time: from this hour of the day a week after the last run
+UPDATE_EVERY = timedelta(days=7)
 TIMEOUT = 15 * 60  # seconds for one npm run (about 800 MB)
+VIEW_TIMEOUT = 60  # seconds for npm to read one tool's latest version
 IDLE_WAIT = 60 * 60.0  # seconds the new tools wait for a moment no tool runs
 NEW, OLD = "tools-new", "tools-old"  # beside the tools: what npm installs, and the tools it replaces
 RENAME_WAIT = 5.0  # seconds a refused rename is tried again
@@ -57,18 +60,16 @@ class UpdateState:
 
 
 def due(last_run: datetime | None, now: datetime, hour: int = UPDATE_HOUR) -> bool:
-    """Whether the nightly update should run now: once a day, after ``hour`` of ``now``'s day (its zone)."""
+    """Whether the weekly update should run now: from ``hour`` of the day a week after the last run (``now``'s
+    zone); with no run yet, now."""
+    return last_run is None or now >= next_run(last_run, now, hour)
+
+
+def next_run(last_run: datetime | None, now: datetime, hour: int = UPDATE_HOUR) -> datetime:
+    """When the weekly update runs next (``due``)."""
     if last_run is None:
-        return True
-    start = now.replace(hour=hour, minute=0, second=0, microsecond=0)
-    if now < start:
-        start -= timedelta(days=1)
-    return last_run < start
-
-
-def next_run(now: datetime, hour: int = UPDATE_HOUR) -> datetime:
-    start = now.replace(hour=hour, minute=0, second=0, microsecond=0)
-    return start if now < start else start + timedelta(days=1)
+        return now
+    return (last_run.astimezone(now.tzinfo) + UPDATE_EVERY).replace(hour=hour, minute=0, second=0, microsecond=0)
 
 
 def changes(before: dict[str, str], after: dict[str, str]) -> str:
@@ -101,15 +102,41 @@ def installed_versions(folder: Path) -> dict[str, str]:
     return found
 
 
-def npm_command(folder: Path) -> list[str]:
-    """npm installing both tools into ``folder``."""
+class RegistryUnreadable(RuntimeError):
+    """npm couldn't read a tool's latest version (no network, the registry away)."""
+
+
+def _npm() -> str:
     npm = shutil.which("npm")
     if not npm:
         raise cli.NotInstalled("npm isn't on PATH where the core runs: install Node.js 20+ (it brings npm).")
     if shutil.which("node") is None:
         raise cli.NotInstalled("Node.js isn't on PATH where the core runs: install Node.js 20+.")
+    return npm
+
+
+def latest_versions(env: dict[str, str]) -> dict[str, str]:
+    """The registry's latest version of each tool (``npm view <package> version``). RegistryUnreadable when npm
+    can't say."""
+    npm = _npm()
+    found: dict[str, str] = {}
+    for kind in PLAN_KINDS.values():
+        p = subprocess.run(
+            [npm, "view", kind.package, "version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=VIEW_TIMEOUT, env=env,
+        )
+        version = p.stdout.strip()
+        if p.returncode != 0 or not version:
+            said = (p.stderr or p.stdout).strip()[-300:]
+            raise RegistryUnreadable(f"npm couldn't read {kind.name}'s latest version (exit code {p.returncode}): {said}")
+        found[kind.id] = version
+    return found
+
+
+def npm_command(folder: Path) -> list[str]:
+    """npm installing both tools into ``folder``."""
     return [
-        npm, "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
+        _npm(), "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
         *(f"{k.package}@latest" for k in PLAN_KINDS.values()),
     ]
 
@@ -170,7 +197,7 @@ class Updater:
             ok=saved.get("ok"),
             message=saved.get("message"),
             versions=installed_versions(folder),
-            next_run=next_run(datetime.now().astimezone()).isoformat(),
+            next_run=next_run(_last_run(saved), datetime.now().astimezone()).isoformat(),
         )
 
     def update(self, workspace_path: Path, *, background: bool) -> UpdateState:
@@ -186,16 +213,14 @@ class Updater:
         self._run(workspace_path)
         return self.state(workspace_path)
 
-    def nightly_due(self, workspace_path: Path, *, uses_plans: bool) -> bool:
-        """Whether the nightly job should update now (see the module notes)."""
+    def update_due(self, workspace_path: Path, *, uses_plans: bool) -> bool:
+        """Whether the weekly update should run now (see the module notes)."""
         folder = cli.tools_folder(workspace_path)
         if not (folder.exists() or uses_plans):
             return False
         if len(installed_versions(folder)) < len(PLAN_KINDS):
             return True
-        last = _load(folder).get("last_run")
-        last_at = datetime.fromisoformat(last).astimezone() if last else None
-        return due(last_at, datetime.now().astimezone())
+        return due(_last_run(_load(folder)), datetime.now().astimezone())
 
     def _run(self, workspace_path: Path) -> None:
         try:
@@ -212,14 +237,17 @@ class Updater:
         # found no tool. It installs beside them now, and the new copy takes their place while none runs.
         new, old = folder.with_name(NEW), folder.with_name(OLD)
         before = installed_versions(folder)
-        ok, message = True, ""
+        ok, message, newer = True, "", True
         cache = new / ".npm-cache"  # its own, gone with each run: npm's usual one would grow every night
         try:
             tidy(folder, new, old)  # what a run that was cut short left
             new.mkdir(parents=True)
-            cmd = npm_command(new)
             env = {**cli.base_environment(), "npm_config_cache": str(cache), "npm_config_update_notifier": "false"}
-            log.info("⬇️ Plan tools update started", folder=str(folder))
+            latest = latest_versions(env)
+            if all(before.get(tool) == version for tool, version in latest.items()):
+                raise _UpToDate
+            cmd = npm_command(new)
+            log.info("⬇️ Plan tools update started", folder=str(folder), latest=latest)
             p = subprocess.run(
                 cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=TIMEOUT, env=env,
@@ -240,11 +268,13 @@ class Updater:
                         names = " or ".join(k.name for k in PLAN_KINDS.values())
                         ok, message = False, (
                             f"{names} ran without a pause for {IDLE_WAIT / 60:.0f} min, so the new versions "
-                            "weren't put in place. The next nightly update tries again."
+                            "weren't put in place. The next weekly update tries again."
                         )
+        except _UpToDate:
+            newer = False  # nothing newer on the registry: nothing installed
         except subprocess.TimeoutExpired:
             ok, message = False, f"npm didn't finish within {TIMEOUT // 60} min."
-        except (cli.NotInstalled, OSError) as exc:
+        except (cli.NotInstalled, RegistryUnreadable, OSError) as exc:
             ok, message = False, str(exc)
         finally:
             try:
@@ -254,10 +284,19 @@ class Updater:
         after = installed_versions(folder)
         if ok:
             message = changes(before, after)
-            log.info(f"✅ Plan tools updated — {message}")
+            log.info(f"✅ Plan tools {'updated' if newer else 'up to date'} — {message}")
         else:
             log.warning("⚠️ Plan tools update failed", error=message)
         _save(folder, {"last_run": datetime.now(UTC).isoformat(), "ok": ok, "message": message})
+
+
+class _UpToDate(Exception):
+    """The installed tools are the registry's latest: the run ends without installing."""
+
+
+def _last_run(saved: dict[str, Any]) -> datetime | None:
+    last = saved.get("last_run")
+    return datetime.fromisoformat(last).astimezone() if last else None
 
 
 def _load(folder: Path) -> dict[str, Any]:

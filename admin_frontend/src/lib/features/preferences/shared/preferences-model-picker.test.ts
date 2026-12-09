@@ -14,6 +14,7 @@ function makeDraft(): WorkspacePreferences {
     llm: {
       chat_profile: null,
       vision_profile: null,
+      stt_max_cost_day: 1,
       default_stt: null,
       http_keepalive_s: 300,
       request_timeout_s: 180,
@@ -86,12 +87,13 @@ function makeDraft(): WorkspacePreferences {
     },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).
-    ai: { profiles: {}, uses: {}, local_servers: {}, folders: {} },
+    ai: { profiles: {}, uses: {}, local_servers: {}, folders: {}, plans: {} },
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
+    logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] }
   };
 }

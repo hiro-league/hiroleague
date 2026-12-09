@@ -70,7 +70,7 @@ def test_v3_preferences_and_character_convert_to_profiles(tmp_path: Path) -> Non
 
     prefs = load_preferences(ws)
 
-    assert prefs.version == 6  # v3 → v4, v4 → v5, then v5 → v6 in the same load
+    assert prefs.version == 7  # v3 → v4 … v6 → v7 in the same load
     profiles = prefs.ai.profiles
     # Chat: the old model + the workspace's own balanced_chat tuning, as a "chat" preset profile.
     assert prefs.llm.chat_profile == "hiro-chat"
@@ -118,7 +118,7 @@ def test_v3_preferences_and_character_convert_to_profiles(tmp_path: Path) -> Non
     # No copies are kept, and the saved file is clean (and v6: the later conversions run right after).
     assert not (ws / "preferences.v3.json").exists() and not (char_dir / "character.v3.json").exists()
     saved = json.loads(preferences_file(ws).read_text(encoding="utf-8"))
-    assert saved["version"] == 6
+    assert saved["version"] == 7
     assert "tuning_profiles" not in saved
     assert "default_chat" not in saved["llm"] and "default_tts" not in saved["llm"]
 
@@ -162,7 +162,7 @@ def test_unknown_models_never_fail_the_load(tmp_path: Path, caplog: pytest.LogCa
     with caplog.at_level("WARNING"):
         prefs = load_preferences(ws)
 
-    assert prefs.version == 6  # v3 → v4, v4 → v5, then v5 → v6 in the same load
+    assert prefs.version == 7  # v3 → v4 … v6 → v7 in the same load
     assert prefs.ai.profiles == {}
     assert prefs.llm.chat_profile is None
     assert prefs.voice.hiro_profile is None

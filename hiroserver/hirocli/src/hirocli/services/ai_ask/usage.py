@@ -1,13 +1,15 @@
 """A profile's limits (Phase 7a), read from the core's AI usage (Phase 7b: ``services/ai_usage``).
 
-``max_cost_day`` (USD over the home's day; API models) and ``max_per_hour`` (asks in the current
-clock hour; plan and local models). The home's day is the server machine's local day (the core has
-no separate home time zone). The counts themselves live in ``ai_calls`` (``ai_usage.store``).
+``max_cost_day`` (USD over the home's day; every profile has one, Ground B phase 5) and ``max_per_hour`` (asks in
+the current clock hour; plan and local models, optional): whichever is reached first stops the profile. A plan
+tool's calls are free on the bill, so they count at their plan's price: their API-price estimate times the plan's
+ratio (``models_ai.PlanPrice``). The home's day is the server machine's local day (the core has no separate home
+time zone). The counts themselves live in ``ai_calls`` (``ai_usage.store``).
 
 The same limits hold for an app's asks (``runner.py``), for Hiro's own jobs (``JobLimits``, handed to the job
 resolvers in ``domain/preferences/resolvers.py``) and for every call the gate counts (``gate.py``): a profile at its
 limit is passed over for its fallback, or its call is refused. AI profiles hold both limits; voice, embedding, rerank
-and image profiles hold ``max_cost_day``.
+and image profiles hold ``max_cost_day``, and so does speech to text (``llm.stt_max_cost_day``, ``listen``).
 
 ``UsageMeter`` keeps what each profile spent in memory, so a limit read before a call costs nothing: it reads
 ``ai_calls`` once, then adds each call the gate counts, and reads again after ``METER_REFRESH_S`` (calls other
@@ -26,6 +28,7 @@ from typing import Any
 
 from hiro_commons.log import Logger
 
+from ...domain.preferences.defaults import PROFILE_CALL_KINDS
 from ..ai_usage.store import ProfileUsage, UsageCall, hour_key, hour_start, local_day_start, profile_usage
 
 log = Logger.get("AI.LIMITS")
@@ -33,13 +36,7 @@ log = Logger.get("AI.LIMITS")
 AskKind = str  # "api" | "local" | "plan"
 
 # The kinds of profile, and the calls of each that its limits read (ai_calls.kind).
-PROFILE_KINDS: dict[str, tuple[str, ...]] = {
-    "ai": ("question",),
-    "voice": ("speech",),
-    "embedding": ("embedding",),
-    "rerank": ("rerank",),
-    "image": ("image",),
-}
+PROFILE_KINDS = PROFILE_CALL_KINDS
 METER_REFRESH_S = 30.0
 
 # Waits for the counts already handed to the gate's writer (``gate.flush``), so a read of ai_calls holds them: the
@@ -56,22 +53,21 @@ def settle_counts_before_reads(settle: Callable[[], None]) -> None:
 _PASSED_OVER: set[tuple[str, str, str]] = set()
 
 
-def why_limited(profile: Any, kind: AskKind, usage: ProfileUsage, now: datetime | None = None) -> str | None:
+def why_limited(
+    profile: Any, kind: AskKind, usage: ProfileUsage, now: datetime | None = None, *, plan_ratio: float = 1.0
+) -> str | None:
     """Why the profile can't ask now, in words; None when it can. ``profile``: any kind of profile; one without
-    ``max_per_hour`` (a voice, embedding, rerank or image profile) has the day's dollars only."""
+    ``max_per_hour`` (a voice, embedding, rerank or image profile) has the day's dollars only. ``plan_ratio``: what a
+    dollar at API prices costs on the profile's plan (``AiPreferences.plan_ratio``)."""
     now = now or datetime.now(UTC)
-    max_cost_day = getattr(profile, "max_cost_day", None)
+    max_cost_day = profile.max_cost_day
     max_per_hour = getattr(profile, "max_per_hour", None)
-    if kind == "api" and max_cost_day is not None and usage.cost_today >= max_cost_day:
+    if usage.spent_today(plan_ratio) >= max_cost_day:
         return f"its ${max_cost_day:g} for today is used (again after midnight)"
     if kind in ("plan", "local") and max_per_hour is not None and usage.asks_this_hour >= max_per_hour:
         again = (hour_start(now) + timedelta(hours=1)).astimezone()
         return f"its {max_per_hour} asks this hour are used (again at {_clock(again)})"
     return None
-
-
-def has_limits(profile: Any) -> bool:
-    return getattr(profile, "max_cost_day", None) is not None or getattr(profile, "max_per_hour", None) is not None
 
 
 @dataclass
@@ -118,6 +114,7 @@ class UsageMeter:
                 asks_today=held.usage.asks_today + call.requests,
                 cost_today=held.usage.cost_today + float(call.cost or 0.0),
                 asks_this_hour=held.usage.asks_this_hour + call.requests,
+                estimate_today=held.usage.estimate_today + float(call.estimate or 0.0),
             )
 
 
@@ -150,7 +147,8 @@ class JobLimits:
     Handed to a job resolver (``resolve_job_model(..., limits=...)``), which asks it for each usable profile of the
     job's chain and moves on to the profile's fallback when it answers why the profile can't run. One per
     resolve: ``passed_over`` keeps why each profile was passed over, so a job left with no profile can say that its
-    limits stopped it rather than that it has no model. A profile with no limit set is never read from the usage.
+    limits stopped it rather than that it has no model. Hiro's jobs run on API and local models (a plan tool is no
+    chat model), so their dollars are the billed cost.
     """
 
     def __init__(self, workspace_path: Path, job: str) -> None:
@@ -160,8 +158,6 @@ class JobLimits:
 
     def __call__(self, profile_id: str, profile: Any, kind: AskKind) -> str | None:
         """Why ``profile`` can't run this job now, in words; None when it can."""
-        if not has_limits(profile):
-            return None
         try:
             seen = meter_for(self._workspace_path).seen("ai", profile_id)
         except Exception as exc:  # a limit we can't read must not stop Hiro's work (as an app's ask); it's logged

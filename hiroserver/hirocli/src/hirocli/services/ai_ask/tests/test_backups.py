@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage
 
 from hirocli.services.ai_ask import backups
 from hirocli.services.ai_ask.backups import ANSWERED_BY, BackupsPassedOver, Try, WithBackups, share_of
+from hirocli.services.ai_ask.gate import GateLimitReached
 
 
 class Hangs:
@@ -110,10 +111,28 @@ async def test_a_backup_at_its_ai_limit_is_passed_over() -> None:
 
 @pytest.mark.asyncio
 async def test_every_backup_at_its_limit_after_a_failure_says_so() -> None:
-    model = WithBackups([_try("main", Fails()), _try("spare", Answers("never"))], limited=lambda t: "at its limit")
+    model = WithBackups([_try("main", Fails()), _try("spare", Answers("never"))],
+                        limited=lambda t: "at its limit" if t.profile_id == "spare" else None)
     with pytest.raises(BackupsPassedOver) as raised:
         await model.ainvoke(["hi"])
     assert isinstance(raised.value.__cause__, ConnectionError)
+
+
+@pytest.mark.asyncio
+async def test_a_first_model_at_its_limit_since_an_earlier_round_moves_to_the_backup_unasked() -> None:
+    main, spare = Answers("main"), Answers("spare")
+    model = WithBackups([_try("main", main), _try("spare", spare)],
+                        limited=lambda t: "its $1 for today is used" if t.profile_id == "main" else None)
+    assert (await model.ainvoke(["hi"])).content == "spare" and main.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_every_model_at_its_limit_is_a_refusal_that_names_them() -> None:
+    main = Answers("never")
+    model = WithBackups([_try("main", main), _try("spare", Answers("never"))], limited=lambda t: "its $1 is used")
+    with pytest.raises(GateLimitReached) as raised:
+        await model.ainvoke(["hi"])
+    assert raised.value.why == "Main: its $1 is used; Spare: its $1 is used" and main.calls == 0
 
 
 @pytest.mark.asyncio

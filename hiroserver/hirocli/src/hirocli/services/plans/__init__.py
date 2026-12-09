@@ -6,7 +6,7 @@ Ported from HomeHiro's ``agents/`` and the plan half of ``llm/providers.py``:
 - ``cli``      — running them: their own folders under ``<workspace>/plans/``, a clean environment, timeouts;
 - ``signin``   — the sign-in flows (Claude: paste the code back; Codex: a device code);
 - ``status``   — who is signed in (read at most every 5 minutes) and when a sign-in ends by itself;
-- ``updates``  — npm install / nightly update into ``<workspace>/plans/tools``;
+- ``updates``  — npm install / weekly update into ``<workspace>/plans/tools``;
 - ``models``   — the models each tool offers, read from the tool's own files;
 - ``provider`` — the ``ai_ask`` plan-tool seam: lines (wait vs busy), a folder per ask, the API-price estimate;
 - ``ops``      — what the plan_* tools call.

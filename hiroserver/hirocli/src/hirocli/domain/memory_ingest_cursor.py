@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .data_store import data_db_path, ensure_data_db
@@ -29,7 +30,7 @@ def get_cursor(workspace_path: Path, channel_id: int) -> dict[str, Any] | None:
     """Return ``{"last_ingested_id", "last_ingested_at"}`` for a channel, or ``None`` when no
     turn has been ingested yet (a fresh conversation, or one that predates windowed ingestion)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT last_ingested_id, last_ingested_at FROM memory_ingest_cursors "
@@ -52,7 +53,7 @@ def advance_cursor(
     a crash mid-ingest leaves the cursor where it was and the window is retried, never skipped."""
     ensure_data_db(workspace_path)
     now = utc_iso(utc_now())
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(
             """
             INSERT INTO memory_ingest_cursors
@@ -81,7 +82,7 @@ def count_window_failure(workspace_path: Path, channel_id: int, window_id: str) 
     the planner skips the window after its last try)."""
     ensure_data_db(workspace_path)
     now = utc_iso(utc_now())
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute(
             """
             INSERT INTO memory_ingest_cursors (channel_id, updated_at, failing_window, failed_tries)
@@ -104,7 +105,7 @@ def list_idle_pending_channels(workspace_path: Path, *, idle_before: str) -> lis
     work list. Channels fully caught up, or still active, are excluded so the sweep does no work for
     them. ``idle_before`` is an ISO timestamp (now − idle_flush_hours)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         rows = conn.execute(
             """
             SELECT c.channel_id

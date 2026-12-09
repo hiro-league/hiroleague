@@ -40,9 +40,15 @@ from hiro_commons.log import Logger, log_scope
 from hiro_channel_sdk import message_story
 from hiro_channel_sdk.log_scope_fields import unified_message_log_scope
 from hiro_channel_sdk.models import UnifiedMessage
+from hiro_channel_sdk.device_versions import app_too_old, app_version_said
 from hiro_channel_sdk.constants import (
+    AUTH_APP_VERSION,
+    AUTH_CORE_VERSION,
+    AUTH_FAILED_UPDATE_APP,
+    AUTH_OLDEST_APP,
     AUTH_ROLE_DESKTOP,
     AUTH_ROLE_DEVICE,
+    OLDEST_DEVICE_APP,
     WS_CLOSE_AUTH_FAILED,
     WS_CLOSE_DESKTOP_NOT_CONNECTED,
     WS_CLOSE_DUPLICATE_DEVICE,
@@ -53,6 +59,7 @@ from hiro_channel_sdk.constants import (
 )
 from hiro_commons.constants.timing import DEFAULT_AUTH_TIMEOUT_SECONDS, DEFAULT_PAIRING_WAIT_SECONDS
 
+from . import __version__
 from .auth import GatewayAuthManager
 from .config import load_state, save_state
 from .constants import (
@@ -86,6 +93,9 @@ _device_roles: Dict[str, str] = {}
 
 # device_id -> friendly name (runtime cache populated from payload metadata)
 _device_names: Dict[str, str] = {}
+
+# device_id -> the phone app's version, as it said it at sign-in (Ground B phase 3): told to HiroServer with the device
+_device_apps: Dict[str, str] = {}
 
 AUTH_TIMEOUT_SECONDS = DEFAULT_AUTH_TIMEOUT_SECONDS
 _auth_manager: GatewayAuthManager | None = None
@@ -359,6 +369,7 @@ async def _notify_desktop_device_event(
     device_name: str | None = None,
     connections: int | None = None,
     addresses: list[str] | None = None,
+    app_version: str | None = None,
 ) -> None:
     desktop_ws = await _get_desktop_ws()
     if desktop_ws is None:
@@ -374,6 +385,8 @@ async def _notify_desktop_device_event(
         payload["connections"] = connections
     if addresses is not None:
         payload["addresses"] = addresses
+    if app_version is not None:
+        payload["app_version"] = app_version
 
     try:
         await desktop_ws.send(json.dumps(payload))
@@ -425,7 +438,7 @@ async def register(device_id: str, ws: ServerConnection, *, role: str = "") -> b
         if role == AUTH_ROLE_DEVICE:
             await _notify_desktop_device_event(
                 "device_connected", device_id, device_name=_device_names.get(device_id),
-                connections=1, addresses=_addresses([ws]),
+                connections=1, addresses=_addresses([ws]), app_version=_device_apps.get(device_id),
             )
     return True
 
@@ -454,6 +467,7 @@ async def unregister(device_id: str, ws: ServerConnection) -> None:
         # Resolve label before evicting the name so the disconnect log still shows it.
         label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
         device_name = _device_names.pop(device_id, None)
+        _device_apps.pop(device_id, None)
         log.info(f"🔌 Device disconnected — {label}", device_id=device_id, role=role or "?", total=len(_registry))
         if role == AUTH_ROLE_DEVICE:
             await _notify_desktop_device_event("device_disconnected", device_id, device_name=device_name)
@@ -467,7 +481,7 @@ async def _announce_connected_devices() -> None:
             if _device_roles.get(device_id) == AUTH_ROLE_DEVICE and held:
                 await _notify_desktop_device_event(
                     "device_connected", device_id, device_name=_device_names.get(device_id),
-                    connections=len(held), addresses=_addresses(held),
+                    connections=len(held), addresses=_addresses(held), app_version=_device_apps.get(device_id),
                 )
 
 
@@ -765,12 +779,15 @@ async def _set_allowed_devices(msg: dict[str, object]) -> None:
             log.debug("Could not close the removed device's socket — already gone", device_id=did, error=str(exc))
 
 
-async def _refuse_device(ws: ServerConnection, reason: str) -> None:
+async def _refuse_device(ws: ServerConnection, reason: str, *, code: str | None = None) -> None:
     """Tell a device why it is refused before the socket closes (``auth_failed``): the app then stops retrying and
-    asks to pair again. With only the close, it took the refusal for a dropped line and retried forever (Ground B
-    phase 2)."""
+    asks to pair again, or, with the code AUTH_FAILED_UPDATE_APP, to update the app. With only the close, it took the
+    refusal for a dropped line and retried forever (Ground B phase 2)."""
+    frame = {"type": "auth_failed", "reason": reason}
+    if code is not None:
+        frame["code"] = code
     try:
-        await ws.send(json.dumps({"type": "auth_failed", "reason": reason}))
+        await ws.send(json.dumps(frame))
     except websockets.ConnectionClosed:
         pass  # gone already: the close that follows is all it gets
 
@@ -830,11 +847,29 @@ async def handle_connection(ws: ServerConnection) -> None:
         await ws.close(code=WS_CLOSE_AUTH_FAILED, reason="device no longer paired")
         return
 
+    ok_frame: dict[str, str] = {"type": "auth_ok", "device_id": device_id}
+    if role == AUTH_ROLE_DEVICE:
+        # The app says its version, outside the signed blob as its name; one too old for this core is told to update
+        # instead of pairing again, and the rest learn the core's version (Ground B phase 3). Before, neither side
+        # said one, and the first change to the message format would have cut every phone off with no word.
+        app_version = app_version_said(first_msg.get(AUTH_APP_VERSION))
+        if app_too_old(app_version, OLDEST_DEVICE_APP):
+            log.warning(
+                f"⚠️ Auth rejected — {handshake_name or device_id} · app {app_version} is older than {OLDEST_DEVICE_APP}",
+                device_id=device_id, app_version=app_version, oldest_app=OLDEST_DEVICE_APP,
+            )
+            await _refuse_device(ws, "update the app", code=AUTH_FAILED_UPDATE_APP)
+            await ws.close(code=WS_CLOSE_AUTH_FAILED, reason="update the app")
+            return
+        _device_apps[device_id] = app_version
+        ok_frame[AUTH_CORE_VERSION] = __version__
+        ok_frame[AUTH_OLDEST_APP] = OLDEST_DEVICE_APP
+
     # Seed the name cache immediately so all subsequent relay logs show the name.
     if handshake_name and role != AUTH_ROLE_DESKTOP:
         _device_names[device_id] = handshake_name
 
-    await ws.send(json.dumps({"type": "auth_ok", "device_id": device_id}))
+    await ws.send(json.dumps(ok_frame))
     label = _HIRO_SERVER if role == AUTH_ROLE_DESKTOP else _device_label(device_id)
     log.info(f"✅ Device authenticated — {label}", device_id=device_id, role=role)
 

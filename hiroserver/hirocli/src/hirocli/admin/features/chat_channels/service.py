@@ -11,7 +11,9 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 
+from hirocli.admin.shared.result import Result
 from hirocli.domain.conversation_channel import (
     min_channel_id,
     notify_conversation_channel_changed,
@@ -38,8 +40,6 @@ from hirocli.tools.conversation import (
     ConversationChannelListTool,
     ConversationChannelUpdateTool,
 )
-
-from hirocli.admin.shared.result import Result
 
 if TYPE_CHECKING:
     from hirocli.runtime.server_context import ServerContext
@@ -72,7 +72,7 @@ def _external_message_id_in_channel(
 ) -> bool:
     """True when ``external_id`` belongs to ``channel_id`` (admin media authz)."""
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute(
             """
             SELECT 1 FROM messages
@@ -112,7 +112,7 @@ def _sync_history_by_pks(
 
     ensure_data_db(workspace_path)
     placeholders = ",".join("?" for _ in unique_pks)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         message_rows = conn.execute(
             f"""

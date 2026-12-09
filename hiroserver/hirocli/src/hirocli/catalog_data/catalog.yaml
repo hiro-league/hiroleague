@@ -334,6 +334,7 @@ models:
     display_name: text-embedding-3-small
     released_at: "2024-01-25"
     model_kind: embedding
+    embedding_dimensions: 1536
     model_class: fast
     context_window: 8191
     modalities: [text]
@@ -419,6 +420,7 @@ models:
     display_name: Gemini Embedding 001
     released_at: "2025-07-14"
     model_kind: embedding
+    embedding_dimensions: 3072
     context_window: 2048
     modalities: [text]
     features: []
@@ -652,6 +654,7 @@ models:
     display_name: nomic-embed-text
     released_at: "2024-02-01"
     model_kind: embedding
+    embedding_dimensions: 768
     context_window: 8192
     modalities: [text]
     features: []

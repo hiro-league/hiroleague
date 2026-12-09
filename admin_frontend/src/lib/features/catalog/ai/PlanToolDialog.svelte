@@ -14,6 +14,7 @@
   import Notice from '$kit/ui/notice.svelte';
   import { cn } from '$lib/utils';
   import type { AiController } from './ai-controller.svelte';
+  import PlanPriceForm from './PlanPriceForm.svelte';
   import { planAccountWords, planToolStatus, signInExpiryWords } from './ai-profile-rules';
 
   let { ai }: { ai: AiController } = $props();
@@ -77,6 +78,8 @@
         <dt class="text-muted-foreground">Used by</dt>
         <dd class="text-muted-foreground">{usedBy.length ? usedBy.join(', ') : 'No profile'}</dd>
       </dl>
+
+      {#key tool.id}<PlanPriceForm {tool} onsaved={ai.reloadProviders} />{/key}
 
       {#if signIn}
         <div class="grid gap-2 rounded-md border p-3 text-sm">

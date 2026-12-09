@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_now
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
@@ -51,7 +52,7 @@ def read_rows(workspace_path: Path, channel_id: int, current_id: str) -> list[di
     from ...domain.data_store import data_db_path, ensure_data_db
 
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         current = conn.execute("SELECT id FROM messages WHERE channel_id = ? AND external_id = ? AND sender_type = "
                                "'user' ORDER BY id DESC LIMIT 1", (channel_id, current_id)).fetchone()
@@ -176,7 +177,7 @@ def record_cut_tools(workspace_path: Path, message_id: str, calls: list[dict[str
     if not calls:
         return
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as conn:
+    with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT id, metadata FROM messages WHERE external_id = ? AND sender_type = 'user' "
                            "ORDER BY id DESC LIMIT 1", (message_id,)).fetchone()
         if row is None:

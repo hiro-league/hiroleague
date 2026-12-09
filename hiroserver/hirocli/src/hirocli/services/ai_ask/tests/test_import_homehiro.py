@@ -62,7 +62,8 @@ def test_the_plan_maps_profiles_uses_and_servers(tmp_path: Path) -> None:
     assert (a1["label"], a1["model"], a1["max_cost_day"], a1["at_once"], a1["fallback"]) == (
         "Camera questions", "google:gemini-3.8-flash", 1.0, 2, "hh-b2",
     )
-    assert (b2["model"], b2["max_per_hour"], b2["max_cost_day"], b2["fallback"]) == ("codex:gpt-6.1-sol", 30, None, "hh-c3")
+    # Every profile has a daily limit: one HomeHiro had none gets the default
+    assert (b2["model"], b2["max_per_hour"], b2["max_cost_day"], b2["fallback"]) == ("codex:gpt-6.1-sol", 30, 1.0, "hh-c3")
     assert (c3["model"], c3["thinking"]) == ("lm_studio:qwen3-vl-8b", "medium")  # "on" → medium
     assert (d4["model"], d4["thinking"], d4["fallback"]) == ("claude_code:sonnet", "high", None)  # max → high; lost fallback
     # A model the catalog doesn't have is left out, with a note, and its use gets no profile.

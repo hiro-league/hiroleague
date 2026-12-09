@@ -72,11 +72,11 @@ class Answered:
     """An AI ask's answer as the tool printed it."""
 
     text: str  # JSON text when a schema was given
-    tokens_in: int  # all input, cache included (Codex says only a total: in 0, out 0)
+    tokens_in: int  # all input, cache included
     tokens_out: int
     tokens_total: int
     model: str  # the model that answered, as the tool names it
-    cache_fresh: int = 0  # Claude: input tokens not from the cache, for the API-price estimate
+    cache_fresh: int = 0  # input tokens not from the cache, for the API-price estimate
     cache_read: int = 0
     cache_written: int = 0
 
@@ -279,7 +279,8 @@ class Codex(PlanKind):
         schema: dict[str, Any] | None,
         repo: Path | None = None,
     ) -> tuple[tuple[str, ...], str]:
-        args: list[str] = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "-m", model]
+        # --json: the run's events on stdout, one JSON line each, the turn's token use among them (``answered``)
+        args: list[str] = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "-m", model]
         if effort:
             args += ["-c", f"model_reasoning_effort={effort}"]
         if schema is not None:
@@ -294,15 +295,43 @@ class Codex(PlanKind):
         return tuple(args), prompt
 
     def answered(self, code: int, out: str, err: str, model: str, schema: dict[str, Any] | None) -> Answered:
-        text = plain(out).strip()
-        if code != 0 or not text:
-            said = " ".join(line.strip() for line in plain(err).splitlines() if "error" in line.lower())[-300:]
-            raise AnswerUnreadable(f"Codex didn't answer (exit code {code}){': ' + said if said else ''}")
-        tokens = re.search(r"tokens used\s*\n\s*([\d,]+)", plain(err))
-        used = re.search(r"^model:\s*(\S+)", plain(err), re.MULTILINE)
-        total = int(tokens.group(1).replace(",", "")) if tokens else 0
-        answer = strict.opened(text, schema) if schema is not None else text
-        return Answered(answer, 0, 0, total, used.group(1) if used else model)
+        """From ``exec --json``'s events (the Codex docs, "Non-interactive mode"): the answer is the last agent message
+        (``item.completed``, ``item.type`` "agent_message", its ``text``), the token use the ``turn.completed``
+        event's ``usage`` (``input_tokens`` with ``cached_input_tokens`` among them, ``output_tokens``). The events
+        name no model: the one asked for answered."""
+        text, usage, failed = codex_events(plain(out))
+        if code != 0 or failed or not text.strip():
+            said = failed or " ".join(line.strip() for line in plain(err).splitlines() if "error" in line.lower())
+            raise AnswerUnreadable(f"Codex didn't answer (exit code {code}){': ' + said[-300:] if said else ''}")
+        tokens_in, cached = int(usage.get("input_tokens") or 0), int(usage.get("cached_input_tokens") or 0)
+        tokens_out = int(usage.get("output_tokens") or 0)
+        answer = strict.opened(text.strip(), schema) if schema is not None else text.strip()
+        return Answered(answer, tokens_in, tokens_out, tokens_in + tokens_out, model, max(tokens_in - cached, 0), cached)
+
+
+def codex_events(out: str) -> tuple[str, dict[str, Any], str]:
+    """``codex exec --json``'s stdout read: the last agent message's text, the turn's ``usage`` (summed when it has
+    more than one turn) and a failure's words ("" when none). A line that isn't an event is passed over."""
+    text, failed = "", ""
+    usage: dict[str, Any] = {}
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind, item = event.get("type"), event.get("item")
+        if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
+            text = str(item.get("text") or "")
+        elif kind == "turn.completed" and isinstance(event.get("usage"), dict):
+            for name, value in event["usage"].items():
+                if isinstance(value, int):
+                    usage[name] = int(usage.get(name) or 0) + value
+        elif kind in ("turn.failed", "error"):
+            error = event.get("error")
+            failed = str((error.get("message") if isinstance(error, dict) else None) or event.get("message") or kind)
+    return text, usage, failed
 
 
 PLAN_KINDS: dict[str, PlanKind] = {k.id: k for k in (ClaudeCode(), Codex())}

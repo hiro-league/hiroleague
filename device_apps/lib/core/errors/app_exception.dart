@@ -15,7 +15,11 @@ final class NetworkException extends AppException {
 }
 
 final class AuthException extends AppException {
-  const AuthException(super.message);
+  const AuthException(super.message, {this.updateApp = false});
+
+  /// The core refused this app as older than the oldest it talks to: update
+  /// the app, rather than pair again (Ground B phase 3).
+  final bool updateApp;
 }
 
 final class PairingException extends AppException {
