@@ -172,6 +172,8 @@ class GraphState(TypedDict, total=False):
     knowledge_context: str | None
     knowledge_sources: list[KnowledgeSource]
     turn_context: str | None
+    # The skill this conversation has in use this turn, by its id ("" = none): Mind B, read from the chat
+    skill_in_use: str
 
     # --- Reply / voice ---
     messages: Annotated[list[BaseMessage], add_messages]

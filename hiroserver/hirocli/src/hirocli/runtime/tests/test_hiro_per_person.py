@@ -412,7 +412,7 @@ def test_each_turn_is_offered_the_tools_its_writer_may_use(family: SimpleNamespa
     every = {t.name for t in registry.hiro_tools()}
     assert set(am.tools_offered(registry, as_owner, tools_enabled=True)) == every
     mona_tools = set(am.tools_offered(registry, as_mona, tools_enabled=True))
-    assert mona_tools == {"extension_state"}  # Hiro's one tool, which talking to Hiro reaches
+    assert mona_tools == {"extension_state", "skill_read"}  # the tools which talking to Hiro reaches
 
 
 def test_a_change_to_people_or_roles_pushes_the_list_again(family: SimpleNamespace) -> None:

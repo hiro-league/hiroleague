@@ -33,7 +33,7 @@ path = "db/data.db"
 kind = "database"
 live = "copy"
 envs = "copy"
-why = "Hiro's chats: users, channels, messages and their attachments, memory's ingest cursors, each person's reminders and their records, the scheduler's wake-ups and the permission gate's waiting list, what Hiro knows about each person (About you's groups and facts, the short-term items on their mind), memory extraction's bookmarks and its runs"
+why = "Hiro's chats: users, channels, messages and their attachments, memory's ingest cursors, each person's reminders and their records, the scheduler's wake-ups, the permission gate's waiting list, what Hiro knows about each person (About you's groups and facts, the short-term items on their mind), memory extraction's bookmarks and its runs, and what each skill did with a person"
 
 [[item]]
 path = "db/knowledge.db"
@@ -162,6 +162,13 @@ kind = "folder"
 live = "own"
 envs = "copy"
 why = "Hiro's characters' folders"
+
+[[item]]
+path = "skills"
+kind = "folder"
+live = "copy"
+envs = "copy"
+why = "the skills the house added to Hiro's own"
 
 [[item]]
 path = "data"

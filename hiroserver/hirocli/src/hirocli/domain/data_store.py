@@ -342,6 +342,25 @@ _DDL = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_extraction_runs_at ON extraction_runs(at)",
+    # Hiro Row 1 - Mind B, skills (``domain/skill_records.py``): one thing one skill did with one person, and how it
+    # ended (for About you: one question asked; open, answered or refused). Kept per person and character, as memory
+    # is. ``ended`` "" is an open entry: at most one open entry for the same skill and the same thing. Kept as long as
+    # the person's memories (``skill_records.clear``).
+    """
+    CREATE TABLE IF NOT EXISTS skill_record_entries (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        skill        TEXT NOT NULL,
+        what         TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        ended        TEXT NOT NULL DEFAULT '',
+        ended_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_skill_records_person ON skill_record_entries(user_id, character_id, skill)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
+    "what COLLATE NOCASE) WHERE ended = ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",

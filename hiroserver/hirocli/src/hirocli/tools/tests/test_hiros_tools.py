@@ -1,6 +1,7 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
-setting, ``available_to_hiro``. Today App status (``extension_state``)
-and the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A), each available always.
+setting, ``available_to_hiro``. Today App status (``extension_state``),
+the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A) and Read a skill
+(``skill_read``: Hiro Row 1 - Mind B), each available always.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected, approved to tell Hiro and
@@ -36,6 +37,8 @@ HIROS_TOOLS: dict[str, str] = {
     "extension_state": "always",
     # the reminders tool (Hiro Row 1 - Mind A)
     **dict.fromkeys(["reminder_keep", "reminder_find"], "always"),
+    # Read a skill (Hiro Row 1 - Mind B): the one tool the skills give Hiro
+    "skill_read": "always",
 }
 
 
