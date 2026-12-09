@@ -96,6 +96,9 @@ class PlanKind(ABC):
     signin_args: tuple[str, ...]
     signout_args: tuple[str, ...]
     signin_days: int | None = None  # days a sign-in lasts however much it is used, when it ends by itself
+    # npm runs its package's install script (updates.py); every other tool installs with --ignore-scripts (Ground B,
+    # phase 5): only a tool that doesn't run without its script says so
+    install_script: bool = False
     # The words of a failed ask that say the tool's sign-in no longer works (signed out, expired, refused): status.py
     # then keeps the tool as failing, so System health tells the owner at once instead of the asks falling back silently.
     signin_lost: re.Pattern[str]
@@ -147,6 +150,10 @@ class PlanKind(ABC):
 class ClaudeCode(PlanKind):
     id, name, home_var, takes_code = "claude_code", "Claude Code", "CLAUDE_CONFIG_DIR", True
     program, package = "claude", "@anthropic-ai/claude-code"
+    # Its package's claude.exe is a placeholder that only prints an error: its install script (install.cjs, read on
+    # 2.1.337) links the real program from the package for this system over it. Michel's choice (Ground B): it keeps
+    # its script, the same publisher's code as the program the core runs anyway.
+    install_script = True
     status_args = ("auth", "status")
     signin_args = ("auth", "login", "--claudeai")
     signout_args = ("auth", "logout")

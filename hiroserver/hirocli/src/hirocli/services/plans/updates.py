@@ -133,11 +133,14 @@ def latest_versions(env: dict[str, str]) -> dict[str, str]:
     return found
 
 
-def npm_command(folder: Path) -> list[str]:
-    """npm installing both tools into ``folder``."""
+def npm_commands(folder: Path) -> list[list[str]]:
+    """npm installing each tool into ``folder``, one run each: npm can't run one package's install script and not
+    another's, and a tool's runs only when its kind needs it (``install_script``)."""
+    npm = _npm()
     return [
-        _npm(), "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
-        *(f"{k.package}@latest" for k in PLAN_KINDS.values()),
+        [npm, "install", "--global", "--prefix", str(folder), "--no-audit", "--no-fund", "--loglevel=error",
+         *(() if k.install_script else ("--ignore-scripts",)), f"{k.package}@latest"]
+        for k in PLAN_KINDS.values()
     ]
 
 
@@ -246,12 +249,14 @@ class Updater:
             latest = latest_versions(env)
             if all(before.get(tool) == version for tool, version in latest.items()):
                 raise _UpToDate
-            cmd = npm_command(new)
             log.info("⬇️ Plan tools update started", folder=str(folder), latest=latest)
-            p = subprocess.run(
-                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=TIMEOUT, env=env,
-            )
+            for cmd in npm_commands(new):
+                p = subprocess.run(
+                    cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=TIMEOUT, env=env,
+                )
+                if p.returncode != 0:
+                    break
             missing = [k.name for k in PLAN_KINDS.values() if k.id not in installed_versions(new)]
             if p.returncode != 0:
                 ok, message = False, f"npm failed (exit code {p.returncode}): {(p.stderr or p.stdout).strip()[-400:]}"
