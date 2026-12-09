@@ -16,12 +16,15 @@ core_py() { "$(uv tool dir)/hiroleague/bin/python" "$@"; }
 state() { core_py "$STATE" "$@"; }
 core_ready() { state ready 120; }
 
-# through_core <command...>: the running core made the change (its one writer)
+# through_core <command...>: the running core made the change (its one writer). Its sign is the command's own line,
+# "A command's tool run by the running core — its one writer" (domain/workspace_server_client.py), matched on "by the
+# running core", the words it kept: the core gives no other sign of where a tool ran. A fix: the check looked for
+# "made by the running core", and every change failed once the line was reworded (Ground B phase 9).
 through_core() {
   local out code
   out="$("$@" 2>&1)"; code=$?
   echo "$out"; echo "exit $code"
-  [ $code -eq 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "made by the running core"
+  [ $code -eq 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "by the running core"
 }
 
 # by_itself <command...>: with the core stopped, the command made the change in its own process
@@ -30,6 +33,26 @@ by_itself() {
   out="$("$@" 2>&1)"; code=$?
   echo "$out"; echo "exit $code"
   [ $code -eq 0 ] && ! echo "$out" | grep -qi "running core"
+}
+
+# refused_through_core <words> <command...>, refused_by_itself <words> <command...>: the command refused what it was
+# asked, saying <words>, and exited non-zero, run by the running core or in its own process. A fix: revoking a device
+# that doesn't exist exits 1 since Ground B phase 9 (a script must see nothing was revoked), and the check wanted 0.
+refused_through_core() {
+  local words="$1" out code
+  shift
+  out="$("$@" 2>&1)"; code=$?
+  echo "$out"; echo "exit $code"
+  out="$(echo "$out" | tr -s ' \n' ' ')"
+  [ $code -ne 0 ] && echo "$out" | grep -qF "$words" && echo "$out" | grep -q "by the running core"
+}
+refused_by_itself() {
+  local words="$1" out code
+  shift
+  out="$("$@" 2>&1)"; code=$?
+  echo "$out"; echo "exit $code"
+  out="$(echo "$out" | tr -s ' \n' ' ')"
+  [ $code -ne 0 ] && echo "$out" | grep -qF "$words" && ! echo "$out" | grep -qi "running core"
 }
 
 # set_use <key>: an AI use pointed at a profile the install has (none when it has none)
@@ -80,9 +103,13 @@ devices_one() {
 }
 
 # devices_killed_six: the devices part killed six times in a row: each time one new process, after a wait that
-# doubles from 1 s; after the sixth the core gives up and `hiro status` says so
+# doubles from 1 s (the five restarts allowed); after the sixth it is down: `hiro status` says so, no devices process
+# runs before its next try (at the longest wait, 60 s), and the owner is told (the core's part-state story,
+# core.part_state, named by its notice). The core never gives a part up: it keeps trying. A fix: the check waited for
+# "gave up after", which the core no longer says (Ground B, "Messages reach people: parts never give up").
 devices_killed_six() {
-  local i pid new deadline words
+  local i pid new deadline words since stories
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   for i in 1 2 3 4 5 6; do
     pid="$(devices_one "" 60)" || { echo "no single devices process before kill $i"; return 1; }
     echo "kill $i: devices process $pid"
@@ -92,22 +119,30 @@ devices_killed_six() {
     new="$(devices_one "$pid" $((2 ** (i - 1) + 30)))" || { echo "no single new devices process after kill $i"; return 1; }
     echo "  started again: $new"
   done
-  deadline=$((SECONDS + 60))
+  deadline=$((SECONDS + 30))
   while :; do
     words="$(hiro status 2>&1)"
-    echo "$words" | tr -s ' \n' ' ' | grep -q "gave up after" && break
-    [ $SECONDS -lt $deadline ] || { echo "$words"; echo "hiro status never said it gave up"; return 1; }
+    echo "$words" | tr -s ' \n' ' ' | grep -q "devices down" && break
+    [ $SECONDS -lt $deadline ] || { echo "$words"; echo "hiro status never said devices is down"; return 1; }
     sleep 2
   done
   echo "$words"
-  [ -z "$(devices_pids)" ] || { echo "a devices process runs: $(devices_pids)"; return 1; }
+  [ -z "$(devices_pids)" ] || { echo "a devices process runs while it is down: $(devices_pids)"; return 1; }
+  deadline=$((SECONDS + 30))
+  while :; do
+    stories="$(hiro logs stories --since "$since" --name core.part_state --json 2>&1)"
+    echo "$stories" | grep -q '"name": *"core.part_state"' && break
+    [ $SECONDS -lt $deadline ] || { echo "$stories"; echo "the owner wasn't told: no part-state story"; return 1; }
+    sleep 2
+  done
+  echo "$stories"
 }
 
 # devices_back: a restart of Hiro starts the part again
 devices_back() { core_stop && core_start && devices_one "" 60 && hiro status; }
 
-export -f core_py state core_ready through_core by_itself set_use uses_kept people_has people_lacks devices_pids \
-  devices_one devices_killed_six devices_back
+export -f core_py state core_ready through_core by_itself refused_through_core refused_by_itself set_use uses_kept \
+  people_has people_lacks devices_pids devices_one devices_killed_six devices_back
 
 # other_account <words to see>: a second account that reaches the data folder but not the workspace in it (the
 # core's account's only, 0700), its `hiro people add` refused in words, exit non-zero, nothing written. A throwaway
@@ -159,7 +194,7 @@ shared_checks() {
   check "the person is there" 60 people_has LabRunning
   step "people remove" ok "" 120 through_core hiro people remove LabRunning
   check "the person is gone" 60 people_lacks LabRunning
-  step "device revoke" ok "" 120 through_core hiro device revoke lab-no-such-device
+  step "device revoke refused" ok "" 120 refused_through_core "Device not found" hiro device revoke lab-no-such-device
   step "channel enable" ok "" 120 through_core hiro channel enable devices
   step "AI use set" ok "" 120 through_core set_use lab:one
   step "a second AI use set" ok "" 120 through_core set_use lab:two
@@ -174,15 +209,16 @@ shared_checks() {
   check "the person is there, core stopped" 60 people_has LabStopped
   step "people remove, core stopped" ok "" 120 by_itself hiro people remove LabStopped
   check "the person is gone, core stopped" 60 people_lacks LabStopped
-  step "device revoke, core stopped" ok "" 120 by_itself hiro device revoke lab-no-such-device
+  step "device revoke refused, core stopped" ok "" 120 refused_by_itself "Device not found" \
+    hiro device revoke lab-no-such-device
   step "channel enable, core stopped" ok "" 120 by_itself hiro channel enable devices
   step "AI use set, core stopped" ok "" 120 by_itself set_use lab:three
   check "the three AI uses kept" 60 uses_kept lab:one lab:two lab:three
   step "start the core" ok "" 300 core_start || gate "the core didn't start again"
   check "the three AI uses kept after the start" 60 uses_kept lab:one lab:two lab:three
-  check "the three databases in WAL" 60 state wal
+  check "the databases in WAL" 60 state wal
 
   group "A part that keeps stopping"
-  check "devices killed six times: restarted, then given up" 300 devices_killed_six
+  check "devices killed six times: restarted, then down and the owner told" 300 devices_killed_six
   check "devices back after a restart of Hiro" 300 devices_back
 }
