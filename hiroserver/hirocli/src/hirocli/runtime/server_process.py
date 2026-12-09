@@ -455,7 +455,8 @@ async def _main(
     from hirocli.services.initiation import wakes as initiation_wakes
 
     initiation = initiation_wakes.Initiation(workspace_path, comm_manager.hub, comm_manager.hub.gate,
-                                             agent_manager._current_preferences)
+                                             agent_manager._current_preferences,
+                                             agent_manager.initiation_turn)
     scheduler.register(initiation_wakes.PART, initiation.run_job, label="Initiation", ending=NEVER, tell_owner=True,
                        describe=initiation_wakes.describe(workspace_path))
     ctx.preference_reactor.on_change("features", initiation.changed, key="initiation-switch")

@@ -69,9 +69,15 @@ def job_model(workspace_path: Path, job: str, schema: type[BaseModel], *, what: 
     # never sends it, so it is said in the text there, as the AI ask does (for every try, when one of them needs it)
     form = ""
     if any(structured_output_method(t.model) == "json_mode" for t in tries):
-        form = f"\n\nAnswer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
+        form = f"\n\n{form_of(schema)}"
     model = backups.WithBackups(tries, limited=backups.limits_of(workspace_path, job), what=what)
     return model.map(lambda m: with_structured_output_compat(m, schema, include_raw=True)), resolved.model_id, form
+
+
+def form_of(schema: type[BaseModel]) -> str:
+    """The words that give a model the answer's form when the call itself can't carry it: JSON mode, and a turn
+    that answers in its own words after its tools (the initiation turn)."""
+    return f"Answer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
 
 
 def parsed(result: Any, schema: type[Answer]) -> Answer:
@@ -86,4 +92,4 @@ def parsed(result: Any, schema: type[Answer]) -> Answer:
     return schema.model_validate(answer)
 
 
-__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "job_model", "parsed"]
+__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "form_of", "job_model", "parsed"]

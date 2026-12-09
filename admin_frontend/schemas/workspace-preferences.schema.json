@@ -737,7 +737,7 @@
       ]
     },
     "InitiationPreferences": {
-      "description": "The time trigger's frequency, and the initiation turn's AI profile and prompt.",
+      "description": "The time trigger's frequency, how long its wakes are kept, and the initiation turn's AI profile and prompt.",
       "properties": {
         "wake_every_min": {
           "default": 60,
@@ -745,6 +745,14 @@
           "maximum": 2880,
           "minimum": 5,
           "title": "Wake frequency",
+          "type": "integer"
+        },
+        "wakes_kept_days": {
+          "default": 30,
+          "description": "How long each wake stays on the Conversation journeys page, with your note on it.",
+          "maximum": 365,
+          "minimum": 1,
+          "title": "Keep wakes for, in days",
           "type": "integer"
         },
         "profile": {
@@ -771,6 +779,7 @@
       "type": "object",
       "required": [
         "wake_every_min",
+        "wakes_kept_days",
         "profile",
         "prompt"
       ]

@@ -192,13 +192,11 @@ def tools_block(lines: list[str]) -> ContextBlock | None:
     )
 
 
-def skills_block(lines: list[str], intro: str = _SKILLS_INTRO) -> ContextBlock | None:
-    """The skills index (Mind B): one line per skill, with its status for this person; None with no skill.
-    ``intro`` says how a skill is taken up: a conversation turn reads it with its tool, the initiation turn names
-    it (``services/initiation/turn.py``)."""
+def skills_block(lines: list[str]) -> ContextBlock | None:
+    """The skills index (Mind B): one line per skill, with its status for this person; None with no skill."""
     if not lines:
         return None
-    body = "\n".join([intro, *(f"- {line}" for line in lines)])
+    body = "\n".join([_SKILLS_INTRO, *(f"- {line}" for line in lines)])
     return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
 
 

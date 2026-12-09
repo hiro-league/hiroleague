@@ -9,7 +9,8 @@
   1. **The gate first, before any AI call:** would the permission gate let Hiro start anything for this person now?
      When it would hold or drop it (quiet hours, the gap, the day's most, "Hiro starts nothing"), the wake ends
      there, with the gate's words.
-  2. **The initiation turn** (``turn.py``) is shown what every turn is shown, and answers speak or stay quiet.
+  2. **The initiation turn** (``turn.py``: a graph of Hiro's, run by the agent manager) is shown what every turn is
+     shown, and answers speak or stay quiet.
   3. **Quiet:** nothing is sent; the wake is kept with the turn's reason.
   4. **Speak:** the one message goes to the event hub as "Hiro wants to talk", with its stamp (the skill or none, the
      intent, why now) and the moment it loses its value. The gate judges it as it judges every event, and delivery
@@ -19,7 +20,8 @@
 - **Only Hiro starts a conversation:** a wake is for a person's own conversation with the default character.
 - **Switched off** (the ledger's ``initiation``, the owner's switch): no wake is planned, and one that still arrives
   does nothing: no AI call, nothing sent.
-- **Every wake is kept** for the Events page (``mind_records.wake_ended``), however it ended. Its story is
+- **Every wake is kept** for the Events page (``mind_records.wake_ended``), however it ended, for the days
+  ``initiation.wakes_kept_days`` says. Its story is
   ``core.initiation``, a round, titled with the person and what Hiro did.
 - **When the AI call fails,** nothing is sent and no failure is counted: the next wake comes at its set time.
 """
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -49,8 +51,7 @@ from ...runtime.permission_gate import PASS, PermissionGate
 from ...runtime.scheduler import JobRun
 from ..ai_ask.gate import noting_calls
 from ..skills import registry
-from . import turn
-from .turn import Decision, InitiationError
+from .turn import Answer, Ask, Decision, InitiationError
 
 log = Logger.get("SVC.INITIATION")
 
@@ -129,15 +130,17 @@ def describe(_workspace_path: Path) -> Callable[[Job], JobDetails]:
     return details
 
 
-def _name_of(workspace_path: Path, user_id: int) -> tuple[str, str]:
-    """A chat user's person id ("" for the seeded user before its owner talks) and what Hiro calls them (blocking)."""
+def _name_of(workspace_path: Path, user_id: int) -> tuple[str, str, bool]:
+    """A chat user's person id ("" for the seeded user before its owner talks), what Hiro calls them, and whether
+    they are the owner (blocking). The seeded user is the owner's."""
     from ...domain.data_store import person_of_chat_user
     from ...domain.people import get_person, list_people
-    from ...domain.talkers import owner_person
+    from ...domain.talkers import is_owner, owner_person
 
     person_id = person_of_chat_user(workspace_path, user_id)
     person = get_person(workspace_path, person_id) if person_id else owner_person(list_people(workspace_path))
-    return person_id, person.hiro_calls_them if person is not None else "the owner"
+    return (person_id, person.hiro_calls_them if person is not None else "the owner",
+            not person_id or (person is not None and is_owner(person)))
 
 
 def _conversation(workspace_path: Path, user_id: int) -> tuple[Any, str]:
@@ -146,6 +149,16 @@ def _conversation(workspace_path: Path, user_id: int) -> tuple[Any, str]:
     from ...domain.conversation_channel import person_conversation
 
     return person_conversation(workspace_path, user_id), default_character_id(workspace_path)
+
+
+def _character_name(workspace_path: Path, character_id: str) -> str:
+    """What a character is called, for the wake's record (blocking); its id when its folder can't be read."""
+    from ...domain.character import load_character_from_disk
+
+    try:
+        return load_character_from_disk(workspace_path, character_id).name
+    except FileNotFoundError:  # the record names it by its id: the turn itself falls back to the default character
+        return character_id
 
 
 def start_event(*, person_id: str, user_id: int, decision: Decision, skill: registry.Skill | None, sending_id: str,
@@ -167,11 +180,13 @@ class Initiation:
     """The time trigger and its wakes, for one workspace."""
 
     def __init__(self, workspace_path: Path, hub: EventHub, gate: PermissionGate,
-                 preferences: Callable[[], Any]) -> None:
+                 preferences: Callable[[], Any], turn: Callable[[Ask], Awaitable[Answer]]) -> None:
         self._path = workspace_path
         self._hub = hub
         self._gate = gate
         self._preferences = preferences
+        # The initiation turn, run as one of Hiro's graphs (the agent manager's ``initiation_turn``)
+        self._turn = turn
         hub.on_settled(HIRO_WANTS_TO_TALK.name, self.settled)
 
     async def _off(self) -> bool:
@@ -219,7 +234,7 @@ class Initiation:
         path = self._path
         now = utc_now()
         started = time.perf_counter()
-        person_id, name = await asyncio.to_thread(_name_of, path, user_id)
+        person_id, name, owner = await asyncio.to_thread(_name_of, path, user_id)
         channel, hiro = await asyncio.to_thread(_conversation, path, user_id)
         rec = WakeRecord(at=now, user_id=user_id, character_id=channel.character_id, person=name, character="",
                          every_s=job.every_s, ended=mind_records.WAKE_NOT_RUN)
@@ -233,12 +248,17 @@ class Initiation:
                                      user_id=user_id):
                     rec.story_id = story.current_id() or ""
                     try:
-                        await self._decide(rec, job, channel, person_id, sending_id, now)
+                        await self._decide(rec, job, Ask(user_id=user_id, person_id=person_id, person=name,
+                                                         owner=owner, channel_id=int(channel.id),
+                                                         character_id=channel.character_id,
+                                                         wake_id=f"{user_id}-{wake_ups.stamp(job.at)}"),
+                                           sending_id, now)
                     finally:
                         story.retitle(f"{name}: {rec.words or rec.ended}")
         finally:
             rec.took_ms = int((time.perf_counter() - started) * 1000)
-            await asyncio.to_thread(mind_records.safely, "a wake", mind_records.wake_ended, path, rec)
+            await asyncio.to_thread(mind_records.safely, "a wake", mind_records.wake_ended, path, rec,
+                                    kept_days=int(self._preferences().initiation.wakes_kept_days))
 
     async def _may_start(self, rec: WakeRecord, channel: Any, hiro: str, person_id: str, sending_id: str,
                          now: datetime) -> bool:
@@ -262,32 +282,22 @@ class Initiation:
             return False
         return True
 
-    async def _decide(self, rec: WakeRecord, job: Job, channel: Any, person_id: str, sending_id: str,
-                      now: datetime) -> None:
+    async def _decide(self, rec: WakeRecord, job: Job, ask: Ask, sending_id: str, now: datetime) -> None:
         """The initiation turn and what its decision becomes; ``rec`` is filled as it goes, and kept by the caller
         however it ends."""
-        path, name, user_id = self._path, rec.person, rec.user_id
-        shown = await asyncio.to_thread(turn.read, path, user_id=user_id, channel=channel, person=name,
-                                        now=now.astimezone(), prefs=self._preferences())
-        rec.character, rec.shown = shown.character, turn.record_of(shown)
-        skill = None
+        name, user_id, person_id = rec.person, rec.user_id, ask.person_id
+        rec.character = await asyncio.to_thread(_character_name, self._path, ask.character_id)
         with noting_calls() as calls:
             try:
-                decision = await turn.decide(path, shown, for_person=person_id)
-                if decision.speak and decision.skill.strip():
-                    skill = registry.find(shown.skills, decision.skill)
-                    if skill is None:
-                        log.warning(f"⚠️ Initiation: the turn named the skill {decision.skill!r}, which isn't one — "
-                                    "its message goes with no skill", user_id=user_id)
-                    else:
-                        # It reads the skill before it writes: code reads the text, and the turn writes with it
-                        decision = await turn.decide(path, shown, for_person=person_id, skill=skill)
-            except InitiationError as exc:
+                answer = await self._turn(ask)
+            except InitiationError as exc:  # logged where it was raised, once
                 rec.ai = mind_records.ai_of(calls)
                 rec.ended = mind_records.WAKE_NOT_RUN if exc.waits else mind_records.WAKE_FAILED
                 rec.words = f"{'not run' if exc.waits else 'failed'}: {exc.words}"
                 return
         rec.ai = mind_records.ai_of(calls)
+        decision, skill = answer.decision, answer.skill
+        rec.character, rec.shown = answer.character or rec.character, answer.shown
         message = decision.message.strip()
         rec.decision = {"speak": bool(decision.speak and message), "skill": skill.name if skill else "",
                         "intent": decision.intent, "why_now": decision.why_now, "reason": decision.reason}
@@ -300,7 +310,7 @@ class Initiation:
         event = start_event(person_id=person_id, user_id=user_id, decision=decision, skill=skill,
                             sending_id=sending_id, now=now)
         rec.message, rec.sending_id = message, sending_id
-        outcome = await self._hub.receive(event, before=self._steps(rec, job, shown, skill, now))
+        outcome = await self._hub.receive(event, before=self._steps(rec, job, skill, now))
         rec.ended = mind_records.WAKE_SPOKE
         with_skill = f" ({skill.name})" if skill else ""
         rec.words = f"started a conversation{with_skill}: {_BECAME.get(outcome.what, outcome.what)}"
@@ -310,18 +320,19 @@ class Initiation:
             await self._sent(event)
 
     @staticmethod
-    def _steps(rec: WakeRecord, job: Job, shown: turn.Shown, skill: registry.Skill | None,
-               now: datetime) -> list[dict[str, Any]]:
+    def _steps(rec: WakeRecord, job: Job, skill: registry.Skill | None, now: datetime) -> list[dict[str, Any]]:
         """The time trigger's and the initiation turn's steps on the event's record, for the Events page."""
         decision = rec.decision or {}
+        shown = rec.shown or {}
         return [
             mind_records.step(mind_records.TRIGGER, now, None,
                               [("Wake", mind_records.repeats_words(job.every_s)), ("Person", rec.person)],
                               [("Gate", "Hiro may start a conversation now")]),
             mind_records.step(mind_records.INITIATION, now, None,
-                              [("Shown", f"{sum(len(g.facts) for g in shown.groups)} fact(s), {len(shown.items)} "
-                                         f"item(s) on their mind, {len(shown.skill_lines)} skill(s), "
-                                         f"{len(shown.starts)} last start(s)"),
+                              [("Shown", f"{sum(len(g.get('facts') or []) for g in shown.get('about') or [])} "
+                                         f"fact(s), {len(shown.get('mind') or [])} item(s) on their mind, "
+                                         f"{len(shown.get('skills') or [])} skill(s), "
+                                         f"{len(shown.get('starts') or [])} last start(s)"),
                                ("Skill read", skill.name if skill else "None")],
                               [("Intent", str(decision.get("intent") or "")), ("Why now", str(decision.get("why_now") or "")),
                                ("Message", rec.message)], rec.ai),

@@ -48,6 +48,7 @@ export type PreferencePath =
   | 'initiation.profile'
   | 'initiation.prompt'
   | 'initiation.wake_every_min'
+  | 'initiation.wakes_kept_days'
   | 'knowledge.answering.cite_sources'
   | 'knowledge.answering.language_policy'
   | 'knowledge.answering.model_resolved'

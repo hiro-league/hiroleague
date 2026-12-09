@@ -174,6 +174,17 @@ class GraphState(TypedDict, total=False):
     turn_context: str | None
     # The skill this conversation has in use this turn, by its id ("" = none): Mind B, read from the chat
     skill_in_use: str
+    # The blocks the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's last starts);
+    # none for a person's message
+    way_in_blocks: list[dict[str, Any]]
+
+    # --- The initiation turn (Mind B: the graph of Hiro's own wake) ---
+    # What compose_context showed of the person and the skills, kept for the wake's record (never in a reply)
+    turn_shown: dict[str, Any]
+    # What the wake's way in read of the conversation, for the wake's record: Hiro's last starts, the last messages
+    way_in_shown: dict[str, Any]
+    # The turn's decision as its last step read it (``nodes/initiation.py`` ``Decision``, with the skill it read)
+    decision: dict[str, Any]
 
     # --- Reply / voice ---
     messages: Annotated[list[BaseMessage], add_messages]

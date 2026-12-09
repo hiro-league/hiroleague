@@ -1013,6 +1013,16 @@
     "min": 5,
     "max": 2880
   },
+  "initiation.wakes_kept_days": {
+    "path": "initiation.wakes_kept_days",
+    "nullable": false,
+    "type": "integer",
+    "default": 30,
+    "title": "Keep wakes for, in days",
+    "description": "How long each wake stays on the Conversation journeys page, with your note on it.",
+    "min": 1,
+    "max": 365
+  },
   "initiation.profile": {
     "path": "initiation.profile",
     "nullable": true,

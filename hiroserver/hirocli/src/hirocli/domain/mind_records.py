@@ -174,10 +174,10 @@ _PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at", "e
            "initiation_wakes": "at"}
 
 
-def _prune(conn: sqlite3.Connection, table: str, now: datetime) -> None:
-    """The table's rows older than :data:`KEEP_DAYS` go."""
+def _prune(conn: sqlite3.Connection, table: str, now: datetime, days: int = KEEP_DAYS) -> None:
+    """The table's rows older than ``days`` (:data:`KEEP_DAYS` unless a setting says otherwise) go."""
     conn.execute(f"DELETE FROM {table} WHERE {_PRUNED[table]} < ?",  # noqa: S608 (fixed names)
-                 (stamp(now - timedelta(days=KEEP_DAYS)),))
+                 (stamp(now - timedelta(days=days)),))
 
 
 # -- hub_events -----------------------------------------------------------------------------------------------------------
@@ -387,8 +387,8 @@ def _json(value: dict[str, Any] | None) -> str:
     return json.dumps(value, ensure_ascii=False) if value else ""
 
 
-def wake_ended(workspace_path: Path, rec: WakeRecord) -> None:
-    """Keep one wake, with how it ended."""
+def wake_ended(workspace_path: Path, rec: WakeRecord, *, kept_days: int = KEEP_DAYS) -> None:
+    """Keep one wake, with how it ended. The wakes older than ``kept_days`` (``initiation.wakes_kept_days``) go."""
     if rec.ended not in WAKE_ENDINGS:
         raise ValueError(f"A wake ends as one of {WAKE_ENDINGS}, not {rec.ended!r}")
     now = utc_now()
@@ -400,7 +400,7 @@ def wake_ended(workspace_path: Path, rec: WakeRecord) -> None:
              rec.ended, rec.words, _json(rec.gate), _json(rec.shown), _json(rec.decision), rec.message,
              rec.sending_id, rec.took_ms, _json(rec.ai), rec.story_id),
         )
-        _prune(conn, "initiation_wakes", now)
+        _prune(conn, "initiation_wakes", now, max(1, int(kept_days)))
         conn.commit()
 
 

@@ -81,7 +81,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     channels: { ...DEFAULT_CHANNELS },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
-    initiation: { wake_every_min: 60, profile: null, prompt: '' },
+    initiation: { wake_every_min: 60, wakes_kept_days: 30, profile: null, prompt: '' },
     logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] },
     image_profiles: {},

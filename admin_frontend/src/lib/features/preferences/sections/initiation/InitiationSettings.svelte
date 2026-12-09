@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings > Reminders and limits > Initiation (Hiro Row 1 - Mind B): how often Hiro wakes for each person to
-  // decide whether to start a conversation (`initiation.wake_every_min`, saved with the page's Save), dimmed while
-  // the owner has the feature switched off. Under it, a mockup: the owner's toggle, person by person, for whom Hiro
+  // decide whether to start a conversation (`initiation.wake_every_min`, saved with the page's Save); the card dims
+  // it while the owner has the feature switched off. Under it, a mockup: the owner's toggle, person by person, for whom Hiro
   // can initiate conversation to; its values stay in the page.
   //
   // Built from: the UI kit's Field, Segmented and MockupBadge; shadcn-svelte's Toggle Group and Input.
@@ -17,7 +17,6 @@
   let { ctrl }: { ctrl: PreferencesController } = $props();
 
   const every = usePrefField<number>(() => ctrl, () => 'initiation.wake_every_min');
-  const off = $derived((ctrl.draft?.features?.off ?? []).includes('initiation'));
 
   const CUSTOM = 'custom';
   const FREQUENCIES = [
@@ -47,7 +46,7 @@
 </script>
 
 <div class="grid gap-4 font-sans">
-  <div class={off ? 'pointer-events-none opacity-50' : ''} inert={off}>
+  <div>
     <Field label="Wake frequency" help={every.hint}>
       <div class="flex flex-wrap items-center gap-3" data-pref-anchor="initiation.wake_every_min">
         <Segmented label="Wake frequency" size="sm" options={FREQUENCIES} value={picked} onchange={pick} />

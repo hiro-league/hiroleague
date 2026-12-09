@@ -28,6 +28,7 @@ from langgraph.types import StreamWriter
 from .. import chat_history
 from ..context_assembly import (
     ContextAssembler,
+    ContextBlock,
     about_block,
     citation_block,
     instructions_block,
@@ -134,12 +135,28 @@ def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: in
     return TurnSkills(lines=lines, in_use_id=used.id, in_use_name=used.name, in_use_text=used.text)
 
 
+def shown_of(person: TurnPerson, skills: TurnSkills) -> dict[str, Any]:
+    """What a turn was shown of its person and the skills, in plain values, for a record of the turn. Pure."""
+    return {
+        "last_talked": person.last_talked.isoformat() if person.last_talked else "",
+        "about": [{"group": g.name, "facts": [f.fact for f in g.facts]} for g in person.groups if g.facts],
+        "mind": [i.what for i in person.items],
+        "skills": list(skills.lines),
+    }
+
+
 class ContextNodes(NodeGroup):
     """Stateless context-prep nodes — constructed from ``AgentServices`` only."""
 
-    def __init__(self, services) -> None:
+    def __init__(self, services, *, searched: bool = True, keeps_shown: bool = False) -> None:
         super().__init__(services)
         self._assembler = ContextAssembler()
+        # Whether this graph has a search step before the context (the reply's recall and knowledge). A graph with
+        # none (the initiation turn's) shows no knowledge or memory block, found or empty.
+        self._searched = searched
+        # Whether the turn's state keeps what the context showed of the person and the skills, for a record of the
+        # turn: the wake's record shows it to the owner. A reply keeps none: its checkpoint stays as it is.
+        self._keeps_shown = keeps_shown
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """The turn's history, from the chat (Ground B, phase 8: ``chat_history.py``): the conversation's latest
@@ -187,6 +204,16 @@ class ContextNodes(NodeGroup):
         # neutralized), not the pre-joined string. The conclusion + grounding ride in turn_context
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
+        found = (
+            knowledge_block(sources),
+            memory_block(memories, self.prefs.memory_recall_render()),
+            search_conclusion_block(draft),
+            memory_grounding_block(has_memory=bool(memories) or bool(draft)),
+            citation_block(
+                has_sources=bool(sources),
+                cite_enabled=self.prefs.cite_sources(),
+            ),
+        ) if self._searched else ()
         blocks = [
             block
             for block in (
@@ -197,14 +224,9 @@ class ContextNodes(NodeGroup):
                 skill_in_use_block(skills.in_use_name, skills.in_use_text),
                 about_block(name, person.groups),
                 on_mind_block(name, person.items, now.date()),
-                knowledge_block(sources),
-                memory_block(memories, self.prefs.memory_recall_render()),
-                search_conclusion_block(draft),
-                memory_grounding_block(has_memory=bool(memories) or bool(draft)),
-                citation_block(
-                    has_sources=bool(sources),
-                    cite_enabled=self.prefs.cite_sources(),
-                ),
+                # What the turn's way in adds (a wake's last starts): none for a person's message
+                *(ContextBlock(**added) for added in state.get("way_in_blocks") or []),
+                *found,
             )
             if block is not None
         ]
@@ -223,7 +245,10 @@ class ContextNodes(NodeGroup):
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context)}",
         )
-        return {"turn_context": turn_context, "skill_in_use": skills.in_use_id}
+        out: dict[str, Any] = {"turn_context": turn_context, "skill_in_use": skills.in_use_id}
+        if self._keeps_shown:
+            out["turn_shown"] = shown_of(person, skills)
+        return out
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:
         """What the turn is shown of its person and of the skills (Mind B), read off the loop with one read of the

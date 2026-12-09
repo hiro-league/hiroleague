@@ -1,6 +1,12 @@
-"""ChatAgentGraph — thin builder composing six cohesive node groups.
+"""ChatAgentGraph — thin builder composing cohesive node groups into Hiro's turns.
 
-The flow is:
+A turn has one graph per way in, each built from the same nodes: the reply to a person's message (``build``) and
+the initiation turn, Hiro's own wake (``build_initiation``, Hiro Row 1 - Mind B). The reasoning they share
+(``context_build → compose_context → call_model ↔ tools``) is wired once, by ``_wire_reasoning``. A step that
+differs for one way in takes the difference as an input (the tools a turn is offered, the blocks its way in adds),
+never as a fork in another graph.
+
+The reply's flow is:
 
     ingest → dispatch_media (Send fan-out) → stt | vision | (none)
            → gather → input_gate
@@ -34,6 +40,15 @@ is added only when a retrieval subgraph is wired (gated by ``KnowledgeFanoutNode
 (e.g. audio-only inbound where STT errored). Without this, ``call_model`` would be
 invoked against the prior message history with no new turn appended and burn the full
 context for nothing — see ``media_failed_node`` for the canned-reply emission.
+
+The initiation turn's flow is:
+
+    wake_in → trim_history → context_build → compose_context → call_model
+            → tools (loop; at the cap → last_answer) → decide → END
+
+Nobody wrote, so it has no intake and no search (there is no message to search with), and it ends in a decision,
+not a reply: nothing is said, spoken or written to memory here. What the decision becomes is the wake's
+(``services/initiation/wakes.py``). Its groups: ``InitiationNodes`` (wake_in, decide), ``ContextNodes``, ``LLMNodes``.
 """
 
 from __future__ import annotations
@@ -46,8 +61,9 @@ from langgraph.types import RetryPolicy
 from .config import ChatGraphConfig
 from .node_group import NodeGroup
 from .nodes.context import ContextNodes
+from .nodes.initiation import InitiationNodes
 from .nodes.knowledge import KnowledgeFanoutNodes
-from .nodes.llm import LLMNodes
+from .nodes.llm import ANSWERED, LLMNodes
 from .nodes.media import MediaNodes
 from .nodes.memory import MemoryNodes
 from .nodes.tts import TTSNodes
@@ -64,8 +80,23 @@ def collected_retry_policies(*groups: NodeGroup) -> dict[str, RetryPolicy]:
     return merged
 
 
+def _wire_reasoning(b: StateGraph, llm: LLMNodes, *, answered: str) -> None:
+    """Wire the reasoning every turn shares, one wiring for every graph: ``context_build → compose_context →
+    call_model``, the loop of tools with its last answer at the cap, then on to ``answered``, the graph's own step
+    once the model has answered."""
+    b.add_edge("context_build", "compose_context")
+    b.add_edge("compose_context", "call_model")
+    if llm.is_active("tools"):
+        b.add_conditional_edges("call_model", llm.should_continue, {"tools": "tools", ANSWERED: answered})
+        # At the turn's cap of tool rounds (chat.max_tool_rounds) the model answers once more, without tools.
+        b.add_conditional_edges("tools", llm.after_tools, ["call_model", "last_answer"])
+        b.add_edge("last_answer", answered)
+    else:
+        b.add_edge("call_model", answered)
+
+
 class ChatAgentGraph:
-    """Chat graph builder — composes six cohesive node groups (see module docstring)."""
+    """Builder of Hiro's turns from cohesive node groups: the reply and the initiation turn (see module docstring)."""
 
     def __init__(self, services: AgentServices) -> None:
         self.services = services
@@ -84,7 +115,6 @@ class ChatAgentGraph:
 
         # Feature gates come from the owning node group via ``is_active`` — single source
         # of truth for both registration (above, via ``registered_nodes``) and edge wiring.
-        tools_on = llm.is_active("tools")
         knowledge_on = knowledge.is_active("knowledge_retrieve")
 
         b.add_edge(START, "ingest")
@@ -102,16 +132,7 @@ class ChatAgentGraph:
         else:
             b.add_edge("trim_history", "memory_recall")
         b.add_edge("memory_recall", "context_build")
-        b.add_edge("context_build", "compose_context")
-        b.add_edge("compose_context", "call_model")
-
-        if tools_on:
-            b.add_conditional_edges("call_model", llm.should_continue, ["tools", "memory_out"])
-            # At the turn's cap of tool rounds (chat.max_tool_rounds) the model answers once more, without tools.
-            b.add_conditional_edges("tools", llm.after_tools, ["call_model", "last_answer"])
-            b.add_edge("last_answer", "memory_out")
-        else:
-            b.add_edge("call_model", "memory_out")
+        _wire_reasoning(b, llm, answered="memory_out")
 
         # From memory_out, two independent branches fan out and run in parallel:
         #  (1) the reply path — tts? → finalize (voice/text delivery + run-completed)
@@ -128,3 +149,26 @@ class ChatAgentGraph:
         b.add_edge("finalize", END)
 
         return b.compile(checkpointer=self.services.checkpointer)
+
+    def build_initiation(self, config: ChatGraphConfig) -> CompiledStateGraph:
+        """The initiation turn: the wake's way in, the reply's own reasoning, and a decision at the end.
+
+        ``config.tools`` holds the one tool the turn may use (reading a skill), or none. Compiled with no
+        checkpointer: the turn is scratch, and what it decides is kept by the wake."""
+        wake = InitiationNodes(self.services)
+        # No search step in this graph, so its context shows no knowledge or memory block, found or empty; and what
+        # it showed of the person and the skills is kept in the state, for the wake's record
+        context = ContextNodes(self.services, searched=False, keeps_shown=True)
+        llm = LLMNodes(self.services, config)
+        b = StateGraph(GraphState)
+
+        for group in (wake, context, llm):
+            _mount(b, group)
+
+        b.add_edge(START, "wake_in")
+        b.add_edge("wake_in", "trim_history")
+        b.add_edge("trim_history", "context_build")
+        _wire_reasoning(b, llm, answered="decide")
+        b.add_edge("decide", END)
+
+        return b.compile()

@@ -317,6 +317,10 @@ export type DueRemindersInTheCharacterSWords = boolean;
  */
 export type WakeFrequency = number;
 /**
+ * How long each wake stays on the Conversation journeys page, with your note on it.
+ */
+export type KeepWakesForInDays = number;
+/**
  * The AI profile Hiro decides and writes its first message with. Empty = Hiro's chat profile.
  */
 export type InitiationTurn = string | null;
@@ -727,10 +731,11 @@ export interface PartsOfDay {
   night: NightStarts;
 }
 /**
- * The time trigger's frequency, and the initiation turn's AI profile and prompt.
+ * The time trigger's frequency, how long its wakes are kept, and the initiation turn's AI profile and prompt.
  */
 export interface InitiationPreferences {
   wake_every_min: WakeFrequency;
+  wakes_kept_days: KeepWakesForInDays;
   profile: InitiationTurn;
   prompt: InitiationTurnPrompt;
 }
