@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from hirocli.domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Group, Item
+from hirocli.domain.skill_records import Entry
 from hirocli.services.ai_ask import structured
 from hirocli.services.memory import extraction
 from hirocli.services.memory.extraction import ExtractionError, Said
@@ -25,7 +26,9 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         items=[Item(id=7, kind="coming", what="blood test results", weight="major", own_date="2026-12-08",
                     matters_until="2026-12-12", state=OUTCOME_NOT_KNOWN),
                Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20")],
-        said=[Said("Michel", today, "The results came back fine"), Said("Hiro", today, "Good news!")])
+        said=[Said("Michel", today, "The results came back fine"), Said("Hiro", today, "Good news!")],
+        asks=[Entry(id=3, user_id=1, character_id="hiro", skill="about_you", what="his age",
+                    started_at=today.isoformat(), ended="", ended_at="")])
     assert text.splitlines() == [
         "The person: Michel",
         "The character: Hiro",
@@ -39,6 +42,9 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         "- [7] coming · major · its own day 2026-12-08 · matters until 2026-12-12 · outcome not known: "
         "blood test results",
         "- [8] going_on · normal · matters until 2026-12-20: painting the kitchen",
+        "",
+        "QUESTIONS ASKED (what Hiro asked Michel about themselves, still waiting; each with its id):",
+        "- [3] his age (asked 2026-12-09)",
         "",
         "THE NEW EXCHANGES:",
         "[Wed 2026-12-09 21:40] Michel: The results came back fine",

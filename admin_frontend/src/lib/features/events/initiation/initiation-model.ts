@@ -101,8 +101,9 @@ export interface ExtractionRun {
   person: string;
   outcome: string;
   exchanges: Exchange[];
-  /** What the run was given beside the exchanges: memory as it stood. null for a run kept before this was. */
-  given: { about: { group: string; facts: string[] }[]; items: string[] } | null;
+  /** What the run was given beside the exchanges: memory as it stood, and the About you skill's questions that waited
+   *  for an answer (none for a run kept before they were given). null for a run kept before this was. */
+  given: { about: { group: string; facts: string[] }[]; items: string[]; asks?: string[] } | null;
   edits: Edit[];
   ai?: string;
   took: string;

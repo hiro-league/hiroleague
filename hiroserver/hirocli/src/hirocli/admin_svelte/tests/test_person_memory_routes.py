@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from hirocli.admin_svelte.deps import _resolved_workspace_id
 from hirocli.admin_svelte.routes import person_memory as route
-from hirocli.domain import mind_events, people
+from hirocli.domain import mind_events, people, skill_records
 from hirocli.domain import person_memory as pm
 from hirocli.domain.data_store import chat_user_id, ensure_data_db
 from hirocli.domain.db import ensure_db
@@ -117,3 +117,28 @@ def test_each_character_has_its_own_memories_of_a_person(house: tuple[TestClient
     kept = client.put(f"/api/person-memory/facts/{fact['id']}", json={
         "person": person, "character": "hiro", "text": "an engineer", "group": "Work"}).json()
     assert _groups(kept)["Work"] == ["an engineer"]
+
+
+def test_the_skills_as_they_stand_for_a_person(house: tuple[TestClient, dict[str, str]], tmp_path: Path) -> None:
+    client, ids = house
+    owner = chat_user_id(tmp_path, ids["Karim"], owner=True)
+    age = skill_records.start(tmp_path, owner, "hiro", skill_records.ABOUT_YOU, "his age")
+    skill_records.end(tmp_path, age.id, "answered")
+    skill_records.start(tmp_path, owner, "hiro", skill_records.ABOUT_YOU, "his weekends")
+    body = client.get("/api/person-memory/skills", params={"person": ids["Karim"]}).json()
+    assert (body["name"], body["character_id"]) == ("Karim", "hiro")
+    [about_you] = [s for s in body["skills"] if s["id"] == "about_you"]
+    assert about_you["name"] == "About you" and about_you["built_in"] is True
+    assert about_you["when"].startswith("you want to know the person better")
+    assert "A friend gets to know someone over months" in about_you["text"]
+    assert about_you["status"].startswith("You know 2 things about them (Work, Likes). Asked, no answer yet: his weekends (")
+    # Its record, the newest first, each with how it ended
+    assert [(e["what"], e["ended"]) for e in about_you["record"]] == [("his weekends", ""), ("his age", "answered")]
+    # One who never talked to Hiro: the skill with nothing known and no record, and no chat user made by the read
+    yara = client.get("/api/person-memory/skills", params={"person": ids["Yara"]}).json()
+    [hers] = [s for s in yara["skills"] if s["id"] == "about_you"]
+    assert hers["record"] == [] and hers["status"] == "You know nothing about them yet. Nothing asked is waiting."
+    # Another character has its own record with the person
+    sara = client.get("/api/person-memory/skills", params={"person": ids["Karim"], "character": "sara"}).json()
+    assert [s["record"] for s in sara["skills"] if s["id"] == "about_you"] == [[]]
+    assert client.get("/api/person-memory/skills", params={"person": "nobody"}).status_code == 404

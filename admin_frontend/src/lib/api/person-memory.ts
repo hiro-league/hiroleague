@@ -61,3 +61,32 @@ export const correctGroup = (who: Who, id: number, change: { name: string } | { 
 export const correctItem = (who: Who, id: number, fields: ItemFields) =>
   api<PersonMemoryData>(`person-memory/items/${id}`, { method: 'PUT', body: { ...who, ...fields } });
 export const removeItem = (who: Who, id: number) => api<PersonMemoryData>(`person-memory/items/${id}${of(who)}`, { method: 'DELETE' });
+
+/** One thing a skill did with a person: for About you, one question asked. */
+export type SkillEntryData = {
+  id: number;
+  what: string;
+  /** ISO, UTC. */
+  started_at: string;
+  /** '' while it is open, else how it ended in the skill's own word (answered, refused). */
+  ended: string;
+  ended_at: string;
+};
+
+/** One of Hiro's skills as it stands for a person. */
+export type PersonSkillData = {
+  id: string;
+  name: string;
+  /** When it applies: its index line. */
+  when: string;
+  /** The line code builds for this person; '' for a skill with no record. */
+  status: string;
+  text: string;
+  built_in: boolean;
+  /** The newest first. */
+  record: SkillEntryData[];
+};
+
+export type PersonSkillsData = { person_id: string; name: string; character_id: string; skills: PersonSkillData[] };
+
+export const getPersonSkills = (who: Who, signal?: AbortSignal) => api<PersonSkillsData>(`person-memory/skills${of(who)}`, { signal });

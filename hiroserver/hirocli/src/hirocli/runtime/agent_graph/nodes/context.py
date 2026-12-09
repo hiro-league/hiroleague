@@ -115,10 +115,10 @@ def turn_person(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: in
 
 
 def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: int, character_id: str,
-                quiet: timedelta, now: datetime) -> TurnSkills:
+                quiet: timedelta, now: datetime, about: list[Group] | None = None) -> TurnSkills:
     """The skills as this turn sees them (blocking): each skill's index line with its status for this person and
-    character, and the skill the conversation has in use, read from the chat's ``rows``
-    (``services/skills/in_use.py``)."""
+    character (built from the skill's record and from ``about``, what Hiro knows about them), and the skill the
+    conversation has in use, read from the chat's ``rows`` (``services/skills/in_use.py``)."""
     from ....domain import skill_records
     from ....services.skills import registry
     from ....services.skills.in_use import in_use_from
@@ -128,7 +128,8 @@ def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: in
         return TurnSkills()
     with_record = [s for s in skills if s.status]
     record = skill_records.entries(workspace_path, user_id, character_id) if with_record and user_id else []
-    lines = [registry.index_line(s, registry.status_line(s, [e for e in record if e.skill == s.id])) for s in skills]
+    lines = [registry.index_line(s, registry.status_line(s, registry.Standing(
+        record=[e for e in record if e.skill == s.id], about=about or []))) for s in skills]
     used = in_use_from(rows, skills, now, quiet)
     if used is None:
         return TurnSkills(lines=lines)
@@ -271,5 +272,6 @@ def _memories(workspace_path: Path, *, channel_id: int, current_id: str, user_id
               quiet: timedelta, now: datetime) -> tuple[TurnPerson, TurnSkills]:
     """The turn's person and skills (blocking), from one read of the conversation."""
     rows = conversation_rows(workspace_path, channel_id, current_id)
-    return (turn_person(workspace_path, rows=rows, user_id=user_id, character_id=character_id, now=now),
-            turn_skills(workspace_path, rows=rows, user_id=user_id, character_id=character_id, quiet=quiet, now=now))
+    person = turn_person(workspace_path, rows=rows, user_id=user_id, character_id=character_id, now=now)
+    return person, turn_skills(workspace_path, rows=rows, user_id=user_id, character_id=character_id, quiet=quiet,
+                               now=now, about=person.groups)

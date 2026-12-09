@@ -1,5 +1,6 @@
-"""The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): what a character knows about a person,
-read and corrected (``character``: its id; with none, the house's default one). Each route calls its tool
+"""The Memories page's About you, Short-term and Skills tabs (Hiro Row 1 - Mind B): what a character knows about a
+person, read and corrected (``character``: its id; with none, the house's default one), and the skills as they stand
+for that person, read only. Each route calls its tool
 (``tools/person_memory.py``) and answers what is known after it, so the page shows what was kept.
 """
 
@@ -22,6 +23,7 @@ from hirocli.tools.person_memory import (
     PersonMemoryListTool,
     PersonMemoryPeopleTool,
     PersonMemoryRemoveTool,
+    PersonMemorySkillsTool,
 )
 
 person_memory_router = APIRouter()
@@ -70,6 +72,35 @@ class PersonMemoryOut(BaseModel):
     today: str
     groups: list[AboutGroupOut]
     items: list[ShortItemOut]
+
+
+class SkillEntryOut(BaseModel):
+    """One thing a skill did with the person: for About you, one question asked."""
+
+    id: int
+    what: str
+    started_at: str  # ISO, UTC
+    ended: str  # "" while it is open, else how it ended in the skill's own word (answered, refused)
+    ended_at: str
+
+
+class PersonSkillOut(BaseModel):
+    id: str
+    name: str
+    when: str  # when it applies: its index line
+    status: str  # the line code builds for this person; "" for a skill with no record
+    text: str
+    built_in: bool
+    record: list[SkillEntryOut]
+
+
+class PersonSkillsOut(BaseModel):
+    """Hiro's skills as they stand for one person (named as the frontend's type)."""
+
+    person_id: str
+    name: str
+    character_id: str
+    skills: list[PersonSkillOut]
 
 
 class FactIn(BaseModel):
@@ -121,6 +152,14 @@ def _list(workspace_id: str | None, person: str, character: str) -> Any:
     return _answer(PersonMemoryListTool().execute, person, character, workspace_path=_workspace(workspace_id))
 
 
+def _skills(workspace_id: str | None, person: str, character: str) -> Any:
+    try:
+        return PersonSkillsOut.model_validate(asdict(
+            PersonMemorySkillsTool().execute(person, character, workspace_path=_workspace(workspace_id))))
+    except NotThere as exc:
+        return api_failure(str(exc), 404)
+
+
 def _correct(workspace_id: str | None, person: str, character: str, what: str, record_id: int, **fields: Any) -> Any:
     return _answer(PersonMemoryCorrectTool().execute, person, what, record_id, character=character,
                    workspace_path=_workspace(workspace_id), **fields)
@@ -141,6 +180,12 @@ async def person_memory_people(workspace_id: SelectedWorkspaceIdDep) -> MemoryPe
 async def person_memory(person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
     """What a character knows about one person: their facts in their groups, and what is on their mind."""
     return await run_in_threadpool(_list, workspace_id, person, character)
+
+
+@person_memory_router.get("/person-memory/skills", response_model=PersonSkillsOut)
+async def person_skills(person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+    """Hiro's skills as they stand for one person: each one's status, text and record with them."""
+    return await run_in_threadpool(_skills, workspace_id, person, character)
 
 
 @person_memory_router.put("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)

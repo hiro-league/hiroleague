@@ -21,7 +21,7 @@ from hirocli.domain.skill_records import Entry
 from hirocli.runtime.agent_graph.graph_kit import tool_args_one_line
 from hirocli.services.skills import registry
 from hirocli.services.skills.in_use import SKILL_PARAM, TOOL_NAME, in_use_from
-from hirocli.services.skills.registry import Skill, SkillFileError
+from hirocli.services.skills.registry import Skill, SkillFileError, Standing
 
 ABOUT_YOU = (
     "name: About you\n"
@@ -127,8 +127,8 @@ def _entry(what: str, ended: str = "") -> Entry:
                  ended_at="")
 
 
-def _open_count(record: Any) -> str:
-    still = sum(1 for e in record if e.open)
+def _open_count(standing: Standing) -> str:
+    still = sum(1 for e in standing.record if e.open)
     return f"{still} question(s) open." if still else ""
 
 
@@ -143,9 +143,10 @@ def test_a_status_is_built_by_the_code_the_skill_names_from_its_record(monkeypat
     monkeypatch.setattr(registry, "_STATUS", {})
     registry.register_status("asked", _open_count)
     skill = registry.parse("about_you", ABOUT_YOU)
-    assert registry.status_line(skill, [_entry("his age"), _entry("his work", "answered")]) == "1 question(s) open."
-    assert registry.status_line(skill, []) == ""
-    assert registry.status_line(registry.parse("wind_down", WIND_DOWN), [_entry("x")]) == ""  # it has no record
+    asked = Standing(record=[_entry("his age"), _entry("his work", "answered")])
+    assert registry.status_line(skill, asked) == "1 question(s) open."
+    assert registry.status_line(skill, Standing()) == ""
+    assert registry.status_line(registry.parse("wind_down", WIND_DOWN), Standing(record=[_entry("x")])) == ""  # no record
 
 
 def test_a_status_no_code_builds_shows_none_with_a_warning(
@@ -153,7 +154,7 @@ def test_a_status_no_code_builds_shows_none_with_a_warning(
 ) -> None:
     monkeypatch.setattr(registry, "_STATUS", {})
     caplog.set_level(logging.WARNING, logger="SKILLS")
-    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), []) == ""
+    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), Standing()) == ""
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
     assert "names the status 'asked', which no code builds" in caplog.records[0].getMessage()
 
@@ -167,7 +168,7 @@ def test_status_code_that_fails_shows_none_with_an_error_and_its_traceback(
 ) -> None:
     monkeypatch.setattr(registry, "_STATUS", {"asked": _fails})
     caplog.set_level(logging.WARNING, logger="SKILLS")
-    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), []) == ""
+    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), Standing()) == ""
     assert [r.levelno for r in caplog.records] == [logging.ERROR] and caplog.records[0].exc_info is not None
 
 
