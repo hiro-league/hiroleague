@@ -736,6 +736,45 @@
         "max_cost_day"
       ]
     },
+    "InitiationPreferences": {
+      "description": "The time trigger's frequency, and the initiation turn's AI profile and prompt.",
+      "properties": {
+        "wake_every_min": {
+          "default": 60,
+          "description": "How often Hiro wakes for each person to decide whether to start a conversation, in minutes.",
+          "maximum": 2880,
+          "minimum": 5,
+          "title": "Wake frequency",
+          "type": "integer"
+        },
+        "profile": {
+          "ai_profile_ref": true,
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The AI profile Hiro decides and writes its first message with. Empty = Hiro's chat profile.",
+          "title": "Initiation turn"
+        },
+        "prompt": {
+          "default": "Nobody wrote to you. You woke by yourself, as you do through the day, to decide whether this is a good moment to say something to the person. You are shown the day and the hour, how long since they last wrote, what you know about them, what is on their mind, your skills, your last starts with how each was received, and the last messages of your conversation.\n\nMost of the time it is not a good moment, and you stay quiet.\n\nGood reasons to speak:\n- something on their mind reached its day, or its outcome is not known;\n- a long silence;\n- a skill whose status shows something to do;\n- or simply being yourself.\n\nWhen you speak: one short message, in your own voice, the way a friend would text. One thing only.\n\nTo follow a skill, name it and write no message yet: you are then given its text, and you write the message with it.\n\nNever:\n- tell them a time or a task: reminders are sent apart, and are not yours to repeat;\n- repeat a start that got no answer;\n- ask two things;\n- say that you woke, checked or decided anything.\n\nAnswer with:\n- `speak`: whether to say something now;\n- `reason`: when you stay quiet, why, in a few words;\n- `message`: the message, when you speak;\n- `skill`: the skill you follow, by its name, or empty for none;\n- `intent`: where you are going with it, in a few words: the turn that receives their answer reads it;\n- `why_now`: why this moment, in a few words;\n- `worth_hours`: for how many hours the message is still worth sending if it has to wait. A \"good morning\" is worth a few; asking how an interview went, a day or two.\n",
+          "title": "Initiation turn prompt",
+          "type": "string"
+        }
+      },
+      "title": "InitiationPreferences",
+      "type": "object",
+      "required": [
+        "wake_every_min",
+        "profile",
+        "prompt"
+      ]
+    },
     "KnowledgeAnsweringPreferences": {
       "properties": {
         "profile": {
@@ -2041,6 +2080,9 @@
     "reminders": {
       "$ref": "#/$defs/RemindersPreferences"
     },
+    "initiation": {
+      "$ref": "#/$defs/InitiationPreferences"
+    },
     "features": {
       "$ref": "#/$defs/FeaturesPreferences"
     },
@@ -2084,6 +2126,7 @@
     "chat",
     "channels",
     "reminders",
+    "initiation",
     "features",
     "limits",
     "logs",

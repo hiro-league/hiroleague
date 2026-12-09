@@ -11,7 +11,10 @@ The rule, in code (:func:`in_use_from`), reading the conversation from its newes
 - a silence longer than the quiet gap ends the conversation as far as a skill goes: nothing before it counts;
 - the newest ``skill_read`` that ran is the answer: the skill it named, or none when it named no skill (Hiro put the
   skill down);
-- a call that didn't run (refused, failed, cut off) or named no known skill changes nothing.
+- a call that didn't run (refused, failed, cut off) or named no known skill changes nothing;
+- a conversation Hiro started (a message with the stamp of a start) puts the skill its stamp names in use, or none
+  when it followed no skill, and the silence that follows it doesn't end the conversation: the person's answer,
+  whenever it comes, is still the conversation Hiro started.
 
 The quiet gap is memory's own (``memory.extraction.session_gap_minutes``): the silence after which memory takes a
 conversation as a finished session.
@@ -28,6 +31,7 @@ from typing import Any
 
 from hiro_commons.timestamps import parse_iso8601_utc
 
+from ...domain.said import STARTED, said_of
 from .registry import Skill, find
 
 # The one tool Mind B gives Hiro, and its input: the skill to read, or none to put the skill in use down
@@ -58,6 +62,15 @@ def _calls(row: dict[str, Any]) -> list[Any]:
     return tools if isinstance(tools, list) else []
 
 
+def start_stamp(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The stamp of a conversation Hiro started, when this row is one; else None."""
+    said = said_of(row.get("metadata") if isinstance(row.get("metadata"), dict) else None)
+    if said.get("kind") != STARTED.name:
+        return None
+    stamp = said.get("stamp")
+    return stamp if isinstance(stamp, dict) else {}
+
+
 def _at(row: dict[str, Any]) -> datetime | None:
     try:
         return parse_iso8601_utc(str(row.get("created_at") or ""))
@@ -71,6 +84,10 @@ def in_use_from(rows: Sequence[dict[str, Any]], skills: Sequence[Skill], now: da
     later = now
     for row in reversed(rows):
         at = _at(row)
+        stamp = start_stamp(row)
+        if stamp is not None:
+            # Hiro started the conversation here: the skill he followed, and nothing before it counts
+            return find(skills, str(stamp.get("skill") or "")) if stamp.get("skill") else None
         if at is not None:
             if later - at > quiet:
                 return None  # the conversation went quiet here: a skill taken up before it was put down by the silence

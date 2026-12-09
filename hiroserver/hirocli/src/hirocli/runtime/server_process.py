@@ -449,6 +449,18 @@ async def _main(
     scheduler.register(extraction_jobs.PART, agent_manager.memory_extractions.run, label="Memory extraction",
                        allowed=extraction_jobs.ALLOWED, ending=SKIP, describe=extraction_jobs.describe(workspace_path))
     await asyncio.to_thread(extraction_jobs.plan_sweep, workspace_path)
+    # Initiation (Hiro Row 1 - Mind B): one repeating wake per person, where Hiro decides whether to write first.
+    # Never given up: a wake that keeps failing is still tried at its frequency, and the owner is told once. The
+    # wakes are planned again when the owner switches the feature or changes the frequency
+    from hirocli.services.initiation import wakes as initiation_wakes
+
+    initiation = initiation_wakes.Initiation(workspace_path, comm_manager.hub, comm_manager.hub.gate,
+                                             agent_manager._current_preferences)
+    scheduler.register(initiation_wakes.PART, initiation.run_job, label="Initiation", ending=NEVER, tell_owner=True,
+                       describe=initiation_wakes.describe(workspace_path))
+    ctx.preference_reactor.on_change("features", initiation.changed, key="initiation-switch")
+    ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
+    await initiation.prepare()
     # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
     # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
     from functools import partial

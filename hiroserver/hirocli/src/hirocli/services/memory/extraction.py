@@ -98,6 +98,12 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
     return "\n".join(lines)
 
 
+def given(groups: list[Group], items: list[Item]) -> dict[str, object]:
+    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood."""
+    return {"about": [{"group": g.name, "facts": [f.fact for f in g.facts]} for g in groups if g.facts],
+            "items": [i.what for i in items]}
+
+
 def _model(workspace_path: Path) -> tuple[object, str, str]:
     """The job's model, asked for :class:`Edits` (blocking); ExtractionError when the job has none to run now."""
     try:

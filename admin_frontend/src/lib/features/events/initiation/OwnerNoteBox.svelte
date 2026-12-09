@@ -1,7 +1,6 @@
 <script lang="ts">
-  // mockup
-  // The owner's note on a wake or a run of memory extraction: right or wrong, and a few words. Kept with it; nothing
-  // reads the notes yet.
+  // The owner's note on a wake or a run of memory extraction: right or wrong, and a few words. Saved on its record
+  // (the caller's `onsave`); nothing reads the notes yet.
   //
   // Built from: the UI kit's SectionLabel, Segmented and Feedback; shadcn-svelte's Textarea and Button.
   import { Button } from '$kit/components/ui/button/index.js';
@@ -10,9 +9,9 @@
   import Segmented from '$kit/ui/segmented.svelte';
   import Feedback from '$kit/ui/feedback.svelte';
   import { Action } from '$kit/state/action.svelte';
-  import type { OwnerNote } from './initiation-mock';
+  import type { OwnerNote } from './initiation-model';
 
-  let { note, onsave }: { note: OwnerNote; onsave: (n: OwnerNote) => void } = $props();
+  let { note, onsave }: { note: OwnerNote; onsave: (n: OwnerNote) => Promise<string> } = $props();
 
   // svelte-ignore state_referenced_locally: the panel is rebuilt per wake ({#key}), so the note is read once
   let verdict = $state(note.verdict);
@@ -34,11 +33,7 @@
     <Button
       size="sm"
       disabled={!changed || verdict === null}
-      onclick={() =>
-        void saving.run(() => {
-          onsave({ verdict, words });
-          return Promise.resolve('Saved.');
-        })}>Save</Button
+      onclick={() => void saving.run(() => onsave({ verdict, words }))}>Save</Button
     >
     <Feedback action={saving} />
   </div>

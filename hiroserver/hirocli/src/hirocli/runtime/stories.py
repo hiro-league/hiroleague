@@ -56,10 +56,15 @@ OUTBOX_ROUND = Declared("core.outbox_round", "round", "Messages sent again")
 # the person and what is on their mind, titled with the person and what it changed ("Michel: 2 facts, 1 item")
 MEMORY_EXTRACTION = Declared("core.memory_extraction", "job", "Memory extraction")
 
+# Hiro Row 1 - Mind B: a wake of the time trigger that reached the initiation turn, titled with the person and what
+# Hiro did ("Michel: stayed quiet", "Michel: started a conversation (About you): sent"). A wake the gate refused
+# before any AI call is a quiet tick: unnamed, and kept on the Events page
+INITIATION = Declared("core.initiation", "round", "Hiro's wake")
+
 STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
-           OUTBOX_ROUND, MEMORY_EXTRACTION)
+           OUTBOX_ROUND, MEMORY_EXTRACTION, INITIATION)
 story.declare(*STORIES)
 
 

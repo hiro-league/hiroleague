@@ -24,16 +24,19 @@ export const PARTS: { key: PartKey; name: string }[] = [
   { key: 'delivery', name: 'Delivery' }
 ];
 export const PART_NAME = Object.fromEntries(PARTS.map((p) => [p.key, p.name])) as Record<PartKey, string>;
+/** The parts the initiation system adds to an event's steps (Hiro Row 1 - Mind B), as the core names them. */
+const START_PART_NAME: Record<string, string> = { trigger: 'Time trigger', initiation: 'Initiation turn' };
 /** A part's name; one the page doesn't know keeps the core's word. */
-export const partName = (part: string) => PART_NAME[part as PartKey] ?? part;
+export const partName = (part: string) => PART_NAME[part as PartKey] ?? START_PART_NAME[part] ?? part;
 
 /** The kinds of event the hub routes today, as the Kind filter offers them (the core's names). */
-export type EventKind = 'person_message' | 'due_reminder' | 'reminder_check_in' | 'part_state';
+export type EventKind = 'person_message' | 'due_reminder' | 'reminder_check_in' | 'part_state' | 'hiro_wants_to_talk';
 export const KIND_LABEL: Record<EventKind, string> = {
   person_message: 'Your message',
   due_reminder: 'Due reminder',
   reminder_check_in: 'Reminder check-in',
-  part_state: "A part's state"
+  part_state: "A part's state",
+  hiro_wants_to_talk: 'Hiro wants to talk'
 };
 
 /** Who chose an event's moment, as the page says it: you, Hiro, or the house (a notice about the core itself). */
@@ -149,7 +152,7 @@ function toStep(s: EventStepData): Step {
   return { part: s.part, at: ms(s.at), took: s.ms === null ? null : tookWords(s.ms), ai: aiWords(s.ai), tookIn: s.took_in, gaveOut: s.gave_out };
 }
 
-function toJudgement(j: GateJudgementData): GateJudgement {
+export function toJudgement(j: GateJudgementData): GateJudgement {
   return {
     at: ms(j.at),
     verdict: j.verdict,

@@ -48,6 +48,7 @@ ABOUT = "about"  # what it is about, for the conversation's mark ("Dentist")
 WHY = "why"  # why Hiro started it, for the mark ("Due reminder", "Early alert", "Reminder check-in")
 PART = "part"  # a notice of the house: the part it is about ("devices"), so a newer notice replaces a waiting copy
 TURN = "turn"  # a notice of the house: the part's turn, down or back
+STAMP = "stamp"  # a conversation Hiro starts (Mind B): the skill or none, the intent, why now, kept with the message
 
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
@@ -105,6 +106,7 @@ class Delivery:
             instruction=str(carries.get(INSTRUCTION) or "") if event.wants_wording else "",
             sending_id=event.sending_id, about=str(carries.get(ABOUT) or ""), why=str(carries.get(WHY) or ""),
             conversation_id=await asyncio.to_thread(_conversation_of, path, carries.get(USER)),
+            stamp=carries.get(STAMP) if isinstance(carries.get(STAMP), dict) else None,
         )
         waits = ""
         if house:

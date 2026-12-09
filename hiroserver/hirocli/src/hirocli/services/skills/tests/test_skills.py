@@ -255,3 +255,26 @@ def test_a_record_that_cant_be_read_is_no_call() -> None:
     broken = {"id": "c", "name": TOOL_NAME, "status": "completed", "args": '{"skill":"About yo...'}
     assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, broken, "not a record")) == "about_you"
     assert _in_use({"sender_type": "user", "created_at": "", "metadata": None}) == ""
+
+
+# -- a conversation Hiro started -----------------------------------------------------------------------------------------
+
+
+def _start(minutes_ago: int, skill: str = "") -> dict[str, Any]:
+    """A message Hiro wrote first, with its stamp (the skill it follows, or none)."""
+    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
+            "metadata": {"said": {"kind": "started", "stamp": {"skill": skill, "intent": "x"}}}}
+
+
+def test_a_conversation_hiro_started_with_a_skill_has_it_in_use_however_late_the_answer() -> None:
+    late = int(QUIET.total_seconds() // 60) * 5
+    assert _in_use(_start(late, "about_you")) == "about_you"
+    assert _in_use(_start(late, "about_you"), _said(2), _hiro(1)) == "about_you"
+
+
+def test_a_start_with_no_skill_puts_none_in_use_and_ends_what_came_before() -> None:
+    assert _in_use(_said(50, _call("About you")), _hiro(49), _start(30)) == ""
+
+
+def test_hiro_puts_down_the_skill_he_started_with() -> None:
+    assert _in_use(_start(30, "about_you"), _said(5, _call(None)), _hiro(4)) == ""

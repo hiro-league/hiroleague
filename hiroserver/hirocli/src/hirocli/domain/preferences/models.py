@@ -35,6 +35,7 @@ from .models_ai import (
 )
 from .models_channels import ChannelsPreferences
 from .models_features import FeaturesPreferences
+from .models_initiation import InitiationPreferences
 from .models_chat import DEFAULT_MAX_HISTORY_MESSAGES, ChatPreferences
 from .models_limits import LimitsPreferences
 from .models_logs import LogsPreferences
@@ -160,6 +161,8 @@ __all__ = [
     "ChannelsPreferences",
     # Reminders
     "RemindersPreferences",
+    # Initiation (Hiro Row 1 - Mind B)
+    "InitiationPreferences",
     # Root
     "WorkspacePreferences",
 ]
@@ -189,6 +192,8 @@ class WorkspacePreferences(BaseModel):
     channels: ChannelsPreferences = Field(default_factory=ChannelsPreferences)
     # Each person's reminders: the reminder agent's AI profile and prompt, and how a note is compared.
     reminders: RemindersPreferences = Field(default_factory=RemindersPreferences)
+    # Hiro starting a conversation by itself (Hiro Row 1 - Mind B): how often it wakes, the turn's profile and prompt.
+    initiation: InitiationPreferences = Field(default_factory=InitiationPreferences)
     # The features the owner switches on or off as a whole (Hiro Row 1 - Mind A review): reminders first.
     features: FeaturesPreferences = Field(default_factory=FeaturesPreferences)
     # The permission gate's limits on what Hiro starts (Hiro Row 1 - Mind A).

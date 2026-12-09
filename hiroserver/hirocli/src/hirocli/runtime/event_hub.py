@@ -151,7 +151,12 @@ REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVE
 PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE, wording=False, shown="A part's state",
                        says="part_state")
 
-KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE)
+# Hiro wants to talk (Hiro Row 1 - Mind B): the first message the initiation turn wrote when it woke for a person.
+# Hiro chose its moment and nobody asked for it, so it is always held to the limits; it arrives written, with its stamp
+HIRO_WANTS_TO_TALK = EventKind("hiro_wants_to_talk", "a conversation Hiro starts", DELIVERY, CHOSEN_BY_HIRO,
+                               wording=False, shown="Hiro wants to talk", says="started")
+
+KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE, HIRO_WANTS_TO_TALK)
 
 Route = Callable[[Event], Awaitable[str | None]]
 Settled = Callable[[Event, str, str], Awaitable[None]]
@@ -203,6 +208,12 @@ class EventHub:
         self._settled: dict[str, Settled] = {}
         self._gate = gate
         self._path = workspace_path
+
+    @property
+    def gate(self) -> PermissionGate | None:
+        """The permission gate that judges every event: a part that asks it before it makes an event reads it here
+        (Mind B's time trigger, before any AI call)."""
+        return self._gate
 
     def route(self, name: str, handler: Route) -> None:
         """Register the route ``name``: the part that owns it calls this once, at start."""

@@ -17,6 +17,12 @@
     "note": "Text-to-image playground over the generate_image tool.",
     "owner_switch": false
   },
+  "initiation": {
+    "label": "Initiation",
+    "active": true,
+    "note": "Hiro starts a conversation by itself: the wakes that decide it, and their view on the Conversation journeys page.",
+    "owner_switch": true
+  },
   "knowledge": {
     "label": "Knowledge",
     "active": false,

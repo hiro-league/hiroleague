@@ -143,14 +143,32 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         }
       ]
     },
-    // mockup (Hiro Row 1 - Mind B, phase 1): the initiation turn's AI profile and its prompt
+    // The initiation turn (Hiro Row 1 - Mind B): its AI profile and its prompt, beside Hiro's other jobs. How often
+    // Hiro wakes is the Reminders and limits tab's.
     {
       kind: 'card',
       id: 'agentInitiation',
       title: 'Initiation',
       bodyId: PREFERENCES_SECTION_BODY_IDS.agentInitiation,
       collapsible: true,
-      body: [{ kind: 'custom', component: 'initiationPromptMock', paths: [] }]
+      body: [
+        // Dimmed while the owner has initiation switched off as a whole (General → Features)
+        {
+          kind: 'gated',
+          disabledWhen: switchedOff('initiation'),
+          banner: switchedOffBanner('initiation'),
+          fields: [
+            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'initiation.profile' }] },
+            {
+              kind: 'prompt',
+              path: 'initiation.prompt',
+              hint: 'Sent when Hiro wakes for a person: how it decides whether to start a conversation, and what it writes. Authored in Markdown.',
+              ariaLabel: 'Initiation turn prompt (markdown)',
+              editorLabel: 'Initiation turn prompt editor'
+            }
+          ]
+        }
+      ]
     },
     {
       kind: 'card',

@@ -1,6 +1,6 @@
 <script lang="ts" module>
   import type { PartKey } from './events-model';
-  import type { FlowPart } from './initiation/one-flow-mock';
+  import type { FlowPart } from './initiation/initiation-model';
 
   /** A box of the flow: one of Hiro's parts, one of the initiation system's, or the people's own messages. */
   export type FlowBox = PartKey | FlowPart | 'messages';
@@ -18,8 +18,8 @@
   // counts in its boxes; the design's Diagram 1).
   import { cn } from '$lib/utils';
   import { PART_NAME } from './events-model';
-  // mockup: the initiation system's parts (Hiro Row 1 - Mind B, phase 1)
-  import { FLOW_PART_NAME } from './initiation/one-flow-mock';
+  // The initiation system's parts (Hiro Row 1 - Mind B)
+  import { FLOW_PART_NAME } from './initiation/initiation-model';
 
   interface Props {
     path: FlowPath;

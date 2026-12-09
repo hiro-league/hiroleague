@@ -19,10 +19,8 @@
   import type { PanelSteps } from './panel-steps.svelte';
 
   import type { FlowBox, FlowPath } from './PathFlow.svelte';
-  // mockup: the initiation system's parts, as a mock event names them
-  import { FLOW_PART_NAME } from './initiation/one-flow-mock';
 
-  /** extras: the flow also draws the people's messages and the initiation system's parts (mockup). */
+  /** extras: the flow also draws the people's messages and the initiation system's parts (while its feature is on). */
   let { e, now, steps, extras = false }: { e: HubEvent; now: number; steps: PanelSteps; extras?: boolean } = $props();
 
   const BOX: Record<string, FlowBox> = {
@@ -32,8 +30,8 @@
     gate: 'gate',
     turn: 'turn',
     delivery: 'delivery',
-    [FLOW_PART_NAME.trigger]: 'trigger',
-    [FLOW_PART_NAME.initiation]: 'initiation'
+    trigger: 'trigger',
+    initiation: 'initiation'
   };
 
   /** A part's block: its place in the panel, and the step it collapses with (the same part in every event). */

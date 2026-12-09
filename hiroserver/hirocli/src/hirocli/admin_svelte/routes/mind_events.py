@@ -4,6 +4,9 @@ calls its tool (``tools/mind_events.py``). Under ``/mind``: ``/events`` is the a
 - ``GET /mind/events?day=YYYY-MM-DD``: the events the hub received that day.
 - ``GET /mind/held``: what the gate holds now.
 - ``GET /mind/looks?day=``: the reminder agent's look rounds that day.
+- ``GET /mind/wakes?day=``: the time trigger's wakes that day (Hiro Row 1 - Mind B).
+- ``GET /mind/extraction-runs?day=``: memory extraction's runs that day.
+- ``PUT /mind/note``: the owner's note on a wake or a run.
 
 A day is the house's; none is today.
 """
@@ -14,13 +17,20 @@ from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
-from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.domain.workspace import resolve_workspace
-from hirocli.tools.mind_events import MindEventsTool, MindHeldTool, MindLooksTool
+from hirocli.tools.mind_events import (
+    MindEventsTool,
+    MindExtractionRunsTool,
+    MindHeldTool,
+    MindLooksTool,
+    MindNoteTool,
+    MindWakesTool,
+)
 
 mind_events_router = APIRouter()
 
@@ -132,6 +142,145 @@ class MindLooksOut(BaseModel):
     rounds: list[LookRoundOut]
 
 
+class OwnerNoteOut(BaseModel):
+    verdict: str  # right, wrong, or "" for none yet
+    words: str
+
+
+class GroupFactsOut(BaseModel):
+    group: str
+    facts: list[str]
+
+
+class StartOut(BaseModel):
+    at: str
+    words: str
+    answered: bool
+
+
+class SaidOut(BaseModel):
+    who: str
+    at: str
+    words: str
+
+
+class WakeShownOut(BaseModel):
+    """What the initiation turn was shown."""
+
+    last_talked: str
+    about: list[GroupFactsOut]
+    mind: list[str]
+    skills: list[str]
+    starts: list[StartOut]
+    recent: list[SaidOut]
+
+
+class WakeDecisionOut(BaseModel):
+    speak: bool
+    skill: str = ""
+    intent: str = ""
+    why_now: str = ""
+    reason: str = ""
+
+
+class MessageHeldOut(BaseModel):
+    rule: str
+    words: str
+    until: str
+
+
+class WakeMessageOut(BaseModel):
+    """The message a wake wrote: when the gate held it at sending, and when it left ("" when it hasn't)."""
+
+    text: str
+    at: str
+    held: MessageHeldOut | None
+    sent_at: str
+    event_id: str  # the event it became on this page, "" when none was kept
+
+
+class WakeAnswerOut(BaseModel):
+    text: str
+    at: str
+
+
+class WakeOut(BaseModel):
+    """One wake of the time trigger, as the Initiation view shows it."""
+
+    id: str
+    record_id: int
+    at: str
+    person: str
+    character: str
+    every: str
+    # held, not_run, quiet, failed, or for a wake that wrote a message: sent, message_held, held_sent, dropped, not_sent
+    ended: str
+    words: str
+    gate: GateJudgementOut | None
+    shown: WakeShownOut | None
+    decision: WakeDecisionOut | None
+    ai: AiCallOut | None
+    took_ms: int
+    message: WakeMessageOut | None
+    answer: WakeAnswerOut | None
+    story_id: str
+    note: OwnerNoteOut
+
+
+class MindWakesOut(BaseModel):
+    day: str
+    wakes: list[WakeOut]
+
+
+class EditDoneOut(BaseModel):
+    kind: str
+    where: str
+    what: str
+    before: str = ""
+    why: str = ""
+
+
+class RunGivenOut(BaseModel):
+    about: list[GroupFactsOut] = Field(default_factory=list)
+    items: list[str] = Field(default_factory=list)
+
+
+class ExtractionRunOut(BaseModel):
+    """One run of memory extraction, as the Initiation view shows it."""
+
+    id: str
+    record_id: int
+    at: str
+    person: str
+    took_ms: int
+    ai: AiCallOut | None
+    outcome: str
+    story_id: str
+    exchanges: list[SaidOut]
+    edits: list[EditDoneOut]
+    given: RunGivenOut | None
+    note: OwnerNoteOut
+
+
+class MindExtractionRunsOut(BaseModel):
+    day: str
+    runs: list[ExtractionRunOut]
+
+
+class NoteIn(BaseModel):
+    kind: str = Field(description="What the note is on: wake or run")
+    record_id: int
+    verdict: str = Field(description="right or wrong")
+    words: str = Field(default="", max_length=500)
+
+
+class NoteOut(BaseModel):
+    kind: str
+    record_id: int
+    verdict: str
+    words: str
+
+
 def _workspace(workspace_id: str | None) -> Path:
     entry, _ = resolve_workspace(workspace_id)
     return Path(entry.path)
@@ -171,3 +320,43 @@ async def mind_held(workspace_id: SelectedWorkspaceIdDep) -> MindHeldOut:
 async def mind_looks(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindLooksOut:
     """The reminder agent's look rounds on the house's day, newest first."""
     return await run_in_threadpool(_looks, workspace_id, day)
+
+
+def _wakes(workspace_id: str | None, day: date | None) -> MindWakesOut:
+    result = MindWakesTool().execute(_day(day), workspace_path=_workspace(workspace_id))
+    return MindWakesOut.model_validate(asdict(result))
+
+
+def _runs(workspace_id: str | None, day: date | None) -> MindExtractionRunsOut:
+    result = MindExtractionRunsTool().execute(_day(day), workspace_path=_workspace(workspace_id))
+    return MindExtractionRunsOut.model_validate(asdict(result))
+
+
+def _note(workspace_id: str | None, body: NoteIn) -> NoteOut:
+    from hirocli.domain.mind_records import NoteError
+
+    try:
+        result = MindNoteTool().execute(body.kind, body.record_id, body.verdict, body.words,
+                                        workspace_path=_workspace(workspace_id))
+    except NoteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return NoteOut.model_validate(asdict(result))
+
+
+@mind_events_router.get("/mind/wakes", response_model=MindWakesOut)
+async def mind_wakes(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindWakesOut:
+    """The time trigger's wakes on the house's day, newest first."""
+    return await run_in_threadpool(_wakes, workspace_id, day)
+
+
+@mind_events_router.get("/mind/extraction-runs", response_model=MindExtractionRunsOut)
+async def mind_extraction_runs(workspace_id: SelectedWorkspaceIdDep,
+                               day: date | None = DayQuery) -> MindExtractionRunsOut:
+    """Memory extraction's runs on the house's day, newest first."""
+    return await run_in_threadpool(_runs, workspace_id, day)
+
+
+@mind_events_router.put("/mind/note", response_model=NoteOut)
+async def mind_note(workspace_id: SelectedWorkspaceIdDep, body: NoteIn) -> NoteOut:
+    """The owner's note on a wake or a run: right or wrong, and a few words."""
+    return await run_in_threadpool(_note, workspace_id, body)

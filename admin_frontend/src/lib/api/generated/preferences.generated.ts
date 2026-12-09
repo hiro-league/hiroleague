@@ -313,6 +313,15 @@ export type NightStarts = string;
  */
 export type DueRemindersInTheCharacterSWords = boolean;
 /**
+ * How often Hiro wakes for each person to decide whether to start a conversation, in minutes.
+ */
+export type WakeFrequency = number;
+/**
+ * The AI profile Hiro decides and writes its first message with. Empty = Hiro's chat profile.
+ */
+export type InitiationTurn = string | null;
+export type InitiationTurnPrompt = string;
+/**
  * Features switched off as a whole: their pages, Hiro's tools and their background work.
  */
 export type FeaturesTurnedOff = string[];
@@ -440,6 +449,7 @@ export interface WorkspacePreferences {
   chat: ChatPreferences;
   channels: ChannelsPreferences;
   reminders: RemindersPreferences;
+  initiation: InitiationPreferences;
   features: FeaturesPreferences;
   limits: LimitsPreferences;
   logs: LogsPreferences;
@@ -715,6 +725,14 @@ export interface PartsOfDay {
   afternoon: AfternoonStarts;
   evening: EveningStarts;
   night: NightStarts;
+}
+/**
+ * The time trigger's frequency, and the initiation turn's AI profile and prompt.
+ */
+export interface InitiationPreferences {
+  wake_every_min: WakeFrequency;
+  profile: InitiationTurn;
+  prompt: InitiationTurnPrompt;
 }
 /**
  * The owner's switches for whole features.

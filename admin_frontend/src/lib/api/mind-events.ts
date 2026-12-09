@@ -84,3 +84,70 @@ const onDay = (path: string, day: string) => `${path}?${new URLSearchParams({ da
 export const getMindEvents = (day: string, signal?: AbortSignal) => api<MindEventsData>(onDay('mind/events', day), { signal });
 export const getMindHeld = (signal?: AbortSignal) => api<MindHeldData>('mind/held', { signal });
 export const getMindLooks = (day: string, signal?: AbortSignal) => api<MindLooksData>(onDay('mind/looks', day), { signal });
+
+// ---- the Initiation view (Hiro Row 1 - Mind B): the time trigger's wakes and memory extraction's runs
+
+/** The owner's note on a wake or a run; verdict '' for none yet. */
+export type OwnerNoteData = { verdict: 'right' | 'wrong' | ''; words: string };
+export type GroupFactsData = { group: string; facts: string[] };
+export type SaidData = { who: string; at: string; words: string };
+
+/** What the initiation turn was shown. */
+export type WakeShownData = {
+  last_talked: string;
+  about: GroupFactsData[];
+  mind: string[];
+  skills: string[];
+  starts: { at: string; words: string; answered: boolean }[];
+  recent: SaidData[];
+};
+
+export type WakeData = {
+  id: string;
+  /** The record's number: what a note is left on. */
+  record_id: number;
+  at: string;
+  person: string;
+  character: string;
+  every: string;
+  /** held, not_run, quiet, failed, or for a wake that wrote a message: sent, message_held, held_sent, dropped, not_sent. */
+  ended: string;
+  words: string;
+  gate: GateJudgementData | null;
+  shown: WakeShownData | null;
+  decision: { speak: boolean; skill: string; intent: string; why_now: string; reason: string } | null;
+  ai: AiCallData | null;
+  took_ms: number;
+  message: { text: string; at: string; held: { rule: string; words: string; until: string } | null; sent_at: string; event_id: string } | null;
+  answer: { text: string; at: string } | null;
+  story_id: string;
+  note: OwnerNoteData;
+};
+export type MindWakesData = { day: string; wakes: WakeData[] };
+
+export type ExtractionRunData = {
+  id: string;
+  record_id: number;
+  at: string;
+  person: string;
+  took_ms: number;
+  ai: AiCallData | null;
+  outcome: string;
+  story_id: string;
+  exchanges: SaidData[];
+  edits: { kind: string; where: string; what: string; before: string; why: string }[];
+  given: { about: GroupFactsData[]; items: string[] } | null;
+  note: OwnerNoteData;
+};
+export type MindExtractionRunsData = { day: string; runs: ExtractionRunData[] };
+
+export const getMindWakes = (day: string, signal?: AbortSignal) => api<MindWakesData>(onDay('mind/wakes', day), { signal });
+export const getMindExtractionRuns = (day: string, signal?: AbortSignal) =>
+  api<MindExtractionRunsData>(onDay('mind/extraction-runs', day), { signal });
+
+/** Leave the owner's note on a wake or a run. */
+export const putMindNote = (kind: 'wake' | 'run', recordId: number, verdict: 'right' | 'wrong', words: string) =>
+  api<{ kind: string; record_id: number; verdict: string; words: string }>('mind/note', {
+    method: 'PUT',
+    body: { kind, record_id: recordId, verdict, words }
+  });

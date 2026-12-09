@@ -42,9 +42,8 @@ export type CustomFieldKey =
   | 'alwaysTools'
   | 'agentTools'
   | 'featureSwitches'
+  | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
   // mockup: Hiro Row 1 - Mind B, phase 1
-  | 'initiationMock'
-  | 'initiationPromptMock'
   | 'memoryExtractionMock'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
 
 export type PrefFieldSpec =

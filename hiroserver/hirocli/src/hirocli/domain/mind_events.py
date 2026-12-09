@@ -279,6 +279,90 @@ def looks_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
     } for r in rows]
 
 
+# -- initiation: the wakes, and memory extraction's runs -------------------------------------------------------------------
+
+
+def _loaded(text: str | None, empty: Any = None) -> Any:
+    return json.loads(text) if text else empty
+
+
+def _note(row: sqlite3.Row) -> dict[str, Any]:
+    return {"verdict": row["note_verdict"] or "", "words": row["note_words"] or ""}
+
+
+def _message_of(conn: sqlite3.Connection, wake: sqlite3.Row) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """How a wake that wrote a message ended, the message as the page shows it, and the person's answer. Read from
+    the event's own record (what the gate did with it) and from the chat (when it left, what was said back)."""
+    event = conn.execute("SELECT verdict, rule, words, outcome, judgements FROM hub_events WHERE sending_id = ?",
+                         (wake["sending_id"],)).fetchone()
+    said = conn.execute("SELECT id, channel_id, created_at FROM messages WHERE external_id = ?",
+                        (wake["sending_id"],)).fetchone()
+    judgements = _loaded(event["judgements"], []) if event is not None else []
+    waited = [j for j in judgements if j.get("verdict") == "wait"]
+    message: dict[str, Any] = {"text": wake["message"], "at": _iso(wake["at"]), "held": None, "sent_at": "",
+                               "event_id": wake["sending_id"] if event is not None else ""}
+    if waited:
+        held = waited[-1]
+        rule = next((c for c in held.get("checks", []) if c.get("answer") == "wait"), {})
+        message["held"] = {"rule": str(rule.get("label") or event["rule"] or ""),
+                           "words": str(rule.get("words") or event["words"] or ""),
+                           "until": _iso(str(held.get("until") or ""))}
+    answer = None
+    if said is not None:
+        message["sent_at"] = _iso(said["created_at"])
+        back = conn.execute("SELECT body, created_at FROM messages WHERE channel_id = ? AND id > ? AND "
+                            "sender_type = 'user' ORDER BY id LIMIT 1", (said["channel_id"], said["id"])).fetchone()
+        if back is not None:
+            answer = {"text": back["body"], "at": _iso(back["created_at"])}
+        return ("held_sent" if waited else "sent"), message, answer
+    if event is not None and event["verdict"] == "dropped":
+        return "dropped", message, None
+    if event is not None and event["verdict"] == "held":
+        return "message_held", message, None
+    return "not_sent", message, None
+
+
+def _wake(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    ended, message, answer = row["ended"], None, None
+    if row["message"]:
+        ended, message, answer = _message_of(conn, row)
+    gate = _loaded(row["gate"])
+    return {
+        "id": f"wake-{row['id']}", "record_id": int(row["id"]), "at": _iso(row["at"]), "person": row["person"],
+        "character": row["character"], "every": repeats_words(int(row["every_s"])), "ended": ended,
+        "words": row["words"], "gate": _judgement(gate) if gate else None, "shown": _loaded(row["shown"]),
+        "decision": _loaded(row["decision"]), "ai": _loaded(row["ai"]), "took_ms": int(row["took_ms"] or 0),
+        "message": message, "answer": answer, "story_id": row["story_id"], "note": _note(row),
+    }
+
+
+def wakes_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
+    """The time trigger's wakes on the house's ``day``, newest first, each with what the gate answered, what the turn
+    was shown and decided, its message with what became of it, the person's answer and the owner's note. ``ended``:
+    held (the gate refused the wake), not_run, quiet, failed, or for a wake that wrote a message: sent, message_held,
+    held_sent, dropped, not_sent."""
+    start, end = day_bounds(day)
+    with _connect(workspace_path) as conn:
+        rows = conn.execute("SELECT * FROM initiation_wakes WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
+                            (start, end)).fetchall()
+        return [_wake(conn, r) for r in rows]
+
+
+def extraction_runs_of_day(workspace_path: Path, day: date) -> list[dict[str, Any]]:
+    """Memory extraction's runs on the house's ``day``, newest first: the exchanges each read, what it was given,
+    what became of each edit, and the owner's note."""
+    start, end = day_bounds(day)
+    with _connect(workspace_path) as conn:
+        rows = conn.execute("SELECT * FROM extraction_runs WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC",
+                            (start, end)).fetchall()
+    return [{
+        "id": f"run-{r['id']}", "record_id": int(r["id"]), "at": _iso(r["at"]), "person": r["person"],
+        "took_ms": int(r["took_ms"] or 0), "ai": _loaded(r["ai"]), "outcome": r["outcome"],
+        "story_id": r["story_id"], "exchanges": _loaded(r["exchanges"], []), "edits": _loaded(r["edits"], []),
+        "given": _loaded(r["given"]), "note": _note(r),
+    } for r in rows]
+
+
 def parse_day(value: str | None, now: datetime | None = None) -> date:
     """A day the page asks for ("YYYY-MM-DD"), today when none; ValueError with words when it isn't one."""
     if not value:

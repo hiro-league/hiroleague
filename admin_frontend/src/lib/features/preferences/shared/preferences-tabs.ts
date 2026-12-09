@@ -163,6 +163,10 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   { prefix: 'reminders.note_prompt', tab: 'agent' },
   { prefix: 'reminders.look_prompt', tab: 'agent' },
   { prefix: 'limits', tab: 'reminders' },
+  // Hiro Row 1 - Mind B: how often Hiro wakes, beside the limits; the initiation turn's profile and prompt on Agent
+  { prefix: 'initiation', tab: 'reminders' },
+  { prefix: 'initiation.profile', tab: 'agent' },
+  { prefix: 'initiation.prompt', tab: 'agent' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.
   { prefix: 'graph.backend', tab: 'knowledge' },

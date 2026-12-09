@@ -21,7 +21,8 @@ export type HiroJobId =
   | 'graph_small'
   | 'vision'
   | 'reminders'
-  | 'memory_extraction';
+  | 'memory_extraction'
+  | 'initiation';
 
 export type HiroJob = {
   id: HiroJobId;
@@ -46,7 +47,8 @@ export const HIRO_JOBS: readonly HiroJob[] = [
   { id: 'graph_small', path: 'graph.small_profile', label: 'Graph small steps', fallsBackTo: 'graph_extraction' },
   { id: 'vision', path: 'llm.vision_profile', label: 'Reading pictures', fallsBackTo: null },
   { id: 'reminders', path: 'reminders.agent_profile', label: 'Reminder agent', fallsBackTo: 'chat' },
-  { id: 'memory_extraction', path: 'memory.person.profile', label: 'Memory extraction', fallsBackTo: 'chat' }
+  { id: 'memory_extraction', path: 'memory.person.profile', label: 'Memory extraction', fallsBackTo: 'chat' },
+  { id: 'initiation', path: 'initiation.profile', label: 'Initiation turn', fallsBackTo: 'chat' }
 ];
 
 /** Hiro's own voice: the voice profile its voice replies use after the character's own. */

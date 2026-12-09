@@ -51,6 +51,7 @@ from ...runtime.scheduler import JobFailed, JobRun, Later
 from ..ai_ask.gate import noting_calls
 from . import extraction
 from .extraction import ExtractionError, Said
+from ..skills.in_use import start_stamp
 from .windowed_ingest import _is_user, ordered_turns, speakers
 
 log = Logger.get("SVC.MEMORY.EXTRACTION_JOBS")
@@ -111,6 +112,19 @@ def exchanges_in(turns: list[dict[str, Any]]) -> int:
     return sum(1 for row in turns if _is_user(row))
 
 
+def answers_a_start(turns: list[dict[str, Any]]) -> bool:
+    """Whether a read holds the person's answer to a conversation Hiro started (a message with the stamp of a
+    start, then something the person said): that answer is read at once, whatever the count of exchanges."""
+    started = False
+    for row in turns:
+        if _is_user(row):
+            if started:
+                return True
+        elif start_stamp(row) is not None:
+            started = True
+    return False
+
+
 def _pending(workspace_path: Path, channel_id: int) -> list[dict[str, Any]] | None:
     """The conversation's rows past memory extraction's bookmark; None when it has never been set (blocking)."""
     at = get_read_to(workspace_path, channel_id)
@@ -144,10 +158,13 @@ def after_turn(workspace_path: Path, channel_id: int, memory_prefs: Any, *, mess
     if rows is None:
         _first_bookmark(workspace_path, channel_id, message_id)
         rows = _pending(workspace_path, channel_id) or []
-    waiting = exchanges_in(to_read(rows, quiet=False))
+    reading = to_read(rows, quiet=False)
+    waiting = exchanges_in(reading)
     turns = int(getattr(getattr(memory_prefs, "person", None), "extraction_turns", 3))
     now = utc_now()
-    at = now if waiting >= turns else now + _idle(getattr(memory_prefs.extraction, "idle_flush_hours", 12))
+    # An answer to a conversation Hiro started is read at once: what the person said to it is what it was for
+    at_once = waiting >= turns or answers_a_start(reading)
+    at = now if at_once else now + _idle(getattr(memory_prefs.extraction, "idle_flush_hours", 12))
     wake_ups.set_job(workspace_path, PART, purpose, at, what=EXTRACTION_WHAT, data={"channel": int(channel_id)})
 
 
@@ -220,7 +237,8 @@ class MemoryExtractions:
         quiet_at = parse_iso8601_utc(last) + _idle(getattr(prefs.extraction, "idle_flush_hours", 12))
         quiet = quiet_at <= now
         turns = to_read(rows, quiet=quiet)
-        if exchanges_in(turns) < (1 if quiet else int(prefs.person.extraction_turns)):
+        at_once = quiet or answers_a_start(turns)
+        if exchanges_in(turns) < (1 if at_once else int(prefs.person.extraction_turns)):
             if not quiet:  # too few yet: read once the conversation has been quiet
                 await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
             return None
@@ -267,7 +285,8 @@ class MemoryExtractions:
                 log.info(f"✅ Memory extraction: {count} exchange(s) read for {person}: {summary}",
                          channel=channel_id, exchanges=count, edits=len(done),
                          not_applied=sum(1 for d in done if d["kind"] == person_memory.NOT_APPLIED))
-                await self._record(now, channel, user_id, person, started, calls, summary, said, done)
+                await self._record(now, channel, user_id, person, started, calls, summary, said, done,
+                                   given=extraction.given(groups, items))
         if not quiet and len(turns) < len(ordered_turns(rows)):  # what is left waits for the conversation to go quiet
             await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
         return None
@@ -277,7 +296,8 @@ class MemoryExtractions:
                          data={"channel": int(channel_id)})
 
     async def _record(self, now: datetime, channel: Any, user_id: int, person: str, started: float, calls: list[Any],
-                      outcome: str, said: list[Said], done: list[dict[str, str]]) -> None:
+                      outcome: str, said: list[Said], done: list[dict[str, str]],
+                      given: dict[str, Any] | None = None) -> None:
         """Keep the run for the Events page (never fails: a failed write is one warning)."""
         await asyncio.to_thread(
             mind_records.safely, "a memory extraction run", mind_records.extraction_run, self._workspace_path,
@@ -285,6 +305,7 @@ class MemoryExtractions:
             took_ms=int((time.perf_counter() - started) * 1000), ai=mind_records.ai_of(calls), outcome=outcome,
             story_id=story.current_id() or "",
             exchanges=[{"who": s.who, "at": mind_records.stamp(s.at), "words": s.words} for s in said], edits=done,
+            given=given,
         )
 
 

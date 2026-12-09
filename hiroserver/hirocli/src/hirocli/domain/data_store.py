@@ -342,6 +342,37 @@ _DDL = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_extraction_runs_at ON extraction_runs(at)",
+    # One wake of the time trigger for one person (Hiro Row 1 - Mind B, ``services/initiation``), for the Events page
+    # (``domain/mind_records.py``): the gate's answer before any AI call, what the initiation turn was shown, its
+    # decision with the stamp or the reason for staying quiet, the message and the sending id of the event it became
+    # (JSON where a field holds several things), and the owner's note. ``ended`` is how the wake itself ended: held
+    # (the gate refused it), quiet, spoke (the message went to the hub: what the gate and delivery then did is the
+    # event's own record), failed. Kept 30 days, as the page's other records.
+    """
+    CREATE TABLE IF NOT EXISTS initiation_wakes (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        at           TEXT NOT NULL,
+        user_id      INTEGER NOT NULL DEFAULT 0,
+        character_id TEXT NOT NULL DEFAULT '',
+        person       TEXT NOT NULL DEFAULT '',
+        character    TEXT NOT NULL DEFAULT '',
+        every_s      INTEGER NOT NULL DEFAULT 0,
+        ended        TEXT NOT NULL DEFAULT '',
+        words        TEXT NOT NULL DEFAULT '',
+        gate         TEXT NOT NULL DEFAULT '',
+        shown        TEXT NOT NULL DEFAULT '',
+        decision     TEXT NOT NULL DEFAULT '',
+        message      TEXT NOT NULL DEFAULT '',
+        sending_id   TEXT NOT NULL DEFAULT '',
+        took_ms      INTEGER NOT NULL DEFAULT 0,
+        ai           TEXT NOT NULL DEFAULT '',
+        story_id     TEXT NOT NULL DEFAULT '',
+        note_verdict TEXT NOT NULL DEFAULT '',
+        note_words   TEXT NOT NULL DEFAULT '',
+        noted_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_initiation_wakes_at ON initiation_wakes(at)",
     # Hiro Row 1 - Mind B, skills (``domain/skill_records.py``): one thing one skill did with one person, and how it
     # ended (for About you: one question asked; open, answered or refused). Kept per person and character, as memory
     # is. ``ended`` "" is an open entry: at most one open entry for the same skill and the same thing. Kept as long as
@@ -443,6 +474,12 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("wake_up_runs", "added_at", "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "step",     "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "error",    "TEXT NOT NULL DEFAULT ''"),
+    # extraction_runs (Hiro Row 1 - Mind B, the Events page): what the run was given beside the exchanges (About you
+    # and short-term memory as they stood, JSON), and the owner's note on it (right or wrong, a few words, when)
+    ("extraction_runs", "given",        "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "note_verdict", "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "note_words",   "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "noted_at",     "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"

@@ -56,3 +56,56 @@ def test_another_day_has_its_own_records_and_a_day_that_isnt_one_is_refused(clie
     yesterday = (mind_events.house_today() - timedelta(days=1)).isoformat()
     assert client.get(f"/api/mind/events?day={yesterday}").json() == {"day": yesterday, "events": []}
     assert client.get("/api/mind/looks?day=yesterday").status_code == 422
+
+
+# -- the Initiation view (Hiro Row 1 - Mind B) ---------------------------------------------------------------------------
+
+
+def _wake_and_run(path: Path) -> None:
+    now = utc_now()
+    mind_records.wake_ended(path, mind_records.WakeRecord(
+        at=now, user_id=1, character_id="hiro", person="Misho", character="Hiro", every_s=3600,
+        ended=mind_records.WAKE_QUIET, words="stayed quiet",
+        gate={"at": mind_records.stamp(now), "verdict": "pass", "until": "", "story_id": "", "checks": [
+            {"rule": "quiet_hours", "label": "Quiet hours", "answer": "next", "words": "Outside quiet hours"}]},
+        shown={"last_talked": mind_records.stamp(now), "about": [{"group": "Work", "facts": ["his own software"]}],
+               "mind": ["an interview on Thursday"], "skills": ["- About you: 2 asked"],
+               "starts": [{"at": mind_records.stamp(now), "words": "How was dinner?", "answered": True}],
+               "recent": [{"who": "Misho", "at": mind_records.stamp(now), "words": "Good night"}]},
+        decision={"speak": False, "skill": "", "intent": "", "why_now": "", "reason": "We talked an hour ago"},
+        took_ms=800, story_id="s" * 32))
+    mind_records.extraction_run(
+        path, at=now, user_id=1, character_id="hiro", person="Misho", channel_id=1, took_ms=700, ai=None,
+        outcome="1 fact added", story_id="s",
+        exchanges=[{"who": "Misho", "at": mind_records.stamp(now), "words": "I gave up running"}],
+        edits=[{"kind": "Add a fact", "where": "Health", "what": "gave up running", "before": "", "why": ""}],
+        given={"about": [{"group": "Work", "facts": ["his own software"]}], "items": []})
+
+
+def test_the_wakes_and_the_extraction_runs_answer_their_shape(client: TestClient, tmp_path: Path) -> None:
+    _wake_and_run(tmp_path)
+    [wake] = client.get("/api/mind/wakes").json()["wakes"]
+    assert (wake["person"], wake["ended"], wake["every"]) == ("Misho", "quiet", "Every hour")
+    assert wake["gate"]["checks"][0]["label"] == "Quiet hours" and wake["decision"]["reason"] == "We talked an hour ago"
+    assert wake["shown"]["about"] == [{"group": "Work", "facts": ["his own software"]}]
+    assert wake["message"] is None and wake["answer"] is None and wake["note"] == {"verdict": "", "words": ""}
+    [run] = client.get("/api/mind/extraction-runs").json()["runs"]
+    assert run["edits"][0]["what"] == "gave up running" and run["given"]["about"][0]["group"] == "Work"
+    yesterday = (mind_events.house_today() - timedelta(days=1)).isoformat()
+    assert client.get(f"/api/mind/wakes?day={yesterday}").json() == {"day": yesterday, "wakes": []}
+
+
+def test_the_owners_note_is_saved_and_a_note_that_cant_be_kept_is_refused_in_words(client: TestClient,
+                                                                                   tmp_path: Path) -> None:
+    _wake_and_run(tmp_path)
+    wake = client.get("/api/mind/wakes").json()["wakes"][0]
+    saved = client.put("/api/mind/note", json={"kind": "wake", "record_id": wake["record_id"], "verdict": "right",
+                                               "words": " Good call "})
+    assert saved.status_code == 200 and saved.json()["words"] == "Good call"
+    assert client.get("/api/mind/wakes").json()["wakes"][0]["note"] == {"verdict": "right", "words": "Good call"}
+    run = client.get("/api/mind/extraction-runs").json()["runs"][0]
+    assert client.put("/api/mind/note", json={"kind": "run", "record_id": run["record_id"], "verdict": "wrong",
+                                              "words": ""}).status_code == 200
+    assert client.get("/api/mind/extraction-runs").json()["runs"][0]["note"]["verdict"] == "wrong"
+    refused = client.put("/api/mind/note", json={"kind": "wake", "record_id": 999, "verdict": "right", "words": ""})
+    assert refused.status_code == 400 and "no longer kept" in refused.json()["detail"]

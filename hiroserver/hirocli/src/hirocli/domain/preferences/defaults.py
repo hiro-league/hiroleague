@@ -302,6 +302,11 @@ PROMPT_DEFAULTS["reminders.look_prompt"] = DEFAULT_REMINDER_LOOK_PROMPT
 DEFAULT_PERSON_MEMORY_PROMPT = load_prompt("memory_extraction")
 PROMPT_DEFAULTS["memory.person.prompt"] = DEFAULT_PERSON_MEMORY_PROMPT
 
+# The initiation turn's instruction (Hiro Row 1 - Mind B, ``initiation.prompt``): how Hiro decides whether to start a
+# conversation when it wakes for a person, and what it writes. Registered here for "Restore default" and pruning.
+DEFAULT_INITIATION_PROMPT = load_prompt("initiation")
+PROMPT_DEFAULTS["initiation.prompt"] = DEFAULT_INITIATION_PROMPT
+
 
 class PromptProfile(BaseModel):
     """One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is

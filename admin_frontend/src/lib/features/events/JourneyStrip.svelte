@@ -9,7 +9,7 @@
 
   interface Props {
     path: FlowPath;
-    /** Whether the people's messages and the initiation system's parts are drawn (mockup: while its switch is on). */
+    /** Whether the people's messages and the initiation system's parts are drawn (while the initiation feature is on). */
     extras: boolean;
     /** Before the jump: open the block when it is collapsed. */
     onjump: (id: string) => void;

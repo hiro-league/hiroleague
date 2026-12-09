@@ -91,3 +91,84 @@ class MindLooksTool(Tool):
         picked = mind_events.parse_day(day)
         return MindLooksResult(day=picked.isoformat(),
                                rounds=mind_events.looks_of_day(_resolve(workspace, workspace_path), picked))
+
+
+@dataclass
+class MindWakesResult:
+    day: str = ""
+    # Newest first: each wake of the time trigger, with the gate's answer, what the turn was shown and decided, its
+    # message and what became of it, the person's answer and the owner's note
+    wakes: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class MindExtractionRunsResult:
+    day: str = ""
+    # Newest first: each run of memory extraction, with the exchanges it read, its edits and the owner's note
+    runs: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class MindNoteResult:
+    kind: str = ""
+    record_id: int = 0
+    verdict: str = ""
+    words: str = ""
+
+
+class MindWakesTool(Tool):
+    name = "mind_wakes"
+    description = (
+        "The wakes of Hiro's time trigger on one day, newest first: for each person's wake, what the permission gate "
+        "answered before any AI call, what the initiation turn was shown, whether Hiro spoke or stayed quiet and "
+        "why, the message with what became of it, the person's answer, and the owner's note"
+    )
+    params = {"day": _DAY, "workspace": _WORKSPACE}
+
+    def execute(self, day: str | None = None, workspace: str | None = None, *,
+                workspace_path: Path | None = None) -> MindWakesResult:
+        from ..domain import mind_events
+
+        picked = mind_events.parse_day(day)
+        return MindWakesResult(day=picked.isoformat(),
+                               wakes=mind_events.wakes_of_day(_resolve(workspace, workspace_path), picked))
+
+
+class MindExtractionRunsTool(Tool):
+    name = "mind_extraction_runs"
+    description = (
+        "Memory extraction's runs on one day, newest first: the exchanges each run read, what it was given, what "
+        "became of each edit it returned, its AI call, and the owner's note"
+    )
+    params = {"day": _DAY, "workspace": _WORKSPACE}
+
+    def execute(self, day: str | None = None, workspace: str | None = None, *,
+                workspace_path: Path | None = None) -> MindExtractionRunsResult:
+        from ..domain import mind_events
+
+        picked = mind_events.parse_day(day)
+        return MindExtractionRunsResult(
+            day=picked.isoformat(), runs=mind_events.extraction_runs_of_day(_resolve(workspace, workspace_path), picked))
+
+
+class MindNoteTool(Tool):
+    name = "mind_note"
+    description = (
+        "Leave the owner's note on a wake of the time trigger or a run of memory extraction: right or wrong, and a "
+        "few words. The note is kept with its record"
+    )
+    params = {
+        "kind": ToolParam(str, "What the note is on: wake or run"),
+        "record_id": ToolParam(int, "The record's number, as the wakes and the runs give it"),
+        "verdict": ToolParam(str, "right or wrong"),
+        "words": ToolParam(str, "A few words (optional)", required=False),
+        "workspace": _WORKSPACE,
+    }
+
+    def execute(self, kind: str, record_id: int, verdict: str, words: str | None = None,
+                workspace: str | None = None, *, workspace_path: Path | None = None) -> MindNoteResult:
+        from ..domain import mind_records
+
+        said = " ".join(str(words or "").split())
+        mind_records.set_note(_resolve(workspace, workspace_path), kind, int(record_id), verdict, said)
+        return MindNoteResult(kind=kind, record_id=int(record_id), verdict=verdict, words=said)

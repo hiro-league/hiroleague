@@ -43,6 +43,7 @@ JobId = Literal[
     "vision",
     "reminders",
     "memory_extraction",
+    "initiation",
 ]
 
 
@@ -103,6 +104,9 @@ JOB_PRESETS: dict[str, JobPreset] = {
             "memory_extraction", "memory.person.profile", "hiro-memory-extraction", "Memory extraction", "chat", 0.0,
             4096, "off",
         ),
+        # The initiation turn (Hiro Row 1 - Mind B): the character deciding whether to write first, and the message.
+        # Reasoning off, as the other jobs that answer with structured JSON; its temperature is chat's, for the voice.
+        JobPreset("initiation", "initiation.profile", "hiro-initiation", "Initiation turn", "chat", 0.3, 2048, "off"),
     )
 }
 

@@ -2,7 +2,7 @@
   // Hiro's parts in the order an event goes through them (the design's diagram, drawn flat): the reminder system and
   // the scheduler send, the event hub receives, the permission gate passes, holds or drops, then a conversation
   // turn or delivery. Under each, what it did that day. A click on a part shows the events it worked on; a second
-  // click shows all again. The scheduler is a link to Background work, where its jobs are. The initiation system adds three (mockup): the time trigger
+  // click shows all again. The scheduler is a link to Background work, where its jobs are. The initiation system adds three while its feature is on: the time trigger
   // and the initiation turn, which send an event as the reminder system does, and memory extraction, which reads the
   // conversation's turns; each opens its tab. A side panel draws the same parts as a diagram with its row's path
   // (PathFlow).
@@ -13,8 +13,8 @@
   import { resolve } from '$app/paths';
   import { cn } from '$lib/utils';
   import { PART_NAME, type PartKey } from './events-model';
-  // mockup: the initiation system's parts (Hiro Row 1 - Mind B, phase 1)
-  import { FLOW_PART_NAME, type FlowPart } from './initiation/one-flow-mock';
+  // The initiation system's parts (Hiro Row 1 - Mind B)
+  import { FLOW_PART_NAME, type FlowPart } from './initiation/initiation-model';
   import type { FlowBox } from './PathFlow.svelte';
 
   interface Props {
@@ -22,9 +22,9 @@
     counts: Record<PartKey, string>;
     picked?: PartKey | null;
     onpick: (part: PartKey) => void;
-    /** mockup: the people's own messages, the hub's other sender; its line, and whether the events show only them. */
+    /** The people's own messages, the hub's other sender; its line, and whether the events show only them. */
     messages?: { line: string; picked: boolean; onpick: () => void };
-    /** mockup: the initiation system's three parts, each with its line and whether its tab shows; none while the
+    /** The initiation system's three parts, each with its line and whether its tab shows; none while the
      *  feature is switched off. */
     initiation?: { counts: Record<FlowPart, string>; picked: (part: FlowPart) => boolean; onpick: (part: FlowPart) => void };
   }

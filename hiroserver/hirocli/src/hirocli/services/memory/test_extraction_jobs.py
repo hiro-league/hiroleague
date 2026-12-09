@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 from datetime import timedelta
@@ -364,3 +365,37 @@ def test_a_run_with_too_few_exchanges_names_no_story(ws: Path, model: _FakeModel
     _turn(ws, cid, _exchange(ws, cid, 1, "hello", minutes_ago=5))
     _run(ws, cid)
     assert not [r for r in caplog.records if (getattr(r, ATTRIBUTES, {}) or {}).get("story.name")]
+
+
+# -- the answer to a conversation Hiro started -------------------------------------------------------------------------
+
+
+def _hiro_started(ws: Path, cid: int, said: str, *, minutes_ago: float) -> None:
+    _sync_save(ws, external_id=f"start{cid}", channel_id=cid, user_id=None, sender_type="agent", sender_id="x",
+               content_type="text", body=said, metadata={"said": {"kind": "started", "stamp": {"skill": ""}}},
+               created_at=_at(minutes_ago))
+
+
+def test_the_answer_to_a_conversation_hiro_started_is_read_at_once(ws: Path, model: _FakeModel) -> None:
+    cid = _conversation(ws)
+    first = _exchange(ws, cid, 1, "Good night", minutes_ago=600)
+    prefs = _prefs(turns=5)
+    _turn(ws, cid, first, prefs)
+    assert _job(ws, cid).at > utc_now() + timedelta(hours=1)  # one exchange of five: it waits for the quiet
+    _hiro_started(ws, cid, "How did the interview go?", minutes_ago=30)
+    answer = _exchange(ws, cid, 2, "I got the job!", minutes_ago=5)
+    _turn(ws, cid, answer, prefs)
+    assert _job(ws, cid).at <= utc_now()  # due now, whatever the count of exchanges
+    model.answers.append(Edits())
+    assert _run(ws, cid, prefs) is None
+    assert "How did the interview go?" in model.sent[0] and "I got the job!" in model.sent[0]
+    assert get_read_to(ws, cid)["last_read_id"] == answer  # type: ignore[index]
+
+
+def test_a_run_keeps_what_it_was_given(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    pm.apply(ws, get_default_user_id(ws), CHARACTER, Edits(facts=[FactEdit(group="Family", fact="two kids")]),
+             day="2026-01-01", today="2026-01-01", size=30, most_new=5)
+    model.answers.append(_edits())
+    _run(ws, cid)
+    assert json.loads(_runs(ws)[-1]["given"]) == {"about": [{"group": "Family", "facts": ["two kids"]}], "items": []}

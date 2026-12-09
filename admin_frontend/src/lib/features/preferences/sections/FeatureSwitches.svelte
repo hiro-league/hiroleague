@@ -8,9 +8,6 @@
   import { usePrefField } from '$lib/features/preferences/shared/preferences-field.svelte';
   import { switchableFeatures } from '$lib/shell/features';
   import CheckboxField from '$kit/ui/checkbox-field.svelte';
-  // mockup: the `initiation` feature's switch (Hiro Row 1 - Mind B, phase 1); the ledger has no such feature yet
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
-  import { initiationMock } from '$lib/shell/initiation-mock.svelte';
 
   let { ctrl }: { ctrl: PreferencesController } = $props();
 
@@ -31,14 +28,4 @@
       bind:checked={() => isOn(feature.id), (v) => setOn(feature.id, v)}
     />
   {/each}
-  <!-- mockup -->
-  <div class="flex items-center gap-2">
-    <CheckboxField
-      label="Initiation"
-      help="Initiation: Hiro starts a conversation by itself, the wakes that decide it, and their view on the Conversation journeys page."
-      class="flex-1"
-      bind:checked={initiationMock.on}
-    />
-    <MockupBadge />
-  </div>
 </div>

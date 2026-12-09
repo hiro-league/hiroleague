@@ -147,6 +147,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     "MindEventsTool": ".mind_events",
     "MindHeldTool": ".mind_events",
     "MindLooksTool": ".mind_events",
+    "MindWakesTool": ".mind_events",
+    "MindExtractionRunsTool": ".mind_events",
+    "MindNoteTool": ".mind_events",
     # the Background work page (Ground B phase 10)
     "JobsTool": ".jobs",
     "JobRunAgainTool": ".jobs",
@@ -356,7 +359,14 @@ def all_tools() -> list[Tool]:
         ReminderFindTool,
         ReminderListTool,
     )
-    from .mind_events import MindEventsTool, MindHeldTool, MindLooksTool
+    from .mind_events import (
+        MindEventsTool,
+        MindExtractionRunsTool,
+        MindHeldTool,
+        MindLooksTool,
+        MindNoteTool,
+        MindWakesTool,
+    )
     from .skills import SkillReadTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
@@ -525,6 +535,9 @@ def all_tools() -> list[Tool]:
         MindEventsTool(),
         MindHeldTool(),
         MindLooksTool(),
+        MindWakesTool(),
+        MindExtractionRunsTool(),
+        MindNoteTool(),
         JobsTool(),
         JobRunAgainTool(),
         JobClearTool(),
