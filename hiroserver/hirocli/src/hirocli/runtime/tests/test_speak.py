@@ -209,6 +209,31 @@ def test_a_keep_that_fails_still_sends_and_logs_an_error(workspace: Path, monkey
     assert any("not kept in the conversation" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records)
 
 
+class CountingAgent(FakeAgent):
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
+        self.asked += 1
+        return await super().write_as_character(chat_channel_id, instruction)
+
+
+def test_an_apps_message_to_someone_with_no_number_is_not_kept(workspace: Path) -> None:
+    # A fix: it was kept in their conversation, and Hiro's next turn read it as said, though nothing went out
+    person = add_person(workspace, name="Nour", role_id="kid")
+    conversation_id = int(person_conversation(workspace, chat_user_id(workspace, person.person_id, owner=False)).id)
+    channels, agent = FakeChannels(), CountingAgent()
+    ctx = _ctx(workspace, channels)
+    ctx.agent_manager = agent
+
+    spoken = asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person.person_id, by="HomeHiro",
+                                           instruction="Feed the cat")))
+
+    assert not spoken.sent and not spoken.kept and spoken.error == "Nour has no WhatsApp number"
+    assert _rows(workspace, conversation_id) == [] and channels.calls == [] and channels.handed == []
+    assert agent.asked == 0  # nothing to send, so no AI call to word it
+
+
 def test_an_unknown_kind_is_refused() -> None:
     with pytest.raises(ValueError, match="No kind of message"):
         speak_module.kind_of("gossip")
