@@ -261,6 +261,106 @@ _DDL = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_look_rounds_at ON look_rounds(at)",
+    # Hiro Row 1 - Mind B, the two memories (``domain/person_memory.py``), each kept per person (their chat user) and
+    # character, as long-term memory is. Memory extraction is their one writer (``services/memory/extraction.py``).
+    # About you: one group of facts about a person, with a free name ("Work", "Family"), unique for the person and
+    # character whatever its case, and its place in their list. Kept while it holds a fact.
+    """
+    CREATE TABLE IF NOT EXISTS about_groups (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        place        INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name ON about_groups(user_id, character_id, name COLLATE NOCASE)",
+    # One lasting fact Hiro knows about a person, in one group; ``said_on`` is the day (the house's) the person last
+    # said it. Kept until it is changed or removed.
+    """
+    CREATE TABLE IF NOT EXISTS about_facts (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id   INTEGER NOT NULL REFERENCES about_groups(id) ON DELETE CASCADE,
+        fact       TEXT NOT NULL,
+        said_on    TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_about_facts_group ON about_facts(group_id)",
+    # Short-term memory: one thing on a person's mind (it happened, it is coming, it is going on), with its weight,
+    # the day it was said, the day the person last spoke of it, its own date when it has one and the day it stops
+    # mattering. Every day is the house's (YYYY-MM-DD). ``closed`` is the only state kept: the others follow from the
+    # dates when the item is read. Kept until it is closed or its day passes; the daily sweep then removes it.
+    """
+    CREATE TABLE IF NOT EXISTS short_term_items (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id        INTEGER NOT NULL REFERENCES users(id),
+        character_id   TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        what           TEXT NOT NULL,
+        weight         TEXT NOT NULL DEFAULT 'normal',
+        said_on        TEXT NOT NULL DEFAULT '',
+        last_spoken_of TEXT NOT NULL DEFAULT '',
+        own_date       TEXT NOT NULL DEFAULT '',
+        matters_until  TEXT NOT NULL DEFAULT '',
+        closed         INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_short_term_items_person ON short_term_items(user_id, character_id)",
+    # Memory extraction's bookmark, beside the long-term write's (``memory_ingest_cursors``): the last message of a
+    # conversation it has read. A row of its own, so reading from a conversation's start and never having read it are
+    # told apart. Goes with its conversation.
+    """
+    CREATE TABLE IF NOT EXISTS memory_extraction_cursors (
+        channel_id   INTEGER PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+        last_read_id TEXT NOT NULL DEFAULT '',
+        last_read_at TEXT NOT NULL DEFAULT '',
+        updated_at   TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # One run of memory extraction, for the Events page (``domain/mind_records.py``): the person and character, the
+    # conversation, its AI call, how it ended, its story, the exchanges it read and each edit it made (JSON). Kept 30
+    # days, as the page's other records.
+    """
+    CREATE TABLE IF NOT EXISTS extraction_runs (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        at           TEXT NOT NULL,
+        user_id      INTEGER NOT NULL DEFAULT 0,
+        character_id TEXT NOT NULL DEFAULT '',
+        person       TEXT NOT NULL DEFAULT '',
+        channel_id   INTEGER NOT NULL DEFAULT 0,
+        took_ms      INTEGER NOT NULL DEFAULT 0,
+        ai           TEXT NOT NULL DEFAULT '',
+        outcome      TEXT NOT NULL DEFAULT '',
+        story_id     TEXT NOT NULL DEFAULT '',
+        exchanges    TEXT NOT NULL DEFAULT '[]',
+        edits        TEXT NOT NULL DEFAULT '[]'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_extraction_runs_at ON extraction_runs(at)",
+    # Hiro Row 1 - Mind B, skills (``domain/skill_records.py``): one thing one skill did with one person, and how it
+    # ended (for About you: one question asked; open, answered or refused). Kept per person and character, as memory
+    # is. ``ended`` "" is an open entry: at most one open entry for the same skill and the same thing. Kept as long as
+    # the person's memories (``skill_records.clear``).
+    """
+    CREATE TABLE IF NOT EXISTS skill_record_entries (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        skill        TEXT NOT NULL,
+        what         TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        ended        TEXT NOT NULL DEFAULT '',
+        ended_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_skill_records_person ON skill_record_entries(user_id, character_id, skill)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
+    "what COLLATE NOCASE) WHERE ended = ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",

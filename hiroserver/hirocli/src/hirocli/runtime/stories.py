@@ -52,10 +52,14 @@ PART_STATE = Declared("core.part_state", "event", "A part's state")
 # settled at start: 1 unsure, 1 waiting again"); none when nothing is due
 OUTBOX_ROUND = Declared("core.outbox_round", "round", "Messages sent again")
 
+# Hiro Row 1 - Mind B: a run of memory extraction, reading a conversation's new exchanges for what Hiro knows about
+# the person and what is on their mind, titled with the person and what it changed ("Michel: 2 facts, 1 item")
+MEMORY_EXTRACTION = Declared("core.memory_extraction", "job", "Memory extraction")
+
 STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
-           OUTBOX_ROUND)
+           OUTBOX_ROUND, MEMORY_EXTRACTION)
 story.declare(*STORIES)
 
 

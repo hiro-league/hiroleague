@@ -180,8 +180,24 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
-        // mockup (Hiro Row 1 - Mind B, phase 1): memory extraction's own turns, and short-term memory's size
-        { kind: 'custom', component: 'memoryExtractionMock', paths: [] },
+        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, About you and
+        // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
+        {
+          kind: 'grid',
+          fields: [
+            gatedMemoryField({ kind: 'number', path: 'memory.person.extraction_turns' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.short_term_size' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.new_items_per_run' }),
+            gatedMemoryField({ kind: 'aiProfile', path: 'memory.person.profile' })
+          ]
+        },
+        gatedMemoryField({
+          kind: 'prompt',
+          path: 'memory.person.prompt',
+          hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
+          ariaLabel: 'Memory extraction prompt (markdown)',
+          editorLabel: 'Memory extraction prompt editor'
+        }),
         // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
         // window) — NOT the answer-time chat instructions, and applied to memory only.
         gatedMemoryField({

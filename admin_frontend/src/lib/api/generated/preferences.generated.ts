@@ -112,6 +112,23 @@ export type MaxMessageChars = number;
  */
 export type MaxEntitySummaryChars = number;
 /**
+ * The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = Hiro's chat profile.
+ */
+export type MemoryExtraction = string | null;
+export type MemoryExtractionPrompt = string;
+/**
+ * Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.
+ */
+export type TurnsPerMemoryExtraction = number;
+/**
+ * The most items on a person's mind Hiro holds at once. Past it, the items the person has not spoken of for the longest time leave first.
+ */
+export type ShortTermMemorySize = number;
+/**
+ * The most new items one memory extraction may add; the heaviest are kept.
+ */
+export type NewShortTermItemsPerExtraction = number;
+/**
  * Embeds knowledge documents and questions. Empty = knowledge can't be indexed or searched. Locked once the collection holds documents.
  */
 export type EmbeddingProfile = string | null;
@@ -476,6 +493,7 @@ export interface MemoryPreferences {
   search: MemorySearchPreferences;
   extraction: MemoryExtractionPreferences;
   retrieval: MemoryRetrievalPreferences;
+  person: PersonMemoryPreferences;
 }
 /**
  * Retrieval-time tuning for ``MemoryService.search``.
@@ -541,6 +559,19 @@ export interface MemoryRetrievalRenderPreferences {
   max_fact_chars: MaxFactChars;
   max_episode_chars: MaxMessageChars;
   max_summary_chars: MaxEntitySummaryChars;
+}
+/**
+ * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
+ * knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+ * conversation, with its own AI profile and prompt; it runs while memory and remembering are on
+ * (``memory.enabled``, ``memory.extraction.enabled``).
+ */
+export interface PersonMemoryPreferences {
+  profile: MemoryExtraction;
+  prompt: MemoryExtractionPrompt;
+  extraction_turns: TurnsPerMemoryExtraction;
+  short_term_size: ShortTermMemorySize;
+  new_items_per_run: NewShortTermItemsPerExtraction;
 }
 export interface KnowledgePreferences {
   embedder_profile: EmbeddingProfile;

@@ -118,7 +118,53 @@ def last_message_at(workspace_path: Path, channel_id: int) -> str:
     return str(row[0] or "") if row else ""
 
 
+# -- memory extraction's bookmark (Hiro Row 1 - Mind B) -----------------------------------------------------------------
+
+# The job table's part for memory extraction (``services/memory/extraction_jobs.py``): a conversation's job has the
+# save's key (:func:`save_purpose`), and the daily sweep its own
+EXTRACTION_PART = "memory_extraction"
+EXTRACTION_WHAT = "Read a conversation for what Hiro knows"
+SWEEP_PURPOSE = "sweep"
+SWEEP_WHAT = "Remove short-term items that are over"
+
+
+def get_read_to(workspace_path: Path, channel_id: int) -> dict[str, Any] | None:
+    """Where memory extraction has read a conversation to, ``{"last_read_id", "last_read_at"}``, or ``None`` when it
+    has never read it. Beside the long-term write's cursor, and apart from it: each moves at its own pace."""
+    ensure_data_db(workspace_path)
+    with opened(str(data_db_path(workspace_path))) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT last_read_id, last_read_at FROM memory_extraction_cursors WHERE channel_id = ?",
+                           (int(channel_id),)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def read_to_in(conn: sqlite3.Connection, channel_id: int, *, last_read_id: str, last_read_at: str) -> None:
+    """Move memory extraction's bookmark, inside the caller's transaction: with the edits it made, so a stop never
+    leaves edits written and their exchanges unread."""
+    conn.execute(
+        """
+        INSERT INTO memory_extraction_cursors (channel_id, last_read_id, last_read_at, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(channel_id) DO UPDATE SET
+            last_read_id = excluded.last_read_id,
+            last_read_at = excluded.last_read_at,
+            updated_at   = excluded.updated_at
+        """,
+        (int(channel_id), str(last_read_id), str(last_read_at), utc_iso(utc_now())),
+    )
+
+
+def set_read_to(workspace_path: Path, channel_id: int, *, last_read_id: str, last_read_at: str) -> None:
+    """Move memory extraction's bookmark by itself (a conversation's first, or past exchanges it gave up on)."""
+    ensure_data_db(workspace_path)
+    with opened(str(data_db_path(workspace_path))) as conn:
+        read_to_in(conn, channel_id, last_read_id=last_read_id, last_read_at=last_read_at)
+        conn.commit()
+
+
 __all__ = [
-    "SAVE_PART", "SAVE_WHAT", "advance_cursor", "channel_of_save", "get_cursor", "last_message_at", "save_purpose",
-    "saves_for_pending",
+    "EXTRACTION_PART", "EXTRACTION_WHAT", "SAVE_PART", "SAVE_WHAT", "SWEEP_PURPOSE", "SWEEP_WHAT", "advance_cursor",
+    "channel_of_save", "get_cursor", "get_read_to", "last_message_at", "read_to_in", "save_purpose",
+    "saves_for_pending", "set_read_to",
 ]

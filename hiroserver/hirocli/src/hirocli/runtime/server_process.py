@@ -442,6 +442,13 @@ async def _main(
 
     scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
                        ending=SKIP, describe=memory_saves.describe(workspace_path))
+    # Memory extraction (Hiro Row 1 - Mind B): exchanges whose AI call fails 3 times are passed over, so the
+    # conversation's later ones are read; its daily sweep removes the short-term items that are over
+    from hirocli.services.memory import extraction_jobs
+
+    scheduler.register(extraction_jobs.PART, agent_manager.memory_extractions.run, label="Memory extraction",
+                       allowed=extraction_jobs.ALLOWED, ending=SKIP, describe=extraction_jobs.describe(workspace_path))
+    await asyncio.to_thread(extraction_jobs.plan_sweep, workspace_path)
     # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
     # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
     from functools import partial

@@ -1,5 +1,5 @@
 """What Hiro's parts did, kept for the Events page (Hiro Row 1 - Mind A): written by the parts as they work, read by
-``domain/mind_events.py``. Three tables of data.db:
+``domain/mind_events.py``. Four tables of data.db:
 
 - ``hub_events``: one row per event the event hub received (a person's message, a due reminder, a reminder check-in,
   any kind it routes): its facts, what the gate did each time it judged it (every rule in order and its answer), where
@@ -7,6 +7,8 @@
   by its sending id: a retry, a review and the parts after the gate add to the same row.
 - ``wake_up_runs``: one row per wake-up the scheduler ran (the wake-up list keeps only what still waits).
 - ``look_rounds``: one row per round of next looks, with what came of each reminder the reminder agent read.
+- ``extraction_runs``: one row per run of memory extraction (Hiro Row 1 - Mind B), with the exchanges it read and
+  each edit it made to what Hiro knows about a person.
 
 **Kept 30 days** (:data:`KEEP_DAYS`): each write removes that table's rows older than that.
 
@@ -164,7 +166,7 @@ def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
-_PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at"}
+_PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at", "extraction_runs": "at"}
 
 
 def _prune(conn: sqlite3.Connection, table: str, now: datetime) -> None:
@@ -315,4 +317,25 @@ def look_round(workspace_path: Path, *, at: datetime, person: str, took_ms: int,
             (stamp(at), person, took_ms, json.dumps(ai) if ai else "", outcome, story_id, json.dumps(items)),
         )
         _prune(conn, "look_rounds", now)
+        conn.commit()
+
+
+# -- extraction_runs ------------------------------------------------------------------------------------------------------
+
+
+def extraction_run(workspace_path: Path, *, at: datetime, user_id: int, character_id: str, person: str,
+                   channel_id: int, took_ms: int, ai: dict[str, Any] | None, outcome: str, story_id: str,
+                   exchanges: list[dict[str, Any]], edits: list[dict[str, Any]]) -> None:
+    """Keep one run of memory extraction: ``exchanges`` are the turns it read (who, when, the words), ``edits`` what
+    became of each edit it returned (``domain/person_memory.py``: its kind, where, what it says now, what it said
+    before, and why when it wasn't applied)."""
+    now = utc_now()
+    with _connect(workspace_path) as conn:
+        conn.execute(
+            "INSERT INTO extraction_runs (at, user_id, character_id, person, channel_id, took_ms, ai, outcome, "
+            "story_id, exchanges, edits) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (stamp(at), int(user_id), character_id, person, int(channel_id), took_ms, json.dumps(ai) if ai else "",
+             outcome, story_id, json.dumps(exchanges, ensure_ascii=False), json.dumps(edits, ensure_ascii=False)),
+        )
+        _prune(conn, "extraction_runs", now)
         conn.commit()

@@ -1,0 +1,156 @@
+"""Memory extraction's AI call (Hiro Row 1 - Mind B): the system's own AI, which reads a conversation's new exchanges
+and returns edits to the two memories Hiro keeps of a person (``domain/person_memory.py``).
+
+One AI call each run, the "Memory extraction" job (``memory.person.profile``, falling back to Hiro's chat profile),
+through the AI gate, with structured output. Its prompt is the owner's (``memory.person.prompt``). It is given the
+person, the character, today's date, About you and short-term memory as they stand (each fact and item with its id),
+and the new exchanges with their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
+
+It writes nothing: what its edits mean for the store is ``person_memory.apply``, called by its job
+(``extraction_jobs.py``). A call that can't be made or an answer that can't be read is an :class:`ExtractionError`
+with words for a person: ``waits`` says the call wasn't made and may be later (no model now, an AI limit used), so
+its job counts no failure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import story
+from pydantic import ValidationError
+
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Group, Item
+from ..ai_ask import structured
+
+log = Logger.get("SVC.MEMORY.EXTRACTION")
+
+JOB = "memory_extraction"
+
+
+@dataclass(frozen=True)
+class Said:
+    """One line of the exchanges read: who said it, when (the house's time) and the words."""
+
+    who: str
+    at: datetime
+    words: str
+
+
+class ExtractionError(Exception):
+    """Memory extraction gave no edits to use: ``words`` say why, for a person; nothing was written. ``waits``: the
+    call wasn't made, and may be later."""
+
+    def __init__(self, words: str, *, waits: bool = False, limit: bool = False) -> None:
+        super().__init__(words)
+        self.words = words
+        self.waits = waits
+        self.limit = limit
+
+
+# Why memory extraction has no model to run now, in words for a person (``services/ai_ask/structured.py``)
+_NO_MODEL = {
+    structured.NO_AI: "Memory extraction is off: this workspace has no AI set up.",
+    structured.NO_PROFILE: "Memory extraction is off: it has no AI profile whose provider is set up.",
+    structured.CANT_BUILD: "Memory extraction is off: its model can't be used.",
+}
+
+
+def _item_line(item: Item) -> str:
+    parts = [f"[{item.id}] {item.kind}", item.weight]
+    if item.own_date:
+        parts.append(f"its own day {item.own_date}")
+    parts.append(f"matters until {item.matters_until}")
+    if item.state == OUTCOME_NOT_KNOWN:
+        parts.append("outcome not known")
+    return "- " + " · ".join(parts) + f": {item.what}"
+
+
+def context_text(*, person: str, character: str, today: datetime, groups: list[Group], items: list[Item],
+                 said: list[Said]) -> str:
+    """What memory extraction is told, besides its prompt: who, the day, the two notes as they stand with their ids,
+    and the new exchanges, dated."""
+    lines = [
+        f"The person: {person}",
+        f"The character: {character}",
+        f"Today: {today.strftime('%A %Y-%m-%d')} (the house's date)",
+        "",
+    ]
+    if groups:
+        lines.append(f"ABOUT {person} (each fact with its id):")
+        for group in groups:
+            lines.append(f"{group.name}")
+            lines += [f"- [{f.id}] {f.fact}" for f in group.facts]
+    else:
+        lines.append(f"ABOUT {person}: nothing yet")
+    lines.append("")
+    if items:
+        lines.append("ON THEIR MIND (each item with its id):")
+        lines += [_item_line(i) for i in items]
+    else:
+        lines.append("ON THEIR MIND: nothing now")
+    lines += ["", "THE NEW EXCHANGES:"]
+    lines += [f"[{s.at.strftime('%a %Y-%m-%d %H:%M')}] {s.who}: {s.words}" for s in said]
+    return "\n".join(lines)
+
+
+def _model(workspace_path: Path) -> tuple[object, str, str]:
+    """The job's model, asked for :class:`Edits` (blocking); ExtractionError when the job has none to run now."""
+    try:
+        return structured.job_model(workspace_path, JOB, Edits, what="memory extraction")
+    except structured.NoJobModel as exc:
+        if exc.why == structured.LIMIT:
+            raise ExtractionError(f"Memory extraction waits: its AI limit is used ({exc.detail}).", waits=True,
+                                  limit=True) from exc
+        raise ExtractionError(_NO_MODEL[exc.why], waits=True) from exc
+
+
+async def ask(workspace_path: Path, *, person: str, character: str, today: datetime, groups: list[Group],
+              items: list[Item], said: list[Said]) -> Edits:
+    """Memory extraction's edits for the exchanges ``said``; ExtractionError when there are none to use (logged
+    here, once)."""
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from ...runtime.preferences_runtime import preferences_runtime_for
+    from ..ai_ask.gate import GateLimitReached
+
+    prompt = preferences_runtime_for(workspace_path).current.memory.person.prompt
+    text = context_text(person=person, character=character, today=today, groups=groups, items=items, said=said)
+    with story.step("memory.extraction", area="MEMORY", line=False, lines=len(said)):
+        try:
+            # Off the loop: resolving reads AI usage for a profile's limits, and building sets a provider client up
+            model, model_id, form = await asyncio.to_thread(_model, workspace_path)
+        except ExtractionError as exc:
+            log.info(f"Memory extraction: nothing read for {person} — {exc.words}")
+            raise
+        started = time.perf_counter()
+        try:
+            result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text + form)])
+            edits = structured.parsed(result, Edits)
+        except GateLimitReached as exc:
+            # Expected: its profile, and every backup, reached its AI limit (each call is checked)
+            log.warning(f"⚠️ Memory extraction: nothing read for {person} — the AI limit is used", model=model_id,
+                        why=exc.why)
+            raise ExtractionError(f"Memory extraction waits: its AI limit is used ({exc.why}).", waits=True,
+                                  limit=True) from exc
+        except (ValueError, ValidationError) as exc:
+            log.warning(f"⚠️ Memory extraction: its answer can't be read — nothing kept for {person}",
+                        model=model_id, error_type=type(exc).__name__,
+                        elapsed_ms=int((time.perf_counter() - started) * 1000))
+            raise ExtractionError("Memory extraction's answer couldn't be read, so nothing was kept.") from exc
+        except Exception as exc:  # the provider failed (a paid call that may have run); logged here, once
+            log.warning(f"⚠️ Memory extraction: its AI call failed — nothing kept for {person}", model=model_id,
+                        error_type=type(exc).__name__, error=str(exc),
+                        elapsed_ms=int((time.perf_counter() - started) * 1000))
+            raise ExtractionError("Memory extraction's AI couldn't be reached, so nothing was kept.") from exc
+    log.info(f"Memory extraction: {len(said)} line(s) read for {person}", model=model_id, facts=len(edits.facts),
+             items=len(edits.items), closed=len(edits.closed_items),
+             elapsed_ms=int((time.perf_counter() - started) * 1000))
+    return edits
+
+
+__all__ = ["JOB", "ExtractionError", "Said", "ask", "context_text"]

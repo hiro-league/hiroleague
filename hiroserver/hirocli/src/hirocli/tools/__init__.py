@@ -141,6 +141,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderFindTool": ".reminders",
     "ReminderListTool": ".reminders",
     "ReminderEditTool": ".reminders",
+    # skills (Hiro Row 1 - Mind B)
+    "SkillReadTool": ".skills",
     # the Events page's reads (Hiro Row 1 - Mind A)
     "MindEventsTool": ".mind_events",
     "MindHeldTool": ".mind_events",
@@ -355,6 +357,7 @@ def all_tools() -> list[Tool]:
         ReminderListTool,
     )
     from .mind_events import MindEventsTool, MindHeldTool, MindLooksTool
+    from .skills import SkillReadTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .people import (
@@ -518,6 +521,7 @@ def all_tools() -> list[Tool]:
         ReminderFindTool(),
         ReminderListTool(),
         ReminderEditTool(),
+        SkillReadTool(),
         MindEventsTool(),
         MindHeldTool(),
         MindLooksTool(),
@@ -693,6 +697,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .extension_state import ExtensionStateTool  # noqa: F401
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
+    from .skills import SkillReadTool  # noqa: F401
     from .reminders import (  # noqa: F401
         ReminderKeepTool,
         ReminderEditTool,

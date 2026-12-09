@@ -297,6 +297,11 @@ PROMPT_DEFAULTS["reminders.agent_prompt"] = DEFAULT_REMINDER_AGENT_PROMPT
 PROMPT_DEFAULTS["reminders.note_prompt"] = DEFAULT_REMINDER_NOTE_PROMPT
 PROMPT_DEFAULTS["reminders.look_prompt"] = DEFAULT_REMINDER_LOOK_PROMPT
 
+# Memory extraction's instructions (Hiro Row 1 - Mind B, ``memory.person.prompt``): how it keeps what Hiro knows about
+# a person and what is on their mind, from their conversations. Registered here for "Restore default" and pruning.
+DEFAULT_PERSON_MEMORY_PROMPT = load_prompt("memory_extraction")
+PROMPT_DEFAULTS["memory.person.prompt"] = DEFAULT_PERSON_MEMORY_PROMPT
+
 
 class PromptProfile(BaseModel):
     """One named prompt in a prompt library (``memory.retrieval.prompts``). A ``locked`` profile is

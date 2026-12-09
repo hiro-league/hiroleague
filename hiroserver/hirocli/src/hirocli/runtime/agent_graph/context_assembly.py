@@ -29,6 +29,9 @@ from hiro_memory.conversation.agent.presentation import RecallRenderOptions, for
 _PRIORITY_NOW = 15
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
+# Mind B: the skills index, then the text of the skill in use. Both change rarely, so they sit before the clock
+_PRIORITY_SKILLS = 13
+_PRIORITY_SKILL_IN_USE = 14
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
@@ -49,6 +52,17 @@ _MEMORY_GROUNDING_INSTRUCTION = (
     "instead of guessing. The conclusion is a hint; keep your own voice."
 )
 _EMPTY_SECTION = "(none for this message)"
+_SKILLS_HEADING = "## Skills"
+_SKILLS_INTRO = (
+    "What you do on purpose, each with when it applies. When one applies, read it in full with skill_read before "
+    "you act on it: it then stays in use and gives the conversation its aim, until you put it down."
+)
+_SKILL_IN_USE_HEADING = "## Skill in use: {name}"
+_SKILL_IN_USE_CLOSING = (
+    "This skill is in use: it gives the conversation its aim, and you need not read it again. Carry on in its "
+    "line, one step at a time, and never overdo it. When the person resists or you have enough, put it down "
+    "(skill_read, naming no skill) and follow the person."
+)
 _CITATION_INSTRUCTION = (
     "When you use the knowledge above, cite the sources inline as [n], matching their rank."
 )
@@ -153,6 +167,23 @@ def tools_block(lines: list[str]) -> ContextBlock | None:
     return ContextBlock(
         source="tools", heading="", body="\n".join(f"- {line}" for line in lines), priority=_PRIORITY_TOOLS
     )
+
+
+def skills_block(lines: list[str]) -> ContextBlock | None:
+    """The skills index (Mind B): one line per skill, with its status for this person; None with no skill."""
+    if not lines:
+        return None
+    body = "\n".join([_SKILLS_INTRO, *(f"- {line}" for line in lines)])
+    return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
+
+
+def skill_in_use_block(name: str, text: str) -> ContextBlock | None:
+    """The text of the skill the conversation has in use (Mind B), in every turn until Hiro puts it down; None
+    with no skill in use."""
+    if not (name and text.strip()):
+        return None
+    return ContextBlock(source="skill_in_use", heading=_SKILL_IN_USE_HEADING.format(name=name),
+                        body=f"{text.strip()}\n\n{_SKILL_IN_USE_CLOSING}", priority=_PRIORITY_SKILL_IN_USE)
 
 
 def knowledge_block(sources: list[Any]) -> ContextBlock:
