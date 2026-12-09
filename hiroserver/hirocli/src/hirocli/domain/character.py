@@ -2,7 +2,7 @@
 
 Dual storage: ``characters`` table (see domain/db.py) holds id, name, is_default,
 folder_path, timestamps. ``<workspace>/characters/<id>/`` holds character.json,
-prompt.md, backstory.md, and an optional photo file.
+prompt.md, backstory.md, reaching_out.md, and an optional photo file.
 
 Phase 1: seed and file I/O. Phase 2: domain CRUD used by tools/character.py.
 
@@ -62,6 +62,8 @@ _PACKAGED_HIRO_DIR = _HIROCLI_ROOT / "characters" / DEFAULT_CHARACTER_ID
 CHARACTER_JSON_NAME = "character.json"
 PROMPT_MD_NAME = "prompt.md"
 BACKSTORY_MD_NAME = "backstory.md"
+# How the character starts a conversation by itself (Hiro Row 1 - Mind B): only the initiation turn is given it
+REACHING_OUT_MD_NAME = "reaching_out.md"
 
 # Default system prompt text for new workspaces (seeded into default character prompt.md).
 # The trailing space after "Hiro." matches the bundled characters/hiro/prompt.md.
@@ -90,11 +92,12 @@ class Character(BaseModel):
     extras: dict[str, Any] = Field(default_factory=dict)
     prompt: str = ""
     backstory: str = ""
+    reaching_out: str = ""
     has_photo: bool = False
     photo_filename: str | None = None
 
     def json_payload(self) -> dict[str, Any]:
-        """Serialize fields stored in character.json (not prompt/backstory/photo)."""
+        """Serialize fields stored in character.json (not the three texts or the photo)."""
         return {
             "id": self.id,
             "name": self.name,
@@ -126,7 +129,7 @@ def _detect_photo(char_dir: Path) -> tuple[bool, str | None]:
 
 
 def load_character_from_disk(workspace_path: Path, character_id: str) -> Character:
-    """Load character.json, prompt.md, backstory.md, and photo metadata from disk."""
+    """Load character.json, the three texts (prompt.md, backstory.md, reaching_out.md), and photo metadata from disk."""
     cdir = character_dir(workspace_path, character_id)
     json_path = cdir / CHARACTER_JSON_NAME
     if not json_path.is_file():
@@ -141,6 +144,8 @@ def load_character_from_disk(workspace_path: Path, character_id: str) -> Charact
     back_path = cdir / BACKSTORY_MD_NAME
     prompt = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
     backstory = back_path.read_text(encoding="utf-8") if back_path.is_file() else ""
+    reach_path = cdir / REACHING_OUT_MD_NAME
+    reaching_out = reach_path.read_text(encoding="utf-8") if reach_path.is_file() else ""
 
     return Character(
         id=str(raw.get("id", character_id)),
@@ -152,6 +157,7 @@ def load_character_from_disk(workspace_path: Path, character_id: str) -> Charact
         extras=dict(raw.get("extras") or {}),
         prompt=prompt,
         backstory=backstory,
+        reaching_out=reaching_out,
         has_photo=has_photo,
         photo_filename=photo_name,
     )
@@ -165,13 +171,14 @@ def _str_list(value: Any) -> list[str]:
 
 
 def save_character_to_disk(workspace_path: Path, character: Character) -> None:
-    """Write character.json, prompt.md, and backstory.md, each saved safely (hiro_commons.files: a power cut leaves the
+    """Write character.json and the three texts, each saved safely (hiro_commons.files: a power cut leaves the
     old file whole; a fix, Ground B: a torn Hiro file stopped the core). Does not remove or replace photo."""
     cdir = character_dir(workspace_path, character.id)
     cdir.mkdir(parents=True, exist_ok=True)
     files.write_text(cdir / CHARACTER_JSON_NAME, json.dumps(character.json_payload(), indent=2) + "\n")
     files.write_text(cdir / PROMPT_MD_NAME, character.prompt)
     files.write_text(cdir / BACKSTORY_MD_NAME, character.backstory)
+    files.write_text(cdir / REACHING_OUT_MD_NAME, character.reaching_out)
 
 
 def list_character_dirs(workspace_path: Path) -> list[str]:
@@ -389,6 +396,7 @@ def get_character_detail(workspace_path: Path, character_id: str) -> dict[str, A
         "folder_path": row["folder_path"],
         "prompt": ch.prompt,
         "backstory": ch.backstory,
+        "reaching_out": ch.reaching_out,
         "ai_profiles": list(ch.ai_profiles),
         "voice_profiles": list(ch.voice_profiles),
         "emotions_enabled": ch.emotions_enabled,
@@ -455,6 +463,7 @@ def create_character(
     description: str = "",
     prompt: str | None = None,
     backstory: str = "",
+    reaching_out: str = "",
     ai_profiles: list[str] | None = None,
     voice_profiles: list[str] | None = None,
     emotions_enabled: bool = False,
@@ -472,6 +481,7 @@ def create_character(
         description=description,
         prompt=prompt_text,
         backstory=backstory,
+        reaching_out=reaching_out,
         ai_profiles=list(ai_profiles or []),
         voice_profiles=list(voice_profiles or []),
         emotions_enabled=emotions_enabled,
@@ -502,6 +512,7 @@ def update_character(
     description: str | None = None,
     prompt: str | None = None,
     backstory: str | None = None,
+    reaching_out: str | None = None,
     ai_profiles: list[str] | None = None,
     voice_profiles: list[str] | None = None,
     emotions_enabled: bool | None = None,
@@ -519,6 +530,8 @@ def update_character(
         ch.prompt = prompt
     if backstory is not None:
         ch.backstory = backstory
+    if reaching_out is not None:
+        ch.reaching_out = reaching_out
     if ai_profiles is not None:
         ch.ai_profiles = list(ai_profiles)
     if voice_profiles is not None:

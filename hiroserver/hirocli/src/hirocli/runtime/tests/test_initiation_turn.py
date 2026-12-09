@@ -73,6 +73,10 @@ class RecordingChatModel(ScriptedChatModel):
         return super()._generate(messages, stop, run_manager, **kwargs)
 
 
+# The character's own text on how it starts a conversation
+REACHING_OUT = "Write first the way a close friend does, and never ask twice."
+
+
 def _decision(**fields: Any) -> AIMessage:
     return ai_text(json.dumps(fields))
 
@@ -126,6 +130,7 @@ def _state(ws: Path, *, offered: tuple[str, ...] = ("skill_read",)) -> dict[str,
         "max_tool_rounds": 5,
         "tool_rounds": 0,
         "routing_metadata": {"person_name": "Misho"},
+        "reaching_out": REACHING_OUT,
         "errors": [],
         "messages": [],
     }
@@ -171,14 +176,19 @@ async def test_the_turn_opens_on_its_instruction_and_is_shown_its_last_starts_an
     assert isinstance(opening, HumanMessage)
     instruction = load_preferences(ws).initiation.prompt.strip()
     assert instruction in opening.content and "Answer with JSON only" in opening.content
-    assert '"How was the dinner?" · answered' in opening.content
+    # Its last starts, each with where it was going, and how the character reaches out
+    assert '"How was the dinner?" · to: Ask about the dinner · answered' in opening.content
+    assert f"## How you reach out\n{REACHING_OUT}" in opening.content
+    # The start in the history carries where it was going too, as the turn that answers it reads it
+    assert any("— to: Ask about the dinner]" in str(m.content) for m in sent[1:-1])
     assert '"Good luck tomorrow" · no answer' in opening.content
     assert "## Knowledge" not in opening.content and "## Memories" not in opening.content
     # The decision, and what the turn was shown, for the wake's record
     assert final["decision"] == {"speak": False, "reason": "The last one has no answer yet", "message": "",
                                  "intent": "", "why_now": "", "worth_hours": 0, "skill": ""}
-    assert [(s["words"], s["answered"]) for s in final["way_in_shown"]["starts"]] == [
-        ("How was the dinner?", True), ("Good luck tomorrow", False)]
+    assert [(s["words"], s["intent"], s["answered"]) for s in final["way_in_shown"]["starts"]] == [
+        ("How was the dinner?", "Ask about the dinner", True), ("Good luck tomorrow", "", False)]
+    assert final["way_in_shown"]["reaching_out"] == REACHING_OUT
     assert [(r["user"], r["words"]) for r in final["way_in_shown"]["recent"]] == [
         (False, "How was the dinner?"), (True, "Lovely, thanks"), (False, "Good luck tomorrow")]
     assert final["turn_shown"]["last_talked"] and final["turn_shown"]["about"] == []
@@ -268,20 +278,23 @@ def test_the_last_starts_are_the_newest_few() -> None:
 
 
 class _Compiled:
-    """The turn's graph, standing in: keeps what it was run with and under, and answers the scripted final state."""
+    """The turn's graph, standing in: keeps what it was run with and under, and gives the scripted final state,
+    after ``before`` (the state a step left on the way) when it has one."""
 
-    def __init__(self, final: Any) -> None:
+    def __init__(self, final: Any, *, before: dict[str, Any] | None = None) -> None:
         self.final = final
+        self.before = before
         self.ran: dict[str, Any] = {}
 
-    async def ainvoke(self, state: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    async def astream(self, state: dict[str, Any], config: dict[str, Any], stream_mode: str = "") -> Any:
+        assert stream_mode == "values"
         self.ran = {"state": state, "config": config, "spender": current_spender(), "person": usage_person.get(),
                     "acting": rights.current(), "clock": backups.clock.get()}
+        if self.before is not None:
+            yield self.before
         if isinstance(self.final, BaseException):
             raise self.final
-        if callable(self.final):
-            return await self.final()
-        return self.final
+        yield await self.final() if callable(self.final) else self.final
 
 
 FINAL = {
@@ -308,7 +321,8 @@ def _manager(ws: Path, monkeypatch: pytest.MonkeyPatch, compiled: _Compiled, *, 
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=None, enqueue_outbound=None))
     mgr._graph = SimpleNamespace(services=SimpleNamespace(ledger_sink=sink))
     monkeypatch.setattr(mgr, "_current_preferences", lambda: prefs)
-    monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(ai_profiles=[], name="Hiro"))
+    monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(
+        ai_profiles=[], name="Hiro", reaching_out=REACHING_OUT))
     monkeypatch.setattr(mgr, "_compile_initiation", lambda resolved, prompt: compiled)
     monkeypatch.setattr(am, "tools_offered", lambda *a: ["echo_tool", "skill_read"])  # every always-on tool of theirs
     monkeypatch.setattr("hirocli.domain.preferences.resolve_job_model", lambda *a, **k: ResolvedModel(
@@ -341,6 +355,7 @@ async def test_the_manager_runs_the_turn_under_the_persons_rights_and_clock_with
     # Of the tools a turn of this person is offered, the one that reads a skill, and nobody's message
     assert ran["state"]["tools_offered"] == ["skill_read"] and ran["state"]["inbound_id"] == ""
     assert ran["state"]["chat_channel_id"] == ask.channel_id and ran["state"]["data_user_id"] == ask.user_id
+    assert ran["state"]["reaching_out"] == REACHING_OUT  # the character's own text, for the way in
     # As a reply runs: the person's rights, the turn's clock, its run in the ledger
     assert ran["acting"].owner is True and ran["acting"].name == "Misho" and ran["clock"] is not None
     assert ran["config"]["configurable"]["run_id"] == f"wake-{ask.wake_id}"
@@ -365,6 +380,18 @@ async def test_a_turn_whose_ai_fails_is_one_warning_and_no_decision(ws: Path, mo
     warned = [r for r in caplog.records if r.name == "AGENT" and "Initiation" in r.getMessage()]
     assert len(warned) == 1 and (getattr(warned[0], ATTRIBUTES, {}) or {}).get("error_type") == "RuntimeError"
     assert _runs(sink)[0]["status"] == "failed"
+    assert failed.value.shown == {}  # it stopped before it was shown anything
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_fails_after_its_context_keeps_what_it_was_shown(ws: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = {k: FINAL[k] for k in ("turn_shown", "way_in_shown")}  # the state its context step left
+    mgr, _ = _manager(ws, monkeypatch, _Compiled(RuntimeError("the provider is down"), before=shown))
+    with pytest.raises(InitiationError) as failed:
+        await mgr.initiation_turn(_ask(ws))
+    assert failed.value.shown["about"] == [{"group": "Work", "facts": ["He is a teacher"]}]
+    assert [(r["who"], r["words"]) for r in failed.value.shown["recent"]] == [("Misho", "Hi"), ("Hiro", "Hello")]
 
 
 @pytest.mark.asyncio

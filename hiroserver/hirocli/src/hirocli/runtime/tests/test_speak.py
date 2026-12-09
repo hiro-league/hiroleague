@@ -135,7 +135,7 @@ def test_mind_bs_stamp_reaches_the_turn_that_answers(workspace: Path) -> None:
                       emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("fine", conversation_id, "m-1")))
     history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
-    assert "— the test was today]" in str(history[0].content)
+    assert "— to: check in]" in str(history[0].content)
 
 
 def test_what_the_house_says_is_left_out_and_the_persons_message_stays(workspace: Path) -> None:

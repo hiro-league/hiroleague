@@ -68,9 +68,11 @@ def _wake_and_run(path: Path) -> None:
         ended=mind_records.WAKE_QUIET, words="stayed quiet",
         gate={"at": mind_records.stamp(now), "verdict": "pass", "until": "", "story_id": "", "checks": [
             {"rule": "quiet_hours", "label": "Quiet hours", "answer": "next", "words": "Outside quiet hours"}]},
-        shown={"last_talked": mind_records.stamp(now), "about": [{"group": "Work", "facts": ["his own software"]}],
+        shown={"reaching_out": "Never ask twice.", "last_talked": mind_records.stamp(now),
+               "about": [{"group": "Work", "facts": ["his own software"]}],
                "mind": ["an interview on Thursday"], "skills": ["- About you: 2 asked"],
-               "starts": [{"at": mind_records.stamp(now), "words": "How was dinner?", "answered": True}],
+               "starts": [{"at": mind_records.stamp(now), "words": "How was dinner?", "intent": "Ask about the dinner",
+                           "answered": True}],
                "recent": [{"who": "Misho", "at": mind_records.stamp(now), "words": "Good night"}]},
         decision={"speak": False, "skill": "", "intent": "", "why_now": "", "reason": "We talked an hour ago"},
         took_ms=800, story_id="s" * 32))
@@ -88,6 +90,9 @@ def test_the_wakes_and_the_extraction_runs_answer_their_shape(client: TestClient
     assert (wake["person"], wake["ended"], wake["every"]) == ("Misho", "quiet", "Every hour")
     assert wake["gate"]["checks"][0]["label"] == "Quiet hours" and wake["decision"]["reason"] == "We talked an hour ago"
     assert wake["shown"]["about"] == [{"group": "Work", "facts": ["his own software"]}]
+    # What only a wake is shown reaches the page: how the character reaches out, and where each start was going
+    assert wake["shown"]["reaching_out"] == "Never ask twice."
+    assert wake["shown"]["starts"][0]["intent"] == "Ask about the dinner"
     assert wake["message"] is None and wake["answer"] is None and wake["note"] == {"verdict": "", "words": ""}
     [run] = client.get("/api/mind/extraction-runs").json()["runs"]
     assert run["edits"][0]["what"] == "gave up running" and run["given"]["about"][0]["group"] == "Work"

@@ -156,6 +156,7 @@ class StartOut(BaseModel):
     at: str
     words: str
     answered: bool
+    intent: str = ""  # where Hiro was going with it ("" on a wake kept before it was shown)
 
 
 class SaidOut(BaseModel):
@@ -168,6 +169,7 @@ class WakeShownOut(BaseModel):
     """What the initiation turn was shown."""
 
     last_talked: str
+    reaching_out: str = ""  # the character's own text on how it reaches out ("" for none)
     about: list[GroupFactsOut]
     mind: list[str]
     skills: list[str]

@@ -42,6 +42,7 @@ describe('formFromCharacter', () => {
       description: 'desc',
       prompt: 'p',
       backstory: 'b',
+      reaching_out: 'r',
       ai_profiles: ['hiro-chat', 'claude-backup'],
       voice_profiles: ['hiro-voice'],
       emotions_enabled: true,
@@ -53,6 +54,7 @@ describe('formFromCharacter', () => {
     expect(f.voice_profiles).toEqual(['hiro-voice']);
     expect(f.extras_json).toBe('{\n  "theme": "dark"\n}');
     expect(f.emotions_enabled).toBe(true);
+    expect(f.reaching_out).toBe('r');
   });
 
   it('coerces missing/invalid lists to safe defaults', () => {

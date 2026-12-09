@@ -50,21 +50,28 @@ class Answer:
 
 class InitiationError(Exception):
     """The initiation turn gave no decision to use: ``words`` say why, for a person; nothing is sent. ``waits``: the
-    turn's AI wasn't called, and may be later; ``limit``: because an AI limit is used."""
+    turn's AI wasn't called, and may be later; ``limit``: because an AI limit is used. ``shown``: what the turn had
+    been shown when it stopped, as the wake's record keeps it ({} for a turn that never began)."""
 
-    def __init__(self, words: str, *, waits: bool = False, limit: bool = False) -> None:
+    def __init__(self, words: str, *, waits: bool = False, limit: bool = False,
+                 shown: dict[str, Any] | None = None) -> None:
         super().__init__(words)
         self.words = words
         self.waits = waits
         self.limit = limit
+        self.shown = dict(shown or {})
 
 
 def record_of(state: dict[str, Any], *, person: str, character: str) -> dict[str, Any]:
     """What the turn was shown, as the wake's record keeps it for the owner, from the turn's final state: what its
-    context showed of the person and the skills, and what its way in read of the conversation. Pure."""
+    context showed of the person and the skills, and what its way in read of the character and the conversation.
+    {} for a turn that stopped before it was shown anything. Pure."""
     shown = state.get("turn_shown") or {}
     way_in = state.get("way_in_shown") or {}
+    if not shown and not way_in:
+        return {}
     return {
+        "reaching_out": str(way_in.get("reaching_out") or ""),
         "last_talked": str(shown.get("last_talked") or ""),
         "about": list(shown.get("about") or []),
         "mind": list(shown.get("mind") or []),

@@ -94,11 +94,13 @@ export type SaidData = { who: string; at: string; words: string };
 
 /** What the initiation turn was shown. */
 export type WakeShownData = {
+  /** The character's own text on how it reaches out (absent on a wake kept before it was given). */
+  reaching_out?: string;
   last_talked: string;
   about: GroupFactsData[];
   mind: string[];
   skills: string[];
-  starts: { at: string; words: string; answered: boolean }[];
+  starts: { at: string; words: string; intent?: string; answered: boolean }[];
   recent: SaidData[];
 };
 

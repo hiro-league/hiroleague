@@ -294,6 +294,9 @@ class Initiation:
                 rec.ai = mind_records.ai_of(calls)
                 rec.ended = mind_records.WAKE_NOT_RUN if exc.waits else mind_records.WAKE_FAILED
                 rec.words = f"{'not run' if exc.waits else 'failed'}: {exc.words}"
+                # A fix: a turn that failed after it was shown its context keeps that on the wake's record, so the
+                # owner sees what it had when it stopped
+                rec.shown = exc.shown or None
                 return
         rec.ai = mind_records.ai_of(calls)
         decision, skill = answer.decision, answer.skill

@@ -177,6 +177,9 @@ class GraphState(TypedDict, total=False):
     # The blocks the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's last starts);
     # none for a person's message
     way_in_blocks: list[dict[str, Any]]
+    # The character's own text on how it starts a conversation ("" for none): the initiation turn's way in makes it
+    # a block. Set by the wake's run; a reply has none.
+    reaching_out: str
 
     # --- The initiation turn (Mind B: the graph of Hiro's own wake) ---
     # What compose_context showed of the person and the skills, kept for the wake's record (never in a reply)

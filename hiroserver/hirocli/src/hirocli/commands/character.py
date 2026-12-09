@@ -69,7 +69,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
             None, "--workspace", "-W", help="Workspace name (default: registry default)."
         ),
     ) -> None:
-        """Show one character (including prompt and backstory)."""
+        """Show one character (including its prompt, backstory and reaching-out text)."""
         from ..tools.character import CharacterGetTool
 
         try:
@@ -94,6 +94,8 @@ def register(character_app: typer.Typer, console: Console) -> None:
         console.print(ch.get("prompt") or "—")
         console.print("[dim]backstory[/dim]")
         console.print(ch.get("backstory") or "—")
+        console.print("[dim]reaching out[/dim]")
+        console.print(ch.get("reaching_out") or "—")
 
     @character_app.command("create")
     def character_create(
@@ -105,6 +107,9 @@ def register(character_app: typer.Typer, console: Console) -> None:
         description: Optional[str] = typer.Option(None, "--description", "-d"),
         prompt: Optional[str] = typer.Option(None, "--prompt", "-p", help="System prompt text."),
         backstory: Optional[str] = typer.Option(None, "--backstory", "-b"),
+        reaching_out: Optional[str] = typer.Option(
+            None, "--reaching-out", help="How the character starts a conversation by itself.",
+        ),
         ai_profiles_json: Optional[str] = typer.Option(
             None, "--ai-profiles-json", help='JSON array of AI profile ids in order, e.g. ["hiro-chat"]',
         ),
@@ -129,6 +134,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
                 description=description,
                 prompt=prompt,
                 backstory=backstory,
+                reaching_out=reaching_out,
                 ai_profiles_json=ai_profiles_json,
                 voice_profiles_json=voice_profiles_json,
                 emotions_enabled=emotions,
@@ -152,6 +158,9 @@ def register(character_app: typer.Typer, console: Console) -> None:
         description: Optional[str] = typer.Option(None, "--description", "-d"),
         prompt: Optional[str] = typer.Option(None, "--prompt", "-p"),
         backstory: Optional[str] = typer.Option(None, "--backstory", "-b"),
+        reaching_out: Optional[str] = typer.Option(
+            None, "--reaching-out", help="How the character starts a conversation by itself.",
+        ),
         ai_profiles_json: Optional[str] = typer.Option(
             None, "--ai-profiles-json", help="JSON array of AI profile ids ([] = Hiro's chat profile)."
         ),
@@ -173,6 +182,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
                 description,
                 prompt,
                 backstory,
+                reaching_out,
                 ai_profiles_json,
                 voice_profiles_json,
                 emotions,
@@ -191,6 +201,7 @@ def register(character_app: typer.Typer, console: Console) -> None:
                 description=description,
                 prompt=prompt,
                 backstory=backstory,
+                reaching_out=reaching_out,
                 ai_profiles_json=ai_profiles_json,
                 voice_profiles_json=voice_profiles_json,
                 emotions_enabled=emotions,

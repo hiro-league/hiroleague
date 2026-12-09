@@ -153,7 +153,7 @@
             <h4 class={GROUP_HEAD}>Last starts</h4>
             <div class={GROUP_BODY}>
               {#each s.starts as t, i (i)}
-                <p class="text-sm">{dateTime(t.at, { now })}: "{t.text}" <span class="text-muted-foreground">· {t.answered ? 'Answered' : 'No answer'}</span></p>
+                <p class="text-sm">{dateTime(t.at, { now })}: "{t.text}" <span class="text-muted-foreground">{t.intent ? `· To: ${t.intent} ` : ''}· {t.answered ? 'Answered' : 'No answer'}</span></p>
               {:else}
                 <span class="text-sm text-muted-foreground">None</span>
               {/each}
@@ -161,6 +161,12 @@
           </section>
         </div>
       </div>
+      {#if s.reachingOut}
+        <section class="grid gap-1.5">
+          <h4 class={GROUP_HEAD}>How {w.character || 'the character'} reaches out</h4>
+          <p class={cn(GROUP_BODY, 'whitespace-pre-wrap text-sm text-muted-foreground')}>{s.reachingOut}</p>
+        </section>
+      {/if}
       <section class="grid gap-1.5">
         <h4 class={GROUP_HEAD}>Last messages</h4>
         <ol class={GROUP_BODY}>

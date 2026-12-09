@@ -14,6 +14,8 @@ export type CharacterRow = {
 export type CharacterDetail = CharacterRow & {
   prompt?: string | null;
   backstory?: string | null;
+  /** How the character starts a conversation by itself: only the initiation turn is given it. */
+  reaching_out?: string | null;
   /** Phase 7b step 5: `ai.profiles` ids in order (the first that can answer asks); [] = Hiro's chat
    *  profile. Replaced llm_models + tuning_profile. */
   ai_profiles?: string[];
@@ -30,6 +32,7 @@ export type CharacterSaveBody = {
   description: string;
   prompt: string | null;
   backstory: string;
+  reaching_out: string;
   /** JSON array of AI profile ids; on update "" leaves the list unchanged, "[]" clears it. */
   ai_profiles_json: string;
   /** JSON array of voice profile ids; on update "" leaves the list unchanged, "[]" clears it. */

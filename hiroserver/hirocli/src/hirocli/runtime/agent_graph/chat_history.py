@@ -151,10 +151,12 @@ def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset()) 
         label = label_of(meta)
         if label:
             when = _when(str(row.get("created_at") or ""))
-            # Mind B's stamp reaches the turn that answers: why Hiro started it, beside its label
+            # Mind B's stamp reaches the turn that answers, and the next wake: where Hiro was going with a message
+            # it started (its intent), beside its label. Why it chose that moment is the owner's to read, on the
+            # wake's record: a fix, the turn was shown that instead.
             stamp = said_of(meta).get("stamp") or {}
-            why = str(stamp.get("why") or "") if isinstance(stamp, dict) else ""
-            body = f"[{label}{', ' + when if when else ''}{' — ' + why if why else ''}] {body}"
+            intent = str(stamp.get("intent") or "") if isinstance(stamp, dict) else ""
+            body = f"[{label}{', ' + when if when else ''}{' — to: ' + intent if intent else ''}] {body}"
         lines = tools_of.pop(str(meta.get("in_reply_to") or ""), [])
         out.append(AIMessage(content="\n".join([*lines, body])))
     return out

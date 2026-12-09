@@ -259,6 +259,17 @@ def test_a_turn_that_failed_sends_nothing_and_the_wake_is_kept_failed(ws: Path, 
     assert route.events == []
     [kept] = _kept(ws)
     assert kept["ended"] == "failed" and kept["words"].startswith("failed: ") and kept["character"] == "Hiro"
+    assert kept["shown"] is None  # it failed before it was shown anything
+
+
+def test_a_turn_that_failed_after_its_context_keeps_what_it_was_shown(ws: Path, model: _FakeTurn) -> None:
+    shown = {**NOTHING_SHOWN, "mind": ["Interview on Thursday"]}
+    model.answers.append(InitiationError("The initiation turn's AI couldn't be reached, so nothing was sent.",
+                                         shown=shown))
+    part, _ = _part(ws, model)
+    _wake(ws, part)
+    [kept] = _kept(ws)
+    assert kept["ended"] == "failed" and kept["shown"]["mind"] == ["Interview on Thursday"]
 
 
 def test_a_turn_that_waits_leaves_the_wake_not_run(ws: Path, model: _FakeTurn) -> None:
@@ -352,6 +363,49 @@ def test_a_message_the_gate_holds_at_sending_shows_the_rule_that_holds_it(ws: Pa
     kept = _kept(ws)[0]
     assert kept["ended"] == "message_held" and kept["words"] == "started a conversation: held at the gate"
     assert kept["message"]["held"]["rule"] == "Quiet hours" and kept["message"]["held"]["until"]
+
+
+def test_switched_off_a_start_the_gate_held_is_dropped_at_its_review(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.domain import held_events
+
+    limits = [OPEN]
+
+    async def then_quiet_hours(_ask: Ask) -> Answer:
+        limits[0] = _quiet_now()
+        return Answer(decision=_speak(), character="Hiro", shown=dict(NOTHING_SHOWN))
+
+    gate = PermissionGate(ws, lambda: limits[0])
+    hub = EventHub(gate=gate, workspace_path=ws)
+    route = _Route()
+    hub.route(DELIVERY, route)
+    prefs = load_preferences(ws)
+    part = Initiation(ws, hub, gate, lambda: prefs, then_quiet_hours)
+    settled: list[tuple[str, str]] = []
+
+    async def told(_event: Event, what: str, words: str) -> None:
+        settled.append((what, words))
+
+    hub.on_settled(HIRO_WANTS_TO_TALK.name, told)
+    _wake(ws, part)
+    assert len(held_events.held(ws)) == 1
+    # The owner switches initiation off, the quiet hours end, and the review comes
+    monkeypatch.setattr("hirocli.runtime.preferences_runtime.switched_off", lambda _path, feature: feature == "initiation")
+    limits[0] = OPEN
+    held_events.review_now(ws)
+    asyncio.run(hub.review("review"))
+    assert route.events == [] and held_events.held(ws) == []  # nothing Hiro started is sent
+    assert settled == [("dropped", "Initiation is switched off")]
+
+
+def test_switched_off_an_event_of_the_feature_is_dropped_on_arrival(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hirocli.runtime.preferences_runtime.switched_off", lambda _path, feature: feature == "initiation")
+    hub = EventHub(gate=PermissionGate(ws, lambda: OPEN), workspace_path=ws)
+    route = _Route()
+    hub.route(DELIVERY, route)
+    event = wakes.start_event(person_id="", user_id=get_default_user_id(ws), decision=_speak(), skill=None,
+                              sending_id="start:1:x", now=utc_now())
+    outcome = asyncio.run(hub.receive(event))
+    assert outcome.what == "dropped" and outcome.words == "Initiation is switched off" and route.events == []
 
 
 # -- the owner's note --------------------------------------------------------------------------------------------------

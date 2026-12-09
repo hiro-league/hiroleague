@@ -84,6 +84,12 @@
             <MarkdownPreview markdown={selected.backstory} compact />
           </div>
         </div>
+        <div>
+          <SectionLabel>Reaching out</SectionLabel>
+          <div class="mt-1 rounded-md border bg-background/45 p-3 text-sm">
+            <MarkdownPreview markdown={selected.reaching_out} compact />
+          </div>
+        </div>
         <div class="grid gap-3 md:grid-cols-2">
           <!-- Phase 7b step 5: the character's AI / voice profiles, in order (were its model lists). -->
           <div>

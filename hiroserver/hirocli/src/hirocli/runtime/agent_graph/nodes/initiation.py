@@ -6,7 +6,8 @@ a good moment to say something. Everything between these two steps is the reply'
 
 - ``wake_in`` — the way in. Nobody wrote, so the turn opens on its own instruction (``initiation.prompt``) where a
   reply opens on the person's words, with the answer's form. It reads the conversation once for what only a wake is
-  shown, Hiro's last starts with how each was received, and hands them to the context as a block.
+  shown, Hiro's last starts with where each was going and whether it was answered, and hands them to the context as
+  a block, with the character's own text on how it reaches out when it has one.
 - ``decide`` — the ending. The model's last words are read as a :class:`Decision`: speak, with the one message and
   where it is going, or stay quiet with the reason. The skill the turn followed is the one it read with
   ``skill_read`` in this turn, never one it only names.
@@ -51,8 +52,11 @@ STARTS_SHOWN = 5
 RECENT_KEPT = 8
 
 _STARTS_HEADING = "## Your last starts"
-_STARTS_INTRO = "The conversations you started lately, and whether each got an answer."
-# After the block every turn is shown (the clock, the person's two memories)
+_STARTS_INTRO = "The conversations you started lately: where you were going with each, and whether it got an answer."
+_REACHING_OUT_HEADING = "## How you reach out"
+# After the block every turn is shown (the clock, the person's two memories): how the character reaches out, which
+# changes rarely, then its last starts
+_PRIORITY_REACHING_OUT = 17
 _PRIORITY_STARTS = 18
 
 
@@ -105,9 +109,20 @@ def starts_block(starts: list[Start]) -> ContextBlock | None:
     """Hiro's last starts as the turn reads them; None with no start. Pure."""
     if not starts:
         return None
-    lines = [f"- {dated_datetime(s.at)}: \"{s.words}\" · {'answered' if s.answered else 'no answer'}" for s in starts]
+    lines = [f"- {dated_datetime(s.at)}: \"{s.words}\"{' · to: ' + s.intent if s.intent else ''} · "
+             f"{'answered' if s.answered else 'no answer'}" for s in starts]
     return ContextBlock(source="last_starts", heading=_STARTS_HEADING, body="\n".join([_STARTS_INTRO, *lines]),
                         priority=_PRIORITY_STARTS)
+
+
+def reaching_out_block(text: str) -> ContextBlock | None:
+    """The character's own text on how it starts a conversation, as the turn reads it; None when it has none.
+    Pure."""
+    text = text.strip()
+    if not text:
+        return None
+    return ContextBlock(source="reaching_out", heading=_REACHING_OUT_HEADING, body=text,
+                        priority=_PRIORITY_REACHING_OUT)
 
 
 def read_decision(text: str) -> Decision:
@@ -156,20 +171,24 @@ class InitiationNodes(NodeGroup):
 
     @graph_logged(captures={"decision"}, on_error="raise")
     async def wake_in_node(self, state: GraphState) -> dict[str, Any]:
-        """The wake's way in: the instruction that opens the turn, and Hiro's last starts for its context."""
+        """The wake's way in: the instruction that opens the turn, and what only a wake is shown, for its context:
+        how the character reaches out, and Hiro's last starts."""
         channel_id = int(state.get("chat_channel_id") or 0)
         starts, recent = await asyncio.to_thread(_conversation, Path(self.services.workspace_path), channel_id,
                                                  self.prefs.history_window())
         instruction = str(getattr(getattr(self.prefs.current, "initiation", None), "prompt", "") or "").strip()
-        block = starts_block(starts)
+        reaching_out = str(state.get("reaching_out") or "").strip()
+        blocks = [b for b in (reaching_out_block(reaching_out), starts_block(starts)) if b is not None]
         observe(input=f"wake · last messages: {len(recent)}", decision=("woke", "ok"),
                 output=f"last starts: {len(starts)} · instruction chars={len(instruction)}")
         return {
             # Where a reply has the person's words: the turn's own instruction, with the form of its answer
             "user_text": f"{instruction}\n\n{form_of(Decision)}",
-            "way_in_blocks": [vars(block)] if block is not None else [],
+            "way_in_blocks": [vars(b) for b in blocks],
             "way_in_shown": {
-                "starts": [{"at": s.at.isoformat(), "words": s.words, "answered": s.answered} for s in starts],
+                "reaching_out": reaching_out,
+                "starts": [{"at": s.at.isoformat(), "words": s.words, "intent": s.intent, "answered": s.answered}
+                           for s in starts],
                 "recent": recent,
             },
         }

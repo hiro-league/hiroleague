@@ -119,6 +119,9 @@ class EventKind:
     wording: bool
     shown: str = ""
     says: str = ""  # a route that speaks: the kind of message it says (runtime/speak.py)
+    # The feature the owner switches as a whole (domain/features.py) that this kind's events are part of: while it is
+    # off the hub drops them, a held one too ("" = part of none)
+    feature: str = ""
 
     def __post_init__(self) -> None:
         if self.chosen_by not in _CHOSEN_BY:
@@ -154,7 +157,7 @@ PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE
 # Hiro wants to talk (Hiro Row 1 - Mind B): the first message the initiation turn wrote when it woke for a person.
 # Hiro chose its moment and nobody asked for it, so it is always held to the limits; it arrives written, with its stamp
 HIRO_WANTS_TO_TALK = EventKind("hiro_wants_to_talk", "a conversation Hiro starts", DELIVERY, CHOSEN_BY_HIRO,
-                               wording=False, shown="Hiro wants to talk", says="started")
+                               wording=False, shown="Hiro wants to talk", says="started", feature="initiation")
 
 KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE, HIRO_WANTS_TO_TALK)
 
@@ -238,9 +241,27 @@ class EventHub:
             raise EventNotRouted(f"{event.kind}: {why}")
         return kind, handler
 
-    async def _judge(self, event: Event, now: datetime) -> Verdict | None:
-        """The gate's verdict (None with no gate). On the loop while the rules read only the event's facts; off it
-        once one needs what Hiro started today."""
+    async def _switched_off(self, kind: EventKind) -> Verdict | None:
+        """The answer for an event of a feature the owner switched off as a whole: dropped, before any rule of the
+        gate is read (None otherwise). Off the loop: the switch is in the settings. A fix: a start the gate held
+        was still sent at its review after initiation was switched off."""
+        if not kind.feature or self._path is None:
+            return None
+        from ..domain.features import FEATURES
+        from .permission_gate import DROP, RuleCheck, Verdict
+        from .preferences_runtime import switched_off
+
+        if not await asyncio.to_thread(switched_off, self._path, kind.feature):
+            return None
+        words = f"{FEATURES[kind.feature].label} is switched off"
+        return Verdict(DROP, "switched_off", words, checks=(RuleCheck("switched_off", "Switched off", DROP, words),))
+
+    async def _judge(self, event: Event, kind: EventKind, now: datetime) -> Verdict | None:
+        """The gate's verdict (None with no gate), after the owner's switch for the kind's feature. On the loop while
+        the rules read only the event's facts; off it once one needs what Hiro started today."""
+        off = await self._switched_off(kind)
+        if off is not None:
+            return off
         if self._gate is None:
             return None
         from .permission_gate import NeedsCounts
@@ -261,7 +282,7 @@ class EventHub:
         kind, handler = self._kind_and_route(event)
         now = utc_now()
         hub_ms = _ms_since(started)
-        verdict = await self._judge(event, now)
+        verdict = await self._judge(event, kind, now)
         judged_ms = _ms_since(started) - hub_ms
         facts = {"event_kind": kind.name, "chosen_by": event.chosen_by, "for_person": event.for_person,
                  "sending_id": event.sending_id}
@@ -406,7 +427,7 @@ class EventHub:
         event = Event.from_json(item.event)
         kind, handler = self._kind_and_route(event)
         started = time.perf_counter()
-        verdict = await asyncio.to_thread(self._gate.judge, event, now)
+        verdict = await self._switched_off(kind) or await asyncio.to_thread(self._gate.judge, event, now)
         judged_ms = _ms_since(started)
         facts = {"event_kind": kind.name, "for_person": event.for_person, "sending_id": event.sending_id,
                  "gate_rule": verdict.rule}

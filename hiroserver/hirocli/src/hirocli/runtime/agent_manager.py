@@ -1110,6 +1110,8 @@ class AgentManager:
             "inbound_id": "",  # nobody wrote: the history is the whole conversation so far
             "chat_channel_id": ask.channel_id,
             "character_id": ask.character_id,
+            # The character's own text on how it starts a conversation: the way in makes it a block
+            "reaching_out": ch.reaching_out,
             "data_user_id": ask.user_id,
             "model_id": resolved.model_id,
             "tools_enabled": bool(offered),
@@ -1140,12 +1142,16 @@ class AgentManager:
         row = {"status": "failed", "error_code": "", "decision_kind": "failed", "decision_detail": "",
                "input_preview": "wake", "output_preview": ""}
         started = time.perf_counter()
+        # The turn's state as its last finished step left it: a turn that fails keeps what it had been shown, for the
+        # wake's record (a fix: a failed wake showed nothing of it)
+        final: dict[str, Any] = dict(state)
         try:
             with story.step("initiation.turn", area="INITIATION", line=False, run_id=run_id):
                 try:
                     async with deadline:
                         with spending(use=USE_STARTED, person_id=ask.person_id, label="Initiation turn"):
-                            final = await compiled.ainvoke(state, config=config)
+                            async for values in compiled.astream(state, config=config, stream_mode="values"):
+                                final = values
                     decision = Decision.model_validate(final.get("decision") or {})
                 except asyncio.CancelledError:
                     row.update(status="cancelled", error_code="cancelled", decision_kind="cancelled",
@@ -1182,6 +1188,9 @@ class AgentManager:
             speaks = bool(decision.speak and decision.message.strip())
             row.update(status="completed", decision_kind="completed", decision_detail="speak" if speaks else "quiet",
                        output_preview=_preview(decision.message if speaks else decision.reason))
+        except InitiationError as exc:
+            exc.shown = record_of(final, person=ask.person, character=ch.name)
+            raise
         finally:
             scope.close_run(row)
             scope.end()

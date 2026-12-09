@@ -46,13 +46,16 @@ export interface Exchange {
 
 /** What the initiation turn was shown. */
 export interface Shown {
+  /** The character's own text on how it reaches out; '' when it has none. */
+  reachingOut: string;
   /** When the person and Hiro last talked; null when they never did. */
   lastTalked: number | null;
   about: { group: string; facts: string[] }[];
   mind: string[];
   /** The skills' lines, as the turn read them. */
   skills: string[];
-  starts: { at: number; text: string; answered: boolean }[];
+  /** Hiro's last starts: `intent` is where it was going with one ('' for none). */
+  starts: { at: number; text: string; intent: string; answered: boolean }[];
   /** The last messages of the conversation. */
   recent: Exchange[];
 }
@@ -126,11 +129,12 @@ export function toWake(w: WakeData): Wake {
     words: w.words,
     gate: w.gate ? toJudgement(w.gate) : null,
     shown: w.shown && {
+      reachingOut: w.shown.reaching_out ?? '',
       lastTalked: orNull(w.shown.last_talked),
       about: w.shown.about,
       mind: w.shown.mind,
       skills: w.shown.skills,
-      starts: w.shown.starts.map((s) => ({ at: ms(s.at), text: s.words, answered: s.answered })),
+      starts: w.shown.starts.map((s) => ({ at: ms(s.at), text: s.words, intent: s.intent ?? '', answered: s.answered })),
       recent: w.shown.recent.map((r) => ({ at: ms(r.at), who: r.who, text: r.words }))
     },
     decision: w.decision && { speak: w.decision.speak, skill: w.decision.skill, intent: w.decision.intent, whyNow: w.decision.why_now, reason: w.decision.reason },

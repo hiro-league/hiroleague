@@ -13,7 +13,7 @@ const wake = (over: Partial<WakeData> = {}): WakeData => ({
   ended: 'quiet',
   words: 'stayed quiet',
   gate: { at: AT, verdict: 'pass', until: '', story_id: '', checks: [{ rule: 'quiet_hours', label: 'Quiet hours', answer: 'next', words: 'Outside' }] },
-  shown: { last_talked: '', about: [], mind: [], skills: ['- About you: 2 asked'], starts: [{ at: AT, words: 'How was dinner?', answered: true }], recent: [] },
+  shown: { reaching_out: 'Never ask twice.', last_talked: '', about: [], mind: [], skills: ['- About you: 2 asked'], starts: [{ at: AT, words: 'How was dinner?', intent: 'Ask about the dinner', answered: true }], recent: [] },
   decision: { speak: false, skill: '', intent: '', why_now: '', reason: 'We talked an hour ago' },
   ai: null,
   took_ms: 800,
@@ -43,7 +43,8 @@ describe('the initiation view model', () => {
     const w = toWake(wake());
     expect(w.gate?.checks[0]).toEqual({ rule: 'Quiet hours', answer: 'next', why: 'Outside' });
     expect(w.shown?.lastTalked).toBeNull();
-    expect(w.shown?.starts[0]).toMatchObject({ text: 'How was dinner?', answered: true });
+    expect(w.shown?.starts[0]).toMatchObject({ text: 'How was dinner?', intent: 'Ask about the dinner', answered: true });
+    expect(w.shown?.reachingOut).toBe('Never ask twice.');
     expect(w.note.verdict).toBeNull();
     expect(w.took).toBe('800 ms');
     expect(wakeOutcome(w)).toBe('We talked an hour ago');
