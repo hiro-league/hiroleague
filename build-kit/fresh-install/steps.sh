@@ -147,13 +147,17 @@ export -f http_epoch clock_is_right answers cache_answers
 
 # probe <bundle>: the machine's own steps; false when one failed (the areas are then not run: a machine fault)
 probe() {
-  local bundle="$1" ok=0 index="" pythons=""
+  local bundle="$1" ok=0 index="" pythons="" page
   area machine
   check "the step runner (perl)" 20 sh -c 'command -v perl && perl -v | head -2' || ok=1
   if [ -f "$bundle/CACHE" ]; then
     read -r index pythons < <(tr -d '\r' <"$bundle/CACHE")
-    check "the package cache answers" 60 cache_answers "$index" "$pythons" || ok=1
-    check "the clock is right" 60 clock_is_right "$index" || ok=1
+    # One package's page (pip's, 76 KB), which still goes through to PyPI. A fix: the index's root lists every PyPI
+    # project (52 MB), which proxpi rebuilds from PyPI once its copy has expired, past the 30 s limit: the first try of
+    # every run failed, and cost a whole machine reset
+    page="${index%/}/pip/"
+    check "the package cache answers" 60 cache_answers "$page" "$pythons" || ok=1
+    check "the clock is right" 60 clock_is_right "$page" || ok=1
   else
     check "the clock is right" 60 clock_is_right "https://pypi.org/simple/" || ok=1
   fi
