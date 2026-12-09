@@ -1,5 +1,5 @@
-// The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): the person picked, what Hiro knows about
-// them from the core, and the fact, the group or the item open in its side panel. Every change goes to the core, which
+// The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): the person and the character picked, what
+// that character knows about them from the core, and the fact, the group or the item open in its side panel. Every change goes to the core, which
 // answers what Hiro knows after it.
 import {
   correctFact,
@@ -12,8 +12,10 @@ import {
   type AboutFactData,
   type AboutGroupData,
   type PersonMemoryData,
-  type ShortItemData
+  type ShortItemData,
+  type Who
 } from '$lib/api/person-memory';
+import { listCharacters } from '$lib/api/characters';
 import { Action } from '$kit/state/action.svelte';
 import { Draft } from '$kit/state/draft.svelte';
 import { Resource } from '$kit/state/resource.svelte';
@@ -26,9 +28,18 @@ export class HiroKnowsTabs {
   picked = $state('');
   readonly person = $derived(this.picked || (this.people.data?.people[0]?.person_id ?? ''));
 
+  /** A person's memories are kept per character. The character picked; the house's default one until one is. */
+  readonly characters = new Resource(() => listCharacters());
+  pickedCharacter = $state('');
+  readonly character = $derived.by(() => {
+    const all = this.characters.data ?? [];
+    return this.pickedCharacter || ((all.find((c) => c.is_default) ?? all[0])?.id ?? '');
+  });
+  readonly who = $derived<Who>({ person: this.person, character: this.character });
+
   readonly known = new Resource<PersonMemoryData | null>((signal) => {
-    const person = this.person;
-    return person ? getPersonMemory(person, signal) : Promise.resolve(null);
+    const who = this.who;
+    return who.person && who.character ? getPersonMemory(who, signal) : Promise.resolve(null);
   });
   readonly groups = $derived(this.known.data?.groups ?? []);
   /** The house's day, which the days shown are told from ("Today", "Tomorrow"). */
@@ -39,7 +50,7 @@ export class HiroKnowsTabs {
   readonly fact = new Draft<FactForm | null>(null, {
     guard: false,
     save: async (f) => {
-      if (f) this.known.set(await correctFact(this.person, f.id, f.text, f.group));
+      if (f) this.known.set(await correctFact(this.who, f.id, f.text, f.group));
     }
   });
   /** A group open in its panel, to rename it or merge it into another. */
@@ -48,7 +59,7 @@ export class HiroKnowsTabs {
     guard: false,
     save: async (g) => {
       const change = g && groupChange(g);
-      if (g && change) this.known.set(await correctGroup(this.person, g.id, change));
+      if (g && change) this.known.set(await correctGroup(this.who, g.id, change));
     }
   });
   /** An item open in its panel. */
@@ -58,7 +69,7 @@ export class HiroKnowsTabs {
     save: async (i) => {
       if (!i) return;
       const { id, ...fields } = i;
-      this.known.set(await correctItem(this.person, id, fields));
+      this.known.set(await correctItem(this.who, id, fields));
     }
   });
   /** A delete from a panel; what went wrong shows in that panel. */
@@ -97,14 +108,14 @@ export class HiroKnowsTabs {
   removeFact = async () => {
     const id = this.fact.value?.id;
     if (id === undefined) return;
-    const answer = await this.removing.run(() => removeFact(this.person, id));
+    const answer = await this.removing.run(() => removeFact(this.who, id));
     if (answer) this.#removed(answer, () => (this.factOpen = false));
   };
 
   removeItem = async () => {
     const id = this.item.value?.id;
     if (id === undefined) return;
-    const answer = await this.removing.run(() => removeItem(this.person, id));
+    const answer = await this.removing.run(() => removeItem(this.who, id));
     if (answer) this.#removed(answer, () => (this.itemOpen = false));
   };
 

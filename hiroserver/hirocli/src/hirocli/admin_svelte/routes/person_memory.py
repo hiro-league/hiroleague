@@ -1,6 +1,6 @@
-"""The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): what Hiro knows about a person, read and
-corrected. Each route calls its tool (``tools/person_memory.py``) and answers what Hiro knows after it, so the page
-shows what was kept.
+"""The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): what a character knows about a person,
+read and corrected (``character``: its id; with none, the house's default one). Each route calls its tool
+(``tools/person_memory.py``) and answers what is known after it, so the page shows what was kept.
 """
 
 from __future__ import annotations
@@ -74,6 +74,7 @@ class PersonMemoryOut(BaseModel):
 
 class FactIn(BaseModel):
     person: str
+    character: str = ""
     text: str
     group: str
 
@@ -82,12 +83,14 @@ class GroupIn(BaseModel):
     """A group's new name, or the group it is merged into (``into``, which wins)."""
 
     person: str
+    character: str = ""
     name: str = ""
     into: int | None = None
 
 
 class ItemIn(BaseModel):
     person: str
+    character: str = ""
     what: str
     kind: str
     weight: str
@@ -114,17 +117,18 @@ def _answer(run: Any, *args: Any, **kwargs: Any) -> Any:
         return api_failure(str(exc), 400)
 
 
-def _list(workspace_id: str | None, person: str) -> Any:
-    return _answer(PersonMemoryListTool().execute, person, workspace_path=_workspace(workspace_id))
+def _list(workspace_id: str | None, person: str, character: str) -> Any:
+    return _answer(PersonMemoryListTool().execute, person, character, workspace_path=_workspace(workspace_id))
 
 
-def _correct(workspace_id: str | None, person: str, what: str, record_id: int, **fields: Any) -> Any:
-    return _answer(PersonMemoryCorrectTool().execute, person, what, record_id,
+def _correct(workspace_id: str | None, person: str, character: str, what: str, record_id: int, **fields: Any) -> Any:
+    return _answer(PersonMemoryCorrectTool().execute, person, what, record_id, character=character,
                    workspace_path=_workspace(workspace_id), **fields)
 
 
-def _remove(workspace_id: str | None, person: str, what: str, record_id: int) -> Any:
-    return _answer(PersonMemoryRemoveTool().execute, person, what, record_id, workspace_path=_workspace(workspace_id))
+def _remove(workspace_id: str | None, person: str, character: str, what: str, record_id: int) -> Any:
+    return _answer(PersonMemoryRemoveTool().execute, person, what, record_id, character,
+                   workspace_path=_workspace(workspace_id))
 
 
 @person_memory_router.get("/person-memory/people", response_model=MemoryPeopleOut)
@@ -134,39 +138,39 @@ async def person_memory_people(workspace_id: SelectedWorkspaceIdDep) -> MemoryPe
 
 
 @person_memory_router.get("/person-memory", response_model=PersonMemoryOut)
-async def person_memory(person: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
-    """What Hiro knows about one person: their facts in their groups, and what is on their mind."""
-    return await run_in_threadpool(_list, workspace_id, person)
+async def person_memory(person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+    """What a character knows about one person: their facts in their groups, and what is on their mind."""
+    return await run_in_threadpool(_list, workspace_id, person, character)
 
 
 @person_memory_router.put("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
 async def correct_fact(fact_id: int, body: FactIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """Save a fact's words and group."""
-    return await run_in_threadpool(_correct, workspace_id, body.person, "fact", fact_id, text=body.text,
+    return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "fact", fact_id, text=body.text,
                                    group=body.group)
 
 
 @person_memory_router.delete("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
-async def remove_fact(fact_id: int, person: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def remove_fact(fact_id: int, person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
     """Remove a fact."""
-    return await run_in_threadpool(_remove, workspace_id, person, "fact", fact_id)
+    return await run_in_threadpool(_remove, workspace_id, person, character, "fact", fact_id)
 
 
 @person_memory_router.put("/person-memory/groups/{group_id}", response_model=PersonMemoryOut)
 async def correct_group(group_id: int, body: GroupIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """Rename a group, or merge it into another."""
-    return await run_in_threadpool(_correct, workspace_id, body.person, "group", group_id, name=body.name,
+    return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "group", group_id, name=body.name,
                                    into=body.into)
 
 
 @person_memory_router.put("/person-memory/items/{item_id}", response_model=PersonMemoryOut)
 async def correct_item(item_id: int, body: ItemIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """Save an item's words, kind, weight, date and the day it stops mattering."""
-    return await run_in_threadpool(_correct, workspace_id, body.person, "item", item_id, text=body.what,
+    return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "item", item_id, text=body.what,
                                    kind=body.kind, weight=body.weight, date=body.own_date, until=body.matters_until)
 
 
 @person_memory_router.delete("/person-memory/items/{item_id}", response_model=PersonMemoryOut)
-async def remove_item(item_id: int, person: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def remove_item(item_id: int, person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
     """Remove an item."""
-    return await run_in_threadpool(_remove, workspace_id, person, "item", item_id)
+    return await run_in_threadpool(_remove, workspace_id, person, character, "item", item_id)

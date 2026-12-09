@@ -1,5 +1,5 @@
-// What Hiro knows about a person (Hiro Row 1 - Mind B): About you and short-term memory, read and corrected on the
-// Memories page. Answered by the core (admin_svelte/routes/person_memory.py); the shapes follow its *Out models.
+// What a character knows about a person (Hiro Row 1 - Mind B): About you and short-term memory, read and corrected
+// on the Memories page. `who` names the person (their id in the family list) and the character (its id). Answered by the core (admin_svelte/routes/person_memory.py); the shapes follow its *Out models.
 // Every day is the house's, as YYYY-MM-DD.
 import { api } from '$kit/api/client';
 
@@ -43,18 +43,21 @@ export type PersonMemoryData = {
 /** An item's fields as a save sends them. */
 export type ItemFields = Pick<ShortItemData, 'what' | 'kind' | 'weight' | 'own_date' | 'matters_until'>;
 
-const of = (person: string) => `?person=${encodeURIComponent(person)}`;
+/** Whose memories, and which character's. */
+export type Who = { person: string; character: string };
+
+const of = (who: Who) => `?person=${encodeURIComponent(who.person)}&character=${encodeURIComponent(who.character)}`;
 
 export const listMemoryPeople = (signal?: AbortSignal) => api<MemoryPeopleData>('person-memory/people', { signal });
-export const getPersonMemory = (person: string, signal?: AbortSignal) => api<PersonMemoryData>(`person-memory${of(person)}`, { signal });
+export const getPersonMemory = (who: Who, signal?: AbortSignal) => api<PersonMemoryData>(`person-memory${of(who)}`, { signal });
 
 // Each change answers what Hiro knows after it
-export const correctFact = (person: string, id: number, text: string, group: string) =>
-  api<PersonMemoryData>(`person-memory/facts/${id}`, { method: 'PUT', body: { person, text, group } });
-export const removeFact = (person: string, id: number) => api<PersonMemoryData>(`person-memory/facts/${id}${of(person)}`, { method: 'DELETE' });
+export const correctFact = (who: Who, id: number, text: string, group: string) =>
+  api<PersonMemoryData>(`person-memory/facts/${id}`, { method: 'PUT', body: { ...who, text, group } });
+export const removeFact = (who: Who, id: number) => api<PersonMemoryData>(`person-memory/facts/${id}${of(who)}`, { method: 'DELETE' });
 /** A group's new name, or with `into` the group it is merged into. */
-export const correctGroup = (person: string, id: number, change: { name: string } | { into: number }) =>
-  api<PersonMemoryData>(`person-memory/groups/${id}`, { method: 'PUT', body: { person, ...change } });
-export const correctItem = (person: string, id: number, fields: ItemFields) =>
-  api<PersonMemoryData>(`person-memory/items/${id}`, { method: 'PUT', body: { person, ...fields } });
-export const removeItem = (person: string, id: number) => api<PersonMemoryData>(`person-memory/items/${id}${of(person)}`, { method: 'DELETE' });
+export const correctGroup = (who: Who, id: number, change: { name: string } | { into: number }) =>
+  api<PersonMemoryData>(`person-memory/groups/${id}`, { method: 'PUT', body: { ...who, ...change } });
+export const correctItem = (who: Who, id: number, fields: ItemFields) =>
+  api<PersonMemoryData>(`person-memory/items/${id}`, { method: 'PUT', body: { ...who, ...fields } });
+export const removeItem = (who: Who, id: number) => api<PersonMemoryData>(`person-memory/items/${id}${of(who)}`, { method: 'DELETE' });

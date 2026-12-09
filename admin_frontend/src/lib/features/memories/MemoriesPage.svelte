@@ -90,6 +90,15 @@
           options={(knows.people.data?.people ?? []).map((p) => ({ id: p.person_id, label: p.name }))}
           onchange={(v) => (knows.picked = v)}
         />
+        <!-- A person's memories are kept per character: a choice only when the house has more than one -->
+        {#if (knows.characters.data?.length ?? 0) > 1}
+          <OptionChips
+            label="Character"
+            value={knows.character}
+            options={(knows.characters.data ?? []).map((c) => ({ id: c.id, label: c.name }))}
+            onchange={(v) => (knows.pickedCharacter = v)}
+          />
+        {/if}
       </FilterBar>
     {:else if tabPrefs.activeTab === 'skills'}
       <!-- mockup -->

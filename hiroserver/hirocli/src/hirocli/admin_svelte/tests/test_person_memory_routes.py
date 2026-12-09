@@ -100,3 +100,20 @@ def test_a_correction_that_cant_be_kept_is_refused_in_words(house: tuple[TestCli
         gone = client.delete(f"/api/person-memory/facts/{fact['id']}", params={"person": ids[name]})
         assert gone.status_code == 404
     assert client.get("/api/person-memory", params={"person": ids["Karim"]}).json() == known
+
+
+def test_each_character_has_its_own_memories_of_a_person(house: tuple[TestClient, dict[str, str]]) -> None:
+    client, ids = house
+    person = ids["Karim"]
+    # Another character knows nothing of what Hiro knows, and can't reach Hiro's facts by their ids
+    other = client.get("/api/person-memory", params={"person": person, "character": "sara"}).json()
+    assert (other["character_id"], other["groups"], other["items"]) == ("sara", [], [])
+    hiro = client.get("/api/person-memory", params={"person": person, "character": "hiro"}).json()
+    fact = hiro["groups"][0]["facts"][0]
+    assert client.put(f"/api/person-memory/facts/{fact['id']}", json={
+        "person": person, "character": "sara", "text": "x", "group": "Work"}).status_code == 404
+    assert client.delete(f"/api/person-memory/facts/{fact['id']}",
+                         params={"person": person, "character": "sara"}).status_code == 404
+    kept = client.put(f"/api/person-memory/facts/{fact['id']}", json={
+        "person": person, "character": "hiro", "text": "an engineer", "group": "Work"}).json()
+    assert _groups(kept)["Work"] == ["an engineer"]
