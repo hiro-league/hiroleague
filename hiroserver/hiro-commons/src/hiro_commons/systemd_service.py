@@ -490,6 +490,15 @@ def start_service(name: str) -> None:
     _systemctl_ok("start", unit_file_name(name))
 
 
+def restart_service(name: str) -> None:
+    """Start the service, or start it again when it runs (a stopped one just starts): what a re-install needs, so a
+    running core takes its new release and unit."""
+    require_linux()
+    if not is_root():
+        raise ServiceError("Restarting a system service must run as root.")
+    _systemctl_ok("restart", unit_file_name(name))
+
+
 def stop_service(name: str) -> None:
     """Stop the service until its next start (or the next boot); it stays enabled."""
     require_linux()

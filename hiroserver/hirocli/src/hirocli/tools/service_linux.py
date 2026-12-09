@@ -18,6 +18,7 @@ from hiro_commons.systemd_service import (
     is_root,
     require_linux,
     service_state,
+    restart_service,
     start_service,
     stop_service,
     uninstall_service,
@@ -100,7 +101,8 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         account.write_sudoers(account.sudoers_text("linux", account.admins(), ls.home(), unit))
         env_created = install_service(spec, ROOT, ls.env_file_content(spec.name), start=False)
         apps_not_set = core_move.repair_apps(home, moved.apps) if moved is not None else []
-        start_service(name)
+        # A fix: `start` left a running core on its old release and unit when the install ran again (an upgrade)
+        restart_service(name)
         if moved is not None and not core_move.wait_healthy(moved.data):
             raise ServiceError(f"The core didn't answer as {core.name} within {core_move.HEALTH_TIMEOUT_S} s")
     except ServiceError as exc:

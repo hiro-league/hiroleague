@@ -62,6 +62,7 @@ def linux_as_root(monkeypatch, linux_as_user, tmp_path):
     monkeypatch.setattr(service_linux, "check_user_can_run",
                         lambda user, args: calls.setdefault("checked", (user.name, args)))
     monkeypatch.setattr(service_linux, "start_service", lambda name: order.append(("start", name)))
+    monkeypatch.setattr(service_linux, "restart_service", lambda name: order.append(("restart", name)))
     monkeypatch.setattr(service_linux, "stop_service", lambda name: order.append(("stop", name)))
 
     def fake_install(spec, user, env_content, *, start=True):
@@ -161,7 +162,7 @@ def test_install_as_root_runs_the_core_under_its_own_account(linux_as_root) -> N
 
     assert linux_as_root["order"] == [
         "release", "uv", "account", ("admin", "michel"), ("current", "r1"), ("owners", "hiro"), "unit",
-        ("start", "hiro"), "prune",
+        ("restart", "hiro"), "prune",
     ]
     assert linux_as_root["layout"].data_dir.as_posix() == "/opt/hiroleague/data"
     assert linux_as_root["checked"] == ("hiro", [EXE, "--help"])
@@ -259,7 +260,7 @@ def test_a_core_that_ran_as_a_person_moves_then_starts_as_its_own_account(a_pers
     result = service_tools.ServiceInstallTool().execute()
     assert a_person_core["order"] == [
         "release", "uv", "account", ("admin", "michel"), ("stop", "hiro"), "copy", ("current", "r1"),
-        ("owners", "hiro"), "hand over", "unit", "apps", ("start", "hiro"), "health", "prune",
+        ("owners", "hiro"), "hand over", "unit", "apps", ("restart", "hiro"), "health", "prune",
     ]
     assert result.moved_from.endswith("michel-data")
     assert result.kept_folder.endswith("michel-data-before-own-account")
