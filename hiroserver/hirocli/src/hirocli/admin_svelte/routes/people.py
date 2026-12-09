@@ -17,6 +17,8 @@ from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
+from hirocli.admin_svelte.routes.auth import cookie_name
+from hirocli.domain.admin_sign_in import session_hash
 from hirocli.domain.people import PeopleError
 from hirocli.domain.workspace import WorkspaceError
 from hirocli.admin_svelte.routes.extensions import _live_manager
@@ -62,6 +64,9 @@ class PersonPatch(BaseModel):
 class SignInBody(BaseModel):
     sign_in: str
     password: str
+    # Ground B phase 11: "Sign them out of their other browsers and apps", ticked by default: their other admin
+    # sessions and their proofs given to apps end; their phones stay
+    sign_out_others: bool = True
 
 
 class RoleBody(BaseModel):
@@ -130,11 +135,14 @@ async def remove_person(person_id: str, workspace_id: SelectedWorkspaceIdDep) ->
 
 
 @people_router.put("/people/{person_id}/sign-in")
-async def set_sign_in(person_id: str, body: SignInBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def set_sign_in(person_id: str, body: SignInBody, workspace_id: SelectedWorkspaceIdDep, request: Request) -> Any:
+    # The browser that sets it stays signed in, when it is that person's own
+    keep = session_hash(request.cookies.get(cookie_name(request)))
     return await _call(
         "set the sign-in",
         lambda: PersonSignInTool().execute(
-            person=person_id, sign_in=body.sign_in, password=body.password, workspace=workspace_id
+            person=person_id, sign_in=body.sign_in, password=body.password, workspace=workspace_id,
+            sign_out_others=body.sign_out_others, keep_session=keep,
         ),
     )
 

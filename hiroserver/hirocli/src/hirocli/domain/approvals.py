@@ -52,6 +52,7 @@ class Asked:
     subject: str = ""
     required: bool = True
     why: str = ""
+    to: str = ""  # the app asked, for an ask of another app (its subject is the method)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -138,6 +139,20 @@ def site_address(info: dict[str, Any]) -> str:
     return ""
 
 
+def ask_items(ask: AppAsk) -> list[Asked]:
+    """The items one ask of the declaration is approved as: one, or for an ask of another app one per method asked of
+    it, each approved on its own (Ground B phase 11). An ask of another app that names no app or no method is left
+    out, and said."""
+    if ask.permission != APPS_ASK:
+        return [Asked(ask.permission, "", ask.required, ask.why)]
+    to = (ask.to or "").strip()
+    methods = [m.strip() for m in ask.methods if m.strip()]
+    if not to or not methods:
+        log.warning("Approvals: an ask of another app that names no app or no method was left out", extra={"to": to})
+        return []
+    return [Asked(APPS_ASK, m, ask.required, ask.why, to) for m in dict.fromkeys(methods)]
+
+
 def asked(info: dict[str, Any], claims: list[str]) -> list[Asked] | None:
     """What the declaration asks, with its address and its LAN names ("name:port", the claim it holds and the one it
     last asked for); None for a declaration with no ``asks`` (a kit from before)."""
@@ -151,8 +166,7 @@ def asked(info: dict[str, Any], claims: list[str]) -> list[Asked] | None:
         except ValidationError as exc:  # one bad entry never refuses the connect: it is left out, and said once
             log.warning("Approvals: an ask the core can't read was left out", extra={"error": str(exc)})
             continue
-        subject = (ask.to or "").strip() if ask.permission == APPS_ASK else ""
-        items.append(Asked(ask.permission, subject, ask.required, ask.why))
+        items += ask_items(ask)
     address = site_address(info)
     if address:
         items.append(Asked(SITE_ADDRESS, address, True, "Where HiroLeague sends people once they are signed in"))
@@ -189,8 +203,21 @@ def settled(items: list[Asked] | None, approved: list[ApprovedItem] | None) -> l
         return approved
     if approved is None:
         return [kept(a) for a in items if a.understood]
+    approved = per_method(items, approved)
     keys = {a.key for a in items}
     return with_lines([i for i in approved if (i.permission, i.subject) in keys or i.permission in IDENTITY], items)
+
+
+def per_method(items: list[Asked], approved: list[ApprovedItem]) -> list[ApprovedItem]:
+    """An approval given for a whole app (``apps.ask`` with the app's name, before Ground B phase 11) carried over to
+    each method the declaration now asks of that app, so nothing that runs stops at the upgrade. Settled at the app's
+    first connect after it (:func:`keep`)."""
+    whole = {i.subject for i in approved if i.permission == APPS_ASK}
+    carried = [a for a in items if a.permission == APPS_ASK and a.to in whole and a.subject != a.to]
+    if not carried:
+        return approved
+    have = {(i.permission, i.subject) for i in approved}
+    return approved + [kept(a) for a in carried if a.key not in have]
 
 
 def approve(items: list[Asked], approved: list[ApprovedItem] | None, chosen: set[tuple[str, str]]) -> list[ApprovedItem]:
@@ -339,6 +366,8 @@ class ItemView:
     approved: bool
     waiting: bool
     understood: bool
+    to: str = ""  # the app asked, for an ask of another app
+    method_name: str = ""  # the method's name as the asked app offers it ("" when unknown)
 
 
 @dataclass(frozen=True)
@@ -367,11 +396,12 @@ def view(workspace_path: Path, extension_id: str) -> AppApproval | None:
     items = asked_now(workspace_path, extension_id, record.info, approval) or []
     waits = {a.key for a in waiting(items, approval.approved, approval.declined)}
     lines = _lines(approval.approved or [])
+    names = _offered_names(workspace_path, {a.to for a in items if a.to})
     out = [
         # A hiro.tell with a new line shows as asked, not approved: the new line is what the owner answers
         ItemView(a.permission, a.subject, a.words, a.required, a.why,
                  covers(approval.approved, a.permission, a.subject) and not _line_changed(a, lines),
-                 a.key in waits, a.understood)
+                 a.key in waits, a.understood, a.to, names.get((a.to, a.subject), ""))
         for a in items
     ]
     return AppApproval(
@@ -381,6 +411,25 @@ def view(workspace_path: Path, extension_id: str) -> AppApproval | None:
         pending=approval.approved == [] and bool(waits),
         items=out,
     )
+
+
+def _offered_names(workspace_path: Path, apps: set[str]) -> dict[tuple[str, str], str]:
+    """(app, method) -> the method's name as that app offers it (``offers.knows`` / ``can_do``), for the owner's
+    switches; an app not paired, or a method it doesn't name, has none."""
+    if not apps:
+        return {}
+    from .extensions import list_paired_extensions
+
+    names: dict[tuple[str, str], str] = {}
+    for record in list_paired_extensions(workspace_path):
+        if record.name not in apps:
+            continue
+        offers = record.info.get("offers") if isinstance(record.info, dict) else None
+        for slot in ("knows", "can_do"):
+            for item in (offers or {}).get(slot) or []:
+                if isinstance(item, dict) and item.get("method") and item.get("name"):
+                    names[(record.name, str(item["method"]))] = str(item["name"])
+    return names
 
 
 def approve_app(

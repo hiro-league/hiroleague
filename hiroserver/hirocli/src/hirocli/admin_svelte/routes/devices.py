@@ -8,20 +8,13 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin.features.devices.service import Asker, DeviceService, with_links
-from hirocli.domain.talkers import is_owner
+from hirocli.admin.features.devices.service import DeviceService, with_links
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, _api_list
 from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id
 from hirocli.qr_rendering import render_qr_svg
 
 devices_router = APIRouter()
-
-
-def _asker(request: Request) -> Asker:
-    """The signed-in person (the sign-in middleware keeps them on the request)."""
-    person = request.state.admin_person
-    return Asker(person_id=person.person_id, owner=is_owner(person))
 
 
 class PairingCodeRequest(BaseModel):
@@ -57,7 +50,6 @@ async def generate_device_pairing_code(
     result = await run_in_threadpool(
         DeviceService().generate_pairing_code,
         workspace_id,
-        _asker(request),
         body.person_id if body else None,
     )
     if not result.ok or result.data is None:
@@ -77,7 +69,7 @@ async def assign_device(
     device_id: str, body: DevicePersonRequest, workspace_id: SelectedWorkspaceIdDep, request: Request
 ) -> Any:
     """Say whose a paired device is: it then shows and writes only that person's conversations."""
-    result = await run_in_threadpool(DeviceService().assign_device, device_id, body.person_id, workspace_id, _asker(request))
+    result = await run_in_threadpool(DeviceService().assign_device, device_id, body.person_id, workspace_id)
     return _api_data(result)
 
 
@@ -91,6 +83,5 @@ async def revoke_device(
         DeviceService().revoke_device,
         device_id,
         workspace_id,
-        _asker(request),
     )
     return _api_data(result)

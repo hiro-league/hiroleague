@@ -243,8 +243,14 @@ def test_a_new_conversation_is_the_persons_own(family: SimpleNamespace) -> None:
     with acting_as(family.mark):
         made = create.execute(**hold(create, {"channel_name": "Science", "character_id": "hiro"})).channel
     assert made["user_id"] == family.mark.user_id
-    assert create.execute(channel_name="Owner's", character_id="hiro", workspace_path=family.path).channel[
-        "user_id"] == family.misho.user_id  # the command line and the admin: the owner, as before
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, NoCaller, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):  # the command line: the owner's
+        assert create.execute(channel_name="Owner's", character_id="hiro", workspace_path=family.path).channel[
+            "user_id"] == family.misho.user_id
+    # Ground B phase 11: a call with no turn and no caller made the owner's; it is refused now
+    with pytest.raises(NoCaller):
+        create.execute(channel_name="Nobody's", character_id="hiro", workspace_path=family.path)
 
 
 # -- through Hiro's own path: the adapter and the tools node ----------------------------------------------------------

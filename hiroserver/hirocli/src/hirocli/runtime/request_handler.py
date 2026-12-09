@@ -19,15 +19,16 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from hiro_channel_sdk.approvals import OWNER_ONLY
 from hiro_channel_sdk.constants import CONTENT_TYPE_JSON
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.log import Logger
 
+from ..domain import callers
+from ..domain.callers import Caller
 from . import app_asks
-from .app_asks import AppAsker
 from .envelope_factory import EnvelopeFactory
 
 if TYPE_CHECKING:
@@ -53,16 +54,7 @@ ALL_CALLERS: frozenset[str] = frozenset({CALLER_DEVICE, CALLER_EXTENSION})
 # the core's name). A method that names none answers the owner's devices only.
 DeviceRight = tuple[str, str] | None
 ANY_DEVICE: DeviceRight = None
-OWNER_ONLY = ("", "")
-
-
-@dataclass(frozen=True)
-class DeviceAsker:
-    """The person a device's request is answered for: the device's own (a device shows only its person's
-    conversations, whatever their reach)."""
-
-    person_id: str  # "" = no family list yet: the owner
-    user_id: int  # their chat user: their conversations are this user's
+__all__ = ["OWNER_ONLY"]  # the SDK's one owner-only right (approvals.OWNER_ONLY), read here by request_methods.py
 
 
 class RequestRefused(Exception):
@@ -94,14 +86,13 @@ class RequestContext:
         self.server_ctx = ctx
         self.resource_versions = resource_versions
         self.emit_outbound = emit_outbound
-        # Set for a device's request (Permissions phase 3): handlers answer for this person only
-        self.asker: DeviceAsker | None = None
-        # Set for an app's request (Permissions phase 8): the app on its own, or a person through it (app_asks.py)
-        self.app_asker: AppAsker | None = None
+        # Who the request is for (Ground B phase 11, domain/callers.py), set before the handler runs: a device's
+        # person (handlers answer for this person only), an app on its own, or a person through an app
+        self.caller: Caller | None = None
 
     def own_user(self) -> int | None:
         """The chat user a device's request is scoped to; None for an app's (it reads no conversation)."""
-        return self.asker.user_id if self.asker is not None else None
+        return self.caller.user_id if self.caller is not None and self.caller.user_id is not None else None
 
 
 MethodHandler = Callable[[dict[str, Any], RequestContext], Awaitable[dict[str, Any] | None]]
@@ -151,14 +142,16 @@ class RequestHandler:
         msg: UnifiedMessage,
         *,
         emit_outbound: EmitOutbound,
-        caller: str = CALLER_DEVICE,
+        caller: str,
     ) -> UnifiedMessage | None:
         """Dispatch a request message and return the response envelope, if any.
 
         Handlers may emit additional envelopes via ``RequestContext.emit_outbound`` and
         return ``None`` (e.g. ``files.get`` ack + stream + terminal already emitted).
         A method the caller may not use answers ``method_not_found`` (not "forbidden",
-        so a caller can't probe which methods exist for others).
+        so a caller can't probe which methods exist for others). ``caller`` is the kind that sent it, named by the
+        way it came in (no default: Ground B phase 11); the request then runs as one caller (``ctx.caller``, and
+        ``domain/callers.py``'s current caller), or is refused.
         """
         method, params = _parse_request(msg)
         log.fineinfo(
@@ -195,16 +188,19 @@ class RequestHandler:
                 emit_outbound=emit_outbound,
             )
             if caller == CALLER_DEVICE:
-                ctx.asker = await asyncio.to_thread(
-                    device_asker, self._ctx.workspace_path, msg.routing.sender_id or "",
+                ctx.caller = await asyncio.to_thread(
+                    device_caller, self._ctx.workspace_path, msg.routing.sender_id or "",
                     self._device_rights.get(method, OWNER_ONLY),
                 )
             elif caller == CALLER_EXTENSION:
                 # Permissions phase 8: held to what the app is approved for, or to the person its proof names
-                ctx.app_asker = await asyncio.to_thread(
+                ctx.caller = await asyncio.to_thread(
                     app_asks.check, self._ctx.workspace_path, msg.routing.sender_id or "", method, params,
                 )
-            result = await handler(params, ctx)
+            if ctx.caller is None:  # a kind of caller no method answers: never run as nobody, nor as the owner
+                raise RequestRefused("not_allowed", "This request names nobody HiroLeague answers.")
+            with callers.acting(ctx.caller):
+                result = await handler(params, ctx)
             if result is None:
                 return None
             return EnvelopeFactory.response(msg, status="ok", payload=result)
@@ -275,30 +271,31 @@ def gate(system: str, code: str, *, write: bool = True, fakes: bool = False) -> 
         raise RequestRefused(code, str(exc)) from exc
 
 
-def device_asker(workspace_path: Any, device_id: str, right: DeviceRight) -> DeviceAsker:
-    """The person a device's request is for, if their roles hold what the method needs; else :class:`RequestRefused`
-    (Permissions phase 3). The owner's roles hold every right; a right for their own things is enough, since a device
-    is answered for its own person only."""
-    from hiro_channel_sdk.access import allowed
+def device_caller(workspace_path: Any, device_id: str, right: DeviceRight) -> Caller:
+    """The caller of a device's request: its person, if their roles hold what the method needs; else
+    :class:`RequestRefused` (Permissions phase 3, Ground B phase 11). The one check decides (``callers.reach``): the
+    owner holds every right, a right for their own things is enough (a device is answered for its own person only),
+    and a feature the owner switched off answers nobody. A phone that names nobody is the owner before setup's while
+    the family list is empty, and refused once it isn't."""
+    from dataclasses import replace
 
-    from ..domain.access import admin_access
-    from ..domain.core_features import CORE_BY_ID
-    from ..domain.talkers import device_owner, is_owner
+    from ..domain.talkers import device_owner
 
     person, user_id = device_owner(workspace_path, device_id)
     if user_id is None:
         raise RequestRefused("not_allowed", "This device belongs to nobody in the family list.")
-    if person is None:  # no family list yet: the owner's
-        return DeviceAsker(person_id="", user_id=user_id)
+    if person is None:
+        setup = callers.before_setup(workspace_path)
+        if setup is None:  # the family list came between the two reads: nobody's phone now
+            raise RequestRefused("not_allowed", "This device belongs to nobody in the family list.")
+        return replace(setup, user_id=user_id)
+    caller = callers.of_person(workspace_path, person, user_id=user_id)
     if right is ANY_DEVICE:
-        return DeviceAsker(person_id=person.person_id, user_id=user_id)
-    if right == OWNER_ONLY:
-        if is_owner(person):
-            return DeviceAsker(person_id=person.person_id, user_id=user_id)
-        raise RequestRefused("not_allowed", "Only the owner's devices can ask this.")
+        return caller
     feature, action = right
-    roles = admin_access(workspace_path, person.role_ids).roles
-    if not allowed(roles, feature, action, CORE_BY_ID, asker=person.person_id, owners=[person.person_id]):
+    if not callers.allowed(caller, workspace_path, feature, action):
+        if right == OWNER_ONLY:
+            raise RequestRefused("not_allowed", "Only the owner's devices can ask this.")
         raise RequestRefused("not_allowed", f"{person.name}'s roles don't include {feature}: {action}.")
-    return DeviceAsker(person_id=person.person_id, user_id=user_id)
+    return caller
 

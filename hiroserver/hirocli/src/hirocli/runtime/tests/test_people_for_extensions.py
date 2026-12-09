@@ -105,13 +105,15 @@ def test_every_connected_app_is_told_of_a_change_in_its_workspace(tmp_path: Path
     async def to_phones(_msg: object) -> None:
         raise AssertionError("the family is the apps' copy, never the phones'")
 
+    mona: list = []
+
     async def run() -> None:
         bus.attach_loop(asyncio.get_running_loop())
         sender = ResourceChangeBroadcaster(tmp_path, to_phones, version_store=ResourceVersionStore())
         sender.set_extension_manager(extensions)  # type: ignore[arg-type]
         sender.start()
         try:
-            add_person(tmp_path, name="Mona", role_id="adult")  # publishes the family's change
+            mona.append(add_person(tmp_path, name="Mona", role_id="adult"))  # publishes the family's change
             bus.publish(DomainEvent(DomainEventType.PEOPLE_CHANGED, tmp_path / "other", {}))  # another workspace
             await asyncio.sleep(0.3)
         finally:
@@ -119,5 +121,8 @@ def test_every_connected_app_is_told_of_a_change_in_its_workspace(tmp_path: Path
             bus.detach_loop()
 
     asyncio.run(run())
+    # Ground B phase 11: the note names whom it is about, so an app checks that person's sessions (sign_in.held)
+    pid = mona[0].person_id
     assert extensions.sent == [
-        ("ext-1", "resource.changed", {"resource": "people", "reason": "people_changed", "resource_sync_version": 1})]
+        ("ext-1", "resource.changed", {"resource": "people", "reason": "people_changed", "resource_sync_version": 1,
+                                       "person_ids": [pid], "person_id": pid})]

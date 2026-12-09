@@ -22,6 +22,7 @@ import asyncio
 import asyncio.proactor_events
 import asyncio.selector_events
 import copy
+import hashlib
 import itertools
 import random
 import shutil
@@ -37,8 +38,9 @@ from typing import Any
 from hiro_channel_sdk.approvals import (ALWAYS, APP_METHODS, APPS_ASK, NEVER, NOT_ALLOWED, NOT_APPROVED,
                                         NOT_ON_ITS_OWN, OWNER_ONLY, PARAM_SIGNED_IN, PEOPLE_ACT, SIGN_IN_AGAIN,
                                         SITE_NAME, WORDS)
-from hiro_channel_sdk.constants import (METHOD_AUTH_CODE, METHOD_AUTH_END, METHOD_EXTENSIONS_ASK, METHOD_PEOPLE_ADD, METHOD_PEOPLE_LIST,
-                                        METHOD_PEOPLE_UPDATE, METHOD_ROLES_IMPORT_RIGHTS)
+from hiro_channel_sdk.constants import (FOR_PERSON, METHOD_AUTH_CODE, METHOD_AUTH_END, METHOD_EXTENSIONS_ASK,
+                                        METHOD_PEOPLE_ADD, METHOD_PEOPLE_LIST, METHOD_PEOPLE_UPDATE,
+                                        METHOD_ROLES_IMPORT_RIGHTS, METHOD_SIGN_IN_HELD)
 
 from .db import Database
 
@@ -291,13 +293,17 @@ class FakeCore:
     Permissions phase 8: every request and ask is first held to the SDK's table (approvals.APP_METHODS), as the core
     holds it: no app adds, renames or removes a role, nor gives or takes the Owner role (`not_allowed`); a method that
     needs a person (people.add, ai.uses.set...) answers by the person whose proof it carries (`sign_in_again` for a
-    proof it never gave). `approved` is what the owner approved the app for: None (the default) is everything, as an
-    app paired before approvals; a test sets a list of permissions (or (permission, subject) pairs: ("apps.ask",
-    "home")), and a method needing one that isn't in it answers `not_approved`.
+    proof it never gave). `approved` is what the owner approved the app for: None (the default) is everything, a
+    test's shortcut (the core refuses an app that declares nothing it asks); a test sets a list of permissions (or
+    (permission, subject) pairs: ("apps.ask", "home.checks"), one per method asked of another app), and a method
+    needing one that isn't in it answers `not_approved`.
 
-    `ask(to, method, params)` answers what another extension offers, from `extensions[to][method]` the same way; an
-    extension in `away` (or not in `extensions`) is not connected, as the core answers. Kept in `asked` as
-    ("ask:<method>", params). An app's tests/fakes.py sets its own defaults (the AI's answers, HomeHiro's).
+    `ask(to, method, params, signed_in=...)` answers what another extension offers, from `extensions[to][method]` the
+    same way, held per method (Ground B phase 11); with a person's proof it needs `people.act`, and the answer's
+    params carry that person (`_for_person`), as the core passes them on. An extension in `away` (or not in
+    `extensions`) is not connected, as the core answers. Kept in `asked` as ("ask:<method>", params). `sign_in.held`
+    answers which of the proofs it was given are still held (`tokens`; a test drops one to end it). An app's
+    tests/fakes.py sets its own defaults (the AI's answers, HomeHiro's).
 
     Each request and ask is also built as the SDK sends it, kept in `frames`: what the core would read, the story's
     id in its metadata included (the contract checks it)."""
@@ -407,7 +413,7 @@ class FakeCore:
             if self.approved is not None:
                 raise _refused(NOT_ALLOWED, "This app can't do this on its own: it notifies people through HiroLeague.")
             return
-        subject = (str(params.get("to") or "").strip() if need.app == APPS_ASK
+        subject = (str(params.get("method") or "").strip() if need.app == APPS_ASK
                    else f"{str(params.get('name') or '').strip().lower()}:{params.get('port')}" if need.app == SITE_NAME
                    else "")
         if not self._covers(need.app, subject):
@@ -433,22 +439,36 @@ class FakeCore:
         if number and (other := next((p for p in self.people if p["whatsapp"] == number and p["person_id"] != person_id), None)):
             self._refuse(f"{other['name']} already has that WhatsApp number.")
 
-    async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0) -> dict[str, Any]:
+    async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0,
+                  signed_in: str | None = None) -> dict[str, Any]:
         from hiro_channel_sdk import ExtensionRequestError
 
         params = dict(params or {})
-        self._frame(METHOD_EXTENSIONS_ASK, {"to": to, "method": method, "params": params, "timeout": timeout})
+        outer: dict[str, Any] = {"to": to, "method": method, "params": params, "timeout": timeout}
+        if signed_in:
+            outer[PARAM_SIGNED_IN] = signed_in
+            self.signed_in.append((f"ask:{method}", signed_in))
+        self._frame(METHOD_EXTENSIONS_ASK, outer)
         self.asked.append((f"ask:{method}", params))
         self.timeouts.append(timeout)
         if not self.connected:
             raise ExtensionRequestError("not_connected", "not connected to the core")
-        self._hold(METHOD_EXTENSIONS_ASK, {"to": to}, "")
+        self._hold(METHOD_EXTENSIONS_ASK, {"method": method}, "")
+        # Only the core names the person an ask is for: from the proof, never from the asking app's params
+        passed = {k: v for k, v in params.items() if k != FOR_PERSON}
+        if signed_in:
+            person_id = self.tokens.get(signed_in)
+            if person_id is None:
+                raise _refused(SIGN_IN_AGAIN, "Sign in again to do this.")
+            if not self._covers(PEOPLE_ACT):
+                raise self._not_approved(PEOPLE_ACT)
+            passed[FOR_PERSON] = person_id
         offers = self.extensions.get(to)
         if offers is None or to in self.away:
             raise ExtensionRequestError("not_connected", f"{to} isn't connected")
         if method not in offers:
             raise ExtensionRequestError("not_offered", f"{to} doesn't offer {method}")
-        return _answer(offers[method], params)
+        return _answer(offers[method], passed)
 
     async def request(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0) -> dict[str, Any]:
         params = dict(params or {})
@@ -477,6 +497,9 @@ class FakeCore:
         if method == METHOD_AUTH_END:  # the person signed out of the app: their proof ends
             self.tokens.pop(str(params.get("token") or ""), None)
             return {}
+        if method == METHOD_SIGN_IN_HELD:  # which of the app's proofs the core still holds (Ground B phase 11)
+            held = {hashlib.sha256(t.encode()).hexdigest() for t in self.tokens}
+            return {"held": [h for h in params.get("hashes") or [] if h in held]}
         if method == METHOD_PEOPLE_LIST:
             # Phase 9a: each role with its line and its rights here (none until granted or imported)
             roles = [{"says": "", "rights": [], **r} for r in self.roles]
@@ -559,10 +582,11 @@ class FakeLink:
 
         return covers(self.approval, permission, subject)
 
-    async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0) -> dict[str, Any]:
+    async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *, timeout: float = 15.0,
+                  signed_in: str | None = None) -> dict[str, Any]:
         from .hiroleague import ask_app
 
-        return await ask_app(self.client, to, method, params, timeout=timeout)
+        return await ask_app(self.client, to, method, params, timeout=timeout, signed_in=signed_in)
 
 
 class DictSettings:

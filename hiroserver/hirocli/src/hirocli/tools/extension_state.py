@@ -175,12 +175,25 @@ def _approved_to_tell(workspace_path: Any, live: dict[str, dict[str, Any]], acti
 
 def _usable_apps(workspace_path: Any, acting: Acting | None) -> set[str] | None:
     """The apps ``acting`` may use: those where one of their roles has a right (the app's name is its key). None: every
-    app (the owner, or no turn's person: the core asks for itself)."""
-    if acting is None or acting.owner:
-        return None
+    app (an owner). Outside a turn, the call's caller decides (Ground B phase 11): owner-grade (the owner at this
+    machine, the core itself) every app, a person their roles' apps, and a call that names nobody none. A fix: no
+    turn's person read every app's line."""
+    from ..domain import callers
+
+    if acting is not None:
+        if acting.owner:
+            return None
+        held = set(acting.roles)
+    else:
+        caller = callers.current()
+        if caller is None:
+            return set()
+        if caller.owner_grade:
+            return None
+        held = set(caller.roles)
     from ..domain.access import list_sources, rights_in
     from ..domain.people import list_roles
 
-    roles = [r for r in list_roles(workspace_path) if r.role_id in acting.roles]
+    roles = [r for r in list_roles(workspace_path) if r.role_id in held]
     return {s.id for s in list_sources(workspace_path) if s.kind == "extension"
             and any(rights_in(r, s.id, s.features) for r in roles)}

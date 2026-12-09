@@ -47,10 +47,13 @@ def _refused(workspace: Path, app: str, method: str, params: dict | None = None)
     return caught.value
 
 
-def test_an_app_from_before_approvals_does_what_it_did_but_never_the_roles(tmp_path: Path) -> None:
+def test_an_app_that_declared_nothing_it_asks_is_refused_what_needs_an_approval_or_a_person(tmp_path: Path) -> None:
+    """Ground B phase 11: an app from before approvals did everything it did, the person-only methods with no proof
+    among them; it is a caller the check can't place, so only what every app may do passes."""
     app = _app(tmp_path, None)
     for method in ("people.list", "whatsapp.send", "people.update", "ai.uses.set", "notify", "extensions.ask"):
-        assert app_asks.check(tmp_path, app, method, {"to": "net"}).person_id == ""
+        assert _refused(tmp_path, app, method, {"to": "net", "method": "net.usage"}).code == NOT_APPROVED, method
+    assert app_asks.check(tmp_path, app, "core.info", {}).kind == "app"
     assert _refused(tmp_path, app, "roles.add").code == NOT_ALLOWED
 
 
@@ -68,10 +71,31 @@ def test_an_approved_app_never_sends_to_a_raw_number_on_its_own(tmp_path: Path) 
     assert _refused(tmp_path, app, "whatsapp.send", {"to": "201000000001"}).code == NOT_ALLOWED
 
 
-def test_an_ask_to_another_app_is_approved_per_app_asked(tmp_path: Path) -> None:
-    app = _app(tmp_path, [ApprovedItem(permission="apps.ask", subject="net")])
-    assert app_asks.check(tmp_path, app, "extensions.ask", {"to": "net"}).person_id == ""
-    assert _refused(tmp_path, app, "extensions.ask", {"to": "study"}).data["subject"] == "study"
+def test_an_ask_to_another_app_is_approved_per_method(tmp_path: Path) -> None:
+    """Ground B phase 11: the owner allows "read its checks" without allowing "speak in the house"."""
+    app = _app(tmp_path, [ApprovedItem(permission="apps.ask", subject="net.usage")])
+    caller = app_asks.check(tmp_path, app, "extensions.ask", {"to": "net", "method": "net.usage"})
+    assert (caller.kind, caller.person_id) == ("app", "")
+    refused = _refused(tmp_path, app, "extensions.ask", {"to": "net", "method": "net.summary"})
+    assert refused.code == NOT_APPROVED and refused.data["subject"] == "net.summary"
+
+
+def test_an_ask_to_another_app_for_a_person_carries_them_with_a_valid_proof_only(tmp_path: Path) -> None:
+    kid = add_person(tmp_path, name="Mark", role_id="kid")
+    asked = ApprovedItem(permission="apps.ask", subject="net.usage")
+    app = _app(tmp_path, [asked])
+    proof = person_tokens.issue(tmp_path, kid.person_id, app)
+    params = {"to": "net", "method": "net.usage", PARAM_SIGNED_IN: proof}
+    # For a person, the app must be approved to act for people
+    assert _refused(tmp_path, app, "extensions.ask", params).data["permission"] == PEOPLE_ACT
+    approvals.write(tmp_path, app, [asked, ApprovedItem(permission=PEOPLE_ACT)])
+    caller = app_asks.check(tmp_path, app, "extensions.ask", dict(params))
+    assert (caller.kind, caller.person_id, caller.app) == ("app_for_person", kid.person_id, app)
+    # A proof the core no longer holds: sign in again, never an ask for nobody
+    from hirocli.domain import sign_ins
+
+    sign_ins.end(tmp_path, person_id=kid.person_id)
+    assert _refused(tmp_path, app, "extensions.ask", params).code == SIGN_IN_AGAIN
 
 
 def test_a_person_through_an_app_is_held_to_their_rights_with_the_core_s_proof(tmp_path: Path) -> None:
@@ -140,4 +164,8 @@ def test_hiro_reads_only_the_apps_approved_to_tell_it(tmp_path: Path) -> None:
     silent = add_paired_extension(tmp_path, name="train", public_key="k3", info={"name": "train"}).extension_id
     approvals.write(tmp_path, silent, [])
     live = {eid: {"name": n} for eid, n in [(old, "home"), (told, "net"), (silent, "train"), ("gone", "gone")]}
-    assert _approved_to_tell(tmp_path, live, None) == {old: "", told: ""}  # no line approved: none to read
+    from hirocli.domain.callers import CORE_ITSELF, acting
+
+    with acting(CORE_ITSELF):  # no turn's person: the core asks for itself (Ground B phase 11: named)
+        assert _approved_to_tell(tmp_path, live, None) == {old: "", told: ""}  # no line approved: none to read
+    assert _approved_to_tell(tmp_path, live, None) == {}  # a call that names nobody reads no app's line

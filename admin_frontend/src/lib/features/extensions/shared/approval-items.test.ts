@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AppApproval, ApprovalItem } from '$lib/api/extensions';
-import { approvedOptional, declinable, groups, itemKey, networkName } from './approval-items';
+import { approvedOptional, declinable, groups, itemKey, itemWords, networkName } from './approval-items';
 
 const item = (permission: string, extra: Partial<ApprovalItem> = {}): ApprovalItem => ({
   permission,
   subject: '',
   words: permission,
+  to: '',
+  method_name: '',
   required: true,
   why: '',
   approved: true,
@@ -56,5 +58,24 @@ describe('an app’s Permissions tab', () => {
   it('says the network name it holds', () => {
     expect(networkName(app([item('site.name', { subject: 'home.hiro.local:8100' })]))).toBe('home.hiro.local → port 8100');
     expect(networkName(null)).toBe('');
+  });
+
+  it('names an ask by the app and its method, the method’s key when the app gives no name', () => {
+    const titleOf = (name: string) => ({ net: 'NetHiro' })[name] ?? name;
+    const ask = item('apps.ask', { subject: 'net.usage', to: 'net', method_name: 'Internet use' });
+    expect(itemWords(ask, titleOf)).toBe('Ask NetHiro: Internet use');
+    expect(itemWords({ ...ask, method_name: '' }, titleOf)).toBe('Ask NetHiro: net.usage');
+    expect(itemWords(item('site.address', { words: 'its address', subject: 'http://home.hiro.local' }), titleOf)).toBe(
+      'Its address: http://home.hiro.local'
+    );
+  });
+
+  it('gives each method of one app its own row and switch', () => {
+    const a = app([
+      item('apps.ask', { subject: 'net.usage', to: 'net', required: false }),
+      item('apps.ask', { subject: 'net.devices', to: 'net', required: false, approved: false })
+    ]);
+    expect(groups(a).optional.map(itemKey)).toEqual(['apps.ask:net.usage', 'apps.ask:net.devices']);
+    expect(approvedOptional(a)).toEqual(['apps.ask:net.usage']);
   });
 });

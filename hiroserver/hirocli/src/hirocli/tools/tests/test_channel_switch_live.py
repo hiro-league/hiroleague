@@ -14,6 +14,16 @@ from hirocli.tools.channel import ChannelDisableTool, ChannelEnableTool
 from hirocli.tools.registry import RuntimeContext, ToolExecutionError, ToolRegistry
 
 
+@pytest.fixture(autouse=True)
+def _owner_at_this_machine():
+    """These calls stand for the control port and the hiro command, which name the owner at this machine (Ground B
+    phase 11: a call that names nobody is refused)."""
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):
+        yield
+
+
 class _Manager:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []

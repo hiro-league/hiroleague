@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..domain.data_store import get_default_user_id
 from ..domain.preferences import load_preferences
 from ..domain.workspace import resolve_workspace
 from ..services.memory import create_memory_service
@@ -46,7 +45,10 @@ def _service(workspace_path: Path):
 
 
 def _memory_user_id(workspace_path: Path) -> int:
-    return get_default_user_id(workspace_path)
+    """The chat user whose memory a call outside Hiro's turn reads or clears: its caller's (Ground B phase 11)."""
+    from ..domain.callers import chat_user_of
+
+    return chat_user_of(workspace_path, "Reading or clearing memory")[0]
 
 
 def _resolve_list_clear_context(
@@ -63,8 +65,11 @@ def _resolve_list_clear_context(
         service = _service(rt_path)
     elif rt_path is None:
         rt_path = _resolve_path(workspace)
-    # Hiro's turn reads and forgets its person's own memory; the command line, the owner's
-    return service, acting.user_id if acting is not None else _memory_user_id(rt_path)
+    # Hiro's turn reads and forgets its person's own memory; any other call, its caller's (Ground B phase 11: a call
+    # with no turn read the owner's memory whoever made it)
+    if acting is not None:
+        return service, acting.user_id
+    return service, _memory_user_id(rt_path)
 
 
 @dataclass

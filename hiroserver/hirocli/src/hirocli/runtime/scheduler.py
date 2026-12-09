@@ -39,7 +39,7 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import human_datetime, utc_now
 
-from ..domain import mind_records, wake_ups
+from ..domain import callers, mind_records, wake_ups
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from ..domain.jobs_view import JobDetails, PartTerms, no_details
 from ..domain.wake_ups import Job
@@ -260,8 +260,9 @@ class Scheduler:
         run = JobRun(self._workspace_path, job)
         try:
             await asyncio.to_thread(wake_ups.mark_running, self._workspace_path, job, now)
+            # Ground B phase 11: a job is the core's own work, run as the core itself
             with story.begin("scheduler.wake", area="SCHEDULER", level=logging.DEBUG, part=job.part,
-                             purpose=job.purpose), mind_records.woken(woke):
+                             purpose=job.purpose), mind_records.woken(woke), callers.acting(callers.CORE_ITSELF):
                 story_id = story.current_id() or ""
                 try:
                     answer = await registration.handler(run)

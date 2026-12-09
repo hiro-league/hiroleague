@@ -41,6 +41,7 @@ from .comm_log import LOG_IN, comm_extras, comm_kind, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 from .event_hub import PERSON_MESSAGE, EventHub
 from .missed_messages import within_window
+from .request_handler import CALLER_DEVICE
 
 
 def _about(msg: UnifiedMessage) -> str:
@@ -259,7 +260,8 @@ class InboundPipeline:
 
     async def _safe_handle_request(self, msg: UnifiedMessage) -> None:
         try:
-            response = await self._request_handler.handle(msg, emit_outbound=self._emit)
+            # A request through a channel is a phone's (the devices plugin): named here, never by default
+            response = await self._request_handler.handle(msg, emit_outbound=self._emit, caller=CALLER_DEVICE)
             if response is not None:
                 await self._emit(response)
         except Exception as exc:

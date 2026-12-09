@@ -119,11 +119,14 @@ class SetupStep:
             raise ValueError(f"setup step {self.id!r}: its next step needs both its words and its page")
 
 
-def ask(permission: str, why: str, *, required: bool = True, to: str | None = None) -> AppAsk:
+def ask(permission: str, why: str, *, required: bool = True, to: str | None = None,
+        methods: Sequence[str] = ()) -> AppAsk:
     """One thing the app asks to do on its own (`Extension.asks`): a permission of the SDK's (approvals.py:
-    `PEOPLE_SEE`, `PEOPLE_NOTIFY`, `APPS_ASK` with `to` the app asked...), why in one line for the owner, and whether
-    the app can't work without it (`required`: declining it declines the app)."""
-    return AppAsk(permission=permission, why=why, required=required, to=to)
+    `PEOPLE_SEE`, `PEOPLE_NOTIFY`, `APPS_ASK`...), why in one line for the owner, and whether the app can't work
+    without it (`required`: declining it declines the app). An ask of another app names it (`to`) and each method it
+    asks of it (`methods`, each one the other app offers): the owner approves each method on its own
+    (`ask(APPS_ASK, why, to="net", methods=["net.usage", "net.summary"])`)."""
+    return AppAsk(permission=permission, why=why, required=required, to=to, methods=list(methods))
 
 
 @dataclass(frozen=True)

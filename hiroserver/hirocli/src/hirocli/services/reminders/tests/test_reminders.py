@@ -318,7 +318,26 @@ def test_a_person_without_the_right_is_never_offered_the_reminders_tool(ws: Path
 # -- the page: list and edit ---------------------------------------------------------------------------------------
 
 
-def test_the_page_lists_the_persons_own_reminders_with_their_history_and_not_hiros_quiet_ones(ws: Path) -> None:
+@pytest.fixture
+def the_owner_on_the_page():
+    """The admin's page runs as its signed-in person (Ground B phase 11): here the owner, whose chat user is the
+    seeded one."""
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):
+        yield
+
+
+def test_the_page_with_nobody_signed_in_reads_no_ones_reminders(ws: Path) -> None:
+    """Ground B phase 11: a call with no turn and no caller read the owner's reminders; it is refused now."""
+    from hirocli.domain.callers import NoCaller
+    from hirocli.tools.reminders import ReminderListTool
+
+    with pytest.raises(NoCaller):
+        ReminderListTool().execute(workspace_path=ws)
+
+
+def test_the_page_lists_the_persons_own_reminders_with_their_history_and_not_hiros_quiet_ones(ws: Path, the_owner_on_the_page: None) -> None:
     from hirocli.tools.reminders import ReminderListTool
 
     user = get_default_user_id(ws)
@@ -329,7 +348,7 @@ def test_the_page_lists_the_persons_own_reminders_with_their_history_and_not_hir
     assert listed[0]["id"] == kept.id and listed[0]["history"][0]["text"] == "Kept by Hiro, from your conversation"
 
 
-def test_a_setting_changed_on_the_page_marks_the_words_behind_and_new_words_clear_it(ws: Path) -> None:
+def test_a_setting_changed_on_the_page_marks_the_words_behind_and_new_words_clear_it(ws: Path, the_owner_on_the_page: None) -> None:
     from hirocli.tools.reminders import ReminderEditTool
 
     user = get_default_user_id(ws)
@@ -347,7 +366,7 @@ def test_a_setting_changed_on_the_page_marks_the_words_behind_and_new_words_clea
     assert again.reminder["history"][-1]["text"] == "Opened again on this page"
 
 
-def test_an_edit_the_page_cant_save_says_why_in_words(ws: Path) -> None:
+def test_an_edit_the_page_cant_save_says_why_in_words(ws: Path, the_owner_on_the_page: None) -> None:
     from hirocli.tools.reminders import ReminderEditTool
 
     user = get_default_user_id(ws)

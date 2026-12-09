@@ -5,10 +5,13 @@ A turn belongs to the person who writes it, whatever the door:
 - a paired device: the person the device belongs to;
 - a chat channel (WhatsApp): the person whose number sent it (``routing.metadata.sender_number``; the sender id is
   the channel's own, often a WhatsApp LID, not the number);
-- the admin or the command line: the person handed in by the caller (the signed-in person; the owner).
+- the admin or the command line: the person handed in by the caller (the signed-in person; the owner at this machine
+  names the owner: ``tools/conversation.py``).
 
 A message from anyone else, or from someone who may not talk, is refused before anything is kept. With no family list
-yet, whoever writes from a device, the admin or the command line is the owner.
+yet, whoever writes from a device, the admin or the command line is the owner before setup (``domain/callers.py``'s
+``before_setup``, the one place that state is made). Ground B phase 11: a writer handed in as "" with a family list is
+refused, never taken as the owner.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from ..domain.conversation_channel import (
 )
 from ..domain.pairing import device_person_id
 from ..domain.people import Person, find_by_number, get_person, list_people
-from ..domain.talkers import chat_user_for, is_owner, may_talk, owner_person
+from ..domain.talkers import chat_user_for, is_owner, may_talk
 
 # What the core writes on a message it let in: the writer, for the turn, its story and its AI usage. Set by the core
 # only: a value a plugin sent is replaced.
@@ -57,11 +60,14 @@ class Writer:
 def writer_of(workspace_path: Path, msg: UnifiedMessage, *, person_id: str | None = None) -> Writer:
     """The person who wrote ``msg``, if they may talk; else :class:`NotAllowed`. ``person_id`` is handed in by an
     in-process sender (the admin, the command line), never read from the message."""
+    from ..domain.callers import before_setup
+
     people = list_people(workspace_path)
     person = _person(workspace_path, msg, person_id, people)
     if person is None:
-        if not people and msg.routing.channel == MANDATORY_CHANNEL_NAME:
-            # No family list yet: a paired device, the admin or the command line is the owner's
+        in_process = person_id is not None  # the admin or the command line, which name their writer themselves
+        if (in_process or msg.routing.channel == MANDATORY_CHANNEL_NAME) and before_setup(workspace_path) is not None:
+            # No family list yet: a paired device, the admin or the command line is the owner before setup
             return Writer(person_id="", name="the owner", owner=True, user_id=_user(workspace_path, None, people))
         raise NotAllowed("the sender is nobody in the family list")
     if not may_talk(workspace_path, person):
@@ -83,7 +89,8 @@ def _user(workspace_path: Path, person: Person | None, people: list[Person]) -> 
 
 def _person(workspace_path: Path, msg: UnifiedMessage, person_id: str | None, people: list[Person]) -> Person | None:
     if person_id is not None:
-        return get_person(workspace_path, person_id) if person_id else owner_person(people)
+        # Handed in by an in-process sender; "" names nobody (the owner before setup, or refused): never the owner
+        return get_person(workspace_path, person_id) if person_id else None
     if msg.routing.channel == MANDATORY_CHANNEL_NAME:
         pid = device_person_id(workspace_path, msg.routing.sender_id or "")
         return get_person(workspace_path, pid) if pid else None
