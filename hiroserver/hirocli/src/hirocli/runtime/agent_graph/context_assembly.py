@@ -19,19 +19,29 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Group, Item
+
 # Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
 # the citation instruction trails last (it refers back to the knowledge it annotates).
-_PRIORITY_NOW = 15
+# What changes least comes first, so a provider can cache it: the instructions, the tools' lines, the skills, what
+# Hiro knows about the person; then what follows the day and the hour (the clock, what is on the person's mind);
+# then what this message's searches found.
+_PRIORITY_NOW = 16
+# Mind B: what is on the person's mind, right after the clock its dates are read against
+_PRIORITY_ON_MIND = 17
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
 # Mind B: the skills index, then the text of the skill in use. Both change rarely, so they sit before the clock
 _PRIORITY_SKILLS = 13
 _PRIORITY_SKILL_IN_USE = 14
+# Mind B: About you, the lasting facts. They change only when memory extraction learns one
+_PRIORITY_ABOUT = 15
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
@@ -63,6 +73,19 @@ _SKILL_IN_USE_CLOSING = (
     "line, one step at a time, and never overdo it. When the person resists or you have enough, put it down "
     "(skill_read, naming no skill) and follow the person."
 )
+_ABOUT_HEADING = "## About {name}"
+_ABOUT_INTRO = (
+    "What you know about {name}, from what they told you. Use it the way a friend would, unasked when it fits; "
+    "never list it back."
+)
+_ON_MIND_HEADING = "## On {name}'s mind"
+_ON_MIND_INTRO = (
+    "What {name} has going on now, the last spoken of first. Bring one up when it fits, as a friend would. One "
+    "whose outcome isn't known is a reason to ask how it went."
+)
+# How a turn names its person when it wasn't given their name
+_THE_PERSON = "the person"
+_KIND_WORDS = {"happened": "happened", "coming": "coming", "going_on": "going on"}
 _CITATION_INSTRUCTION = (
     "When you use the knowledge above, cite the sources inline as [n], matching their rank."
 )
@@ -226,12 +249,80 @@ def memory_block(
     )
 
 
-def now_block(now: datetime) -> ContextBlock:
+def about_block(name: str, groups: Sequence[Group]) -> ContextBlock | None:
+    """What Hiro knows about the turn's person (Mind B's About you): each group's name, then its facts, one line
+    each. None while nothing is known."""
+    lines: list[str] = []
+    for group in groups:
+        if group.facts:
+            lines.append(f"{group.name}:")
+            lines += [f"- {fact.fact}" for fact in group.facts]
+    if not lines:
+        return None
+    name = name or _THE_PERSON
+    return ContextBlock(source="about_you", heading=_ABOUT_HEADING.format(name=name),
+                        body="\n".join([_ABOUT_INTRO.format(name=name), *lines]), priority=_PRIORITY_ABOUT)
+
+
+def _day_words(day: str, today: date) -> str:
+    """A stored day (YYYY-MM-DD) as a person reads it, with how far it is from today: "Tuesday, December 8 (in 2
+    days)". Code counts the days, so the model doesn't."""
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        return day
+    words = f"{when.strftime('%A, %B')} {when.day}" + ("" if when.year == today.year else f", {when.year}")
+    apart = (when - today).days
+    near = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(apart)
+    return f"{words} ({near or (f'in {apart} days' if apart > 0 else f'{-apart} days ago')})"
+
+
+def _item_words(item: Item, today: date) -> str:
+    """One item as a turn reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
+    its outcome isn't known when its day has passed, then its words."""
+    parts = [_KIND_WORDS.get(item.kind, item.kind)]
+    if item.own_date:
+        parts.append(_day_words(item.own_date, today))
+    if item.weight == "major":
+        parts.append("weighs heavily")
+    if item.state == OUTCOME_NOT_KNOWN:
+        parts.append("outcome not known")
+    return f"- {' · '.join(parts)}: {item.what}"
+
+
+def on_mind_block(name: str, items: Sequence[Item], today: date) -> ContextBlock | None:
+    """What is on the turn's person's mind (Mind B's short-term memory): every item handed in, one line each, in the
+    order given. The store hands in only the live ones and those whose outcome isn't known
+    (``person_memory.items``); None with none."""
+    if not items:
+        return None
+    name = name or _THE_PERSON
+    body = "\n".join([_ON_MIND_INTRO.format(name=name), *(_item_words(item, today) for item in items)])
+    return ContextBlock(source="on_mind", heading=_ON_MIND_HEADING.format(name=name), body=body,
+                        priority=_PRIORITY_ON_MIND)
+
+
+def _ago(then: datetime, now: datetime) -> str:
+    """How long ago ``then`` was, in the largest whole unit: minutes, hours, then days."""
+    minutes = max(0, int((now - then).total_seconds() // 60))
+    if minutes < 1:
+        return "less than a minute ago"
+    for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
+        if minutes >= size:
+            count = minutes // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    return ""
+
+
+def now_block(now: datetime, last_talked: datetime | None = None) -> ContextBlock:
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
-    a reminder asked for "in 3 minutes" at 4 AM."""
+    a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
+    Mind B) it also says how long ago they last talked."""
     hour = now.strftime("%I").lstrip("0") or "12"
     words = f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
-    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.", priority=_PRIORITY_NOW)
+    talked = f" You last talked {_ago(last_talked, now)}." if last_talked is not None else ""
+    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.{talked}",
+                        priority=_PRIORITY_NOW)
 
 
 def search_conclusion_block(draft: str | None) -> ContextBlock | None:
