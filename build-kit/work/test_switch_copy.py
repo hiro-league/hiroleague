@@ -154,3 +154,20 @@ def test_a_database_still_open_keeps_the_copy_whole(tmp_path, monkeypatch):
     assert _files(_core()) == before
     _switch("AI")
     assert _providers() == PROVIDERS
+
+
+def test_a_folder_a_reader_made_again_after_it_was_set_aside_doesnt_stop_the_copy(tmp_path, monkeypatch):
+    # The admin's workspace list (or `hiro status`) made the core's folder again, empty, once the copy had set it aside:
+    # the copy stopped on "file exists".
+    _place(tmp_path, monkeypatch)
+    set_aside = hw.set_aside
+
+    def and_made_again(folders, wait_s):
+        moved = set_aside(folders, wait_s)
+        _core().mkdir(parents=True)
+        return moved
+
+    monkeypatch.setattr(hw, "set_aside", and_made_again)
+    _switch("AI")
+    assert _providers() == PROVIDERS and not hw.copy_unfinished(1)
+

@@ -87,3 +87,17 @@ def test_a_broken_config_names_its_file(tmp_path: Path) -> None:
     with pytest.raises(files.BrokenFileError, match="config.json can't be read"):
         load_config(tmp_path)
     assert files.kept_copy(workspace_config_file(tmp_path)).exists()
+
+
+def test_reading_a_workspaces_config_and_state_creates_nothing(tmp_path: Path) -> None:
+    # Ground B: the admin's workspace list and `hiro status` made a workspace's folder again after hiro-work set it
+    # aside, and the data copy stopped on "file exists". Only a save makes the folder.
+    from hirocli.domain.config import load_state, save_state
+
+    gone = tmp_path / "set-aside"
+    load_config(gone)
+    load_state(gone)
+    assert not gone.exists()
+    save_state(gone, load_state(gone))
+    save_config(gone, load_config(gone))
+    assert workspace_config_file(gone).is_file()

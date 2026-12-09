@@ -6,12 +6,20 @@ registry's workspace (a Windows service keeps its own workspaces, in its own dat
 here is another one); then its server; then, with purge, its folder. A service that needs an administrator to go
 stops the rest for that workspace: its server and folder stay, since the service still runs them, and the words say
 what to run. `uninstall` also takes the standalone gateways (`hirogate`) down.
+
+`uninstall`, and a teardown with purge, remove each app the workspace's core installed before anything else of it (the
+owner's decision, Ground B): its service, its account and the core's right on it, then the core forgets it, as `hiro
+extension remove` does. Its data is kept, or deleted with purge, as the core's own. The apps are read from the
+workspace's installs table when the plan is made, before anything is removed: the table goes with the workspace's
+folder (read_apps, the one step both take).
 """
 
 from __future__ import annotations
 
 import getpass
 import os
+import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,6 +36,25 @@ log = Logger.get("TOOLS.TEARDOWN")
 
 
 @dataclass
+class AppTeardown:
+    """An app the workspace's core installed, removed first by the uninstall."""
+
+    key: str
+    title: str
+    data: str  # its data folder (under the Hiro home it was installed in): kept, or deleted with purge
+    purge: bool
+
+
+class AppNotRemoved(Exception):
+    """An installed app's removal didn't happen (declined, or it failed); the message is for people."""
+
+
+# What removes one installed app for the uninstall, given by the CLI, which asks for the administrator's yes
+# (commands/uninstall_apps.py): (the workspace's folder, its id, the app). Raises AppNotRemoved.
+AppRemover = Callable[[Path, str, AppTeardown], None]
+
+
+@dataclass
 class WorkspaceTeardown:
     id: str
     name: str
@@ -40,6 +67,8 @@ class WorkspaceTeardown:
     done: list[str] = field(default_factory=list)
     problem: str | None = None  # why the rest was left (a service only an administrator can remove)
     folder_kept: str | None = None  # why a purge kept the folder (it isn't marked as this workspace's)
+    apps: list[AppTeardown] = field(default_factory=list)  # removed first (uninstall only)
+    apps_unread: bool = False  # its installed apps couldn't be read: nothing of it is touched
 
 
 @dataclass
@@ -65,7 +94,11 @@ class TeardownPlan:
 
 
 def _workspace_line(w: WorkspaceTeardown) -> str:
-    parts = []
+    if w.apps_unread:
+        return (f"Workspace '{w.name}' ({w.path}): its installed apps can't be read, so nothing of it is touched "
+                "(see the CLI log).")
+    parts = [f"its app {a.title} ({a.key}) is removed first: its service and account (needs an administrator); its "
+             f"data in {a.data} is {'deleted' if a.purge else 'kept'}" for a in w.apps]
     if w.service:
         parts.append(f"its service {w.service} is removed (needs an administrator)")
     parts.append("its server is stopped" if w.running else "its server isn't running")
@@ -121,12 +154,40 @@ def plan_workspace(entry: WorkspaceEntry, registry: WorkspaceRegistry, *, purge:
     )
 
 
+def installed_apps(workspace_path: Path, *, purge: bool) -> list[AppTeardown]:
+    """The apps the workspace's core installed (its installs table), each with its data folder. Raises sqlite3.Error
+    or OSError when the table can't be read."""
+    from ..domain import installs
+    from ..domain.db import db_path
+    from ..domain.hiro_home import app_folder
+
+    if not db_path(workspace_path).exists():  # a workspace never started has none (and gets no database here)
+        return []
+    return [AppTeardown(key=r.key, title=r.title, data=str(app_folder(r.key, Path(r.home)).data), purge=purge)
+            for r in installs.list_installs(workspace_path)]
+
+
+def read_apps(w: WorkspaceTeardown, *, purge: bool) -> None:
+    """The apps the workspace's core installed, into its plan: removed first when it is carried out. A fix (Ground
+    B): uninstalling the core, or purging a workspace, left every installed app behind (its service, account and sudo
+    rule), and the purge deleted the table that named them. Read before anything is removed; a table that can't be
+    read leaves the whole workspace as it is."""
+    try:
+        w.apps = installed_apps(Path(w.path), purge=purge)
+    except (sqlite3.Error, OSError):
+        log.error(f"❌ A workspace's installed apps couldn't be read: it is left as it is — {w.name}", path=w.path,
+                  exc_info=True)
+        w.apps_unread = True
+
+
 def plan_uninstall(*, purge: bool) -> TeardownPlan:
-    """Every workspace of this registry, and every standalone gateway."""
+    """Every workspace of this registry, each with the apps its core installed, and every standalone gateway."""
     registry = load_registry()
     plan = TeardownPlan(
         workspaces=[plan_workspace(e, registry, purge=purge, leaves_list=purge) for e in registry.workspaces.values()]
     )
+    for w in plan.workspaces:
+        read_apps(w, purge=purge)
     try:
         from hirogateway.service import get_status
 
@@ -138,9 +199,23 @@ def plan_uninstall(*, purge: bool) -> TeardownPlan:
     return plan
 
 
-def carry_out_workspace(w: WorkspaceTeardown) -> None:
+def carry_out_workspace(w: WorkspaceTeardown, remove_app: AppRemover | None = None) -> None:
     from .service import ServiceUninstallTool
 
+    if w.apps_unread:
+        w.problem = "its installed apps couldn't be read, so nothing of it was touched (see the CLI log)"
+        return
+    for a in w.apps:  # first: the core still runs, and forgets each one
+        if remove_app is None:
+            w.problem = (f"its app {a.title} is removed first, by the hiro command in a terminal (`hiro uninstall`, "
+                         "`hiro workspaces teardown --purge`): it asks for an administrator")
+            return
+        try:
+            remove_app(Path(w.path), w.id, a)
+        except AppNotRemoved as exc:
+            w.problem = f"its app {a.title} wasn't removed ({exc}): the rest of it is kept"
+            return
+        w.done.append(f"app {a.title} removed, its data " + ("deleted" if a.purge else f"kept in {a.data}"))
     if w.service:
         try:
             ServiceUninstallTool().execute(workspace=w.service_workspace)
@@ -179,9 +254,9 @@ def carry_out_gateway(g: GatewayTeardown) -> None:
         g.done.append("files deleted")
 
 
-def carry_out(plan: TeardownPlan) -> TeardownPlan:
+def carry_out(plan: TeardownPlan, remove_app: AppRemover | None = None) -> TeardownPlan:
     for w in plan.workspaces:
-        carry_out_workspace(w)
+        carry_out_workspace(w, remove_app)
     for g in plan.gateways:
         carry_out_gateway(g)
     return plan

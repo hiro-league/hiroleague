@@ -81,6 +81,25 @@ def _first_error(exc: ValidationError) -> str:
     return f"{where}: {errors[0].get('msg')}" if where else str(errors[0].get("msg"))
 
 
+def validated_preferences(data: dict[str, Any], *, error: type[Exception] = ValueError) -> WorkspacePreferences:
+    """``data`` as preferences, or ``error`` in words a person reads: the one place a write's validation is put in
+    words (a fix: a wrong profile name reached ``hiro ai uses set`` as pydantic's whole dump). The runtime calls it
+    with its ``PreferencePathError``."""
+    try:
+        return WorkspacePreferences.model_validate(data)
+    except ValidationError as exc:
+        raise error(validation_words(exc)) from exc
+
+
+def validation_words(exc: ValidationError) -> str:
+    """The first problem pydantic found: a validator's own words alone, else where it is and what."""
+    errors = exc.errors()
+    msg = str(errors[0].get("msg", "")) if errors else ""
+    if msg.startswith("Value error, "):
+        return msg.removeprefix("Value error, ")
+    return _first_error(exc)
+
+
 def _raw_version(text: str) -> int:
     """The raw file's ``version`` (0 when unreadable; validation then reports the real problem)."""
     try:

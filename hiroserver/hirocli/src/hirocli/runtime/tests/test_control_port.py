@@ -183,3 +183,65 @@ def test_a_purge_never_runs_on_the_port() -> None:
             port_policy(tools[name], {"purge": True})
         assert refused.value.reason == "not_on_port", name
         port_policy(tools[name], {"purge": False})
+
+
+class _InWorkspace(_Echo):
+    name = "in_workspace"
+    params = {"workspace": ToolParam(str, "the workspace", required=False)}
+
+    def execute(self, workspace: str | None = None) -> _Said:
+        return _Said(f"ran in {workspace}")
+
+
+@pytest.fixture
+def own_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """A core whose own workspace is ``core-id`` (named ``home``), its check point bound as the server binds it."""
+    import functools
+
+    from hirocli.tools.registry import PortWorkspace
+
+    registry = ToolRegistry(policy=functools.partial(port_policy, own=PortWorkspace("core-id", "home")))
+    registry.register_all([_InWorkspace(), _Echo()])
+    monkeypatch.setattr(http_server.app.state, "control_token", TOKEN)
+    monkeypatch.setattr(http_server.app.state, "tool_registry", registry)
+    monkeypatch.setattr(http_server.app.state, "ctx", None)
+    return TestClient(http_server.app)
+
+
+@pytest.mark.parametrize("asked", [{}, {"workspace": ""}, {"workspace": "core-id"}, {"workspace": "home"}],
+                         ids=["none", "empty", "its-id", "its-name"])
+def test_a_tool_through_a_cores_port_runs_in_that_cores_workspace(own_client: TestClient, asked: dict) -> None:
+    # Before: with no workspace a tool fell back to the registry's default, which may be another core's.
+    answer = own_client.post("/invoke", headers=AUTH, json={"tool": "in_workspace", "params": asked})
+    assert answer.status_code == 200 and answer.json()["result"] == {"text": "ran in core-id"}
+
+
+def test_a_tool_naming_another_workspace_is_refused_on_the_port(own_client: TestClient) -> None:
+    answer = own_client.post("/invoke", headers=AUTH,
+                             json={"tool": "in_workspace", "params": {"workspace": "other-id"}})
+    assert answer.status_code == 403
+    assert "own workspace" in answer.json()["detail"] and "other-id" in answer.json()["detail"]
+    # A tool with no workspace of its own is left as it is
+    assert own_client.post("/invoke", headers=AUTH, json={"tool": "echo", "params": {"text": "x"}}).status_code == 200
+
+
+def test_the_servers_check_point_is_bound_to_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.constants import ENV_DATA_DIR
+    from hirocli.domain.workspace import create_workspace
+    from hirocli.tools.registry import port_policy_for
+
+    monkeypatch.setenv(ENV_DATA_DIR, str(tmp_path))
+    entry, _ = create_workspace("home")
+    policy = port_policy_for(entry.id)
+    assert policy(_InWorkspace(), {"workspace": "home"}) == {"workspace": entry.id}
+    with pytest.raises(ToolRefusedHere):
+        policy(_InWorkspace(), {"workspace": "another"})
+    # A folder the list doesn't hold: no tool that takes a workspace runs through its port
+    with pytest.raises(ToolRefusedHere):
+        port_policy_for(None)(_InWorkspace(), {})
+
+
+def test_message_send_names_its_workspace_for_the_check_point() -> None:
+    # message_send's own workspace check is the check point's: it must keep the param the port fills and refuses on.
+    tools = {t.name: t for t in all_tools()}
+    assert "workspace" in tools["message_send"].params

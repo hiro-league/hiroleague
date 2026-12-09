@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import typer
@@ -36,8 +37,21 @@ app = typer.Typer(
 )
 
 
+def utf8_streams() -> None:
+    """stdout and stderr write UTF-8, a character they still can't take shown as "?" (a fix: a Windows pipe's code
+    page took no "→" or emoji, and the command ended half way). Rich's console reads the same streams."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 @app.callback(invoke_without_command=True)
 def _cli_init(ctx: typer.Context) -> None:
+    utf8_streams()
+    from ..domain.workspace import find_the_service
+
+    find_the_service()  # this command, alone on a PC with the Windows service, works on the service's workspace
     if ctx.invoked_subcommand is None:
         typer.echo(ctx.get_help())
         return

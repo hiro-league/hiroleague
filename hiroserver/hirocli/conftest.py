@@ -75,6 +75,8 @@ TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="hiro-test-data-"))
 atexit.register(shutil.rmtree, TEST_DATA_DIR, ignore_errors=True)
 os.environ.pop(ENV_DATA_DIR, None)
 _workspace.user_data_dir = lambda *args, **kwargs: str(TEST_DATA_DIR)
+# A Windows service installed on this PC would otherwise give the run its data folder while the registry is empty.
+_workspace.installed_service_data_dir = lambda: None
 
 
 def in_real_folder(folder: Path) -> bool:
@@ -99,6 +101,23 @@ def _logs_stay_out_of_real_workspaces():
         Logger.close()
         pytest.fail(f"This test started the log in a real workspace ({started[0]}): give it a folder of its own "
                     "(tmp_path) instead.")
+
+
+@pytest.fixture(autouse=True)
+def _process_wide_choices_stay_with_their_test(monkeypatch):
+    """Every test starts on the real switchboard (no HIRO_SWITCHBOARD, nothing cached) and on the person's own data
+    folder. Why: `switchboard.board()` is read once per process and `for_workspace` falls back to it, so a dev
+    shell's HIRO_SWITCHBOARD or a board an earlier test read decided later tests; a test that runs the `hiro`
+    callback left `find_the_service()` on, and its pinned HIRO_DATA_DIR, for the rest of the worker."""
+    from hiro_commons import switchboard
+
+    monkeypatch.delenv(switchboard.ENV, raising=False)
+    monkeypatch.setattr(switchboard, "_board", None)
+    yield
+    _workspace._FIND_THE_SERVICE = False
+    pinned, _workspace._PINNED_SERVICE = _workspace._PINNED_SERVICE, None
+    if pinned is not None and os.environ.get(ENV_DATA_DIR) == str(pinned):
+        os.environ.pop(ENV_DATA_DIR, None)
 
 
 @pytest.fixture(autouse=True)

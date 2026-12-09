@@ -88,6 +88,7 @@ def elevated(monkeypatch, windows):
         service_windows, "start_service",
         lambda name: calls.append(("start", name)) or w.ServiceState(name=name, installed=True, state="RUNNING"),
     )
+    monkeypatch.setattr(ws, "prune_releases", lambda lay, current: calls.append(("prune", current)) or [])
     return calls
 
 
@@ -178,8 +179,10 @@ def test_install_registers_then_locks_the_data_then_starts(elevated) -> None:
     steps = [c[0] for c in elevated]
     assert steps == [
         "disk", "disk", "lock_program", "release", "uv", "cpp_runtime", "front_door", "register", "grant_read",
-        "allow_core", "lock_data", "lock_data", "secrets", "lock_secrets", "start",
+        "allow_core", "lock_data", "lock_data", "secrets", "lock_secrets", "start", "prune",
     ]
+    # The old releases go once the service runs the new one, never the new one itself
+    assert elevated[15] == ("prune", HOME / "releases" / "20261125T120000Z")
     assert elevated[3] == ("release", r"C:\hiro\env4\hiroleague\hiroserver\hiroleague")
     # The service core's own uv, in the home: it installs a channel with it before any app is installed.
     assert elevated[4] == ("uv", HOME)
@@ -439,6 +442,71 @@ def test_a_release_copies_its_libraries_never_links_them_to_the_persons_uv_cache
     monkeypatch.setattr(ws.subprocess, "run", run)
     ws.install_release(lay, "hiroleague==0.2.0")
     assert [env.get("UV_LINK_MODE") for env in envs] == ["copy"]
+
+
+def _releases(lay: ws.Layout, *names: str) -> None:
+    for name in names:
+        (lay.releases_dir / name / "bin").mkdir(parents=True)
+        (lay.releases_dir / name / "bin" / "hiro.exe").write_bytes(b"")
+
+
+def test_an_install_keeps_the_newest_three_releases_and_any_a_service_runs(tmp_path) -> None:
+    # The fix: every install made a new release folder (a whole Python environment) and none was ever removed
+    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z",
+              "20261105T000000Z", "20261106T000000Z")
+    # Another workspace's service still runs the oldest one
+    lay.service_dir.mkdir(parents=True)
+    other = lay.releases_dir / "20261101T000000Z" / "bin" / "hiro.exe"
+    (lay.service_dir / "hiro-test.xml").write_text(f"<service><executable>{other}</executable></service>",
+                                                   encoding="utf-8")
+
+    gone = ws.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z")
+    assert gone == ["20261103T000000Z", "20261102T000000Z"]
+    assert sorted(p.name for p in lay.releases_dir.iterdir()) == [
+        "20261101T000000Z", "20261104T000000Z", "20261105T000000Z", "20261106T000000Z"]
+    assert ws.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z") == []  # nothing more to remove
+
+
+def test_a_release_with_a_file_in_use_is_kept_with_a_line(tmp_path, monkeypatch, caplog) -> None:
+    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z",
+              "20261105T000000Z")
+    real_rename = Path.rename
+
+    def rename(self, target):
+        if self.name == "20261101T000000Z":  # a `hiro` still running from it: Windows refuses the rename
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    caplog.set_level("WARNING", logger="CLI.SERVICE")
+    assert ws.prune_releases(lay, current=lay.releases_dir / "20261105T000000Z") == ["20261102T000000Z"]
+    assert (lay.releases_dir / "20261101T000000Z" / "bin" / "hiro.exe").is_file()
+    assert not list(lay.releases_dir.glob(f"{ws.REMOVING}*"))
+    [kept] = [r for r in caplog.records if "kept" in r.getMessage()]
+    assert kept.levelname == "WARNING" and "20261101T000000Z" in kept.getMessage()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own refusal of a folder with an open file")
+def test_a_release_in_use_on_windows_stays_whole(tmp_path) -> None:
+    # A fix: rmtree deleted every file it could and left the release a running `hiro` uses half gone
+    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z")
+    old = lay.releases_dir / "20261101T000000Z"
+    (old / "Lib").mkdir()
+    (old / "Lib" / "site.py").write_text("x", encoding="utf-8")
+    with (old / "bin" / "hiro.exe").open("rb"):  # in use, as a running hiro.exe is
+        assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
+    assert (old / "Lib" / "site.py").is_file() and (old / "bin" / "hiro.exe").is_file()
+    assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == ["20261101T000000Z"]
+
+
+def test_a_release_renamed_but_not_removed_goes_at_the_next_install(tmp_path) -> None:
+    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    _releases(lay, "20261104T000000Z", f"{ws.REMOVING}20261101T000000Z")
+    assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
+    assert [p.name for p in lay.releases_dir.iterdir()] == ["20261104T000000Z"]
 
 
 def test_the_home_gets_its_own_uv_once(tmp_path, monkeypatch) -> None:

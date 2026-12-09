@@ -44,6 +44,7 @@ from ..domain.mind_records import EventRecord
 
 if TYPE_CHECKING:
     from .permission_gate import PermissionGate, Verdict
+    from .scheduler import JobRun
 
 log = Logger.get("HUB")
 
@@ -340,6 +341,10 @@ class EventHub:
                          event=event.to_json(), rule=words, review_at=until, loses_value_at=event.loses_value_at)
 
     # -- the review of what the gate holds ---------------------------------------------------------------------------
+
+    async def run_review(self, _run: JobRun) -> None:
+        """The runner's call for the gate's one job, its review."""
+        await self.review()
 
     async def review(self, purpose: str = "") -> None:
         """The scheduler's call (part ``gate``): judge again every held event whose review has come, with the limits

@@ -36,10 +36,11 @@ def register(sites_app: typer.Typer, console: Console) -> None:
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
         """Every name this machine serves: apps' names, extra names, the core's own and other sites."""
+        from ..domain.workspace_server_client import run_tool
         from ..tools.sites import SitesListTool
 
         try:
-            result = SitesListTool().execute(workspace=workspace)
+            result = run_tool(SitesListTool(), workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

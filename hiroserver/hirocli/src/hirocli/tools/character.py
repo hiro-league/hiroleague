@@ -10,6 +10,8 @@ exist are refused; a profile whose model / voice can't be used right now (no key
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -313,22 +315,38 @@ class CharacterDeleteTool(Tool):
 
 
 class CharacterUploadPhotoTool(Tool):
+    """The ``hiro`` command sends the photo's bytes, read where the person named the file, so the running core writes
+    them (a fix: the command wrote into the workspace in its own process); the admin passes the file it saved."""
+
     surfaces = frozenset({"cli", "http"})
     name = "character_upload_photo"
-    description = "Copy an image file into the character folder as photo.<ext> (replaces prior photo.*)"
+    description = "Put an image into the character folder as photo.<ext> (replaces prior photo.*)"
     params = {
         "character_id": ToolParam(str, "Character id"),
-        "photo_path": ToolParam(str, "Absolute path to an image file (.png, .jpg, .webp, .gif)"),
+        "photo_path": ToolParam(str, "Absolute path to an image file (.png, .jpg, .webp, .gif) on the core's machine",
+                                required=False),
+        "photo_base64": ToolParam(str, "The image's bytes, base64 (instead of a path)", required=False),
+        "photo_suffix": ToolParam(str, "With photo_base64: its file's suffix, e.g. .jpg", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
     def execute(
         self,
         character_id: str,
-        photo_path: str,
+        photo_path: str = "",
+        photo_base64: str = "",
+        photo_suffix: str = "",
         workspace: str | None = None,
     ) -> CharacterUploadPhotoResult:
         workspace_path = _resolve_path(workspace)
-        src = Path(photo_path).expanduser()
-        name = character_domain.replace_character_photo(workspace_path, character_id, src)
+        if photo_base64:
+            try:
+                image = base64.b64decode(photo_base64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError("The photo's data isn't base64.") from exc
+            name = character_domain.replace_character_photo_bytes(workspace_path, character_id, image, photo_suffix)
+        elif photo_path:
+            name = character_domain.replace_character_photo(workspace_path, character_id, Path(photo_path).expanduser())
+        else:
+            raise ValueError("Give the photo: its file's path or its bytes.")
         return CharacterUploadPhotoResult(character_id=character_id.strip(), photo_filename=name)

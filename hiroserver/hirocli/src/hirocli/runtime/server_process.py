@@ -28,6 +28,7 @@ from hiro_commons.env_file import EnvFileError, load_env_file
 from hiro_commons.log import Logger
 from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
+from hiro_commons.timestamps import utc_now
 
 from hirocli.constants import (
     ENV_ADMIN_UI,
@@ -48,12 +49,14 @@ from hirocli.domain.character import seed_default_characters
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.db import ensure_db
 from hirocli.domain.events import get_domain_event_bus
+from hirocli.domain.features import feature_active
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.event_handler import EventHandler
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.http_server import app as http_app, run_http_server
 from hirocli.runtime.infra_event_handlers import InfraEventHandlers
+from hirocli.runtime.outbox import Outbox
 from hirocli.runtime.resource_changes_from_extensions import ResourceChangesFromExtensions
 from hirocli.runtime.request_handler import RequestHandler
 from hirocli.runtime.resource_change_broadcaster import ResourceChangeBroadcaster
@@ -62,10 +65,13 @@ from hirocli.runtime.server_context import ServerContext
 from hirocli.runtime.service_watch import watch_service_wrapper
 from hirocli.services.metrics import MetricsCollector
 from hirocli.tools import all_tools
-from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy
+from hirocli.tools.registry import RuntimeContext, ToolRegistry, port_policy_for
 from hirocli.tools.server_control import ensure_mandatory_devices_channel
 
 log = Logger.get("SERVER")
+# When this process started (before the admin, which may hold work as a job at once): the runner counts as cut off
+# only the jobs marked running before it
+_PROCESS_STARTED = utc_now()
 
 
 # ---------------------------------------------------------------------------
@@ -150,8 +156,11 @@ def _wire_runtime(
     resource_change_broadcaster.start()
 
     extension_manager.set_chat_handler(comm_manager.receive)
-    # A channel ready to send (signed in, or WhatsApp online again) takes the replies that wait for it (Ground B, 6)
-    extension_manager.on_channel_ready(comm_manager.take_waiting)
+    # Only the send lines hand a person a message; the outbox sends again what waits (Ground B, phase 10). A channel
+    # ready to send (signed in, or WhatsApp online again) makes its waiting messages due now.
+    ctx.send_lines = comm_manager.send_lines
+    ctx.outbox = Outbox(ctx.workspace_path, comm_manager.send_lines)
+    extension_manager.on_channel_ready(ctx.outbox.signed_in)
     # InfraEventHandlers answers the devices channel (pairing, the allowed devices) through the manager.
     infra_handlers.set_extension_manager(extension_manager)
     infra_handlers.set_resource_change_broadcaster(resource_change_broadcaster)
@@ -212,12 +221,37 @@ async def _logged_part(name: str, part, ctx: ServerContext) -> None:
         ctx.part_health.stopped(name, reason="it ended with an error")
 
 
-async def _resume_upgrades(workspace_path: Path) -> None:
-    """An installed app's upgrade a restart cut off goes on at the start (services/app_upgrade.py), off the loop."""
-    from hirocli.services.app_upgrade import resume
+async def _knowledge_manager(ctx: ServerContext, credential_store: Any) -> Any:
+    """The knowledge stack (a KnowledgeManager), built off the loop, and only while the knowledge feature is shown in
+    the feature ledger (domain/features.py); None when hidden. A fix: it was built on the loop at every start, hidden
+    or not (13 to 23 s on a slow Windows 11), and the rest of the start waited behind it."""
+    if not feature_active("knowledge"):
+        log.info("Knowledge is hidden (the feature ledger): its stack isn't built")
+        return None
+    from hirocli.runtime.knowledge_manager import KnowledgeManager
 
-    for line in await asyncio.to_thread(resume, workspace_path):
-        log.info(f"Upgrade resumed at start — {line}")
+    return await asyncio.to_thread(KnowledgeManager, ctx, credential_store=credential_store)
+
+
+def _register_knowledge_jobs(scheduler: Any, knowledge_manager: Any) -> None:
+    """Knowledge's two parts on the job table: an import held as a job while it runs, resumed when a stop cut it off;
+    a local model's download the owner asked for. Both safe to run again: an import skips the files already ready, a
+    download keeps its cache.
+
+    A fix (the lab, Ground B): with knowledge hidden there is no stack (None), and registering its handlers crashed
+    every start. Hidden, nothing is registered: a knowledge job already on the table stays there (the runner's one
+    "no part answers" warning) and goes on when knowledge is shown again, so an import a stop cut off isn't lost."""
+    if knowledge_manager is None:
+        return
+    from hirocli.runtime.scheduler import KEPT
+    from hirocli.services.knowledge import service as knowledge_service
+
+    scheduler.register(knowledge_service.IMPORT_PART, knowledge_manager.run_import, label="Knowledge imports",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.import_details)
+    scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.download_details)
 
 
 async def _main(
@@ -240,6 +274,10 @@ async def _main(
     if workspace_name is None:
         workspace_name = os.environ.get(ENV_WORKSPACE) or workspace_path.name
 
+    # The pid first, before any settings are read (a fix, Ground B): a command's save between this core reading them
+    # and its pid was written to the file only, and this core's next save wrote it away. The one writer
+    # (preferences_runtime) hands a save to a core whose pid it sees, waiting for its port.
+    write_pid(workspace_path, PID_FILENAME)
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
@@ -279,13 +317,19 @@ async def _main(
         log_dir=str(ctx.log_dir),
     )
 
-    write_pid(workspace_path, PID_FILENAME)
     # The control port's token for this start, beside the pid file: what can't read the workspace can't call the port
     http_app.state.control_token = new_token(workspace_path)
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
     ensure_data_db(workspace_path)
+    # Apps' LAN names: claimed by extensions, published (mDNS) and proxied (Caddy) by the core. A fix: started as soon
+    # as the data store is there, so the front door serves the core's names within seconds; it came after the
+    # knowledge stack and the agent, and a slow Windows 11 install gave up waiting for it (64 s against 60 s).
+    from hirocli.runtime.site_names import SiteNames
+
+    ctx.site_names = SiteNames(ctx)
+    site_names_task = asyncio.create_task(ctx.site_names.run(), name="site_names")
 
     # --- Launch the admin UI as early as possible ---
     # Once `ctx` is built (line above) and both DBs exist, the admin UI has
@@ -312,14 +356,13 @@ async def _main(
 
     from hirocli.domain.credential_store import CredentialStore
     from hirocli.domain.workspace import close_core_folders, ensure_workspace_mark, workspace_id_for_path
-    from hirocli.runtime.knowledge_manager import KnowledgeManager
 
     close_core_folders(workspace_path)  # Linux and the Mac: 0700, so no other account reads the family's files
     wid = workspace_id_for_path(workspace_path)
     if wid is not None:
         ensure_workspace_mark(workspace_path, wid)  # so this workspace's own purge can delete its folder
     cred_store = CredentialStore(workspace_path, wid) if wid is not None else None
-    knowledge_manager = KnowledgeManager(ctx, credential_store=cred_store)
+    knowledge_manager = await _knowledge_manager(ctx, cred_store)
 
     # --- HTTP app state (tools registered after CommunicationManager exists — see below).
     http_app.state.ctx = ctx
@@ -336,16 +379,13 @@ async def _main(
 
     # --- Wire communication + channel stacks ---
     comm_manager, resource_change_broadcaster, extension_manager = _wire_runtime(ctx)
-    # Apps' LAN names: claimed by extensions, published (mDNS) and proxied (Caddy) by the core.
-    from hirocli.runtime.site_names import SiteNames
-
-    ctx.site_names = SiteNames(ctx)
     http_app.state.channel_info_provider = extension_manager.get_channel_info
     metrics_collector.set_child_pid_provider(extension_manager.get_child_processes)
 
-    # The registry serves the control port's /invoke: its check point keeps cli-only tools and a named writer off it
+    # The registry serves the control port's /invoke: its check point keeps cli-only tools and a named writer off it,
+    # and every tool in this core's own workspace (a fix, Ground B: a tool fell back to the registry's default)
     tool_registry = ToolRegistry(
-        policy=port_policy,
+        policy=port_policy_for(wid),
         runtime=RuntimeContext(comm_manager=comm_manager, loop=ctx.loop),
     )
     tool_registry.register_all(all_tools())
@@ -368,12 +408,12 @@ async def _main(
     ctx.agent_manager = agent_manager
 
     # --- The scheduler, and the parts it wakes (Hiro Row 1 - Mind A) ---
-    from hirocli.domain import held_events
+    from hirocli.domain import held_events, mind_events
     from hirocli.domain.reminders import KEEPER
     from hirocli.runtime.delivery import Delivery
     from hirocli.runtime.event_hub import DELIVERY
     from hirocli.runtime.permission_gate import limits_changed
-    from hirocli.runtime.scheduler import Scheduler
+    from hirocli.runtime.scheduler import NEVER, Scheduler
     from hirocli.services.reminders.keeper import ReminderKeeper
 
     # Delivery: the hub's route for what Hiro starts (a due reminder, a check-in), after the gate
@@ -381,15 +421,51 @@ async def _main(
     # A part that goes down, and comes back, is told to the owner through the hub and delivery (Ground B, phase 6)
     from hirocli.runtime.part_notices import PartNotices
 
-    ctx.part_health.on_turn(PartNotices(workspace_path, comm_manager.hub).tell)
-    scheduler = Scheduler(workspace_path, stop_event)
+    part_notices = PartNotices(workspace_path, comm_manager.hub)
+    ctx.part_health.on_turn(part_notices.tell)
+    scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED)
+    # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
+    scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
-    scheduler.register(KEEPER, reminder_keeper.wake)
+    # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
+    scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True,
+                       describe=mind_events.reminder_job_details(workspace_path))
     # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
-    scheduler.register(held_events.GATE, comm_manager.hub.review)
+    scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
+                       tell_owner=True, describe=mind_events.gate_job_details(workspace_path))
     ctx.preference_reactor.on_change("limits", limits_changed, key="gate-review")
+    # A conversation's memory save: a window that fails 3 times is skipped, so its later windows are remembered
+    from hirocli.runtime.scheduler import SKIP
+    from hirocli.services.memory import memory_saves
+
+    scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
+                       ending=SKIP, describe=memory_saves.describe(workspace_path))
+    # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
+    # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
+    from functools import partial
+
+    from hirocli.runtime.scheduler import KEPT
+    from hirocli.services import app_upgrade
+
+    scheduler.register(app_upgrade.PART, partial(app_upgrade.run_job, workspace_path), label="App upgrades",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=app_upgrade.describe(workspace_path))
+    # The notice of what Hiro missed: a conversation's misses gathered a few seconds, then one notice, by its own id
+    from hirocli.runtime import missed_messages
+
+    scheduler.register(missed_messages.PART, agent_manager.missed.run_job, label="Missed messages", allowed=5,
+                       ending=KEPT, describe=missed_messages.describe)
+    _register_knowledge_jobs(scheduler, knowledge_manager)
+    # The outbox: one job per channel sends again what waits for it; it never gives up while a message waits, and a
+    # round is safe to run again (each place is taken once). Before any send line opens, the messages a stop left
+    # handed over are settled.
+    from hirocli.runtime import outbox
+
+    scheduler.register(outbox.PART, ctx.outbox.run_job, label="Outbox", ending=NEVER, tell_owner=True,
+                       may_run_again=True, describe=outbox.describe(workspace_path))
+    await outbox.settle_at_start(workspace_path)
     await reminder_keeper.prepare()
     # The gate's wake-up set again from what it holds, so a held message is never left with no review
     try:
@@ -424,10 +500,9 @@ async def _main(
         # Device chat's relay, beside the server while Devices is on; the devices channel connects to it.
         ("gateway", BuiltinGateway(ctx).run()),
         ("extension socket", extension_manager.run()),
-        ("site names", ctx.site_names.run()),
+        ("site names", site_names_task),
         ("reply sender", comm_manager.serve()),
         ("Hiro", agent_manager.serve()),
-        ("knowledge", knowledge_manager.serve()),
         ("metrics", metrics_collector.run()),
         # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
         # starves the event loop — the silent multi-minute freezes become named evidence.
@@ -437,9 +512,9 @@ async def _main(
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review
         ("scheduler", scheduler.run()),
-        # Installing apps, phase 5: an app's upgrade a restart cut off goes on (back, from the switch on)
-        ("upgrades", _resume_upgrades(workspace_path)),
     ]
+    if knowledge_manager is not None:
+        coros.append(("knowledge", knowledge_manager.serve()))
     if admin_task is not None:
         coros.append(("admin", admin_task))
     if os.environ.get(ENV_SERVICE_MANAGER) == "winsw":

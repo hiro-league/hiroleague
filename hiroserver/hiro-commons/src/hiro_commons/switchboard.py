@@ -32,6 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ENV = "HIRO_SWITCHBOARD"
+# hiro-work writes an environment's file in its data folder, C:\hiro\data\envN, two folders above the core's
+# workspace (core\default): a command run with no core, from a terminal that names no file, finds it there
+FILE = "switchboard.json"
 REAL, READ, FAKE, OFF = "real", "read", "fake", "off"
 MODES = (REAL, READ, FAKE, OFF)
 # Each system, what people call it, and the modes it can take (a system with nothing to write has no read; one that
@@ -161,6 +164,15 @@ def board() -> Switchboard:
     if _board is None:
         _board = read()
     return _board
+
+
+def for_workspace(workspace: Path) -> Switchboard:
+    """The switchboard of the place a core workspace belongs to: the file hiro-work keeps beside it (FILE), which a
+    command with no core running finds though its terminal names none; else this process's own (live, env0: none)."""
+    beside = Path(workspace).parent.parent / FILE
+    if beside.is_file():
+        return read({ENV: str(beside)})
+    return board()
 
 
 def mode(system: str) -> str:

@@ -26,8 +26,10 @@ Example (default port_range_start=18080):
 
 from __future__ import annotations
 
+import functools
 import os
 import shutil
+import sys
 import uuid as _uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +45,7 @@ from hiro_commons.constants.network import (
     PORTS_PER_SLOT,
 )
 from hiro_commons.ports import port_free
+from hiro_commons.systemd_service import ServiceError
 from hiro_commons.constants.storage import CONFIG_FILENAME, REGISTRY_FILENAME, WORKSPACE_MARK_FILENAME
 
 from ..constants import APP_NAME, ENV_DATA_DIR, ENV_WORKSPACE
@@ -76,10 +79,70 @@ class WorkspaceRegistry(BaseModel):
 def _app_data_dir() -> Path:
     # A Windows service runs as its own account, whose data folder no `hiro` command could reach: the service names
     # a machine-wide folder instead (constants.ENV_DATA_DIR).
+    override = _data_dir_override()
+    if override is not None:
+        return override
+    # A fix (Ground B): a normal terminal on a PC with the service found no registry in the person's own folder and
+    # said "No workspaces configured"; the service's folder is the core's, and _read_registry words the rights case.
+    # Only the person's `hiro` command looks there (find_the_service): never a test, a server or a script.
+    service = _services_folder_in_use()
+    if service is None:
+        return Path(user_data_dir(APP_NAME, appauthor=False))
+    _pin_the_service(service)
+    return service
+
+
+_FIND_THE_SERVICE = False
+_PINNED_SERVICE: Path | None = None  # the service's folder this process put in HIRO_DATA_DIR (_pin_the_service)
+
+
+def _pin_the_service(service: Path) -> None:
+    """The fallback's folder, put in HIRO_DATA_DIR for this process and every child it starts. A fix (Ground B): a
+    core `hiro start` spawned read the person's own empty registry, so it had no workspace id (no credentials, every
+    workspace tool refused on its control port)."""
+    global _PINNED_SERVICE
+    _PINNED_SERVICE = service
+    os.environ[ENV_DATA_DIR] = str(service)
+
+
+def find_the_service() -> None:
+    """Called by the `hiro` command (its callback): with no HIRO_DATA_DIR and no registry of the person's own, it
+    works on the installed Windows service's workspace, and every process it starts inherits that folder
+    (_pin_the_service). Any other process (the tests, the environments, which set HIRO_DATA_DIR or have the person's
+    registry) keeps its own folder."""
+    global _FIND_THE_SERVICE
+    _FIND_THE_SERVICE = True
+
+
+def _data_dir_override() -> Path | None:
     override = os.environ.get(ENV_DATA_DIR, "").strip()
-    if override:
-        return Path(override)
-    return Path(user_data_dir(APP_NAME, appauthor=False))
+    return Path(override) if override else None
+
+
+def _has_registry(folder: Path) -> bool:
+    try:
+        (folder / REGISTRY_FILENAME).stat()
+    except FileNotFoundError:
+        return False
+    except PermissionError:  # there, but not this account's to read: _read_registry says so in words
+        return True
+    return True
+
+
+@functools.cache
+def installed_service_data_dir() -> Path | None:
+    """The data folder of the HiroLeague Windows service installed on this PC (its HIRO_DATA_DIR); None elsewhere, or
+    with no service. Read once per process: it asks the service manager."""
+    if sys.platform != "win32":
+        return None
+    from ..tools.service_windows import status  # here: the service's tool imports the domain
+
+    try:
+        found = status().data_dir
+    except ServiceError as exc:
+        log.warning(f"⚠️ Couldn't ask Windows about the HiroLeague service — {exc}")
+        return None
+    return Path(found) if found else None
 
 
 def registry_path() -> Path:
@@ -248,6 +311,7 @@ def create_workspace(
     taken, so removing the workspace with purge deleted whatever it pointed at. A folder that already holds a workspace
     (a copy, hiro-work's environments) is taken as it is.
     """
+    refuse_beside_service()
     registry = load_registry()
 
     if _find_by_name(registry, name) is not None:
@@ -272,6 +336,31 @@ def create_workspace(
 
     save_registry(registry)
     return entry, registry
+
+
+def refuse_beside_service() -> None:
+    """The `hiro` command of a person with no workspaces of their own, on a PC with the HiroLeague service, works on
+    the service's workspace: it makes no second one beside it (a fix, Ground B: a core nobody runs). A person with
+    their own registry (hiro-work's environments), the service itself and anyone who names a data folder
+    (HIRO_DATA_DIR) make workspaces as before."""
+    service = _services_folder_in_use()
+    if service is not None:
+        raise WorkspaceError(
+            f"The HiroLeague service is installed on this computer: its workspace, in {service}, is the one to use. "
+            "Run hiro commands from an administrator terminal to work with it."
+        )
+
+
+def _services_folder_in_use() -> Path | None:
+    """The service's data folder when this process looks there (``_app_data_dir``'s fallback), else None."""
+    if not _FIND_THE_SERVICE:
+        return None
+    override = _data_dir_override()
+    if override is not None:  # pinned by the fallback (still the service's), or named by the person (not)
+        return override if override == _PINNED_SERVICE else None
+    if _has_registry(Path(user_data_dir(APP_NAME, appauthor=False))):
+        return None
+    return installed_service_data_dir()
 
 
 def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:

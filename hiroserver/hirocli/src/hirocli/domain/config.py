@@ -193,7 +193,8 @@ def resolve_log_dir(workspace_path: Path, config: Config) -> Path:
 # ---------------------------------------------------------------------------
 
 def load_config(workspace_path: Path) -> Config:
-    workspace_path.mkdir(parents=True, exist_ok=True)
+    # Reading creates nothing (a fix, Ground B): the admin's workspace list and `hiro status` recreated a workspace's
+    # folder that hiro-work had set aside. save_config makes the folder.
     cfg_file = workspace_config_file(workspace_path)
     if cfg_file.exists():
         try:
@@ -214,7 +215,7 @@ def save_config(workspace_path: Path, config: Config) -> None:
 # ---------------------------------------------------------------------------
 
 def load_state(workspace_path: Path) -> State:
-    workspace_path.mkdir(parents=True, exist_ok=True)
+    # Reading creates nothing, as load_config; save_state makes the folder.
     state_file = workspace_state_file(workspace_path)
     if state_file.exists():
         try:

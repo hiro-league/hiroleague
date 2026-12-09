@@ -1,9 +1,9 @@
 // mockup
 // Sample rows for the Events page's reminder side (Hiro Row 1 - Mind B, phase 1), so the mockup shows the reminders
 // and the initiation system in the one flow together: the people's messages, due reminders and reminder check-ins as
-// events, the scheduler's wake-ups and the reminder agent's look rounds. In the page's own shapes (events-model.ts);
+// events and the reminder agent's look rounds. In the page's own shapes (events-model.ts);
 // the people are the mock ones. They show beside what the core really recorded, while the mockup is on.
-import type { GateJudgement, HeldEvent, HubEvent, LookRound, RuleCheck, Step, Verdict, Wakeup } from '../events-model';
+import type { GateJudgement, HeldEvent, HubEvent, LookRound, RuleCheck, Step, Verdict } from '../events-model';
 
 const HOUR = 3_600_000;
 const MIN = 60_000;
@@ -27,11 +27,10 @@ const hubAndGate = (at: number, kind: string, verdict: string): Step[] => [
 interface Sample {
   events: HubEvent[];
   held: HeldEvent[];
-  wakeups: Wakeup[];
   rounds: LookRound[];
 }
 
-/** The sample rows of the day shown: what had happened by now, and (today) the wake-ups still waiting. */
+/** The sample rows of the day shown: what had happened by now. */
 export function sampleReminders(now: number, day: string, dayOf: (at: number) => string): Sample {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
@@ -148,14 +147,6 @@ export function sampleReminders(now: number, day: string, dayOf: (at: number) =>
     due('s-due-garage', at(16), 'Karim', 'Call the garage about the gearbox')
   ];
 
-  const wakeups: Wakeup[] = [
-    { id: 's-w-match', at: at(-4), repeats: 'Once', setBy: 'Reminder system', what: 'Al Ahly plays at 8:00 PM', state: 'ran', result: 'A due reminder', storyId: '' },
-    { id: 's-w-look', at: at(13), repeats: 'Once', setBy: 'Reminder system', what: 'Next look: 2 reminders of Karim and Nadia', state: 'ran', result: 'A look round', storyId: '' },
-    { id: 's-w-garage', at: at(16), repeats: 'Once', setBy: 'Reminder system', what: 'Call the garage about the gearbox', state: now >= at(16) ? 'ran' : 'waiting', result: now >= at(16) ? 'A due reminder' : '', storyId: '' },
-    { id: 's-w-gate', at: at(17), repeats: 'Once', setBy: 'Permission gate', what: 'Judge again: the car insurance check-in', state: now >= at(17) ? 'ran' : 'waiting', result: now >= at(17) ? 'Passed' : '', storyId: '' },
-    { id: 's-w-wake', at: at(new Date(now).getHours() + 1), repeats: 'Every hour', setBy: 'Time trigger', what: 'Wake for Karim and Nadia', state: 'waiting', result: '', storyId: '' }
-  ];
-
   const rounds: LookRound[] = [
     {
       id: 's-round-1',
@@ -177,7 +168,6 @@ export function sampleReminders(now: number, day: string, dayOf: (at: number) =>
   return {
     events: past(events),
     held: heldNow.map((e) => ({ ...e, heldBy: e.rule, reviewAt: e.judgements[0]?.until ?? null })),
-    wakeups: wakeups.filter((w) => dayOf(w.at) === day && (w.at <= now || w.state === 'waiting')),
     rounds: past(rounds)
   };
 }

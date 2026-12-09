@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sqlite3
 import time
 import typing
 from dataclasses import dataclass
@@ -35,8 +36,11 @@ if TYPE_CHECKING:
 
 log = Logger.get("CLI.CORE")
 
-# How long a core that is starting (its pid written, its port and token not yet) is waited for
-STARTING_CORE_WAIT_S = 30.0
+# How long a core that is starting (its pid written, its port and token not yet) is waited for: as long as a start
+# may take, the deploy's own limit for it (deploy/deploy.sh, HIRO_HEALTH_TIMEOUT). A fix (Ground B): its pid is
+# written before its settings load, so every save waits the whole start, and 30 s failed the saves of a slow start.
+# A core that ends while it starts isn't waited for (post_invoke_sync).
+STARTING_CORE_WAIT_S = 240.0
 
 # The errors a tool raises with words for a person (an expected "no"): the control port answers them as a refusal
 # (422, the error's class and words) and ``run_tool`` raises the same class again, so a command prints them as it
@@ -114,8 +118,9 @@ class Ran:
 
 
 def run_tool(tool: Any, *, timeout_seconds: float = 120.0, **params: Any) -> Any:
-    """Run a tool that changes the workspace where its one writer is: in the running core, through its control port,
-    when one runs for the workspace; else here, in this process (the core stopped, first setup, database work).
+    """Run a tool that changes the workspace, or reads its databases, where its one writer is: in the running core,
+    through its control port, when one runs for the workspace; else here, in this process (the core stopped, first
+    setup, database work). A read goes there too: opening the databases writes, and another account may not.
     Called as the tool is (``run_tool(PersonRemoveTool(), person=..., workspace=...)``); returns its result."""
     return run_tool_where(tool, timeout_seconds=timeout_seconds, **params).result
 
@@ -131,7 +136,7 @@ def run_tool_where(tool: Any, *, timeout_seconds: float = 120.0, **params: Any) 
     entry, _ = resolve_workspace(workspace)
     workspace_path = Path(entry.path)
     if not core_runs_elsewhere(workspace_path):
-        return Ran(tool.execute(**params, workspace=workspace), live=False)
+        return Ran(_run_here(tool, workspace_path, workspace, params), live=False)
     try:
         out = post_invoke_sync(workspace_path, tool.name, {**params, "workspace": entry.id},
                                timeout_seconds=timeout_seconds, wait_seconds=STARTING_CORE_WAIT_S)
@@ -143,8 +148,25 @@ def run_tool_where(tool: Any, *, timeout_seconds: float = 120.0, **params: Any) 
                               "made; check it before trying again.") from exc
     except (RuntimeError, httpx.HTTPError) as exc:
         raise CoreUnreachable(f"Hiro runs, but didn't take the change: {exc}") from exc
-    log.info("✅ A change made by the running core — its one writer", tool=tool.name)
+    log.info("✅ A command's tool run by the running core — its one writer", tool=tool.name)
     return Ran(result_of(tool, out), live=True)
+
+
+def _run_here(tool: Any, workspace_path: Path, workspace: str | None, params: dict[str, Any]) -> Any:
+    """The tool in this process, with no core running. Opening the core's databases writes (their tables, the first
+    roles) even for a read: another account's terminal, whose copy is read-only, is told so in words. A fix (Ground B):
+    `hiro people list` from another account crashed on SQLite's "attempt to write a readonly database"."""
+    try:
+        return tool.execute(**params, workspace=workspace)
+    except sqlite3.OperationalError as exc:
+        if "readonly database" not in str(exc):
+            raise
+        log.warning("⚠️ A command couldn't open Hiro's workspace: this account may only read it", tool=tool.name,
+                    path=str(workspace_path))
+        raise WorkspaceError(
+            f"This account may not change Hiro's workspace ({workspace_path}), and opening it changes it: run the "
+            "command as the account that runs Hiro, or as an administrator."
+        ) from exc
 
 
 def result_of(tool: Any, out: dict[str, Any]) -> Any:
@@ -206,6 +228,8 @@ def post_invoke_sync(
                 raise
             if time.monotonic() >= deadline:
                 raise RuntimeError("The running Hiro didn't answer on its control port.") from exc
+            if not core_runs_elsewhere(workspace_path):  # it ended while it started: no port will open
+                raise RuntimeError("Hiro stopped while it was starting.") from exc
         except RuntimeError:
             # Only a token not written yet is waited for; one this terminal can't read fails at once.
             if time.monotonic() >= deadline or token_path(workspace_path).exists():

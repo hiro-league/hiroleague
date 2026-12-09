@@ -345,6 +345,14 @@
           "title": "Answer messages sent within (min)",
           "type": "integer"
         },
+        "trying_hours": {
+          "default": 10,
+          "description": "A reminder or a notice that can't reach WhatsApp or the app now is tried again until then.",
+          "maximum": 72,
+          "minimum": 1,
+          "title": "How long a message keeps trying (hours)",
+          "type": "integer"
+        },
         "preferred_answering_language": {
           "default": "en",
           "title": "Preferred Answering Language",
@@ -362,6 +370,7 @@
         "max_tool_rounds",
         "turn_time_limit_s",
         "answer_window_min",
+        "trying_hours",
         "preferred_answering_language"
       ]
     },

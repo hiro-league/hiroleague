@@ -106,7 +106,9 @@ def said_of(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
 def in_history(metadata: Mapping[str, Any] | None) -> bool:
     """Whether a message of Hiro's shows in his history and memory: what Hiro says does, the house's notices don't, nor
     a message that was never sent anywhere. A row with no mark (a reply from before phase 8) does."""
-    if (metadata or {}).get("delivery") == REFUSED and not (metadata or {}).get("sent_to"):
+    places = (metadata or {}).get("places")
+    if isinstance(places, dict) and places and not (metadata or {}).get("sent_to") and all(
+            isinstance(p, dict) and p.get("state") == REFUSED for p in places.values()):
         return False  # it never left: Hiro didn't say it
     name = said_of(metadata).get("kind")
     kind = KINDS.get(str(name)) if name else None

@@ -22,6 +22,7 @@ export type PreferencePath =
   | 'chat.preferred_answering_language'
   | 'chat.tools_enabled'
   | 'chat.tools_off'
+  | 'chat.trying_hours'
   | 'chat.turn_time_limit_s'
   | 'embedding.profiles'
   | 'embedding.uses'

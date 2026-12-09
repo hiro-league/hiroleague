@@ -57,6 +57,11 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'chat.answer_window_min' }
           ]
         },
+        // How long a message Hiro sends keeps trying to reach WhatsApp or the app (Ground B, phase 10)
+        {
+          kind: 'grid',
+          fields: [{ kind: 'number', path: 'chat.trying_hours' }]
+        },
         // Toggles stacked in the left column so chat instructions fills the right column.
         {
           kind: 'grid',

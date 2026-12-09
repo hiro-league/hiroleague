@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import tomllib
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -54,6 +55,9 @@ ADMIN_SOURCES = (
 _PACKAGE_FOLDERS = (Path("."), Path("hiroleague"), Path("hiroserver/hiroleague"))
 # uv downloads Python and every package on a first install: minutes on a slow line.
 _INSTALL_TIMEOUT_S = 1800
+# The releases kept after an install, as an app keeps (services/app_upgrade.py) and Simone's deploy does
+KEEP_RELEASES = 3
+REMOVING = ".removing-"  # a release renamed to be removed: no longer one any service or person runs
 
 
 def default_home() -> Path:
@@ -296,6 +300,63 @@ def install_release(lay: Layout, source: str) -> Path:
             raise
         raise ServiceError(f"Installing Hiro League for the service failed: {exc}") from exc
     return exe
+
+
+def releases_in_use(lay: Layout) -> set[str]:
+    """The releases a service's WinSW configuration runs: every workspace's service shares the home's releases."""
+    used: set[str] = set()
+    for config in sorted(lay.service_dir.glob("*.xml")) if lay.service_dir.is_dir() else []:
+        try:
+            program = ET.parse(config).getroot().findtext("executable") or ""  # noqa: S314 — our own file
+        except (OSError, ET.ParseError):
+            # A configuration that can't be read may name any release: keep them all this time
+            log.warning("⚠️ A service's configuration can't be read: no old release removed", path=str(config))
+            return {p.name for p in lay.releases_dir.iterdir() if p.is_dir()}
+        path, releases = PureWindowsPath(program), PureWindowsPath(lay.releases_dir)
+        if releases in path.parents:
+            used.add(path.relative_to(releases).parts[0])
+    return used
+
+
+def prune_releases(lay: Layout, current: Path, newest: int = KEEP_RELEASES) -> list[str]:
+    """Delete the releases beyond the newest ``newest``, never ``current`` or one a service runs; return their names.
+
+    A fix: every install made a new ``releases\\<time>`` and nothing removed the old ones (each holds a whole Python
+    environment). A release with a file in use (a `hiro` still running from it) is kept, with a log line, and goes at
+    a later install."""
+    if not lay.releases_dir.is_dir():
+        return []
+    keep = releases_in_use(lay) | {current.name}
+    names = sorted((p.name for p in lay.releases_dir.iterdir()
+                    if p.is_dir() and not p.name.startswith(REMOVING)), reverse=True)  # <time>: newest first
+    for left in sorted(lay.releases_dir.glob(f"{REMOVING}*")):  # one a past install renamed but couldn't finish
+        _remove_renamed(left)
+    gone: list[str] = []
+    for name in names[newest:]:
+        if name in keep:
+            continue
+        # Renamed first: Windows refuses the rename while a file in it is open, so a release in use stays whole. A
+        # fix: rmtree deleted what it could and left a release in use half gone.
+        renamed = lay.releases_dir / f"{REMOVING}{name}"
+        try:
+            (lay.releases_dir / name).rename(renamed)
+        except OSError as exc:
+            log.warning(f"⚠️ An old release is kept: a file in it is in use — {name}", error=str(exc))
+            continue
+        _remove_renamed(renamed)
+        gone.append(name)
+    if gone:
+        log.info(f"🧹 Old releases removed — {', '.join(gone)}", kept=newest)
+    return gone
+
+
+def _remove_renamed(folder: Path) -> None:
+    """A renamed release, deleted; what can't go yet is said, and the next install tries again."""
+    failed: list[str] = []
+    shutil.rmtree(folder, onexc=lambda _fn, path, _exc, failed=failed: failed.append(path))
+    if failed:
+        log.warning(f"⚠️ An old release couldn't be removed whole: the next install tries again — {folder.name}",
+                    path=failed[0], files=len(failed))
 
 
 def copy_uv_into(home: Path) -> None:

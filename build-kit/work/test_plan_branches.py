@@ -643,3 +643,15 @@ def test_k4_the_memory_library_checks_the_apps_evalhiro_reads_it(world):
     kit_file(world, hw.get("memory").env, "hiroserver/hiro-memory/src/hiro_memory/x.py")
     assert hw.main(["merge", "memory"]) == 0
     assert checked(world, "memory") == ["codehiro", "nethiro"]
+
+
+def test_k5_a_phase_whose_plans_branch_is_gone_reads_its_kit_change_against_main(world):
+    # The fix: kit_changed diffed against the plan's branch before into_plan made it again, so a merge whose plan's
+    # branch was gone (a landing removed it: it held nothing main lacked) stopped on git's "unknown revision"
+    send(world)
+    assert start("kit-phase", "hiroleague") == 0
+    sh(env0(world, "hiroleague"), "branch", "-D", "plan/chores")
+    kit_file(world, hw.get("kit-phase").env, "ui-kit/src/lib/x.ts")
+    assert hw.main(["merge", "kit-phase"]) == 0
+    assert checked(world, "kit-phase") == ["codehiro", "nethiro"]
+    assert holds(world, "plan/chores", "ui-kit/src/lib/x.ts", "hiroleague") == "x"  # made again, holding the phase

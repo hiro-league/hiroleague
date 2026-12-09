@@ -141,9 +141,10 @@ def _homehiro_db(path: Path) -> Path:
 
 
 def test_homehiro_history_is_added_once_before_the_cores_own_home_rows(tmp_path: Path) -> None:
-    from hirocli.services.ai_usage.import_homehiro import import_usage
+    from hirocli.services.ai_usage.import_homehiro import HomeHiroUsage, import_usage, read_usage
 
-    db = _homehiro_db(tmp_path)
+    # Read where the person named the file, then handed over as JSON (the control port) to the core that adds them
+    db = HomeHiroUsage.from_dict(read_usage(_homehiro_db(tmp_path)).to_dict())
     ws = tmp_path / "ws"
     # The core has counted Home itself since Nov 9, 2 PM UTC: HomeHiro's 3 PM row is already in it.
     record_strict(ws, _call(), NOW)
@@ -171,7 +172,7 @@ def test_imported_asks_of_today_count_toward_the_profiles_limits(tmp_path: Path)
     """B5: 7a's counts are dropped with its table; the import brings today's Home asks back under their profiles."""
     import sqlite3
 
-    from hirocli.services.ai_usage.import_homehiro import import_usage
+    from hirocli.services.ai_usage.import_homehiro import import_usage, read_usage
 
     db = _homehiro_db(tmp_path)
     today = NOW.replace(minute=0).strftime("%Y-%m-%d %H:%M:%S.000000")
@@ -186,7 +187,7 @@ def test_imported_asks_of_today_count_toward_the_profiles_limits(tmp_path: Path)
     prefs = WorkspacePreferences(
         ai=AiPreferences.model_validate({"profiles": {"hh-1": {"label": "Camera checks", "model": "google:gemini-3.8-flash"}}})
     )
-    import_usage(ws, prefs, db, dry_run=False)
+    import_usage(ws, prefs, read_usage(db), dry_run=False)
     seen = profile_usage(ws, "hh-1", now=NOW)
     # This hour: the 4 imported asks; today also holds the fixture's 3 PM row (its local day permitting).
     assert seen.asks_this_hour == 4 and seen.cost_today >= 0.25

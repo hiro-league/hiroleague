@@ -117,6 +117,32 @@ $script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
 $script:CheckFunctions += 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
     'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
 
+# An install that stops keeps its logs for a look, in results\logs\install-stopped: the service's own log folder
+# (WinSW's, and what the server writes before its log file is open), the front door's (hiro-caddy's WinSW log) and
+# each workspace's logs folder. It always runs, past the skip. A fix: the lab kept no log when an install stopped.
+$script:CheckVars['keptLogs'] = Join-Path $script:Logs 'install-stopped'
+function Save-InstallLogs {
+    $why = $script:SkipWhy
+    $script:SkipWhy = ''
+    Test-Check 'the logs kept for a look' 300 {
+        $from = [ordered]@{ 'service' = $serviceLogs; 'caddy' = 'C:\ProgramData\HiroLeague\caddy\logs' }
+        Get-ChildItem 'C:\ProgramData\HiroLeague\data\workspaces' -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { $from["workspace-$($_.Name)"] = Join-Path $_.FullName 'logs' }
+        $kept = 0
+        foreach ($k in $from.Keys) {
+            if (Test-Path $from[$k]) {
+                New-Item -ItemType Directory -Force (Join-Path $keptLogs $k) | Out-Null
+                Copy-Item (Join-Path $from[$k] '*') (Join-Path $keptLogs $k) -Recurse -Force
+                "kept $($from[$k])"
+                $kept++
+            } else { "none at $($from[$k])" }
+        }
+        "kept $kept"
+        $kept -gt 0  # a fix: a step that kept nothing passed
+    } | Out-Null
+    $script:SkipWhy = $why
+}
+
 # No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH it fails
 # ("Access is denied"); the installer then tries its second address, which hung past the limit once. A person's
 # terminal has a console, so this is the lab's own setting
@@ -131,8 +157,10 @@ Test-Check "the core says its packages' version" 60 {
     $tools = (& uv tool dir).Trim()
     (& (Join-Path $tools 'hiroleague\Scripts\python.exe') -c 'import hirocli; print(hirocli.__version__)').Trim() -eq $coreVersion
 } | Out-Null
-if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name")) {
+if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name") -and
+        -not $script:SkipWhy) {
     Skip-Rest "the service didn't install"
+    Save-InstallLogs
 }
 if (-not $script:SkipWhy) { Start-Sleep -Seconds 60 }  # a service that fails at start restarts every few seconds in this time
 Test-Check 'service still runs after 60 s' 60 {

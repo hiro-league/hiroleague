@@ -9,6 +9,9 @@ ingested — never re-ingesting a turn.
 
 The store holds only a position, NOT the window size N — so changing ``memory.extraction.*`` prefs
 mid-conversation is safe (the controller re-reads N each turn; the cursor is N-independent).
+
+A window's failed tries are counted by its conversation's save job (``services/memory/memory_saves.py``, Ground B
+phase 10): the cursor's ``failing_window`` and ``failed_tries`` columns stay, no longer written.
 """
 
 from __future__ import annotations
@@ -49,22 +52,19 @@ def advance_cursor(
 ) -> None:
     """Move the watermark to ``last_ingested_id`` (the ``external_id`` of the newest message just
     folded into memory) and record its ``created_at`` (``last_ingested_at``, used by the idle
-    sweep). Upsert — one row per channel. Advancing only ever happens AFTER a successful ingest, so
+    save job). Upsert — one row per channel. Advancing only ever happens AFTER a successful ingest, so
     a crash mid-ingest leaves the cursor where it was and the window is retried, never skipped."""
     ensure_data_db(workspace_path)
     now = utc_iso(utc_now())
     with opened(str(data_db_path(workspace_path))) as conn:
         conn.execute(
             """
-            INSERT INTO memory_ingest_cursors
-                (channel_id, last_ingested_id, last_ingested_at, updated_at, failing_window, failed_tries)
-            VALUES (?, ?, ?, ?, '', 0)
+            INSERT INTO memory_ingest_cursors (channel_id, last_ingested_id, last_ingested_at, updated_at)
+            VALUES (?, ?, ?, ?)
             ON CONFLICT(channel_id) DO UPDATE SET
                 last_ingested_id = excluded.last_ingested_id,
                 last_ingested_at = excluded.last_ingested_at,
-                updated_at       = excluded.updated_at,
-                failing_window   = '',
-                failed_tries     = 0
+                updated_at       = excluded.updated_at
             """,
             (int(channel_id), str(last_ingested_id), str(last_ingested_at), now),
         )
@@ -76,47 +76,49 @@ def advance_cursor(
     )
 
 
-def count_window_failure(workspace_path: Path, channel_id: int, window_id: str) -> int:
-    """Count one more failed try of the conversation's window ``window_id`` (its watermark id) and return its tries:
-    a different window than the one that failed before starts again at 1. The place itself doesn't move (Ground B:
-    the planner skips the window after its last try)."""
+# The job table's part for a conversation's memory save, and its key (``services/memory/memory_saves.py``)
+SAVE_PART = "memory"
+SAVE_WHAT = "Save a conversation to memory"
+
+
+def save_purpose(channel_id: int) -> str:
+    return f"conversation-{int(channel_id)}"
+
+
+def channel_of_save(purpose: str) -> int | None:
+    """The conversation a save job is for, or None for a key that isn't one."""
+    head, _, tail = purpose.partition("-")
+    return int(tail) if head == "conversation" and tail.isdigit() else None
+
+
+def saves_for_pending(conn: sqlite3.Connection, now: str) -> int:
+    """At start, once (Ground B phase 10: memory saves move onto the job table): a save job, due now, for every
+    conversation with turns not yet saved, which the hourly sweep used to find. Only while the job table has never
+    held a memory save (no job, no run): from then on each turn sets its conversation's job. Answers the jobs added."""
+    return conn.execute(
+        """
+        INSERT OR IGNORE INTO wake_ups (part, purpose, at, every_s, version, created_at, updated_at, what, data)
+        SELECT ?, 'conversation-' || c.channel_id, ?, 0, 1, ?, ?, ?, json_object('channel', c.channel_id)
+        FROM memory_ingest_cursors c JOIN messages m ON m.channel_id = c.channel_id
+        WHERE NOT EXISTS (SELECT 1 FROM wake_ups WHERE part = ?)
+          AND NOT EXISTS (SELECT 1 FROM wake_up_runs WHERE part = ?)
+        GROUP BY c.channel_id
+        HAVING MAX(m.created_at) > c.last_ingested_at
+        """,
+        (SAVE_PART, now, now, now, SAVE_WHAT, SAVE_PART, SAVE_PART),
+    ).rowcount
+
+
+def last_message_at(workspace_path: Path, channel_id: int) -> str:
+    """The time of the conversation's newest message ("" when it has none): its save's job waits until the
+    conversation has been quiet long enough."""
     ensure_data_db(workspace_path)
-    now = utc_iso(utc_now())
     with opened(str(data_db_path(workspace_path))) as conn:
-        row = conn.execute(
-            """
-            INSERT INTO memory_ingest_cursors (channel_id, updated_at, failing_window, failed_tries)
-            VALUES (?, ?, ?, 1)
-            ON CONFLICT(channel_id) DO UPDATE SET
-                failed_tries   = CASE WHEN failing_window = excluded.failing_window THEN failed_tries + 1 ELSE 1 END,
-                failing_window = excluded.failing_window,
-                updated_at     = excluded.updated_at
-            RETURNING failed_tries
-            """,
-            (int(channel_id), now, str(window_id)),
-        ).fetchone()
-        conn.commit()
-    return int(row[0]) if row else 1
+        row = conn.execute("SELECT MAX(created_at) FROM messages WHERE channel_id = ?", (int(channel_id),)).fetchone()
+    return str(row[0] or "") if row else ""
 
 
-def list_idle_pending_channels(workspace_path: Path, *, idle_before: str) -> list[int]:
-    """Channel ids whose NEWEST message is older than ``idle_before`` (the conversation has gone
-    idle) yet newer than the memory watermark (turns are still pending) — the idle-flush sweep's
-    work list. Channels fully caught up, or still active, are excluded so the sweep does no work for
-    them. ``idle_before`` is an ISO timestamp (now − idle_flush_hours)."""
-    ensure_data_db(workspace_path)
-    with opened(str(data_db_path(workspace_path))) as conn:
-        rows = conn.execute(
-            """
-            SELECT c.channel_id
-            FROM memory_ingest_cursors c
-            JOIN messages m ON m.channel_id = c.channel_id
-            GROUP BY c.channel_id
-            HAVING MAX(m.created_at) < ? AND MAX(m.created_at) > c.last_ingested_at
-            """,
-            (str(idle_before),),
-        ).fetchall()
-    return [int(r[0]) for r in rows]
-
-
-__all__ = ["advance_cursor", "count_window_failure", "get_cursor", "list_idle_pending_channels"]
+__all__ = [
+    "SAVE_PART", "SAVE_WHAT", "advance_cursor", "channel_of_save", "get_cursor", "last_message_at", "save_purpose",
+    "saves_for_pending",
+]

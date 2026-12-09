@@ -73,7 +73,7 @@ def register(device_app: typer.Typer, console: Console) -> None:
         from ..tools.device import DeviceListTool
 
         try:
-            result = DeviceListTool().execute(workspace=workspace)
+            result = run_tool(DeviceListTool(), workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -140,3 +140,4 @@ def register(device_app: typer.Typer, console: Console) -> None:
             console.print(f"[green]Revoked device[/green] [bold]{result.device_id}[/bold].")
         else:
             console.print(f"[yellow]Device not found:[/yellow] {result.device_id}")
+            raise typer.Exit(1)  # nothing revoked: a script must see it failed (a fix: it exited 0)

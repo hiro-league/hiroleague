@@ -15,6 +15,9 @@ kept for good; two rows of one hour and key add up) and, for its pre-7a local pr
 
 Only HomeHiro's hours before the core's first Home row are taken: from then on the core counts Home's
 asks itself. That makes the import safe to run again (a second run takes nothing). A dry run writes nothing.
+
+The file is read where the person named it (``read_usage``, the ``hiro`` command); its rows are added by the core,
+the one writer of its database (``import_usage``, the tool run through its control port).
 """
 
 from __future__ import annotations
@@ -43,6 +46,25 @@ class UsageImportError(ValueError):
 
 
 @dataclass
+class HomeHiroUsage:
+    """HomeHiro's usage as read from a copy of homehiro.db: its llmtotal rows, and its local servers' kinds by id."""
+
+    totals: list[dict[str, Any]] = field(default_factory=list)
+    servers: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> HomeHiroUsage:
+        """Rows handed over the control port, checked for their shape."""
+        totals, servers = data.get("totals"), data.get("servers")
+        if not isinstance(totals, list) or not all(isinstance(t, dict) for t in totals) or not isinstance(servers, dict):
+            raise UsageImportError("These aren't HomeHiro's usage rows (its totals and servers).")
+        return cls(totals=totals, servers={str(k): str(v) for k, v in servers.items()})
+
+
+@dataclass
 class UsageImport:
     rows: int = 0  # HomeHiro rows read
     imported: int = 0  # rows added to the core (a dry run: would add)
@@ -58,8 +80,9 @@ class UsageImport:
         return asdict(self)
 
 
-def import_usage(workspace_path: Path, prefs: WorkspacePreferences, db_file: Path, *, dry_run: bool) -> UsageImport:
-    totals, servers = _read(db_file)
+def import_usage(workspace_path: Path, prefs: WorkspacePreferences, usage: HomeHiroUsage, *,
+                 dry_run: bool) -> UsageImport:
+    totals, servers = usage.totals, usage.servers
     out = UsageImport(rows=len(totals))
     out.cutoff = _first_home_hour(workspace_path)
     by_label = {p.label: pid for pid, p in prefs.ai.profiles.items()}
@@ -89,7 +112,8 @@ def import_usage(workspace_path: Path, prefs: WorkspacePreferences, db_file: Pat
     return out
 
 
-def _read(db_file: Path) -> tuple[list[dict[str, Any]], dict[str, str]]:
+def read_usage(db_file: Path) -> HomeHiroUsage:
+    """HomeHiro's usage rows from a copy of its homehiro.db (read-only: the copy is never changed)."""
     if not db_file.is_file():
         raise UsageImportError(f"No such file: {db_file}")
     try:
@@ -109,7 +133,7 @@ def _read(db_file: Path) -> tuple[list[dict[str, Any]], dict[str, str]]:
                 kind = SERVER_KINDS.get(str(dict(r).get("kind") or ""))
                 if kind:
                     servers[str(r["id"])] = kind
-        return totals, servers
+        return HomeHiroUsage(totals=totals, servers=servers)
     except sqlite3.Error as exc:
         raise UsageImportError(f"Can't read {db_file}: {exc}") from exc
     finally:

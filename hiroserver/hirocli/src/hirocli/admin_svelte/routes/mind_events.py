@@ -3,7 +3,6 @@ calls its tool (``tools/mind_events.py``). Under ``/mind``: ``/events`` is the a
 
 - ``GET /mind/events?day=YYYY-MM-DD``: the events the hub received that day.
 - ``GET /mind/held``: what the gate holds now.
-- ``GET /mind/wake-ups?day=``: the scheduler's wake-ups that ran that day, and (today) what still waits.
 - ``GET /mind/looks?day=``: the reminder agent's look rounds that day.
 
 A day is the house's; none is today.
@@ -21,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
 from hirocli.domain.workspace import resolve_workspace
-from hirocli.tools.mind_events import MindEventsTool, MindHeldTool, MindLooksTool, MindWakeUpsTool
+from hirocli.tools.mind_events import MindEventsTool, MindHeldTool, MindLooksTool
 
 mind_events_router = APIRouter()
 
@@ -109,26 +108,6 @@ class MindHeldOut(BaseModel):
     held: list[HeldEventOut]
 
 
-class WakeUpOut(BaseModel):
-    id: str
-    at: str
-    due_at: str
-    what: str
-    part: str
-    set_by: str
-    repeats: str
-    state: str  # ran or waiting
-    outcome: str  # done or failed, for one that ran
-    took_ms: int
-    set_off: str
-    story_id: str
-
-
-class MindWakeUpsOut(BaseModel):
-    day: str
-    wake_ups: list[WakeUpOut]
-
-
 class LookItemOut(BaseModel):
     reminder_id: int
     reminder: str
@@ -171,11 +150,6 @@ def _held(workspace_id: str | None) -> MindHeldOut:
     return MindHeldOut.model_validate(asdict(MindHeldTool().execute(workspace_path=_workspace(workspace_id))))
 
 
-def _wake_ups(workspace_id: str | None, day: date | None) -> MindWakeUpsOut:
-    result = MindWakeUpsTool().execute(_day(day), workspace_path=_workspace(workspace_id))
-    return MindWakeUpsOut.model_validate(asdict(result))
-
-
 def _looks(workspace_id: str | None, day: date | None) -> MindLooksOut:
     result = MindLooksTool().execute(_day(day), workspace_path=_workspace(workspace_id))
     return MindLooksOut.model_validate(asdict(result))
@@ -191,12 +165,6 @@ async def mind_events(workspace_id: SelectedWorkspaceIdDep, day: date | None = D
 async def mind_held(workspace_id: SelectedWorkspaceIdDep) -> MindHeldOut:
     """What the permission gate holds now."""
     return await run_in_threadpool(_held, workspace_id)
-
-
-@mind_events_router.get("/mind/wake-ups", response_model=MindWakeUpsOut)
-async def mind_wake_ups(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindWakeUpsOut:
-    """The scheduler's wake-ups that ran on the house's day, and (today) what still waits."""
-    return await run_in_threadpool(_wake_ups, workspace_id, day)
 
 
 @mind_events_router.get("/mind/looks", response_model=MindLooksOut)

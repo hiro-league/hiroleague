@@ -6,7 +6,6 @@ watermark read/advance against the real ``messages`` table never re-ingests a tu
 
 from __future__ import annotations
 
-import datetime as dt
 from types import SimpleNamespace
 
 import pytest
@@ -15,10 +14,7 @@ from hirocli.domain.conversation_channel import create_channel
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.memory_ingest_cursor import advance_cursor, get_cursor
 from hirocli.domain.message_store import _sync_save
-from hirocli.services.memory.windowed_ingest import (
-    ingest_pending_windows,
-    sweep_idle_conversations,
-)
+from hirocli.services.memory.windowed_ingest import WindowFailed, ingest_pending_windows
 
 
 class _FakeMemory:
@@ -40,12 +36,12 @@ def _msg(ws, channel_id, ext, sender, body, at) -> None:
     )
 
 
-async def _ingest(mem, ws, cid, *, n=1, reply_id="", reply_text="", reply_at=""):
+async def _ingest(mem, ws, cid, *, n=1, reply_id="", reply_text="", reply_at="", last_try=False):
     return await ingest_pending_windows(
         mem, workspace_path=ws, channel_id=cid, user_id=1, run_id="r", character_id="agent-a",
         user_name="Misho", character_name="Aria", window_turns=n, session_gap_minutes=120,
         chunk_min_tokens=1000, current_reply_id=reply_id, current_reply_text=reply_text,
-        current_reply_at=reply_at,
+        current_reply_at=reply_at, last_try=last_try,
     )
 
 
@@ -118,44 +114,6 @@ async def test_windows_advance_and_no_reingest(tmp_path) -> None:
     assert mem3.calls == [] and get_cursor(tmp_path, cid)["last_ingested_id"] == "u2"
 
 
-async def _sweep(mem, ws, *, hours=12, now):
-    return await sweep_idle_conversations(
-        mem, workspace_path=ws, idle_flush_hours=hours, window_turns=5, session_gap_minutes=120,
-        chunk_min_tokens=1000, user_name="Misho", now=now,
-    )
-
-
-@pytest.mark.asyncio
-async def test_idle_sweep_flushes_subn_pending(tmp_path) -> None:
-    ensure_data_db(tmp_path)
-    ch = create_channel(tmp_path, name="C", character_id="agent-a")
-    cid = ch.id
-
-    # Two complete exchanges pending (sub-N with N=5 → nothing flushes normally). Seed a
-    # beginning-watermark cursor (a real conversation gets one on its first turn).
-    _msg(tmp_path, cid, "u1", "user", "hello", "2026-07-01T09:00:00+00:00")
-    _msg(tmp_path, cid, "a1", "agent", "hi", "2026-07-01T09:00:05+00:00")
-    _msg(tmp_path, cid, "u2", "user", "I love pizza", "2026-07-01T09:01:00+00:00")
-    _msg(tmp_path, cid, "a2", "agent", "nice", "2026-07-01T09:01:05+00:00")
-    advance_cursor(tmp_path, cid, last_ingested_id="", last_ingested_at="")
-
-    mem = _FakeMemory()
-    # Not idle yet → the sweep does nothing (a normal N=5 flush wouldn't fire either).
-    not_idle = dt.datetime(2026, 7, 1, 9, 3, tzinfo=dt.UTC)
-    assert await _sweep(mem, tmp_path, now=not_idle) == 0
-    assert mem.calls == []
-
-    # A day later the conversation is idle → the sweep force-flushes the pending sub-N window.
-    idle = dt.datetime(2026, 7, 2, 12, 0, tzinfo=dt.UTC)
-    n = await _sweep(mem, tmp_path, now=idle)
-    assert n == 1 and len(mem.calls) == 1
-    assert "Misho: I love pizza" in mem.calls[0]["body"]  # windowed body, user-labelled
-    assert get_cursor(tmp_path, cid)["last_ingested_id"] == "u2"  # watermark advanced to last user
-
-    # Idempotent: a second sweep finds nothing pending.
-    assert await _sweep(mem, tmp_path, now=idle) == 0
-
-
 @pytest.mark.asyncio
 async def test_windows_wait_while_the_graphs_ai_limit_is_used(tmp_path, monkeypatch, caplog) -> None:
     # The graph's AI profiles at their limits: nothing is stored and the place doesn't move, so the same window is
@@ -174,7 +132,7 @@ async def test_windows_wait_while_the_graphs_ai_limit_is_used(tmp_path, monkeypa
     held = await _ingest(mem, tmp_path, ch.id, n=1, reply_id="a1", reply_text="Nice!",
                          reply_at="2026-07-01T09:00:05+00:00")
 
-    assert held.windows == 0 and mem.calls == []
+    assert held.windows == 0 and mem.calls == [] and held.held  # its job is told why it waits
     assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # the first turn still waits
     line = [r for r in caplog.records if "memory windows wait" in r.getMessage()]
     assert len(line) == 1 and line[0].levelno == logging.INFO
@@ -212,23 +170,21 @@ class _AlwaysFails(_FakeMemory):
 
 
 @pytest.mark.asyncio
-async def test_a_window_that_always_fails_is_tried_a_few_times_then_skipped(tmp_path) -> None:
-    # Ground B: one bad window stopped its conversation's memory for good, and paid its extraction on every turn
-    from hirocli.services.memory.windowed_ingest import MAX_WINDOW_TRIES
-
+async def test_a_failed_window_waits_and_is_skipped_only_on_its_last_try(tmp_path) -> None:
+    # Ground B: one bad window stopped its conversation's memory for good. Its tries are counted by its save job
+    # (memory_saves.py); on the job's last try it is skipped, so the later windows are remembered.
     ensure_data_db(tmp_path)
     ch = create_channel(tmp_path, name="C", character_id="agent-a")
     _msg(tmp_path, ch.id, "u1", "user", "a bad message", "2026-07-01T09:00:00+00:00")
     _msg(tmp_path, ch.id, "a1", "agent", "hi", "2026-07-01T09:00:05+00:00")
     advance_cursor(tmp_path, ch.id, last_ingested_id="", last_ingested_at="")
     mem = _AlwaysFails()
-    for _ in range(MAX_WINDOW_TRIES - 1):
-        with pytest.raises(ValueError):
-            await _ingest(mem, tmp_path, ch.id, n=1)
-        assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # unmoved: tried again
-    await _ingest(mem, tmp_path, ch.id, n=1)  # the last try: skipped, not raised
+    with pytest.raises(WindowFailed):
+        await _ingest(mem, tmp_path, ch.id, n=1)
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # unmoved: tried again
+    await _ingest(mem, tmp_path, ch.id, n=1, last_try=True)  # the last try: skipped, not raised
     assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == "u1"
-    assert len(mem.calls) == MAX_WINDOW_TRIES  # paid once per try, never more
+    assert len(mem.calls) == 2  # paid once per try, never more
 
     # The conversation's next window is remembered
     _msg(tmp_path, ch.id, "u2", "user", "a good one", "2026-07-01T09:01:00+00:00")
@@ -238,10 +194,8 @@ async def test_a_window_that_always_fails_is_tried_a_few_times_then_skipped(tmp_
 
 
 @pytest.mark.asyncio
-async def test_a_memory_closing_under_a_save_is_no_failed_try(tmp_path) -> None:
+async def test_a_memory_closing_under_a_save_is_no_failed_window(tmp_path) -> None:
     from hiro_memory.conversation.results import MemoryClosed
-
-    from hirocli.domain.memory_ingest_cursor import count_window_failure
 
     class _Closing(_FakeMemory):
         async def add(self, content, **kw):
@@ -251,10 +205,10 @@ async def test_a_memory_closing_under_a_save_is_no_failed_try(tmp_path) -> None:
     ch = create_channel(tmp_path, name="C", character_id="agent-a")
     _msg(tmp_path, ch.id, "u1", "user", "hello", "2026-07-01T09:00:00+00:00")
     advance_cursor(tmp_path, ch.id, last_ingested_id="", last_ingested_at="")
-    with pytest.raises(MemoryClosed):
+    with pytest.raises(MemoryClosed):  # not WindowFailed: the job asks for a later time, no failure counted
         await _ingest(_Closing(), tmp_path, ch.id, n=1, reply_id="a1", reply_text="hi",
-                      reply_at="2026-07-01T09:00:05+00:00")
-    assert count_window_failure(tmp_path, ch.id, "u1") == 1  # the closing counted nothing before this
+                      reply_at="2026-07-01T09:00:05+00:00", last_try=True)
+    assert get_cursor(tmp_path, ch.id)["last_ingested_id"] == ""  # never skipped, even on a last try
 
 
 # -- with one turn at a time (Hiro Row 1 - Ground, phase 2) ----------------------------------------------------------

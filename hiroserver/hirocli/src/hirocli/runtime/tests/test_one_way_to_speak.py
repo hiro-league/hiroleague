@@ -1,7 +1,7 @@
 """Only the one way to speak keeps a message Hiro sends or hands one to a channel (Ground B, phase 8).
 
 Each door is listed with the modules allowed to use it: the one way itself (``runtime/speak.py``), and the send lines
-(``runtime/outbound_pipeline.py``), which send again what it kept. A new writer fails here, by name, until it says
+(``runtime/outbound_pipeline.py``), the only way a message reaches a person (Ground B, phase 10). A new writer fails here, by name, until it says
 what it says through ``speak``.
 """
 
@@ -19,7 +19,12 @@ DOORS: dict[str, tuple[str, set[str]]] = {
     ),
     "a WhatsApp send": (
         r"\bWHATSAPP_CALL_SEND\b",
-        {"runtime/speak.py", "runtime/outbound_pipeline.py"},
+        {"runtime/outbound_pipeline.py"},
+    ),
+    # Ground B, phase 10: only a channel's send line hands a person a message
+    "handing a message to a channel": (
+        r"\.hand_over\s*\(",
+        {"runtime/outbound_pipeline.py"},
     ),
     "a reply's frame": (
         r"\b_build_reply_envelope\s*\(",

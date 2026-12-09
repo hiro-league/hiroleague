@@ -17,6 +17,9 @@ for the Write text node, ``automationgraph``. Builds:
 
 Plan tools are signed in again in the core (their logins don't move). A dry run returns the same plan and
 writes nothing. Profiles with an id already in preferences are replaced; everything else stays.
+
+The file is read where the person named it (``read_plan``, the ``hiro`` command); the plan is written by the core,
+the one writer of its preferences and credential store (``apply_plan``, the tool run through its control port).
 """
 
 from __future__ import annotations
@@ -59,6 +62,14 @@ class ImportPlan:
 
 class ImportError_(ValueError):  # noqa: N801 - not the builtin ImportError
     """The file isn't a HomeHiro database the import can read."""
+
+
+def plan_from(data: dict[str, Any]) -> ImportPlan:
+    """A plan handed over the control port, checked for its shape."""
+    try:
+        return ImportPlan(**data)
+    except TypeError as exc:
+        raise ImportError_("This isn't a plan of HomeHiro's AI profiles to import.") from exc
 
 
 def read_plan(db_file: Path) -> ImportPlan:

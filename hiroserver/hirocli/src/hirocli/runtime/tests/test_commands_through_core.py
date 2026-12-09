@@ -37,16 +37,27 @@ from hirocli.tools.registry import ToolRegistry, port_policy
 
 COMMANDS = Path(__file__).resolve().parents[2] / "commands"
 
-# Tools a command runs in its own process that only read: they may stay there.
+# Tools a command runs in its own process that only read, and open none of the core's databases: they may stay there.
 LOCAL_READS = {
-    "AccessListTool", "AiProfilesListTool", "AiUsesListTool", "AvailableModelsListTool", "ChannelConfigShowTool",
-    "ChannelListTool", "CharacterGetTool", "CharacterListTool", "DeviceListTool", "ExtensionInstallsTool",
-    "ExtensionListTool", "InstallStepsTool", "KnowledgeJobStatusTool", "KnowledgeListDocumentsTool",
-    "KnowledgeScanFolderTool", "KnowledgeSearchTool", "LlmCatalogGetModelTool", "LlmCatalogListModelsTool",
-    "LlmCatalogListProvidersTool", "LocalServerCheckTool", "LogProblemsTool", "LogSearchTool", "LogStoriesTool",
-    "LogStoryTool", "LogTailTool", "PeopleListTool", "PlanStatusTool", "PlanTestTool", "ProviderListConfiguredTool",
-    "ServiceStatusTool", "SitesListTool", "StatusTool", "VoiceClipCacheTool", "VoiceProfilesListTool",
+    "AiProfilesListTool", "AiUsesListTool", "AvailableModelsListTool", "InstallStepsTool", "LlmCatalogGetModelTool",
+    "LlmCatalogListModelsTool", "LlmCatalogListProvidersTool", "LocalServerCheckTool", "LogProblemsTool",
+    "LogSearchTool", "LogStoriesTool", "LogStoryTool", "LogTailTool", "PlanStatusTool", "PlanTestTool",
+    "ProviderListConfiguredTool", "ServiceStatusTool", "StatusTool", "VoiceClipCacheTool", "VoiceProfilesListTool",
     "VoiceVoicesTool", "WorkspaceListTool", "WorkspaceShowTool",
+}
+
+# Reads that open the core's databases, which writes (their tables, the first roles): they go where the writer is, so
+# another account's terminal reads through the running core (Ground B: `hiro people list` crashed on a read-only DB).
+READS_THROUGH_CORE = {
+    "AccessListTool", "ChannelConfigShowTool", "ChannelListTool", "CharacterGetTool", "CharacterListTool",
+    "DeviceListTool", "ExtensionInstallsTool", "ExtensionListTool", "PeopleListTool", "SitesListTool",
+}
+
+# The knowledge commands: Qdrant's local store admits one process, the running core's (Ground B: a command beside it
+# failed on the store's lock, and its ingest recovered the core's own jobs as abandoned).
+KNOWLEDGE_THROUGH_CORE = {
+    "KnowledgeIngestTool", "KnowledgeJobStatusTool", "KnowledgeListDocumentsTool", "KnowledgeScanFolderTool",
+    "KnowledgeSearchTool",
 }
 
 # Tools a command still runs in its own process though they change something, each with its reason.
@@ -68,11 +79,7 @@ LOCAL_WRITES = {
     "PersonSignInTool": "a password is asked here and never crosses the port (cli only)",
     "PersonSignInRemoveTool": "a sign-in is changed on this machine only, as it is set (cli only)",
     "AiTryTool": "it asks a model here to try a profile; it keeps only its usage row",
-    "AiImportHomeHiroTool": _FILE_HERE + "; its preferences reach the core through their one writer",
     "VoiceImportHomeHiroTool": _FILE_HERE + "; its preferences reach the core through their one writer",
-    "AiUsageImportHomeHiroTool": _FILE_HERE + "; it adds usage rows, which the core reads when asked",
-    "CharacterUploadPhotoTool": _FILE_HERE,
-    "KnowledgeIngestTool": _FILE_HERE,
 }
 
 
@@ -98,6 +105,25 @@ def test_every_change_a_command_makes_goes_through_the_core_or_says_why_not() ->
     assert not unexplained, (
         f"These commands run a tool in their own process: {unexplained}. A change goes through the running core "
         "(workspace_server_client.run_tool); a read, or a change with a reason not to, is listed here.")
+
+
+@pytest.mark.parametrize("which", [READS_THROUGH_CORE, KNOWLEDGE_THROUGH_CORE], ids=["databases", "knowledge"])
+def test_reads_that_open_the_cores_stores_go_through_the_core(which: set[str]) -> None:
+    here = set(_tools_run_here()) & which
+    assert not here, f"These open the core's stores in the command's own process: {sorted(here)}"
+    assert which <= _tools_run_through_core()
+
+
+def test_with_no_core_a_read_only_workspace_is_said_in_words(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+
+    class _ReadOnly(PeopleListTool):
+        def execute(self, workspace: str | None = None):  # type: ignore[override]
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(client, "resolve_workspace", lambda _ws: (SimpleNamespace(path=str(tmp_path), id="w"), None))
+    with pytest.raises(WorkspaceError, match="may not change Hiro's workspace"):
+        client.run_tool(_ReadOnly(), workspace=None)
 
 
 def test_every_tool_a_command_hands_the_core_can_run_there_and_comes_back_as_its_result() -> None:

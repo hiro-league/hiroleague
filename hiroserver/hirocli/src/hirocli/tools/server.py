@@ -177,17 +177,18 @@ class SetupTool(Tool):
         ctrl.ensure_mandatory_devices_channel(workspace_path, config)
         ctrl.ensure_default_preferences(workspace_path)
 
-        from ..domain.credential_store import CredentialStore
+        from ..domain.credential_store import CredentialStore, EnvKeysRefused
         from ..domain.onboarding_defaults import fill_onboarding_defaults
         from ..runtime.preferences_runtime import preferences_runtime_for
 
         providers_imported = 0
         if not skip_env_import:
             cred_store = CredentialStore(workspace_path, entry.id)
-            providers_imported = cred_store.import_detected_env_keys()
+            try:
+                providers_imported = cred_store.import_detected_env_keys()
+            except EnvKeysRefused as refused:  # a test environment with fake AI: setup goes on without them
+                Logger.get("TOOLS.SETUP").info(f"Setup: {refused}", workspace=entry.name)
             if providers_imported:
-                from hiro_commons.log import Logger
-
                 Logger.get("TOOLS.SETUP").info(
                     "✅ Imported provider API keys from environment — HiroServer · setup",
                     count=providers_imported,
@@ -199,8 +200,6 @@ class SetupTool(Tool):
                 lambda prefs: fill_onboarding_defaults(prefs, workspace_path, entry.id, ordered),
             )
             if applied:
-                from hiro_commons.log import Logger
-
                 Logger.get("TOOLS.SETUP").info(
                     "✅ Applied catalog default models — HiroServer · setup · onboarding",
                     models=", ".join(f"{s.catalog_kind}={s.model_id}" for s in applied),
@@ -469,9 +468,14 @@ class StatusTool(Tool):
 
 def plan_teardown(workspace: str | None, *, purge: bool) -> WorkspaceTeardown:
     """What tearing one workspace down does (tools/teardown.py): read before it is done. A workspace that isn't in
-    the registry is a WorkspaceError: none is made to be taken down."""
+    the registry is a WorkspaceError: none is made to be taken down. With purge, its installed apps go first, as
+    `hiro uninstall`'s do (a fix: the purge deleted the table that named them, and they were left behind); without,
+    the workspace and its table stay, and so do they."""
     entry, registry = resolve_workspace(workspace)
-    return teardown.plan_workspace(entry, registry, purge=purge, leaves_list=purge)
+    step = teardown.plan_workspace(entry, registry, purge=purge, leaves_list=purge)
+    if purge:
+        teardown.read_apps(step, purge=True)
+    return step
 
 
 class TeardownTool(Tool):

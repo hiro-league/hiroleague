@@ -1,8 +1,8 @@
 <script lang="ts">
   // The Conversation journeys page, at /events (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
   // blocks. At the header's right, the day (with ‹ › and Today); under it the parts in the order an event goes through them, with what
-  // each did that day. Then four tabs: the events (each opens its journey: the gate's every rule and each part's in
-  // and out), what the gate holds now, the scheduler's wake-ups, and the reminder agent's look rounds. Read from the
+  // each did that day. Then the tabs: the events (each opens its journey: the gate's every rule and each part's in
+  // and out), what the gate holds now, and the reminder agent's look rounds (the scheduler's jobs are on Background work). Read from the
   // core's records (lib/api/mind-events.ts). The initiation system is in the same flow (mockup): its parts in the
   // strip, its messages among the events, and its wakes and memory extraction's runs as two more tabs.
   //
@@ -25,7 +25,7 @@
   import PartsFlow from './PartsFlow.svelte';
   import EventsTable from './EventsTable.svelte';
   import EventJourney from './EventJourney.svelte';
-  import GateAndScheduler from './GateAndScheduler.svelte';
+  import HeldAtGate from './HeldAtGate.svelte';
   import LookRounds from './LookRounds.svelte';
   import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
   // mockup: the initiation system in the page's flow (Hiro Row 1 - Mind B, phase 1), on mock data; it follows the
@@ -44,9 +44,8 @@
   const allEvents = $derived(initiationMock.on ? [...c.allEvents, ...initiation.events, ...initiation.sample.events] : c.allEvents);
   const events = $derived(initiationMock.on ? filterEvents(allEvents, c.filters) : c.events);
   const held = $derived(initiationMock.on ? [...initiation.held, ...initiation.sample.held, ...c.held] : c.held);
-  const wakeups = $derived(initiationMock.on ? [...c.wakeups, ...initiation.sample.wakeups].sort((a, b) => b.at - a.at) : c.wakeups);
   const rounds = $derived(initiationMock.on ? [...c.rounds, ...initiation.sample.rounds] : c.rounds);
-  const counts = $derived(initiationMock.on ? partCounts(allEvents, wakeups, rounds) : c.counts);
+  const counts = $derived(initiationMock.on ? partCounts(allEvents, rounds) : c.counts);
   const MESSAGE = 'person_message';
   const onlyMessages = $derived(c.tab === 'events' && c.filters.kinds.length === 1 && c.filters.kinds[0] === MESSAGE);
   const pickMessages = () => {
@@ -61,7 +60,6 @@
   const pageTabs = $derived([
     { id: 'events' as const, label: 'Events', count: allEvents.length },
     { id: 'held' as const, label: 'Held at the gate', count: held.length, countTone: 'warn' as const },
-    { id: 'wakeups' as const, label: 'Wake-ups', count: wakeups.length },
     // The reminder agent's tab follows the reminders feature: switched off, it hides
     ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: rounds.length }] : []),
     // mockup
@@ -154,17 +152,7 @@
     </ResourceView>
   {:else if c.tab === 'held'}
     <ResourceView resource={c.heldData} errorTitle="Could not read what the gate holds" loadingLabel="Reading what the gate holds…">
-      {#snippet children(_data)}<GateAndScheduler show="held" {held} wakeups={[]} now={c.now} onopen={c.show} />{/snippet}
-    </ResourceView>
-  {:else if c.tab === 'wakeups'}
-    <ResourceView
-      resource={c.wakeupsData}
-      empty={() => wakeups.length === 0}
-      emptyMessage="No wake-ups this day"
-      errorTitle="Could not read the wake-ups"
-      loadingLabel="Reading the wake-ups…"
-    >
-      {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} {wakeups} now={c.now} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}<HeldAtGate {held} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else if c.tab === 'wakes' || c.tab === 'runs'}
     <InitiationTab c={initiation} list={c.tab} />

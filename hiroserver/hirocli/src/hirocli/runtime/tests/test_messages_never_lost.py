@@ -28,19 +28,6 @@ from hirocli.runtime.inbound_pipeline import InboundPipeline
 from hirocli.runtime.missed_messages import MissedMessages, notice_words, within_window
 
 
-@pytest.fixture(autouse=True)
-def quick_notice(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 0.05)  # shorten the wait for a conversation's quiet
-
-
-@pytest.fixture
-def quiet_after_a_slow_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    """For a test whose misses share one notice: a quiet longer than the row's write between two misses. A fix: at
-    0.05 s, the lab's Windows 11 VM wrote the sweep's first row slower than that, and its two misses got two notices
-    (the product waits 3 s)."""
-    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 1.0)
-
-
 @pytest.fixture
 def workspace(tmp_path: Path) -> SimpleNamespace:
     """No family list yet, so a paired device writes as the owner, in the seeded General."""
@@ -205,16 +192,19 @@ class _Agent:
         await self.manager.handle(msg, inbound_pk=await persist_inbound(self.manager._ctx.workspace_path, msg))
 
 
-async def _quiet() -> None:
-    """Until each conversation's notice has gone out: its wait for quiet, then its row and its frame. A fix: a fixed
-    sleep ended first on a slow machine (the lab's Windows 10 VM), and `asyncio.run` cancelled the notice unsent."""
-    notices = [t for t in asyncio.all_tasks() if t.get_name().startswith("missed-notice-")]
-    if notices:
-        await asyncio.wait_for(asyncio.gather(*notices), timeout=30)
+async def _quiet(missed: MissedMessages) -> None:
+    """Each conversation's notice job run, as the runner runs it once its misses have been quiet (Ground B phase 10:
+    the job table holds the gathering, not a task in memory)."""
+    from hirocli.domain import wake_ups
+    from hirocli.runtime.scheduler import JobRun
+
+    path = Path(missed._ctx.workspace_path)
+    for job in wake_ups.of_part(path, missed_messages.PART):
+        await missed.run_job(JobRun(path, job))
+        wake_ups.remove(path, missed_messages.PART, job.purpose)
 
 
-def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog,
-                                                                          quiet_after_a_slow_write) -> None:
+def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT.MISSED")
     agent = _Agent(workspace)
     held = utc_now() - timedelta(hours=3)
@@ -224,7 +214,7 @@ def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspa
         await agent.handle(_from_device(workspace.general.id, msg_id="old-1", sent=held))
         await agent.handle(_from_device(workspace.general.id, msg_id="old-2", sent=held + timedelta(minutes=40)))
         await agent.handle(_from_device(workspace.general.id, msg_id="new-1"))
-        await _quiet()
+        await _quiet(agent.manager.missed)
 
     asyncio.run(scenario())
 
@@ -260,7 +250,7 @@ def test_a_message_hiro_isnt_ready_for_within_its_window_is_reported(workspace, 
 
     async def scenario() -> None:
         await agent.handle(msg)
-        await _quiet()
+        await _quiet(agent.manager.missed)
 
     asyncio.run(scenario())
     assert agent.ran == []
@@ -271,7 +261,7 @@ def test_a_message_hiro_isnt_ready_for_within_its_window_is_reported(workspace, 
 # -- the start's sweep -----------------------------------------------------------------------------------------------
 
 
-def test_the_start_reports_what_the_last_stop_left_unanswered(workspace, quiet_after_a_slow_write) -> None:
+def test_the_start_reports_what_the_last_stop_left_unanswered(workspace) -> None:
     async def scenario() -> list[UnifiedMessage]:
         path = workspace.path
         received = await persist_inbound(path, _from_device(workspace.general.id, msg_id="waiting"))
@@ -293,8 +283,9 @@ def test_the_start_reports_what_the_last_stop_left_unanswered(workspace, quiet_a
             sent.append(msg)
 
         ctx = SimpleNamespace(workspace_path=path, device_names=SimpleNamespace(resolve=lambda d: d))
-        await MissedMessages(ctx, send).sweep(started)  # type: ignore[arg-type]
-        await _quiet()
+        missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+        await missed.sweep(started)
+        await _quiet(missed)
         return sent
 
     sent = asyncio.run(scenario())
@@ -318,8 +309,9 @@ def test_the_sweep_leaves_turns_older_than_its_lookback(workspace) -> None:
 
         ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
         later = utc_now() + missed_messages.SWEEP_LOOKBACK + timedelta(hours=1)
-        await MissedMessages(ctx, send).sweep(later)  # type: ignore[arg-type]
-        await _quiet()
+        missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+        await missed.sweep(later)
+        await _quiet(missed)
         return sent
 
     assert asyncio.run(scenario()) == []
@@ -350,6 +342,37 @@ async def test_a_message_hiro_told_it_cant_answer_is_not_reported_as_missed_late
         sent.append(m)
 
     ctx = SimpleNamespace(workspace_path=tmp_path, device_names=SimpleNamespace(resolve=lambda d: d))
-    await MissedMessages(ctx, send).sweep(utc_now() + timedelta(seconds=1))  # type: ignore[arg-type]
-    await _quiet()
+    missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+    await missed.sweep(utc_now() + timedelta(seconds=1))
+    await _quiet(missed)
     assert sent == []
+
+
+def test_a_burst_of_misses_is_one_notice_job_that_a_stop_keeps(workspace) -> None:
+    # Ground B phase 10: the gathering is a job, due a few seconds after the last miss; a stop before it went kept
+    # nothing before (a task in memory), now the next start sends it, by its own id, never twice
+    from hirocli.domain import wake_ups
+
+    agent = _Agent(workspace)
+    held = utc_now() - timedelta(hours=3)
+
+    async def scenario() -> None:
+        for i in range(3):
+            await agent.handle(_from_device(workspace.general.id, msg_id=f"old-{i}", sent=held + timedelta(minutes=i)))
+
+    asyncio.run(scenario())
+    [job] = wake_ups.of_part(workspace.path, missed_messages.PART)
+    assert len(job.data["sent"]) == 3 and job.at > utc_now()  # one notice, after the burst is quiet
+    assert agent.sent == []  # nothing went before its time
+
+    again = _Agent(workspace)  # the next start's core
+
+    async def start() -> None:
+        from hirocli.runtime.scheduler import JobRun
+
+        run = JobRun(workspace.path, job)
+        await again.manager.missed.run_job(run)
+        await again.manager.missed.run_job(run)  # tried again after a failure: not said twice
+
+    asyncio.run(start())
+    assert len(again.sent) == 1 and again.sent[0].content[0].body.startswith("I missed 3 messages")

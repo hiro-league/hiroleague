@@ -99,6 +99,10 @@ class ServerContext:
     tool_registry: "ToolRegistry | None" = field(default=None, init=False)
     # Set by the composition root: the one timer over the wake-up list (runtime/scheduler.py), which parts register with
     scheduler: Any = field(default=None, init=False)
+    # Set by the composition root (Ground B, phase 10): the send lines, the only way a message reaches a person
+    # (runtime/outbound_pipeline.py), and the outbox that sends again what waits (runtime/outbox.py)
+    send_lines: Any = field(default=None, init=False)
+    outbox: Any = field(default=None, init=False)
 
     # Live per-channel UI state (e.g. WhatsApp QR string + connection status),
     # written by channel event handlers and read by admin routes. Keyed by channel

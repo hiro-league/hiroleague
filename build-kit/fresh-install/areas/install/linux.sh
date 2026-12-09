@@ -27,6 +27,35 @@ core_stop() { sudo systemctl stop hiro && ! systemctl is-active hiro; }
 core_start() { sudo systemctl start hiro && core_ready; }
 export -f core_stop core_start
 
+# An install that stops keeps its logs for a look, in results/logs/install-stopped: the core's and the front door's
+# journals, and each workspace's logs folder. A fix: the lab kept no log when an install stopped.
+save_logs() {  # fails when it kept nothing (a fix: with no RESULTS it kept nothing and still passed)
+  local to="${RESULTS:?no results folder to keep the logs in}/logs/install-stopped" d dest kept=0
+  mkdir -p "$to" || return 1
+  if sudo journalctl -u hiro -u hiro-caddy --no-pager >"$to/journal-hiro-and-caddy.txt" 2>&1 \
+      && grep -qv '^-- No entries --$' "$to/journal-hiro-and-caddy.txt"; then
+    echo "the journal of hiro and hiro-caddy: $(wc -l <"$to/journal-hiro-and-caddy.txt") lines"
+    kept=$((kept + 1))
+  else
+    echo "no journal of hiro and hiro-caddy"
+  fi
+  for d in "${XDG_DATA_HOME:-$HOME/.local/share}"/hiro/workspaces/*/logs; do
+    [ -d "$d" ] || continue
+    dest="$to/workspace-$(basename "$(dirname "$d")")"
+    mkdir -p "$dest" && sudo cp -R "$d/." "$dest/" && sudo chown -R "$(id -un)" "$dest" && echo "kept $d" \
+      && kept=$((kept + 1))
+  done
+  echo "kept $kept"
+  [ "$kept" -gt 0 ]
+}
+export -f save_logs
+keep_logs() {  # always runs, past the gate that skips the rest of the area
+  local why="$SKIP_WHY"
+  SKIP_WHY=""
+  check "the logs kept for a look" 300 save_logs
+  SKIP_WHY="$why"
+}
+
 # Hello's own account and its folder (the design's §8: an app never in the core's group, its data shared by ACL)
 APP=hiro-example-hello
 APP_DATA=/opt/hiroleague/apps/example.hello/data
@@ -90,7 +119,8 @@ check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hirol
 check "torch is the processor-only build" 120 sh -c '"$(uv tool dir)/hiroleague/bin/python" -c "import torch, sys; sys.exit(not torch.__version__.endswith(\"+cpu\"))" && ! ls -d "$(uv tool dir)"/hiroleague/lib/python3.12/site-packages/nvidia* >/dev/null 2>&1'
 # As a person does: `hiro service install` says to run it again through sudo, with its full path
 step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"
-step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" || gate "the service didn't install"
+step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \
+  || [ -n "$SKIP_WHY" ] || { gate "the service didn't install"; keep_logs; }
 [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
 check "service still runs after 60 s" 60 sh -c 'systemctl is-active hiro && [ "$(systemctl show hiro -p NRestarts --value)" = 0 ]'
 

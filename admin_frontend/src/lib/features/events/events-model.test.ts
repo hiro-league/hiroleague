@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HubEventData, LookRoundData, WakeUpData } from '$lib/api/mind-events';
+import type { HubEventData, LookRoundData } from '$lib/api/mind-events';
 import {
   aiWords,
   dayKey,
@@ -11,7 +11,6 @@ import {
   toHeldEvent,
   toHubEvent,
   toLookRound,
-  toWakeup,
   tookWords,
   touches
 } from './events-model';
@@ -92,14 +91,9 @@ describe('the core’s answers, as the page shows them', () => {
     expect(toHubEvent(data('s', '2026-12-05T09:30:00.000Z', { steps: [step('scheduler', '2026-12-05T09:30:00.000Z', null)] })).steps[0].took).toBeNull();
   });
 
-  it('maps a held event, a wake-up and a look round', () => {
+  it('maps a held event and a look round', () => {
     const held = toHeldEvent({ ...data('h', '2026-12-05T23:20:00.000Z'), held_by: 'Quiet hours', held_words: 'quiet hours', review_at: '2026-12-06T07:00:00.000Z' });
     expect([held.heldBy, held.reviewAt]).toEqual(['Quiet hours', Date.parse('2026-12-06T07:00:00.000Z')]);
-    const wake: WakeUpData = {
-      id: 'ran-1', at: '2026-12-05T08:00:00.000Z', due_at: '2026-12-05T08:00:00.000Z', what: 'Due: "Take the pill"', part: 'reminders',
-      set_by: 'Reminder keeper', repeats: 'Every day', state: 'ran', outcome: 'done', took_ms: 12, set_off: 'Due reminder: Sent', story_id: 's'
-    };
-    expect(toWakeup(wake)).toMatchObject({ what: 'Due: "Take the pill"', setBy: 'Reminder keeper', result: 'Due reminder: Sent', state: 'ran' });
     const round: LookRoundData = {
       id: 'look-1', at: '2026-12-05T10:00:00.000Z', person: 'Michel', took_ms: 2400, ai: null, outcome: '1 nothing yet', story_id: 'look',
       items: [{ reminder_id: 4, reminder: 'Passport', read: ['Its history'], outcome: 'nothing_yet', did: 'Next look Mon, Jan 4, 10:00 AM' }]
@@ -146,16 +140,12 @@ describe('listRule', () => {
 
 describe('partCounts', () => {
   it('says what each part did that day', () => {
-    const wakeups = [
-      toWakeup({ id: 'a', at: '2026-12-05T08:00:00.000Z', due_at: '', what: '', part: 'reminders', set_by: '', repeats: '', state: 'ran', outcome: 'done', took_ms: 1, set_off: '', story_id: '' }),
-      toWakeup({ id: 'b', at: '2026-12-06T08:00:00.000Z', due_at: '', what: '', part: 'reminders', set_by: '', repeats: '', state: 'waiting', outcome: '', took_ms: 0, set_off: '', story_id: '' })
-    ];
-    const counts = partCounts(events, wakeups, []);
+    const counts = partCounts(events, []);
     expect(counts.hub).toBe('5 events');
     expect(counts.gate).toBe('3 passed · 1 held · 1 dropped');
     expect(counts.turn).toBe('1 reply');
     expect(counts.reminders).toBe('3 events sent · 0 look rounds');
-    expect(counts.scheduler).toBe('1 wake-up · 1 waiting');
+    expect(counts.scheduler).toBe('Its jobs: Background work');
   });
 
   it('counts a part only for the events it worked on', () => {

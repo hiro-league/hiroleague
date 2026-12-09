@@ -4,22 +4,45 @@ NOTE: knowledge tools transitively import the langchain / sentence-transformers
 / torch stack (~10s cold). Each subcommand imports its tool inside the function
 body so loading ``commands/knowledge.py`` (which happens on every ``hiro …``
 invocation via ``commands/app.py``) stays cheap.
+
+Each command runs its tool where the knowledge store's one writer is (``run_tool``): in the running core, through its
+control port, when one runs; else here. A fix (Ground B): they ran here beside a running core, whose Qdrant store
+refuses a second process, and an ingest here recovered the core's own jobs as abandoned.
 """
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from rich.console import Console
 from rich.table import Table
+
+from ..domain.workspace import WorkspaceError
+from ..domain.workspace_server_client import run_tool, run_tool_where
+
+# How often an ingest the core runs is asked about, and how long its start or a scan may take on the port: a core
+# with knowledge hidden runs an ingest to its end in the one call (its store is its own for that call only)
+_POLL_S = 1.0
+_LONG_CALL_S = 1800.0
 
 
 def _split_tags(value: str | None) -> list[str]:
     if not value:
         return []
     return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _said(console: Console, call: Callable[[], Any]) -> Any:
+    """Run a tool; a refusal in words (a folder not found, the store busy, an unknown workspace) prints and exits 1."""
+    try:
+        return call()
+    except (WorkspaceError, ValueError, LookupError, FileNotFoundError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
 
 
 def register(knowledge_app: typer.Typer, console: Console) -> None:
@@ -34,11 +57,13 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
         """Scan a folder and show supported ingest candidates."""
         from ..tools.knowledge import KnowledgeScanFolderTool
 
-        result = KnowledgeScanFolderTool().execute(
-            folder=str(folder),
+        result = _said(console, lambda: run_tool(
+            KnowledgeScanFolderTool(),
+            folder=str(folder.expanduser().resolve()),  # the core's own folder isn't this terminal's
             recursive=recursive,
             workspace=workspace,
-        )
+            timeout_seconds=_LONG_CALL_S,
+        ))
         table = Table(title=f"Knowledge scan: {result.root}")
         table.add_column("file")
         table.add_column("ext")
@@ -63,18 +88,31 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help="Workspace to use."),
     ) -> None:
         """Ingest markdown files and wait for completion."""
-        from ..tools.knowledge import KnowledgeIngestTool
+        from ..tools.knowledge import KnowledgeIngestTool, KnowledgeJobStatusTool
 
-        result = KnowledgeIngestTool().execute(
-            paths=[str(path) for path in paths],
+        # Started, not waited for: the running core answers with the job at once, and its port times out at 120 s.
+        # With no core, the tool waits here itself (its store is this command's for the call).
+        result = _said(console, lambda: run_tool(
+            KnowledgeIngestTool(),
+            paths=[str(path.expanduser().resolve()) for path in paths],
             owner_kind=owner_kind,
             owner_id=owner_id,
             category_id=category_id,
             subcategory_id=subcategory_id,
             tags=_split_tags(tags),
-            wait=True,
+            wait=False,
             workspace=workspace,
-        )
+            timeout_seconds=_LONG_CALL_S,
+        ))
+        while result.status == "running":
+            time.sleep(_POLL_S)
+            ran = _said(console, lambda job_id=result.job_id: run_tool_where(KnowledgeJobStatusTool(), job_id=job_id,
+                                                                             workspace=workspace))
+            result = ran.result
+            if not ran.live and result.status == "running":
+                console.print(f"[red]Hiro stopped while ingesting (job {result.job_id}): its next start picks the "
+                              "job up as abandoned; ingest the files again then.[/red]")
+                raise typer.Exit(1)
         console.print(
             f"[bold]{result.status}[/bold] "
             f"ingested={result.totals.get('ingested', 0)} "
@@ -93,7 +131,7 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
         """Show one persisted ingestion job."""
         from ..tools.knowledge import KnowledgeJobStatusTool
 
-        result = KnowledgeJobStatusTool().execute(job_id=job_id, workspace=workspace)
+        result = _said(console, lambda: run_tool(KnowledgeJobStatusTool(), job_id=job_id, workspace=workspace))
         console.print_json(
             data={
                 "job_id": result.job_id,
@@ -123,13 +161,14 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
             "document_id": document_id,
             "tags": _split_tags(tags),
         }
-        result = KnowledgeSearchTool().execute(
+        result = _said(console, lambda: run_tool(
+            KnowledgeSearchTool(),
             query=query,
             top_k=top_k,
             min_score=min_score,
             filters=filters,
             workspace=workspace,
-        )
+        ))
         table = Table(title=f"Knowledge search: {result.query}")
         table.add_column("score", justify="right")
         table.add_column("title")
@@ -156,7 +195,8 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
         """List ingested knowledge documents."""
         from ..tools.knowledge import KnowledgeListDocumentsTool
 
-        result = KnowledgeListDocumentsTool().execute(
+        result = _said(console, lambda: run_tool(
+            KnowledgeListDocumentsTool(),
             status=status,
             owner_kind=owner_kind,
             owner_id=owner_id,
@@ -164,7 +204,7 @@ def register(knowledge_app: typer.Typer, console: Console) -> None:
             limit=limit,
             offset=0,
             workspace=workspace,
-        )
+        ))
         table = Table(title=f"Knowledge documents ({result.total})")
         table.add_column("title")
         table.add_column("owner")

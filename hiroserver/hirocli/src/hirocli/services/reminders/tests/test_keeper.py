@@ -112,7 +112,7 @@ def test_the_keepers_start_plans_looks_for_reminders_kept_before_it(ws: Path) ->
     at = utc_now().replace(second=0, microsecond=0) + timedelta(days=2)
     store.add(ws, user, _fields(next_look=utc_iso(at)), by_whom="hiro")
     wake_ups.remove(ws, KEEPER, look_purpose(user))  # as a reminder phase 4 kept has none
-    wake_ups.set_wake_up(ws, KEEPER, look_purpose(999), utc_now())  # one left for a person with no reminder
+    wake_ups.set_job(ws, KEEPER, look_purpose(999), utc_now())  # one left for a person with no reminder
     asyncio.run(ReminderKeeper(ws).prepare())
     assert wake_ups.get(ws, KEEPER, look_purpose(user)).at == at  # type: ignore[union-attr]
     assert wake_ups.get(ws, KEEPER, look_purpose(999)) is None

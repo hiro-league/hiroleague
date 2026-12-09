@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from hirocli.domain.preferences import AiPreferences, AiProfile, WorkspacePreferences, ai_fallback_chain
-from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
+from hirocli.runtime.preferences_runtime import PreferencePathError, WorkspacePreferencesRuntime
 
 API_MODEL = "google:gemini-3.8-flash"
 
@@ -90,6 +90,6 @@ def test_profiles_and_uses_write_through_the_preferences_patch_paths(tmp_path: P
     assert reloaded.ai.profiles["camera"].at_once == 2
     assert reloaded.ai.uses == {"home:ask": "camera"}
     # A write that breaks a link is refused and nothing changes.
-    with pytest.raises(ValidationError):
+    with pytest.raises(PreferencePathError, match="unknown profile 'missing'"):  # the writer's words
         runtime.update("ai.uses.home:sites", "missing")
     assert WorkspacePreferencesRuntime(tmp_path).current.ai.uses == {"home:ask": "camera"}

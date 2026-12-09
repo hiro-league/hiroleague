@@ -275,7 +275,7 @@ def deploy_files(tmp_path, monkeypatch):
 
 def run_here():
     tr.cmd_deploy(type("A", (), {"repos": ["codehiro"], "dry_run": False, "here": True, "id": None, "stop": False,
-                                "force": False})())
+                                "force": False, "rebuild": False})())
 
 
 def ends(task):
@@ -516,3 +516,89 @@ def test_a_release_not_newer_than_what_runs_stops_the_deploy(two_repos):
     f = tr.Facts(repo="hiroleague", head=two_repos["newer"], live=two_repos["live"], live_lacks=["a kit change"])
     rels = tr.plan_releases([f], tr.make_plan([f]), {})
     assert "release 0.3.1 isn't newer than the 0.4.0 that runs" in " ".join(rels.stops["hiroleague"])
+
+
+# ---------------------------------------------------------------------------------------- a rebuild on request
+
+
+@pytest.fixture
+def behind(two_repos, monkeypatch, tmp_path):
+    """The core runs 0.3.1 (its kits changed in it) and Simone's ~/hiroleague holds it; homehiro runs its release
+    0.1.0, built with 0.3.0: behind the kits."""
+    monkeypatch.setattr(hw, "LOGS", tmp_path / "logs")
+    core, app = tr.hw.repo_dir(0, "hiroleague"), tr.hw.repo_dir(0, "homehiro")
+    _git(core, "tag", "v0.3.1", two_repos["newer"])
+    _git(app, "tag", "v0.1.0", two_repos["app"])
+    hw.event(task="deploy-before", env=0, repo="homehiro", step="release", phase="end", ok=True, piece="homehiro",
+             version="0.1.0", build=1, failed=False, built_with="0.3.0",
+             changes=[{"kind": "Added", "items": ["**Rooms:** Each room shows who is home."]}])
+    server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.1-{two_repos['newer']}",
+              "hiroleague-checkout": two_repos["newer"]}
+    return {**two_repos, "server": server}
+
+
+def app_facts(behind, **kw):
+    return tr.Facts(repo="homehiro", head=behind["app"], live=behind["app"], server=behind["app"], **kw)
+
+
+def test_a_kit_change_alone_rebuilds_no_app_it_lists_it_as_behind(behind):
+    f = app_facts(behind)
+    plan = tr.make_plan([f])
+    rels = tr.plan_releases([f], plan, behind["server"])
+    assert plan.empty and ("homehiro", "0.3.0") in rels.behind
+
+
+def test_a_rebuild_runs_the_apps_hook_again_as_the_same_release_and_it_is_no_longer_behind(behind):
+    # The fix: an app behind the kits could only take them with a new commit; --rebuild deploys the same release
+    # again, its image built with the kits the core runs, and its release event says what it is built with now
+    f = app_facts(behind)
+    tr.ask_rebuild([f], ["homehiro"])
+    plan = tr.make_plan([f])
+    assert plan.then == ["homehiro"] and plan.again == ["homehiro"] and not plan.stops
+    rels = tr.plan_releases([f], plan, behind["server"])
+    rel = rels.releases["homehiro"]
+    assert not rels.stops and rel.again and rel.version.release == "0.1.0"  # no new number
+    assert rel.notes[0].kind == "Added"  # the notes its first deploy recorded, none written anew
+    assert rel.built_with == "0.3.1" and all(a != "homehiro" for a, _ in rels.behind)
+    hw.event(task="deploy-rebuild", env=0, repo="homehiro", step="release", phase="end", ok=True,
+             **tr.release.event_fields(rel, failed=False))
+    again = app_facts(behind)
+    assert all(a != "homehiro" for a, _ in tr.plan_releases([again], tr.make_plan([again]), behind["server"]).behind)
+
+
+def test_a_rebuild_is_refused_while_the_core_doesnt_run_simones_kits(behind):
+    behind["server"]["hiroleague-runs"] = f"/opt/hiroleague/releases/t-0.3.0-{behind['live']}"
+    f = app_facts(behind)
+    tr.ask_rebuild([f], ["homehiro"])
+    rels = tr.plan_releases([f], tr.make_plan([f]), behind["server"])
+    assert any("deploy the core first" in why for why in rels.stops["homehiro"])
+    # Named beside it, the core deploys first and brings ~/hiroleague to it
+    core = tr.Facts(repo="hiroleague", head=behind["newer"], live=behind["live"], live_lacks=["a kit change"])
+    tr.ask_rebuild([core, f], ["hiroleague", "homehiro"])
+    plan = tr.make_plan([core, f])
+    assert plan.first == ["hiroleague"] and plan.then == ["homehiro"]
+    assert not any("deploy the core first" in why for why in tr.plan_releases([core, f], plan, {}).stops.get(
+        "homehiro", []))
+
+
+def test_a_rebuild_of_a_commit_that_is_no_release_is_refused(behind):
+    _git(tr.hw.repo_dir(0, "homehiro"), "tag", "-d", "v0.1.0")
+    f = app_facts(behind)
+    tr.ask_rebuild([f], ["homehiro"])
+    rels = tr.plan_releases([f], tr.make_plan([f]), behind["server"])
+    assert any("carries no release tag" in why for why in rels.stops["homehiro"])
+
+
+@pytest.mark.parametrize("named, words", [([], "names the apps"), (["aicam"], "no image to rebuild"),
+                                          (["codehiro"], "no image to rebuild"), (["hiroleague"], "names no app")])
+def test_a_rebuild_names_the_apps_simone_builds(named, words):
+    with pytest.raises(hw.Stop, match=words):
+        tr.ask_rebuild([], named)
+
+
+def test_a_rebuild_naming_no_app_is_refused_before_the_deploys_window_opens(monkeypatch):
+    # A fix: the names were checked only inside the deploy's window, after its STARTED line was logged
+    monkeypatch.setattr(tr, "open_window", lambda a: pytest.fail("the deploy's window opened"))
+    with pytest.raises(hw.Stop, match="no image to rebuild"):
+        tr.cmd_deploy(type("A", (), {"repos": ["aicam"], "dry_run": False, "here": False, "id": None, "stop": False,
+                                    "force": False, "rebuild": True})())

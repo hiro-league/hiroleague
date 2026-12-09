@@ -47,6 +47,7 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
     memory_open = asyncio.Event()
     memory: list[str] = []
     two_started = asyncio.Event()
+    two_ended = asyncio.Event()
 
     async def slow_memory_pass(_memory: Any, *, current_message_id: str = "", **_kw: Any) -> Any:
         memory.append(f"{current_message_id} starts")
@@ -54,6 +55,8 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
             two_started.set()
         await memory_open.wait()
         memory.append(f"{current_message_id} ends")
+        if sum(step.endswith(" ends") for step in memory) >= 2:
+            two_ended.set()
         return windowed_ingest.WindowIngestResult()
 
     monkeypatch.setattr(windowed_ingest, "ingest_pending_windows", slow_memory_pass)
@@ -71,6 +74,7 @@ async def test_two_quick_messages_are_both_in_hiros_history_in_order(tmp_path: P
     assert replies == ["the lights are on", "the fan is on"]
 
     memory_open.set()
-    await asyncio.sleep(0.05)  # the memory steps end, and the turns' run records close
+    # Fix: both memory steps' ends waited for, not slept on: a fixed 50 ms missed one when the check ran on every core
+    await asyncio.wait_for(two_ended.wait(), timeout=10)
     assert sorted(memory[2:]) == ["m1 ends", "m2 ends"]
     # Each turn's history is read from the chat, where both exchanges are kept (test_speak.py)

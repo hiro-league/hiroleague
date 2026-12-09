@@ -22,7 +22,7 @@ from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
-from .db import use_wal
+from .db import add_missing_columns, first_open_lock, use_wal
 
 log = Logger.get("DATA_STORE")
 
@@ -150,20 +150,29 @@ _DDL = [
         created_at  TEXT NOT NULL DEFAULT ''
     )
     """,
-    # Hiro Row 1 - Mind A, the scheduler: the set times of every part that needs one (``domain/wake_ups.py``). One row
-    # per part and what it is for (unique together): its time (UTC), how often it repeats (seconds, 0 = once) and a
-    # version each change moves, so a run that ends removes it only when nobody set it again meanwhile. Kept until
-    # its work is recorded as done.
+    # The job table (Hiro Row 1 - Mind A's scheduler, grown in Ground B phase 10; ``domain/wake_ups.py``): one piece
+    # of work a part wants done, unique by the part and its key (``purpose``): its time (UTC), how often it repeats
+    # (seconds, 0 = once) and a version each new time moves, so a run that ends removes it only when nobody set it
+    # again meanwhile. It carries the work in plain words, the data the work needs (JSON), the step a run reached, the
+    # failures in a row, the last error, when the run now going started ("" = not running) and whether it failed
+    # for good (1: kept for the owner). Kept until its work is done; a failed one until the owner clears it.
     """
     CREATE TABLE IF NOT EXISTS wake_ups (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        part        TEXT NOT NULL,
-        purpose     TEXT NOT NULL,
-        at          TEXT NOT NULL,
-        every_s     INTEGER NOT NULL DEFAULT 0,
-        version     INTEGER NOT NULL DEFAULT 0,
-        created_at  TEXT NOT NULL DEFAULT '',
-        updated_at  TEXT NOT NULL DEFAULT ''
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        part           TEXT NOT NULL,
+        purpose        TEXT NOT NULL,
+        at             TEXT NOT NULL,
+        every_s        INTEGER NOT NULL DEFAULT 0,
+        version        INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT '',
+        what           TEXT NOT NULL DEFAULT '',
+        data           TEXT NOT NULL DEFAULT '{}',
+        step           TEXT NOT NULL DEFAULT '',
+        failures       INTEGER NOT NULL DEFAULT 0,
+        last_error     TEXT NOT NULL DEFAULT '',
+        running_since  TEXT NOT NULL DEFAULT '',
+        failed         INTEGER NOT NULL DEFAULT 0
     )
     """,
     # Hiro Row 1 - Mind A, the permission gate's waiting list (``domain/held_events.py``): one event the gate holds,
@@ -215,8 +224,9 @@ _DDL = [
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_hub_events_sending ON hub_events(sending_id)",
     "CREATE INDEX IF NOT EXISTS idx_hub_events_at ON hub_events(at)",
-    # One wake-up the scheduler ran (the wake-up list keeps only what waits): the part, what for, when it was due and
-    # when it ran, how it ended, and its story.
+    # One run of a job (the job table keeps only what waits): the part, its key, when it was due and when it ran, how
+    # it ended, and its story; the work in plain words, the job's added time, the step it reached and its error, so a
+    # job's times and runs stay after the job is gone. Kept 30 days.
     """
     CREATE TABLE IF NOT EXISTS wake_up_runs (
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -228,7 +238,11 @@ _DDL = [
         took_ms   INTEGER NOT NULL DEFAULT 0,
         outcome   TEXT NOT NULL DEFAULT '',
         words     TEXT NOT NULL DEFAULT '',
-        story_id  TEXT NOT NULL DEFAULT ''
+        story_id  TEXT NOT NULL DEFAULT '',
+        what      TEXT NOT NULL DEFAULT '',
+        added_at  TEXT NOT NULL DEFAULT '',
+        step      TEXT NOT NULL DEFAULT '',
+        error     TEXT NOT NULL DEFAULT ''
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_wake_up_runs_ran ON wake_up_runs(ran_at)",
@@ -315,6 +329,20 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("memory_ingest_cursors", "updated_at",       "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "failing_window",   "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "failed_tries",     "INTEGER NOT NULL DEFAULT 0"),
+    # wake_ups, grown into the job table (Ground B phase 10): the work in plain words, its data (JSON), the step a run
+    # reached, the failures in a row, the last error, when the run now going started, and whether it failed for good
+    ("wake_ups", "what",          "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "data",          "TEXT NOT NULL DEFAULT '{}'"),
+    ("wake_ups", "step",          "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "failures",      "INTEGER NOT NULL DEFAULT 0"),
+    ("wake_ups", "last_error",    "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "running_since", "TEXT NOT NULL DEFAULT ''"),
+    ("wake_ups", "failed",        "INTEGER NOT NULL DEFAULT 0"),
+    # wake_up_runs: the work in plain words, the job's added time, the step a run reached and its error
+    ("wake_up_runs", "what",     "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "added_at", "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "step",     "TEXT NOT NULL DEFAULT ''"),
+    ("wake_up_runs", "error",    "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"
@@ -360,7 +388,13 @@ def ensure_data_db(workspace_path: Path) -> None:
     key = str(workspace_path.resolve())
     if key in _initialized:
         return
+    with first_open_lock(data_db_path(workspace_path)):  # two first opens at once (db.first_open_lock)
+        if key in _initialized:
+            return
+        _set_up_data_db(workspace_path, key)
 
+
+def _set_up_data_db(workspace_path: Path, key: str) -> None:
     data_dir(workspace_path).mkdir(parents=True, exist_ok=True)
     media_dir(workspace_path).mkdir(parents=True, exist_ok=True)
     # data.db now lives under db/, not data/ — ensure that folder exists too.
@@ -389,15 +423,8 @@ def ensure_data_db(workspace_path: Path) -> None:
             )
             raise
 
-        table_existing: dict[str, set[str]] = {}
-        for table, col_name, col_def in _EXPECTED_COLUMNS:
-            if table not in table_existing:
-                table_existing[table] = {
-                    row[1] for row in conn.execute(f"PRAGMA table_info({table})")
-                }
-            if col_name not in table_existing[table]:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
-                table_existing[table].add(col_name)
+        # workspace.db's one way, which takes a column another process added meanwhile (a bare ALTER failed on it)
+        add_missing_columns(conn, _EXPECTED_COLUMNS)
         # One chat user per person (Permissions phase 3); made after the column, which an old data.db lacks
         conn.execute(_USERS_PERSON_INDEX)
         # Ground B, phase 8: the marks from before move into the one mark of what Hiro says, once
@@ -406,6 +433,18 @@ def ensure_data_db(workspace_path: Path) -> None:
         moved = move_old_marks(conn)
         if moved:
             log.info(f"Chat: {moved} message mark(s) moved into the one mark of what Hiro says", moved=moved)
+        # Ground B, phase 10: each message's one delivery state becomes its one place, once
+        from .reply_delivery import places_for_old_states
+
+        placed = places_for_old_states(conn)
+        if placed:
+            log.info(f"Chat: {placed} message delivery state(s) became one place each", placed=placed)
+        # Ground B, phase 10: the conversations the hourly memory sweep would have saved get their save job, once
+        from .memory_ingest_cursor import saves_for_pending
+
+        saves = saves_for_pending(conn, utc_iso(utc_now().replace(microsecond=0)))
+        if saves:
+            log.info(f"Memory: {saves} conversation(s) with turns not yet saved get their save job", saves=saves)
 
         conn.commit()
 

@@ -25,11 +25,17 @@ from . import stories
 from .delivery import ABOUT, PART, TEXT, TURN, USER, WHY
 from .event_hub import PART_STATE
 from .part_health import CAME_BACK, WENT_DOWN
+from .scheduler import NEVER, SKIP
 
 if TYPE_CHECKING:
+    from ..domain.wake_ups import Job
     from .event_hub import EventHub
+    from .scheduler import Registration
 
 log = Logger.get("PARTS")
+
+# A notice's turn when a job of a part has no tries left
+GAVE_UP = "gave up"
 
 # How the owner reads each part's name, and what waits while it is down
 _NAMES = {"devices": "The devices channel", "whatsapp": "WhatsApp", "gateway": "The phones' gateway"}
@@ -107,3 +113,31 @@ class PartNotices:
             outcome = await self._hub.receive(event)
             log.info(f"Parts: the owner told — {title}: {outcome.what}", part=part, turn=turn, outcome=outcome.what)
             return outcome.what
+
+    async def job_gave_up(self, registration: Registration, job: Job, error: str) -> None:
+        """The runner's call when a job of a part that asked for it has no tries left: one notice for the owner, in
+        the same way as a part's state (Ground B phase 10)."""
+        name = job.what or job.purpose
+        title = f"{registration.label}: \"{name}\" keeps failing"
+        if registration.ending == NEVER:
+            then = "Hiro keeps trying it every hour."
+        elif registration.ending == SKIP:
+            then = "Hiro skipped it."
+        else:
+            then = "It waits on the Background work page, where you can run it again or clear it."
+        text = (f"{registration.label}: \"{name}\" failed {registration.allowed} times in a row. The last error: "
+                f"{error} {then}")
+        with stories.started(stories.PART_STATE, "parts.notice", title=title, area="PARTS", own=True,
+                             part=registration.part, turn=GAVE_UP):
+            owner = await asyncio.to_thread(_owner, self._path)
+            if owner is None:
+                log.warning(f"⚠️ Parts: {title} — nobody told, the family list has no owner yet", part=registration.part)
+                return
+            person_id, user_id = owner
+            event = PART_STATE.event(
+                for_person=person_id, sending_id=f"job:{registration.part}:{job.purpose}:{utc_iso(utc_now())}",
+                carries={USER: user_id, TEXT: text, ABOUT: registration.label, WHY: "A job that keeps failing",
+                         PART: f"job:{registration.part}:{job.purpose}", TURN: GAVE_UP},
+            )
+            outcome = await self._hub.receive(event)
+            log.info(f"Parts: the owner told — {title}: {outcome.what}", part=registration.part, outcome=outcome.what)

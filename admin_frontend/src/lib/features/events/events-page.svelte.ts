@@ -3,7 +3,7 @@
 // panel. Each tab's list is a Resource, read again for another day and every half minute.
 import { Resource } from '$kit/state/resource.svelte';
 import { PanelSteps } from './panel-steps.svelte';
-import { getMindEvents, getMindHeld, getMindLooks, getMindWakeUps } from '$lib/api/mind-events';
+import { getMindEvents, getMindHeld, getMindLooks } from '$lib/api/mind-events';
 import {
   dayKey,
   filterEvents,
@@ -12,14 +12,13 @@ import {
   toHeldEvent,
   toHubEvent,
   toLookRound,
-  toWakeup,
   type EventFilters,
   type HubEvent,
   type PartKey
 } from './events-model';
 
 // wakes, runs: the Mind B mockup (Hiro Row 1 - Mind B, phase 1)
-export type EventsTab = 'events' | 'held' | 'wakeups' | 'looks' | 'wakes' | 'runs';
+export type EventsTab = 'events' | 'held' | 'looks' | 'wakes' | 'runs';
 
 /** How often the lists are read again: nothing tells the page when a part works. */
 const EVERY = 30_000;
@@ -32,14 +31,12 @@ export class EventsPage {
 
   readonly eventsData = new Resource((signal) => getMindEvents(this.day, signal), { every: EVERY });
   readonly heldData = new Resource((signal) => getMindHeld(signal), { every: EVERY });
-  readonly wakeupsData = new Resource((signal) => getMindWakeUps(this.day, signal), { every: EVERY });
   readonly looksData = new Resource((signal) => getMindLooks(this.day, signal), { every: EVERY });
 
   readonly allEvents = $derived((this.eventsData.data?.events ?? []).map(toHubEvent));
   readonly held = $derived((this.heldData.data?.held ?? []).map(toHeldEvent));
-  readonly wakeups = $derived((this.wakeupsData.data?.wake_ups ?? []).map(toWakeup));
   readonly rounds = $derived((this.looksData.data?.rounds ?? []).map(toLookRound));
-  readonly counts = $derived(partCounts(this.allEvents, this.wakeups, this.rounds));
+  readonly counts = $derived(partCounts(this.allEvents, this.rounds));
 
   tab = $state<EventsTab>('events');
   filters = $state<EventFilters>({ kinds: [], verdicts: [], part: null, query: '' });
@@ -54,11 +51,11 @@ export class EventsPage {
   /** The side panels' steps the owner collapsed. */
   readonly steps = new PanelSteps();
 
-  /** A part picked in the flow: the events it worked on, or all again when it is picked twice. */
+  /** A part picked in the flow: the events it worked on, or all again when it is picked twice. (The scheduler is a
+   * link to Background work, never picked.) */
   pickPart = (part: PartKey) => {
-    if (part === 'scheduler') this.tab = 'wakeups';
-    else this.tab = 'events';
-    this.filters.part = this.filters.part === part || part === 'scheduler' ? null : part;
+    this.tab = 'events';
+    this.filters.part = this.filters.part === part ? null : part;
   };
 
   show = (e: HubEvent) => {
