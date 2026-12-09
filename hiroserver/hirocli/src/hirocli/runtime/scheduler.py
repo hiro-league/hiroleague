@@ -139,6 +139,9 @@ class Scheduler:
         self._parts: dict[str, Registration] = {}
         self._poked = asyncio.Event()
         self._running: dict[tuple[str, str], asyncio.Task[None]] = {}
+        # The jobs whose handler has ended: a stop lets each finish its ending (its run kept, the table, the warning,
+        # the owner told), and cancels only the jobs still in their handler
+        self._ending: set[tuple[str, str]] = set()
         self._unknown_warned: set[str] = set()
         self._gave_up: GaveUp | None = None
 
@@ -195,10 +198,14 @@ class Scheduler:
         finally:
             bus.unsubscribe(DomainEventType.WAKE_UPS_CHANGED, self._on_changed)
             stopping.cancel()
-            running = list(self._running.values())
-            for task in running:
-                task.cancel()
-            await asyncio.gather(*running, return_exceptions=True)
+            # A fix (the lab, Ground B): every job was cancelled, one ending too, and a stop between its table change
+            # and its warning lost the warning, and the owner's notice of a job with no tries left. Only a job still
+            # in its handler is cut off (it counts as cut off at the next start); one ending is waited for.
+            running = list(self._running.items())
+            for key, task in running:
+                if key not in self._ending:
+                    task.cancel()
+            await asyncio.gather(*(task for _key, task in running), return_exceptions=True)
 
     async def _settle_cut_off(self) -> None:
         """The jobs a stop cut off: each counts one failure and is recorded as a run cut off; one with no tries left
@@ -256,7 +263,10 @@ class Scheduler:
             with story.begin("scheduler.wake", area="SCHEDULER", level=logging.DEBUG, part=job.part,
                              purpose=job.purpose), mind_records.woken(woke):
                 story_id = story.current_id() or ""
-                answer = await registration.handler(run)
+                try:
+                    answer = await registration.handler(run)
+                finally:
+                    self._ending.add(key)  # on the loop, before any other await: a stop now waits for the ending
         except asyncio.CancelledError:
             raise  # the server stops: the job stays marked running, and counts as cut off at the next start
         except JobFailed as exc:
@@ -278,6 +288,7 @@ class Scheduler:
                 await asyncio.to_thread(self._done, job)
         finally:
             self._running.pop(key, None)
+            self._ending.discard(key)
             self.poke()
 
     async def _failed(self, registration: Registration, job: Job, run: JobRun, error: str,
