@@ -7,7 +7,10 @@
 
 Both are kept per person (their chat user) and character, as long-term memory is. **Memory extraction is their one
 writer** (``services/memory/extraction.py``): it hands its edits to :func:`apply`, which checks each one, writes them
-and moves the conversation's bookmark in one transaction. No turn of Hiro's writes here.
+and moves the conversation's bookmark in one transaction. No turn of Hiro's writes here. **The owner corrects them**
+on the admin's Memories page (``tools/person_memory.py``): a fact's words or group, a group's name or a merge into
+another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
+never moves the day a fact was said or an item was last spoken of.
 
 **An item's life is code** (:func:`state_of`): the AI judges the day an item stops mattering, and the dates settle the
 rest. An item is live until the person says it is over (closed) or the day it stops mattering passes (expired); one
@@ -42,6 +45,7 @@ Kind = Literal["happened", "coming", "going_on"]
 Weight = Literal["minor", "normal", "major"]
 # Lightest first: the order items of one day leave in
 WEIGHTS: tuple[str, ...] = ("minor", "normal", "major")
+KINDS: tuple[str, ...] = ("happened", "coming", "going_on")
 
 LIVE, OUTCOME_NOT_KNOWN, CLOSED, EXPIRED = "live", "outcome_not_known", "closed", "expired"
 
@@ -53,6 +57,14 @@ FACT_ADDED, FACT_CHANGED = "fact_added", "fact_changed"
 ITEM_ADDED, ITEM_CHANGED, ITEM_CLOSED, ITEM_LEFT = "item_added", "item_changed", "item_closed", "item_left"
 NOT_APPLIED = "not_applied"
 SHORT_TERM = "Short-term"
+
+
+class PersonMemoryError(ValueError):
+    """A correction that can't be kept, in words for the person who made it."""
+
+
+class NotThere(PersonMemoryError):
+    """The fact, group or item isn't this person's, or is gone."""
 
 
 class Fact(BaseModel):
@@ -231,6 +243,12 @@ def _group_id(conn: sqlite3.Connection, user_id: int, character_id: str, name: s
         (user_id, character_id, name, place, now)).lastrowid or 0)
 
 
+def _drop_empty_groups(conn: sqlite3.Connection, user_id: int, character_id: str) -> None:
+    """A group is kept while it holds a fact: one a change emptied goes."""
+    conn.execute("DELETE FROM about_groups WHERE user_id = ? AND character_id = ? AND id NOT IN "
+                 "(SELECT group_id FROM about_facts)", (user_id, character_id))
+
+
 def _apply_fact(conn: sqlite3.Connection, user_id: int, character_id: str, edit: FactEdit, day: str,
                 now: str) -> dict[str, str]:
     name, fact = _one_line(edit.group, MOST_NAME), _one_line(edit.fact, MOST_FACT)
@@ -323,9 +341,7 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
         conn.execute("BEGIN IMMEDIATE")
         for fact in edits.facts:
             done.append(_apply_fact(conn, user_id, character_id, fact, day, now))
-        # A group is kept while it holds a fact: one a change emptied goes
-        conn.execute("DELETE FROM about_groups WHERE user_id = ? AND character_id = ? AND id NOT IN "
-                     "(SELECT group_id FROM about_facts)", (user_id, character_id))
+        _drop_empty_groups(conn, user_id, character_id)
         # The new items a run may add: the heaviest, in the order given among equals
         new = sorted((i for i, e in enumerate(edits.items) if e.id is None),
                      key=lambda i: -WEIGHTS.index(edits.items[i].weight))
@@ -350,6 +366,147 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
     return done
 
 
+# -- writing: the owner's corrections ----------------------------------------------------------------------------------
+
+
+def _words(text: str, most: int, what: str) -> str:
+    """The owner's words as one line; refused when empty or longer than ``most`` (never cut without a word)."""
+    line = " ".join((text or "").split())
+    if not line:
+        raise PersonMemoryError(f"{what} needs its words.")
+    if len(line) > most:
+        raise PersonMemoryError(f"{what} is one line of at most {most} characters.")
+    return line
+
+
+def _fact_of(conn: sqlite3.Connection, user_id: int, character_id: str, fact_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT f.id, f.group_id, f.fact FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+        "WHERE f.id = ? AND g.user_id = ? AND g.character_id = ?", (fact_id, user_id, character_id)).fetchone()
+    if row is None:
+        raise NotThere("This fact is no longer there.")
+    return row
+
+
+def _group_of(conn: sqlite3.Connection, user_id: int, character_id: str, group_id: int) -> sqlite3.Row:
+    row = conn.execute("SELECT id, name FROM about_groups WHERE id = ? AND user_id = ? AND character_id = ?",
+                       (group_id, user_id, character_id)).fetchone()
+    if row is None:
+        raise NotThere("This group is no longer there.")
+    return row
+
+
+def correct_fact(workspace_path: Path, user_id: int, character_id: str, fact_id: int, *, fact: str,
+                 group: str) -> None:
+    """The owner's correction of one fact: its words, and the group it belongs to (made when the person has none of
+    that name). The group it left goes when that emptied it."""
+    user_id, now = int(user_id), utc_iso(utc_now())
+    words, name = _words(fact, MOST_FACT, "A fact"), _words(group, MOST_NAME, "A group's name")
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _fact_of(conn, user_id, character_id, fact_id)
+        to = _group_id(conn, user_id, character_id, name, now)
+        same = conn.execute("SELECT 1 FROM about_facts WHERE group_id = ? AND fact = ? COLLATE NOCASE AND id != ?",
+                            (to, words, fact_id)).fetchone()
+        if same is not None:
+            raise PersonMemoryError(f"{name} already holds this fact.")
+        conn.execute("UPDATE about_facts SET group_id = ?, fact = ?, updated_at = ? WHERE id = ?",
+                     (to, words, now, fact_id))
+        _drop_empty_groups(conn, user_id, character_id)
+        conn.commit()
+
+
+def remove_fact(workspace_path: Path, user_id: int, character_id: str, fact_id: int) -> None:
+    """Remove one fact: Hiro no longer knows it. Its group goes when that emptied it."""
+    user_id = int(user_id)
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _fact_of(conn, user_id, character_id, fact_id)
+        conn.execute("DELETE FROM about_facts WHERE id = ?", (fact_id,))
+        _drop_empty_groups(conn, user_id, character_id)
+        conn.commit()
+
+
+def rename_group(workspace_path: Path, user_id: int, character_id: str, group_id: int, name: str) -> None:
+    """Give one of the person's groups another name. A name another group of theirs has is refused: that is a merge."""
+    user_id, name = int(user_id), _words(name, MOST_NAME, "A group's name")
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _group_of(conn, user_id, character_id, group_id)
+        taken = conn.execute(
+            "SELECT 1 FROM about_groups WHERE user_id = ? AND character_id = ? AND name = ? COLLATE NOCASE AND id != ?",
+            (user_id, character_id, name, group_id)).fetchone()
+        if taken is not None:
+            raise PersonMemoryError(f"There is already a group called {name}: merge into it instead.")
+        conn.execute("UPDATE about_groups SET name = ? WHERE id = ?", (name, group_id))
+        conn.commit()
+
+
+def merge_group(workspace_path: Path, user_id: int, character_id: str, group_id: int, into_id: int) -> None:
+    """Move every fact of one group into another of the person's, and remove the emptied group. A fact the other
+    group already holds is kept once."""
+    user_id, now = int(user_id), utc_iso(utc_now())
+    if int(group_id) == int(into_id):
+        raise PersonMemoryError("A group can't be merged into itself.")
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _group_of(conn, user_id, character_id, group_id)
+        _group_of(conn, user_id, character_id, into_id)
+        conn.execute("DELETE FROM about_facts WHERE group_id = ? AND fact COLLATE NOCASE IN "
+                     "(SELECT fact FROM about_facts WHERE group_id = ?)", (group_id, into_id))
+        conn.execute("UPDATE about_facts SET group_id = ?, updated_at = ? WHERE group_id = ?",
+                     (into_id, now, group_id))
+        conn.execute("DELETE FROM about_groups WHERE id = ?", (group_id,))
+        conn.commit()
+
+
+def _item_of(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, today: str) -> sqlite3.Row:
+    """One of the items the person's list shows on ``today``: a closed or expired one is gone."""
+    row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
+                       (item_id, user_id, character_id)).fetchone()
+    if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
+                               matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
+        raise NotThere("This item is no longer there.")
+    return row
+
+
+def correct_item(workspace_path: Path, user_id: int, character_id: str, item_id: int, *, kind: str, what: str,
+                 weight: str, own_date: str, matters_until: str, today: str) -> None:
+    """The owner's correction of one item: its words, kind, weight, its own date ("" for none) and the day it stops
+    mattering. The day the person last spoke of it stays."""
+    user_id, now = int(user_id), utc_iso(utc_now())
+    words = _words(what, MOST_ITEM, "An item")
+    if kind not in KINDS:
+        raise PersonMemoryError("An item happened, is coming or is going on.")
+    if weight not in WEIGHTS:
+        raise PersonMemoryError("An item's weight is minor, normal or major.")
+    own, until = a_day(own_date), a_day(matters_until)
+    if (own_date or "").strip() and not own:
+        raise PersonMemoryError("The item's date isn't a day.")
+    if not until:
+        raise PersonMemoryError("The day the item stops mattering isn't a day.")
+    # As memory extraction's own items: it matters at least until its own day
+    until = max(until, own)
+    if until < today:
+        raise PersonMemoryError("The day it stops mattering has passed: delete the item instead.")
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _item_of(conn, user_id, character_id, item_id, today)
+        conn.execute("UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, "
+                     "updated_at = ? WHERE id = ?", (kind, words, weight, own, until, now, item_id))
+        conn.commit()
+
+
+def remove_item(workspace_path: Path, user_id: int, character_id: str, item_id: int, today: str) -> None:
+    """Remove one item: Hiro no longer has it in mind."""
+    user_id = int(user_id)
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _item_of(conn, user_id, character_id, item_id, today)
+        conn.execute("DELETE FROM short_term_items WHERE id = ?", (item_id,))
+        conn.commit()
+
+
 def sweep(workspace_path: Path, today: str) -> int:
     """Remove every closed item and every item whose day has passed, of every person; answers how many went."""
     with _connect(workspace_path) as conn:
@@ -362,6 +519,7 @@ def sweep(workspace_path: Path, today: str) -> int:
 
 __all__ = [
     "CLOSED", "EXPIRED", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
-    "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group", "Item",
-    "ItemEdit", "a_day", "about", "apply", "items", "leaving", "state_of", "sweep",
+    "KINDS", "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group",
+    "Item", "ItemEdit", "NotThere", "PersonMemoryError", "a_day", "about", "apply", "correct_fact", "correct_item",
+    "items", "leaving", "merge_group", "remove_fact", "remove_item", "rename_group", "state_of", "sweep",
 ]

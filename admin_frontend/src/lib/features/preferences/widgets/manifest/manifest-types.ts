@@ -42,9 +42,8 @@ export type CustomFieldKey =
   | 'alwaysTools'
   | 'agentTools'
   | 'featureSwitches'
-  | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
-  // mockup: Hiro Row 1 - Mind B, phase 1
-  | 'memoryExtractionMock'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
+  // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
+  | 'initiationSettings'; // Hiro Row 1 - Mind B: the wake frequency
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }

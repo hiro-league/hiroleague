@@ -7,6 +7,8 @@
 - A closed or expired item is never read back, and the sweep removes it.
 - A person's short-term memory is held to its size: the longest not spoken of leave first, the lightest among equals.
 - A person's memories are their own: another person, or another character, reads none of them.
+- The owner corrects them: a fact's words and group, a group's name or its merge, an item's fields, a removal. A
+  correction never moves the day the person said or last spoke of it, and one that can't be kept is refused in words.
 """
 
 from __future__ import annotations
@@ -242,3 +244,109 @@ def test_the_bookmark_moves_with_the_edits(ws: Path) -> None:
     _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")]),
            bookmark=pm.Bookmark(1, "u7", "2026-12-06T10:00:00Z"))
     assert get_read_to(ws, 1) == {"last_read_id": "u7", "last_read_at": "2026-12-06T10:00:00Z"}
+
+
+# -- the owner's corrections -------------------------------------------------------------------------------------------
+
+
+def _known(ws: Path) -> tuple[int, dict[str, int], dict[str, int]]:
+    """The owner's chat user, their groups' ids by name and their facts' ids by words."""
+    user = get_default_user_id(ws)
+    groups = pm.about(ws, user, HIRO)
+    return user, {g.name: g.id for g in groups}, {f.fact: f.id for g in groups for f in g.facts}
+
+
+def test_a_corrected_fact_keeps_its_day_and_moves_to_its_group(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Likes", fact="tea")]),
+           day="2026-12-01")
+    user, _groups, facts = _known(ws)
+    pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="  teaches   Arabic ", group="Work")
+    assert _about(ws) == {"Work": ["teaches Arabic"], "Likes": ["tea"]}
+    assert pm.about(ws, user, HIRO)[0].facts[0].said_on == "2026-12-01"  # the owner's word, not the person's
+    # Moved to another group, the one it left goes once empty
+    pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="teaches Arabic", group="likes")
+    assert _about(ws) == {"Likes": ["teaches Arabic", "tea"]}  # in the order they were learned
+
+
+def test_a_fact_that_cant_be_kept_is_refused_in_words(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Work", fact="at a school")]))
+    user, _groups, facts = _known(ws)
+    with pytest.raises(pm.PersonMemoryError, match="needs its words"):
+        pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="  ", group="Work")
+    with pytest.raises(pm.PersonMemoryError, match="at most 300"):
+        pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="x" * 301, group="Work")
+    with pytest.raises(pm.PersonMemoryError, match="already holds"):
+        pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="At a school", group="Work")
+    with pytest.raises(pm.NotThere):
+        pm.correct_fact(ws, user, "another-character", facts["a teacher"], fact="x", group="Work")
+    assert _about(ws) == {"Work": ["a teacher", "at a school"]}
+
+
+def test_a_removed_fact_takes_its_emptied_group(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Likes", fact="tea")]))
+    user, _groups, facts = _known(ws)
+    pm.remove_fact(ws, user, HIRO, facts["tea"])
+    assert _about(ws) == {"Work": ["a teacher"]}
+    with pytest.raises(pm.NotThere):
+        pm.remove_fact(ws, user, HIRO, facts["tea"])
+
+
+def test_a_group_is_renamed_or_merged(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Job", fact="A Teacher"),
+                            FactEdit(group="Job", fact="at a school"), FactEdit(group="Likes", fact="tea")]))
+    user, groups, _facts = _known(ws)
+    with pytest.raises(pm.PersonMemoryError, match="merge into it"):
+        pm.rename_group(ws, user, HIRO, groups["Job"], "work")
+    pm.rename_group(ws, user, HIRO, groups["Likes"], "What she likes")
+    # A merge keeps a fact both groups hold once
+    pm.merge_group(ws, user, HIRO, groups["Job"], groups["Work"])
+    assert _about(ws) == {"Work": ["a teacher", "at a school"], "What she likes": ["tea"]}
+    with pytest.raises(pm.PersonMemoryError, match="into itself"):
+        pm.merge_group(ws, user, HIRO, groups["Work"], groups["Work"])
+    with pytest.raises(pm.NotThere):
+        pm.merge_group(ws, user, HIRO, groups["Job"], groups["Work"])
+
+
+def test_a_corrected_item_keeps_the_day_it_was_last_spoken_of(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item()]), day="2026-12-04")
+    user, item = get_default_user_id(ws), _items(ws)[0]
+    pm.correct_item(ws, user, HIRO, item.id, kind="happened", what="the blood test", weight="major",
+                    own_date="2026-12-05", matters_until="2026-12-10", today=TODAY)
+    now = _items(ws)[0]
+    assert (now.kind, now.what, now.weight, now.own_date, now.matters_until) == (
+        "happened", "the blood test", "major", "2026-12-05", "2026-12-10")
+    assert now.last_spoken_of == "2026-12-04" and now.state == pm.OUTCOME_NOT_KNOWN
+    # Its date taken away, it is live again; it matters at least until its own day
+    pm.correct_item(ws, user, HIRO, item.id, kind="coming", what="the blood test", weight="major",
+                    own_date="2026-12-20", matters_until="2026-12-10", today=TODAY)
+    assert (_items(ws)[0].state, _items(ws)[0].matters_until) == (pm.LIVE, "2026-12-20")
+
+
+@pytest.mark.parametrize(("change", "words"), [
+    ({"what": " "}, "needs its words"),
+    ({"kind": "soon"}, "happened, is coming or is going on"),
+    ({"weight": "huge"}, "minor, normal or major"),
+    ({"own_date": "tomorrow"}, "date isn't a day"),
+    ({"matters_until": ""}, "stops mattering isn't a day"),
+    ({"matters_until": "2026-12-05"}, "has passed"),
+])
+def test_an_item_that_cant_be_kept_is_refused_in_words(ws: Path, change: dict[str, str], words: str) -> None:
+    _apply(ws, Edits(items=[_item()]))
+    item = _items(ws)[0]
+    fields = {"kind": "coming", "what": "the test", "weight": "normal", "own_date": "", "matters_until": "2026-12-12"}
+    with pytest.raises(pm.PersonMemoryError, match=words):
+        pm.correct_item(ws, get_default_user_id(ws), HIRO, item.id, **{**fields, **change}, today=TODAY)
+    assert _items(ws) == [item]
+
+
+def test_a_removed_item_is_gone_and_one_past_its_day_cant_be_reached(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the trip"), _item("the exam")]))
+    user = get_default_user_id(ws)
+    trip = next(i for i in _items(ws) if i.what == "the trip")
+    pm.remove_item(ws, user, HIRO, trip.id, TODAY)
+    assert [i.what for i in _items(ws)] == ["the exam"]
+    exam = _items(ws)[0]
+    with pytest.raises(pm.NotThere):
+        pm.remove_item(ws, user, HIRO, exam.id, "2026-12-13")  # its day passed: the list no longer shows it
+    with pytest.raises(pm.NotThere):
+        pm.remove_item(ws, user, "another-character", exam.id, TODAY)

@@ -1,17 +1,16 @@
 <script lang="ts">
-  // mockup
   // The Memories page's "About you" tab (Hiro Row 1 - Mind B): the lasting facts Hiro knows about the person picked,
-  // in their groups. A fact opens in a side panel, where it is corrected, moved to another group or removed. A group
-  // opens in one too, where it is renamed or merged into another.
+  // in their groups, from the core. A fact opens in a side panel, where it is corrected, moved to another group or
+  // removed. A group opens in one too, where it is renamed or merged into another.
   //
-  // Built from: the UI kit's Panel, EmptyState, EditorSheet, Field and PickSelect; shadcn-svelte's Button, Input and
-  // Textarea.
+  // Built from: the UI kit's ResourceView, Panel, EditorSheet, Field and PickSelect; shadcn-svelte's Button, Input
+  // and Textarea.
   import { Pencil } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Input } from '$kit/components/ui/input/index.js';
   import { Textarea } from '$kit/components/ui/textarea/index.js';
   import Panel from '$kit/ui/panel.svelte';
-  import EmptyState from '$kit/ui/empty-state.svelte';
+  import ResourceView from '$kit/ui/resource-view.svelte';
   import EditorSheet from '$kit/ui/editor-sheet.svelte';
   import Field from '$kit/ui/field.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
@@ -22,35 +21,36 @@
   const uid = $props.id();
 </script>
 
-{#if c.groups.length}
-  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-    {#each c.groups as g (g.group)}
-      <Panel title={g.group} description={plural(g.facts.length, 'fact')}>
-        {#snippet actions()}
-          <Button variant="outline" size="sm" onclick={() => c.editGroup(g.group)}>Rename or merge</Button>
-        {/snippet}
-        <ul class="grid gap-1">
-          {#each g.facts as f (f.id)}
-            <li class="flex items-start gap-2 text-sm">
-              <span class="min-w-0 flex-1 py-1">{f.text}</span>
-              <Button variant="ghost" size="icon-sm" title="Edit" aria-label="Edit: {f.text}" onclick={() => c.editFact(f)}><Pencil /></Button>
-            </li>
-          {/each}
-        </ul>
-      </Panel>
-    {/each}
-  </div>
-{:else}
-  <EmptyState message="No facts yet" />
-{/if}
+<ResourceView resource={c.known} empty={(d) => !d?.groups.length} emptyMessage="No facts yet" errorTitle="Could not load what Hiro knows">
+  {#snippet children()}
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {#each c.groups as g (g.id)}
+        <Panel title={g.name} description={plural(g.facts.length, 'fact')}>
+          {#snippet actions()}
+            <Button variant="outline" size="sm" onclick={() => c.editGroup(g)}>Rename or merge</Button>
+          {/snippet}
+          <ul class="grid gap-1">
+            {#each g.facts as f (f.id)}
+              <li class="flex items-start gap-2 text-sm">
+                <span class="min-w-0 flex-1 py-1">{f.fact}</span>
+                <Button variant="ghost" size="icon-sm" title="Edit" aria-label="Edit: {f.fact}" onclick={() => c.editFact(f, g)}><Pencil /></Button>
+              </li>
+            {/each}
+          </ul>
+        </Panel>
+      {/each}
+    </div>
+  {/snippet}
+</ResourceView>
 
 <EditorSheet
   bind:open={c.factOpen}
   title="Fact"
   saveLabel="Save"
-  canSave={c.fact.dirty && !!c.fact.value?.text.trim()}
+  canSave={c.fact.dirty && !!c.fact.value?.text.trim() && !c.fact.action.busy}
   dirty={c.fact.dirty}
-  onsave={() => void c.fact.save()}
+  error={c.fact.action.error || c.removing.error}
+  onsave={() => void c.saveFact()}
   remove={{ title: 'Delete this fact?', description: 'Hiro no longer knows it.', onconfirm: c.removeFact }}
 >
   {#if c.fact.value}
@@ -61,7 +61,7 @@
       <PickSelect
         label="Group"
         value={c.fact.value.group}
-        options={c.groupNames.map((g) => ({ value: g, label: g }))}
+        options={c.groups.map((g) => ({ value: g.name, label: g.name }))}
         onchange={(v) => {
           if (c.fact.value) c.fact.value.group = v;
         }}
@@ -74,12 +74,13 @@
   bind:open={c.groupOpen}
   title="Group"
   saveLabel="Save"
-  canSave={c.group.dirty && !!(c.group.value?.into || c.group.value?.name.trim())}
+  canSave={c.group.dirty && !!(c.group.value?.into || c.group.value?.name.trim()) && !c.group.action.busy}
   dirty={c.group.dirty}
-  onsave={() => void c.group.save()}
+  error={c.group.action.error}
+  onsave={() => void c.saveGroup()}
 >
   {#if c.group.value}
-    {@const from = c.group.value.from}
+    {@const id = c.group.value.id}
     <Field label="Name" for="{uid}-group">
       <Input id="{uid}-group" bind:value={c.group.value.name} disabled={!!c.group.value.into} />
     </Field>
@@ -87,7 +88,7 @@
       <PickSelect
         label="Merge into"
         value={c.group.value.into}
-        options={[{ value: '', label: 'No other group' }, ...c.groupNames.filter((g) => g !== from).map((g) => ({ value: g, label: g }))]}
+        options={[{ value: '', label: 'No other group' }, ...c.groups.filter((g) => g.id !== id).map((g) => ({ value: String(g.id), label: g.name }))]}
         onchange={(v) => {
           if (c.group.value) c.group.value.into = v;
         }}
