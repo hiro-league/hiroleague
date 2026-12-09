@@ -16,12 +16,15 @@ core_py() { "$(uv tool dir)/hiroleague/bin/python" "$@"; }
 state() { core_py "$STATE" "$@"; }
 core_ready() { state ready 120; }
 
-# through_core <command...>: the running core made the change (its one writer)
+# through_core <command...>: the running core made the change (its one writer). Its sign is the command's own line,
+# "A command's tool run by the running core — its one writer" (domain/workspace_server_client.py), matched on "by the
+# running core", the words it kept: the core gives no other sign of where a tool ran. A fix: the check looked for
+# "made by the running core", and every change failed once the line was reworded (Ground B phase 9).
 through_core() {
   local out code
   out="$("$@" 2>&1)"; code=$?
   echo "$out"; echo "exit $code"
-  [ $code -eq 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "made by the running core"
+  [ $code -eq 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "by the running core"
 }
 
 # by_itself <command...>: with the core stopped, the command made the change in its own process

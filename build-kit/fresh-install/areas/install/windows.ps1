@@ -54,9 +54,10 @@ function Invoke-Hiro([string]$HiroArgs) {
     Write-Host "exit $code"
     @{ Code = $code; Words = ($out -replace '\s+', ' ') }
 }
+# The running core's sign is the command's own line, matched on "by the running core" (as checks.sh's through_core)
 function Test-Through([string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
-    ($r.Code -eq 0) -and ($r.Words -match 'made by the running core')
+    ($r.Code -eq 0) -and ($r.Words -match 'by the running core')
 }
 function Test-ByItself([string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
