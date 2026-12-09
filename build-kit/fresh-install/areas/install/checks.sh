@@ -35,6 +35,26 @@ by_itself() {
   [ $code -eq 0 ] && ! echo "$out" | grep -qi "running core"
 }
 
+# refused_through_core <words> <command...>, refused_by_itself <words> <command...>: the command refused what it was
+# asked, saying <words>, and exited non-zero, run by the running core or in its own process. A fix: revoking a device
+# that doesn't exist exits 1 since Ground B phase 9 (a script must see nothing was revoked), and the check wanted 0.
+refused_through_core() {
+  local words="$1" out code
+  shift
+  out="$("$@" 2>&1)"; code=$?
+  echo "$out"; echo "exit $code"
+  out="$(echo "$out" | tr -s ' \n' ' ')"
+  [ $code -ne 0 ] && echo "$out" | grep -qF "$words" && echo "$out" | grep -q "by the running core"
+}
+refused_by_itself() {
+  local words="$1" out code
+  shift
+  out="$("$@" 2>&1)"; code=$?
+  echo "$out"; echo "exit $code"
+  out="$(echo "$out" | tr -s ' \n' ' ')"
+  [ $code -ne 0 ] && echo "$out" | grep -qF "$words" && ! echo "$out" | grep -qi "running core"
+}
+
 # set_use <key>: an AI use pointed at a profile the install has (none when it has none)
 set_use() {
   local p
@@ -109,8 +129,8 @@ devices_killed_six() {
 # devices_back: a restart of Hiro starts the part again
 devices_back() { core_stop && core_start && devices_one "" 60 && hiro status; }
 
-export -f core_py state core_ready through_core by_itself set_use uses_kept people_has people_lacks devices_pids \
-  devices_one devices_killed_six devices_back
+export -f core_py state core_ready through_core by_itself refused_through_core refused_by_itself set_use uses_kept \
+  people_has people_lacks devices_pids devices_one devices_killed_six devices_back
 
 # other_account <words to see>: a second account that reaches the data folder but not the workspace in it (the
 # core's account's only, 0700), its `hiro people add` refused in words, exit non-zero, nothing written. A throwaway
@@ -162,7 +182,7 @@ shared_checks() {
   check "the person is there" 60 people_has LabRunning
   step "people remove" ok "" 120 through_core hiro people remove LabRunning
   check "the person is gone" 60 people_lacks LabRunning
-  step "device revoke" ok "" 120 through_core hiro device revoke lab-no-such-device
+  step "device revoke refused" ok "" 120 refused_through_core "Device not found" hiro device revoke lab-no-such-device
   step "channel enable" ok "" 120 through_core hiro channel enable devices
   step "AI use set" ok "" 120 through_core set_use lab:one
   step "a second AI use set" ok "" 120 through_core set_use lab:two
@@ -177,7 +197,8 @@ shared_checks() {
   check "the person is there, core stopped" 60 people_has LabStopped
   step "people remove, core stopped" ok "" 120 by_itself hiro people remove LabStopped
   check "the person is gone, core stopped" 60 people_lacks LabStopped
-  step "device revoke, core stopped" ok "" 120 by_itself hiro device revoke lab-no-such-device
+  step "device revoke refused, core stopped" ok "" 120 refused_by_itself "Device not found" \
+    hiro device revoke lab-no-such-device
   step "channel enable, core stopped" ok "" 120 by_itself hiro channel enable devices
   step "AI use set, core stopped" ok "" 120 by_itself set_use lab:three
   check "the three AI uses kept" 60 uses_kept lab:one lab:two lab:three

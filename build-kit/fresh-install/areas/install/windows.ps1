@@ -63,6 +63,16 @@ function Test-ByItself([string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
     ($r.Code -eq 0) -and -not ($r.Words -match 'running core')
 }
+# The command refused what it was asked, saying $Words, and exited non-zero, run by the running core or in its own
+# process (as checks.sh's refused_through_core and refused_by_itself)
+function Test-ThroughRefused([string]$Words, [string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -ne 0) -and $r.Words.Contains($Words) -and ($r.Words -match 'by the running core')
+}
+function Test-ByItselfRefused([string]$Words, [string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -ne 0) -and $r.Words.Contains($Words) -and -not ($r.Words -match 'running core')
+}
 function Test-PeopleHas([string]$Who) { (Invoke-Hiro 'people list').Words -match $Who }
 # The service stopped and started by Windows, as a person does
 function Stop-Core {
@@ -116,7 +126,7 @@ function Test-DevicesKilledSix {
 }
 $script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
 $script:CheckFunctions += 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
-    'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
+    'Test-ThroughRefused', 'Test-ByItselfRefused', 'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
 
 # An install that stops keeps its logs for a look, in results\logs\install-stopped: the service's own log folder
 # (WinSW's, and what the server writes before its log file is open), the front door's (hiro-caddy's WinSW log) and
@@ -291,7 +301,9 @@ Test-Check 'people add' 120 { Test-Through 'people add LabRunning --role adult' 
 Test-Check 'the person is there' 60 { Test-PeopleHas 'LabRunning' } | Out-Null
 Test-Check 'people remove' 120 { Test-Through 'people remove LabRunning' } | Out-Null
 Test-Check 'the person is gone' 60 { -not (Test-PeopleHas 'LabRunning') } | Out-Null
-Test-Check 'device revoke' 120 { Test-Through 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'device revoke refused' 120 {
+    Test-ThroughRefused 'Device not found' 'device revoke lab-no-such-device'
+} | Out-Null
 Test-Check 'channel enable' 120 { Test-Through 'channel enable devices' } | Out-Null
 Test-Check 'AI use set' 120 { Test-Through "ai uses set lab:one $(Get-Profile)" } | Out-Null
 Test-Check 'a second AI use set' 120 { Test-Through "ai uses set lab:two $(Get-Profile)" } | Out-Null
@@ -303,7 +315,9 @@ Test-Check 'people add, core stopped' 120 { Test-ByItself 'people add LabStopped
 Test-Check 'the person is there, core stopped' 60 { Test-PeopleHas 'LabStopped' } | Out-Null
 Test-Check 'people remove, core stopped' 120 { Test-ByItself 'people remove LabStopped' } | Out-Null
 Test-Check 'the person is gone, core stopped' 60 { -not (Test-PeopleHas 'LabStopped') } | Out-Null
-Test-Check 'device revoke, core stopped' 120 { Test-ByItself 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'device revoke refused, core stopped' 120 {
+    Test-ByItselfRefused 'Device not found' 'device revoke lab-no-such-device'
+} | Out-Null
 Test-Check 'channel enable, core stopped' 120 { Test-ByItself 'channel enable devices' } | Out-Null
 Test-Check 'AI use set, core stopped' 120 { Test-ByItself "ai uses set lab:three $(Get-Profile)" } | Out-Null
 Test-Check 'the three AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
