@@ -128,6 +128,15 @@ def test_a_change_needs_the_change_and_the_owner_has_everything() -> None:
     assert not rule_allows(_access("logs.see"), None, "GET")  # a route with no rule: the owner only
 
 
+def test_whom_hiro_may_write_to_first_is_the_owners_to_switch() -> None:
+    """Mind B: the switch is a person's own setting, saved through the people routes, which are the owner's alone
+    whatever a role holds."""
+    everything = _access(*(f"{f.id}.{r.id}" for f in BY_ID.values() for r in f.rights))
+    assert not _allows(everything, "PUT", "/api/people/{person_id}")
+    assert not _allows(everything, "GET", "/api/people")
+    assert _allows(AdminAccess(owner=True, keys=[], levels={}, roles={"owner": []}), "PUT", "/api/people/{person_id}")
+
+
 def test_a_refusal_names_the_permission() -> None:
     rule = rule_for(ADMIN_RULES, "POST", "/api/graph-runs/tail")
     assert refusal(rule, "POST") == "Your roles don't include Graph runs; ask the owner to give it on People → Roles."

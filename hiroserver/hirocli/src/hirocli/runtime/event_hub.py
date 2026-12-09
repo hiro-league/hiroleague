@@ -163,6 +163,8 @@ KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE, HIRO_WANTS
 
 Route = Callable[[Event], Awaitable[str | None]]
 Settled = Callable[[Event, str, str], Awaitable[None]]
+# Why an event is no longer wanted, in words, or None (blocking: the hub asks it off the loop)
+Unwanted = Callable[[Event], "str | None"]
 
 
 @dataclass(frozen=True)
@@ -209,6 +211,7 @@ class EventHub:
         self._kinds = {k.name: k for k in kinds}
         self._routes: dict[str, Route] = {}
         self._settled: dict[str, Settled] = {}
+        self._unwanted: dict[str, Unwanted] = {}
         self._gate = gate
         self._path = workspace_path
 
@@ -231,6 +234,14 @@ class EventHub:
             raise ValueError(f"No kind of event is called {kind!r}")
         self._settled[kind] = handler
 
+    def refuse_when(self, kind: str, check: Unwanted) -> None:
+        """The sender of ``kind``'s events says here when one is no longer wanted: ``check(event)`` answers why, in
+        words, or None. Asked on arrival and at a held one's review, after the owner's switch for the kind's feature
+        and before any rule of the gate; an unwanted event is dropped (Mind B: a person the owner switched off)."""
+        if kind not in self._kinds:
+            raise ValueError(f"No kind of event is called {kind!r}")
+        self._unwanted[kind] = check
+
     def _kind_and_route(self, event: Event) -> tuple[EventKind, Route]:
         kind = self._kinds.get(event.kind)
         handler = self._routes.get(kind.route) if kind is not None else None
@@ -241,25 +252,30 @@ class EventHub:
             raise EventNotRouted(f"{event.kind}: {why}")
         return kind, handler
 
-    async def _switched_off(self, kind: EventKind) -> Verdict | None:
-        """The answer for an event of a feature the owner switched off as a whole: dropped, before any rule of the
-        gate is read (None otherwise). Off the loop: the switch is in the settings. A fix: a start the gate held
-        was still sent at its review after initiation was switched off."""
-        if not kind.feature or self._path is None:
+    async def _switched_off(self, event: Event, kind: EventKind) -> Verdict | None:
+        """The answer for an event of a feature the owner switched off as a whole, or one its sender no longer wants
+        (``refuse_when``): dropped, before any rule of the gate is read (None otherwise). Off the loop: the switches
+        are in the settings and the family list. A fix: a start the gate held was still sent at its review after
+        initiation was switched off."""
+        if self._path is None:
             return None
         from ..domain.features import FEATURES
         from .permission_gate import DROP, RuleCheck, Verdict
         from .preferences_runtime import switched_off
 
-        if not await asyncio.to_thread(switched_off, self._path, kind.feature):
-            return None
-        words = f"{FEATURES[kind.feature].label} is switched off"
-        return Verdict(DROP, "switched_off", words, checks=(RuleCheck("switched_off", "Switched off", DROP, words),))
+        if kind.feature and await asyncio.to_thread(switched_off, self._path, kind.feature):
+            words = f"{FEATURES[kind.feature].label} is switched off"
+            return Verdict(DROP, "switched_off", words, checks=(RuleCheck("switched_off", "Switched off", DROP, words),))
+        check = self._unwanted.get(kind.name)
+        words = await asyncio.to_thread(check, event) if check is not None else None
+        if words:
+            return Verdict(DROP, "not_wanted", words, checks=(RuleCheck("not_wanted", "Switched off", DROP, words),))
+        return None
 
     async def _judge(self, event: Event, kind: EventKind, now: datetime) -> Verdict | None:
         """The gate's verdict (None with no gate), after the owner's switch for the kind's feature. On the loop while
         the rules read only the event's facts; off it once one needs what Hiro started today."""
-        off = await self._switched_off(kind)
+        off = await self._switched_off(event, kind)
         if off is not None:
             return off
         if self._gate is None:
@@ -427,7 +443,7 @@ class EventHub:
         event = Event.from_json(item.event)
         kind, handler = self._kind_and_route(event)
         started = time.perf_counter()
-        verdict = await self._switched_off(kind) or await asyncio.to_thread(self._gate.judge, event, now)
+        verdict = await self._switched_off(event, kind) or await asyncio.to_thread(self._gate.judge, event, now)
         judged_ms = _ms_since(started)
         facts = {"event_kind": kind.name, "for_person": event.for_person, "sending_id": event.sending_id,
                  "gate_rule": verdict.rule}

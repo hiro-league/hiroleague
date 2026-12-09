@@ -8,6 +8,9 @@
   its value; the gate judges it as every event.
 - A message the turn wrote with a skill carries the skill in its stamp, and the skill keeps that it started it.
 - Switched off, a wake does nothing: no AI call, nothing sent, nothing kept.
+- Phase 8: a wake is planned and run only for a person the owner switched on. A person switched off has no wake; one
+  still in the table does nothing, and a message the gate still held for them is dropped. The feature's one switch is
+  over every person's.
 - A turn that gave no decision sends nothing and never fails the job: the next wake comes at its time.
 - Every wake is kept for the Events page; one that reached the turn is the story ``core.initiation``.
 
@@ -406,6 +409,127 @@ def test_switched_off_an_event_of_the_feature_is_dropped_on_arrival(ws: Path, mo
                               sending_id="start:1:x", now=utc_now())
     outcome = asyncio.run(hub.receive(event))
     assert outcome.what == "dropped" and outcome.words == "Initiation is switched off" and route.events == []
+
+
+# -- each person in the family (phase 8) ------------------------------------------------------------------------------
+
+
+def _family(ws: Path) -> tuple[Any, Any, Any]:
+    """Michel the owner, and two kids: Maro, whom the owner switched on, and Yara, left off."""
+    from hirocli.domain.people import add_person, update_person
+
+    michel = add_person(ws, name="Michel", role_id="owner")
+    maro = add_person(ws, name="Maro", role_id="kid")
+    yara = add_person(ws, name="Yara", role_id="kid")
+    return michel, update_person(ws, maro.person_id, hiro_writes_first=True), yara
+
+
+def _user_of(ws: Path, person: Any) -> int:
+    from hirocli.domain.people import list_people
+    from hirocli.domain.talkers import chat_user_for
+
+    user = chat_user_for(ws, person, list_people(ws))
+    assert user is not None
+    return user
+
+
+def _run(ws: Path, part: Initiation, user: int) -> None:
+    job = wake_ups.get(ws, PART, purpose_of(user))
+    assert job is not None
+    asyncio.run(part.run_job(JobRun(ws, job)))
+
+
+def test_a_wake_is_planned_only_for_the_people_the_owner_switched_on(ws: Path) -> None:
+    from hirocli.domain.people import update_person
+
+    michel, maro, yara = _family(ws)
+    assert wakes.plan(ws, on=True, every=HOUR) == 2
+    planned = {job.purpose: job.what for job in wake_ups.of_part(ws, PART)}
+    assert planned == {purpose_of(_user_of(ws, michel)): "Wake for Michel",
+                       purpose_of(_user_of(ws, maro)): "Wake for Maro"}
+    # The owner switches Maro off and Yara on: Maro's wake is dropped, Michel's keeps its time
+    at = wake_ups.get(ws, PART, purpose_of(_user_of(ws, michel))).at  # type: ignore[union-attr]
+    update_person(ws, maro.person_id, hiro_writes_first=False)
+    update_person(ws, yara.person_id, hiro_writes_first=True)
+    assert wakes.plan(ws, on=True, every=HOUR) == 2
+    assert {job.what for job in wake_ups.of_part(ws, PART)} == {"Wake for Michel", "Wake for Yara"}
+    assert wake_ups.get(ws, PART, purpose_of(_user_of(ws, michel))).at == at  # type: ignore[union-attr]
+    # The feature's one switch is over every person's
+    assert wakes.plan(ws, on=False, every=HOUR) == 0 and wake_ups.of_part(ws, PART) == []
+
+
+def test_a_person_switched_on_gets_a_first_message_and_one_switched_off_gets_none(ws: Path, model: _FakeTurn) -> None:
+    _michel, maro, yara = _family(ws)
+    part, route = _part(ws, model)
+    wakes.plan(ws, on=True, every=HOUR)
+    model.answers.append(_speak(message="How was the match, Maro?"))
+    _run(ws, part, _user_of(ws, maro))
+    [event] = route.events
+    assert event.for_person == maro.person_id and event.carries[TEXT] == "How was the match, Maro?"
+    assert [ask.person for ask in model.asks] == ["Maro"] and model.asks[0].owner is False
+    assert wake_ups.get(ws, PART, purpose_of(_user_of(ws, yara))) is None  # no wake for Yara
+    assert [w["person"] for w in _kept(ws)] == ["Maro"]
+
+
+def test_a_wake_still_in_the_table_for_a_person_switched_off_does_nothing(ws: Path, model: _FakeTurn) -> None:
+    from hirocli.domain.people import update_person
+
+    _michel, maro, _yara = _family(ws)
+    part, route = _part(ws, model)
+    wakes.plan(ws, on=True, every=HOUR)
+    user = _user_of(ws, maro)
+    update_person(ws, maro.person_id, hiro_writes_first=False)  # switched off, and no plan came yet
+    model.answers.append(_speak())
+    _run(ws, part, user)
+    assert model.asks == [] and route.events == [] and _kept(ws) == []  # no AI call, no message, no record
+
+
+def test_the_family_list_changing_plans_the_wakes_again(ws: Path, model: _FakeTurn) -> None:
+    from hirocli.domain.events import DomainEvent, DomainEventType
+    from hirocli.domain.people import update_person
+
+    _michel, maro, _yara = _family(ws)
+    part, _route = _part(ws, model)
+    asyncio.run(part.prepare())
+    assert wake_ups.get(ws, PART, purpose_of(_user_of(ws, maro))) is not None
+    update_person(ws, maro.person_id, hiro_writes_first=False)
+    changed = DomainEvent(type=DomainEventType.PEOPLE_CHANGED, workspace_path=ws, payload={"what": "person_updated"})
+    asyncio.run(part.people_changed(changed))
+    assert wake_ups.get(ws, PART, purpose_of(_user_of(ws, maro))) is None  # the wake planned for them is dropped
+    elsewhere = DomainEvent(type=DomainEventType.PEOPLE_CHANGED, workspace_path=ws / "other", payload={})
+    update_person(ws, maro.person_id, hiro_writes_first=True)
+    asyncio.run(part.people_changed(elsewhere))
+    assert wake_ups.get(ws, PART, purpose_of(_user_of(ws, maro))) is None  # another workspace's list is not ours
+
+
+def test_a_start_the_gate_held_for_a_person_then_switched_off_is_dropped_at_its_review(ws: Path) -> None:
+    from hirocli.domain import held_events
+    from hirocli.domain.people import update_person
+
+    _michel, maro, _yara = _family(ws)
+    limits = [OPEN]
+
+    async def then_quiet_hours(_ask: Ask) -> Answer:
+        limits[0] = _quiet_now()
+        return Answer(decision=_speak(), character="Hiro", shown=dict(NOTHING_SHOWN))
+
+    gate = PermissionGate(ws, lambda: limits[0])
+    hub = EventHub(gate=gate, workspace_path=ws)
+    route = _Route()
+    hub.route(DELIVERY, route)
+    prefs = load_preferences(ws)
+    part = Initiation(ws, hub, gate, lambda: prefs, then_quiet_hours)
+    wakes.plan(ws, on=True, every=HOUR)
+    _run(ws, part, _user_of(ws, maro))
+    assert len(held_events.held(ws)) == 1
+    # The owner switches Maro off, the quiet hours end, and the review comes
+    update_person(ws, maro.person_id, hiro_writes_first=False)
+    limits[0] = OPEN
+    held_events.review_now(ws)
+    asyncio.run(hub.review("review"))
+    assert route.events == [] and held_events.held(ws) == []
+    # The Conversation journeys page says why it was dropped
+    assert "Hiro may not write to Maro first" in str(mind_events.events_of_day(ws, mind_events.house_today()))
 
 
 # -- the owner's note --------------------------------------------------------------------------------------------------

@@ -1,18 +1,18 @@
 <script lang="ts">
   // Settings > Reminders and limits > Initiation (Hiro Row 1 - Mind B): how often Hiro wakes for each person to
   // decide whether to start a conversation (`initiation.wake_every_min`, saved with the page's Save); the card dims
-  // it while the owner has the feature switched off. Under it, a mockup: the owner's toggle, person by person, for whom Hiro
-  // can initiate conversation to; its values stay in the page.
+  // it while the owner has the feature switched off. Under it, the owner's toggle, person by person, for whom Hiro
+  // can initiate conversation to: each person's own setting, saved when it is toggled (`WritesFirst`).
   //
-  // Built from: the UI kit's Field, Segmented and MockupBadge; shadcn-svelte's Toggle Group and Input.
+  // Built from: the UI kit's Field, Segmented and Feedback; shadcn-svelte's Toggle Group and Input.
   import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
   import { usePrefField } from '$lib/features/preferences/shared/preferences-field.svelte';
   import * as ToggleGroup from '$kit/components/ui/toggle-group/index.js';
   import { Input } from '$kit/components/ui/input/index.js';
   import Field from '$kit/ui/field.svelte';
   import Segmented from '$kit/ui/segmented.svelte';
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
-  import { MOCK_PEOPLE } from '$lib/features/hiro-knows/hiro-knows-mock';
+  import Feedback from '$kit/ui/feedback.svelte';
+  import { WritesFirst } from './writes-first.svelte';
 
   let { ctrl }: { ctrl: PreferencesController } = $props();
 
@@ -40,8 +40,8 @@
   };
   const uid = $props.id();
 
-  // mockup: whom Hiro may write to first, person by person
-  let initiatesTo = $state<string[]>(['karim', 'nadia']);
+  // Whom Hiro may write to first, person by person
+  const writesFirst = new WritesFirst();
   const ITEM = 'h-8 px-3 text-sm data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground';
 </script>
 
@@ -80,14 +80,23 @@
       </div>
     </Field>
   </div>
-  <Field label="Hiro can initiate conversation to">
-    <div class="flex flex-wrap items-center gap-3">
-      <ToggleGroup.Root type="multiple" variant="outline" spacing={1.5} aria-label="Hiro can initiate conversation to" bind:value={initiatesTo} class="flex-wrap">
-        {#each MOCK_PEOPLE as p (p.id)}
-          <ToggleGroup.Item value={p.id} class={ITEM}>{p.name}</ToggleGroup.Item>
+  {#if writesFirst.people.length || writesFirst.error}
+    <Field label="Hiro can initiate conversation to">
+      <ToggleGroup.Root
+        type="multiple"
+        variant="outline"
+        spacing={1.5}
+        aria-label="Hiro can initiate conversation to"
+        bind:value={() => writesFirst.on, writesFirst.pick}
+        class="flex-wrap"
+      >
+        {#each writesFirst.people as p (p.person_id)}
+          <ToggleGroup.Item value={p.person_id} class={ITEM} disabled={writesFirst.saving.busy(p.person_id)}>
+            {p.name}
+          </ToggleGroup.Item>
         {/each}
       </ToggleGroup.Root>
-      <MockupBadge />
-    </div>
-  </Field>
+      <Feedback error={writesFirst.error} />
+    </Field>
+  {/if}
 </div>

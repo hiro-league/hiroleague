@@ -48,7 +48,7 @@ from hirocli.domain.workspace_layout import drop_old_copies
 from hirocli.domain.character import seed_default_characters
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.db import ensure_db
-from hirocli.domain.events import get_domain_event_bus
+from hirocli.domain.events import DomainEventType, get_domain_event_bus
 from hirocli.domain.features import feature_active
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
@@ -461,6 +461,8 @@ async def _main(
                        describe=initiation_wakes.describe(workspace_path))
     ctx.preference_reactor.on_change("features", initiation.changed, key="initiation-switch")
     ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
+    # The owner switched a person on or off for Hiro's first messages, or the family list changed
+    get_domain_event_bus().subscribe(DomainEventType.PEOPLE_CHANGED, initiation.people_changed)
     await initiation.prepare()
     # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
     # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again

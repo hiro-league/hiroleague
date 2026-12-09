@@ -49,6 +49,7 @@ class PersonBody(BaseModel):
     calls_them: str = ""
     whatsapp: str = ""
     whatsapp_reminders: bool = True
+    hiro_writes_first: bool | None = None  # None = not chosen: an Owner yes, anyone else no
 
 
 class PersonPatch(BaseModel):
@@ -57,6 +58,7 @@ class PersonPatch(BaseModel):
     calls_them: str | None = None
     whatsapp: str | None = None
     whatsapp_reminders: bool | None = None
+    hiro_writes_first: bool | None = None
 
 
 class SignInBody(BaseModel):
@@ -103,7 +105,8 @@ async def add_person(body: PersonBody, workspace_id: SelectedWorkspaceIdDep) -> 
         "add the person",
         lambda: PersonAddTool().execute(
             name=body.name, role_ids=body.role_ids, calls_them=body.calls_them, whatsapp=body.whatsapp,
-            whatsapp_reminders=body.whatsapp_reminders, workspace=workspace_id,
+            whatsapp_reminders=body.whatsapp_reminders, hiro_writes_first=body.hiro_writes_first,
+            workspace=workspace_id,
         ),
     )
 
@@ -119,6 +122,7 @@ async def update_person(person_id: str, body: PersonPatch, workspace_id: Selecte
             calls_them=body.calls_them,
             whatsapp=body.whatsapp,
             whatsapp_reminders=body.whatsapp_reminders,
+            hiro_writes_first=body.hiro_writes_first,
             workspace=workspace_id,
         ),
     )

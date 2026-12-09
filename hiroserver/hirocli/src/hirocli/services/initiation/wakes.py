@@ -2,7 +2,11 @@
 
 - **A wake is a job** of the part :data:`PART` (``domain/wake_ups.py``), one per person Hiro may write to first,
   repeating at ``initiation.wake_every_min``. :func:`plan` keeps the jobs in step with the people and the frequency;
-  it runs at start and when the feature's switch or the frequency changes. No second scheduler: the runner
+  it runs at start and when the feature's switch, the frequency or the family list changes.
+- **Whom Hiro may write to first is the owner's switch, person by person** (``Person.hiro_writes_first``, read by
+  :func:`people_to_wake`), under the feature's one switch. A person switched off has no wake; a wake that still
+  arrives for them does nothing, and a message the gate still holds for them is dropped (the hub asks
+  :meth:`Initiation.unwanted`). No second scheduler: the runner
   (``runtime/scheduler.py``) wakes it, and a time that passed while the core was off runs once.
 - **A wake** (:meth:`Initiation.run_job`):
 
@@ -41,6 +45,7 @@ from hiro_commons.one_at_a_time import OneAtATime
 from hiro_commons.timestamps import utc_now
 
 from ...domain import mind_records, wake_ups
+from ...domain.events import DomainEvent
 from ...domain.jobs_view import JobDetails
 from ...domain.mind_records import WakeRecord
 from ...domain.wake_ups import Job
@@ -91,17 +96,24 @@ def worth(hours: float) -> timedelta:
 
 
 def people_to_wake(workspace_path: Path) -> dict[int, str]:
-    """The people a wake is planned for, each chat user with what Hiro calls them (blocking). The owner alone: whom
-    else Hiro may write to first is the owner's choice person by person, which this doesn't read yet."""
+    """The people Hiro may write to first, each chat user with what Hiro calls them (blocking): those the owner
+    switched on, person by person (``Person.hiro_writes_first``). The one rule for whom a wake is planned and run
+    for. A workspace with no family list yet has the seeded user alone, the owner's."""
     from ...domain.people import list_people
-    from ...domain.talkers import chat_user_for, owner_person
+    from ...domain.talkers import chat_user_for
 
     people = list_people(workspace_path)
-    owner = owner_person(people)
-    user_id = chat_user_for(workspace_path, owner, people)
-    if user_id is None:
-        return {}
-    return {user_id: owner.hiro_calls_them if owner is not None else "the owner"}
+    if not people:
+        user_id = chat_user_for(workspace_path, None, people)
+        return {} if user_id is None else {user_id: "the owner"}
+    wanted: dict[int, str] = {}
+    for person in people:
+        if not person.hiro_writes_first:
+            continue
+        user_id = chat_user_for(workspace_path, person, people)
+        if user_id is not None:
+            wanted[user_id] = person.hiro_calls_them
+    return wanted
 
 
 def plan(workspace_path: Path, *, on: bool, every: timedelta) -> int:
@@ -187,7 +199,10 @@ class Initiation:
         self._preferences = preferences
         # The initiation turn, run as one of Hiro's graphs (the agent manager's ``initiation_turn``)
         self._turn = turn
+        # One plan at a time: the switch, the frequency and the family list can change together
+        self._planning = asyncio.Lock()
         hub.on_settled(HIRO_WANTS_TO_TALK.name, self.settled)
+        hub.refuse_when(HIRO_WANTS_TO_TALK.name, self.unwanted)
 
     async def _off(self) -> bool:
         from ...runtime.preferences_runtime import switched_off
@@ -200,12 +215,13 @@ class Initiation:
     async def prepare(self) -> None:
         """The wakes planned again from the people and the frequency, before the runner runs; none while the feature
         is switched off."""
-        off = await self._off()
-        try:
-            planned = await asyncio.to_thread(plan, self._path, on=not off, every=self._every())
-        except Exception:  # the server starts all the same: the next change to the switch or the frequency plans again
-            log.error("❌ Initiation: the wakes couldn't be planned", exc_info=True)
-            return
+        async with self._planning:
+            off = await self._off()
+            try:
+                planned = await asyncio.to_thread(plan, self._path, on=not off, every=self._every())
+            except Exception:  # the server starts all the same: the next change to the switch, the frequency or the people plans again
+                log.error("❌ Initiation: the wakes couldn't be planned", exc_info=True)
+                return
         if off:
             log.info("Initiation: switched off — no wake planned")
         else:
@@ -218,6 +234,20 @@ class Initiation:
         again from now."""
         await self.prepare()
 
+    async def people_changed(self, event: DomainEvent) -> None:
+        """The family list changed (the bus): the owner switched a person on or off, or someone was added or removed.
+        The wakes are planned again, so a person switched off loses theirs."""
+        if event.workspace_path == self._path:
+            await self.prepare()
+
+    def unwanted(self, event: Event) -> str | None:
+        """The hub's question for a message Hiro started, on arrival and at a held one's review (blocking): why it is
+        no longer wanted, or None. A person the owner switched off gets none, one the gate still held included."""
+        user_id = event.carries.get(USER)
+        if user_id in people_to_wake(self._path):
+            return None
+        return f"Hiro may not write to {_name_of(self._path, int(user_id))[1] if user_id is not None else 'them'} first"
+
     async def run_job(self, run: JobRun) -> None:
         """The runner's call for one person's wake."""
         user_id = user_of(run.purpose)
@@ -226,6 +256,12 @@ class Initiation:
             return
         if await self._off():
             log.info("Initiation: switched off — a wake passed with no AI call and nothing sent", purpose=run.purpose)
+            return
+        if user_id not in await asyncio.to_thread(people_to_wake, self._path):
+            # The owner's switch for this person is off and their wake was still in the table (switched while the
+            # core was stopped): nothing runs, and the next plan removes it
+            log.info("Initiation: a wake for a person Hiro may not write to first — passed with no AI call and "
+                     "nothing sent", purpose=run.purpose, user_id=user_id)
             return
         async with _wakes.hold(user_id):
             await self._wake(user_id, run.job)

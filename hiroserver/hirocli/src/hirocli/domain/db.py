@@ -124,6 +124,7 @@ _DDL = [
         calls_them     TEXT NOT NULL DEFAULT '',
         whatsapp       TEXT NOT NULL DEFAULT '',
         whatsapp_reminders INTEGER NOT NULL DEFAULT 1,
+        hiro_writes_first INTEGER,
         role_id        TEXT NOT NULL,
         sign_in        TEXT,
         password_hash  TEXT,
@@ -399,6 +400,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("people", "whatsapp",      "TEXT NOT NULL DEFAULT ''"),
     # Mind A: whether Hiro's reminders reach them on WhatsApp too (the core's chat always has them)
     ("people", "whatsapp_reminders", "INTEGER NOT NULL DEFAULT 1"),
+    # Mind B: the owner's switch for whether Hiro may write to them first; NULL = never chosen (domain/people.py)
+    ("people", "hiro_writes_first", "INTEGER"),
     ("people", "role_id",       "TEXT NOT NULL DEFAULT ''"),
     ("people", "sign_in",       "TEXT"),
     ("people", "password_hash", "TEXT"),

@@ -80,6 +80,9 @@ class Person(BaseModel):
     whatsapp: str = ""  # digits with the country code, "" = none
     # Hiro's reminders reach them on WhatsApp too (their own choice; the core's chat always has them)
     whatsapp_reminders: bool = True
+    # Hiro may write to them first (Hiro Row 1 - Mind B): the owner's switch, person by person. Until the owner
+    # chooses, an Owner is on and everyone else is off
+    hiro_writes_first: bool = False
     role_id: str  # the first of role_ids, in the roles' order
     role_ids: list[str] = []  # every role they hold, in the roles' order (Permissions phase 1)
     sign_in: str | None = None  # the admin sign-in name, None = doesn't use the admin
@@ -191,15 +194,18 @@ def _rights_from(raw: str | None) -> dict[str, list[str]]:
 
 
 def _row_to_person(row: sqlite3.Row, role_ids: list[str]) -> Person:
+    held = role_ids or ([row["role_id"]] if row["role_id"] else [])
+    chosen = row["hiro_writes_first"]
     return Person(
         person_id=row["person_id"],
         name=row["name"],
         calls_them=row["calls_them"] or "",
         whatsapp=row["whatsapp"] or "",
         whatsapp_reminders=bool(row["whatsapp_reminders"]),
+        hiro_writes_first=OWNER_ROLE in held if chosen is None else bool(chosen),
         role_id=row["role_id"],
         # A person written by an older release before ensure_db filled person_roles holds their one role.
-        role_ids=role_ids or ([row["role_id"]] if row["role_id"] else []),
+        role_ids=held,
         sign_in=row["sign_in"],
         created_at=row["created_at"] or "",
         updated_at=row["updated_at"] or "",
@@ -430,8 +436,10 @@ def add_person(
     calls_them: str = "",
     whatsapp: str = "",
     whatsapp_reminders: bool = True,
+    hiro_writes_first: bool | None = None,
 ) -> Person:
-    """A new person with the roles given (``role_ids``), or the one ``role_id`` (an app that knows one role)."""
+    """A new person with the roles given (``role_ids``), or the one ``role_id`` (an app that knows one role).
+    ``hiro_writes_first`` None leaves the owner's switch unchosen: on for an Owner, off for everyone else."""
     name = _clean_name(name)
     calls_them = " ".join((calls_them or "").split())
     number = clean_number(whatsapp)
@@ -445,16 +453,17 @@ def add_person(
             calls_them=calls_them,
             whatsapp=number,
             whatsapp_reminders=whatsapp_reminders,
+            hiro_writes_first=OWNER_ROLE in held if hiro_writes_first is None else hiro_writes_first,
             role_id=held[0],
             role_ids=held,
             created_at=now,
             updated_at=now,
         )
         conn.execute(
-            "INSERT INTO people (person_id, name, calls_them, whatsapp, whatsapp_reminders, role_id, created_at, "
-            "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO people (person_id, name, calls_them, whatsapp, whatsapp_reminders, hiro_writes_first, "
+            "role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (person.person_id, person.name, person.calls_them, person.whatsapp, int(whatsapp_reminders),
-             person.role_id, now, now),
+             None if hiro_writes_first is None else int(hiro_writes_first), person.role_id, now, now),
         )
         _set_roles(conn, person.person_id, held)
         conn.commit()
@@ -472,6 +481,7 @@ def update_person(
     calls_them: str | None = None,
     whatsapp: str | None = None,
     whatsapp_reminders: bool | None = None,
+    hiro_writes_first: bool | None = None,
 ) -> Person:
     """Change what is given (None = leave as it is). ``role_ids`` sets every role they hold. ``role_id`` alone (an app
     that knows one role, until phase 5) changes nothing when it is already their first role, and otherwise makes it
@@ -488,6 +498,8 @@ def update_person(
         changes["whatsapp"] = clean_number(whatsapp)
     if whatsapp_reminders is not None:
         changes["whatsapp_reminders"] = bool(whatsapp_reminders)
+    if hiro_writes_first is not None:
+        changes["hiro_writes_first"] = bool(hiro_writes_first)
     wanted = role_ids if role_ids is not None else [role_id] if role_id is not None and role_id != person.role_id else None
     if not changes and wanted is None:
         return person
@@ -506,7 +518,10 @@ def update_person(
             _set_roles(conn, person_id, held)
         conn.commit()
     _changed(workspace_path, "person_updated", person_id=person_id)
-    return person.model_copy(update={**changes, "role_id": held[0], "role_ids": held})
+    if wanted is None:
+        return person.model_copy(update={**changes, "role_id": held[0], "role_ids": held})
+    # Their roles changed: a switch the owner never chose follows them, so the person is read as kept
+    return get_person(workspace_path, person_id) or person
 
 
 def _check_not_last_owner(conn: sqlite3.Connection, person: Person) -> None:

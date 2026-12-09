@@ -10,6 +10,8 @@ export type Person = {
   whatsapp: string;
   /** Hiro's reminders reach them on WhatsApp too (Hiro's chat always has them). */
   whatsapp_reminders: boolean;
+  /** Hiro may write to them first: the owner's switch. Until the owner chooses, an Owner is on, anyone else off. */
+  hiro_writes_first: boolean;
   /** The first of role_ids, in the roles' order: what an app that knows one role reads. */
   role_id: string;
   /** Every role they hold, in the roles' order (Owner first); their rights add up. */
@@ -39,6 +41,8 @@ export type PersonFields = {
   calls_them: string;
   whatsapp: string;
   whatsapp_reminders: boolean;
+  /** Left out when adding a person: the owner hasn't chosen yet. */
+  hiro_writes_first?: boolean;
 };
 
 export async function listPeople() {
