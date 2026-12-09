@@ -64,6 +64,7 @@ class WorkspaceFacts:
     site_domain: str  # the core's name on the LAN (hiro.local)
     gateway_port: int
     gateway_wanted: bool  # the core runs its own gateway (Devices on, gateway_builtin)
+    http_port: int = 0  # the control port: the server opens it once its start is done (0: not known)
     path: Path | None = None  # the workspace's folder (its logs take the install's own lines)
 
 
@@ -217,7 +218,13 @@ def check_started(facts: Facts, probes: Probes) -> Seen:
             return ws
         return Seen(False, "Hiro runs, but its workspace isn't made yet.",
                     f"A first start makes it within a minute. If it doesn't, {_log_hint(seen)}")
-    return Seen(True, "Hiro runs, and its workspace is made.")
+    # A fix (the lab, Windows 11, Dec 9, 2026): its process and its workspace counted as started, yet a slow PC's first
+    # start was still loading a minute later, and the front door's wait ran out before Hiro loaded its names. The server
+    # opens its control port once its start is done: any answer (it asks for its token) says the server is up.
+    if ws.http_port and probes.http(ws.http_port) is None:
+        return Seen(False, f"Hiro runs, but its server doesn't answer on port {ws.http_port} yet.",
+                    f"A first start on a slow PC takes a few minutes. If it never answers, {_log_hint(seen)}")
+    return Seen(True, "Hiro runs, and its server answers.")
 
 
 def _skip_without_door(facts: Facts) -> Seen | None:
@@ -321,7 +328,8 @@ class Step:
 
 STEPS: tuple[Step, ...] = (
     Step(SERVICE, "Service registered", check_service, 5.0, "the service"),
-    Step(STARTED, "Hiro started", check_started, 90.0, "Hiro's start"),
+    # Until the server answers: a slow PC's first start loaded for well over a minute (the lab's Windows 11)
+    Step(STARTED, "Hiro started", check_started, 240.0, "Hiro's start"),
     Step(FRONT_DOOR, "Front door up", check_front_door, 60.0, "the front door"),
     Step(NAME, "Name announced", check_name, 45.0, "the name"),
     Step(GATEWAY, "Gateway started", check_gateway, 45.0, "the gateway"),
@@ -568,8 +576,9 @@ def workspace_facts(workspace_path: Path) -> WorkspaceFacts | None:
         return WorkspaceFacts(
             admin_port=int(cfg["admin_port"]),
             site_domain=domain_of(cfg.get("core_name") or DEFAULT_CORE_NAME),
-            gateway_port=int(cfg.get("gateway_port") or _default_gateway_port()),
+            gateway_port=int(cfg.get("gateway_port") or _default_port("gateway_port")),
             gateway_wanted=feature_active("devices") and bool(cfg.get("gateway_builtin", True)),
+            http_port=int(cfg.get("http_port") or _default_port("http_port")),
             path=workspace_path,
         )
     except PermissionError as exc:
@@ -578,10 +587,10 @@ def workspace_facts(workspace_path: Path) -> WorkspaceFacts | None:
         return None  # not made yet (or half written by the first start): the check waits, then says so
 
 
-def _default_gateway_port() -> int:
+def _default_port(name: str) -> int:
     from .domain.config import Config
 
-    return int(Config.model_fields["gateway_port"].default)
+    return int(Config.model_fields[name].default)
 
 
 def service_workspace_path(data_dir: Path, workspace: str | None) -> Path | None:
@@ -736,6 +745,7 @@ def facts_in_server(workspace_path: Path, workspace_name: str, config: Any) -> F
         site_domain=domain_of(config.core_name or DEFAULT_CORE_NAME),
         gateway_port=int(config.gateway_port),
         gateway_wanted=feature_active("devices") and bool(config.gateway_builtin),
+        http_port=int(config.http_port),
     )
     status = None
     if as_service:

@@ -20,7 +20,8 @@ from hiro_commons.systemd_service import ServiceError
 from hirocli import install_steps as steps
 from hirocli.tools.service_models import ServiceInstallResult, ServiceStatusResult
 
-WS = steps.WorkspaceFacts(admin_port=18083, site_domain="hiro.local", gateway_port=18090, gateway_wanted=True)
+WS = steps.WorkspaceFacts(admin_port=18083, site_domain="hiro.local", gateway_port=18090, gateway_wanted=True,
+                          http_port=18080)
 
 
 def _status(**over: Any) -> ServiceStatusResult:
@@ -44,6 +45,7 @@ class Machine:
     mine: set[str] = field(default_factory=lambda: {"127.0.0.1", "192.168.1.20"})
     gateway: bool = True
     admin: tuple[int, str, str] | None = (200, "uvicorn", "<!doctype html>")
+    control: tuple[int, str, str] | None = (401, "uvicorn", '{"detail": "the control port needs its token"}')
 
     def ask_status(self) -> ServiceStatusResult:
         if self.status_error:
@@ -63,7 +65,9 @@ class FakeProbes(steps.Probes):
         return self.m.gateway if port == WS.gateway_port else False
 
     def http(self, port: int, host: str | None = None) -> tuple[int, str, str] | None:
-        return self.m.door if port == 80 else self.m.admin
+        if port == 80:
+            return self.m.door
+        return self.m.control if port == WS.http_port else self.m.admin
 
     def resolve(self, name: str) -> list[str]:
         return list(self.m.names)
@@ -134,6 +138,40 @@ def test_a_service_manager_that_cant_be_asked_says_its_words() -> None:
 def test_hiro_running_before_its_workspace_is_made_waits_for_it() -> None:
     seen = _check(steps.STARTED, Machine(ws=None))
     assert not seen.done and "isn't made yet" in seen.detail and "within a minute" in seen.fix
+
+
+def test_hiro_is_started_only_once_its_server_answers_its_control_port() -> None:
+    """The lab's Windows 11 (Dec 9, 2026): its process ran and its workspace was there from an earlier start, yet the
+    server was still loading, and the front door's wait ran out behind it. Any answer counts: the port asks for its
+    token."""
+    seen = _check(steps.STARTED, Machine(control=None))
+    assert not seen.done and "doesn't answer on port 18080 yet" in seen.detail and "slow PC" in seen.fix
+    assert _check(steps.STARTED, Machine()).done
+
+
+def test_the_front_doors_wait_starts_once_the_server_answers() -> None:
+    machine = Machine(control=None, door=None)
+    asked: list[str] = []
+    probes = FakeProbes(machine)
+    real = probes.http
+
+    def slow_first_start(port: int, host: str | None = None) -> tuple[int, str, str] | None:
+        if port == WS.http_port:
+            asked.append("control")
+            if asked.count("control") >= 3:  # the server's start is done: its names reach the front door at once
+                machine.control, machine.door = (401, "uvicorn", ""), (200, "Caddy", "admin")
+        elif port == 80:
+            asked.append("door")
+        return real(port, host)
+
+    probes.http = slow_first_start  # type: ignore[method-assign]
+    outcome = steps.walk(machine.facts(), Actions(machine).map(), probes=probes,
+                         waits={steps.STARTED: 5.0, steps.FRONT_DOOR: 0.0}, poll_s=0.0)
+    assert outcome.finished
+    # The walk's first look asks each step once; after it, the front door is asked only once the server answered
+    answered = [i for i, what in enumerate(asked) if what == "control"][2]
+    first_look_door = asked.index("door")
+    assert [i for i, what in enumerate(asked) if what == "door" and first_look_door < i < answered] == []
 
 
 def test_an_unreadable_workspace_says_to_run_as_an_administrator() -> None:
@@ -531,10 +569,11 @@ def _service_data(tmp_path: Path, **cfg: Any) -> Path:
 
 
 def test_the_install_reads_the_services_own_workspace(tmp_path: Path) -> None:
-    data = _service_data(tmp_path, admin_port=18087, core_name="home", gateway_port=18091)
+    data = _service_data(tmp_path, admin_port=18087, core_name="home", gateway_port=18091, http_port=18086)
     facts = steps.facts_for_install("home", lambda: _status(data_dir=str(data)), service="hiro-home")
     ws = facts.workspace()
-    assert ws is not None and (ws.admin_port, ws.site_domain, ws.gateway_port) == (18087, "home.local", 18091)
+    assert ws is not None and (ws.admin_port, ws.site_domain, ws.gateway_port, ws.http_port) == (
+        18087, "home.local", 18091, 18086)
     facts = steps.facts_for_install(None, lambda: _status(data_dir=str(data)), service="hiro")  # its default
     assert facts.workspace() is not None and facts.front_door
 
@@ -680,7 +719,8 @@ def test_the_admins_setup_tab_reads_the_steps_of_its_own_server(monkeypatch, tmp
     app = FastAPI()
     app.state.ctx = SimpleNamespace(
         workspace_path=tmp_path, workspace_name="home",
-        config=SimpleNamespace(admin_port=18083, core_name="hiro", gateway_port=18090, gateway_builtin=True),
+        config=SimpleNamespace(admin_port=18083, core_name="hiro", gateway_port=18090, gateway_builtin=True,
+                               http_port=18080),
     )
     app.include_router(install_steps_router, prefix="/api")
 
