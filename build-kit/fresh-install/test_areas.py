@@ -332,12 +332,16 @@ def test_the_databases_journal_is_read_from_their_headers(tmp_path) -> None:
         con.execute("CREATE TABLE t (x)")
         con.commit()
         con.close()
-    assert state.wal(tmp_path)
+    assert state.wal(tmp_path, knowledge=True)
     con = sqlite3.connect(db / "knowledge.db")
     con.execute("PRAGMA journal_mode=DELETE")
     con.close()
     assert state.journal(db / "knowledge.db") == "rollback"
-    assert not state.wal(tmp_path)
+    assert not state.wal(tmp_path, knowledge=True)
+    assert not state.wal(tmp_path, knowledge=False)  # one there is in WAL, shown or not
+    (db / "knowledge.db").unlink()
+    assert state.wal(tmp_path, knowledge=False)  # knowledge hidden, the default: its database is never made
+    assert not state.wal(tmp_path, knowledge=True)
     (db / "data.db").write_bytes(b"not sqlite at all, but long enough")
     assert state.journal(db / "data.db") == "not a database"
 

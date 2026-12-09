@@ -323,7 +323,7 @@ Test-Check 'AI use set, core stopped' 120 { Test-ByItself "ai uses set lab:three
 Test-Check 'the three AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
 if (-not (Test-Check 'start the core' 300 { Start-Core })) { Skip-Rest "the core didn't start again" }
 Test-Check 'the three AI uses kept after the start' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
-Test-Check 'the three databases in WAL' 60 { Invoke-State wal } | Out-Null
+Test-Check 'the databases in WAL' 60 { Invoke-State wal } | Out-Null
 
 Set-Group 'A part that keeps stopping'
 Test-Check 'devices killed six times: restarted, then given up' 300 { Test-DevicesKilledSix } | Out-Null

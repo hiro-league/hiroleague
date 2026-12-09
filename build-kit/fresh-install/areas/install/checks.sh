@@ -204,7 +204,7 @@ shared_checks() {
   check "the three AI uses kept" 60 uses_kept lab:one lab:two lab:three
   step "start the core" ok "" 300 core_start || gate "the core didn't start again"
   check "the three AI uses kept after the start" 60 uses_kept lab:one lab:two lab:three
-  check "the three databases in WAL" 60 state wal
+  check "the databases in WAL" 60 state wal
 
   group "A part that keeps stopping"
   check "devices killed six times: restarted, then given up" 300 devices_killed_six
