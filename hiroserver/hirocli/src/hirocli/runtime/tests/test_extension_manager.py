@@ -78,6 +78,13 @@ async def _wait_for(predicate: Any, timeout: float = 30.0) -> None:
         await asyncio.sleep(0.02)
 
 
+# The core's socket stops only once each app's handler has returned, and a handler first records when its app was last
+# seen in workspace.db, in a thread: a few ms on the PC, past 5 s on the lab's loaded Windows 10 VM (December 9, 2026),
+# where the same suite ran tests up to 60 times slower. A stop that ends returns at once, so a passing test is no
+# slower, and a stop that never ends still fails.
+STOP_WAIT_S = 30.0
+
+
 def _client(port: int, folder: Path) -> ExtensionClient:
     return ExtensionClient(
         f"ws://127.0.0.1:{port}",
@@ -146,7 +153,7 @@ def test_pair_call_both_ways_remove_and_sign_in_again(tmp_path: Path) -> None:
         await client.stop()
         await runner
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -197,7 +204,7 @@ def test_a_second_app_with_a_taken_name_is_refused_and_the_code_stays(tmp_path: 
             await client.stop()
             await task
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
     refused = [r for r in caplog.records if "Extension refused" in r.getMessage() and "name_taken" in r.getMessage()]
@@ -245,7 +252,7 @@ def test_a_paired_apps_name_is_fixed_at_pairing(tmp_path: Path) -> None:
         await home.stop()
         await home_runner
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -290,7 +297,7 @@ def test_an_app_that_lost_its_key_pairs_again_on_its_own_record(tmp_path: Path) 
             await client.stop()
             await task
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -328,7 +335,7 @@ def test_the_welcome_says_the_cores_own_domain(tmp_path: Path) -> None:
         await client.stop()
         await runner
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -370,7 +377,7 @@ def test_the_welcome_says_the_cores_version_and_the_core_keeps_the_apps(tmp_path
         await client.stop()
         await runner
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -446,6 +453,6 @@ def test_an_installed_app_pairs_with_its_install_code_approved_for_what_the_pers
             await client.stop()
             await task
         ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())

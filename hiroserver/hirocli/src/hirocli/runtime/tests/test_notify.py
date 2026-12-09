@@ -9,6 +9,7 @@ extension_state against a fake ExtensionManager.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -148,12 +149,16 @@ def test_whatsapp_not_running_is_said_per_person(workspace: Path) -> None:
                                     "error": "WhatsApp isn't running in HiroLeague"}
 
 
-def test_someone_without_a_number_is_said_per_person(workspace: Path) -> None:
+def test_someone_without_a_number_is_said_per_person(workspace: Path, caplog: pytest.LogCaptureFixture) -> None:
     channels = FakeChannels()
     nour = add_person(workspace, name="Nour", role_id="kid").person_id
+    caplog.set_level(logging.WARNING)
     answer = asyncio.run(handle_notify({"to": [{"person": nour}], "text": "x"}, _ctx(workspace, channels, FakeAgent())))
-    assert answer["results"][0]["sent"] is False and "no WhatsApp number" in answer["results"][0]["error"]
+    assert answer["results"][0] == {"person": nour, "name": "Nour", "sent": False,
+                                    "error": "Nour has no WhatsApp number"}
     assert channels.calls == []
+    [line] = [r for r in caplog.records if "Notify not sent" in r.getMessage()]
+    assert line.levelno == logging.WARNING and "Nour" in line.getMessage()
 
 
 def test_hiro_calls_them_by_their_nickname(workspace: Path) -> None:

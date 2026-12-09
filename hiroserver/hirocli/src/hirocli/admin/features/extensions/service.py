@@ -60,11 +60,14 @@ class ExtensionService:
             log.warning("⚠️ Extension pairing code failed — HiroAdmin · extensions", workspace_id=workspace_id, error=str(exc), exc_info=True)
             return Result.failure(str(exc))
 
-    def pair_again_code(self, extension_id: str, workspace_id: str | None) -> Result[ExtensionAddResult]:
+    def pair_again_code(self, extension_id: str, workspace_id: str | None, runtime: Any = None) -> Result[ExtensionAddResult]:
+        """``runtime`` is the running server, whose connections refuse an app that still has its key."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
+        tool = ExtensionPairAgainTool()
+        tool.attach_runtime(runtime)
         try:
-            return Result.success(ExtensionPairAgainTool().execute(extension_id=extension_id, workspace=workspace_id))
+            return Result.success(tool.execute(extension_id=extension_id, workspace=workspace_id))
         except ValueError as exc:
             # The tool's refusal is written for a person (gone, or a channel).
             return Result.failure(str(exc))

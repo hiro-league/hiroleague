@@ -209,14 +209,20 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         return out
     where = await asyncio.to_thread(_where, path, saying, kind)
     out.name = where.name
+    number = where.number if WHATSAPP in kind.ways and saying.whatsapp else ""
+    to_app = APP in kind.ways and where.conversation_id is not None
+    if WRITTEN_ON not in kind.ways and not number and not to_app:
+        # A fix (Ground B, phase 8's design): the person has no way out this kind uses (an app's message to someone
+        # with no WhatsApp number), so nothing is worded, kept or sent. Kept, it read in Hiro's next turn as said.
+        if kind.ways == (WHATSAPP,) and saying.whatsapp:
+            out.error = f"{where.name} has no WhatsApp number"
+        return out
     out.words, out.worded = await _words(ctx, saying, kind, where)
     if WRITTEN_ON in kind.ways:
         return await _reply(ctx, saying, kind, out, emit)
-    number = where.number if WHATSAPP in kind.ways and saying.whatsapp else ""
     number = _whatsapp_here(number, where.name, saying.sending_id)
     out.number = number
     body = _kept_words(out.words, saying.media)
-    to_app = APP in kind.ways and where.conversation_id is not None
     now = utc_now()
     until = now + timedelta(hours=int(_chat(ctx).trying_hours))
     text = out.words if body != out.words else ""

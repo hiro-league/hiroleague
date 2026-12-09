@@ -25,6 +25,7 @@ from ..services.setup.app_picks import split_values
 from ..services.setup.apps import ask_apps, find_app, read_app_item, save_app_item, save_picks
 from ..services.setup.core_items import Context, SetupError, fill, read_items
 from .base import Tool, ToolParam
+from .extension import live_extension_manager
 
 CORE = "hiroleague"  # the core's own items, as a source
 CORE_TITLE = "HiroLeague"
@@ -58,15 +59,7 @@ def _listed(sources: list[dict[str, Any]], note: str = "") -> SetupListResult:
 def _manager_for(runtime: Any, ctx: Context) -> Any:
     """The running ExtensionManager when it serves this workspace, else None. ``runtime`` is what the server's
     ``/invoke`` attaches (it holds the server as ``comm_manager.ctx``) or the server itself (an admin route's)."""
-    server = runtime if hasattr(runtime, "extension_manager") else getattr(getattr(runtime, "comm_manager", None), "ctx", None)
-    manager = getattr(server, "extension_manager", None)
-    if manager is None:
-        return None
-    try:
-        same = Path(server.workspace_path).resolve() == ctx.path.resolve()
-    except (OSError, TypeError):
-        same = False
-    return manager if same else None
+    return live_extension_manager(runtime, ctx.path)
 
 
 class SetupListTool(Tool):

@@ -284,16 +284,10 @@ async def generate_extension_pairing_code(workspace_id: SelectedWorkspaceIdDep) 
 @extensions_router.post("/extensions/{extension_id}/pair-again")
 async def pair_extension_again(extension_id: str, request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
     """A pairing code for one paired app that lost its key: it pairs again on its own record, keeping its rights, AI
-    picks and LAN name. Refused while the app is connected (Ground B): a code then could only hand its approvals to
-    another program."""
-    workspace_path = await run_in_threadpool(ExtensionService().workspace_path, workspace_id)
-    manager = _live_manager(request, workspace_path)
-    if manager is not None and manager.name_of(extension_id):
-        log.warning(f"⚠️ Pair again refused — {manager.name_of(extension_id)} is connected", extension_id=extension_id)
-        return api_failure(
-            f"{manager.name_of(extension_id)} is connected, so it still has its key: pair it again only once it can't connect."
-        )
-    result = await run_in_threadpool(ExtensionService().pair_again_code, extension_id, workspace_id)
+    picks and LAN name. The tool refuses it while the app is connected (Ground B)."""
+    result = await run_in_threadpool(
+        ExtensionService().pair_again_code, extension_id, workspace_id, getattr(request.app.state, "ctx", None)
+    )
     if not result.ok or result.data is None:
         return _api_data(result)
     return asdict(result.data)

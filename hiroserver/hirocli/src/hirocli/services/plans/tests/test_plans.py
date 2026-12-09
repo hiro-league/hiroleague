@@ -1,7 +1,7 @@
 """Phase 7a Part B: plan tools — parsers, the strict schema, lines, sign-in and an ask against fake tools.
 
 The fake tools are small Python scripts standing in for ``claude`` / ``codex`` (``cli.command`` is pointed at
-them), and the fake npm one standing in for ``npm install`` (``updates.npm_command`` is pointed at it), so
+them), and the fake npm one standing in for ``npm install`` (``updates.npm_commands`` is pointed at it), so
 nothing here needs Node, npm, the real tools or a plan.
 """
 
@@ -81,17 +81,17 @@ from pathlib import Path
 here = Path(__file__).parent
 gives = json.loads((here / "npm.json").read_text("utf-8"))
 prefix = Path(sys.argv[sys.argv.index("--prefix") + 1])
+package = sys.argv[sys.argv.index("--prefix") + 2]
 modules = prefix / "node_modules" if os.name == "nt" else prefix / "lib" / "node_modules"
-shutil.rmtree(modules, ignore_errors=True)
+shutil.rmtree(modules / package, ignore_errors=True)
 (here / "npm-running").touch()
 while (here / "npm-hold").exists():
     time.sleep(0.02)
 if gives.get("fail"):
     print("npm error network", file=sys.stderr)
     sys.exit(1)
-for package, version in gives["versions"].items():
-    (modules / package).mkdir(parents=True)
-    (modules / package / "package.json").write_text(json.dumps({"version": version}), "utf-8")
+(modules / package).mkdir(parents=True)
+(modules / package / "package.json").write_text(json.dumps({"version": gives["versions"][package]}), "utf-8")
 '''
 
 
@@ -101,7 +101,8 @@ def fake_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     npm = tmp_path / "npm"
     npm.mkdir()
     (npm / "npm.py").write_text(FAKE_NPM, encoding="utf-8")
-    monkeypatch.setattr(updates, "npm_command", lambda folder: [sys.executable, str(npm / "npm.py"), "--prefix", str(folder)])
+    monkeypatch.setattr(updates, "npm_commands", lambda folder: [
+        [sys.executable, str(npm / "npm.py"), "--prefix", str(folder), k.package] for k in (CLAUDE, CODEX)])
     # The registry's latest versions are what the fake npm's next run installs
     packages = {k.package: k.id for k in (CLAUDE, CODEX)}
     monkeypatch.setattr(updates, "latest_versions", lambda env: {
@@ -338,6 +339,17 @@ def test_the_environment_keeps_nothing_of_the_cores(tmp_path: Path, monkeypatch:
     monkeypatch.setenv("GOOGLE_API_KEY", "secret")
     env = cli.environment(tmp_path, CODEX)
     assert "GOOGLE_API_KEY" not in env and env["CODEX_HOME"].endswith("codex") and env["DISABLE_AUTOUPDATER"] == "1"
+
+
+def test_only_a_tool_that_needs_its_install_script_runs_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Ground B, phase 5: the tools install without their scripts. Claude Code's placeholder program needs its own.
+    monkeypatch.setattr(updates, "_npm", lambda: "npm")
+
+    commands = {cmd[-1]: cmd for cmd in updates.npm_commands(Path("tools-new"))}
+
+    assert set(commands) == {f"{CLAUDE.package}@latest", f"{CODEX.package}@latest"}
+    assert "--ignore-scripts" in commands[f"{CODEX.package}@latest"]
+    assert "--ignore-scripts" not in commands[f"{CLAUDE.package}@latest"]
 
 
 def test_an_update_installs_beside_the_tools_and_takes_their_place(fake_npm: Path, tmp_path: Path) -> None:
