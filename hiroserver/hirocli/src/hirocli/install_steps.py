@@ -604,19 +604,10 @@ NOT_CHECKED = "not checked from this terminal"
 
 
 def data_dir_of(status: ServiceStatusResult | ServiceInstallResult) -> Path | None:
-    """Where the service's own registry lives: Windows names it (HIRO_DATA_DIR); Linux and Mac use the service
-    account's data folder."""
-    if status.data_dir:
-        return Path(status.data_dir)
-    try:
-        import pwd
-
-        home = Path(pwd.getpwnam(status.user).pw_dir)
-    except (ImportError, KeyError):
-        return None
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "hiro"
-    return home / ".local" / "share" / "hiro"
+    """Where the service's own registry lives: the data folder it names (HIRO_DATA_DIR) on every system. A fix (Ground
+    B, phase 13): Linux and the Mac took the service account's home, a person's own folder until the core had its own
+    account."""
+    return Path(status.data_dir) if status.data_dir else None
 
 
 @dataclass

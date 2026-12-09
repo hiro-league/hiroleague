@@ -8,40 +8,64 @@ import pytest
 from typer.testing import CliRunner
 
 from hiro_commons import systemd_service as sd
+from hirocli import core_move
 from hirocli import front_door_setup as door
 from hirocli import linux_service as ls
-from hirocli.constants import ENV_SERVICE_MANAGER, SERVICE_RESTART_EXIT_CODE
+from hirocli.constants import ENV_DATA_DIR, ENV_SERVICE_MANAGER, SERVICE_RESTART_EXIT_CODE
 from hirocli.domain.site_names import SiteNameError
 from hirocli.tools import service as service_tools
 from hirocli.tools import service_linux
 
 EXE = "/opt/hiroleague/current/bin/hiro"
+PERSON_EXE = "/home/michel/.local/bin/hiro"
+HIRO = sd.ServiceUser(name="hiro", uid=990, gid=990, group="hiro", home=Path("/opt/hiroleague/data"))
 
 
 @pytest.fixture
 def linux_as_user(monkeypatch):
-    """Pretend to be a non-root user on Linux with `hiro` at EXE."""
+    """Pretend to be a non-root user on Linux whose `hiro` is their own."""
     monkeypatch.setattr(service_tools, "current_system", lambda: "linux")
     monkeypatch.setattr(service_linux, "require_linux", lambda: None)
     monkeypatch.setattr(service_linux, "is_root", lambda: False)
-    monkeypatch.setattr(service_linux, "default_service_user", lambda: "michel")
-    monkeypatch.setattr(ls, "hiro_executable", lambda: EXE)
+    monkeypatch.setattr(ls, "hiro_executable", lambda: PERSON_EXE)
 
 
 @pytest.fixture
-def linux_as_root(monkeypatch, linux_as_user):
-    """Pretend to be root on Linux; record what would be installed instead of touching /etc."""
+def linux_as_root(monkeypatch, linux_as_user, tmp_path):
+    """Pretend to be root on Linux; record what would be installed instead of touching the system, in order."""
+    monkeypatch.delenv("HIRO_HOME", raising=False)
     monkeypatch.setattr(service_linux, "is_root", lambda: True)
-    monkeypatch.setattr(
-        service_linux,
-        "resolve_service_user",
-        lambda name: sd.ServiceUser(name=name, uid=1001, gid=1001, group=name, home=Path(f"/var/lib/{name}")),
-    )
-    calls: dict = {}
-    monkeypatch.setattr(service_linux, "check_user_can_run", lambda user, args: calls.setdefault("checked", (user.name, args)))
-    monkeypatch.setattr(ls, "prepare_channels", lambda user: calls.setdefault("channels", user.name))
+    calls: dict = {"order": []}
+    order = calls["order"]
+    monkeypatch.setattr(service_linux, "service_state", lambda name: sd.ServiceState(name=name, installed=False))
+    monkeypatch.setattr(service_linux, "unit_path", lambda name: tmp_path / f"{name}.service")
+    monkeypatch.setattr(service_linux, "installed_environment", lambda name: {})
+    release = tmp_path / "releases" / "r1"
+
+    def fake_release(lay, source, release_id=None):
+        order.append("release")
+        calls["layout"] = lay
+        return release / "bin" / "hiro"
+
+    monkeypatch.setattr(service_linux.rel, "install_release", fake_release)
+    monkeypatch.setattr(service_linux.rel, "installed_package_spec", lambda: "hiroleague==0.3.23")
+    monkeypatch.setattr(service_linux.rel, "copy_uv_into", lambda home, system: order.append("uv"))
+    monkeypatch.setattr(service_linux.rel, "switch_current", lambda lay, r: order.append(("current", r.name)))
+    monkeypatch.setattr(service_linux.rel, "prune_releases", lambda lay, current: order.append("prune") or [])
+    monkeypatch.setattr(service_linux.account, "ensure_account", lambda home, system: order.append("account") or HIRO)
+    monkeypatch.setattr(service_linux.account, "installing_person", lambda: "michel")
+    monkeypatch.setattr(service_linux.account, "add_admin", lambda person, system: order.append(("admin", person)))
+    monkeypatch.setattr(service_linux.account, "admins", lambda: ["michel"])
+    monkeypatch.setattr(service_linux.account, "set_owners", lambda home, core: order.append(("owners", core.name)))
+    monkeypatch.setattr(service_linux.account, "write_sudoers", lambda text: calls.update(sudoers=text))
+    monkeypatch.setattr(service_linux.account, "lines_by_hand", lambda unit: ["/etc/sudoers.d/hiroleague-deploy"])
+    monkeypatch.setattr(service_linux, "check_user_can_run",
+                        lambda user, args: calls.setdefault("checked", (user.name, args)))
+    monkeypatch.setattr(service_linux, "start_service", lambda name: order.append(("start", name)))
+    monkeypatch.setattr(service_linux, "stop_service", lambda name: order.append(("stop", name)))
 
     def fake_install(spec, user, env_content, *, start=True):
+        order.append("unit")
         calls.update(spec=spec, user=user.name, env=env_content, start=start)
         return True
 
@@ -62,9 +86,10 @@ def test_service_name_per_workspace() -> None:
     assert ls.service_name("My Home") == "hiro-My-Home"
 
 
-def test_build_spec_runs_hiro_in_foreground_with_server_environment(monkeypatch) -> None:
+def test_build_spec_runs_the_homes_current_release_and_names_the_data_folder(monkeypatch) -> None:
+    """Phase 13: the unit runs <home>/current/bin/hiro (root's) and names its data folder, <home>/data."""
     monkeypatch.delenv("HIRO_HOME", raising=False)
-    spec = ls.build_spec(exe=EXE, user="hiro", group="hiro", workspace=None)
+    spec = ls.build_spec(user="hiro", group="hiro", workspace=None)
 
     assert spec.exec_args == [EXE, "start", "--foreground"]
     assert spec.env_file.as_posix() == "/etc/hiro/hiro.env"
@@ -73,15 +98,23 @@ def test_build_spec_runs_hiro_in_foreground_with_server_environment(monkeypatch)
     # The folder holding `hiro` also holds hirogate; the channels the server starts are the Hiro home's.
     assert spec.environment["PATH"].startswith("/opt/hiroleague/current/bin:/opt/hiroleague/channels/bin:")
     assert spec.environment["HIRO_HOME"] == "/opt/hiroleague"
+    assert spec.environment[ENV_DATA_DIR] == "/opt/hiroleague/data"
     assert spec.restart_exit_code == SERVICE_RESTART_EXIT_CODE
 
     unit = sd.render_unit(spec)
     assert f"ExecStart={EXE} start --foreground" in unit
     assert "User=hiro" in unit
+    assert sd.unit_environment(unit)[ENV_DATA_DIR] == "/opt/hiroleague/data"
+
+
+def test_build_spec_follows_the_named_home() -> None:
+    spec = ls.build_spec(user="hiro", group="hiro", workspace=None, home_folder="/srv/hiro")
+    assert spec.exec_args[0] == "/srv/hiro/current/bin/hiro"
+    assert spec.environment[ENV_DATA_DIR] == "/srv/hiro/data"
 
 
 def test_build_spec_for_named_workspace_passes_it_on() -> None:
-    spec = ls.build_spec(exe=EXE, user="michel", group="michel", workspace="home")
+    spec = ls.build_spec(user="hiro", group="hiro", workspace="home")
     assert spec.name == "hiro-home"
     assert spec.exec_args[-2:] == ["--workspace", "home"]
     assert spec.env_file.as_posix() == "/etc/hiro/hiro-home.env"
@@ -90,49 +123,59 @@ def test_build_spec_for_named_workspace_passes_it_on() -> None:
 def test_env_file_lists_the_catalog_provider_variables() -> None:
     # Hidden catalog providers (e.g. Cloudflare while image generation is hidden) are left out,
     # like everywhere else providers are listed (scan-env included).
-    text = ls.env_file_content("hiro", "hiro")
+    text = ls.env_file_content("hiro")
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY"):
         assert f"# {name}=" in text
     assert "sudo systemctl restart hiro.service" in text
+    assert "Only root can read it" in text
 
 
-def test_sudo_command_spells_out_path_and_user() -> None:
-    assert ls.sudo_command(EXE, "install", user="michel", workspace=None) == f"sudo {EXE} service install --user michel"
-    assert (
-        ls.sudo_command("/home/m/my apps/hiro", "install", user="hiro", workspace="home")
-        == "sudo '/home/m/my apps/hiro' service install --user hiro --workspace home"
-    )
+def test_sudo_command_spells_out_the_path() -> None:
+    assert ls.sudo_command(EXE, "install", workspace=None) == f"sudo {EXE} service install"
+    assert (ls.sudo_command("/home/m/my apps/hiro", "install", workspace="home")
+            == "sudo '/home/m/my apps/hiro' service install --workspace home")
 
 
 def test_install_without_root_says_exactly_what_to_run(linux_as_user) -> None:
     with pytest.raises(sd.NeedsRootError) as info:
         service_tools.ServiceInstallTool().execute()
-    assert info.value.command == f"sudo {EXE} service install --user michel"
+    assert info.value.command == f"sudo {PERSON_EXE} service install"
 
 
-def test_install_without_root_keeps_requested_user_and_workspace(linux_as_user) -> None:
+def test_install_without_root_keeps_the_workspace(linux_as_user) -> None:
     with pytest.raises(sd.NeedsRootError) as info:
-        service_tools.ServiceInstallTool().execute(user="hiro", workspace="home")
-    assert info.value.command == f"sudo {EXE} service install --user hiro --workspace home"
+        service_tools.ServiceInstallTool().execute(workspace="home")
+    assert info.value.command == f"sudo {PERSON_EXE} service install --workspace home"
 
 
 def test_uninstall_without_root_says_exactly_what_to_run(linux_as_user) -> None:
     with pytest.raises(sd.NeedsRootError) as info:
         service_tools.ServiceUninstallTool().execute()
-    assert info.value.command == f"sudo {EXE} service uninstall"
+    assert info.value.command == f"sudo {PERSON_EXE} service uninstall"
 
 
-@pytest.mark.parametrize("user", ["hiro", "michel"])
-def test_install_as_root_runs_as_the_chosen_user(linux_as_root, user) -> None:
-    result = service_tools.ServiceInstallTool().execute(user=user)
+def test_install_as_root_runs_the_core_under_its_own_account(linux_as_root) -> None:
+    """Phase 13: the program root's in a new release, the account and its group with the person installing, the
+    owners, the sudo lines, then the unit (written, then started), as the core's account, never the person's."""
+    result = service_tools.ServiceInstallTool().execute()
 
-    assert linux_as_root["checked"] == (user, [EXE, "--help"])
-    # The home's channels' folder is the service's account's: it installs its channels there
-    assert linux_as_root["channels"] == user
-    assert linux_as_root["spec"].user == user
-    assert linux_as_root["start"] is True
+    assert linux_as_root["order"] == [
+        "release", "uv", "account", ("admin", "michel"), ("current", "r1"), ("owners", "hiro"), "unit",
+        ("start", "hiro"), "prune",
+    ]
+    assert linux_as_root["layout"].data_dir.as_posix() == "/opt/hiroleague/data"
+    assert linux_as_root["checked"] == ("hiro", [EXE, "--help"])
+    assert linux_as_root["spec"].user == "hiro"
+    # The secrets file is root's: systemd hands its values to the service
+    assert linux_as_root["user"] == "root"
+    assert linux_as_root["start"] is False
+    assert "HIRO_ADMINS ALL=(hiro) NOPASSWD: /opt/hiroleague/current/bin/hiro" in linux_as_root["sudoers"]
     assert "# OPENAI_API_KEY=" in linux_as_root["env"]
-    assert result.user == user
+    assert result.user == "hiro"
+    assert result.data_dir == "/opt/hiroleague/data"
+    assert result.admins == ["michel"]
+    assert result.by_hand == ["/etc/sudoers.d/hiroleague-deploy"]
+    assert result.moved_from is None
     assert result.service == "hiro.service"
     assert result.manager == "systemd"
     assert result.secrets_file_created is True
@@ -140,34 +183,29 @@ def test_install_as_root_runs_as_the_chosen_user(linux_as_root, user) -> None:
     assert result.logs == "journalctl -u hiro.service -f"
 
 
-def test_install_as_root_defaults_to_the_installing_user(linux_as_root) -> None:
-    service_tools.ServiceInstallTool().execute()
-    assert linux_as_root["spec"].user == "michel"
-
-
 def test_the_default_service_sets_up_the_front_door_and_is_given_its_address(linux_as_root) -> None:
-    result = service_tools.ServiceInstallTool().execute(user="michel")
+    result = service_tools.ServiceInstallTool().execute()
     # Set up for the core's account (it joins Caddy's group), before the core starts with the address.
-    assert linux_as_root["door"] == "michel"
+    assert linux_as_root["door"] == "hiro"
     assert linux_as_root["spec"].environment["HIRO_FRONT_DOOR"] == "unix//run/hiro-caddy/admin.sock|0660"
     assert (result.front_door, result.front_door_account) == ("hiro-caddy.service", "hiro-caddy")
 
 
 def test_a_named_workspace_leaves_the_machines_front_door_alone(linux_as_root) -> None:
-    result = service_tools.ServiceInstallTool().execute(user="michel", workspace="home")
+    result = service_tools.ServiceInstallTool().execute(workspace="home")
     assert "door" not in linux_as_root and "HIRO_FRONT_DOOR" not in linux_as_root["spec"].environment
     assert result.front_door is None
 
 
 def test_the_cores_name_reaches_the_service_for_its_new_workspace(linux_as_root) -> None:
     """`hiro service install --name testpc`: the service's first start makes its workspace with that name."""
-    service_tools.ServiceInstallTool().execute(user="michel", core_name="TestPC")
+    service_tools.ServiceInstallTool().execute(core_name="TestPC")
     assert linux_as_root["spec"].environment["HIRO_CORE_NAME"] == "testpc"
 
 
 def test_without_a_name_the_service_is_given_none(linux_as_root) -> None:
-    """Simone's cut-over runs `hiro service install` again on its existing workspace: nothing names it."""
-    service_tools.ServiceInstallTool().execute(user="michel")
+    """Simone's move runs `hiro service install` again on its existing workspace: nothing names it."""
+    service_tools.ServiceInstallTool().execute()
     assert "HIRO_CORE_NAME" not in linux_as_root["spec"].environment
 
 
@@ -179,7 +217,72 @@ def test_a_name_that_cant_be_the_cores_is_refused_before_anything_is_installed(l
 def test_install_without_root_keeps_the_name(linux_as_user) -> None:
     with pytest.raises(sd.NeedsRootError) as info:
         service_tools.ServiceInstallTool().execute(core_name="testpc")
-    assert info.value.command == f"sudo {EXE} service install --user michel --name testpc"
+    assert info.value.command == f"sudo {PERSON_EXE} service install --name testpc"
+
+
+def _old_core(tmp_path: Path) -> core_move.OldCore:
+    return core_move.OldCore(account="michel", uid=1000, gid=1000, data=tmp_path / "michel-data",
+                             definition=tmp_path / "hiro.service", text=b"[Service]\nUser=michel\n")
+
+
+@pytest.fixture
+def a_person_core(linux_as_root, monkeypatch, tmp_path):
+    """The installed core runs as a person (Simone's before its move): the move's own steps recorded."""
+    order = linux_as_root["order"]
+    old = _old_core(tmp_path)
+    monkeypatch.setattr(service_linux.core_move, "old_core", lambda *a: old)
+    moved = core_move.Moved(old=old, data=tmp_path / "data", kept=tmp_path / "michel-data-before-own-account",
+                            apps=[("code", "codehiro")])
+
+    def fake_copy(o, home):
+        order.append("copy")
+        return moved
+
+    monkeypatch.setattr(service_linux.core_move, "copy_data", fake_copy)
+    monkeypatch.setattr(service_linux.core_move, "give_to_core", lambda m, home, core: order.append("hand over"))
+    monkeypatch.setattr(service_linux.core_move, "repair_apps", lambda home, apps: order.append("apps") or [])
+    linux_as_root["healthy"] = True
+    monkeypatch.setattr(service_linux.core_move, "wait_healthy",
+                        lambda data: order.append("health") or linux_as_root["healthy"])
+
+    def fake_put_back(m, home, restore):
+        order.append("put back")
+        return tmp_path / "data.failed-1"
+
+    monkeypatch.setattr(service_linux.core_move, "put_back", fake_put_back)
+    return linux_as_root
+
+
+def test_a_core_that_ran_as_a_person_moves_then_starts_as_its_own_account(a_person_core) -> None:
+    """The release is made while the old core runs; then it stops, its data is copied and checked, handed over, the
+    unit written, the apps set up for the new account, and only then the core starts, its health waited for."""
+    result = service_tools.ServiceInstallTool().execute()
+    assert a_person_core["order"] == [
+        "release", "uv", "account", ("admin", "michel"), ("stop", "hiro"), "copy", ("current", "r1"),
+        ("owners", "hiro"), "hand over", "unit", "apps", ("start", "hiro"), "health", "prune",
+    ]
+    assert result.moved_from.endswith("michel-data")
+    assert result.kept_folder.endswith("michel-data-before-own-account")
+
+
+def test_a_move_whose_core_isnt_healthy_goes_back_by_itself(a_person_core) -> None:
+    a_person_core["healthy"] = False
+    with pytest.raises(sd.ServiceError, match="The move went back: the core runs as michel again"):
+        service_tools.ServiceInstallTool().execute()
+    assert a_person_core["order"][-2:] == ["health", "put back"]
+    assert "prune" not in a_person_core["order"]
+
+
+def test_a_copy_that_isnt_whole_starts_the_old_core_again_and_changes_nothing(a_person_core, monkeypatch) -> None:
+    def refused(old, home):
+        raise sd.ServiceError("The copy of the core's data isn't whole")
+
+    monkeypatch.setattr(service_linux.core_move, "copy_data", refused)
+    with pytest.raises(sd.ServiceError, match="isn't whole"):
+        service_tools.ServiceInstallTool().execute()
+    order = a_person_core["order"]
+    assert order[-2:] == [("stop", "hiro"), ("start", "hiro")]
+    assert "unit" not in order and ("current", "r1") not in order
 
 
 def test_caddys_unit_binds_port_80_by_its_capability_alone_and_resumes_what_it_had() -> None:
@@ -208,10 +311,10 @@ def test_service_tools_are_cli_only() -> None:
 def test_cli_install_without_root_prints_sudo_command(linux_as_user) -> None:
     from hirocli.commands.app import app
 
-    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+    result = CliRunner().invoke(app, ["service", "install"])
     assert result.exit_code == 1
     assert "needs root" in result.output
-    assert f"sudo {EXE} service install --user hiro" in result.output
+    assert f"sudo {PERSON_EXE} service install" in result.output
 
 
 def _walk_done(**more) -> dict:
@@ -254,11 +357,11 @@ def test_cli_install_from_a_terminal_runs_itself_through_sudo_then_looks_for_key
     monkeypatch.setattr(cmd, "_look_for_keys", look)
     monkeypatch.setattr(cmd, "_through_sudo", through_sudo)
     monkeypatch.setattr(cmd, "_hand_keys", lambda console, found, link, port: seen.update(handed=(found, link, port)))
-    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+    result = CliRunner().invoke(app, ["service", "install"])
 
     assert result.exit_code == 0, result.output
     assert order == ["sudo", "looked"]
-    assert seen["args"][:5] == [EXE, "service", "install", "--user", "hiro"]
+    assert seen["args"][:3] == [PERSON_EXE, "service", "install"]
     assert seen["handed"] == (["a key found"], "http://localhost:7001/welcome#code", 7001)
     assert "sudo asks for your password" in result.output
     assert "installed and started" in result.output
@@ -286,7 +389,7 @@ def test_cli_install_asks_for_no_keys_when_hiro_has_its_owner(linux_as_user, mon
     monkeypatch.setattr(cmd, "_through_sudo", through_sudo)
     monkeypatch.setattr(cmd, "_look_for_keys", looked)
     monkeypatch.setattr(cmd, "_announce_service_admin", lambda *a, **kw: None)
-    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+    result = CliRunner().invoke(app, ["service", "install"])
 
     assert result.exit_code == 0, result.output
     assert "installed and started" in result.output
@@ -298,11 +401,11 @@ def test_cli_install_when_sudo_does_not_run_it(linux_as_user, monkeypatch) -> No
 
     monkeypatch.setattr(cmd, "_sudo_can_ask", lambda: True)
     monkeypatch.setattr(cmd, "_through_sudo", lambda args: 1)  # a wrong password: nothing ran, no report
-    result = CliRunner().invoke(app, ["service", "install", "--user", "hiro"])
+    result = CliRunner().invoke(app, ["service", "install"])
 
     assert result.exit_code == 1
     assert "installed and started" not in result.output
-    assert f"sudo {EXE} service install --user hiro" in result.output
+    assert f"sudo {PERSON_EXE} service install" in result.output
 
 
 def test_the_run_through_sudo_keeps_its_own_lines_out_of_the_terminal(monkeypatch) -> None:
@@ -347,7 +450,7 @@ def test_cli_status_when_not_installed(monkeypatch, linux_as_user) -> None:
     result = CliRunner().invoke(app, ["service", "status"])
     assert result.exit_code == 1
     assert "hiro.service is not installed" in result.output
-    assert f"sudo {EXE} service install" in result.output
+    assert f"sudo {PERSON_EXE} service install" in result.output
 
 
 def test_cli_start_without_root_prints_sudo_command(linux_as_user) -> None:
@@ -355,7 +458,7 @@ def test_cli_start_without_root_prints_sudo_command(linux_as_user) -> None:
 
     result = CliRunner().invoke(app, ["service", "stop"])
     assert result.exit_code == 1
-    assert f"sudo {EXE} service stop" in result.output
+    assert f"sudo {PERSON_EXE} service stop" in result.output
 
 
 def test_unsupported_system_says_so(monkeypatch) -> None:
@@ -388,12 +491,3 @@ def test_foreground_start_when_already_running_fails(monkeypatch) -> None:
     assert bg.exit_code == 0
 
 
-def test_the_channels_folder_is_made_for_the_service_s_account(tmp_path, monkeypatch) -> None:
-    owned: list[tuple] = []
-    monkeypatch.setenv("HIRO_HOME", str(tmp_path / "hiroleague"))
-    # raising=False: Windows has no chown, and the check runs there too
-    monkeypatch.setattr(ls.os, "chown", lambda path, uid, gid: owned.append((Path(path), uid, gid)), raising=False)
-    user = sd.ServiceUser(name="michel", uid=1001, gid=1002, group="michel", home=Path("/home/michel"))
-    folder = ls.prepare_channels(user)
-    assert folder == tmp_path / "hiroleague" / "channels" and folder.is_dir()
-    assert owned == [(folder, 1001, 1002)]

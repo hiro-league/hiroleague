@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -46,6 +47,12 @@ def utf8_streams() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
+def runs_as_root() -> bool:
+    """Linux and the Mac: this command runs as root (sudo)."""
+    geteuid = getattr(os, "geteuid", None)
+    return geteuid is not None and geteuid() == 0
+
+
 @app.callback(invoke_without_command=True)
 def _cli_init(ctx: typer.Context) -> None:
     utf8_streams()
@@ -61,6 +68,10 @@ def _cli_init(ctx: typer.Context) -> None:
     from hiro_commons.log import Logger
 
     Logger.setup(console=True)
+    if runs_as_root():
+        # A fix (Ground B, phase 13): root finds the service's workspace now, and a root-owned cli-<day>.jsonl there
+        # would refuse the core's own account its commands' log. Root's commands log on the console only.
+        return
     try:
         from ..domain.config import load_config, resolve_log_dir
         from ..domain.workspace import resolve_workspace

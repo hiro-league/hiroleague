@@ -1,0 +1,273 @@
+#!/usr/bin/python3 -I
+"""Put a release of the HiroLeague core in place for a server deploy. Runs as root (the design's phase 13: the program
+is root's, so the core's account can't change what root's administrator step runs).
+
+    hiro-release install hiro.service <packages folder> <release id> [<python> <torch backend>]
+    hiro-release next    hiro.service <release id>
+    hiro-release switch  hiro.service <release id>
+    hiro-release drop    hiro.service <release id>
+    hiro-release prune   hiro.service <releases to keep>
+
+Used by deploy/deploy.sh, through its passwordless sudo line (the installer's /etc/sudoers.d/hiro, written by
+`hiro service install`). Installed once by the administrator, root-owned, outside the deploy user's reach:
+
+    sudo install -o root -g root -m 0755 deploy/hiro-release /usr/local/sbin/hiro-release
+
+The Hiro home is where the unit's program is (<home>/current/bin/hiro): no form takes a path that writes elsewhere.
+
+- install: the core's packages the PC built (hiro-work deploy hands them over) are copied into
+  <home>/releases/<release id>/packages and installed there with the Hiro home's uv (its own tools and bin, Python in
+  <home>/python); the release's `hiro` must start as the service's account. The WhatsApp plugin's own tool, when it is
+  installed in <home>/channels, is installed again from the same packages as the service's account (channels/ is the
+  core's) and must start. A failure leaves no release behind and says why.
+- next: <home>/next links to the release (hiro-db-snapshot's trial runs its database steps).
+- switch: <home>/current links to the release, at once; next goes.
+- drop: a release that isn't current goes (a deploy that stopped), and next with it.
+- prune: the releases past the newest <keep> go, never the current one.
+
+Run by the service's own account (a core that still runs under the deploy user's account, before `sudo hiro service
+install` moves it under its own), it does the same without root.
+"""
+
+from __future__ import annotations
+
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SYSTEMCTL = "/usr/bin/systemctl"
+UNIT_RE = re.compile(r"^[A-Za-z0-9:_.\-]+\.service$")
+RELEASE_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.+_\-]+$")
+WORD_RE = re.compile(r"^[A-Za-z0-9.+_\-]+$")
+INSTALL_TIMEOUT = 3600
+CHECK_TIMEOUT = 300
+WHATSAPP = "hiro-channel-whatsapp"
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def say(msg: str) -> None:
+    print(f"hiro-release: {msg}", flush=True)
+
+
+def systemctl_show(unit: str, prop: str) -> str:
+    out = subprocess.run([SYSTEMCTL, "show", "-p", prop, "--value", unit], capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        raise ReleaseError(f"systemctl show {unit} failed: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def hiro_home(unit: str) -> Path:
+    """The Hiro home the unit runs from: its ExecStart's program is <home>/current/bin/hiro."""
+    found = re.search(r"path=(/\S+)/current/bin/hiro\s", systemctl_show(unit, "ExecStart"))
+    if not found:
+        raise ReleaseError(f"{unit} does not run <Hiro home>/current/bin/hiro: install the service first "
+                           "(sudo hiro service install).")
+    return Path(found.group(1))
+
+
+def service_account(unit: str) -> pwd.struct_passwd:
+    user = systemctl_show(unit, "User")
+    if not user or user == "root":
+        raise ReleaseError(f"{unit} runs as root or has no User=; only `hiro service install` units are supported.")
+    try:
+        return pwd.getpwnam(user)
+    except KeyError as exc:
+        raise ReleaseError(f"{unit} runs as '{user}', which does not exist.") from exc
+
+
+def allowed(account: pwd.struct_passwd) -> None:
+    """Root, or the service's own account (a core still under the deploy user's account): nobody else."""
+    if os.geteuid() not in (0, account.pw_uid):
+        raise ReleaseError("Run it as root (through the deploy's sudo line) or as the service's own account.")
+
+
+def as_account(account: pwd.struct_passwd) -> dict:
+    """subprocess arguments that run a command as the service's account (nothing to change when it is that account)."""
+    if os.geteuid() != 0 or account.pw_uid == 0:
+        return {}
+    return {"user": account.pw_uid, "group": account.pw_gid, "extra_groups": []}
+
+
+def release_path(home: Path, release_id: str) -> Path:
+    if not RELEASE_RE.match(release_id):
+        raise ReleaseError(f"'{release_id}' isn't a release's name (<time>-<version>-<commit>).")
+    return home / "releases" / release_id
+
+
+def uv_of(home: Path) -> str:
+    own = home / "bin" / "uv"
+    if own.is_file():
+        return str(own)
+    found = shutil.which("uv")
+    if not found:
+        raise ReleaseError(f"No uv: neither {own} nor one on PATH.")
+    return found
+
+
+def run(cmd: list[str], *, env: dict, what: str, **kw) -> None:
+    try:
+        done = subprocess.run(cmd, env=env, timeout=INSTALL_TIMEOUT, check=False, **kw)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReleaseError(f"{what} failed: {exc}") from exc
+    if done.returncode != 0:
+        raise ReleaseError(f"{what} failed (exit code {done.returncode}).")
+
+
+def starts(program: Path, account: pwd.struct_passwd) -> bool:
+    try:
+        done = subprocess.run([str(program), "--help"], capture_output=True, timeout=CHECK_TIMEOUT, check=False,
+                              env={"HOME": account.pw_dir, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                              cwd="/", **as_account(account))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def readable_by_all(folder: Path) -> None:
+    """Everything in it readable by all, writable by its owner alone."""
+    for root, dirs, files in os.walk(folder):
+        for name in (*dirs, *files):
+            path = Path(root) / name
+            if path.is_symlink():
+                continue
+            mode = path.stat().st_mode & 0o7777
+            os.chmod(path, (mode | 0o444 | (0o111 if path.is_dir() else 0)) & ~0o022)
+    os.chmod(folder, 0o755)
+
+
+def install(unit: str, packages_given: str, release_id: str, python: str = "3.12", torch: str = "cpu") -> None:
+    for word in (python, torch):
+        if not WORD_RE.match(word):
+            raise ReleaseError(f"'{word}' isn't a version or a torch backend.")
+    account = service_account(unit)
+    allowed(account)
+    home = hiro_home(unit)
+    release = release_path(home, release_id)
+    if release.exists():
+        raise ReleaseError(f"The release {release_id} is there already.")
+    given = Path(packages_given)
+    version_file = given / "VERSION"
+    if not version_file.is_file():
+        raise ReleaseError(f"{given} holds no core packages (no VERSION).")
+    version = version_file.read_text(encoding="utf-8").strip()
+    os.umask(0o022)
+    try:
+        packages = release / "packages"
+        shutil.copytree(given, packages, symlinks=False)
+        wheels = sorted(packages.glob(f"hiroleague-{version}-*.whl"))
+        if not wheels:
+            raise ReleaseError(f"The packages have no hiroleague wheel of {version}.")
+        uv = uv_of(home)
+        env = {"PATH": f"{Path(uv).parent}:/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/root"),
+               "LANG": "C.UTF-8", "UV_TOOL_DIR": str(release / "tools"), "UV_TOOL_BIN_DIR": str(release / "bin"),
+               "UV_PYTHON_INSTALL_DIR": str(home / "python")}
+        say(f"installing {version} into {release}")
+        run([uv, "tool", "install", "--python", python, "--torch-backend", torch,
+             "--constraints", str(packages / "hiro-constraints.txt"), "--find-links", str(packages), str(wheels[0])],
+            env=env, what="Installing the release")
+        readable_by_all(release)
+        if (home / "python").is_dir():
+            readable_by_all(home / "python")
+        if not starts(release / "bin" / "hiro", account):
+            raise ReleaseError(f"The new release's hiro doesn't start as {account.pw_name}.")
+        whatsapp(home, packages, version, python, account)
+    except BaseException:
+        shutil.rmtree(release, ignore_errors=True)  # only the folder this install made
+        raise
+    say(f"release {release_id} is in place")
+
+
+def whatsapp(home: Path, packages: Path, version: str, python: str, account: pwd.struct_passwd) -> None:
+    """The WhatsApp plugin's own tool, outside the release (neonize needs packages the core's environment can't
+    hold), installed again from this release's wheel when it is installed, as the core's account (channels/ is its),
+    and proven to start: a package the SDK or the commons gains would otherwise stop the plugin at import while the
+    core stays healthy (Nov 20, 2026)."""
+    channels = home / "channels"
+    if not (channels / "tools" / WHATSAPP / "uv-receipt.toml").is_file():
+        say("the WhatsApp plugin's tool isn't installed: nothing to install again")
+        return
+    wheels = sorted(packages.glob(f"hiro_channel_whatsapp-{version}-*.whl"))
+    if not wheels:
+        raise ReleaseError(f"The packages have no WhatsApp wheel of {version}.")
+    uv = uv_of(home)
+    env = {"PATH": f"{Path(uv).parent}:/usr/bin:/bin", "HOME": account.pw_dir, "LANG": "C.UTF-8",
+           "UV_TOOL_DIR": str(channels / "tools"), "UV_TOOL_BIN_DIR": str(channels / "bin"),
+           "UV_CACHE_DIR": str(channels / "cache"), "UV_PYTHON_INSTALL_DIR": str(home / "python"),
+           "UV_LINK_MODE": "copy"}
+    say(f"installing the WhatsApp plugin's tool again in {channels}, as {account.pw_name}")
+    run([uv, "tool", "install", "--python", python, "--reinstall", "--constraints", str(packages / "hiro-release.txt"),
+         "--find-links", str(packages), str(wheels[0])], env=env, what="Installing the WhatsApp plugin's tool",
+        cwd="/", **as_account(account))
+    if not starts(channels / "bin" / WHATSAPP, account):
+        raise ReleaseError(f"The WhatsApp plugin doesn't start after its install ({channels / 'bin' / WHATSAPP} --help).")
+
+
+def link(home: Path, name: str, release: Path) -> None:
+    """<home>/<name> links to the release, at once (a new link renamed over the old one)."""
+    if not release.is_dir():
+        raise ReleaseError(f"There is no release {release.name}.")
+    new = home / f"{name}.new"
+    new.unlink(missing_ok=True)
+    os.symlink(release, new)
+    os.replace(new, home / name)
+    say(f"{name} is {release.name}")
+
+
+def current_name(home: Path) -> str:
+    try:
+        return Path(os.readlink(home / "current")).name
+    except OSError:
+        return ""
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or not UNIT_RE.match(argv[2]):
+        say("usage: hiro-release install|next|switch|drop|prune hiro.service <argument> ...")
+        return 2
+    verb, unit, rest = argv[1], argv[2], argv[3:]
+    try:
+        if verb == "install" and len(rest) in (2, 4):
+            install(unit, *rest)
+            return 0
+        if verb in ("next", "switch", "drop", "prune") and len(rest) == 1:
+            allowed(service_account(unit))
+            home = hiro_home(unit)
+            if verb == "prune":
+                if not rest[0].isdigit() or int(rest[0]) < 1:
+                    raise ReleaseError(f"'{rest[0]}' isn't a number of releases to keep.")
+                keep, current = int(rest[0]), current_name(home)
+                names = sorted((p.name for p in (home / "releases").iterdir() if p.is_dir()), reverse=True)
+                for name in names[keep:]:
+                    if name != current:
+                        shutil.rmtree(home / "releases" / name, ignore_errors=True)
+                        say(f"removed the old release {name}")
+                return 0
+            release = release_path(home, rest[0])
+            if verb == "next":
+                link(home, "next", release)
+            elif verb == "switch":
+                link(home, "current", release)
+                (home / "next").unlink(missing_ok=True)
+            else:
+                if release.name == current_name(home):
+                    raise ReleaseError(f"{release.name} is the current release: it stays.")
+                (home / "next").unlink(missing_ok=True)
+                shutil.rmtree(release, ignore_errors=True)
+                say(f"dropped {release.name}")
+            return 0
+    except ReleaseError as exc:
+        say(str(exc))
+        return 1
+    say("usage: hiro-release install|next|switch|drop|prune hiro.service <argument> ...")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

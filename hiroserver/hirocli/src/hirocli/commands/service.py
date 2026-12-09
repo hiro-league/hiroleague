@@ -154,6 +154,21 @@ def _print_installed(console: Console, result: dict[str, Any], core_name: str | 
     console.print(f"  Service: {result['definition_path']}")
     if result.get("data_dir"):
         console.print(f"  Data:    {result['data_dir']}")
+    if result.get("moved_from"):
+        console.print(f"  Moved:   {result['moved_from']} → {result['data_dir']} [dim](copied and checked; the old "
+                      f"folder is kept as {result['kept_folder']} until you delete it)[/dim]")
+    for app in result.get("apps_not_set") or []:
+        console.print(f"  [yellow]An app isn't set up for the core's account:[/yellow] {app} "
+                      "[dim](hiro extension repair <key> sets it up again)[/dim]")
+    if result.get("admins"):
+        console.print(f"  Group:   {', '.join(result['admins'])} [dim](read Hiro's data and run its commands through "
+                      f"the hiro group, from your next sign-in)[/dim]")
+    if result.get("sudo_lines"):
+        console.print(f"  Sudo:    {result['sudo_lines']} [dim](start and stop the service, deploy, and "
+                      "`sudo -u hiro hiro ...` with no password)[/dim]")
+    for file in result.get("by_hand") or []:
+        console.print(f"  [yellow]Lines written by hand for the core:[/yellow] {file} [dim](its lines are in "
+                      f"{result.get('sudo_lines')} now: remove them with sudo visudo -f {file})[/dim]")
     if core_name:
         console.print(f"  Name:    {core_name.strip().lower()} [dim](a new workspace's: its admin at "
                       f"{core_name.strip().lower()}.local; a workspace that exists keeps its own)[/dim]")
@@ -323,11 +338,6 @@ def register(service_app: typer.Typer, console: Console) -> None:
 
     @service_app.command("install")
     def install(
-        user: Optional[str] = typer.Option(
-            None, "--user", "-u",
-            help="Linux and Mac: the account the service runs as, your own or a dedicated one such as 'hiro'. "
-                 "Default: the user running the install. (Windows: always its own account, NT SERVICE\\hiro.)",
-        ),
         workspace: Optional[str] = typer.Option(
             None, "--workspace", "-W",
             help="Workspace to run (default: the service's default workspace, created on first start).",
@@ -351,7 +361,7 @@ def register(service_app: typer.Typer, console: Console) -> None:
         report: Optional[str] = typer.Option(None, "--report", hidden=True, help=_REPORT_HELP),
     ) -> None:
         """Install the Hiro server as a system service: starts at boot, restarts on failure."""
-        log.info("hiro service install", user=user, workspace=workspace, home=home, data_dir=data_dir, source=source,
+        log.info("hiro service install", workspace=workspace, home=home, data_dir=data_dir, source=source,
                  core_name=core_name)
         from ..domain.site_names import SiteNameError, check_core_name
         from ..tools.service import ServiceInstallTool, install_walk
@@ -374,9 +384,9 @@ def register(service_app: typer.Typer, console: Console) -> None:
             console, "install", report,
             lambda: install_walk(
                 ServiceInstallTool(), workspace, on_step=printer.step, on_wait=printer.wait,
-                user=user, home=home, data_dir=data_dir, source=source, core_name=core_name,
+                home=home, data_dir=data_dir, source=source, core_name=core_name,
             ),
-            _argv("install", user=user, home=home, data_dir=data_dir, **{"from": source}, workspace=workspace,
+            _argv("install", home=home, data_dir=data_dir, **{"from": source}, workspace=workspace,
                   name=core_name),
             printer,
         )

@@ -10,9 +10,37 @@
 #   core_stop    the service stopped, by its service manager
 #   core_start   the service started again, by its service manager, and answering its port (core_ready)
 STATE="$BUNDLE/areas/install/state.py"
-export STATE
+# The Hiro home (the Mac's runner names it: HOME_DIR), the core's own account and the program the service runs
+HIRO_HOME="${HOME_DIR:-/opt/hiroleague}"
+CORE_ACCOUNT=hiro
+CORE_HIRO="$HIRO_HOME/current/bin/hiro"
+export STATE HIRO_HOME CORE_ACCOUNT CORE_HIRO
 
-core_py() { "$(uv tool dir)/hiroleague/bin/python" "$@"; }
+# signed_in <command...>: the command as this account at its next sign-in, with the groups it has now (the install
+# put it in the hiro group, which reads the core's data; this run's shell signed in before that). sudo to the same
+# account takes its groups afresh. A real person signs in again instead (the install says so).
+signed_in() { sudo -n -E -u "$(id -un)" env PATH="$PATH" "$@"; }
+
+# use_next_sign_in: from here on, `hiro` is the person's own command as at their next sign-in (signed_in), for every
+# step, the ones run through `sh -c` too: a wrapper first on the PATH. REAL_HIRO is the command itself.
+use_next_sign_in() {
+  local bin="$HOME/.lab-signed-in" real
+  real="$(command -v hiro)" || return 1
+  mkdir -p "$bin" || return 1
+  printf '#!/bin/sh\nexec sudo -n -E -u "$(id -un)" env PATH="$PATH" "%s" "$@"\n' "$real" >"$bin/hiro" || return 1
+  chmod +x "$bin/hiro" || return 1
+  REAL_HIRO="$real"
+  PATH="$bin:$PATH"
+  export PATH REAL_HIRO
+  hash -r
+}
+
+# as_core <hiro arguments...>: the core's own program, as the core's account, through the install's passwordless
+# line: how an administrator works on the stopped core's data (the hiro group only reads it). From / : the person's
+# folder may be closed to the core's account.
+as_core() { sudo -n -u "$CORE_ACCOUNT" sh -c 'cd / && exec "$0" "$@"' "$CORE_HIRO" "$@"; }
+
+core_py() { signed_in "$(uv tool dir)/hiroleague/bin/python" "$@"; }
 state() { core_py "$STATE" "$@"; }
 core_ready() { state ready 120; }
 
@@ -61,6 +89,12 @@ set_use() {
   p="$(state profile)" || return 1
   echo "profile: ${p:-none}"
   hiro ai uses set "$1" ${p:+"$p"}
+}
+set_use_as_core() {  # the same, by the core's own program as its account (the core stopped)
+  local p
+  p="$(state profile)" || return 1
+  echo "profile: ${p:-none}"
+  as_core ai uses set "$1" ${p:+"$p"}
 }
 
 # uses_kept <key>...: each use still points at that profile
@@ -141,37 +175,30 @@ devices_killed_six() {
 # devices_back: a restart of Hiro starts the part again
 devices_back() { core_stop && core_start && devices_one "" 60 && hiro status; }
 
-export -f core_py state core_ready through_core by_itself refused_through_core refused_by_itself set_use uses_kept \
+export -f signed_in as_core core_py state core_ready through_core by_itself refused_through_core refused_by_itself \
+  set_use set_use_as_core uses_kept \
   people_has people_lacks devices_pids devices_one devices_killed_six devices_back
 
-# other_account <words to see>: a second account that reaches the data folder but not the workspace in it (the
-# core's account's only, 0700), its `hiro people add` refused in words, exit non-zero, nothing written. A throwaway
-# account of this throwaway machine (its password made here, never kept), in the core's own group (the Mac's staff,
-# as every account there); the folders from the home down to the data are opened to that group for the check (a home
-# may be 0700: Debian's new accounts, the Mac's Library), then put back
+# other_account <words to see>: an account outside the hiro group runs the core's own program (readable by every
+# account): its `hiro people add` is refused in words, exit non-zero, nothing written. A throwaway account of this
+# throwaway machine (its password made here, never kept). A fix (Ground B, phase 13): the core ran as the person, and
+# the check opened the person's folders to a second account in the person's group; the core's data is now its own
+# account's and the hiro group's, so any other account is refused at the data folder.
 other_account() {
-  local data hiro out code dirs=() modes=() d i ok=0
-  data="$(state data-dir)" || return 1
-  hiro="$(command -v hiro)"
+  local out code ok=0
   if [ "$(uname -s)" = Darwin ]; then
     sudo sysadminctl -addUser labother -password "lab-$(od -An -N9 -tx1 /dev/urandom | tr -d ' \n')" 2>&1 || return 1
   else
-    sudo useradd -m -G "$(id -gn)" labother || return 1
+    sudo useradd -m labother || return 1
   fi
-  d="$data"
-  while [ "$d" != "$HOME" ] && [ "$d" != / ]; do dirs+=("$d"); d="$(dirname "$d")"; done
-  dirs+=("$HOME")
-  for d in "${dirs[@]}"; do modes+=("$(stat -c %a "$d" 2>/dev/null || stat -f %Lp "$d")"); done
-  chmod g+rx "${dirs[@]}" || return 1
-  ls -ld "${dirs[@]}" "$(state workspace)/run/control.token" 2>&1
-  echo "\$ (as labother) HIRO_DATA_DIR=$data hiro people add LabOther --role adult"
-  out="$(sudo -H -u labother env HIRO_DATA_DIR="$data" sh -c 'cd / && "$0" people add LabOther --role adult' "$hiro" 2>&1)"
+  id labother
+  echo "\$ (as labother) $CORE_HIRO people add LabOther --role adult"
+  out="$(sudo -H -u labother sh -c 'cd / && "$0" people add LabOther --role adult' "$CORE_HIRO" 2>&1)"
   code=$?
   echo "$out"; echo "exit $code"
   [ $code -ne 0 ] || { echo "it didn't fail"; ok=1; }
   echo "$out" | tr -s ' \n' ' ' | grep -q "$1" || { echo "no \"$1\" in its words"; ok=1; }
   people_lacks LabOther || { echo "Lab Other was written"; ok=1; }
-  for i in "${!dirs[@]}"; do chmod "${modes[$i]}" "${dirs[$i]}"; done
   if [ "$(uname -s)" = Darwin ]; then
     sudo sysadminctl -deleteUser labother 2>&1 || echo "(the account stays: a throwaway machine)"
   else
@@ -180,6 +207,109 @@ other_account() {
   return $ok
 }
 export -f other_account
+
+# The core under its own account (Ground B, phase 13): the install made the account, put the person in its group,
+# gave the program to root and the data to the core, and wrote the passwordless lines
+
+# mode_of <path>, owner_of <path>: a path's mode (octal) and owner, of the path itself (a link's own)
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1"; }
+
+core_account_set() {  # the account, no login shell, its home the data folder; the service runs as it, naming that folder
+  local data="$HIRO_HOME/data" shell home user env
+  if [ "$(uname -s)" = Darwin ]; then
+    dscl . -read "/Users/$CORE_ACCOUNT" UserShell NFSHomeDirectory IsHidden || return 1
+    shell="$(dscl . -read "/Users/$CORE_ACCOUNT" UserShell | awk '{print $2}')"
+    home="$(dscl . -read "/Users/$CORE_ACCOUNT" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')"
+    user="$(plutil -extract UserName raw "/Library/LaunchDaemons/$LABEL.plist")"
+    env="$(plutil -extract EnvironmentVariables.HIRO_DATA_DIR raw "/Library/LaunchDaemons/$LABEL.plist")"
+  else
+    getent passwd "$CORE_ACCOUNT" || return 1
+    shell="$(getent passwd "$CORE_ACCOUNT" | cut -d: -f7)"
+    home="$(getent passwd "$CORE_ACCOUNT" | cut -d: -f6)"
+    user="$(systemctl show hiro -p User --value)"
+    env="$(systemctl show hiro -p Environment --value | tr ' ' '\n' | sed -n 's/^HIRO_DATA_DIR=//p')"
+  fi
+  echo "shell $shell, home $home; the service runs as $user, HIRO_DATA_DIR $env"
+  case "$shell" in */nologin|*/false) ;; *) echo "a login shell"; return 1 ;; esac
+  [ "$home" = "$data" ] && [ "$user" = "$CORE_ACCOUNT" ] && [ "$env" = "$data" ]
+}
+
+owners_set() {  # the Hiro home, releases/, python/, bin/ and current are root's; data/ and channels/ the core's
+  local bad=0 spec path who mode left
+  for spec in ":root:755" "releases:root:755" "python:root:755" "bin:root:755" "data:$CORE_ACCOUNT:750" \
+      "channels:$CORE_ACCOUNT:755"; do
+    path="$HIRO_HOME/${spec%%:*}"; who="$(echo "$spec" | cut -d: -f2)"; mode="${spec##*:}"
+    path="${path%/}"
+    if ! sudo test -d "$path"; then echo "no folder $path"; bad=1; continue; fi
+    echo "$path: $(sudo stat -c '%U:%G %a' "$path" 2>/dev/null || sudo stat -f '%Su:%Sg %Lp' "$path")"
+    [ "$(sudo sh -c "stat -c %U '$path' 2>/dev/null || stat -f %Su '$path'")" = "$who" ] || { echo "  not $who's"; bad=1; }
+    [ "$(sudo sh -c "stat -c %a '$path' 2>/dev/null || stat -f %Lp '$path'")" = "$mode" ] || { echo "  not $mode"; bad=1; }
+    [ "$path" = "$HIRO_HOME" ] && continue
+    left="$(sudo find "$path" ! -user "$who" -print 2>&1 | head -5)"
+    [ -z "$left" ] || { echo "  not $who's inside: $left"; bad=1; }
+  done
+  echo "$HIRO_HOME/current -> $(readlink "$HIRO_HOME/current"), the link $(owner_of "$HIRO_HOME/current")'s"
+  [ "$(owner_of "$HIRO_HOME/current")" = root ] || { echo "  the link isn't root's"; bad=1; }
+  return $bad
+}
+
+core_cant_write_program() {  # nothing the administrator step runs is writable by the core's account
+  local f bad=0
+  for f in "$HIRO_HOME" "$HIRO_HOME/releases" "$HIRO_HOME/bin" "$HIRO_HOME/current/bin" "$HIRO_HOME/python"; do
+    if sudo -u "$CORE_ACCOUNT" touch "$f/.lab-core-write" 2>/dev/null; then
+      echo "WROTE in $f"; sudo rm -f "$f/.lab-core-write"; bad=1
+    else
+      echo "refused in $f"
+    fi
+  done
+  return $bad
+}
+
+sudo_lines_set() {  # one file of the install's own, root's, 0440, that visudo accepts, holding the passwordless lines
+  local f=/etc/sudoers.d/hiro me
+  me="$(id -un)"
+  sudo test -f "$f" || { echo "no $f"; return 1; }
+  echo "$f: $(sudo sh -c "stat -c '%U %a' $f 2>/dev/null || stat -f '%Su %Lp' $f")"
+  sudo cat "$f"
+  sudo visudo -cf "$f" || return 1
+  [ "$(sudo sh -c "stat -c %a $f 2>/dev/null || stat -f %Lp $f")" = 440 ] || { echo "not 0440"; return 1; }
+  sudo grep -q "$me" "$f" || { echo "$me isn't named"; return 1; }
+  sudo -l -U "$me" | grep -F "current/bin/hiro" || { echo "no line for the core's program"; return 1; }
+}
+
+person_in_group() {  # the installing person is in the hiro group (it reaches a shell at the next sign-in)
+  if [ "$(uname -s)" = Darwin ]; then
+    dseditgroup -o checkmember -m "$(id -un)" "$CORE_ACCOUNT"
+  else
+    getent group "$CORE_ACCOUNT" && getent group "$CORE_ACCOUNT" | cut -d: -f4 | tr ',' '\n' | grep -qx "$(id -un)"
+  fi
+}
+
+# not_yet_signed_in: before the next sign-in (this run's shell, without the group), the person's hiro says it reads
+# the core's data from their next sign-in. Linux only: the Mac may give the group to a running shell.
+not_yet_signed_in() {
+  local out code
+  id -Gn | tr ' ' '\n' | grep -qx "$CORE_ACCOUNT" && { echo "this shell has the hiro group already"; return 1; }
+  out="$(hiro people list 2>&1)"; code=$?
+  echo "$out"; echo "exit $code"
+  [ $code -ne 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "next sign-in"
+}
+export -f mode_of owner_of core_account_set owners_set core_cant_write_program sudo_lines_set person_in_group \
+  not_yet_signed_in use_next_sign_in
+
+# account_checks: after the service install, before anything reads the core's data; then `hiro` is the person's at
+# their next sign-in (use_next_sign_in)
+account_checks() {
+  group "The core's own account"
+  check "the service runs as the core's account" 60 core_account_set
+  check "the program root's, the data the core's" 300 owners_set
+  check "the core can't write its program" 60 core_cant_write_program
+  check "the passwordless lines in place" 60 sudo_lines_set
+  check "this person is in the hiro group" 60 person_in_group
+  [ "$(uname -s)" = Darwin ] || check "before the next sign-in: the words say so" 120 not_yet_signed_in
+  use_next_sign_in || gate "the person's hiro couldn't be wrapped"
+}
 
 # shared_checks: the groups every system runs once the service runs, after the area's log read
 shared_checks() {
@@ -201,18 +331,20 @@ shared_checks() {
   check "both AI uses kept" 60 uses_kept lab:one lab:two
 
   group "Another account"
-  check "refused: can't read the workspace" 300 other_account "can't read Hiro's workspace"
+  check "refused: may not read the core's data" 300 other_account "may not read"
 
   group "Changes with the core stopped"
   step "stop the core" ok "" 120 core_stop || gate "the core didn't stop"
-  step "people add, core stopped" ok "" 120 by_itself hiro people add LabStopped --role adult
+  # The stopped core's data is written by its own account (the design's "Work on the stopped core's data"): the
+  # person's hiro, in the hiro group, only reads it
+  step "people add, core stopped" ok "" 120 by_itself as_core people add LabStopped --role adult
   check "the person is there, core stopped" 60 people_has LabStopped
-  step "people remove, core stopped" ok "" 120 by_itself hiro people remove LabStopped
+  step "people remove, core stopped" ok "" 120 by_itself as_core people remove LabStopped
   check "the person is gone, core stopped" 60 people_lacks LabStopped
   step "device revoke refused, core stopped" ok "" 120 refused_by_itself "Device not found" \
-    hiro device revoke lab-no-such-device
-  step "channel enable, core stopped" ok "" 120 by_itself hiro channel enable devices
-  step "AI use set, core stopped" ok "" 120 by_itself set_use lab:three
+    as_core device revoke lab-no-such-device
+  step "channel enable, core stopped" ok "" 120 by_itself as_core channel enable devices
+  step "AI use set, core stopped" ok "" 120 by_itself set_use_as_core lab:three
   check "the three AI uses kept" 60 uses_kept lab:one lab:two lab:three
   step "start the core" ok "" 300 core_start || gate "the core didn't start again"
   check "the three AI uses kept after the start" 60 uses_kept lab:one lab:two lab:three

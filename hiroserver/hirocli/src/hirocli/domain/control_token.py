@@ -34,14 +34,20 @@ def token_path(workspace_path: Path) -> Path:
     return workspace_path / CONTROL_TOKEN_FILENAME
 
 
-def new_token(workspace_path: Path) -> str:
+def token_mode(*, group_reads: bool) -> int:
+    """0640 for a service core's token (the administrators in its group read it: `hiro status`, the deploy's health
+    check), 0600 otherwise. Pure."""
+    return 0o640 if group_reads else 0o600
+
+
+def new_token(workspace_path: Path, *, group_reads: bool = False) -> str:
     """Write a new token for this start (the old one dies) and answer it. Written whole or not at all: a temporary
-    file made owner-only before the token goes in, then renamed over the old one."""
+    file made with its mode (token_mode) before the token goes in, then renamed over the old one."""
     token = secrets.token_urlsafe(32)
     target = token_path(workspace_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, token_mode(group_reads=group_reads))
     try:
         os.write(fd, token.encode("ascii"))
     finally:
@@ -73,7 +79,7 @@ def read_token(workspace_path: Path) -> str:
     except PermissionError as exc:
         raise ControlTokenError(
             f"This terminal can't read Hiro's control token ({target}): run the command as the account that runs "
-            "Hiro, or as an administrator."
+            "Hiro, or as an administrator in its group (hiro; a new group reaches a terminal at the next sign-in)."
         ) from exc
     if not token:
         raise ControlTokenError("Hiro's control token is empty: start Hiro again (`hiro restart`).")

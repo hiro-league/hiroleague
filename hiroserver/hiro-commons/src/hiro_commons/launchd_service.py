@@ -121,6 +121,25 @@ def render_plist(spec: LaunchdSpec) -> bytes:
     return plistlib.dumps(doc, fmt=plistlib.FMT_XML, sort_keys=False)
 
 
+def plist_environment(data: bytes) -> dict[str, str]:
+    """A plist's ``EnvironmentVariables``; empty when it has none or can't be read. Pure."""
+    try:
+        doc = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError):
+        return {}
+    env = doc.get("EnvironmentVariables") if isinstance(doc, dict) else None
+    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+
+
+def installed_environment(label: str) -> dict[str, str]:
+    """The environment the installed LaunchDaemon ``label`` names (its plist, readable by every account); empty when
+    it isn't installed or can't be read."""
+    try:
+        return plist_environment(plist_path(label).read_bytes())
+    except OSError:
+        return {}
+
+
 _PRINT_FIELD_RE = re.compile(r"^\s*([a-z][a-z ]*[a-z])\s*=\s*(.*?)\s*$")
 
 
@@ -220,6 +239,16 @@ def install_service(spec: LaunchdSpec) -> Path:
     _launchctl_ok("enable", service_target(spec.label))
     log.info("✅ Service installed — HiroServer · service", service=spec.label, user=spec.user, plist=str(path))
     return path
+
+
+def reload_service(label: str) -> None:
+    """Load the plist written at its place again (a failed move's way back writes the old one): out if loaded, in,
+    enabled; launchd starts it (RunAtLoad)."""
+    require_mac()
+    if service_state(label).installed:
+        _launchctl_ok("bootout", service_target(label))
+    _launchctl_ok("bootstrap", DOMAIN, str(plist_path(label)))
+    _launchctl_ok("enable", service_target(label))
 
 
 def start_service(label: str) -> None:

@@ -43,6 +43,7 @@ from hirocli.constants import (
 )
 from hirocli.domain.config import Config, load_config, mark_disconnected, resolve_log_dir, workspace_log_dir
 from hirocli.domain.control_token import new_token, remove_token
+from hirocli.domain.workspace import service_group_reads
 from hirocli.domain.crypto import load_or_create_master_key
 from hirocli.domain.workspace_layout import drop_old_copies
 from hirocli.domain.character import seed_default_characters
@@ -318,7 +319,7 @@ async def _main(
     )
 
     # The control port's token for this start, beside the pid file: what can't read the workspace can't call the port
-    http_app.state.control_token = new_token(workspace_path)
+    http_app.state.control_token = new_token(workspace_path, group_reads=service_group_reads())
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
