@@ -102,9 +102,11 @@ function Wait-DevicesOne([int]$Not, [int]$Limit) {
     Write-Host "devices processes: $($p -join ', ')"
     return 0
 }
-# Killed six times in a row: each time one new process, after a wait that doubles from 1 s; after the sixth the core
-# gives up and `hiro status` says so
+# Killed six times in a row: each time one new process, after a wait that doubles from 1 s; after the sixth it is down:
+# `hiro status` says so, no devices process runs before its next try, and the owner is told (the core.part_state
+# story). As checks.sh's devices_killed_six: the core never gives a part up, and no longer says "gave up after"
 function Test-DevicesKilledSix {
+    $since = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     for ($i = 1; $i -le 6; $i++) {
         $p = Wait-DevicesOne 0 60
         if (-not $p) { Write-Host "no single devices process before kill $i"; return $false }
@@ -115,13 +117,23 @@ function Test-DevicesKilledSix {
         if (-not $new) { Write-Host "no single new devices process after kill $i"; return $false }
         Write-Host "  started again: $new"
     }
-    $deadline = (Get-Date).AddSeconds(60)
+    $deadline = (Get-Date).AddSeconds(30)
+    $down = $false
     do {
         $r = Invoke-Hiro 'status'
-        if ($r.Words -match 'gave up after') { return (@(Get-DevicesPids).Count -eq 0) }
+        if ($r.Words -match 'devices down') { $down = $true; break }
         Start-Sleep 2
     } while ((Get-Date) -lt $deadline)
-    Write-Host 'hiro status never said it gave up'
+    if (-not $down) { Write-Host 'hiro status never said the devices part is down'; return $false }
+    $left = @(Get-DevicesPids)
+    if ($left.Count -ne 0) { Write-Host "a devices process runs while it is down: $($left -join ', ')"; return $false }
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $r = Invoke-Hiro "logs stories --since $since --name core.part_state --json"
+        if ($r.Words -match '"name": *"core\.part_state"') { return $true }
+        Start-Sleep 2
+    } while ((Get-Date) -lt $deadline)
+    Write-Host "the owner wasn't told: no part-state story"
     return $false
 }
 $script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
@@ -326,7 +338,7 @@ Test-Check 'the three AI uses kept after the start' 60 { Test-UsesKept 'lab:one'
 Test-Check 'the databases in WAL' 60 { Invoke-State wal } | Out-Null
 
 Set-Group 'A part that keeps stopping'
-Test-Check 'devices killed six times: restarted, then given up' 300 { Test-DevicesKilledSix } | Out-Null
+Test-Check 'devices killed six times: restarted, then down and the owner told' 300 { Test-DevicesKilledSix } | Out-Null
 Test-Check 'devices back after a restart of Hiro' 300 {
     (Stop-Core | Select-Object -Last 1) -and (Start-Core) -and ((Wait-DevicesOne 0 60) -ne 0)
 } | Out-Null
