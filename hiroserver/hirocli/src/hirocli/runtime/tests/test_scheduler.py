@@ -324,6 +324,32 @@ def test_a_job_its_part_skips_is_removed_with_a_warning(ws: Path, caplog: pytest
     assert any(r.levelno == logging.WARNING and "skipped" in r.getMessage() for r in caplog.records)
 
 
+def test_a_stop_while_a_job_ends_waits_for_its_ending_and_the_owner_is_still_told(
+    ws: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The lab's race (Ground B): a stop cancelled a job in the middle of its ending, after its table change, and
+    its warning and the owner's notice were lost. A job in its handler is still cut off; one ending finishes."""
+    caplog.set_level(logging.INFO, logger="SCHEDULER")
+    wake_ups.set_job(ws, "knowledge", "import:2", utc_now() - timedelta(seconds=5), what="Import recipes")
+    telling, told = asyncio.Event(), asyncio.Event()
+
+    async def handler(_run: JobRun) -> None:
+        raise JobFailed("The embedding model is not downloaded")
+
+    async def tell(_registration: Registration, _job: Job, _error: str) -> None:
+        telling.set()
+        await asyncio.sleep(0.3)  # the owner's notice takes a moment: the stop arrives meanwhile
+        told.set()
+
+    async def body(s: Scheduler) -> None:
+        s.on_gave_up(tell)
+        await asyncio.wait_for(telling.wait(), 5)
+
+    asyncio.run(_with_scheduler(ws, {"knowledge": handler}, body, allowed=1, ending=KEPT, tell_owner=True))
+    assert told.is_set()
+    assert any(r.levelno == logging.WARNING and "kept as failed" in r.getMessage() for r in caplog.records)
+
+
 def test_a_job_never_given_up_keeps_trying_and_the_owner_is_told_once(ws: Path) -> None:
     wake_ups.set_job(ws, "reminders", "due:9", utc_now() - timedelta(seconds=5), what="Remind Michel")
     told: list[tuple[str, str, str]] = []

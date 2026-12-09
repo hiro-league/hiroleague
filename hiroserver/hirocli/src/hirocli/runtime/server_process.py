@@ -233,6 +233,27 @@ async def _knowledge_manager(ctx: ServerContext, credential_store: Any) -> Any:
     return await asyncio.to_thread(KnowledgeManager, ctx, credential_store=credential_store)
 
 
+def _register_knowledge_jobs(scheduler: Any, knowledge_manager: Any) -> None:
+    """Knowledge's two parts on the job table: an import held as a job while it runs, resumed when a stop cut it off;
+    a local model's download the owner asked for. Both safe to run again: an import skips the files already ready, a
+    download keeps its cache.
+
+    A fix (the lab, Ground B): with knowledge hidden there is no stack (None), and registering its handlers crashed
+    every start. Hidden, nothing is registered: a knowledge job already on the table stays there (the runner's one
+    "no part answers" warning) and goes on when knowledge is shown again, so an import a stop cut off isn't lost."""
+    if knowledge_manager is None:
+        return
+    from hirocli.runtime.scheduler import KEPT
+    from hirocli.services.knowledge import service as knowledge_service
+
+    scheduler.register(knowledge_service.IMPORT_PART, knowledge_manager.run_import, label="Knowledge imports",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.import_details)
+    scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
+                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
+                       describe=knowledge_service.download_details)
+
+
 async def _main(
     foreground: bool = False,
     workspace_path: Path | None = None,
@@ -436,16 +457,7 @@ async def _main(
 
     scheduler.register(missed_messages.PART, agent_manager.missed.run_job, label="Missed messages", allowed=5,
                        ending=KEPT, describe=missed_messages.describe)
-    # Knowledge: an import held as a job while it runs, resumed when a stop cut it off; a local model's download the
-    # owner asked for. Both safe to run again: an import skips the files already ready, a download keeps its cache
-    from hirocli.services.knowledge import service as knowledge_service
-
-    scheduler.register(knowledge_service.IMPORT_PART, knowledge_manager.run_import, label="Knowledge imports",
-                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
-                       describe=knowledge_service.import_details)
-    scheduler.register(knowledge_service.DOWNLOAD_PART, knowledge_manager.run_download, label="Model downloads",
-                       allowed=3, ending=KEPT, tell_owner=True, may_run_again=True,
-                       describe=knowledge_service.download_details)
+    _register_knowledge_jobs(scheduler, knowledge_manager)
     # The outbox: one job per channel sends again what waits for it; it never gives up while a message waits, and a
     # round is safe to run again (each place is taken once). Before any send line opens, the messages a stop left
     # handed over are settled.
