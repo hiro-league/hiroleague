@@ -44,8 +44,7 @@ export type CustomFieldKey =
   | 'featureSwitches'
   // mockup: Hiro Row 1 - Mind B, phase 1
   | 'initiationMock'
-  | 'initiationPromptMock'
-  | 'memoryExtractionMock'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
+  | 'initiationPromptMock'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }

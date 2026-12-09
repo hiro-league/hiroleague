@@ -637,6 +637,18 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
         return int(row[0])
 
 
+def chat_user_of(workspace_path: Path, person_id: str, *, owner: bool) -> int | None:
+    """The chat user a person has, None when they never talked to Hiro: a read, which makes and claims nothing
+    (:func:`chat_user_id` does). ``owner`` is for the first owner: while the seeded user is nobody's, it is theirs."""
+    ensure_data_db(workspace_path)
+    with opened(str(data_db_path(workspace_path))) as conn:
+        row = conn.execute("SELECT id FROM users WHERE person_id = ?", (person_id,)).fetchone() if person_id else None
+        if row is None and (owner or not person_id):
+            row = conn.execute("SELECT id FROM users WHERE name = ? AND person_id = ''",
+                               (_DEFAULT_USER_NAME,)).fetchone()
+        return int(row[0]) if row else None
+
+
 def person_of_chat_user(workspace_path: Path, user_id: int) -> str:
     """The person a chat user is, "" when it is nobody's yet (the seeded user before its owner talks)."""
     ensure_data_db(workspace_path)

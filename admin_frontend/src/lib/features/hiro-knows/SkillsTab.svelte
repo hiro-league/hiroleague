@@ -15,9 +15,9 @@
   import { day } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
   import { ASK_END_LABEL } from './hiro-knows-mock';
-  import type { HiroKnowsTabs } from './hiro-knows-tabs.svelte';
+  import type { SkillsMock } from './skills-mock.svelte';
 
-  let { c }: { c: HiroKnowsTabs } = $props();
+  let { c }: { c: SkillsMock } = $props();
 
   const END_VARIANT = { open: 'warning', answered: 'secondary', refused: 'outline' } as const;
 </script>

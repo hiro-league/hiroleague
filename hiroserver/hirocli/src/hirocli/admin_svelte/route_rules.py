@@ -96,6 +96,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/knowledge/graph/episodes", "memories", action=SEE),
     R("/api/knowledge/graph/chunks-detail", "memories", action=SEE),
     R("/api/knowledge/graph/search-chunks", "memories", action=SEE),
+    # What Hiro knows about a person, read and corrected (Hiro Row 1 - Mind B): the Memories page's
+    R("/api/person-memory", "memories"),
     R("/api/memory/list", "memories"),
     R("/api/memory/delete", "memories"),
     R("/api/memory/clear-group", "memories"),

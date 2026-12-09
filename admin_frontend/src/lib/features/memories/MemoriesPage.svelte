@@ -15,17 +15,20 @@
   import type { MemoriesTabPreference } from '$lib/preferences/keys';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { adminMemorySource } from './state/memory-source';
-  // mockup: the Mind B tabs (Hiro Row 1 - Mind B, phase 1), on mock data
+  // What Hiro knows about a person (Hiro Row 1 - Mind B): About you and short-term memory, from the core
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import OptionChips from '$kit/ui/option-chips.svelte';
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
   import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
   import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
   import ShortTermTab from '$lib/features/hiro-knows/ShortTermTab.svelte';
+  // mockup: the Skills tab, on mock data
+  import MockupBadge from '$kit/ui/mockup-badge.svelte';
+  import { SkillsMock } from '$lib/features/hiro-knows/skills-mock.svelte';
   import SkillsTab from '$lib/features/hiro-knows/SkillsTab.svelte';
 
   const knows = new HiroKnowsTabs();
-  const MOCK_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term', 'skills'];
+  const skills = new SkillsMock();
+  const PERSON_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term'];
 
   // The memories table and the entity graph are the UI kit's pieces (kit memory/), fed by the admin's
   // data source: its own API calls for the selected workspace, and the knowledge events stream for live
@@ -56,9 +59,9 @@
       ariaControls: MEMORIES_A11Y.memoriesPanel
     },
     { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
-    // mockup
     { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
     { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
+    // mockup
     { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
   ];
 </script>
@@ -79,9 +82,19 @@
       }}
     />
     {/snippet}
-    {#if MOCK_TABS.includes(tabPrefs.activeTab)}
+    {#if PERSON_TABS.includes(tabPrefs.activeTab)}
       <FilterBar class="items-center">
-        <OptionChips label="Person" value={knows.person} options={knows.people.map((p) => ({ id: p.id, label: p.name }))} onchange={(v) => (knows.person = v)} />
+        <OptionChips
+          label="Person"
+          value={knows.person}
+          options={(knows.people.data?.people ?? []).map((p) => ({ id: p.person_id, label: p.name }))}
+          onchange={(v) => (knows.picked = v)}
+        />
+      </FilterBar>
+    {:else if tabPrefs.activeTab === 'skills'}
+      <!-- mockup -->
+      <FilterBar class="items-center">
+        <OptionChips label="Person" value={skills.person} options={skills.people.map((p) => ({ id: p.id, label: p.name }))} onchange={(v) => (skills.person = v)} />
         <MockupBadge />
       </FilterBar>
     {/if}
@@ -104,6 +117,6 @@
   {:else if tabPrefs.activeTab === 'short-term'}
     <ShortTermTab c={knows} />
   {:else if tabPrefs.activeTab === 'skills'}
-    <SkillsTab c={knows} />
+    <SkillsTab c={skills} />
   {/if}
 </section>
