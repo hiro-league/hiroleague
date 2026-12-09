@@ -671,6 +671,13 @@ class ServiceLogs:
         try:
             folder = resolve_log_dir(ws.path, load_config(ws.path))
             folder.mkdir(parents=True, exist_ok=True)
+            # Today's file made here, so it is given too: the log opens it only at its first line, as root. A fix
+            # (Ground B, phase 13): a root-owned install-<day>.jsonl stayed in the core's account's data.
+            from datetime import datetime
+
+            from hiro_commons.logging_foundation.daily import file_name
+
+            (folder / file_name(INSTALL_LOG, datetime.now().astimezone().date())).touch()
             _give_to_owner(folder, ws.path)  # before the first line: the service is starting and opens its own file
             # Off the terminal from here. Fix: each step was said twice there, as its log line and as its step line.
             (self.start or Logger.start)(folder, name=INSTALL_LOG, service="cli", console=False)

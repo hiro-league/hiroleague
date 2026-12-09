@@ -120,7 +120,9 @@ def check_user_can_run(user: ServiceUser, exe: str) -> None:
     try:
         result = subprocess.run(  # noqa: S603 — sudo by its full path, fixed arguments
             ["/usr/bin/sudo", "-u", user.name, "--", exe, "--help"],
-            capture_output=True, text=True, timeout=_RUN_CHECK_TIMEOUT_S, check=False,
+            # From /: a fix (Ground B, phase 13): the check ran in the installing person's folder, which the core's
+            # account can't read, and the Mac's getcwd() refused it ("Permission denied", both lab Macs)
+            cwd="/", capture_output=True, text=True, timeout=_RUN_CHECK_TIMEOUT_S, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ServiceError(f"Could not run {exe} as {user.name}: {exc}") from exc

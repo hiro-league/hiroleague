@@ -160,3 +160,20 @@ def test_status_counts_restarts_from_launchd_runs(mac, monkeypatch) -> None:
     result = service_tools.ServiceStatusTool().execute()
     assert (result.running, result.main_pid, result.restarts, result.user) == (True, 812, 2, "michel")
     assert result.at_boot is True
+
+
+def test_the_run_check_runs_from_the_root_folder(monkeypatch) -> None:
+    """Fixed (Ground B, phase 13): `hiro --help` as the core's account ran in the installing person's folder, which
+    that account can't read, and the Mac's getcwd() refused it."""
+    import subprocess
+
+    seen: dict = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(cmd=cmd, **kwargs)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ms.subprocess, "run", fake_run)
+    ms.check_user_can_run(ServiceUser(name="hiro", uid=401, gid=401, group="hiro", home=Path("/x")), "/opt/h/current/bin/hiro")
+    assert seen["cwd"] == "/"
+    assert seen["cmd"][:4] == ["/usr/bin/sudo", "-u", "hiro", "--"]

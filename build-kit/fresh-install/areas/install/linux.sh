@@ -85,7 +85,7 @@ app_writes_refused() {  # as the app's account: no write in the core's program, 
   local ws f bad=0
   ws="$(state workspace)" || return 1
   for f in /opt/hiroleague/releases /opt/hiroleague/data "$ws" /opt/hiroleague/channels /opt/hiroleague/caddy; do
-    [ -d "$f" ] || { echo "no folder $f"; bad=1; continue; }
+    sudo test -d "$f" || { echo "no folder $f"; bad=1; continue; }  # root looks: the workspace is the hiro group's
     if sudo -u "$APP" touch "$f/.lab-app-write" 2>&1; then
       echo "WROTE in $f"; rm -f "$f/.lab-app-write"; bad=1
     else

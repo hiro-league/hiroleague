@@ -52,3 +52,39 @@ def test_current_and_next_keep_their_releases(tmp_path) -> None:
     assert gone == []  # the newest three, and the two in use, are all there is
     rel.switch_current(lay, lay.releases_dir / "20261105T000000Z")
     assert os.readlink(lay.current).endswith("20261105T000000Z")
+
+
+def test_the_core_s_packages_are_copied_into_the_release(tmp_path, monkeypatch) -> None:
+    """Fixed (Ground B, phase 13): the release named the installing person's packages folder, which the core's account
+    can't read, so the core's install of WhatsApp from it failed. They are copied into the release, root's, and the
+    core is installed from the copy."""
+    import subprocess
+
+    given = tmp_path / "person" / "packages"
+    given.mkdir(parents=True)
+    (given / "VERSION").write_text("0.3.23\n")
+    (given / "hiro-constraints.txt").write_text("")
+    wheel = given / "hiroleague-0.3.23-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    lay = rel.Layout(home=tmp_path / "home", data_dir=tmp_path / "home" / "data", system="linux")
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        seen.append([str(c) for c in cmd])
+        if "tool" in cmd:
+            exe = lay.releases_dir / "r1" / "bin" / "hiro"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_text("")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(rel, "find_uv", lambda home, system: "/usr/bin/uv")
+    monkeypatch.setattr(rel.subprocess, "run", fake_run)
+    monkeypatch.setattr(rel, "python_home_of", lambda release: lay.python_dir)
+
+    rel.install_release(lay, str(wheel), release_id="r1")
+
+    copied = lay.releases_dir / "r1" / "packages"
+    assert (copied / wheel.name).is_file() and (copied / "VERSION").is_file()
+    install = seen[0]
+    assert install[-1] == str(copied / wheel.name)
+    assert install[install.index("--find-links") + 1] == str(copied)

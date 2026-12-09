@@ -53,6 +53,12 @@ def runs_as_root() -> bool:
     return geteuid is not None and geteuid() == 0
 
 
+def may_write_log(folder: Path) -> bool:
+    """This account may make its command's log in ``folder`` (or the folder itself, when there is none yet)."""
+    there = folder if folder.exists() else folder.parent
+    return os.access(there, os.W_OK)
+
+
 @app.callback(invoke_without_command=True)
 def _cli_init(ctx: typer.Context) -> None:
     utf8_streams()
@@ -81,7 +87,12 @@ def _cli_init(ctx: typer.Context) -> None:
         Logger.set_level(config.log_level)
         if config.module_log_levels:
             Logger.set_module_levels(config.module_log_levels)
-        Logger.start(resolve_log_dir(Path(entry.path), config), name="cli", service="cli")
+        folder = resolve_log_dir(Path(entry.path), config)
+        if not may_write_log(folder):
+            # A fix (Ground B, phase 13): a person in the hiro group reads the core's workspace but may not write its
+            # logs; every command printed a "Logging error" traceback. Their commands log on the console only.
+            return
+        Logger.start(folder, name="cli", service="cli")
     except Exception as exc:
         Logger.get("CLI").debug("No workspace log for this command (no workspace yet?)", error=str(exc))
 

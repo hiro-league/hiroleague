@@ -113,6 +113,16 @@ people_has() {
   echo "$out" | tr -s ' \n' ' ' | grep -q "$1"
 }
 people_lacks() { ! people_has "$1"; }
+# The same, by the core's own program as its account: with the core stopped, its databases are read that way too (the
+# hiro group reads the files, but SQLite writes as it opens them)
+people_has_as_core() {
+  local out
+  out="$(as_core people list 2>&1)"
+  echo "$out"
+  echo "$out" | tr -s ' 
+' ' ' | grep -q "$1"
+}
+people_lacks_as_core() { ! people_has_as_core "$1"; }
 
 # devices_pids: the devices part's processes the core started (a process whose parent is another of them is its
 # child: a launcher's)
@@ -148,7 +158,8 @@ devices_killed_six() {
     pid="$(devices_one "" 60)" || { echo "no single devices process before kill $i"; return 1; }
     echo "kill $i: devices process $pid"
     # Its whole process group: the core starts each part in a session of its own
-    kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" || return 1
+    # As root: the part is the core's account's (Ground B, phase 13), and the person may not signal it
+    sudo kill -9 -- "-$pid" 2>/dev/null || sudo kill -9 "$pid" || return 1
     [ $i = 6 ] && break
     new="$(devices_one "$pid" $((2 ** (i - 1) + 30)))" || { echo "no single new devices process after kill $i"; return 1; }
     echo "  started again: $new"
@@ -177,7 +188,7 @@ devices_back() { core_stop && core_start && devices_one "" 60 && hiro status; }
 
 export -f signed_in as_core core_py state core_ready through_core by_itself refused_through_core refused_by_itself \
   set_use set_use_as_core uses_kept \
-  people_has people_lacks devices_pids devices_one devices_killed_six devices_back
+  people_has people_lacks people_has_as_core people_lacks_as_core devices_pids devices_one devices_killed_six devices_back
 
 # other_account <words to see>: an account outside the hiro group runs the core's own program (readable by every
 # account): its `hiro people add` is refused in words, exit non-zero, nothing written. A throwaway account of this
@@ -338,9 +349,9 @@ shared_checks() {
   # The stopped core's data is written by its own account (the design's "Work on the stopped core's data"): the
   # person's hiro, in the hiro group, only reads it
   step "people add, core stopped" ok "" 120 by_itself as_core people add LabStopped --role adult
-  check "the person is there, core stopped" 60 people_has LabStopped
+  check "the person is there, core stopped" 60 people_has_as_core LabStopped
   step "people remove, core stopped" ok "" 120 by_itself as_core people remove LabStopped
-  check "the person is gone, core stopped" 60 people_lacks LabStopped
+  check "the person is gone, core stopped" 60 people_lacks_as_core LabStopped
   step "device revoke refused, core stopped" ok "" 120 refused_by_itself "Device not found" \
     as_core device revoke lab-no-such-device
   step "channel enable, core stopped" ok "" 120 by_itself as_core channel enable devices

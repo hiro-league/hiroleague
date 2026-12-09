@@ -291,6 +291,8 @@ def install_release(lay: Layout, source: str, release_id: str | None = None) -> 
             source = str(checkout_package(Path(source)))
             args += _checkout_args(uv, Path(source), release)
         elif (packages := core_packages.folder_of_wheel(Path(source))) is not None:
+            if not lay.windows:
+                packages, source = _packages_in_release(packages, Path(source), release, lay.system)
             args += core_packages.install_args(packages)
         # Its output goes to this terminal: a first install takes minutes, and the person watches it.
         with _readable_by_all(lay.system):
@@ -320,6 +322,18 @@ def install_release(lay: Layout, source: str, release_id: str | None = None) -> 
             raise
         raise ServiceError(f"Installing Hiro League for the service failed: {exc}") from exc
     return exe
+
+
+def _packages_in_release(packages: Path, wheel: Path, release: Path, system: str) -> tuple[Path, str]:
+    """Linux and the Mac: the core's packages copied into the release (root's, readable by all), and the wheel to
+    install from there. The release records where it came from, and the core installs a channel of the same release
+    from that folder (core_packages.installed_from), as its own account. A fix (Ground B, phase 13): the folder was the
+    installing person's, which the core's account can't read, so WhatsApp's install failed ("Permission denied: ...
+    /VERSION"). Simone's deploy does the same (deploy/hiro-release)."""
+    copied = release / "packages"
+    with _readable_by_all(system):
+        shutil.copytree(packages, copied, symlinks=False)
+    return copied, str(copied / wheel.name)
 
 
 def _python_readable(python_home: Path, lay: Layout) -> bool:
