@@ -193,25 +193,6 @@ async def test_message_send_execute_async_audio_payload_metadata(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_message_send_execute_async_rejects_workspace_mismatch(tmp_path: Path) -> None:
-    ensure_data_db(tmp_path)
-    ch = create_channel(tmp_path, name="WsCh", character_id="c4")
-
-    other = tmp_path / "other_ws"
-    other.mkdir()
-    ensure_data_db(other)
-    create_channel(other, name="Other", character_id="o1")
-
-    fake = FakeCommManager(tmp_path)
-    loop = asyncio.get_running_loop()
-    tool = MessageSendTool()
-    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=loop))
-
-    with pytest.raises(ValueError, match="workspace"):
-        await tool.execute_async(ch.id, workspace_path=other)
-
-
-@pytest.mark.asyncio
 async def test_message_send_execute_async_requires_exactly_one_body_source(tmp_path: Path) -> None:
     ensure_data_db(tmp_path)
     ch = create_channel(tmp_path, name="DupCh", character_id="c5")

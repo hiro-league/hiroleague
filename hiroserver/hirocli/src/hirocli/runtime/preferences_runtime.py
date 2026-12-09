@@ -17,7 +17,7 @@ from threading import RLock
 from typing import Any, TypeVar, get_args, get_origin
 
 from hiro_commons.log import Logger
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
 from hirocli.domain.preferences import (
@@ -32,7 +32,7 @@ from hirocli.domain.preferences import (
 )
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.workspace_server_client import STARTING_CORE_WAIT_S, core_runs_elsewhere
-from hirocli.domain.preferences.io import check_embedder_transition
+from hirocli.domain.preferences.io import check_embedder_transition, validated_preferences
 
 log = Logger.get("PREFERENCES")
 
@@ -131,10 +131,7 @@ class WorkspacePreferencesRuntime:
         data["version"] = WorkspacePreferences().version
         for path, value in cleaned.items():
             _set_path(data, path, value)
-        try:
-            updated = WorkspacePreferences.model_validate(data)
-        except ValidationError:
-            raise
+        updated = validated_preferences(data, error=PreferencePathError)
         _validate_knowledge_embedding_transition(self._workspace_path, previous, updated, cleaned)
         return previous, updated
 
@@ -147,7 +144,7 @@ class WorkspacePreferencesRuntime:
             previous = self._current.model_copy(deep=True)
             draft = previous.model_copy(deep=True)
             answer = edit(draft)
-            updated = WorkspacePreferences.model_validate(draft.model_dump(mode="python"))
+            updated = validated_preferences(draft.model_dump(mode="python"), error=PreferencePathError)
             if updated == previous:
                 return answer  # nothing changed: nothing written
             check_embedder_transition(self._workspace_path, previous, updated, error=PreferencePathError)
@@ -176,7 +173,7 @@ class _CoreHoldsThem(WorkspacePreferencesRuntime):
             draft = before.model_copy(deep=True)
             answer = edit(draft)
             # Checked here first, so a change the core would refuse fails in the same words, sending nothing.
-            updated = WorkspacePreferences.model_validate(draft.model_dump(mode="python"))
+            updated = validated_preferences(draft.model_dump(mode="python"), error=PreferencePathError)
             check_embedder_transition(self._workspace_path, before, updated, error=PreferencePathError)
             edits = edits_between(before, updated)
         if edits:

@@ -156,19 +156,18 @@ def test_a_database_still_open_keeps_the_copy_whole(tmp_path, monkeypatch):
     assert _providers() == PROVIDERS
 
 
-def test_a_workspace_read_during_the_copy_does_not_stop_it(tmp_path, monkeypatch):
-    # Dec 8, 2026: env2's start stopped twice at the core's copy (WinError 183). The core's workspace is in the
-    # machine's registry, and a `hiro status` read between set_aside and the core's copy made core/default again,
-    # empty (hirocli's reads made a missing workspace's folder), so the copy's mkdir found it there.
+def test_a_folder_a_reader_made_again_after_it_was_set_aside_doesnt_stop_the_copy(tmp_path, monkeypatch):
+    # The admin's workspace list (or `hiro status`) made the core's folder again, empty, once the copy had set it aside:
+    # the copy stopped on "file exists".
     _place(tmp_path, monkeypatch)
     set_aside = hw.set_aside
 
-    def then_read(folders, wait_s):
+    def and_made_again(folders, wait_s):
         moved = set_aside(folders, wait_s)
-        _core().mkdir()  # what load_state does to a registered workspace that isn't there
+        _core().mkdir(parents=True)
         return moved
 
-    monkeypatch.setattr(hw, "set_aside", then_read)
-    hw.refresh_data(1)
-    assert (_core() / "db" / "workspace.db").exists() and (_core() / "config.json").exists()
-    assert not hw.copy_unfinished(1) and not list(hw.data_dir(1).rglob("*.old"))
+    monkeypatch.setattr(hw, "set_aside", and_made_again)
+    _switch("AI")
+    assert _providers() == PROVIDERS and not hw.copy_unfinished(1)
+

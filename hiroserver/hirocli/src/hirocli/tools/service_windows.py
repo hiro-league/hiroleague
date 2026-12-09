@@ -143,6 +143,8 @@ def install(
     created = ws.write_secrets_file(secrets, ws.env_file_content(name))
     lock_file(secrets, service_id=name)
     start_service(name)
+    # Once the service runs the new release: the old ones go, past the newest three (a fix: none was ever removed)
+    ws.prune_releases(lay, current=exe.parent.parent)
     log.info("✅ HiroLeague service installed and started — HiroServer · service", service=name, home=str(lay.home))
     return ServiceInstallResult(
         service=name,

@@ -15,9 +15,11 @@ install gave it. The steps, each recorded on the install's row before it is take
 5. **Going back** (no answer): the service stops, the data is put back from the copy taken at the stop (old release's
    ``predeploy restore``), ``current`` points at the old release, the service starts.
 
-A core that restarts in the middle goes on at its start (:func:`resume`): before the switch it drops the new
-release; from the switch on it goes back. Going back can be repeated from any recorded step; one that fails leaves
-the install ``failed`` with its words, never a loop.
+While it runs, the upgrade is held as a job of the job table (Ground B phase 10, ``domain/held_jobs.py``), holding
+which install. A core that stops in the middle finds it at its start, cut off, and the job's handler
+(:func:`run_job`) finishes it from the install row's step: before the switch it drops the new release; from the
+switch on it goes back. Going back can be repeated from any recorded step; one that fails leaves the install
+``failed`` with its words, and the job failed for the owner, never a loop.
 
 ``predeploy`` and ``health`` come from each release's own manifest (kept in its folder), so the old release puts
 its own data back even when the new one can't start.
@@ -25,11 +27,13 @@ its own data back even when the new one can't start.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,10 +46,13 @@ from hiro_commons.versions import order as version_order
 from hiro_commons.versions import without_handed
 
 from .. import __version__
-from ..domain import approvals, installs
+from ..domain import approvals, held_jobs, installs
 from ..domain.config import load_config
 from ..domain.hiro_home import AppFolder, app_folder
 from ..domain.install_consent import sheet
+from ..domain.jobs_view import JobDetails
+from ..domain.wake_ups import Job
+from ..runtime.scheduler import JobFailed, JobRun
 from ..domain.packages import (
     BAD_MANIFEST,
     CORE_VERSION,
@@ -68,6 +75,9 @@ GOING_BACK = "going back to the version before"
 BEFORE_THE_SWITCH = (UNPACKING, TRYING)
 # The steps a page shows, in order (going back is the exception, not a step)
 STEPS_IN_ORDER = (UNPACKING, TRYING, SWITCHING, CHECKING)
+
+# The job table's part for an upgrade while it runs; its key is the install's
+PART = "upgrade"
 
 KEEP_RELEASES = 3
 HEALTH_MARGIN_S = 90.0
@@ -272,8 +282,6 @@ def new_asks(workspace_path: Path, row: installs.Install, manifest: Manifest, be
 
 def upgrade(workspace_path: Path, key: str, package_id: str, allowed: list[str] | None = None) -> Outcome:
     """Upgrade an installed app to the stored package. Its story is the caller's (``core.extension_upgrade``)."""
-    from .. import app_system
-
     row = installs.get_install(workspace_path, key)
     if row is None:
         raise PackageRefused(NAME_TAKEN, f"“{key}” isn't installed by the core.")
@@ -286,6 +294,19 @@ def upgrade(workspace_path: Path, key: str, package_id: str, allowed: list[str] 
     asks = new_asks(workspace_path, row, manifest, release_manifest(old))
     result = Outcome(key, row.title, row.version, manifest.version, "", "", asks)
     story.retitle(f"{row.title} {row.version} → {manifest.version}")
+    # Held as a job while it runs: a stop in the middle is finished by its handler at the next start
+    with held_jobs.held(workspace_path, PART, key, what=f"Upgrade {row.title} {row.version} → {manifest.version}",
+                        data={"install": key, "to": manifest.version}):
+        return _upgrade(workspace_path, row, package_id, package, manifest, folder, old, old_manifest, result,
+                        allowed)
+
+
+def _upgrade(workspace_path: Path, row: installs.Install, package_id: str, package, manifest: Manifest,
+             folder: AppFolder, old: Path, old_manifest: Manifest, result: Outcome,
+             allowed: list[str] | None) -> Outcome:
+    from .. import app_system
+
+    key = row.key
     first = stamp()
 
     installs.set_upgrade(workspace_path, key, step=UNPACKING, to=manifest.version, stamp=first)
@@ -391,19 +412,44 @@ def prune(folder: AppFolder, *, current: str, previous: str) -> list[str]:
     return gone
 
 
-def resume(workspace_path: Path) -> list[str]:
-    """At the core's start: an upgrade a restart cut off goes on. Before the switch, the new release is dropped (the
-    app never stopped); from the switch on, it goes back. Returns what it did, per app."""
-    done = []
-    for row in installs.list_installs(workspace_path):
-        if row.state != installs.UPGRADING:
-            continue
-        if row.step in BEFORE_THE_SWITCH:
-            _drop_release(app_folder(row.key, Path(row.home)), row.upgrade_to, keep=row.version)
-            installs.end_upgrade(workspace_path, row.key)
-            log.warning(f"⚠️ Upgrade cut off by a restart — {row.title} stays on {row.version} (it never stopped)",
-                        key=row.key)
-            done.append(f"{row.key}: stays on {row.version}")
-        else:
-            done.append(f"{row.key}: {go_back(workspace_path, row.key)}")
-    return done
+def finish_cut_off(workspace_path: Path, key: str) -> str:
+    """An upgrade a stop cut off, finished from its install row's step: before the switch, the new release is dropped
+    (the app never stopped); from the switch on, it goes back. Returns the words; "failed: ..." when it couldn't go
+    back, and "" when the install has no upgrade left to finish."""
+    row = installs.get_install(workspace_path, key)
+    if row is None or row.state != installs.UPGRADING:
+        return ""
+    if row.step in BEFORE_THE_SWITCH:
+        _drop_release(app_folder(row.key, Path(row.home)), row.upgrade_to, keep=row.version)
+        installs.end_upgrade(workspace_path, row.key)
+        log.warning(f"⚠️ Upgrade cut off by a stop — {row.title} stays on {row.version} (it never stopped)",
+                    key=row.key)
+        return f"{row.title} stays on {row.version}: the upgrade was cut off before the switch."
+    return go_back(workspace_path, row.key)
+
+
+async def run_job(workspace_path: Path, run: JobRun) -> None:
+    """The runner's call for an upgrade job, which only runs when a stop cut its upgrade off (or the upgrade failed
+    with an error nobody expected): it finishes it, or fails with the words of an install left failed."""
+    words = await asyncio.to_thread(finish_cut_off, workspace_path, run.purpose)
+    if words:
+        log.info(f"Upgrade finished by its job — {words}", key=run.purpose)
+    if words.startswith("failed: "):
+        raise JobFailed(words.removeprefix("failed: "))
+    row = await asyncio.to_thread(installs.get_install, workspace_path, run.purpose)
+    if row is not None and row.state == installs.FAILED and not words:
+        raise JobFailed(row.step or f"{row.title} is left failed: remove it, then install it again.")
+
+
+def describe(workspace_path: Path) -> Callable[[Job], JobDetails]:
+    """How the Background work page shows an upgrade's job: the app, its versions and the step it reached."""
+
+    def details(job: Job) -> JobDetails:
+        row = installs.get_install(workspace_path, job.purpose)
+        if row is None:
+            return JobDetails([("App", job.purpose)], "/extensions")
+        to = row.upgrade_to or str(job.data.get("to") or "")
+        return JobDetails([("App", row.title), ("Upgrade", f"{row.version} → {to}"),
+                           ("Step", row.step or row.state)], "/extensions")
+
+    return details

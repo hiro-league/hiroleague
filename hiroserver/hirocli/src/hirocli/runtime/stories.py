@@ -3,7 +3,7 @@
 A story is listed only when its feature names it (`story.named`), and only with a declared name; the apps declare
 theirs in `Extension(stories=...)`, the core here. Importing this module declares them in the process.
 
-    with stories.started(stories.MEMORY_SWEEP, "memory.sweep", area="AGENT"):
+    with stories.started(stories.KNOWLEDGE_INGEST, "knowledge.ingest", area="KNOWLEDGE"):
         ...
 """
 
@@ -18,7 +18,6 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.logging_foundation.story import Declared
 
 CHAT_TURN = Declared("core.chat_turn", "conversation", "Chat turn")
-MEMORY_SWEEP = Declared("core.memory_sweep", "round", "Memory sweep")
 KNOWLEDGE_INGEST = Declared("core.knowledge_ingest", "job", "Knowledge ingest")
 GRAPH_INGEST = Declared("core.graph_ingest", "job", "Knowledge graph ingest")
 TRY_PROFILE = Declared("core.try_profile", "action", "Try an AI profile")
@@ -48,14 +47,15 @@ GATE_REVIEW = Declared("core.gate_review", "round", "Held messages reviewed")
 # Ground B, phase 6: a part of the core went down or is back, told to the owner, titled with the part and its state
 # ("The devices channel is down, trying every 60 s")
 PART_STATE = Declared("core.part_state", "event", "A part's state")
-# Ground B, phase 6: a channel ready to send again takes the replies that waited for it, titled with how many went
-# ("3 replies sent again on whatsapp"); none when nothing waits
-REPLIES_SENT_AGAIN = Declared("core.replies_sent_again", "round", "Replies sent again")
+# Ground B, phase 10: the outbox's rounds: a channel's waiting messages sent again, titled with what came of them
+# ("3 messages sent again on whatsapp, 1 unsure"), and at start the ones a stop left handed over, settled ("2 messages
+# settled at start: 1 unsure, 1 waiting again"); none when nothing is due
+OUTBOX_ROUND = Declared("core.outbox_round", "round", "Messages sent again")
 
-STORIES = (CHAT_TURN, MEMORY_SWEEP, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
+STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
-           REPLIES_SENT_AGAIN)
+           OUTBOX_ROUND)
 story.declare(*STORIES)
 
 

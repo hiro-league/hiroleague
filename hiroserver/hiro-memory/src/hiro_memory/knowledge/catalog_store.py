@@ -88,9 +88,12 @@ class CatalogStore:
         self,
         *,
         live_tokens: set[str] | None = None,
+        resumable: set[str] | None = None,
     ) -> None:
-        """Mark abandoned running jobs failed; skip jobs owned by live processes."""
+        """Mark abandoned running jobs failed; skip jobs owned by live processes, and the ``resumable`` ones (the
+        jobs its caller resumes itself: the core's imports, held in its job table)."""
         active_tokens = set(live_tokens or ())
+        resumed = set(resumable or ())
         now = utc_now_iso()
         abandoned_paths: set[str] = set()
         recovered_jobs = 0
@@ -103,6 +106,8 @@ class CatalogStore:
                 """
             ).fetchall()
             for row in running:
+                if str(row["id"]) in resumed:
+                    continue
                 owner_token = row["owner_token"]
                 if owner_token and str(owner_token) in active_tokens:
                     continue

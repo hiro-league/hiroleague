@@ -3,6 +3,7 @@ r"""hiro-work deploy: the deploy (hiro-docs standards/workflow.md, "The deploy")
 One run, started when Michel says, ships everything committed since the last one:
 
     hiro-work deploy [repo ...] [--dry-run]
+    hiro-work deploy <app> ... --rebuild [--dry-run]
     hiro-work deploy --stop [--force]
 
 1. The plan: for each repo, what GitHub lacks (origin's branch..dev/main) and what live lacks (what runs..dev/main),
@@ -34,6 +35,14 @@ One run, started when Michel says, ships everything committed since the last one
 6. Verify each (it answers; no new errors in its log since its deploy started), then one report, and one release
    event per release (CodeHiro's Releases), marked failed unless it went live.
 7. Each plan phase Merged whose every merged task's work now runs live moves to Live in CodeHiro (plan.went_live).
+
+An app behind the kits takes them at its own next deploy: a kit change never rebuilds the apps by itself
+(workflow/versioning.md). `--rebuild` asks it for the apps named: an app that runs its latest already has its hook run
+again on Simone (the "again" path), so its image is built anew with the kits in Simone's ~/hiroleague. It is the same
+release deployed again (no new number, no new notes), its release event saying what it is now built with, so it is no
+longer listed as behind. Those kits must be the core's that runs (or the core deploys first in the same run, which
+brings ~/hiroleague to it); a commit that carries no release tag is no release to deploy again. The core may be named
+beside the apps; aicam, hiro-docs and a packaged app have no image to rebuild.
 
 Without --dry-run, it runs in a tab of the one Windows Terminal window "hiro-deploy", which Michel watches; the call
 that opens it waits until the deploy has started, or says why it didn't (another deploy runs). A deploy that went live
@@ -139,6 +148,8 @@ class Facts:
     server_ahead: bool = False                  # aicam: Simone's bare repo has commits dev/main lacks
     live_dirty: int = 0                         # aicam: uncommitted files in ~/aicam
     last_failed: bool = False                   # it runs dev/main, but its last deploy failed: deployed again
+    rebuild: bool = False                       # an app whose rebuild was asked (--rebuild): deployed again even
+                                                # when it runs its latest, its image built with Simone's kits
     uninstalled: bool = False                   # a packaged app Simone's core hasn't installed: its first install is
                                                 # by hand (it moves its data in), never a deploy
     error: str = ""                             # couldn't be read
@@ -189,12 +200,32 @@ def choose(names: list[str]) -> list[str]:
     return [r for r in hw.REPOS if r in names]
 
 
+def ask_rebuild(facts: list[Facts], named: list[str]) -> None:
+    """Mark the apps a rebuild was asked for (--rebuild); refuses in words what has no image to rebuild."""
+    check_rebuild_names(named)
+    for f in facts:
+        f.rebuild = DEPLOY.get(f.repo) == APP
+
+
+def check_rebuild_names(named: list[str]) -> None:
+    """The names --rebuild is given, refused in words when one has no image to rebuild. Checked before the deploy's
+    window opens too (cmd_deploy): a fix, a wrong name was said only after STARTED was logged."""
+    if not named:
+        raise hw.Stop("--rebuild names the apps to build again: hiro-work deploy <app> ... --rebuild")
+    others = [r for r in named if r != "hiroleague" and DEPLOY.get(r) != APP]
+    if others:
+        raise hw.Stop(f"{', '.join(others)}: no image to rebuild (--rebuild is for the apps Simone builds; the core "
+                      "may be named beside them)")
+    if not any(DEPLOY.get(r) == APP for r in named):
+        raise hw.Stop("--rebuild names no app: hiro-work deploy <app> ... --rebuild")
+
+
 def make_plan(facts: list[Facts]) -> Plan:
     """What moves: GitHub gets every repo it lacks commits of; the core deploys first when live lacks something,
     then the other deploys side by side."""
     stops = {f.repo: p for f in facts if (p := problems(f))}
     push = [f.repo for f in facts if f.github_lacks]
-    moves = [f for f in facts if (f.live_lacks or f.live_unknown or f.last_failed) and f.repo in DEPLOY
+    moves = [f for f in facts if (f.live_lacks or f.live_unknown or f.last_failed or f.rebuild) and f.repo in DEPLOY
              and not f.uninstalled]
     live = [f.repo for f in moves]
     again = [f.repo for f in moves if DEPLOY[f.repo] in (CORE, APP) and f.server == f.head]
@@ -577,11 +608,38 @@ def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Rel
         if release.newer(rel.built_with, rels.core):
             rels.stop(repo, f"it would be built with Hiro League {rel.built_with}, newer than the core that will run "
                             f"({rels.core or 'one from before versioning'}): deploy the core with it")
+    for f in facts:
+        if f.rebuild:
+            rebuild_stops(rels, f, facts, plan, server)
     for app in hw.KIT_READERS:
         was = last_built_with(events, app)
         if app not in rels.releases and rels.kits and (was is None or release.newer(rels.kits, was)):
             rels.behind.append((app, was))
     return rels
+
+
+def rebuild_stops(rels: Releasing, f: Facts, facts: list[Facts], plan: Plan, server: dict[str, str]) -> None:
+    """Why a rebuild asked for can't go. Its image takes the kits from Simone's ~/hiroleague, so the core must run
+    those kits already, or deploy first in this run (its deploy brings ~/hiroleague to it); and the same commit is the
+    same release deployed again, so it must carry its release tag (an app with new commits is released as usual, and
+    the stop for a release not newer than what runs holds for it)."""
+    rel = rels.releases.get(f.repo)
+    if rel is not None and not f.live_lacks and not rel.again:
+        rels.stop(f.repo, "a rebuild deploys the release it runs again, but its commit carries no release tag: deploy "
+                          "it without --rebuild, as a release")
+    if "hiroleague" in plan.deploys:
+        return
+    core_dir = hw.repo_dir(0, "hiroleague")
+    checkout = server.get("hiroleague-checkout", "none").strip()
+    live = core_live(facts, server)
+    known = live and checkout != "none" and all(
+        hw.git(core_dir, "rev-parse", "-q", "--verify", f"{c}^{{commit}}", check=False) for c in (live, checkout))
+    if known and not hw.git(core_dir, "diff", "--name-only", live, checkout, "--", *version_rule.KIT_SPEC):
+        return
+    differs = "runs other kits" if known else "can't be compared with it"
+    rels.stop(f.repo, f"a rebuild takes the kits from Simone's ~/hiroleague ({checkout[:8]}), and the core that runs "
+                      f"({live[:8] if live else 'unknown'}) {differs}: deploy the core first (hiro-work deploy "
+                      "hiroleague), or name it beside the app")
 
 
 def make_releases(out: Out, task: str, facts: list[Facts], rels: Releasing) -> None:
@@ -639,6 +697,9 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
             out(f"  ! {f.live_unknown}: deployed again")
         elif f.last_failed:
             out("  ! it runs its latest, but its last deploy failed (its deploy or its check): deployed again")
+        elif f.rebuild and not f.live_lacks:
+            out("  ! rebuild asked: it runs its latest, so its hook runs again and its image is built with the kits "
+                "in Simone's ~/hiroleague (the same release)")
         elif f.repo in plan.again:
             out(f"  ! its last deploy didn't go live (Simone's repo has {f.server[:8]}, it runs "
                 f"{f.live[:8] if f.live else 'nothing'}): deployed again")
@@ -653,7 +714,8 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
         if f.uninstalled:
             out("  ! Simone's core hasn't installed it: its first install is by hand (it moves its data in), "
                 "then deploys upgrade it")
-        if not (f.github_lacks or f.live_lacks or f.live_unknown or f.last_failed or plan.stops.get(f.repo)):
+        if not (f.github_lacks or f.live_lacks or f.live_unknown or f.last_failed or f.rebuild
+                or plan.stops.get(f.repo)):
             out("  up to date")
         if rel := rels.releases.get(f.repo):
             mark = {"major": ", a new major", "minor": ", a new minor"}.get(rel.moved, "")
@@ -1170,7 +1232,8 @@ def open_window(a) -> None:
     until that deploy has started, or says why it didn't, so nobody is told a deploy runs when it was refused."""
     task = task_id(datetime.now())
     log = hw.LOGS / "deploy" / f"{task}.log"
-    args = [sys.executable, str(Path(hw.__file__).resolve()), "deploy", "--here", "--id", task, *a.repos]
+    args = [sys.executable, str(Path(hw.__file__).resolve()), "deploy", "--here", "--id", task, *a.repos,
+            *(["--rebuild"] if a.rebuild else [])]
     # cmd /c: the tab ends with the deploy. Windows Terminal closes a tab whose program ended well and keeps one that
     # failed, so a failed deploy stays on screen.
     wt = [shutil.which("wt.exe") or "wt.exe", "-w", "hiro-deploy", "new-tab", "--title", f"deploy {task[-6:]}",
@@ -1247,6 +1310,8 @@ def cmd_deploy(a) -> None:
         cmd_stop(a.force)
         return
     repos = choose(a.repos)
+    if a.rebuild:
+        check_rebuild_names(a.repos)
     if not (a.dry_run or a.here):
         open_window(a)
         return
@@ -1254,8 +1319,10 @@ def cmd_deploy(a) -> None:
     out = Out(None if a.dry_run else hw.LOGS / "deploy" / f"{task}.log")
     started = time.monotonic()
     if a.dry_run:
-        out(f"Deploy (dry run: nothing moves): {', '.join(repos)}")
+        out(f"Deploy (dry run: nothing moves): {', '.join(repos)}" + (" (rebuild asked)" if a.rebuild else ""))
         facts, server = gather(repos)
+        if a.rebuild:
+            ask_rebuild(facts, a.repos)
         plan = make_plan(facts)
         rels = plan_releases(facts, plan, server)
         out("")
@@ -1273,6 +1340,8 @@ def cmd_deploy(a) -> None:
                 out(f"{STARTED}{task}: {', '.join(repos)}")
                 with timed(out, task, "plan"):
                     facts, server = gather(repos)
+                    if a.rebuild:
+                        ask_rebuild(facts, a.repos)
                     plan = make_plan(facts)
                     rels = plan_releases(facts, plan, server)
                 out("")
@@ -1318,5 +1387,8 @@ def add_parser(sub) -> None:
     t.add_argument("--dry-run", action="store_true", help="show what lacks what and the plan; nothing moves")
     t.add_argument("--stop", action="store_true", help="end the running deploy (its events and lock too)")
     t.add_argument("--force", action="store_true", help="with --stop: even while it pushes or deploys")
+    t.add_argument("--rebuild", action="store_true",
+                   help="build the apps named again with the kits the core runs, even when they run their latest "
+                        "(the same release deployed again; never by itself on a kit change)")
     t.add_argument("--here", action="store_true", help=argparse.SUPPRESS)  # the window's own run
     t.add_argument("--id", help=argparse.SUPPRESS)  # the window's run: the task the opening call named

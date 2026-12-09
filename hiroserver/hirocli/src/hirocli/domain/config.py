@@ -192,10 +192,9 @@ def resolve_log_dir(workspace_path: Path, config: Config) -> Path:
 # Config I/O
 # ---------------------------------------------------------------------------
 
-# A read makes no folder (load_config, load_state): a fix. `hiro status`, the admin's dashboard and its Workspaces page
-# read every workspace the registry names, and a read that made a missing one's folder made hiro-work's environment
-# copy stop: it had just set that folder aside (env2's start, Dec 8, 2026). The writes make it (hiro_commons.files).
 def load_config(workspace_path: Path) -> Config:
+    # Reading creates nothing (a fix, Ground B): the admin's workspace list and `hiro status` recreated a workspace's
+    # folder that hiro-work had set aside. save_config makes the folder.
     cfg_file = workspace_config_file(workspace_path)
     if cfg_file.exists():
         try:
@@ -216,6 +215,7 @@ def save_config(workspace_path: Path, config: Config) -> None:
 # ---------------------------------------------------------------------------
 
 def load_state(workspace_path: Path) -> State:
+    # Reading creates nothing, as load_config; save_state makes the folder.
     state_file = workspace_state_file(workspace_path)
     if state_file.exists():
         try:

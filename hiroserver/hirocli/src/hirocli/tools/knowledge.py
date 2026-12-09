@@ -6,6 +6,13 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from hiro_memory.knowledge.models import (
+    KnowledgeJobResult,
+    KnowledgeListDocumentsResult,
+    KnowledgeSearchResult,
+    ScanFolderResult,
+)
+
 from ..domain.workspace import resolve_workspace
 from ..services.knowledge import KnowledgeService, create_knowledge_service
 from ..services.knowledge.live_registry import maybe_recover_abandoned_work
@@ -76,7 +83,7 @@ class KnowledgeScanFolderTool(Tool):
     def attach_runtime(self, ctx: Any) -> None:
         self._runtime = ctx
 
-    def execute(self, folder: str, recursive: bool = True, workspace: str | None = None) -> Any:
+    def execute(self, folder: str, recursive: bool = True, workspace: str | None = None) -> ScanFolderResult:
         return asyncio.run(self.execute_async(folder=folder, recursive=recursive, workspace=workspace))
 
     async def execute_async(self, folder: str, recursive: bool = True, workspace: str | None = None) -> Any:
@@ -117,7 +124,7 @@ class KnowledgeIngestTool(Tool):
         tags: list[str] | str | None = None,
         wait: bool = True,
         workspace: str | None = None,
-    ) -> Any:
+    ) -> KnowledgeJobResult:
         return asyncio.run(
             self.execute_async(
                 paths=paths,
@@ -175,7 +182,7 @@ class KnowledgeJobStatusTool(Tool):
     def attach_runtime(self, ctx: Any) -> None:
         self._runtime = ctx
 
-    def execute(self, job_id: str, workspace: str | None = None) -> Any:
+    def execute(self, job_id: str, workspace: str | None = None) -> KnowledgeJobResult:
         return asyncio.run(self.execute_async(job_id=job_id, workspace=workspace))
 
     async def execute_async(self, job_id: str, workspace: str | None = None) -> Any:
@@ -209,7 +216,7 @@ class KnowledgeSearchTool(Tool):
         min_score: float = 0.0,
         filters: dict[str, Any] | None = None,
         workspace: str | None = None,
-    ) -> Any:
+    ) -> KnowledgeSearchResult:
         return asyncio.run(
             self.execute_async(query=query, top_k=top_k, min_score=min_score, filters=filters, workspace=workspace)
         )
@@ -378,7 +385,7 @@ class KnowledgeListDocumentsTool(Tool):
     def attach_runtime(self, ctx: Any) -> None:
         self._runtime = ctx
 
-    def execute(self, **kwargs: Any) -> Any:
+    def execute(self, **kwargs: Any) -> KnowledgeListDocumentsResult:
         return asyncio.run(self.execute_async(**kwargs))
 
     async def execute_async(

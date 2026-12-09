@@ -28,6 +28,7 @@ target says where its work goes: dev/main, or its plan's branch. A plan's branch
     hiro-work secret list | fill | set <name>  the PC's dev secrets, by name; set asks for the value (data.py)
     hiro-work copy-list [--check]   every repo's copy list (data.toml): what a copy holds, and how (data.py)
     hiro-work deploy [repo ...] [--dry-run]  the deploy: release, push and deploy, when Michel says (deploy.py)
+    hiro-work deploy <app> ... --rebuild     build those apps again with the kits the core runs (the same release)
     hiro-work audit latest | RUN | list      the doc audit's runs, and start / report to record one (audit.py)
     hiro-work docs open | publish -m "..." | undo   the docs desk: the standard's documents, with no task (docs.py)
     hiro-work lab run <machine> ... | status | sweep | release <machine>   the test lab, through its queue (lab.py)
@@ -866,6 +867,13 @@ def put_back(moved: list[tuple[Path, Path]]) -> None:
         old.rename(folder)
 
 
+def made_again(folder: Path) -> None:
+    """A fix: the copy stopped on "file exists" when a reader (the admin's workspace list, `hiro status`) made the
+    folder again after set_aside moved it. An empty one is taken away; one with files still stops the copy."""
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+
+
 def refresh_data(env: int, task: str | None = None, source: str = "env0") -> None:
     """envN's data, from where its task says (workflow.md, Data and real systems; data.SOURCES):
     - env0 (the default): env0's, as each repo's copy list says: the databases copied, the pictures hard-linked, the
@@ -889,14 +897,8 @@ def refresh_data(env: int, task: str | None = None, source: str = "env0") -> Non
     try:
         for group, (src, dst) in groups.items():
             with step(task, env, "data copy", group):
-                # exist_ok: a fix. The core's workspace is in the machine's registry, so another process can make
-                # its folder again while it is set aside: a `hiro status` read did (hirocli's reads made a missing
-                # workspace's folder), and two of env2's starts stopped here (Dec 8, 2026). What it makes, the copy
-                # fills.
-                if dst.exists():
-                    say(f"  {group}: its folder was made again while the copy ran (a read of the core's workspaces, "
-                        "such as `hiro status`): copied into it")
-                dst.mkdir(parents=True, exist_ok=True)
+                made_again(dst)
+                dst.mkdir(parents=True)
                 if kind == "vanilla":
                     if group == data.CORE:
                         (dst / "config.json").write_text("{}", encoding="utf-8")  # the defaults; configure sets ports
@@ -1503,8 +1505,14 @@ def kit_changed(env: int, task: Task) -> bool:
     merged meanwhile counted as this one's, and a merge of a core-only change checked every app again (Dec 1, 2026)."""
     if "hiroleague" not in task.repos:
         return False
-    into = task.target or main_of("hiroleague")
-    changed = git(repo_dir(env, "hiroleague"), "diff", "--name-only", f"{into}...HEAD", "--", *KIT_SPEC)
+    d = repo_dir(env, "hiroleague")
+    # A fix: the plan's branch is read only when it exists. A landing removes it once main holds all of it, and
+    # into_plan makes it again from main after the checks, so the diff stopped the merge on "bad revision"; main is
+    # where it would start
+    into = main_of("hiroleague")
+    if task.target and git(d, "rev-parse", "--verify", "-q", task.target, check=False):
+        into = task.target
+    changed = git(d, "diff", "--name-only", f"{into}...HEAD", "--", *KIT_SPEC)
     return bool(changed)
 
 

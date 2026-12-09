@@ -139,8 +139,12 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # The Events page (Hiro Row 1 - Mind A): what Hiro's parts did, for debugging; opened as Graph runs are
     R("/api/mind/events", "logs.runs", methods=GET),
     R("/api/mind/held", "logs.runs", methods=GET),
-    R("/api/mind/wake-ups", "logs.runs", methods=GET),
     R("/api/mind/looks", "logs.runs", methods=GET),
+    # The Background work page (Ground B phase 10): the jobs, read as the Events page is; running a job again and
+    # clearing one are the owner's, as clearing the logs is
+    Rule("/api/jobs/run-again", "owner"),
+    Rule("/api/jobs/clear", "owner"),
+    R("/api/jobs", "logs.runs", methods=GET),
     # People and roles are the owner's
     Rule("/api/people", "owner"),
     Rule("/api/roles", "owner"),

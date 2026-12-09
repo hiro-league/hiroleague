@@ -27,6 +27,11 @@ from hiro_memory.knowledge.models import KnowledgeSearchHit
 log = Logger.get("SVC.KNOWLEDGE")
 
 
+class KnowledgeStoreBusy(ValueError):
+    """The knowledge store is open in another process: Qdrant's local store admits one at a time. A ValueError, the
+    kind a caller shows in words."""
+
+
 class KnowledgeVectorStore:
     """Direct qdrant-client wrapper over the workspace knowledge collection.
 
@@ -69,10 +74,19 @@ class KnowledgeVectorStore:
     def qdrant(self) -> QdrantClient:
         with self._qdrant_lock:
             if self._qdrant is None:
-                self._qdrant = QdrantClient(
-                    path=str(self.qdrant_path),
-                    force_disable_check_same_thread=True,
-                )
+                try:
+                    self._qdrant = QdrantClient(
+                        path=str(self.qdrant_path),
+                        force_disable_check_same_thread=True,
+                    )
+                except RuntimeError as exc:
+                    # A fix (Ground B): a knowledge command beside a running core failed with Qdrant's own text
+                    if "already accessed by another instance" not in str(exc):
+                        raise
+                    raise KnowledgeStoreBusy(
+                        "The knowledge store is open in another Hiro process (the running core, or another command): "
+                        "run the command again once that one is done."
+                    ) from exc
                 self._ensure_collection()
         return self._qdrant
 

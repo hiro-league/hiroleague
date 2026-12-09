@@ -10,9 +10,9 @@ person's answer is a normal turn that sees what Hiro sent.
 A notice of the house (a part went down or is back: ``part_notices.py``) goes the same way, with three differences
 (Ground B, phase 6): its kind is never counted as started by Hiro (it never uses up the owner's limits), its WhatsApp
 copy goes to the owner's number whatever their reminders choice, and that copy waits for quiet hours to end (Michel,
-Dec 7, 2026) while the chat has it at once. A part that is back before quiet hours end takes its waiting "down" copy
-with it: neither is sent. A copy waiting for quiet hours is held by the running core only (a restart drops it; the chat
-kept the notice).
+Dec 7, 2026) while the chat has it at once. The wait is the WhatsApp place's earliest time, kept on the notice's row,
+so the outbox sends it then, across a restart too (Ground B, phase 10). A newer notice for the same part withdraws the
+older one's waiting copy, and a part that is back before quiet hours end sends no copy of its own: neither is sent.
 
 It answers sent when the core's chat kept it, or WhatsApp took it; else failed. What it carries
 (:data:`TEXT`, :data:`INSTRUCTION`, :data:`ABOUT`, :data:`WHY`, :data:`USER`) is set by the part that sends the event.
@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.models import UnifiedMessage
-from hiro_commons import tasks
 from hiro_commons.log import Logger
 from hiro_commons.timestamps import human_datetime, utc_now
 
@@ -82,26 +81,12 @@ def _conversation_of(workspace_path: Path, user_id: Any) -> int | None:
     return int(person_conversation(workspace_path, int(user_id)).id) if user_id not in (None, "") else None
 
 
-def _owner_number(workspace_path: Path, person_id: str) -> tuple[str, str]:
-    """(what Hiro calls them, their WhatsApp number): a notice of the house goes to the number whatever their
-    reminders choice (blocking)."""
-    from ..domain.people import get_person, list_people
-    from ..domain.talkers import owner_person
-
-    person = get_person(workspace_path, person_id) if person_id else owner_person(list_people(workspace_path))
-    if person is None:
-        return "you", ""
-    return person.hiro_calls_them, "".join(ch for ch in (person.whatsapp or "") if ch.isdigit())
-
-
 class Delivery:
     """The delivery route of one running core."""
 
     def __init__(self, ctx: ServerContext, emit_outbound: EmitOutbound) -> None:
         self._ctx = ctx
         self._emit = emit_outbound
-        # A notice of the house's WhatsApp copy that waits for quiet hours to end, by the part it is about
-        self._quiet_copies: dict[str, tuple[Event, asyncio.Task[None]]] = {}
 
     @property
     def _path(self) -> Path:
@@ -123,10 +108,9 @@ class Delivery:
         )
         waits = ""
         if house:
-            # A notice of the house: its WhatsApp copy may wait for quiet hours to end (held here, not by the row)
-            name, number = await asyncio.to_thread(_owner_number, path, event.for_person)
-            waits = self._house_copy(event, number, saying.words, name)
-            saying.whatsapp = not waits
+            # A notice of the house: its WhatsApp copy may wait for quiet hours to end (its place's earliest time)
+            saying.code = str(carries.get(PART) or "")
+            waits = await self._house_copy(event, saying)
         with noting_calls() as calls:
             try:
                 spoken = await speak(self._ctx, saying, self._emit)
@@ -148,7 +132,7 @@ class Delivery:
         took_in = [("About", saying.about), ("To", spoken.name),
                    ("Wording", "Asked of the character" if event.wants_wording else "None: plain words")]
         places = " and ".join(_PLACES.get(p, p) for p in reached)
-        if spoken.whatsapp == reply_delivery.WAITING:
+        if spoken.whatsapp == reply_delivery.WAITING and not waits:
             waits = "Waits for WhatsApp to be back"
         log.info(f"⬆️ Delivery: {saying.why.lower() or 'a message'} sent to {spoken.name} — {' and '.join(reached)}",
                  sending_id=event.sending_id, worded=spoken.worded, chars=len(spoken.words), sent_to=reached)
@@ -162,27 +146,29 @@ class Delivery:
         await self._record(event, at, started, took_in, gave_out, mind_records.ai_of(calls), outcome)
         return SENT
 
-    def _house_copy(self, event: Event, number: str, words: str, name: str) -> str:
-        """A notice of the house: when quiet hours are on, its WhatsApp copy waits for them to end, and the words of
-        that wait are answered (""; the copy goes now). A newer notice for the same part replaces a waiting copy, and
-        a part back before the end takes its waiting "down" copy with it: neither is sent."""
+    async def _house_copy(self, event: Event, saying: Any) -> str:
+        """A notice of the house: a newer notice for the same part withdraws the older one's waiting WhatsApp copy;
+        a part back before quiet hours end sends no copy of its own; else, in quiet hours, its copy waits for them to
+        end. Answers the words of that wait ("": the copy goes now)."""
         from .part_health import CAME_BACK
+        from .speak import PART_STATE
 
-        part = str(event.carries.get(PART) or "")
+        part = saying.code
+        withdrawn = await asyncio.to_thread(reply_delivery.withdraw, self._path, PART_STATE.name, part, "whatsapp")
         until = self._quiet_until()
-        waiting = self._quiet_copies.pop(part, None)
-        if waiting is not None:
-            waiting[1].cancel()
-            if until is not None and event.carries.get(TURN) == CAME_BACK:
-                log.info(f"Delivery: {part} is back before quiet hours end — neither WhatsApp copy is sent",
-                         sending_id=event.sending_id, replaced=waiting[0].sending_id)
-                return "Not sent: it came back before quiet hours ended, so no copy was needed"
-        if not number or until is None:
+        if withdrawn:
+            log.info(f"Delivery: a newer notice for {part} — the waiting WhatsApp copy is withdrawn",
+                     sending_id=event.sending_id, replaced=withdrawn)
+        if withdrawn and until is not None and event.carries.get(TURN) == CAME_BACK:
+            log.info(f"Delivery: {part} is back before quiet hours end — neither WhatsApp copy is sent",
+                     sending_id=event.sending_id)
+            saying.whatsapp = False
+            return "Not sent: it came back before quiet hours ended, so no copy was needed"
+        if until is None:
             return ""
-        task = tasks.keep(self._copy_after_quiet(event, number, words, name, until), name=f"quiet-copy-{part}")
-        self._quiet_copies[part] = (event, task)
-        log.info(f"Delivery: the notice's WhatsApp copy to {name} waits for quiet hours to end",
-                 sending_id=event.sending_id, until=until.isoformat())
+        saying.whatsapp_from = until
+        log.info("Delivery: the notice's WhatsApp copy waits for quiet hours to end", sending_id=event.sending_id,
+                 until=until.isoformat())
         return f"Waits for quiet hours to end, {human_datetime(until, utc_now())}"
 
     def _quiet_until(self) -> datetime | None:
@@ -196,30 +182,6 @@ class Delivery:
             log.warning("⚠️ Delivery: quiet hours couldn't be read — the WhatsApp copy goes now", error=str(exc))
             return None
         return quiet_until(utc_now(), limits.quiet_from, limits.quiet_to)
-
-    async def _copy_after_quiet(self, event: Event, number: str, words: str, name: str, until: datetime) -> None:
-        """Send a notice's WhatsApp copy once quiet hours end (unless the server stops first, or a newer notice
-        replaced it: the task is cancelled)."""
-        wait_s = max(0.0, (until - utc_now()).total_seconds())
-        try:
-            await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=wait_s)
-            return  # the server stops: the chat kept the notice
-        except TimeoutError:
-            pass
-        part = str(event.carries.get(PART) or "")
-        if self._quiet_copies.get(part, (None,))[0] is event:
-            self._quiet_copies.pop(part, None)
-        from .speak import send_whatsapp
-
-        sent = (await send_whatsapp(self._ctx, number, words, name, event.sending_id,
-                                    why="a notice after quiet hours"))[0] == reply_delivery.SENT
-        log.info(f"Delivery: the notice's WhatsApp copy to {name} after quiet hours — {'sent' if sent else 'not sent'}",
-                 sending_id=event.sending_id)
-        await asyncio.to_thread(
-            mind_records.safely, "a delivery", mind_records.add_step, self._path, event.sending_id,
-            mind_records.step(mind_records.DELIVERY, utc_now(), None, [],
-                              [("WhatsApp", "Sent after quiet hours" if sent else "Not sent after quiet hours")]),
-            outcome="Its WhatsApp copy sent after quiet hours" if sent else "Its WhatsApp copy failed after quiet hours")
 
     async def _record(self, event: Event, at: datetime, started: float, took_in: list[tuple[str, str]],
                       gave_out: list[tuple[str, str]], ai: dict[str, Any] | None, outcome: str) -> None:

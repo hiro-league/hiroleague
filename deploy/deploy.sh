@@ -197,21 +197,53 @@ if ! cmp -s "${REPO_ROOT}/deploy/hiro-db-snapshot" "$SNAPSHOT_HELPER"; then
 fi
 PREVIOUS="$(readlink "$CURRENT" 2>/dev/null || true)"
 
-healthy() {  # polls /status until it answers "running": true, or the timeout
+HEALTH_LOCKED=""  # why the deploy can't read the answer of a release that answers (set by healthy)
+healthy() {  # polls /status until the timeout: 0 once it answers "running": true; 2 when its last answers refused
+             # this deploy's control token (HEALTH_LOCKED says why); 1 when nothing answered as running
   local deadline=$((SECONDS + HIRO_HEALTH_TIMEOUT))
-  local body
+  local token out code body
+  HEALTH_LOCKED=""
   while [ "$SECONDS" -lt "$deadline" ]; do
-    # Body read whole first: with pipefail, `curl | grep -q` can fail on curl's broken pipe.
     # The control token is read at each try (the new start writes its own) and handed to curl on its standard
     # input, never as an argument (safety.md: no secret in a command's arguments on Simone).
-    body="$(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$HIRO_HEALTH_TOKEN" 2>/dev/null || true)" \
-            | curl -fsS --max-time 5 -K - "$HIRO_HEALTH_URL" 2>/dev/null || true)"
-    if [[ "$body" =~ \"running\":\ *true ]]; then
+    token=""
+    if [ -r "$HIRO_HEALTH_TOKEN" ]; then
+      token="$(cat "$HIRO_HEALTH_TOKEN" 2>/dev/null || true)"
+    fi
+    # Body and HTTP code read whole first (with pipefail, `curl | grep -q` can fail on curl's broken pipe); the code
+    # is the last line. A fix: with -f every refusal read as no answer, so a release that answered 401 to a token
+    # this deploy couldn't read was rolled back as broken. Now only no answer at all leads to going back.
+    out="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+           | curl -sS --max-time 5 -w '\n%{http_code}' -K - "$HIRO_HEALTH_URL" 2>/dev/null || true)"
+    code="${out##*$'\n'}"
+    body="${out%$'\n'*}"
+    if [ "$code" = "200" ] && [[ "$body" =~ \"running\":\ *true ]]; then
+      HEALTH_LOCKED=""
       return 0
+    fi
+    # A refusal is polled on (a fix: the first 401 gave up, though a start answers it until it writes its new
+    # token); only the last answers being refusals makes it the token's case at the end.
+    if [ "$code" = "401" ] || [ "$code" = "403" ]; then
+      if [ ! -e "$HIRO_HEALTH_TOKEN" ]; then
+        HEALTH_LOCKED="${HIRO_HEALTH_TOKEN} isn't there, and the port answers ${code}"
+      elif [ ! -r "$HIRO_HEALTH_TOKEN" ]; then
+        HEALTH_LOCKED="$(id -un) may not read ${HIRO_HEALTH_TOKEN}, and the port answers ${code}"
+      else
+        HEALTH_LOCKED="the port refuses the token in ${HIRO_HEALTH_TOKEN} with ${code}"
+      fi
+    else
+      HEALTH_LOCKED=""
     fi
     sleep 3
   done
+  [ -n "$HEALTH_LOCKED" ] && return 2
   return 1
+}
+
+say_locked() {  # $1: the release that answers. Said plainly: nothing is broken, and nothing goes back
+  say "$1 answers ${HIRO_HEALTH_URL}, but this deploy can't read its control token (${HEALTH_LOCKED})."
+  say "it is left running as it is: nothing went back. Check it by hand, then give this deploy's user read access" \
+      "to the token (HIRO_HEALTH_TOKEN names the workspace's run/control.token)."
 }
 
 show_logs() {  # the journal is readable by members of the adm / systemd-journal groups
@@ -253,7 +285,13 @@ switch_current "$RELEASE_DIR"
 rm -f "$NEXT"
 say "starting ${RELEASE_ID}"
 sudo -n "$SYSTEMCTL" start "$UNIT" || say "start failed"
-if healthy; then
+health=0
+healthy || health=$?
+if [ "$health" -eq 2 ]; then
+  say_locked "$RELEASE_ID"
+  exit 1
+fi
+if [ "$health" -eq 0 ]; then
   # Keep the newest HIRO_KEEP_RELEASES releases (names sort by time); never the current one.
   current_target="$(readlink "$CURRENT")"
   # A release someone ran with sudo (`sudo .../bin/hiro service install`) holds root-owned
@@ -265,9 +303,11 @@ if healthy; then
           || say "could not remove the old release $(basename "$old") (files owned by another user, e.g. root from a sudo run); remove it with: sudo rm -rf $old"
       done
   if [ -n "$WA_MOVE" ]; then  # the move is done: the old tool goes (going back would still have found it)
-    uv tool uninstall hiro-channel-whatsapp >/dev/null 2>&1 \
-      && say "removed the WhatsApp plugin's old tool from $(id -un)'s own uv tools" \
-      || say "could not remove the WhatsApp plugin's old tool; remove it with: uv tool uninstall hiro-channel-whatsapp"
+    if uv tool uninstall hiro-channel-whatsapp >/dev/null 2>&1; then
+      say "removed the WhatsApp plugin's old tool from $(id -un)'s own uv tools"
+    else
+      say "could not remove the WhatsApp plugin's old tool; remove it with: uv tool uninstall hiro-channel-whatsapp"
+    fi
   fi
   say "deployed ${RELEASE_ID}: ${HIRO_HEALTH_URL} answers."
   exit 0
@@ -287,8 +327,12 @@ fi
 switch_current "$PREVIOUS"
 say "starting the previous release ($(basename "$PREVIOUS"))"
 sudo -n "$SYSTEMCTL" start "$UNIT" || say "start failed"
-if healthy; then
+health=0
+healthy || health=$?
+if [ "$health" -eq 0 ]; then
   say "rolled back to $(basename "$PREVIOUS"); it answers. The failed release stays in ${RELEASE_DIR} for a look."
+elif [ "$health" -eq 2 ]; then
+  say_locked "the previous release ($(basename "$PREVIOUS"))"
 else
   say "ROLLBACK INCOMPLETE: the previous release does not answer either. Its last log lines:"
   show_logs

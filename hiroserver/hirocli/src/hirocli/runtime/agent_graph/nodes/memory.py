@@ -417,7 +417,16 @@ class MemoryNodes(NodeGroup):
         from hiro_commons.timestamps import utc_iso, utc_now
 
         from ....domain.character import get_character_name
+        from ....services.memory import memory_saves
         from ....services.memory.windowed_ingest import ingest_pending_windows
+
+        workspace_path = self.services.workspace_path
+        ext = memory_prefs.extraction
+        idle_hours = int(getattr(ext, "idle_flush_hours", 12))
+        # A conversation whose save is failing is its job's (Ground B phase 10): the turn doesn't pay another try
+        if await asyncio.to_thread(memory_saves.failing, workspace_path, channel_id):
+            observe(decision=("skipped", "save_failing"), output="stored: 0; its save's job tries it again")
+            return
 
         t0 = time.perf_counter()
         # Database reads: off the loop (Ground B)
@@ -429,7 +438,6 @@ class MemoryNodes(NodeGroup):
         memory_run_id = str(state.get("chat_channel_id") or state.get("thread_id") or "")
         character_id = state.get("character_id", "")
         character_name = await asyncio.to_thread(get_character_name, self.services.workspace_path, character_id)
-        ext = memory_prefs.extraction
         # Nest Graphiti's per-episode / per-operation ingest rows under THIS ``memory_ingest`` step:
         # ``substep_scope`` sets ``current_substep``, and the graph-ingest ledger borrows THIS node's
         # run id from ``current_entry`` (a chat turn has no ``current_run`` accumulator) so its rows
@@ -470,6 +478,10 @@ class MemoryNodes(NodeGroup):
                     ledger_sink=self._ledger_sink,
                 )
             except Exception as exc:
+                from hiro_memory.conversation.results import MemoryClosed
+
+                from ....services.ai_ask.gate import GateLimitReached
+
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 observe(
                     fail={"code": "memory_store_failed", "message": str(exc), "decision": "failed"}
@@ -481,7 +493,12 @@ class MemoryNodes(NodeGroup):
                     elapsed_ms=elapsed_ms,
                     exc_info=True,
                 )
+                # The conversation's save job takes it: a memory closing or a used limit is no failure of the window
+                await asyncio.to_thread(memory_saves.after_turn, workspace_path, channel_id, idle_hours,
+                                        failed=not isinstance(exc, (MemoryClosed, GateLimitReached)))
                 return
+        # Its trailing windows are saved by its job once the conversation has been quiet
+        await asyncio.to_thread(memory_saves.after_turn, workspace_path, channel_id, idle_hours)
 
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
         stored_count = result.facts

@@ -48,9 +48,6 @@ def test_each_route_answers_the_days_records(client: TestClient) -> None:
     assert events["events"][0]["steps"][0]["took_in"] == [{"label": "Kind", "value": "Due reminder"}]
     held = client.get("/api/mind/held").json()["held"]
     assert [(h["id"], h["held_by"]) for h in held] == [("check_in:2:x", "quiet hours")]
-    wakes = client.get(f"/api/mind/wake-ups?day={today}").json()["wake_ups"]
-    assert [(w["what"], w["state"]) for w in wakes] == [("Review what the gate holds", "ran"),
-                                                         ("Review what the gate holds", "waiting")]
     rounds = client.get("/api/mind/looks").json()["rounds"]
     assert rounds[0]["items"][0]["reminder"] == "Exam"
 

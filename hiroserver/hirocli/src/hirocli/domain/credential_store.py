@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 import keyring
-from hiro_commons import files
+from hiro_commons import files, switchboard
 from hiro_commons.log import Logger
 from keyring.errors import PasswordDeleteError
 from pydantic import BaseModel, Field
@@ -92,6 +93,10 @@ class ProviderMetadata(BaseModel):
 class ProvidersDocument(BaseModel):
     version: int = 1
     providers: list[ProviderMetadata] = Field(default_factory=list)
+
+
+class EnvKeysRefused(Exception):
+    """The API keys of this process's environment aren't taken for this workspace; the message is for people."""
 
 
 @dataclass
@@ -356,6 +361,7 @@ class CredentialStore:
         """The keys this process's environment holds for providers not configured yet: (provider id, the env
         variable, its key, the account id an account-id provider also needs), the first variable set per provider."""
         cat = get_model_catalog()
+        self.refuse_env_import()
         found: list[tuple[str, str, str, str | None]] = []
         for p in cat.list_providers():
             if not p.credential_env_keys or self.is_configured(p.id):
@@ -365,10 +371,23 @@ class CredentialStore:
                 found.append((p.id, env_name, os.environ[env_name], self._account_id_from_env(p.id)))
         return found
 
+    def refuse_env_import(self) -> None:
+        """A test environment with fake AI never takes the terminal's real keys (a key typed by hand still goes in:
+        onboarding is tried there with any key). EnvKeysRefused says where its real keys come from."""
+        board = switchboard.for_workspace(self._workspace_path)
+        if board.mode("ai") != switchboard.FAKE:
+            return
+        env = board.place[3:] if re.fullmatch(r"env\d+", board.place) else "<env>"
+        raise EnvKeysRefused(
+            f"AI is fake in {board.place}: the API keys in this terminal aren't imported. An environment takes its "
+            f"real keys from the PC's dev store: `hiro-work switch {env} --set ai=real`",
+        )
+
     def import_detected_env_keys(self) -> int:
         """Configure providers for which a catalog env var is set (setup, with no core running yet).
 
-        Skips providers that are already configured. Returns count of newly stored keys.
+        Skips providers that are already configured. Returns count of newly stored keys. EnvKeysRefused in a test
+        environment whose AI is fake.
         """
         imported = 0
         for provider_id, env_name, val, account_id in self.detected_env_keys():

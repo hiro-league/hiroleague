@@ -17,6 +17,7 @@ from hiro_commons.log import Logger
 
 if TYPE_CHECKING:
     from hirocli.domain.credential_store import CredentialStore
+    from hirocli.runtime.scheduler import JobRun
     from hirocli.runtime.server_context import ServerContext
     from hirocli.services.knowledge import KnowledgeService
 
@@ -46,6 +47,14 @@ class KnowledgeManager:
         )
         self._service = service
         ctx.knowledge_manager = self
+
+    async def run_import(self, run: JobRun) -> None:
+        """The runner's call for an import a stop cut off (Ground B phase 10)."""
+        await self.service.run_import(run)
+
+    async def run_download(self, run: JobRun) -> None:
+        """The runner's call for a local model's download the owner asked for (Ground B phase 10)."""
+        await self.service.run_download(run)
 
     @property
     def service(self) -> KnowledgeService:

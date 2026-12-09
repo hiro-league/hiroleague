@@ -277,7 +277,7 @@ def register(workspace_app: typer.Typer, console: Console) -> None:
         workspace: str = typer.Argument(..., help="Workspace name or id to remove"),
         purge: bool = typer.Option(
             False, "--purge",
-            help="Also delete the workspace folder from disk.",
+            help="Also remove its installed apps (their data too), then delete the workspace folder from disk.",
         ),
         yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
     ) -> None:
@@ -285,13 +285,16 @@ def register(workspace_app: typer.Typer, console: Console) -> None:
         log.info("hiro workspaces remove", workspace_arg=workspace, purge=purge)
 
         from ..tools.teardown import TeardownPlan
-        from ..tools.workspace import WorkspaceRemoveTool, plan_remove
+        from ..tools.workspace import plan_remove, remove_planned
         from .teardown_view import confirm_plan, print_outcome
+        from .uninstall_apps import app_remover
 
         try:
             entry, registry = resolve_workspace(workspace)
-            confirm_plan(console, TeardownPlan(workspaces=[plan_remove(entry, registry, purge=purge)]), yes=yes)
-            result = WorkspaceRemoveTool().execute(workspace=workspace, purge=purge)
+            step = plan_remove(entry, registry, purge=purge)
+            confirm_plan(console, TeardownPlan(workspaces=[step]), yes=yes)
+            # The plan shown is the one carried out, with the CLI's app step, as `hiro uninstall` does
+            result = remove_planned(step, remove_app=app_remover(console))
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -407,23 +410,29 @@ def register(workspace_app: typer.Typer, console: Console) -> None:
         ),
         purge: bool = typer.Option(
             False, "--purge",
-            help="Also delete the workspace folder (config, state, keys, logs…).",
+            help="Also remove its installed apps (their data too), then delete the workspace folder (config, state, "
+                 "keys, logs…).",
         ),
         yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask before going on."),
     ) -> None:
-        """Take a workspace down: its service, its server; with --purge, also its folder and its entry."""
-        from ..tools.server import TeardownTool, plan_teardown
-        from ..tools.teardown import TeardownPlan
+        """Take a workspace down: its service, its server; with --purge, first its installed apps (their data
+        deleted), then its folder and its entry."""
+        from ..tools import teardown
+        from ..tools.server import plan_teardown
         from .teardown_view import confirm_plan, print_outcome
+        from .uninstall_apps import app_remover
 
         console.print("[bold cyan]hiro workspaces teardown[/bold cyan]")
         log.info("hiro workspaces teardown", purge=purge)
 
         try:
-            confirm_plan(console, TeardownPlan(workspaces=[plan_teardown(workspace, purge=purge)]), yes=yes)
-            result = TeardownTool().execute(workspace=workspace, purge=purge)
+            step = plan_teardown(workspace, purge=purge)
+            confirm_plan(console, teardown.TeardownPlan(workspaces=[step]), yes=yes)
+            # The plan shown is the one carried out, with the CLI's app step (one administrator prompt per app), as
+            # `hiro uninstall` does
+            teardown.carry_out_workspace(step, remove_app=app_remover(console))
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
-        if not print_outcome(console, TeardownPlan(workspaces=[result])):
+        if not print_outcome(console, teardown.TeardownPlan(workspaces=[step])):
             raise typer.Exit(1)

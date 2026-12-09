@@ -40,7 +40,7 @@ def register(channel_app: typer.Typer, console: Console) -> None:
         from ..tools.channel import ChannelListTool
 
         try:
-            result = ChannelListTool().execute(workspace=workspace)
+            result = run_tool(ChannelListTool(), workspace=workspace)
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -157,7 +157,7 @@ def register(channel_app: typer.Typer, console: Console) -> None:
                     channel_name=name, key=set_key, value=value, workspace=workspace
                 )
             else:
-                result = ChannelConfigShowTool().execute(channel_name=name, workspace=workspace)
+                result = run_tool(ChannelConfigShowTool(), channel_name=name, workspace=workspace)
         except (WorkspaceError, ValueError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

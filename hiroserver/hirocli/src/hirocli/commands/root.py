@@ -322,24 +322,26 @@ def register(app: typer.Typer, console: Console) -> None:
     @app.command()
     def uninstall(
         purge: bool = typer.Option(
-            False, "--purge", help="Also delete every workspace's folder and every gateway's files.",
+            False, "--purge",
+            help="Also delete every workspace's folder, every installed app's data and every gateway's files.",
         ),
         yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask before going on."),
     ) -> None:
-        """Take every workspace and gateway down (services, servers; folders with --purge), then say how to remove
-        the package."""
+        """Remove every app the core installed (its data kept, unless --purge), then take every workspace and gateway
+        down (services, servers; folders with --purge), then say how to remove the package."""
         console.print("[bold cyan]hiro uninstall[/bold cyan]")
         log.info("hiro uninstall", purge=purge)
 
         from ..tools import teardown
         from .teardown_view import confirm_plan, print_outcome
+        from .uninstall_apps import app_remover
 
         plan = teardown.plan_uninstall(purge=purge)
         if not plan.workspaces and not plan.gateways:
             console.print("No workspace or gateway to take down.")
         else:
             confirm_plan(console, plan, yes=yes)
-            if not print_outcome(console, teardown.carry_out(plan)):
+            if not print_outcome(console, teardown.carry_out(plan, remove_app=app_remover(console))):
                 console.print("[yellow]Some were left: do what each line says, then run hiro uninstall again, "
                               "before removing the package.[/yellow]")
                 raise typer.Exit(1)

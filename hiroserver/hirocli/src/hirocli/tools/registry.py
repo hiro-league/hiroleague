@@ -9,16 +9,18 @@ CLI commands and offline code that target workspace-scoped tools keep calling
 ``tool.execute()`` on imported instances directly when appropriate.
 
 The server's registry holds every call to :func:`port_policy`, its one check point: what a call through the control
-port may run.
+port may run, and in which workspace (the core's own).
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ..domain.workspace import load_registry
 from .base import Tool
 
 if TYPE_CHECKING:
@@ -45,7 +47,7 @@ class ToolAsyncOnlyError(Exception):
 
 class ToolRefusedHere(Exception):
     """A tool this caller may not run: ``words`` for the person, ``reason`` for the log (``not_on_port``,
-    ``names_writer``)."""
+    ``names_writer``, ``other_workspace``)."""
 
     def __init__(self, words: str, reason: str) -> None:
         super().__init__(words)
@@ -53,15 +55,25 @@ class ToolRefusedHere(Exception):
         self.reason = reason
 
 
-# Called before a registry call runs a tool: raises ToolRefusedHere to refuse it.
-PolicyFn = Callable[[Tool, dict[str, Any]], None]
+# Called before a registry call runs a tool: raises ToolRefusedHere to refuse it, else returns the params it runs with.
+PolicyFn = Callable[[Tool, dict[str, Any]], dict[str, Any]]
 
 
-def port_policy(tool: Tool, params: dict[str, Any]) -> None:
+@dataclass(frozen=True)
+class PortWorkspace:
+    """The workspace a core serves, as a call through its port may name it: its id (None: a folder the workspace list
+    doesn't hold) and its name."""
+
+    id: str | None
+    name: str = ""
+
+
+def port_policy(tool: Tool, params: dict[str, Any], own: PortWorkspace | None = None) -> dict[str, Any]:
     """What a call through the control port may run. The port's callers (the ``hiro`` command, the admin for another
     workspace) act as the owner, so a tool kept off ``http`` (setting the owner's password, the service) runs only in
     the ``hiro`` command's own process; and nobody writes a message as someone else (the admin names its signed-in
-    person in-process)."""
+    person in-process). A core's port acts on its own workspace only (``own``, bound by the server): a tool's
+    ``workspace`` is filled with it, and another is refused. Returns the params the tool runs with."""
     if "http" not in type(tool).surfaces:
         raise ToolRefusedHere(
             f"{tool.name} can't be run through Hiro's control port: run its `hiro` command on this machine.",
@@ -80,6 +92,33 @@ def port_policy(tool: Tool, params: dict[str, Any]) -> None:
             f"{tool.name} through Hiro's control port is written as the owner: it can't name another writer.",
             "names_writer",
         )
+    if own is not None and "workspace" in tool.params:
+        params = {**params, "workspace": _own_workspace(tool, params.get("workspace"), own)}
+    return params
+
+
+def port_policy_for(workspace_id: str | None) -> PolicyFn:
+    """The server's check point: ``port_policy`` bound to the core's own workspace, by its id in the workspace list."""
+    entry = load_registry().workspaces.get(workspace_id or "")
+    return functools.partial(port_policy, own=PortWorkspace(workspace_id, entry.name if entry else ""))
+
+
+def _own_workspace(tool: Tool, asked: Any, own: PortWorkspace) -> str:
+    """The workspace a call through this core's port runs in: always the core's own. A fix (Ground B): a tool given
+    none, or another, acted on the registry's default or that other workspace, whose own core never saw it."""
+    if own.id is None:
+        raise ToolRefusedHere(
+            f"{tool.name} can't be run through this core's control port: its folder isn't in the workspace list. "
+            "Run its `hiro` command with the core stopped.",
+            "other_workspace",
+        )
+    if asked in (None, "", own.id) or (own.name and asked == own.name):
+        return own.id
+    raise ToolRefusedHere(
+        f"{tool.name} through this core's control port acts on its own workspace ({own.name or own.id}), not on "
+        f"'{asked}': run the command for that workspace's own core.",
+        "other_workspace",
+    )
 
 
 class ToolExecutionError(Exception):
@@ -179,9 +218,10 @@ class ToolRegistry:
             raise ToolNotFoundError(f"Unknown tool: '{tool_name}'. Available: {self.names()}")
 
         tool = self._tools[tool_name]
+        params = params or {}
         if self._policy is not None:
-            self._policy(tool, params or {})
-        safe_params = {k: v for k, v in (params or {}).items() if k in tool.params}
+            params = self._policy(tool, params)
+        safe_params = {k: v for k, v in params.items() if k in tool.params}
 
         if callable(getattr(tool, "execute_async", None)):
             raise ToolAsyncOnlyError(
@@ -201,9 +241,10 @@ class ToolRegistry:
             raise ToolNotFoundError(f"Unknown tool: '{tool_name}'. Available: {self.names()}")
 
         tool = self._tools[tool_name]
+        params = params or {}
         if self._policy is not None:
-            self._policy(tool, params or {})
-        safe_params = {k: v for k, v in (params or {}).items() if k in tool.params}
+            params = self._policy(tool, params)
+        safe_params = {k: v for k, v in params.items() if k in tool.params}
 
         exec_async = getattr(tool, "execute_async", None)
         try:

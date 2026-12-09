@@ -59,7 +59,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """List the family and the roles."""
         from ..tools.people import PeopleListTool
 
-        result = _run(console, lambda: PeopleListTool().execute(workspace=workspace))
+        result = _run(console, lambda: run_tool(PeopleListTool(), workspace=workspace))
         roles = {r["role_id"]: r["name"] for r in result.roles}
         if not result.people:
             console.print("[dim]Nobody in the family list yet. Start with `hiro people owner`.[/dim]")
@@ -239,7 +239,7 @@ def register(people_app: typer.Typer, console: Console) -> None:
         """Show each role's rights in HiroLeague and in each extension."""
         from ..tools.people import AccessListTool
 
-        result = _run(console, lambda: AccessListTool().execute(workspace=workspace))
+        result = _run(console, lambda: run_tool(AccessListTool(), workspace=workspace))
         for source in result.sources:
             table = Table(title=f"{source['name']} ({source['id']})")
             table.add_column("Right")

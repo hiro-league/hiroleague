@@ -9,6 +9,7 @@ ephemeral in-memory state, not persistent config, so it is not a tool.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -352,6 +353,10 @@ class ChannelSetupTool(Tool):
 
 
 class ChannelEnableTool(Tool):
+    """Runs in the core when it runs (``runtime``): the plugin starts as it is switched on, from the CLI too (a fix:
+    only the admin's switch started it; the command's waited for a restart)."""
+
+    runtime = True
     name = "channel_enable"
     right = ToolRight("extensions", "change")
     description = "Enable a configured channel plugin"
@@ -359,6 +364,9 @@ class ChannelEnableTool(Tool):
         "channel_name": ToolParam(str, "Channel name to enable"),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
+
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
 
     def execute(self, channel_name: str, workspace: str | None = None) -> ChannelEnableResult:
         workspace_path = _resolve_path(workspace)
@@ -372,8 +380,46 @@ class ChannelEnableTool(Tool):
         save_channel_config(workspace_path, cfg)
         return ChannelEnableResult(name=channel_name, enabled=True)
 
+    async def execute_async(self, channel_name: str, workspace: str | None = None) -> ChannelEnableResult:
+        from .extension_install import _channel_manager
+
+        manager = _channel_manager(self)
+        before = await asyncio.to_thread(load_channel_config, _resolve_path(workspace), channel_name)
+        result = await asyncio.to_thread(self.execute, channel_name, workspace)
+        if manager is None:
+            return result
+        # A plugin that doesn't start leaves the switch as it was, said in words (a fix: it was saved on all the same)
+        try:
+            if await manager.activate(channel_name):
+                return result
+            # The starter logged why, at ERROR
+            reason = "its program didn't start (`hiro logs problems` shows why)"
+        except ValueError as exc:  # an expected "no", in words
+            reason = str(exc)
+            log.warning(f"⚠️ Channel couldn't start — {channel_name}: {reason}", channel=channel_name)
+        except Exception:
+            log.error(f"❌ Channel couldn't start — {channel_name}", exc_info=True)
+            reason = "something went wrong (`hiro logs problems` shows it)"
+        was_on = before is not None and before.enabled
+        if not was_on:
+            await asyncio.to_thread(self._switch_back, channel_name, workspace)
+            await manager.deactivate(channel_name)  # no try again for a plugin switched off
+        raise ValueError(f"{channel_name} couldn't start: {reason}; "
+                         + ("it is tried again by itself." if was_on else "it stays off."))
+
+    @staticmethod
+    def _switch_back(channel_name: str, workspace: str | None) -> None:
+        workspace_path = _resolve_path(workspace)
+        cfg = load_channel_config(workspace_path, channel_name)
+        if cfg is not None:
+            cfg.enabled = False
+            save_channel_config(workspace_path, cfg)
+
 
 class ChannelDisableTool(Tool):
+    """Runs in the core when it runs (``runtime``): the plugin stops as it is switched off, from the CLI too."""
+
+    runtime = True
     name = "channel_disable"
     right = ToolRight("extensions", "change")
     description = "Disable a channel plugin without removing its configuration"
@@ -381,6 +427,9 @@ class ChannelDisableTool(Tool):
         "channel_name": ToolParam(str, "Channel name to disable"),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
+
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
 
     def execute(self, channel_name: str, workspace: str | None = None) -> ChannelDisableResult:
         workspace_path = _resolve_path(workspace)
@@ -393,6 +442,22 @@ class ChannelDisableTool(Tool):
         cfg.enabled = False
         save_channel_config(workspace_path, cfg)
         return ChannelDisableResult(name=channel_name, enabled=False)
+
+    async def execute_async(self, channel_name: str, workspace: str | None = None) -> ChannelDisableResult:
+        from .extension_install import _channel_manager
+
+        result = await asyncio.to_thread(self.execute, channel_name, workspace)
+        manager = _channel_manager(self)
+        if manager is not None:
+            try:
+                await manager.deactivate(channel_name)
+            except Exception as exc:
+                # Said in words (a fix: the switch read as done while the plugin ran on)
+                log.error(f"❌ Channel couldn't be stopped — {channel_name}", exc_info=True)
+                raise ValueError(f"{channel_name} is switched off, but its program couldn't be stopped: something "
+                                 "went wrong (`hiro logs problems` shows it); it stops at the next restart.") from exc
+            self._runtime.comm_manager.ctx.channel_status.setdefault(channel_name, {})["state"] = "disabled"
+        return result
 
 
 class ChannelConfigShowTool(Tool):

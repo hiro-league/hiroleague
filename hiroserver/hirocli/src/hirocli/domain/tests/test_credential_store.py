@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 import yaml
 
-from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.credential_store import CredentialStore, EnvKeysRefused
 from hirocli.domain.events import DomainEventType, get_domain_event_bus
 from hirocli.domain.model_catalog import ModelCatalog, clear_model_catalog_cache
 
@@ -146,3 +147,38 @@ def test_import_detected_env_keys_skips_already_configured(
     n = store.import_detected_env_keys()
     assert n == 0
     assert store.get_api_key("pa") == "stored-first"
+
+
+def _env_workspace(tmp_path: Path, ai: str) -> Path:
+    """A workspace laid out as hiro-work's envN: its switchboard two folders above it (data/env3)."""
+    env = tmp_path / "env3"
+    ws = env / "core" / "default"
+    ws.mkdir(parents=True)
+    (env / "switchboard.json").write_text(json.dumps({"place": "env3", "modes": {"ai": ai}}), encoding="utf-8")
+    return ws
+
+
+def test_a_test_environment_with_fake_ai_never_imports_the_terminals_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The command runs with no core and its terminal names no switchboard: the workspace's own says AI is fake
+    cat = _catalog_with_env_provider(tmp_path)
+    monkeypatch.setattr("hirocli.domain.credential_store.get_model_catalog", lambda: cat)
+    monkeypatch.setenv("PA_KEY", "real-key-from-the-terminal")
+    monkeypatch.delenv("HIRO_SWITCHBOARD", raising=False)
+    store = CredentialStore(_env_workspace(tmp_path, "fake"), "ws-env3", _test_secrets={})
+    with pytest.raises(EnvKeysRefused, match=r"AI is fake in env3.*`hiro-work switch 3 --set ai=real`"):
+        store.import_detected_env_keys()
+    with pytest.raises(EnvKeysRefused):
+        store.detected_env_keys()  # what `hiro provider scan-env --import-keys` sends to the core
+    assert not store.is_configured("pa")
+    store.set_api_key("pa", "typed-by-hand")  # a key typed by hand still goes in (onboarding is tried with any key)
+    assert store.get_api_key("pa") == "typed-by-hand"
+
+
+def test_a_test_environment_with_real_ai_imports_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cat = _catalog_with_env_provider(tmp_path)
+    monkeypatch.setattr("hirocli.domain.credential_store.get_model_catalog", lambda: cat)
+    monkeypatch.setenv("PA_KEY", "from-env")
+    store = CredentialStore(_env_workspace(tmp_path, "real"), "ws-env3", _test_secrets={})
+    assert store.import_detected_env_keys() == 1

@@ -59,23 +59,6 @@ export type MindEventsData = { day: string; events: HubEventData[] };
 export type HeldEventData = HubEventData & { held_by: string; held_words: string; review_at: string };
 export type MindHeldData = { held: HeldEventData[] };
 
-export type WakeUpData = {
-  id: string;
-  at: string;
-  due_at: string;
-  what: string;
-  part: string;
-  set_by: string;
-  repeats: string;
-  state: 'ran' | 'waiting';
-  /** done or failed, for one that ran. */
-  outcome: string;
-  took_ms: number;
-  set_off: string;
-  story_id: string;
-};
-export type MindWakeUpsData = { day: string; wake_ups: WakeUpData[] };
-
 export type LookItemData = {
   reminder_id: number;
   reminder: string;
@@ -100,6 +83,4 @@ const onDay = (path: string, day: string) => `${path}?${new URLSearchParams({ da
 
 export const getMindEvents = (day: string, signal?: AbortSignal) => api<MindEventsData>(onDay('mind/events', day), { signal });
 export const getMindHeld = (signal?: AbortSignal) => api<MindHeldData>('mind/held', { signal });
-export const getMindWakeUps = (day: string, signal?: AbortSignal) =>
-  api<MindWakeUpsData>(onDay('mind/wake-ups', day), { signal });
 export const getMindLooks = (day: string, signal?: AbortSignal) => api<MindLooksData>(onDay('mind/looks', day), { signal });

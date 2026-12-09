@@ -302,6 +302,11 @@ class InfraEventHandlers:
             f"📱 Device connected — {data.get('device_name') or device_id} · app {links['app_version'] or 'unknown'}",
             device_id=device_id, app_version=links["app_version"],
         )
+        # What waits for the device app goes now (Ground B, phase 10): the app keeps a message by its id, so the
+        # person's other devices take a second copy as the same message
+        outbox = getattr(self._ctx, "outbox", None)
+        if outbox is not None:
+            outbox.signed_in(MANDATORY_CHANNEL_NAME)
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.handle_device_connected(device_id)
             log.fineinfo(

@@ -22,22 +22,37 @@ from hirocli.domain.conversation_channel import person_conversation
 from hirocli.domain.data_store import chat_user_id
 from hirocli.domain.message_store import list_messages, persist_inbound
 from hirocli.domain.people import add_person
+from hirocli.domain.preferences.models_chat import ChatPreferences
 from hirocli.domain.said import SAID_KEY
 from hirocli.runtime import speak as speak_module
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.history_repair import CUT_TOOL_RESULT
+from hirocli.runtime.outbound_pipeline import OutboundPipeline
+from hirocli.runtime.outbound_sink import TAKEN
 from hirocli.runtime.speak import APP_MESSAGE, MISSED_NOTICE, REMINDER, REPLY, STARTED, Saying, speak
 
 CHILD = "201112223334"
 
 
 class FakeChannels:
+    """The channels, signed in: WhatsApp's send call and the device app's hand-over both take what they get."""
+
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.handed: list[dict[str, Any]] = []
 
     async def call_channel(self, channel: str, name: str, params: dict[str, Any], *, timeout: float) -> Any:
         self.calls.append(params)
         return {"sent": True}
+
+    async def hand_over(self, channel_name: str, frame: dict[str, Any]) -> str:
+        self.handed.append(frame)
+        return TAKEN
+
+    async def send_to_channel(self, channel_name: str, message: dict[str, Any]) -> None: ...
+
+    def channel_connected(self, channel_name: str) -> bool:
+        return True
 
 
 class FakeAgent:
@@ -59,7 +74,12 @@ def _child(workspace: Path) -> tuple[str, int]:
 
 
 def _ctx(workspace: Path, channels: FakeChannels | None = None) -> SimpleNamespace:
-    return SimpleNamespace(workspace_path=workspace, agent_manager=FakeAgent(), extension_manager=channels or FakeChannels())
+    channels = channels or FakeChannels()
+    ctx = SimpleNamespace(workspace_path=workspace, agent_manager=FakeAgent(), extension_manager=channels,
+                          preferences=SimpleNamespace(current=SimpleNamespace(chat=ChatPreferences())),
+                          device_targeting=SimpleNamespace(for_conversation=lambda conversation: ["phone-1"]))
+    ctx.send_lines = OutboundPipeline(ctx, channels)  # type: ignore[arg-type]
+    return ctx
 
 
 def _message(text: str, conversation_id: int, msg_id: str) -> UnifiedMessage:
@@ -83,7 +103,8 @@ def test_an_apps_message_to_a_child_is_in_the_childs_next_turn(workspace: Path) 
     kept = _rows(workspace, conversation_id)
     assert [r["body"] for r in kept] == ["Time to feed the cat 🐱"]
     assert kept[0]["metadata"][SAID_KEY] == {"kind": "app_message", "by": "HomeHiro"}
-    assert kept[0]["metadata"]["delivery"] == "sent" and kept[0]["metadata"]["sent_to"] == ["whatsapp"]
+    assert kept[0]["metadata"]["places"]["whatsapp"]["state"] == "sent"
+    assert kept[0]["metadata"]["sent_to"] == ["whatsapp"]
     # The child answers: that turn's history holds what Hiro told them, labelled with the app
     asyncio.run(persist_inbound(workspace, _message("done!", conversation_id, "m-1")))
     history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
@@ -186,6 +207,31 @@ def test_a_keep_that_fails_still_sends_and_logs_an_error(workspace: Path, monkey
                                                                  by="HomeHiro", words="Hi")))
     assert spoken.sent and not spoken.kept and len(channels.calls) == 1
     assert any("not kept in the conversation" in r.getMessage() and r.levelno == logging.ERROR for r in caplog.records)
+
+
+class CountingAgent(FakeAgent):
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
+        self.asked += 1
+        return await super().write_as_character(chat_channel_id, instruction)
+
+
+def test_an_apps_message_to_someone_with_no_number_is_not_kept(workspace: Path) -> None:
+    # A fix: it was kept in their conversation, and Hiro's next turn read it as said, though nothing went out
+    person = add_person(workspace, name="Nour", role_id="kid")
+    conversation_id = int(person_conversation(workspace, chat_user_id(workspace, person.person_id, owner=False)).id)
+    channels, agent = FakeChannels(), CountingAgent()
+    ctx = _ctx(workspace, channels)
+    ctx.agent_manager = agent
+
+    spoken = asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person.person_id, by="HomeHiro",
+                                           instruction="Feed the cat")))
+
+    assert not spoken.sent and not spoken.kept and spoken.error == "Nour has no WhatsApp number"
+    assert _rows(workspace, conversation_id) == [] and channels.calls == [] and channels.handed == []
+    assert agent.asked == 0  # nothing to send, so no AI call to word it
 
 
 def test_an_unknown_kind_is_refused() -> None:
