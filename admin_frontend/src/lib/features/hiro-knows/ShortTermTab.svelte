@@ -2,6 +2,8 @@
   // The Memories page's "Short-term" tab (Hiro Row 1 - Mind B): what is on the mind of the person picked, from the
   // core, the last spoken of first. Per item: what it is, its kind, its weight, its own date, the days the person and
   // Hiro spoke of it (each one's first day, last day and count) and the day it stops mattering. An item opens in a side panel, where it is corrected or removed.
+  // Under them, dimmed, the items that are over (closed, expired, or left when short-term memory was full), the last
+  // ended first, each saying how and when it ended: kept a while to be seen, never read in a turn, not corrected.
   //
   // Built from: the UI kit's ResourceView, TableShell, EditorSheet, Field, PickSelect, Segmented and DateField;
   // shadcn-svelte's Table, Badge and Textarea.
@@ -17,7 +19,8 @@
   import DateField from '$kit/ui/date-field.svelte';
   import { day, dayOf } from '$kit/format/time';
   import type { ItemKind, ItemWeight } from '$lib/api/person-memory';
-  import { KIND_LABEL, WEIGHT_LABEL, voiceWords } from './hiro-knows-model';
+  import HelpTip from '$kit/ui/help-tip.svelte';
+  import { KIND_LABEL, OVER_HELP, OVER_LABEL, WEIGHT_LABEL, overWords, voiceWords } from './hiro-knows-model';
   import type { HiroKnowsTabs } from './hiro-knows-tabs.svelte';
 
   let { c }: { c: HiroKnowsTabs } = $props();
@@ -30,7 +33,7 @@
   const said = (d: string) => (d ? day(dayOf(d), c.now) : '—');
 </script>
 
-<ResourceView resource={c.known} empty={(d) => !d?.items.length} emptyMessage="No items" errorTitle="Could not load what Hiro knows">
+<ResourceView resource={c.known} empty={(d) => !d?.items.length && !d?.over.length} emptyMessage="No items" errorTitle="Could not load what Hiro knows">
   {#snippet children(known)}
   <TableShell>
     <Table.Root>
@@ -61,6 +64,25 @@
             <Table.Cell class="whitespace-normal text-muted-foreground">{voiceWords(i.hiro_days, i.hiro_first, i.hiro_last, said)}</Table.Cell>
             <Table.Cell class="text-muted-foreground">{said(i.matters_until)}</Table.Cell>
           </Table.Row>
+        {/each}
+        {#each known?.over ?? [] as i (i.id)}
+          {#if i.state === 'closed' || i.state === 'expired' || i.state === 'left'}
+            <Table.Row class="text-muted-foreground opacity-60">
+              <Table.Cell class="whitespace-normal">
+                <span class="flex flex-wrap items-center gap-2">
+                  <span class="line-through">{i.what}</span>
+                  <Badge variant="outline">{overWords(i.state, i.ended_on, said)}</Badge>
+                  <HelpTip text={OVER_HELP[i.state]} label={OVER_LABEL[i.state].toLowerCase()} />
+                </span>
+              </Table.Cell>
+              <Table.Cell>{KIND_LABEL[i.kind]}</Table.Cell>
+              <Table.Cell><Badge variant="outline">{WEIGHT_LABEL[i.weight]}</Badge></Table.Cell>
+              <Table.Cell>{said(i.own_date)}</Table.Cell>
+              <Table.Cell class="whitespace-normal">{voiceWords(i.person_days, i.said_on, i.last_spoken_of, said)}</Table.Cell>
+              <Table.Cell class="whitespace-normal">{voiceWords(i.hiro_days, i.hiro_first, i.hiro_last, said)}</Table.Cell>
+              <Table.Cell>{said(i.matters_until)}</Table.Cell>
+            </Table.Row>
+          {/if}
         {/each}
       </Table.Body>
     </Table.Root>

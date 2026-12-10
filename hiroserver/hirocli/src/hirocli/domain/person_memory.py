@@ -21,11 +21,13 @@ never moves either voice's days.
 happened, which code settles from its weight (:func:`happened_until`); the dates settle the rest. An item is live
 until the person says it is over (closed) or the day it stops mattering passes (expired); one with a date of its own
 is "outcome not known" once that date has passed, until the person tells how it went or gives it a new date. Only
-``closed`` is stored. Closed and expired items are never read back (:func:`items`), and the daily
-sweep removes them (:func:`sweep`).
+``closed`` (with its day) and ``left_on`` are stored. **An item that is over is kept, never read in a turn:** closed,
+expired, or left past the size limit, it is out of what Hiro has in mind (:func:`items`) and stays for the owner to
+see on the Memories page (:func:`over`), for the owner's ``memory.person.over_kept_days`` after its end; then the
+daily sweep removes it (:func:`sweep`). An item the owner deletes goes at once.
 
 **A person's short-term memory is held to a size** (:func:`leaving`): past it, the items the person has not spoken of
-for the longest time leave, the lightest first among those of one day.
+for the longest time leave, the lightest first among those of one day. One that leaves is kept as left.
 
 Every day here is the house's, as text (``YYYY-MM-DD``), so days compare as text. Synchronous over short connections:
 call it off the loop.
@@ -38,6 +40,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date as Date
+from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -53,7 +56,9 @@ Weight = Literal["minor", "normal", "major"]
 WEIGHTS: tuple[str, ...] = ("minor", "normal", "major")
 KINDS: tuple[str, ...] = ("happened", "coming", "going_on")
 
-LIVE, OUTCOME_NOT_KNOWN, CLOSED, EXPIRED = "live", "outcome_not_known", "closed", "expired"
+LIVE, OUTCOME_NOT_KNOWN, CLOSED, EXPIRED, LEFT = "live", "outcome_not_known", "closed", "expired", "left"
+# The states of an item that is over: out of Hiro's mind, kept for the owner to see
+OVER = (CLOSED, EXPIRED, LEFT)
 
 # The longest a group's name, a fact and an item may be: a line each, never a paragraph
 MOST_NAME, MOST_FACT, MOST_ITEM = 60, 300, 300
@@ -124,6 +129,8 @@ class Item(BaseModel):
     own_date: str = ""
     matters_until: str = ""
     state: str = LIVE
+    # The day it was over (closed, left, or the last day it mattered when it expired); "" while it is on their mind
+    ended_on: str = ""
 
 
 class FactEdit(BaseModel):
@@ -203,11 +210,13 @@ def a_day(value: str) -> str:
         return ""
 
 
-def state_of(*, closed: bool, own_date: str, matters_until: str, today: str) -> str:
-    """An item's state on ``today``. Closed stays closed; the day it stops mattering passed, it is expired; its own
-    date passed, its outcome isn't known; else it is live."""
+def state_of(*, closed: bool, own_date: str, matters_until: str, today: str, left: bool = False) -> str:
+    """An item's state on ``today``. Closed stays closed; one that left past the size limit stays left; the day it
+    stops mattering passed, it is expired; its own date passed, its outcome isn't known; else it is live."""
     if closed:
         return CLOSED
+    if left:
+        return LEFT
     if matters_until and matters_until < today:
         return EXPIRED
     if own_date and own_date < today:
@@ -313,25 +322,54 @@ def about(workspace_path: Path, user_id: int, character_id: str) -> list[Group]:
         return _about(conn, int(user_id), character_id)
 
 
+def _row_state(row: sqlite3.Row, today: str) -> str:
+    return state_of(closed=bool(row["closed"]), own_date=row["own_date"], matters_until=row["matters_until"],
+                    today=today, left=bool(row["left_on"]))
+
+
+def _ended_on(row: sqlite3.Row, state: str) -> str:
+    """The day an item that is over ended: the day it was closed (an item closed before that day was kept: the day
+    of its last change), the day it left, or the last day it mattered."""
+    if state == CLOSED:
+        return row["closed_on"] or (row["updated_at"] or "")[:10]
+    if state == LEFT:
+        return row["left_on"]
+    return row["matters_until"] if state == EXPIRED else ""
+
+
+def _item(row: sqlite3.Row, state: str) -> Item:
+    return Item(id=row["id"], kind=row["kind"], what=row["what"], weight=row["weight"], said_on=row["said_on"],
+                last_spoken_of=row["last_spoken_of"], person_days=row["person_days"], hiro_first=row["hiro_first"],
+                hiro_last=row["hiro_last"], hiro_days=row["hiro_days"], own_date=row["own_date"],
+                matters_until=row["matters_until"], state=state, ended_on=_ended_on(row, state))
+
+
 def _items(conn: sqlite3.Connection, user_id: int, character_id: str, today: str) -> list[Item]:
     found = []
     for r in conn.execute(
-            "SELECT * FROM short_term_items WHERE user_id = ? AND character_id = ? AND closed = 0 "
+            "SELECT * FROM short_term_items WHERE user_id = ? AND character_id = ? AND closed = 0 AND left_on = '' "
             "ORDER BY last_spoken_of DESC, id DESC", (user_id, character_id)):
-        state = state_of(closed=False, own_date=r["own_date"], matters_until=r["matters_until"], today=today)
+        state = _row_state(r, today)
         if state != EXPIRED:
-            found.append(Item(id=r["id"], kind=r["kind"], what=r["what"], weight=r["weight"], said_on=r["said_on"],
-                              last_spoken_of=r["last_spoken_of"], person_days=r["person_days"],
-                              hiro_first=r["hiro_first"], hiro_last=r["hiro_last"], hiro_days=r["hiro_days"],
-                              own_date=r["own_date"], matters_until=r["matters_until"], state=state))
+            found.append(_item(r, state))
     return found
 
 
 def items(workspace_path: Path, user_id: int, character_id: str, today: str) -> list[Item]:
     """What is on a person's mind on ``today``: the items that are live or whose outcome isn't known, the last spoken
-    of first. A closed or expired item is never among them."""
+    of first. An item that is over (closed, expired or left) is never among them: this is what every turn reads."""
     with _connect(workspace_path) as conn:
         return _items(conn, int(user_id), character_id, today)
+
+
+def over(workspace_path: Path, user_id: int, character_id: str, today: str) -> list[Item]:
+    """The person's items that are over on ``today`` (closed, expired or left past the size limit), the last ended
+    first: kept for the owner to see, never read in a turn."""
+    with _connect(workspace_path) as conn:
+        rows = conn.execute("SELECT * FROM short_term_items WHERE user_id = ? AND character_id = ?",
+                            (int(user_id), character_id)).fetchall()
+    found = [_item(r, s) for r in rows if (s := _row_state(r, today)) in OVER]
+    return sorted(found, key=lambda i: (i.ended_on, i.id), reverse=True)
 
 
 # -- writing: memory extraction's edits --------------------------------------------------------------------------------
@@ -460,8 +498,7 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
         return _done(ITEM_ADDED, SHORT_TERM, line)
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
                        (edit.id, user_id, character_id)).fetchone()
-    if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
-                               matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
+    if row is None or _row_state(row, today) in OVER:
         return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} on this person's mind")
     # Changed in place: the same item with its new date, words, weight or last day. The person spoke of it that day.
     conn.execute(
@@ -474,12 +511,14 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
                  before=_item_line(row["kind"], row["weight"], row["what"], row["own_date"], row["matters_until"]))
 
 
-def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, now: str) -> dict[str, str]:
+def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, today: str,
+                now: str) -> dict[str, str]:
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ? "
-                       "AND closed = 0", (item_id, user_id, character_id)).fetchone()
+                       "AND closed = 0 AND left_on = ''", (item_id, user_id, character_id)).fetchone()
     if row is None:
         return _done(NOT_APPLIED, SHORT_TERM, f"close item {item_id}", why=f"no open item {item_id} of this person's")
-    conn.execute("UPDATE short_term_items SET closed = 1, updated_at = ? WHERE id = ?", (now, item_id))
+    conn.execute("UPDATE short_term_items SET closed = 1, closed_on = ?, updated_at = ? WHERE id = ?",
+                 (today, now, item_id))
     return _done(ITEM_CLOSED, SHORT_TERM, row["what"])
 
 
@@ -515,11 +554,10 @@ def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, e
             return _done(NOT_APPLIED, "", f"fact {edit.id}", why=f"no fact {edit.id} of this person's")
         where = row["place"]
     else:
-        row = conn.execute("SELECT what, closed, own_date, matters_until FROM short_term_items "
+        row = conn.execute("SELECT what, closed, left_on, own_date, matters_until FROM short_term_items "
                            "WHERE id = ? AND user_id = ? AND character_id = ?",
                            (edit.id, user_id, character_id)).fetchone()
-        if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
-                                   matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
+        if row is None or _row_state(row, today) in OVER:
             return _done(NOT_APPLIED, SHORT_TERM, f"item {edit.id}", why=f"no item {edit.id} on this person's mind")
         where = SHORT_TERM
     _spoke(conn, edit.thing, edit.id, edit.who, day)
@@ -564,7 +602,7 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
                 continue
             done.append(_apply_item(conn, user_id, character_id, item, day, today, now))
         for item_id in edits.closed_items:
-            done.append(_close_item(conn, user_id, character_id, int(item_id), now))
+            done.append(_close_item(conn, user_id, character_id, int(item_id), today, now))
         for ask in edits.asks:
             done.append(_apply_ask(conn, user_id, character_id, ask, now))
         # Before the size rule: the person speaking of an item again keeps it. Each mention counts on its own line's
@@ -574,7 +612,8 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
             done.append(_apply_spoke_of(conn, user_id, character_id, spoke, spoken_on(spoke.on, since=since, day=day),
                                         today))
         for gone in leaving(_items(conn, user_id, character_id, today), size):
-            conn.execute("DELETE FROM short_term_items WHERE id = ?", (gone.id,))
+            # Kept as left, out of Hiro's mind: the owner sees what the size limit took
+            conn.execute("UPDATE short_term_items SET left_on = ?, updated_at = ? WHERE id = ?", (today, now, gone.id))
             done.append(_done(ITEM_LEFT, SHORT_TERM, gone.what, why=f"short-term memory holds {size} items"))
         if bookmark is not None:
             from .memory_ingest_cursor import read_to_in
@@ -680,11 +719,10 @@ def merge_group(workspace_path: Path, user_id: int, character_id: str, group_id:
 
 
 def _item_of(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, today: str) -> sqlite3.Row:
-    """One of the items the person's list shows on ``today``: a closed or expired one is gone."""
+    """One of the items on the person's mind on ``today``: one that is over is kept to be seen, not corrected."""
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
                        (item_id, user_id, character_id)).fetchone()
-    if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
-                               matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
+    if row is None or _row_state(row, today) in OVER:
         raise NotThere("This item is no longer there.")
     return row
 
@@ -726,12 +764,18 @@ def remove_item(workspace_path: Path, user_id: int, character_id: str, item_id: 
         conn.commit()
 
 
-def sweep(workspace_path: Path, today: str) -> int:
-    """Remove every closed item and every item whose day has passed, of every person; answers how many went."""
+def sweep(workspace_path: Path, today: str, kept_days: int) -> int:
+    """Remove the items of every person that have been over for more than ``kept_days`` (closed, left, or past the
+    day they stopped mattering); answers how many went."""
+    before = (Date.fromisoformat(today) - timedelta(days=max(0, kept_days))).isoformat()
     with _connect(workspace_path) as conn:
+        # The day each item ended, as :func:`_ended_on` tells it: before ``before``, it goes. An item still on the
+        # person's mind has no end day before it (its last day to matter is past ``before`` or it has none).
         gone = conn.execute(
-            "DELETE FROM short_term_items WHERE closed = 1 OR (matters_until != '' AND matters_until < ?)",
-            (today,)).rowcount
+            "DELETE FROM short_term_items WHERE id IN (SELECT id FROM (SELECT id, CASE "
+            "WHEN closed = 1 THEN COALESCE(NULLIF(closed_on, ''), substr(updated_at, 1, 10)) "
+            "WHEN left_on != '' THEN left_on ELSE matters_until END AS ended FROM short_term_items) "
+            "WHERE ended != '' AND ended < ?)", (before,)).rowcount
         conn.commit()
     return int(gone)
 
@@ -739,8 +783,8 @@ def sweep(workspace_path: Path, today: str) -> int:
 __all__ = [
     "CHARACTER", "CHARACTER_SPOKE_OF", "HAPPENED_DAYS", "PERSON", "PERSON_SPOKE_OF", "SpokeOf", "count_old_days",
     "counted", "happened_until", "spoken_on", "spoken_words",
-    "CLOSED", "EXPIRED", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
+    "CLOSED", "EXPIRED", "LEFT", "OVER", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
     "KINDS", "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group",
     "Item", "ItemEdit", "NotThere", "PersonMemoryError", "a_day", "about", "apply", "correct_fact", "correct_item",
-    "items", "leaving", "merge_group", "remove_fact", "remove_item", "rename_group", "state_of", "sweep",
+    "items", "leaving", "merge_group", "over", "remove_fact", "remove_item", "rename_group", "state_of", "sweep",
 ]

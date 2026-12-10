@@ -107,6 +107,7 @@ export type PreferencePath =
   | 'memory.extraction.window_turns'
   | 'memory.person.extraction_turns'
   | 'memory.person.new_items_per_run'
+  | 'memory.person.over_kept_days'
   | 'memory.person.profile'
   | 'memory.person.prompt'
   | 'memory.person.short_term_size'

@@ -70,7 +70,8 @@ class ShortItemOut(BaseModel):
     hiro_days: int
     own_date: str  # "" when it has none
     matters_until: str
-    state: str  # live or outcome_not_known
+    state: str  # live or outcome_not_known; for an item that is over: closed, expired or left
+    ended_on: str  # the day an item that is over ended; "" for one on the person's mind
 
 
 class PersonMemoryOut(BaseModel):
@@ -83,6 +84,7 @@ class PersonMemoryOut(BaseModel):
     today: str
     groups: list[AboutGroupOut]
     items: list[ShortItemOut]
+    over: list[ShortItemOut]  # the items that are over, kept to be seen: never read in a turn
 
 
 class SkillEntryOut(BaseModel):

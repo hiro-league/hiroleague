@@ -35,9 +35,14 @@ export type ShortItemData = SpokenData & {
   own_date: string;
   /** The day it stops mattering. */
   matters_until: string;
-  /** "outcome_not_known": its own day passed and the person has not said how it went. */
-  state: 'live' | 'outcome_not_known';
+  /** "outcome_not_known": its own day passed and the person has not said how it went. An item that is over is
+   * closed (the person said so), expired (its day passed) or left (past the size limit). */
+  state: 'live' | 'outcome_not_known' | OverState;
+  /** The day an item that is over ended; '' for one on the person's mind. */
+  ended_on: string;
 };
+
+export type OverState = 'closed' | 'expired' | 'left';
 
 export type PersonMemoryData = {
   person_id: string;
@@ -47,6 +52,8 @@ export type PersonMemoryData = {
   today: string;
   groups: AboutGroupData[];
   items: ShortItemData[];
+  /** The items that are over, the last ended first: kept a while to be seen, never read in a turn. */
+  over: ShortItemData[];
 };
 
 /** An item's fields as a save sends them. */

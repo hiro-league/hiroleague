@@ -4,7 +4,9 @@
   stops mattering passed, closed when the person says so. A new date makes it live again.
 - Each edit memory extraction returns is applied, or left out with its reason while the others are applied.
 - A changed item is the same item, and the day it was last spoken of is set by code.
-- A closed or expired item is never read back, and the sweep removes it.
+- An item that is over (closed, expired, or left past the size limit) is never read back for a turn: it is kept, with
+  its state and the day it ended, for the owner to see, and the sweep removes it once it has been over for
+  the owner's days (``KEPT``). Nothing can change it any more.
 - A person's short-term memory is held to its size: the longest not spoken of leave first, the lightest among equals.
 - A person's memories are their own: another person, or another character, reads none of them.
 - The owner corrects them: a fact's words and group, a group's name or its merge, an item's fields, a removal. A
@@ -15,6 +17,7 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -27,6 +30,7 @@ from hirocli.domain import skill_records
 from hirocli.domain.person_memory import AskEdit, Edits, Fact, FactEdit, Item, ItemEdit, SpokeOf
 
 TODAY = "2026-12-06"
+KEPT = 30  # the days an item that is over is kept to be seen
 HIRO = "hiro"
 
 
@@ -71,6 +75,12 @@ def test_an_items_state_follows_its_dates(closed: bool, own: str, until: str, to
     assert pm.state_of(closed=closed, own_date=own, matters_until=until, today=today) == state
 
 
+def test_an_item_that_left_stays_left_and_a_closed_one_stays_closed() -> None:
+    assert pm.state_of(closed=False, left=True, own_date="", matters_until="2026-12-12", today=TODAY) == pm.LEFT
+    assert pm.state_of(closed=False, left=True, own_date="", matters_until="2026-12-01", today=TODAY) == pm.LEFT
+    assert pm.state_of(closed=True, left=True, own_date="", matters_until="2026-12-12", today=TODAY) == pm.CLOSED
+
+
 def test_an_item_goes_through_its_life(ws: Path) -> None:
     _apply(ws, Edits(items=[_item(own_date="2026-12-08")]))
     assert [i.state for i in _items(ws, "2026-12-08")] == [pm.LIVE]
@@ -111,18 +121,48 @@ def test_a_changed_item_is_the_same_item_and_code_sets_when_it_was_last_spoken_o
     assert (changed[0].said_on, changed[0].last_spoken_of) == ("2026-12-04", TODAY)
 
 
-def test_a_closed_or_expired_item_is_never_read_back_and_the_sweep_removes_it(ws: Path) -> None:
+def _over(ws: Path, today: str = TODAY) -> list[tuple[str, str, str]]:
+    return [(i.what, i.state, i.ended_on) for i in pm.over(ws, get_default_user_id(ws), HIRO, today)]
+
+
+def test_a_closed_or_expired_item_is_never_read_back_but_kept_to_be_seen_until_the_sweep(ws: Path) -> None:
     _apply(ws, Edits(items=[_item("dinner at Sara's parents", matters_until="2026-12-07"),
-                            _item("the car's service"), _item("the school play")]))
-    over = next(i for i in _items(ws) if i.what == "the car's service")
-    assert _kinds(_apply(ws, Edits(closed_items=[over.id]))) == [pm.ITEM_CLOSED]
+                            _item("the car's service"), _item("the school play", matters_until="2027-02-01")]))
+    car = next(i for i in _items(ws) if i.what == "the car's service")
+    assert _kinds(_apply(ws, Edits(closed_items=[car.id]))) == [pm.ITEM_CLOSED]
     assert [i.what for i in _items(ws, "2026-12-08")] == ["the school play"]  # one closed, one past its day
-    with opened(data_db_path(ws)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM short_term_items").fetchone()[0] == 3  # kept until the sweep
-    assert pm.sweep(ws, "2026-12-08") == 2
+    # Kept apart, the last ended first: the day it was closed, the last day the other mattered
+    assert _over(ws, "2026-12-08") == [("dinner at Sara's parents", pm.EXPIRED, "2026-12-07"),
+                                       ("the car's service", pm.CLOSED, TODAY)]
+    assert pm.sweep(ws, "2026-12-08", KEPT) == 0  # over for a day or two: still kept
+    # Once over for longer than they are kept, the sweep removes them; the live one stays
+    day_after = (date.fromisoformat("2026-12-07") + timedelta(days=KEPT + 1)).isoformat()
+    assert pm.sweep(ws, day_after, KEPT) == 2
     with opened(data_db_path(ws)) as conn:
         assert [r[0] for r in conn.execute("SELECT what FROM short_term_items")] == ["the school play"]
-    assert pm.sweep(ws, "2026-12-08") == 0
+    assert pm.sweep(ws, day_after, KEPT) == 0
+    # The owner keeps them longer: the same day, nothing goes
+    _apply(ws, Edits(items=[_item("the dentist", matters_until="2026-12-07")]))
+    assert pm.sweep(ws, day_after, KEPT + 10) == 0
+
+
+def test_an_item_closed_before_its_day_was_kept_ends_on_its_last_change(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the car's service")]))
+    with opened(data_db_path(ws)) as conn:
+        conn.execute("UPDATE short_term_items SET closed = 1, closed_on = '', updated_at = '2026-11-01T09:00:00Z'")
+    assert _over(ws) == [("the car's service", pm.CLOSED, "2026-11-01")]
+    assert pm.sweep(ws, "2026-12-02", KEPT) == 1  # over since Nov 1: past the days it is kept
+
+
+def test_an_item_that_is_over_cant_be_changed_closed_or_spoken_of(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the car's service")]))
+    car = _items(ws)[0]
+    _apply(ws, Edits(closed_items=[car.id]))
+    done = _apply(ws, Edits(items=[_item("the car's service, again", id=car.id)], closed_items=[car.id],
+                            spoke_of=[SpokeOf(thing="item", id=car.id, who="person")]))
+    assert _kinds(done) == [pm.NOT_APPLIED] * 3
+    with pytest.raises(pm.NotThere):
+        pm.remove_item(ws, get_default_user_id(ws), HIRO, car.id, TODAY)
 
 
 # -- the size --------------------------------------------------------------------------------------------------------
@@ -147,6 +187,10 @@ def test_a_persons_short_term_memory_is_held_to_its_size(ws: Path) -> None:
     done = _apply(ws, Edits(items=[_item("the exam")]), size=2)
     assert _kinds(done) == [pm.ITEM_ADDED, pm.ITEM_LEFT] and done[1]["what"] == "an old worry"
     assert [i.what for i in _items(ws)] == ["the exam", "the trip"]
+    # The one that left is kept as left, out of what is read and out of the count
+    assert _over(ws) == [("an old worry", pm.LEFT, TODAY)]
+    assert _kinds(_apply(ws, Edits(items=[_item("the move")]), size=3)) == [pm.ITEM_ADDED]
+    assert len(_items(ws)) == 3
 
 
 def test_an_item_past_its_day_doesnt_count_toward_the_size(ws: Path) -> None:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factForm, groupChange, groupForm, itemForm, spokenLine, voiceWords } from './hiro-knows-model';
+import { factForm, groupChange, groupForm, itemForm, overWords, spokenLine, voiceWords } from './hiro-knows-model';
 
 const never = { hiro_first: '', hiro_last: '', hiro_days: 0 };
 const group = {
@@ -7,6 +7,20 @@ const group = {
   name: 'Work',
   facts: [{ id: 9, fact: 'Teaches Arabic', said_on: '2026-12-01', last_spoken_of: '2026-12-01', person_days: 1, ...never }]
 };
+
+describe('an item that is over', () => {
+  const day = (d: string) => `<${d}>`;
+  it('says how it ended and its day', () => {
+    expect(overWords('closed', '2026-12-08', day)).toBe('Closed <2026-12-08>');
+    expect(overWords('left', '2026-12-08', day)).toBe('Left <2026-12-08>');
+  });
+  it('an expired one says the last day it mattered', () => {
+    expect(overWords('expired', '2026-12-03', day)).toBe('Expired after <2026-12-03>');
+  });
+  it('with no day, only how it ended', () => {
+    expect(overWords('closed', '', day)).toBe('Closed');
+  });
+});
 
 describe('the panels’ copies', () => {
   it('a fact is edited with its group’s name', () => {
@@ -25,7 +39,8 @@ describe('the panels’ copies', () => {
       ...never,
       own_date: '',
       matters_until: '2026-12-16',
-      state: 'live' as const
+      state: 'live' as const,
+      ended_on: ''
     };
     expect(itemForm(item)).toEqual({ id: 3, what: 'A job interview', kind: 'coming', weight: 'major', own_date: '', matters_until: '2026-12-16' });
   });

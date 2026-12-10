@@ -205,6 +205,7 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           fields: [
             gatedMemoryField({ kind: 'number', path: 'memory.person.extraction_turns' }),
             gatedMemoryField({ kind: 'number', path: 'memory.person.short_term_size' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.over_kept_days' }),
             gatedMemoryField({ kind: 'number', path: 'memory.person.new_items_per_run' }),
             gatedMemoryField({ kind: 'aiProfile', path: 'memory.person.profile' })
           ]

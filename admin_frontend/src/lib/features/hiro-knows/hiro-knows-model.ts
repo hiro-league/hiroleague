@@ -1,10 +1,24 @@
 // The Memories page's About you and Short-term tabs: the words for an item's kind and weight, the copies their side
 // panels edit, and what a group's save asks for.
 import { plural } from '$kit/format/number';
-import type { AboutFactData, AboutGroupData, ItemKind, ItemWeight, ShortItemData, SpokenData } from '$lib/api/person-memory';
+import type { AboutFactData, AboutGroupData, ItemKind, ItemWeight, OverState, ShortItemData, SpokenData } from '$lib/api/person-memory';
 
 export const KIND_LABEL: Record<ItemKind, string> = { happened: 'Happened', coming: 'Coming', going_on: 'Going on' };
 export const WEIGHT_LABEL: Record<ItemWeight, string> = { minor: 'Minor', normal: 'Normal', major: 'Major' };
+
+/** How an item that is over ended, and the words for its day: "Closed Tue, Dec 8". */
+export const OVER_LABEL: Record<OverState, string> = { closed: 'Closed', expired: 'Expired', left: 'Left' };
+export const OVER_HELP: Record<OverState, string> = {
+  closed: 'The person said it is over',
+  expired: 'The day it stopped mattering passed',
+  left: 'It left when short-term memory was full'
+};
+
+/** An item that is over, in a few words: "Closed Tue, Dec 8"; an expired one says its last day ("Expired after Dec 3"). */
+export function overWords(state: OverState, ended: string, day: (d: string) => string): string {
+  if (!ended) return OVER_LABEL[state];
+  return state === 'expired' ? `Expired after ${day(ended)}` : `${OVER_LABEL[state]} ${day(ended)}`;
+}
 
 /** A fact open in its panel: its words and its group's name. */
 export type FactForm = { id: number; text: string; group: string };

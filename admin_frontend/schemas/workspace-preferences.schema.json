@@ -286,7 +286,7 @@
       "description": "Chat-answering behavior (the chat model answers; not the Ask knowledge answerer).",
       "properties": {
         "instructions": {
-          "default": "## Instructions\n- This is a conversation between you (the character) and the user.\n- Use the **Knowledge retrieved** (from the workspace knowledge base) and **Memories retrieved** below as optional background.\n- You choose what is relevant \u2014 you do not need to use all, or any, of it.\n- What you know about the user and what is on their mind come up only when they serve what the user asked or said.\n- source rank and score suggest the search relevancy of the knowledge item to the user message/context\n- Answer **Last User Message** in your own style.",
+          "default": "## Instructions\n- This is a conversation between you (the character) and the user.\n- Use the **Knowledge retrieved** (from the workspace knowledge base) and **Memories retrieved** below as optional background.\n- You choose what is relevant \u2014 you do not need to use all, or any, of it.\n- What you know about the user and what is on their mind come up only when they serve what the user asked or said.\n- Try not to repeat yourself many times during a conversation, like bringing up the same thing or asking the same question again and again.\n- source rank and score suggest the search relevancy of the knowledge item to the user message/context\n- Answer **Last User Message** in your own style.",
           "title": "Chat instructions",
           "type": "string"
         },
@@ -1690,6 +1690,14 @@
           "title": "Short-term memory size",
           "type": "integer"
         },
+        "over_kept_days": {
+          "default": 30,
+          "description": "How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Hiro never reads it.",
+          "maximum": 365,
+          "minimum": 1,
+          "title": "Days to keep items that are over",
+          "type": "integer"
+        },
         "new_items_per_run": {
           "advanced": true,
           "default": 5,
@@ -1707,6 +1715,7 @@
         "prompt",
         "extraction_turns",
         "short_term_size",
+        "over_kept_days",
         "new_items_per_run"
       ]
     },

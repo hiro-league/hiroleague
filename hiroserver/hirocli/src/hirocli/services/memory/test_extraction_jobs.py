@@ -70,11 +70,15 @@ def model(monkeypatch: pytest.MonkeyPatch) -> _FakeModel:
     return fake
 
 
+# The days an item that is over is kept to be seen (``memory.person.over_kept_days``)
+KEPT = 30
+
+
 def _prefs(*, enabled: bool = True, remembering: bool = True, turns: int = 2, size: int = 30) -> SimpleNamespace:
     return SimpleNamespace(memory=SimpleNamespace(
         enabled=enabled, user_name="Misho",
         extraction=SimpleNamespace(enabled=remembering, idle_flush_hours=12),
-        person=SimpleNamespace(extraction_turns=turns, short_term_size=size, new_items_per_run=5)))
+        person=SimpleNamespace(extraction_turns=turns, short_term_size=size, new_items_per_run=5, over_kept_days=KEPT)))
 
 
 def _at(minutes_ago: float) -> str:
@@ -330,20 +334,22 @@ def test_a_deleted_conversation_takes_its_bookmark_and_its_job_does_nothing(ws: 
 # -- the sweep and the story ---------------------------------------------------------------------------------------------
 
 
-def test_the_daily_sweep_is_set_once_and_removes_what_is_over(ws: Path) -> None:
+def test_the_daily_sweep_is_set_once_and_removes_what_has_been_over_past_the_days_it_is_kept(ws: Path) -> None:
     extraction_jobs.plan_sweep(ws)
     sweep = wake_ups.get(ws, PART, SWEEP_PURPOSE)
     assert sweep is not None and sweep.every_s == 86400
     extraction_jobs.plan_sweep(ws)
     assert wake_ups.get(ws, PART, SWEEP_PURPOSE).version == sweep.version  # type: ignore[union-attr]
     user, today = get_default_user_id(ws), utc_now().astimezone().date()
-    # Something minor that happened stays three days from the day it was spoken of (``HAPPENED_DAYS``)
-    pm.apply(ws, user, CHARACTER, Edits(items=[ItemEdit(kind="happened", what="the party", weight="minor")]),
-             day=(today - timedelta(days=5)).isoformat(), today=(today - timedelta(days=5)).isoformat(), size=30,
-             most_new=5)
+    # Something minor that happened stays three days from the day it was spoken of (``HAPPENED_DAYS``); then it is
+    # over, and kept to be seen for the owner's days
+    for what, ago in (("the party", 5), ("the old party", KEPT + 5)):
+        day = (today - timedelta(days=ago)).isoformat()
+        pm.apply(ws, user, CHARACTER, Edits(items=[ItemEdit(kind="happened", what=what, weight="minor")]),
+                 day=day, today=day, size=30, most_new=5)
     asyncio.run(MemoryExtractions(ws, _prefs).run(JobRun(ws, sweep)))
     with opened(data_db_path(ws)) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM short_term_items").fetchone()[0] == 0
+        assert [r[0] for r in conn.execute("SELECT what FROM short_term_items")] == ["the party"]
 
 
 def test_a_run_is_the_memory_extraction_story_titled_with_the_person_and_what_it_changed(

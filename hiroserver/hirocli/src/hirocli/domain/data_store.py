@@ -310,8 +310,10 @@ _DDL = [
     # Short-term memory: one thing on a person's mind (it happened, it is coming, it is going on), with its weight,
     # both voices as a fact has them (the person's first day ``said_on``, last ``last_spoken_of``, ``person_days``;
     # the character's ``hiro_first``, ``hiro_last``, ``hiro_days``), its own date when it has one and the day it stops
-    # mattering. Every day is the house's (YYYY-MM-DD). ``closed`` is the only state kept: the others follow from the
-    # dates when the item is read. Kept until it is closed or its day passes; the daily sweep then removes it.
+    # mattering. Every day is the house's (YYYY-MM-DD). Two states are kept, each with its day: ``closed`` (the
+    # person said it is over, ``closed_on``) and ``left_on`` (it left past the size limit); the others follow from the
+    # dates when the item is read. An item that is over stays a while for the owner to see, then the daily sweep
+    # removes it (the owner's ``memory.person.over_kept_days``).
     """
     CREATE TABLE IF NOT EXISTS short_term_items (
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -329,6 +331,8 @@ _DDL = [
         own_date       TEXT NOT NULL DEFAULT '',
         matters_until  TEXT NOT NULL DEFAULT '',
         closed         INTEGER NOT NULL DEFAULT 0,
+        closed_on      TEXT NOT NULL DEFAULT '',
+        left_on        TEXT NOT NULL DEFAULT '',
         created_at     TEXT NOT NULL DEFAULT '',
         updated_at     TEXT NOT NULL DEFAULT ''
     )
@@ -514,6 +518,9 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("short_term_items", "hiro_first",  "TEXT NOT NULL DEFAULT ''"),
     ("short_term_items", "hiro_last",   "TEXT NOT NULL DEFAULT ''"),
     ("short_term_items", "hiro_days",   "INTEGER NOT NULL DEFAULT 0"),
+    # short_term_items (Mind B, phase 10): an item that is over is kept to be seen, with the day it was closed or left
+    ("short_term_items", "closed_on",   "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "left_on",     "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"

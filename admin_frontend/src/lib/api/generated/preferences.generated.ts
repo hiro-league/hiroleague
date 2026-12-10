@@ -129,6 +129,10 @@ export type TurnsPerMemoryExtraction = number;
  */
 export type ShortTermMemorySize = number;
 /**
+ * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Hiro never reads it.
+ */
+export type DaysToKeepItemsThatAreOver = number;
+/**
  * The most new items one memory extraction may add; the heaviest are kept.
  */
 export type NewShortTermItemsPerExtraction = number;
@@ -590,6 +594,7 @@ export interface PersonMemoryPreferences {
   prompt: MemoryExtractionPrompt;
   extraction_turns: TurnsPerMemoryExtraction;
   short_term_size: ShortTermMemorySize;
+  over_kept_days: DaysToKeepItemsThatAreOver;
   new_items_per_run: NewShortTermItemsPerExtraction;
 }
 export interface KnowledgePreferences {

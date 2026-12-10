@@ -41,7 +41,8 @@ class PersonMemoryPeopleResult:
 @dataclass
 class PersonMemoryResult:
     """What Hiro knows about one person on ``today``: their groups in order, each with its facts, and what is on their
-    mind, the last spoken of first (an item closed or past its day is never among them)."""
+    mind, the last spoken of first. The items that are over (closed, expired or left past the size limit) are apart in
+    ``over``, the last ended first: kept to be seen, never read in a turn."""
 
     person_id: str = ""
     name: str = ""
@@ -49,6 +50,7 @@ class PersonMemoryResult:
     today: str = ""  # the house's day the items' states were read on, YYYY-MM-DD
     groups: list[dict[str, Any]] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
+    over: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -114,6 +116,8 @@ def _known(who: _Whose) -> PersonMemoryResult:
         result.groups = [g.model_dump() for g in person_memory.about(who.workspace_path, who.user_id, who.character_id)]
         result.items = [i.model_dump()
                         for i in person_memory.items(who.workspace_path, who.user_id, who.character_id, who.today)]
+        result.over = [i.model_dump()
+                       for i in person_memory.over(who.workspace_path, who.user_id, who.character_id, who.today)]
     return result
 
 
@@ -142,7 +146,8 @@ class PersonMemoryListTool(Tool):
     description = (
         "What Hiro knows about one person: About you (their lasting facts, in groups) and short-term memory (what is "
         "on their mind: each item's kind, weight, its own date, the day they last spoke of it, the day it stops "
-        "mattering, and whether its outcome is known)"
+        "mattering, and whether its outcome is known), and the items that are over (closed, expired or left past "
+        "the size limit), kept a while to be seen"
     )
     params = {"person": _PERSON, "character": _CHARACTER, "workspace": _WORKSPACE}
 

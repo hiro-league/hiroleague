@@ -251,6 +251,17 @@ class PersonMemoryPreferences(BaseModel):
             "for the longest time leave first."
         ),
     )
+    # Mind B, phase 10: an item that is over is kept a while to be seen, never read in a turn
+    over_kept_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        title="Days to keep items that are over",
+        description=(
+            "How long a short-term item that is over (the person said so, its day passed, or it left when short-term "
+            "memory was full) stays on the Memories page before it is removed. Hiro never reads it."
+        ),
+    )
     new_items_per_run: int = pref_field(
         # Advanced: a guard against one long conversation filling short-term memory
         advanced=True,

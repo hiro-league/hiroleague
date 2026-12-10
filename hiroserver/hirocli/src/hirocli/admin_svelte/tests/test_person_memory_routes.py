@@ -80,9 +80,22 @@ def test_a_correction_answers_what_was_kept(house: tuple[TestClient, dict[str, s
         "matters_until": "2999-01-01"}).json()
     assert [(i["what"], i["weight"], i["own_date"]) for i in body["items"]] == [("the interview", "normal", "2998-12-30")]
     body = client.delete(f"/api/person-memory/items/{item['id']}", params={"person": person}).json()
-    assert body["items"] == []
+    assert body["items"] == [] and body["over"] == []  # the owner's delete takes it at once
     body = client.delete(f"/api/person-memory/facts/{fact['id']}", params={"person": person}).json()
     assert _groups(body) == {"Work": ["coffee"]}
+
+
+def test_an_item_that_is_over_is_listed_apart_with_its_state_and_day(house: tuple[TestClient, dict[str, str]],
+                                                                     tmp_path: Path) -> None:
+    client, ids = house
+    item = client.get("/api/person-memory", params={"person": ids["Karim"]}).json()["items"][0]
+    owner = chat_user_id(tmp_path, ids["Karim"], owner=True)
+    pm.apply(tmp_path, owner, "hiro", Edits(closed_items=[item["id"]]), day=TODAY, today=TODAY, size=30, most_new=5)
+    body = client.get("/api/person-memory", params={"person": ids["Karim"]}).json()
+    assert body["items"] == []
+    assert [(i["what"], i["state"], i["ended_on"]) for i in body["over"]] == [("a job interview", "closed", TODAY)]
+    gone = client.delete(f"/api/person-memory/items/{item['id']}", params={"person": ids["Karim"]})
+    assert gone.status_code == 404  # kept to be seen, not corrected
 
 
 def test_a_correction_that_cant_be_kept_is_refused_in_words(house: tuple[TestClient, dict[str, str]]) -> None:

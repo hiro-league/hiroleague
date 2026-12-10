@@ -13,7 +13,8 @@
 - **No model to run now, an AI limit used, or memory switched off** is no failure: the job asks for a later time.
 - **A conversation's first bookmark** is set just before the turn that sets it: its older history isn't read.
 - **One run at a time per person and character,** so two conversations of one person never add the same thing twice.
-- **The daily sweep** (the part's own repeating job) removes the short-term items that are closed or past their day.
+- **The daily sweep** (the part's own repeating job) removes the short-term items that have been over (closed, past
+  their day or left) for longer than the owner keeps them to be seen (``memory.person.over_kept_days``).
 
 It runs while memory and remembering are on (``memory.enabled``, ``memory.extraction.enabled``).
 """
@@ -213,9 +214,10 @@ class MemoryExtractions:
         path = self._workspace_path
         now = utc_now()
         if run.purpose == SWEEP_PURPOSE:
-            gone = await asyncio.to_thread(person_memory.sweep, path, _house_day(now))
+            kept = int(self._preferences().memory.person.over_kept_days)
+            gone = await asyncio.to_thread(person_memory.sweep, path, _house_day(now), kept)
             if gone:
-                log.info(f"Memory: {gone} short-term item(s) that were over removed", removed=gone)
+                log.info(f"Memory: {gone} short-term item(s) over for more than {kept} days removed", removed=gone)
             return None
         channel_id = channel_of_save(run.purpose)
         if channel_id is None:

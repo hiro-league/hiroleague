@@ -137,9 +137,16 @@ def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_o
     the_move = next(i for i in person_memory.items(house, user_id, "hiro", "2026-12-01") if i.what == "The move")
     person_memory.apply(house, user_id, "hiro", Edits(closed_items=[the_move.id]), day=TODAY, today=TODAY, size=30,
                         most_new=10)
+    # One more leaves past the size limit: kept as left, like the two over, for the owner to see
+    person_memory.apply(house, user_id, "hiro", Edits(items=[
+        ItemEdit(kind="going_on", what="The garden", matters_until="2026-12-30")]), day=TODAY, today=TODAY, size=1,
+        most_new=10)
+    assert {i.what for i in person_memory.over(house, user_id, "hiro", TODAY)} == {
+        "A cold", "The move", "The job interview"}
     shown = _shown(house, user_id, conversation_id)
-    assert "- coming · Friday, December 4 (2 days ago) · outcome not known: The job interview" in shown
-    assert "A cold" not in shown and "The move" not in shown  # its day passed; the person said it is over
+    assert "The garden" in shown
+    # Its day passed; the person said it is over; it left past the size limit: none reaches the turn
+    assert "A cold" not in shown and "The move" not in shown and "The job interview" not in shown
 
 
 def test_a_persons_memories_are_shown_only_in_their_own_turns_with_their_own_character(house: Path) -> None:
