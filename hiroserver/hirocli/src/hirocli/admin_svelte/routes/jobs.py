@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.jobs import JobClearTool, JobRunAgainTool, JobsError, JobsTool
@@ -116,13 +116,13 @@ def _clear(workspace_id: str | None, scheduler: Any, pick: JobPick) -> JobAction
 
 
 @jobs_router.get("/jobs", response_model=JobsOut)
-async def jobs(request: Request, workspace_id: SelectedWorkspaceIdDep) -> JobsOut:
+async def jobs(request: Request, workspace_id: WorkspaceIdDep) -> JobsOut:
     """Every job and the jobs that ended lately."""
     return await run_in_threadpool(_jobs, workspace_id, _scheduler(request))
 
 
 @jobs_router.post("/jobs/run-again", response_model=JobActionOut)
-async def job_run_again(request: Request, workspace_id: SelectedWorkspaceIdDep,
+async def job_run_again(request: Request, workspace_id: WorkspaceIdDep,
                         pick: JobPick) -> JobActionOut | JSONResponse:
     """Run a job again now (the owner's)."""
     try:
@@ -132,7 +132,7 @@ async def job_run_again(request: Request, workspace_id: SelectedWorkspaceIdDep,
 
 
 @jobs_router.post("/jobs/clear", response_model=JobActionOut)
-async def job_clear(request: Request, workspace_id: SelectedWorkspaceIdDep, pick: JobPick) -> JobActionOut | JSONResponse:
+async def job_clear(request: Request, workspace_id: WorkspaceIdDep, pick: JobPick) -> JobActionOut | JSONResponse:
     """Clear a job that failed for good (the owner's)."""
     try:
         return await run_in_threadpool(_clear, workspace_id, _scheduler(request), pick)

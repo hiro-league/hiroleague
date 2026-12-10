@@ -1,4 +1,4 @@
-"""Runtime workspace selection for the Svelte admin API (header + hosting fallback).
+"""The admin's own workspace: its core's (Ground B, phase 12: a request names none).
 
 Kept separate from FastAPI so logic stays importable without HTTP dependencies.
 """
@@ -17,11 +17,6 @@ log = Logger.get("ADMIN")
 def _hosting_workspace_id() -> str | None:
     ctx = get_runtime_context()
     return ctx.hosting_workspace_id if ctx else None
-
-
-def _selected_workspace_id(header_workspace_id: str | None) -> str | None:
-    selected = (header_workspace_id or "").strip()
-    return selected or _hosting_workspace_id()
 
 
 def _workspace_name(workspace_id: str | None) -> str | None:

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.reminders import ReminderEditTool, ReminderListTool
@@ -120,13 +120,13 @@ def _edit(workspace_id: str | None, request: Request, reminder_id: int, body: Re
 
 
 @reminders_router.get("/reminders", response_model=RemindersOut)
-async def list_reminders(workspace_id: SelectedWorkspaceIdDep, request: Request) -> RemindersOut:
+async def list_reminders(workspace_id: WorkspaceIdDep, request: Request) -> RemindersOut:
     """The signed-in person's reminders, open and closed, with each one's history."""
     return await run_in_threadpool(_list, workspace_id, request)
 
 
 @reminders_router.put("/reminders/{reminder_id}", response_model=ReminderOut)
-async def edit_reminder(reminder_id: int, body: ReminderEditIn, workspace_id: SelectedWorkspaceIdDep,
+async def edit_reminder(reminder_id: int, body: ReminderEditIn, workspace_id: WorkspaceIdDep,
                         request: Request) -> Any:
     """Save the person's own edit of one of their reminders; 400 with words when it can't be saved."""
     result = await run_in_threadpool(_edit, workspace_id, request, reminder_id, body)

@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.logs.service import LogsService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.logs_support import _logs_layout, _shape_log_rows
 from hirocli.admin_svelte.result_payload import _api_data
 from hirocli.admin_svelte.schemas import LogsTailRequest
@@ -18,7 +18,7 @@ logs_router = APIRouter()
 
 
 @logs_router.get("/logs/layout")
-async def get_logs_layout(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def get_logs_layout(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(_logs_layout, workspace_id)
     return _api_data(result)
 
@@ -26,7 +26,7 @@ async def get_logs_layout(workspace_id: SelectedWorkspaceIdDep) -> Any:
 @logs_router.post("/logs/tail")
 async def tail_logs(
     body: LogsTailRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     service = LogsService()
     if body.after_offsets:
@@ -56,7 +56,7 @@ async def tail_logs(
 
 @logs_router.get("/logs/search")
 async def search_logs(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     query: str | None = None,
     device_id: str | None = None,
     msg_id: str | None = None,
@@ -79,7 +79,7 @@ async def search_logs(
 
 
 @logs_router.get("/logs/methods")
-async def discover_log_methods(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def discover_log_methods(workspace_id: WorkspaceIdDep) -> Any:
     """Distinct JSON-RPC ``method`` values seen in the recent log tail (scope popup)."""
     service = LogsService()
     result = await run_in_threadpool(
@@ -98,7 +98,7 @@ async def list_log_traffic_classes() -> Any:
 
 
 @logs_router.post("/logs/clear")
-async def clear_logs(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def clear_logs(workspace_id: WorkspaceIdDep) -> Any:
     service = LogsService()
     result = await run_in_threadpool(
         service.clear_all,
@@ -111,7 +111,7 @@ async def clear_logs(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 @logs_router.get("/logs/stories")
 async def list_log_stories(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     since: str | None = None,
     kind: str | None = None,
     name: str | None = None,
@@ -128,14 +128,14 @@ async def list_log_stories(
 
 
 @logs_router.get("/logs/stories/{story_id}")
-async def get_log_story(story_id: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def get_log_story(story_id: str, workspace_id: WorkspaceIdDep) -> Any:
     """One story across every part (the logging plan's phase 6a)."""
     result = await run_in_threadpool(LogsService().story, workspace_id, story_id)
     return _api_data(result)
 
 
 @logs_router.get("/logs/problems")
-async def list_log_problems(workspace_id: SelectedWorkspaceIdDep, since: str | None = None) -> Any:
+async def list_log_problems(workspace_id: WorkspaceIdDep, since: str | None = None) -> Any:
     """Every part's warnings and errors in a span, grouped (the logging plan's phase 6b)."""
     result = await run_in_threadpool(partial(LogsService().problems, workspace_id, since=since))
     return _api_data(result)

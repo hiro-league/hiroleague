@@ -280,6 +280,10 @@ async def _main(
     # and its pid was written to the file only, and this core's next save wrote it away. The one writer
     # (preferences_runtime) hands a save to a core whose pid it sees, waiting for its port.
     write_pid(workspace_path, PID_FILENAME)
+    # Every call in this process acts on this workspace; a call for another is refused (Ground B, phase 12)
+    from hirocli.domain.workspace import serve_only
+
+    serve_only(workspace_path)
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
@@ -570,6 +574,7 @@ async def _main(
 
     mark_disconnected(workspace_path)
     remove_token(workspace_path, http_app.state.control_token)
+    serve_only(None)  # a terminal run's next server, in this process, sets it again
     log.info("hiro server exited")
     return restart_in_terminal
 

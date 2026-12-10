@@ -24,7 +24,7 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 
 from hirocli.admin.features.extensions.service import ExtensionService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain import installs
 from hirocli.domain.hiro_home import hiro_home
@@ -167,13 +167,13 @@ def _installed(workspace_id: str | None) -> dict[str, str]:
 
 
 @installs_router.get("/extensions/packages", response_model=Packages)
-async def list_packages(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_packages(workspace_id: WorkspaceIdDep) -> Any:
     installed = await run_in_threadpool(_installed, workspace_id)
     return await run_in_threadpool(read_packages, packages_folder(), installed)
 
 
 @installs_router.get("/extensions/setup", response_model=SetupAnswer)
-async def list_setup(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_setup(request: Request, workspace_id: WorkspaceIdDep) -> Any:
     """Ask every connected app what it still needs set (``extension.setup``), all at once; asked as the page opens,
     never kept. An app from before answers ``method_not_found``: nothing left. Asked the setup tools' way
     (services/setup/apps.py)."""
@@ -207,12 +207,12 @@ async def _service(tool: Any, key: str, workspace_id: str | None) -> Any:
 
 
 @installs_router.post("/extensions/installs/{key}/start", response_model=ServiceAnswer)
-async def start_install(key: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def start_install(key: str, workspace_id: WorkspaceIdDep) -> Any:
     return await _service(ExtensionStartTool(), key, workspace_id)
 
 
 @installs_router.post("/extensions/installs/{key}/stop", response_model=ServiceAnswer)
-async def stop_install(key: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def stop_install(key: str, workspace_id: WorkspaceIdDep) -> Any:
     return await _service(ExtensionStopTool(), key, workspace_id)
 
 
@@ -226,7 +226,7 @@ def hand_over(folder: Path, file: str, workspace_path: Path) -> str:
 
 
 @installs_router.post("/extensions/installs/{key}/upgrade", response_model=UpgradeState, status_code=202)
-async def start_upgrade(key: str, body: UpgradeBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def start_upgrade(key: str, body: UpgradeBody, workspace_id: WorkspaceIdDep) -> Any:
     """Start upgrading an installed app from a package in the Hiro home's packages folder: a job of the core, which
     the page follows (GET the same address, and the list's install step)."""
     if _UPGRADES.get(key, {}).get("running"):

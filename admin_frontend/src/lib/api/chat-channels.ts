@@ -1,5 +1,4 @@
 import { base } from '$app/paths';
-import { PREF_KEYS } from '$lib/preferences/keys';
 import { apiRequest } from './client';
 
 export type ChatChannelRow = {
@@ -210,25 +209,15 @@ export async function clearChatMessages(channelId: number) {
   );
 }
 
-/**
- * Load attachment bytes for `<audio>` — uses ``X-Hiro-Workspace`` (plain media
- * ``<audio src>`` cannot).
- */
+/** Load attachment bytes for `<audio>`, as a blob the element plays. */
 export async function fetchChatMessageAttachmentBlob(
   channelId: number,
   externalMessageId: string,
   slot: number
 ): Promise<Blob> {
-  const selectedWorkspace =
-    typeof localStorage === 'undefined' ? null : localStorage.getItem(PREF_KEYS.selectedWorkspace);
-  const headers = new Headers();
-  if (selectedWorkspace) {
-    headers.set('x-hiro-workspace', selectedWorkspace);
-  }
   const enc = encodeURIComponent(externalMessageId);
   const response = await fetch(
-    `${apiBase}/chat-channels/${channelId}/messages/by-external/${enc}/attachments/${slot}/media`,
-    { headers }
+    `${apiBase}/chat-channels/${channelId}/messages/by-external/${enc}/attachments/${slot}/media`
   );
   if (!response.ok) {
     const err = await response.text().catch(() => '');

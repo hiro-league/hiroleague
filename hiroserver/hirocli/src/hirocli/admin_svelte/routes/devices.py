@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.devices.service import Asker, DeviceService, with_links
 from hirocli.domain.talkers import is_owner
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, _api_list
 from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id
 from hirocli.qr_rendering import render_qr_svg
@@ -36,7 +36,7 @@ class DevicePersonRequest(BaseModel):
 
 
 @devices_router.get("/devices")
-async def list_devices(workspace_id: SelectedWorkspaceIdDep, request: Request) -> Any:
+async def list_devices(workspace_id: WorkspaceIdDep, request: Request) -> Any:
     result = await run_in_threadpool(
         DeviceService().list_devices,
         workspace_id,
@@ -52,7 +52,7 @@ async def list_devices(workspace_id: SelectedWorkspaceIdDep, request: Request) -
 
 @devices_router.post("/devices/pairing-code")
 async def generate_device_pairing_code(
-    workspace_id: SelectedWorkspaceIdDep, request: Request, body: PairingCodeRequest | None = None
+    workspace_id: WorkspaceIdDep, request: Request, body: PairingCodeRequest | None = None
 ) -> Any:
     result = await run_in_threadpool(
         DeviceService().generate_pairing_code,
@@ -74,7 +74,7 @@ async def generate_device_pairing_code(
 
 @devices_router.put("/devices/{device_id}/person")
 async def assign_device(
-    device_id: str, body: DevicePersonRequest, workspace_id: SelectedWorkspaceIdDep, request: Request
+    device_id: str, body: DevicePersonRequest, workspace_id: WorkspaceIdDep, request: Request
 ) -> Any:
     """Say whose a paired device is: it then shows and writes only that person's conversations."""
     result = await run_in_threadpool(DeviceService().assign_device, device_id, body.person_id, workspace_id, _asker(request))
@@ -84,7 +84,7 @@ async def assign_device(
 @devices_router.delete("/devices/{device_id}")
 async def revoke_device(
     device_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     result = await run_in_threadpool(

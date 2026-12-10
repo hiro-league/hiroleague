@@ -433,7 +433,7 @@ class StatusTool(Tool):
             return StatusResult(workspaces=[])
 
         if workspace is not None:
-            entry, _ = resolve_workspace(workspace)
+            entry, _ = resolve_workspace(workspace, machine=True)
             ids = [entry.id]
         else:
             ids = list(registry.workspaces.keys())
@@ -471,7 +471,7 @@ def plan_teardown(workspace: str | None, *, purge: bool) -> WorkspaceTeardown:
     the registry is a WorkspaceError: none is made to be taken down. With purge, its installed apps go first, as
     `hiro uninstall`'s do (a fix: the purge deleted the table that named them, and they were left behind); without,
     the workspace and its table stay, and so do they."""
-    entry, registry = resolve_workspace(workspace)
+    entry, registry = resolve_workspace(workspace, machine=True)
     step = teardown.plan_workspace(entry, registry, purge=purge, leaves_list=purge)
     if purge:
         teardown.read_apps(step, purge=True)

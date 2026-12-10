@@ -24,9 +24,8 @@ function createLiveStatusStore() {
   let error = $state<string | null>(null);
   const degrade = createDegradedDetector();
   let source: EventSource | null = null;
-  // Remember the last requested workspace + whether the store is "active" so we can drop the
-  // connection while the tab is hidden and transparently re-establish it on refocus.
-  let activeWorkspace: string | null | undefined;
+  // Whether the store is "active", so we can drop the connection while the tab is hidden and
+  // transparently re-establish it on refocus.
   let active = false;
   const listeners = new Set<Listener>();
 
@@ -41,16 +40,14 @@ function createLiveStatusStore() {
     }
   }
 
-  function start(workspaceId?: string | null) {
+  function start() {
     if (!browser) return;
     active = true;
-    activeWorkspace = workspaceId;
     if (source) return;
     // Don't hold a connection while backgrounded — each open tab also owns the knowledge
     // stream, and at ~3 tabs the per-origin HTTP/1.1 cap is hit, stalling ordinary fetches.
     if (isHidden()) return;
-    const query = workspaceId ? `?workspace=${encodeURIComponent(workspaceId)}` : '';
-    source = new EventSource(`${base}/api/events/status${query}`);
+    source = new EventSource(`${base}/api/events/status`);
     source.addEventListener('status', (event) => {
       connected = true;
       error = null;
@@ -81,7 +78,7 @@ function createLiveStatusStore() {
         connected = false;
         degrade.onReset();
       } else if (active && !source) {
-        start(activeWorkspace);
+        start();
       }
     });
   }

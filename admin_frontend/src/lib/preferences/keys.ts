@@ -1,6 +1,5 @@
 export const PREF_KEYS = {
   sidebarCollapsed: 'hiro.admin.sidebar.collapsed',
-  selectedWorkspace: 'hiro.admin.selectedWorkspace',
   serverActiveTab: 'hiro.admin.server.activeTab',
   chatChannelsActiveTab: 'hiro.admin.chatChannels.activeTab',
   /** "Ask for voice reply" checkbox on Messages tab (local UX preference). */
@@ -31,7 +30,7 @@ export const PREF_KEYS = {
   graphRunsRunDetailCardsExpanded: 'hiro.admin.graphRuns.runDetail.cardsExpanded',
   /** Width (px) of the Graph Runs node detail overlay panel — user-resizable via its left edge. */
   graphRunsNodeDetailWidth: 'hiro.admin.graphRuns.nodeDetail.width',
-  knowledgeLastFolderPrefix: 'hiro.admin.knowledge.lastFolder',
+  knowledgeLastFolder: 'hiro.admin.knowledge.lastFolder',
   /** Browse tab: render chunk text as formatted markdown (default on). */
   knowledgeChunkMarkdownFormat: 'hiro.admin.knowledge.chunkMarkdownFormat',
   /** Ask tab: last answer + chunk results, kept across navigation until cleared (sessionStorage). */

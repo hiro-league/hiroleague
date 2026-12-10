@@ -16,7 +16,7 @@ from hiro_memory.routes import trace_routes
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.graph_runs.service import GraphLedgerService, langsmith_url_for_run
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data
 from hirocli.admin_svelte.schemas import GraphRunsTailRequest
 from hirocli.domain.workspace import resolve_workspace
@@ -24,7 +24,7 @@ from hirocli.domain.workspace import resolve_workspace
 graph_runs_router = APIRouter()
 
 
-def _selected_workspace(workspace_id: SelectedWorkspaceIdDep) -> Path:
+def _selected_workspace(workspace_id: WorkspaceIdDep) -> Path:
     entry, _ = resolve_workspace(workspace_id)
     return Path(entry.path).resolve()
 
@@ -35,7 +35,7 @@ graph_runs_router.include_router(trace_routes(workspace=_selected_workspace))
 @graph_runs_router.post("/graph-runs/tail")
 async def tail_graph_runs(
     body: GraphRunsTailRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     service = GraphLedgerService()
     if body.after_offsets:
@@ -70,7 +70,7 @@ async def tail_graph_runs(
 @graph_runs_router.get("/graph-runs/by-story/{story_id}")
 async def get_graph_runs_by_story(
     story_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     """The graph runs of a story, by the story id their ledger rows carry (a log line's story id opens its run)."""
     result = await run_in_threadpool(GraphLedgerService().runs_for_story, workspace_id, story_id)
@@ -82,7 +82,7 @@ async def get_graph_runs_by_story(
 @graph_runs_router.get("/graph-runs/{run_id}/langsmith-url")
 async def get_graph_run_langsmith_url(
     run_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     """Resolve LangSmith trace URL (may call LangSmith API — keep off the inspect path so node rows load fast)."""
     _ = workspace_id
@@ -93,7 +93,7 @@ async def get_graph_run_langsmith_url(
 @graph_runs_router.get("/graph-runs/{run_id}/retrieval-loop")
 async def get_graph_run_retrieval_loop(
     run_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     """Full retrieval-recall detail for a chat recall run, read live from the agent sidecars: the loop
     trajectory (``loop``) plus the recalled facts/entities/episodes (``recalled``), draft ``answer``,
@@ -112,7 +112,7 @@ async def get_graph_run_retrieval_loop(
 @graph_runs_router.get("/graph-runs/{run_id}")
 async def get_graph_run(
     run_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         GraphLedgerService().inspect_run,

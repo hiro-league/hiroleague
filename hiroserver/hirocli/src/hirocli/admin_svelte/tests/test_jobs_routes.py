@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hiro_commons.timestamps import utc_now
 
-from hirocli.admin_svelte.deps import _resolved_workspace_id
+from hirocli.admin_svelte.deps import _own_workspace_id
 from hirocli.admin_svelte.routes import jobs as route
 from hirocli.domain import mind_records, wake_ups
 from hirocli.domain.data_store import ensure_data_db
@@ -48,7 +48,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scheduler: Scheduler
     app = FastAPI()
     app.state.ctx = SimpleNamespace(scheduler=scheduler)
     app.include_router(route.jobs_router, prefix="/api")
-    app.dependency_overrides[_resolved_workspace_id] = lambda: None
+    app.dependency_overrides[_own_workspace_id] = lambda: None
     now = utc_now()
     wake_ups.set_job(tmp_path, "upgrades", "net", now + timedelta(minutes=5), what="Upgrade NetHiro",
                      data={"install": 7})

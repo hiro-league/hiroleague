@@ -18,13 +18,12 @@ events_router = APIRouter()
 @events_router.get("/events/status")
 async def stream_status_events(
     request: Request,
-    workspace: str | None = None,
 ) -> StreamingResponse:
     async def events():
         last_payload = ""
         try:
             while not await request.is_disconnected():
-                snapshot = await run_in_threadpool(_status_snapshot, workspace)
+                snapshot = await run_in_threadpool(_status_snapshot, None)  # the core's own workspace (Ground B, phase 12)
                 payload = json.dumps(snapshot, separators=(",", ":"))
                 if payload != last_payload:
                     yield f"event: status\ndata: {payload}\n\n"

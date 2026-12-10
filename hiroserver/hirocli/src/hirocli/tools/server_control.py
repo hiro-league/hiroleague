@@ -338,7 +338,7 @@ def ensure_default_preferences(workspace_path: Path) -> None:
 def resolve_or_create(workspace: str | None) -> tuple[Any, WorkspaceRegistry, Path]:
     """Resolve a workspace entry, auto-creating ``'default'`` if none exist."""
     try:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         return entry, registry, Path(entry.path)
     except WorkspaceError:
         if workspace is not None:

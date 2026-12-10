@@ -26,7 +26,7 @@
 
   onMount(() => {
     prefs.initialize();
-    liveStatus.start(prefs.selectedWorkspace);
+    liveStatus.start();
     serverReadiness.subscribe();
   });
 

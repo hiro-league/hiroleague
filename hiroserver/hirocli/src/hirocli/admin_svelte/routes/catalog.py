@@ -11,7 +11,7 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.catalog.service import CatalogBrowserService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, api_failure
 from hirocli.domain.local_models import list_local_model_rows, list_local_providers
 from hirocli.domain.workspace import resolve_workspace
@@ -58,7 +58,7 @@ async def list_catalog_models(
 
 @catalog_router.get("/catalog/local-models")
 async def list_local_models(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     model_kind: str | None = None,
 ) -> Any:
     """Local in-process downloadable models (read-only browse rows + per-workspace download status).

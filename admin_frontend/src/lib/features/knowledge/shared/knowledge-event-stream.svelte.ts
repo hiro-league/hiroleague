@@ -15,24 +15,17 @@
  * knowledge connection, not one per feature.
  *
  * The connection opens on the first subscriber and closes when the last one leaves
- * (ref-counted), and reopens if the selected workspace changes. `degraded` flips true when
+ * (ref-counted). `degraded` flips true when
  * the stream can't (re)establish within a grace window — the most likely cause is the
  * per-origin connection budget being exhausted (too many admin tabs) — so the UI can warn
  * the user instead of silently losing live updates.
  */
 import { base } from '$app/paths';
-import { PREF_KEYS } from '$lib/preferences/keys';
 import { createDegradedDetector } from '$lib/live/degraded.svelte';
 
 type Handler = (event: MessageEvent) => void;
 
 const KNOWLEDGE_EVENTS_PATH = '/api/knowledge/events';
-
-function currentWorkspace(): string | null {
-  return typeof localStorage === 'undefined'
-    ? null
-    : localStorage.getItem(PREF_KEYS.selectedWorkspace);
-}
 
 function isHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -40,7 +33,6 @@ function isHidden(): boolean {
 
 function createKnowledgeEventStream() {
   let source: EventSource | null = null;
-  let workspace: string | null = null;
   // eventType -> the set of feature handlers waiting on it.
   const handlers = new Map<string, Set<Handler>>();
   // The single DOM listener attached per event type (forwards to every handler).
@@ -73,9 +65,7 @@ function createKnowledgeEventStream() {
     // origin and each tab also owns the status stream, so a few open tabs would exhaust
     // the pool and stall ordinary fetches (graph export / memory list). Reopened on focus.
     if (isHidden()) return;
-    workspace = currentWorkspace();
-    const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
-    const src = new EventSource(`${base}${KNOWLEDGE_EVENTS_PATH}${query}`);
+    const src = new EventSource(`${base}${KNOWLEDGE_EVENTS_PATH}`);
     source = src;
     // (Re)attach listeners for every type subscribed so far.
     for (const type of handlers.keys()) attachDomListener(type);
@@ -98,8 +88,6 @@ function createKnowledgeEventStream() {
   }
 
   function ensureOpen(): void {
-    // Reopen if the selected workspace changed since we connected.
-    if (source && workspace !== currentWorkspace()) close();
     if (!source) open();
   }
 
