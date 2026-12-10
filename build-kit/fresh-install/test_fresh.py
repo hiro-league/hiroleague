@@ -248,6 +248,83 @@ def test_a_machine_that_faults_twice_is_a_machine_fault_never_a_product_failure(
     assert not any(s["outcome"] == fresh.PRODUCT_FAILURE for s in result["steps"] + result["first_try"]["steps"])
 
 
+# uv's last lines when the package cache gave a file no bytes for 30 s (Windows 10's core install, six machines at once)
+UV_TIMED_OUT = """error: Failed to download `langchain-community==0.4.2`
+  cause: Failed to extract archive: langchain_community-0.4.2-py3-none-any.whl
+  cause: I/O operation failed during extraction
+  cause: Failed to download distribution due to network timeout. Try increasing UV_HTTP_TIMEOUT (current value: 30s).
+"""
+
+
+def _core_install_fails(results: Path, words: str) -> None:
+    """A machine whose core install failed, its log holding ``words``; the area's next step skipped."""
+    _write(results, PROBE, INSTALL[0], "install|core (uv tool install)|no|296|exit 1|logs/03-core.log",
+           "install|Hello 0.1.0 install|skip|0|the core didn't install|")
+    (results / "logs" / "03-core.log").write_text(words, encoding="utf-8")
+
+
+def test_a_download_that_timed_out_is_a_machine_fault_and_its_part_is_tried_once_more(tmp_path, monkeypatch) -> None:
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, lambda res: _core_install_fails(res, UV_TIMED_OUT),
+                                    lambda res: _write(res, PROBE, *INSTALL))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["passed"], result["tries"]) == ("ran", True, 2)
+    assert made_fresh == [r.id]
+    first = {s["step"]: s for s in result["first_try"]["steps"]}
+    assert first["core (uv tool install)"]["outcome"] == fresh.MACHINE_FAULT
+    assert first["core (uv tool install)"]["log"] == "try-1/logs/03-core.log"  # its log kept, for the lab's fix
+    assert result["first_try"]["why"] == ("core (uv tool install): exit 1: a download timed out (the package cache or "
+                                          "the network, not the product)")
+    assert fresh.cell(result, "install") == "passed (3 steps) (after a machine fault, tried once more)"
+
+
+def test_a_download_that_times_out_twice_is_a_machine_fault_never_a_product_failure(tmp_path, monkeypatch) -> None:
+    r, machine, _ = _a_run(tmp_path, monkeypatch, lambda res: _core_install_fails(res, UV_TIMED_OUT),
+                           lambda res: _core_install_fails(res, UV_TIMED_OUT))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["tries"]) == (fresh.MACHINE_FAULT, 2)
+    assert not any(s["outcome"] == fresh.PRODUCT_FAILURE for s in result["steps"] + result["first_try"]["steps"])
+    assert fresh.cell(result, "install").startswith("machine fault: core (uv tool install): exit 1: a download timed out")
+
+
+def test_a_step_that_failed_with_other_words_stays_a_product_failure_and_a_passed_one_passed(tmp_path, monkeypatch) -> None:
+    other = "error: Failed to build `langdetect==1.0.9`\n"
+    r, machine, made_fresh = _a_run(tmp_path, monkeypatch, lambda res: _core_install_fails(res, other))
+    result = fresh.run_machine(r, machine)
+    assert (result["outcome"], result["passed"], result["tries"], made_fresh) == ("ran", False, 1, [])
+    assert fresh.cell(result, "install") == "product failure: 1 of 3 steps (core (uv tool install)), 1 skipped"
+    # A step that passed keeps its outcome whatever its log says (uv tried again by itself and got the file)
+    _write(tmp_path, "install|core (uv tool install)|yes|296|exit 0|logs/03-core.log")
+    (tmp_path / "logs" / "03-core.log").write_text(UV_TIMED_OUT, encoding="utf-8")
+    assert [s.outcome for s in fresh.read_steps(tmp_path / "steps.txt", "results")] == [fresh.PASSED]
+
+
+def _said(script: str, pattern: str) -> list[str]:
+    """What a lab script says for a pattern's first group, on each line that has it."""
+    import re
+
+    return re.findall(pattern, (fresh.HERE / script).read_text(encoding="utf-8"))
+
+
+def test_uv_waits_as_long_for_the_cache_on_every_system() -> None:
+    # With several machines downloading at once the cache answers late: uv's own 30 s failed Windows 10's core install
+    waits = {script: _said(script, r"UV_HTTP_TIMEOUT\s*=\s*'?(\d+)")
+             for script in ("run-windows.ps1", "run-linux.sh", "areas/install/mac.sh", "areas/onboarding/mac.sh",
+                            "areas/tests/mac.sh", "areas/upgrade/mac.sh")}
+    assert all(len(found) == 1 for found in waits.values()), waits
+    assert len({found[0] for found in waits.values()}) == 1, waits
+
+
+def test_the_service_install_on_windows_has_one_time_limit_with_room_above_its_slowest_run() -> None:
+    # Windows 11's `hiro service install` was cut at 900 s beside five other machines, with its front door still to
+    # come (878 s beside one): the limit is said once, for both areas that run the step
+    (limit,) = _said("run-windows.ps1", r"\$script:ServiceInstallLimit = (\d+)")
+    assert int(limit) >= 2 * 900
+    for area in ("install", "onboarding"):
+        (line,) = [x for x in (fresh.HERE / "areas" / area / "windows.ps1").read_text(encoding="utf-8").splitlines()
+                   if "hiro service install --from" in x]
+        assert "ok '' $ServiceInstallLimit " in line, line
+
+
 def test_a_kept_machine_that_faults_is_not_tried_again(tmp_path, monkeypatch) -> None:
     import lease
 

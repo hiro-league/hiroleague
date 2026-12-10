@@ -45,8 +45,10 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
-   decides, never its words. A machine fault makes the machine fresh and tries its part once more (``--keep``: no
-   second try, the machine is kept to look inside).
+   decides, never its words, but for one: an area's step that failed with uv's own words for a download that timed
+   out in its log is a machine fault (the package cache's or the network's, never the product's). A machine fault
+   makes the machine fresh and tries its part once more (``--keep``: no second try, the machine is kept to look
+   inside).
 6. **The result:** per machine ``runs/<run>/<machine>/result.md`` and ``result.json`` (every step: its area, its
    outcome, its time, its log), its whole output in ``output.log``, a first try's steps in ``try-1/``; for the run
    ``runs/<run>/report.md``, one table of systems by areas naming the commit and what the run downloaded, and
@@ -132,6 +134,8 @@ PRODUCT_FAILURE = "product failure"
 MACHINE_FAULT = "machine fault"
 SKIPPED = "skipped"
 MACHINE_AREA = "machine"  # the machine's own steps, on either side: their failure is a machine fault
+# uv's own words when a download gave it no bytes for as long as it waits (UV_HTTP_TIMEOUT)
+DOWNLOAD_TIMED_OUT = "Try increasing UV_HTTP_TIMEOUT"
 
 
 # --- output: each machine's lines, to the console and its own log --------------------------------------------------
@@ -220,6 +224,16 @@ def outcome_of(area: str, ok: str) -> str:
     return MACHINE_FAULT if area == MACHINE_AREA else PRODUCT_FAILURE
 
 
+def download_timed_out(log: Path) -> bool:
+    """Whether a failed step's log holds uv's words for a download that timed out: the package cache or the network
+    didn't deliver a file, which is the machine's fault wherever the step sits (a fix: with six machines downloading
+    at once, Windows 10's core install failed so and was counted a product failure, with no second try)."""
+    try:
+        return DOWNLOAD_TIMED_OUT in log.read_text(encoding="utf-8", errors="replace")
+    except OSError:  # no log to read: the step stays what its place says
+        return False
+
+
 def suite_results(log: Path) -> dict | None:
     """What a step that ran a test suite left beside its log (suites.py: ``<its log>.tests.json``), or None."""
     path = log.with_name(log.name.removesuffix(".log") + ".tests.json")
@@ -250,7 +264,11 @@ def read_steps(path: Path, folder: str) -> list[Step]:
         tests = suite_results(path.parent / log) if log else None
         if tests is not None:
             detail = tests.get("summary") or f"{detail}; its tests' results unreadable ({tests.get('unreadable')})"
-        steps.append(Step(area, name, outcome_of(area, ok), int(seconds), detail,
+        outcome = outcome_of(area, ok)
+        if outcome == PRODUCT_FAILURE and log and download_timed_out(path.parent / log):
+            outcome = MACHINE_FAULT
+            detail = f"{detail}: a download timed out (the package cache or the network, not the product)"
+        steps.append(Step(area, name, outcome, int(seconds), detail,
                           f"{folder}/{log}" if log else "output.log", tests, group))
     return steps
 

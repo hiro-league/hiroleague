@@ -180,7 +180,7 @@ Test-Check "the core says its packages' version" 60 {
     $tools = (& uv tool dir).Trim()
     (& (Join-Path $tools 'hiroleague\Scripts\python.exe') -c 'import hirocli; print(hirocli.__version__)').Trim() -eq $coreVersion
 } | Out-Null
-if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name") -and
+if (-not (Invoke-Step 'service install' ok '' $ServiceInstallLimit "hiro service install --from `"$CoreWheel`" --name $Name") -and
         -not $script:SkipWhy) {
     Skip-Rest "the service didn't install"
     Save-InstallLogs
