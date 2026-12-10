@@ -81,9 +81,10 @@ JOB_PRESETS: dict[str, JobPreset] = {
         JobPreset(
             "memory", "memory.retrieval.profile", "hiro-memory", "Memory retrieval", "background", 0.0, 8192, "low"
         ),
+        # Onboarding's settings, so Restore default puts back what onboarding made (Michel's call): reasoning off
         JobPreset(
             "knowledge", "knowledge.answering.profile", "hiro-knowledge", "Knowledge answering", "background", 0.2,
-            1600, None,
+            4096, "off",
         ),
         # Reasoning off on purpose: a reasoning model would spend the budget thinking and never emit
         # the structured JSON the rewrite needs.
@@ -117,20 +118,18 @@ JOB_PRESETS: dict[str, JobPreset] = {
             0.0, 4096, "off",
         ),
         # The initiation turn (Hiro Row 1 - Mind B): the character deciding whether to write first, and the message.
-        # Reasoning off, as the other jobs that answer with structured JSON; its temperature is chat's, for the voice.
+        # Reasoning off, as the other jobs that answer with structured JSON; its temperature is chat's, for the voice;
+        # the default profile's token limit, as onboarding makes it.
         JobPreset(
-            "initiation", "initiation.profile", "hiro-initiation", "Initiation turn", "background", 0.3, 2048, "off"
+            "initiation", "initiation.profile", "hiro-initiation", "Initiation turn", "background", 0.3, 4096, "off"
         ),
     )
 }
 
-# The jobs the default profile doesn't fit: onboarding makes each a profile of its own, from Hiro's chat model and
-# otherwise like the default profile but for these settings (Michel's call).
-OWN_PROFILE_JOBS: dict[str, dict[str, Any]] = {
-    "memory": {"max_tokens": 8192, "thinking": "low"},  # the recall agent plans several searches
-    "initiation": {"temperature": 0.3},  # chat's temperature, for the character's voice
-    "knowledge": {"temperature": 0.2},
-}
+# The jobs the default profile doesn't fit: onboarding makes each a profile of its own, from Hiro's chat model with
+# its preset's settings (Michel's call): memory search plans several searches (8,192 tokens, thinking low), the
+# initiation turn takes chat's temperature for the character's voice (0.3), knowledge answering writes prose (0.2).
+OWN_PROFILE_JOBS: tuple[str, ...] = ("memory", "initiation", "knowledge")
 
 
 def job_preset(job: str) -> JobPreset:
@@ -204,10 +203,11 @@ def restore_preset_tuning(profile: "AiProfile") -> "AiProfile":
 
 def set_background_profiles(prefs: Any, model: str, *, chat_was: str | None = None) -> None:
     """Onboarding's profiles for the background jobs, made from Hiro's chat ``model``: the default profile
-    (``llm.background_profile``) and a profile of its own for each job in ``OWN_PROFILE_JOBS`` (the default profile's
-    settings, then the job's own). Each takes Hiro's chat profile's backups and context window, and a new profile's
-    daily limit. A field that names a profile keeps it; when Hiro's chat moved from ``chat_was``, a job's default
-    profile still on that model moves with it (made from chat's model, never changed since)."""
+    (``llm.background_profile``) and a profile of its own for each job in ``OWN_PROFILE_JOBS``, each with its
+    preset's settings. Each takes Hiro's chat profile's backups, context window and daily limit: background jobs
+    used to share chat's budget, so none stops sooner than it did (Michel's call). A field that names a profile
+    keeps it; when Hiro's chat moved from ``chat_was``, a job's default profile still on that model moves with it
+    (made from chat's model, never changed since)."""
     chat = prefs.ai.profiles.get(job_profile_ref(prefs, "chat") or "")
     for job in ("background", *OWN_PROFILE_JOBS):
         preset = job_preset(job)
@@ -216,14 +216,9 @@ def set_background_profiles(prefs: Any, model: str, *, chat_was: str | None = No
             if chat_was is not None and kept.preset == job and kept.model == chat_was:
                 kept.model = model
             continue
-        profile = preset_profile("background", model, label=preset.label).model_copy(
-            update={
-                **OWN_PROFILE_JOBS.get(job, {}),
-                "preset": job,
-                "fallback": chat.fallback if chat is not None else None,
-                "num_ctx": chat.num_ctx if chat is not None else None,
-            }
-        )
+        update: dict[str, Any] = {"fallback": chat.fallback, "num_ctx": chat.num_ctx,
+                                  "max_cost_day": chat.max_cost_day} if chat is not None else {}
+        profile = preset_profile(job, model, label=preset.label).model_copy(update=update)
         profile_id = unique_profile_id(prefs.ai.profiles, preset.profile_id)
         prefs.ai.profiles[profile_id] = profile
         _set_field(prefs, preset.path, profile_id)

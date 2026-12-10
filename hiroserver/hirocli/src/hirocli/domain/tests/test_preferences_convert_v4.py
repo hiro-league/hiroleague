@@ -82,9 +82,9 @@ def test_v3_preferences_and_character_convert_to_profiles(tmp_path: Path) -> Non
     assert (memory.model, memory.temperature, memory.max_tokens, memory.thinking, memory.num_ctx) == (
         "openai:gpt-6-luna", 0.1, 3000, "high", 8192
     )
-    # Knowledge / rewrite: old chain → chat model, old code presets for tuning.
+    # Knowledge / rewrite: old chain → chat model, the code's presets for tuning (knowledge's today: 0.2, 4,096).
     knowledge = profiles[prefs.knowledge.answering.profile]
-    assert (knowledge.model, knowledge.temperature, knowledge.max_tokens) == ("openai:gpt-6-luna", 0.2, 1600)
+    assert (knowledge.model, knowledge.temperature, knowledge.max_tokens) == ("openai:gpt-6-luna", 0.2, 4096)
     rewrite = profiles[prefs.knowledge.answering.rewrite_profile]
     assert (rewrite.thinking, rewrite.max_tokens, rewrite.preset) == ("off", 1024, "rewrite")
     # Graph: extraction's own model; small borrows it (old chain) with its own preset.

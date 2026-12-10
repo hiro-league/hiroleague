@@ -143,11 +143,12 @@ def test_apply_sets_chat_default_only(
         )
     }
     tuning = {job: (p.model, p.temperature, p.max_tokens, p.thinking, p.preset, p.max_cost_day) for job, p in made.items()}
+    limit = profile.max_cost_day  # chat's daily limit: background jobs used to share chat's budget
     assert tuning == {
-        "background": ("a:chat1", 0.0, 4096, "off", "background", 1.0),
-        "memory": ("a:chat1", 0.0, 8192, "low", "memory", 1.0),
-        "initiation": ("a:chat1", 0.3, 4096, "off", "initiation", 1.0),
-        "knowledge": ("a:chat1", 0.2, 4096, "off", "knowledge", 1.0),
+        "background": ("a:chat1", 0.0, 4096, "off", "background", limit),
+        "memory": ("a:chat1", 0.0, 8192, "low", "memory", limit),
+        "initiation": ("a:chat1", 0.3, 4096, "off", "initiation", limit),
+        "knowledge": ("a:chat1", 0.2, 4096, "off", "knowledge", limit),
     }
     assert prefs.reminders.agent_profile is None and prefs.graph.extraction_profile is None
     assert prefs.llm.vision_profile is None

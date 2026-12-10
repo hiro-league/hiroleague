@@ -9,12 +9,12 @@ file is never touched.
 
 1. The default profile is made from Hiro's chat profile: its model, backups (fallback) and context window, with the
    default profile's settings (``jobs.JOB_PRESETS`` "background": temperature 0, thinking off, 4,096 max tokens) and
-   a new profile's daily limit; ``llm.background_profile`` points at it. With no chat profile there is none, and the
+   Hiro's chat's daily limit; ``llm.background_profile`` points at it. With no chat profile there is none, and the
    field stays empty.
 2. Nothing runs differently after the upgrade: each background job whose field is empty, and whose model, context
    window, backups or tuning would change on the default profile, is pinned to a profile of its own holding what it
-   ran with in v7: the borrowed profile's model, context window and backups, the job's v7 tuning, a new profile's
-   daily limit. A job that ran then as the default profile runs now stays on it. Reading pictures is left as it is
+   ran with in v7: the borrowed profile's model, context window and backups, the job's v7 tuning, Hiro's chat's
+   daily limit (v7's jobs shared chat's budget). A job that ran then as the default profile runs now stays on it. Reading pictures is left as it is
    (empty is off, before and after).
 
 It only adds: no field or profile is removed or changed. The caller validates the result, saves it as version 8 and
@@ -123,9 +123,9 @@ def _v7_runs(data: dict[str, Any], profiles: dict[str, Any], job: str) -> dict[s
     return _runs(source, temperature, max_tokens, thinking) if isinstance(source, dict) else None
 
 
-def _profile(label: str, preset: str, runs: dict[str, Any]) -> dict[str, Any]:
-    """A raw AI profile that runs as ``runs`` says, with a new profile's daily limit."""
-    payload = {"label": label, "preset": preset, "max_cost_day": DAILY_LIMIT_DEFAULT, **runs}
+def _profile(label: str, preset: str, runs: dict[str, Any], limit: Any) -> dict[str, Any]:
+    """A raw AI profile that runs as ``runs`` says, with the daily limit ``limit``."""
+    payload = {"label": label, "preset": preset, "max_cost_day": limit, **runs}
     return {k: v for k, v in payload.items() if v is not None}  # None is each field's default
 
 
@@ -140,6 +140,11 @@ def convert_preferences_v7_to_v8(data: dict[str, Any]) -> tuple[dict[str, Any], 
         return out, summary  # validation reports it
     before = {job: _v7_runs(out, profiles, job) for job in _V7_JOBS}  # read before anything is added
 
+    # Each profile made starts at Hiro's chat's daily limit: the jobs shared chat's budget in v7, so none stops
+    # sooner than it did (Michel's call); a new profile's limit with no chat profile
+    chat_profile = profiles.get(_ref(out, _CHAT_FIELD) or "")
+    limit = (chat_profile.get("max_cost_day", DAILY_LIMIT_DEFAULT) if isinstance(chat_profile, dict)
+             else DAILY_LIMIT_DEFAULT)
     background = job_preset("background")
     default_id = _ref(out, background.path)
     if default_id not in profiles:
@@ -148,7 +153,7 @@ def convert_preferences_v7_to_v8(data: dict[str, Any]) -> tuple[dict[str, Any], 
         if isinstance(chat, dict) and chat.get("model"):
             default_id = unique_profile_id(profiles, background.profile_id)
             runs = _runs(chat, background.temperature, background.max_tokens, background.thinking)
-            profiles[default_id] = _profile(background.label, background.id, runs)
+            profiles[default_id] = _profile(background.label, background.id, runs, limit)
             _set(out, background.path, default_id)
     summary.default_profile = default_id
     default = profiles.get(default_id or "")
@@ -160,7 +165,7 @@ def convert_preferences_v7_to_v8(data: dict[str, Any]) -> tuple[dict[str, Any], 
             continue
         preset = job_preset(job)
         pid = unique_profile_id(profiles, preset.profile_id)
-        profiles[pid] = _profile(preset.label, job, runs)
+        profiles[pid] = _profile(preset.label, job, runs, limit)
         _set(out, preset.path, pid)
         summary.pinned[job] = pid
 

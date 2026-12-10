@@ -55,7 +55,8 @@ def test_the_upgrade_makes_the_default_profile_from_chat_and_keeps_every_job_run
     default = prefs.ai.profiles[prefs.llm.background_profile or ""]
     assert (default.label, default.model, default.temperature, default.max_tokens, default.thinking) == (
         "Default profile", CHAT_MODEL, 0.0, 4096, "off")
-    assert (default.fallback, default.max_cost_day, default.preset) == ("spare", 1.0, "background")
+    # Hiro's chat's daily limit: the jobs shared chat's budget in v7, so none stops sooner than it did
+    assert (default.fallback, default.max_cost_day, default.preset) == ("spare", 4.0, "background")
     # Each job runs on a profile holding what it ran with in v7, whole: its own when the default differs.
     for job, ran in V7_RAN.items():
         profile = prefs.ai.profiles[job_profile_in_use(prefs, job) or ""]
@@ -73,7 +74,7 @@ def test_the_upgrade_makes_the_default_profile_from_chat_and_keeps_every_job_run
                       "initiation": "hiro-initiation"}
     assert prefs.ai.profiles["hiro-rewrite"].fallback is None  # kb's backups: none
     assert prefs.ai.profiles["hiro-memory"].fallback == "spare"  # chat's backups
-    assert all(prefs.ai.profiles[pid].preset == job and prefs.ai.profiles[pid].max_cost_day == 1.0
+    assert all(prefs.ai.profiles[pid].preset == job and prefs.ai.profiles[pid].max_cost_day == 4.0
                for job, pid in pinned.items())
     # Reading pictures stays off, and chat and knowledge keep their own.
     assert prefs.llm.vision_profile is None
