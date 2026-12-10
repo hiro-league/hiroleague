@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import os
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -70,3 +70,62 @@ def test_set_owners_gives_the_program_to_root_and_the_data_to_the_core(tmp_path)
     assert (hiro.st_uid, stat.S_IMODE(hiro.st_mode)) == (0, 0o755)
     data = (home / "data").stat()
     assert (data.st_uid, stat.S_IMODE(data.st_mode)) == (65534, 0o750)
+
+
+# What Simone held after the move (December 10, 2026): the deploy's old lines, all in the installer's file now, and
+# the nightly backup's tar, in no file of the installer's
+OWN = account.sudoers_text("linux", ["michelhabib"], "/opt/hiroleague", "hiro.service")
+DEPLOY_BY_HAND = """# The server deploy's lines, written by hand
+michelhabib ALL=(root) NOPASSWD: /usr/bin/systemctl start hiro.service, /usr/bin/systemctl stop hiro.service, \\
+    /usr/local/sbin/hiro-db-snapshot save hiro.service
+michelhabib ALL=(root) NOPASSWD: /usr/local/sbin/hiro-release install hiro.service 20261210T180851Z
+"""
+AICAM_BACKUP = """# aicam's nightly backup (tools/backup/run.sh) copies the HiroLeague core's data folder as the core's account, hiro:
+# some of its files are the core's alone. Exactly this tar, reading only; the paths it leaves out are in
+# /etc/aicam-backup/hiro.exclude (root's file). Stopping and starting hiro.service is the core's own sudoers file.
+michelhabib ALL=(hiro) NOPASSWD: /usr/bin/tar -C /opt/hiroleague/data -X /etc/aicam-backup/hiro.exclude -cf - .
+"""
+TAR = "michelhabib ALL=(hiro) NOPASSWD: /usr/bin/tar -C /opt/hiroleague/data -X /etc/aicam-backup/hiro.exclude -cf - ."
+
+
+def test_lines_the_installers_file_allows_are_covered_and_the_backups_tar_is_not() -> None:
+    covered, kept = account.covered_lines(DEPLOY_BY_HAND, OWN)
+    assert len(covered) == 2 and kept == []
+    assert account.covered_lines(AICAM_BACKUP, OWN) == ([], [TAR])
+
+
+def test_a_mixed_file_says_which_lines_go_and_which_stay() -> None:
+    covered, kept = account.covered_lines(DEPLOY_BY_HAND + TAR + "\nDefaults:michelhabib !requiretty\n", OWN)
+    assert len(covered) == 2
+    assert kept == [TAR, "Defaults:michelhabib !requiretty"]
+
+
+@pytest.mark.parametrize("line", [
+    "anna ALL=(root) NOPASSWD: /usr/bin/systemctl stop hiro.service",  # anna is no administrator
+    "michelhabib ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop hiro.service",  # run as anyone, more than root
+    "michelhabib ALL=(root) NOPASSWD: /usr/bin/systemctl restart hiro.service",  # a command the installer's lacks
+    "michelhabib ALL=(root) NOPASSWD: /usr/bin/systemctl stop hiro.service, /usr/bin/journalctl",  # one command more
+    "Cmnd_Alias HIRO = /usr/bin/systemctl stop hiro.service",
+])
+def test_a_line_that_allows_more_than_the_installers_file_stays(line: str) -> None:
+    assert account.covered_lines(line, OWN) == ([], [line])
+
+
+def test_with_no_installers_file_nothing_is_covered() -> None:
+    covered, kept = account.covered_lines(DEPLOY_BY_HAND, "")
+    assert covered == [] and len(kept) == 2
+
+
+def test_the_install_names_a_file_only_for_the_lines_its_own_file_holds(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fix: aicam-backup was named for removal whole, for the word hiro.service in its comment."""
+    (tmp_path / "hiro").write_text(OWN, encoding="utf-8")
+    (tmp_path / "hiroleague-deploy").write_text(DEPLOY_BY_HAND, encoding="utf-8")
+    (tmp_path / "aicam-backup").write_text(AICAM_BACKUP, encoding="utf-8")
+    (tmp_path / "mixed").write_text(DEPLOY_BY_HAND + TAR + "\n", encoding="utf-8")
+    (tmp_path / "old.bak").write_text(DEPLOY_BY_HAND, encoding="utf-8")  # sudo skips a name with a dot
+    monkeypatch.setattr(account, "SUDOERS_FILE", PurePosixPath((tmp_path / "hiro").as_posix()))
+    found = {Path(h.file).name: h for h in account.lines_by_hand()}
+    assert sorted(found) == ["hiroleague-deploy", "mixed"]
+    assert found["hiroleague-deploy"].kept == []
+    assert found["mixed"].kept == [TAR]
