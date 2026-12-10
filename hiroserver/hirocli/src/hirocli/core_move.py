@@ -71,10 +71,16 @@ def person_data_folder(system: str, person_home: Path) -> Path:
     return person_home / ".local" / "share" / "hiro"
 
 
+def runs_as_person(runs_as: str) -> bool:
+    """Whether a service's account (its unit's User=, its plist's UserName) is a person's: neither the core's own nor
+    root's. Such a core is the one the install moves."""
+    return bool(runs_as) and runs_as not in (CORE_ACCOUNT, "root")
+
+
 def old_core(system: str, definition: Path, runs_as: str, environment: dict[str, str]) -> OldCore | None:
     """The installed core when it runs under a person's account (``runs_as``: its unit's User=, its plist's UserName);
     None when there is none, or it runs as the core's own account already."""
-    if not runs_as or runs_as in (CORE_ACCOUNT, "root") or not definition.is_file():
+    if not runs_as_person(runs_as) or not definition.is_file():
         return None
     import pwd
 
