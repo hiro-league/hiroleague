@@ -34,6 +34,7 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.systemd_service import ServiceError
 
+from .core_move import runs_as_person
 from .domain.site_names import DEFAULT_CORE_NAME, domain_of
 from .runtime import stories  # noqa: F401 — importing it declares the core's stories, core.install among them
 from .tools.service_models import ServiceInstallResult, ServiceStatusResult
@@ -193,6 +194,12 @@ def check_service(facts: Facts, probes: Probes) -> Seen:
     if seen.at_boot is False:
         return Seen(False, f"{seen.service} is registered but doesn't start at boot ({seen.boot_detail}).",
                     f"Run the install again: {seen.install_command}")
+    # A fix: on Simone the move never started. A core that runs as a person is moved by the service step's action
+    # (core_move), and the walk runs that action only when this step isn't done: a registered service passed here, the
+    # next check looked for the workspace where the core's own account keeps it, found none and stopped the install.
+    if facts.system != "win32" and runs_as_person(seen.user):
+        return Seen(False, f"{seen.service} runs as {seen.user}, a person's account, not as its own.",
+                    f"Run the install again, which moves it under its own account: {seen.install_command}")
     return Seen(True, f"{seen.service} is registered with {_MANAGERS.get(seen.manager, seen.manager)} and starts at boot.")
 
 
