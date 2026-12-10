@@ -38,7 +38,11 @@ log = Logger.get("PARTS")
 GAVE_UP = "gave up"
 
 # How the owner reads each part's name, and what waits while it is down
-_NAMES = {"devices": "The devices channel", "whatsapp": "WhatsApp", "gateway": "The phones' gateway"}
+# The core itself, as a notice names it when it was ended for a stuck main loop (Ground B, phase 12)
+CORE = "core"
+_NAMES = {"devices": "The devices channel", "whatsapp": "WhatsApp", "gateway": "The phones' gateway", CORE: "Hiro's core",
+          # The core's own parts started again when they end with an error (server_process)
+          "scheduler": "Hiro's job runner", "AI background": "Hiro's AI background work", "metrics": "The metrics"}
 _WAITS = {
     "devices": "Phone chat and reminders on phones wait until it is back.",
     "gateway": "Phone chat and reminders on phones wait until it is back.",
@@ -112,6 +116,33 @@ class PartNotices:
             )
             outcome = await self._hub.receive(event)
             log.info(f"Parts: the owner told — {title}: {outcome.what}", part=part, turn=turn, outcome=outcome.what)
+            return outcome.what
+
+    def tell_core_restarted(self, in_a_row: int) -> None:
+        """The core was ended for a stuck main loop and its service started it again (Ground B, phase 12): one notice
+        for the owner, at the start after it."""
+        tasks.keep(self._send_core_restarted(in_a_row), name="part-notice-core")
+
+    async def _send_core_restarted(self, in_a_row: int) -> str:
+        title = "Hiro's core stopped answering and was started again"
+        with stories.started(stories.PART_STATE, "parts.notice", title=title, area="PARTS", own=True, part=CORE,
+                             turn=CAME_BACK):
+            owner = await asyncio.to_thread(_owner, self._path)
+            if owner is None:
+                log.warning(f"⚠️ Parts: {title} — nobody told, the family list has no owner yet", part=CORE)
+                return "no owner"
+            person_id, user_id = owner
+            now = utc_now()
+            words = ("Hiro's core stopped answering for a long while, so it was ended and started again. It works "
+                     "again; anything that was running then was cut, and the Logs page says where it was held.")
+            event = PART_STATE.event(
+                for_person=person_id, sending_id=f"part:{CORE}:{CAME_BACK}:{utc_iso(now)}",
+                carries={USER: user_id, TEXT: words, ABOUT: part_name(CORE), WHY: "A part's state", PART: CORE,
+                         TURN: CAME_BACK},
+            )
+            outcome = await self._hub.receive(event)
+            log.info(f"Parts: the owner told — {title}: {outcome.what}", part=CORE, in_a_row=in_a_row,
+                     outcome=outcome.what)
             return outcome.what
 
     async def job_gave_up(self, registration: Registration, job: Job, error: str) -> None:

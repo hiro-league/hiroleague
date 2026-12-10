@@ -10,17 +10,27 @@ How it works
 ------------
 A thread asks the loop to answer every ``_EVERY_S`` seconds. When the loop hasn't answered within the threshold, the
 thread reads where the loop's thread is (its stack), again every ``_SAMPLE_S`` seconds until the loop answers, then logs
-one WARNING: how long the loop was held, and where it spent that time. It can't prevent a stall; it names it.
+one WARNING: how long the loop was held, and where it spent that time.
+
+A stuck core (Ground B, phase 12)
+---------------------------------
+The same thread (:class:`LoopWatcher`) runs from the core's first moment. Once the core has said it is ready, a loop
+held past its limit (``channels.core_stuck_after_min``, twice as long each time in a row) is a stuck core: under the
+machine's service the thread writes why in the state file and ends the program, and the service starts it again; run
+by hand it only says so. On Linux it also sends systemd its heartbeat (``WATCHDOG=1``), so a program whose every thread
+froze is ended by systemd.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import socket
 import sys
 import threading
 import time
 import traceback
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import FrameType
 
@@ -102,56 +112,126 @@ def said(found: list[tuple[str, float]]) -> str:
     return ", then ".join(shown) + (f", and {more} more" if more > 0 else "")
 
 
-def _watch(
-    loop: asyncio.AbstractEventLoop, loop_thread: int, stop: threading.Event, warn_s: float, every_s: float,
-    sample_s: float,
-) -> None:
-    roots = core_roots()
-    while not stop.wait(every_s):
-        answered = threading.Event()
-        asked = time.monotonic()
-        try:
-            loop.call_soon_threadsafe(answered.set)
-        except RuntimeError:  # the loop closed: the server is stopping
-            return
-        if answered.wait(warn_s):
-            continue
-        samples: list[str] = []
-        while True:
-            frame: FrameType | None = sys._current_frames().get(loop_thread)
-            samples.append(place(traceback.extract_stack(frame), roots) if frame is not None else "?")
-            if answered.wait(sample_s):
-                break
-            if stop.is_set() or loop.is_closed():
-                return
-        held = time.monotonic() - asked
-        found = places(samples, sample_s)
-        log.warning(
-            f"⚠️ event loop stalled ~{held:.1f}s — a blocking call held the server, at {said(found)}",
-            held_s=round(held, 1),
-            at=found[0][0],
-        )
+# How often the thread tells systemd the program lives: well inside the unit's WatchdogSec (linux_service.WATCHDOG_S)
+HEARTBEAT_EVERY_S = 30.0
+
+
+def sd_notify(message: str) -> bool:
+    """Tell systemd (``NOTIFY_SOCKET``) a state, e.g. "WATCHDOG=1"; nothing outside a unit that asked for it. The
+    protocol is one datagram on a local socket: no new dependency."""
+    path = os.environ.get("NOTIFY_SOCKET", "")
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    pid = os.environ.get("WATCHDOG_PID")
+    if message.startswith("WATCHDOG") and pid and pid != str(os.getpid()):
+        return False  # the watchdog is another process's (a child that inherited the environment)
+    address = "\0" + path[1:] if path.startswith("@") else path
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(address)
+            sock.sendall(message.encode())
+    except OSError as exc:
+        log.debug("systemd wasn't told", message=message, error=str(exc))
+        return False
+    return True
+
+
+# What the watcher does with a core whose loop is held past its limit: (how long it was held, where) -> None
+OnStuck = Callable[[float, str], None]
+
+
+class LoopWatcher:
+    """The core's loop watcher thread: names stalls, sends systemd's heartbeat, and judges a stuck core once ready."""
+
+    def __init__(self, *, stuck_after_s: Callable[[], float] | None = None, on_stuck: OnStuck | None = None,
+                 warn_s: float = _WARN_S, every_s: float = _EVERY_S, sample_s: float = _SAMPLE_S,
+                 heartbeat_s: float = HEARTBEAT_EVERY_S, notify: Callable[[str], bool] = sd_notify) -> None:
+        self._stuck_after_s = stuck_after_s
+        self._on_stuck = on_stuck
+        self._warn_s, self._every_s, self._sample_s, self._heartbeat_s = warn_s, every_s, sample_s, heartbeat_s
+        self._notify = notify
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread = 0
+        self._next_beat = 0.0
+        self._thread = threading.Thread(target=self._run, name="loop-sentinel", daemon=True)
+
+    def start(self) -> LoopWatcher:
+        self._thread.start()
+        return self
+
+    def watch(self, loop: asyncio.AbstractEventLoop, loop_thread: int | None = None) -> None:
+        """Watch ``loop`` (run by ``loop_thread``, the caller's by default) from now on."""
+        self._loop_thread = loop_thread if loop_thread is not None else threading.get_ident()
+        self._loop = loop
+
+    def ready(self) -> None:
+        """The core is ready: from now on a loop held past its limit is a stuck core (a slow start never is)."""
+        self._ready.set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=self._every_s + self._sample_s + 1)
+
+    def _beat(self) -> None:
+        now = time.monotonic()
+        if now >= self._next_beat:
+            self._next_beat = now + self._heartbeat_s
+            self._notify("WATCHDOG=1")
+
+    def _run(self) -> None:
+        roots: list[Path] | None = None
+        while not self._stop.wait(self._every_s):
+            self._beat()
+            loop = self._loop
+            if loop is None:
+                continue
+            roots = roots if roots is not None else core_roots()
+            answered = threading.Event()
+            asked = time.monotonic()
+            try:
+                loop.call_soon_threadsafe(answered.set)
+            except RuntimeError:  # the loop closed: the server is stopping
+                self._loop = None
+                continue
+            if answered.wait(self._warn_s):
+                continue
+            samples: list[str] = []
+            judged = False
+            while True:
+                frame: FrameType | None = sys._current_frames().get(self._loop_thread)
+                samples.append(place(traceback.extract_stack(frame), roots) if frame is not None else "?")
+                if answered.wait(self._sample_s):
+                    break
+                self._beat()
+                if self._stop.is_set() or loop.is_closed():
+                    return
+                held = time.monotonic() - asked
+                if (not judged and self._ready.is_set() and self._stuck_after_s is not None
+                        and self._on_stuck is not None and held >= self._stuck_after_s()):
+                    judged = True  # once per stall: run by hand it is said once, under a service it ends here
+                    self._on_stuck(held, places(samples, self._sample_s)[0][0])
+            held = time.monotonic() - asked
+            found = places(samples, self._sample_s)
+            log.warning(
+                f"⚠️ event loop stalled ~{held:.1f}s — a blocking call held the server, at {said(found)}",
+                held_s=round(held, 1),
+                at=found[0][0],
+            )
 
 
 async def run_loop_stall_sentinel(
     warn_s: float = _WARN_S, every_s: float = _EVERY_S, sample_s: float = _SAMPLE_S
 ) -> None:
-    """Watch the event loop until cancelled, logging a WARNING with where it was held whenever it stalls beyond the
-    threshold.
-
-    Launched as one of the server's long-lived coroutines (server_process); cancelled with the rest of them on
-    shutdown, when it stops its thread."""
-    loop = asyncio.get_running_loop()
-    stop = threading.Event()
-    watcher = threading.Thread(
-        target=_watch, args=(loop, threading.get_ident(), stop, warn_s, every_s, sample_s),
-        name="loop-sentinel", daemon=True,
-    )
+    """Watch the running loop until cancelled, logging a WARNING with where it was held whenever it stalls beyond the
+    threshold: a watcher that judges no stuck core (the stress tests' and the loop tests')."""
+    watcher = LoopWatcher(warn_s=warn_s, every_s=every_s, sample_s=sample_s, notify=lambda _m: False)
+    watcher.watch(asyncio.get_running_loop())
     watcher.start()
     log.info(f"✅ loop-stall sentinel started · threshold={warn_s:.1f}s")
     try:
         await asyncio.Event().wait()
     finally:
-        stop.set()
-        # At once in practice: the loop answers now, so the thread is in its stop wait.
-        watcher.join(timeout=every_s + sample_s)
+        watcher.stop()

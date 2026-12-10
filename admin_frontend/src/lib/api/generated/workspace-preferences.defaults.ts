@@ -145,7 +145,9 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "restart_longest_s": 60,
     "slow_restart_first_s": 30,
     "slow_restart_longest_s": 600,
-    "restarts_before_giving_up": 5
+    "restarts_before_giving_up": 5,
+    "silent_after_s": 60,
+    "core_stuck_after_min": 10
   },
   "reminders": {
     "agent_profile": null,

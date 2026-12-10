@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 import signal
 import sys
 from contextlib import ExitStack
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +44,19 @@ from hirocli.constants import (
     SERVICE_RESTART_EXIT_CODE,
     TERMINAL_MANAGER,
 )
-from hirocli.domain.config import Config, load_config, mark_disconnected, resolve_log_dir, workspace_log_dir
+from hirocli.domain.config import (
+    Config,
+    State,
+    change_state,
+    load_config,
+    load_state,
+    mark_disconnected,
+    resolve_log_dir,
+    workspace_log_dir,
+)
+from hirocli.domain.preferences.models_channels import DEFAULT_CORE_STUCK_AFTER_MIN
+from hirocli.runtime.loop_sentinel import LoopWatcher
+from hirocli.runtime.part_health import BACK_AFTER_S, RestartWaits, Restarts
 from hirocli.domain.control_token import new_token, remove_token
 from hirocli.domain.workspace import service_group_reads
 from hirocli.domain.crypto import load_or_create_master_key
@@ -229,17 +243,115 @@ def _register_signal_handlers(ctx: ServerContext) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _logged_part(name: str, part, ctx: ServerContext) -> None:
-    """Run one part of the server (a coroutine, or the admin's task); a failure is logged with its traceback, shown as
-    a part that is down in the status (it once said running), and the other parts go on. It is not started again: a
-    server part has no failure of its own to come back from, and the channel parts, which do, restart themselves."""
+STUCK_LOOP = "stuck loop"
+# The exit status of a core ended for a stuck loop: a failure, so the service starts it again (not the restart's 75)
+STUCK_EXIT_CODE = 70
+
+
+class _Watcher(LoopWatcher):
+    """The core's loop watcher, with its limit: the owner's setting once the context is built, twice as long for each
+    end in a row for a stuck loop."""
+
+    preferences: Any = None
+    in_a_row = 0
+
+    def limit_s(self) -> float:
+        prefs = self.preferences.current if self.preferences is not None else None
+        minutes = prefs.channels.core_stuck_after_min if prefs is not None else DEFAULT_CORE_STUCK_AFTER_MIN
+        return minutes * 60.0 * 2 ** min(self.in_a_row, 6)
+
+
+def _start_loop_watcher(workspace_path: Path) -> tuple[_Watcher, bool]:
+    """Start the loop watcher on the running loop; also whether the core last ended for a stuck loop."""
+    state = load_state(workspace_path)
+    service = bool(os.environ.get(ENV_SERVICE_MANAGER))
+    watcher = _Watcher(stuck_after_s=lambda: watcher.limit_s(),
+                       on_stuck=lambda held, at: _stuck(workspace_path, service, held, at))
+    watcher.in_a_row = state.stuck_in_a_row
+    watcher.watch(asyncio.get_running_loop())
+    watcher.start()
+    return watcher, state.last_end == STUCK_LOOP
+
+
+def _stuck(workspace_path: Path, service: bool, held: float, at: str) -> None:
+    """The watcher's thread, the loop held past its limit: under a service, why is written and the program ends (the
+    service starts it again); run by hand (a debugger, a terminal) it is left alone."""
+    minutes = held / 60
+    if not service:
+        log.error(f"❌ The core's main loop answered nothing for {minutes:.0f} min — run by hand, it is left alone",
+                  at=at, held_s=round(held))
+        return
+    log.error(f"❌ The core's main loop answered nothing for {minutes:.0f} min — the core ends, and its service starts "
+              "it again", at=at, held_s=round(held))
+
+    def mark(state: State) -> None:
+        state.last_end = STUCK_LOOP
+        state.stuck_in_a_row += 1
+
     try:
-        await part
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        log.error(f"❌ Server part stopped with an error: {name}", part=name, exc_info=True)
-        ctx.part_health.stopped(name, reason="it ended with an error")
+        change_state(workspace_path, [mark])
+    except Exception:  # noqa: BLE001 — it ends all the same: the next start just can't say why
+        log.error("❌ Why the core ended couldn't be written", exc_info=True)
+    os._exit(STUCK_EXIT_CODE)  # each log handler writes every line as it comes: nothing waits to be flushed
+
+
+def _after_stuck_end(ctx: ServerContext, part_notices: Any) -> None:
+    """The start after an end for a stuck loop: said in the log, the owner told once for the row, and the reason
+    cleared (the count stays, so the next limit is twice as long)."""
+    state = load_state(ctx.workspace_path)
+    log.warning(f"⚠️ The core was ended last time because its main loop answered nothing — started again "
+                f"({state.stuck_in_a_row} time(s) in a row)", in_a_row=state.stuck_in_a_row)
+    if state.stuck_in_a_row <= 1:
+        part_notices.tell_core_restarted(state.stuck_in_a_row)
+
+    def clear(s: State) -> None:
+        s.last_end = ""
+
+    ctx.state_file.change(clear)
+
+
+def _clean_end(state: State) -> None:
+    state.last_end = ""
+    state.stuck_in_a_row = 0
+
+
+async def _logged_part(name: str, part, ctx: ServerContext, again: Callable[[], Any] | None = None) -> None:
+    """Run one part of the server (a coroutine, or the admin's task); a failure is logged with its traceback, and the
+    other parts go on. A part given ``again`` (a fresh run of it) is started again by part health, as a channel is
+    (Ground B, phase 12): after growing waits, down past the restarts allowed and still tried, the owner told, back once
+    it has run a while. Without it, the part shows as stopped."""
+    restarts = Restarts()
+    while True:
+        started = time.monotonic()
+        steady = asyncio.get_running_loop().call_later(BACK_AFTER_S, ctx.part_health.steady, name)
+        try:
+            await part
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.error(f"❌ Server part stopped with an error: {name}", part=name, exc_info=True)
+            if again is None or ctx.stop_event.is_set():
+                ctx.part_health.stopped(name, reason="it ended with an error")
+                return
+        finally:
+            steady.cancel()
+        waits = RestartWaits.of(ctx.preferences.current.channels)
+        wait = restarts.after_stop(time.monotonic() - started, waits)
+        if restarts.down(waits):
+            ctx.part_health.down(name, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=wait,
+                                 reason=f"it keeps ending with an error, tried every {wait:.0f} s")
+        else:
+            ctx.part_health.restarting(name, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=wait,
+                                       reason="it ended with an error")
+        try:
+            await asyncio.wait_for(ctx.stop_event.wait(), timeout=wait)
+            return  # the server stops
+        except TimeoutError:
+            pass
+        log.info(f"🔁 Server part started again: {name}", part=name, restart=restarts.in_a_row)
+        ctx.part_health.running(name)
+        part = again()
 
 
 async def _knowledge_manager(ctx: ServerContext, credential_store: Any) -> Any:
@@ -303,6 +415,9 @@ async def _main(
     from hirocli.domain.workspace import serve_only
 
     serve_only(workspace_path)
+    # The loop watcher, from the core's first moment (Ground B, phase 12): it names stalls, sends systemd its heartbeat,
+    # and once the core is ready ends a core whose loop is stuck past its limit (under a service only)
+    watcher, was_stuck = _start_loop_watcher(workspace_path)
     # --- Logging first, then the context (which loads, and may convert, the preferences) ---
     config = load_config(workspace_path)
     _start_logging(workspace_path, config, foreground)
@@ -310,6 +425,7 @@ async def _main(
     raise_open_files_limit()
     stop_event = asyncio.Event()
     ctx = _build_context(workspace_path, workspace_name, stop_event, config)
+    watcher.preferences = ctx.preferences  # its limit is the owner's setting from now on
     # No part runs yet: what a server that crashed left in the status goes.
     ctx.part_health.clear()
 
@@ -450,6 +566,8 @@ async def _main(
     from hirocli.runtime.part_notices import PartNotices
 
     part_notices = PartNotices(workspace_path, comm_manager.hub)
+    if was_stuck:  # ended for a stuck loop last time: said in the log; the owner is told once for the row
+        _after_stuck_end(ctx, part_notices)
     ctx.part_health.on_turn(part_notices.tell)
     scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED, running_work=ctx.running_work)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
@@ -517,12 +635,12 @@ async def _main(
     # bind admin_port before TTS / AgentManager / metrics startup. We include
     # the existing admin_task in the gather list so cancellation propagates on
     # shutdown.
-    from hirocli.runtime.loop_sentinel import run_loop_stall_sentinel
     from hirocli.services.ai_ask.background import run_ai_background
 
     from hirocli.runtime.builtin_gateway import BuiltinGateway
 
-    # Each part by the name the status shows it under, when it stops with an error.
+    # Each part by the name the status shows it under, when it stops with an error. The ones that can simply run again
+    # (no state of their own kept across a run) are started again by part health when they end with an error (AGAIN).
     coros: list[tuple[str, Any]] = [
         ("control port", run_http_server(ctx)),
         # Device chat's relay, beside the server while Devices is on; the devices channel connects to it.
@@ -532,9 +650,6 @@ async def _main(
         ("reply sender", comm_manager.serve()),
         ("Hiro", agent_manager.serve()),
         ("metrics", metrics_collector.run()),
-        # Stall forensics: logs a WARNING (with duration) whenever a blocking/native call
-        # starves the event loop — the silent multi-minute freezes become named evidence.
-        ("loop watch", run_loop_stall_sentinel()),
         # Phase 7a Part B: idle local models unloaded, plan sign-ins tidied, plan tools updated weekly.
         ("AI background", run_ai_background(ctx)),
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
@@ -551,11 +666,17 @@ async def _main(
 
     # Each part's failure is logged when it happens, with its traceback: gather's return_exceptions alone kept it
     # until the end, and the cancel at shutdown dropped it unread.
+    again: dict[str, Callable[[], Any]] = {
+        "metrics": metrics_collector.run,
+        "AI background": lambda: run_ai_background(ctx),
+        "scheduler": scheduler.run,
+    }
     server_task = asyncio.ensure_future(
-        asyncio.gather(*(_logged_part(name, c, ctx) for name, c in coros), return_exceptions=True)
+        asyncio.gather(*(_logged_part(name, c, ctx, again.get(name)) for name, c in coros), return_exceptions=True)
     )
 
     ctx.ready = True
+    watcher.ready()
     await stop_event.wait()
     # Hiro's memory saves in progress get their time before the parts are cancelled (Ground B; every part's own stop
     # is phase 12's)
@@ -580,6 +701,9 @@ async def _main(
         # Last: each database's log is written back into it and removed, off the loop
         await asyncio.to_thread(databases.close)
 
+    # A clean end: the next stuck loop starts the row again
+    change_state(workspace_path, [_clean_end])
+
     restart_in_terminal = False
     if ctx.restart_requested:
         _exit_for_service_restart(workspace_path)
@@ -595,6 +719,7 @@ async def _main(
     mark_disconnected(workspace_path)
     remove_token(workspace_path, http_app.state.control_token)
     serve_only(None)  # a terminal run's next server, in this process, sets it again
+    watcher.stop()
     log.info("hiro server exited")
     return restart_in_terminal
 

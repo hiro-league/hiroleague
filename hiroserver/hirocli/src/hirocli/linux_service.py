@@ -93,6 +93,11 @@ def data_dir(home_folder: str) -> str:
     return f"{home_folder.rstrip('/')}/data"
 
 
+# systemd ends and restarts a core that says nothing for this long (Ground B, phase 12): its watcher thread says "I'm
+# alive" every third of it, whatever its main loop does, so only a program whose every thread froze is ended
+WATCHDOG_S = 120
+
+
 def build_spec(*, user: str, group: str, workspace: str | None, home_folder: str | None = None) -> ServiceSpec:
     name = service_name(workspace)
     where = home_folder or home()
@@ -122,6 +127,8 @@ def build_spec(*, user: str, group: str, workspace: str | None, home_folder: str
         },
         restart_exit_code=SERVICE_RESTART_EXIT_CODE,
         documentation=DOCS_URL,
+        # The loop watcher's thread says "I'm alive" from the program's first moment (runtime/loop_sentinel.py)
+        watchdog_s=WATCHDOG_S,
     )
 
 

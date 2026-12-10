@@ -84,7 +84,9 @@ function makeDraft(): WorkspacePreferences {
       restart_longest_s: 60,
       slow_restart_first_s: 30,
       slow_restart_longest_s: 600,
-      restarts_before_giving_up: 5
+      restarts_before_giving_up: 5,
+      silent_after_s: 60,
+      core_stuck_after_min: 10
     },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).

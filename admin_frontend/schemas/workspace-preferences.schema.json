@@ -269,6 +269,24 @@
           "minimum": 1,
           "title": "Restarts before it counts as down",
           "type": "integer"
+        },
+        "silent_after_s": {
+          "advanced": true,
+          "default": 60,
+          "description": "A channel's program or the gateway that answers no check for this long is ended and started again, and you are told.",
+          "maximum": 3600,
+          "minimum": 20,
+          "title": "Hung after (s)",
+          "type": "integer"
+        },
+        "core_stuck_after_min": {
+          "advanced": true,
+          "default": 10,
+          "description": "When the core itself answers nothing for this long, it is ended and its service starts it again, and you are told. Each time in a row it waits twice as long.",
+          "maximum": 240,
+          "minimum": 2,
+          "title": "Core hung after (min)",
+          "type": "integer"
         }
       },
       "title": "ChannelsPreferences",
@@ -279,7 +297,9 @@
         "restart_longest_s",
         "slow_restart_first_s",
         "slow_restart_longest_s",
-        "restarts_before_giving_up"
+        "restarts_before_giving_up",
+        "silent_after_s",
+        "core_stuck_after_min"
       ]
     },
     "ChatPreferences": {

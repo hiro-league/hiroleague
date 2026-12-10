@@ -133,7 +133,7 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       kind: 'card',
       id: 'channels',
       title: 'Channels',
-      description: "How a channel's program that stopped on its own is started again, and how long a reply's hand-over may take.",
+      description: "How a channel's program that stopped or hung is started again, when a part or the core counts as hung, and how long a reply's hand-over may take.",
       bodyId: 'preferences-section-channels',
       collapsible: true,
       body: [
@@ -145,7 +145,10 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'channels.slow_restart_first_s' },
             { kind: 'number', path: 'channels.slow_restart_longest_s' },
             { kind: 'number', path: 'channels.restarts_before_giving_up' },
-            { kind: 'number', path: 'channels.send_time_limit_s' }
+            { kind: 'number', path: 'channels.send_time_limit_s' },
+            // Ground B, phase 12: when a part that answers nothing counts as hung, and the core itself
+            { kind: 'number', path: 'channels.silent_after_s' },
+            { kind: 'number', path: 'channels.core_stuck_after_min' }
           ]
         }
       ]
