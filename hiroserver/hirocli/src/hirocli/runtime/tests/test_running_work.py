@@ -154,3 +154,13 @@ def test_an_entry_in_words_names_who_what_and_since_when() -> None:
     assert words.startswith('CodeHiro: AI ask for review "commit 3f2a1c", since ')
     assert ("AM" in words or "PM" in words)
     assert describe({"who": CORE, "what": "Hiro's answer"}) == "the core: Hiro's answer"
+
+
+def test_the_stop_is_a_declared_story() -> None:
+    """The stop names its story (core.stop, an action titled "Stopping"); one named but never declared isn't listed,
+    which env8 showed at the first real stop."""
+    from hiro_commons.logging_foundation import story as story_api
+
+    from hirocli.runtime import stories
+
+    assert story_api.declared()["core.stop"] == stories.CORE_STOP
