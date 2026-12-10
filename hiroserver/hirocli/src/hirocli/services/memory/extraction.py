@@ -26,7 +26,7 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import parse_iso8601_utc
 from pydantic import ValidationError
 
-from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Group, Item
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Fact, Group, Item, spoken_words
 from ...domain.skill_records import Entry
 from ..ai_ask import structured
 
@@ -63,14 +63,20 @@ _NO_MODEL = {
 }
 
 
-def _item_line(item: Item) -> str:
+def _spoken(thing: Fact | Item, person: str, character: str, today: datetime) -> str:
+    """Who spoke of a thing, for memory extraction: both voices by name (Mind B, phase 9)."""
+    words = spoken_words(thing, person=person, character=character, today=today.date(), short=True)
+    return f" ({words})" if words else ""
+
+
+def _item_line(item: Item, person: str, character: str, today: datetime) -> str:
     parts = [f"[{item.id}] {item.kind}", item.weight]
     if item.own_date:
         parts.append(f"its own day {item.own_date}")
     parts.append(f"matters until {item.matters_until}")
     if item.state == OUTCOME_NOT_KNOWN:
         parts.append("outcome not known")
-    return "- " + " · ".join(parts) + f": {item.what}"
+    return "- " + " · ".join(parts) + f": {item.what}" + _spoken(item, person, character, today)
 
 
 def _ask_line(ask: Entry) -> str:
@@ -83,8 +89,8 @@ def _ask_line(ask: Entry) -> str:
 
 def context_text(*, person: str, character: str, today: datetime, groups: list[Group], items: list[Item],
                  said: list[Said], asks: list[Entry] | None = None) -> str:
-    """What memory extraction is told, besides its prompt: who, the day, the two notes as they stand with their ids,
-    the questions the character asked that still wait (the About you skill's open entries, with their ids), and the
+    """What memory extraction is told, besides its prompt: who, the day, the two notes as they stand with their ids
+    and who spoke of each thing, the questions the character asked that still wait (the About you skill's open entries, with their ids), and the
     new exchanges, dated."""
     lines = [
         f"The person: {person}",
@@ -96,13 +102,13 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
         lines.append(f"ABOUT {person} (each fact with its id):")
         for group in groups:
             lines.append(f"{group.name}")
-            lines += [f"- [{f.id}] {f.fact}" for f in group.facts]
+            lines += [f"- [{f.id}] {f.fact}{_spoken(f, person, character, today)}" for f in group.facts]
     else:
         lines.append(f"ABOUT {person}: nothing yet")
     lines.append("")
     if items:
         lines.append("ON THEIR MIND (each item with its id):")
-        lines += [_item_line(i) for i in items]
+        lines += [_item_line(i, person, character, today) for i in items]
     else:
         lines.append("ON THEIR MIND: nothing now")
     lines.append("")
@@ -117,11 +123,14 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
     return "\n".join(lines)
 
 
-def given(groups: list[Group], items: list[Item], asks: list[Entry] | None = None) -> dict[str, object]:
-    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood, and the
-    questions that waited for an answer."""
-    return {"about": [{"group": g.name, "facts": [f.fact for f in g.facts]} for g in groups if g.facts],
-            "items": [i.what for i in items], "asks": [a.what for a in asks or []]}
+def given(groups: list[Group], items: list[Item], asks: list[Entry] | None = None, *, person: str = "",
+          character: str = "", today: datetime | None = None) -> dict[str, object]:
+    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood, with who
+    spoke of each thing when ``today`` is given, and the questions that waited for an answer."""
+    def spoken(thing: Fact | Item) -> str:
+        return _spoken(thing, person, character, today) if today is not None else ""
+    return {"about": [{"group": g.name, "facts": [f.fact + spoken(f) for f in g.facts]} for g in groups if g.facts],
+            "items": [i.what + spoken(i) for i in items], "asks": [a.what for a in asks or []]}
 
 
 def _model(workspace_path: Path) -> tuple[object, str, str]:
@@ -176,6 +185,7 @@ async def ask(workspace_path: Path, *, person: str, character: str, today: datet
             raise ExtractionError("Memory extraction's AI couldn't be reached, so nothing was kept.") from exc
     log.info(f"Memory extraction: {len(said)} line(s) read for {person}", model=model_id, facts=len(edits.facts),
              items=len(edits.items), closed=len(edits.closed_items), questions=len(edits.asks),
+             spoken_of=len(edits.spoke_of),
              elapsed_ms=int((time.perf_counter() - started) * 1000))
     return edits
 

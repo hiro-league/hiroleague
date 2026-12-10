@@ -39,27 +39,40 @@ class Ask:
 
 @dataclass(frozen=True)
 class Answer:
-    """What the turn decided, the skill it read to write its message (None for none), the character's name, and
-    what it was shown, as the wake's record keeps it."""
+    """What the turn decided, the skill it read to write its message (None for none), the character's name, what
+    it was shown, and the model and tuning it ran with, as the wake's record keeps them."""
 
     decision: Decision
     skill: Skill | None = None
     character: str = ""
     shown: dict[str, Any] = field(default_factory=dict)
+    tuning: dict[str, Any] = field(default_factory=dict)
 
 
 class InitiationError(Exception):
     """The initiation turn gave no decision to use: ``words`` say why, for a person; nothing is sent. ``waits``: the
     turn's AI wasn't called, and may be later; ``limit``: because an AI limit is used. ``shown``: what the turn had
-    been shown when it stopped, as the wake's record keeps it ({} for a turn that never began)."""
+    been shown when it stopped, as the wake's record keeps it ({} for a turn that never began); ``tuning``: the model
+    and tuning it ran with ({} when it had none)."""
 
     def __init__(self, words: str, *, waits: bool = False, limit: bool = False,
-                 shown: dict[str, Any] | None = None) -> None:
+                 shown: dict[str, Any] | None = None, tuning: dict[str, Any] | None = None) -> None:
         super().__init__(words)
         self.words = words
         self.waits = waits
         self.limit = limit
         self.shown = dict(shown or {})
+        self.tuning = dict(tuning or {})
+
+
+def tuning_of(resolved: Any) -> dict[str, Any]:
+    """The model and tuning a turn ran with (a ``ResolvedModel``), as the wake's record keeps them: a fix, since a
+    wake's record didn't say which profile, token limit or thinking it had. Pure."""
+    return {"profile": str(getattr(resolved, "profile_name", "") or getattr(resolved, "profile_id", "") or ""),
+            "model": str(getattr(resolved, "model_id", "") or ""),
+            "temperature": getattr(resolved, "temperature", None),
+            "max_tokens": getattr(resolved, "max_tokens", None),
+            "thinking": getattr(resolved, "thinking", None) or "default"}
 
 
 def record_of(state: dict[str, Any], *, person: str, character: str) -> dict[str, Any]:
@@ -82,4 +95,4 @@ def record_of(state: dict[str, Any], *, person: str, character: str) -> dict[str
     }
 
 
-__all__ = ["JOB", "Answer", "Ask", "Decision", "InitiationError", "record_of"]
+__all__ = ["JOB", "Answer", "Ask", "Decision", "InitiationError", "record_of", "tuning_of"]

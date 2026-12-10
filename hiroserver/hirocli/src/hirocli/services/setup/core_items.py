@@ -5,11 +5,11 @@
 Item       Level     Done when (read from what is stored, never a call out)               Filled by
 =========  ========  ===================================================================  ======================
 owner      needed    someone holds the Owner role and has an admin sign-in                its fields: name, sign-in, password
-ai         needed    Hiro's chat profile is picked, and memory's embedding profile too     its fields: provider, key, and
-                     (or memory was left for later: off)                                  the models for chat, listening
+ai         needed    Hiro's chat profile is picked                                         its fields: provider, key, and
+                                                                                          the models for chat, listening
                                                                                           and memory (shown, recommended
                                                                                           one marked, changeable)
-memory     optional  memory is on and its embedding profile is picked                      its page
+memory     optional  memory is on and its embedding profile is picked (long-term memory)  its page
 family     optional  the family list holds someone beside the owner                         its page
 phone      optional  a device is paired                                                    its page
 whatsapp   optional  the WhatsApp channel is set up and on                                 its page
@@ -20,6 +20,10 @@ name       optional  always: the core has a name (``hiro`` as shipped)          
 A value is saved only after its check passes: the SDK's rules (``offers.check_values``), then the item's own (an AI key
 is checked with its provider's model list, ``key_check``). A secret is never read back. The owner's one name is also
 what Hiro calls them and the name their memory is kept under (``memory.user_name``), written once.
+
+**Setup is finished with a chat model alone** (Hiro Row 1 - Mind B, Michel, Dec 10). With no model for memory, memory
+stays on: what Hiro knows about a person, what is on their mind and the skills need no memory model, and only
+long-term memory (the graph, which needs one to search) is left off until one is picked.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ log = Logger.get("SETUP")
 
 CORE = None  # an item's link to the core's own admin (PageLink.app None)
 CHAT, LISTEN, MEMORY = "chat_model", "listen_model", "memory_model"  # the AI item's model fields
-MEMORY_LATER = "later"  # the AI item's memory choice: memory off for now, an optional item left
+MEMORY_LATER = "later"  # the AI item's memory choice: no memory model for now, long-term memory left as an optional item
 WHATSAPP = "whatsapp"
 GROUP_YOU = "You"
 GROUP_TALKING = "Get Hiro talking"
@@ -172,7 +176,7 @@ def _memory_options() -> list[SetupChoice]:
     """Memory's models, and for each provider "not now": recommended where the provider has no model for memory."""
     models = _models("embedding")
     has_one = {o.when for o in models if o.recommended}
-    later = [SetupChoice(value=MEMORY_LATER, label="Not now (memory stays off)", when=pid,
+    later = [SetupChoice(value=MEMORY_LATER, label="Not now (long-term memory stays off)", when=pid,
                          recommended=pid not in has_one) for pid in CHECKS]
     return models + later
 
@@ -181,7 +185,9 @@ def _read_ai(ctx: Context) -> SetupItem:
     prefs = load_preferences(ctx.path)
     chat = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
     provider = chat.model.split(":", 1)[0] if chat is not None and ":" in chat.model else None
-    done = _chat_picked(prefs) and (_memory_ready(prefs) or not prefs.memory.enabled)
+    # Done with a chat model alone: a missing memory model only leaves long-term memory off (a fix: the admin stayed
+    # locked behind the welcome wizard while memory was on with no memory model)
+    done = _chat_picked(prefs)
     fields = [
         SetupField(key="provider", label="Provider", kind=FIELD_CHOICE, options=_key_providers(),
                    value=provider if provider in CHECKS else None),
@@ -198,8 +204,8 @@ def _read_ai(ctx: Context) -> SetupItem:
     if resolve_graphiti_embedder_model(prefs) is None:
         fields.append(SetupField(key=MEMORY, label="Hiro remembers with", kind=FIELD_AI, required=False,
                                  depends_on="provider", options=_memory_options(),
-                                 hint="Recommended. Hiro remembers what you tell it between chats. Without it, every "
-                                      "chat starts fresh."))
+                                 hint="Recommended. Hiro searches everything you told it, months back. Without it, "
+                                      "Hiro still knows you and what is on your mind."))
     return SetupItem(id="ai", title="AI provider", level=SETUP_NEEDED, group=GROUP_TALKING, done=done, fields=fields,
                      link=PageLink(app=CORE, path="/catalog"), next=SAY_HI)
 
@@ -242,10 +248,10 @@ def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
 
 def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) -> str:
     """The model for each thing Hiro does, saved, and what was set in words: Hiro's chat profile on ``chat``,
-    listening on ``listen`` ('' = off), memory's model ``memory`` (MEMORY_LATER = memory off for now, an optional
-    item). None leaves that one as it is. The one save for the AI item (``hiro setup``) and the welcome wizard's
-    models screen. Memory's model is picked once: a memory that has one keeps it (the caller checks first,
-    ``memory_locked``)."""
+    listening on ``listen`` ('' = off), memory's model ``memory`` (MEMORY_LATER = none for now: long-term memory
+    stays off, an optional item; memory itself stays on). None leaves that one as it is. The one save for the AI
+    item (``hiro setup``) and the welcome wizard's models screen. Memory's model is picked once: a memory that has one
+    keeps it (the caller checks first, ``memory_locked``)."""
     # One change through the preferences' one writer (the running core's copy, under its lock): a save made between
     # this read and this write is kept.
     said, listen, memory_on = preferences_runtime_for(ctx.path).change(
@@ -255,14 +261,14 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
     if not listen:
         words += " It won't understand voice messages for now."
     if not memory_on:
-        words += " Memory is off for now."
+        words += " Long-term memory is off for now."
     return f"{words} You can change these on the Catalog page."
 
 
 def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
                    memory: str | None) -> tuple[list[str], str, bool]:
-    """``set_models``' change, made on ``prefs``: (what was set, in words; the listening model now, '' = off; memory
-    on)."""
+    """``set_models``' change, made on ``prefs``: (what was set, in words; the listening model now, '' = off;
+    long-term memory on)."""
     _pick_chat(prefs, chat)
     said = [f"Hiro chats with {_model_name(chat)}"]
     if listen is not None:
@@ -270,10 +276,11 @@ def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
     listen = prefs.llm.default_stt or ""
     if listen:
         said.append(f"listens with {_model_name(listen)}")
-    if memory == MEMORY_LATER:
-        prefs.memory.enabled = False  # said below: memory waits as an optional item
-    memory_on = prefs.memory.enabled and (bool(memory) or resolve_graphiti_embedder_model(prefs) is not None)
-    if memory_on and memory and resolve_graphiti_embedder_model(prefs) is None:
+    # No memory model now leaves memory as it is: only long-term memory waits for one, as an optional item
+    picked = memory if memory and memory != MEMORY_LATER else None
+    memory_on = prefs.memory.enabled and (bool(picked) or resolve_graphiti_embedder_model(prefs) is not None)
+    if memory_on and picked and resolve_graphiti_embedder_model(prefs) is None:
+        memory = picked
         profile_id = unique_profile_id(prefs.embedding.profiles, "memory")
         prefs.embedding.profiles[profile_id] = EmbeddingProfile(label="Memory", model=memory)
         prefs.graph.embedder_profile = profile_id

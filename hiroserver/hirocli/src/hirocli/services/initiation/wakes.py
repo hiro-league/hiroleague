@@ -327,14 +327,15 @@ class Initiation:
             try:
                 answer = await self._turn(ask)
             except InitiationError as exc:  # logged where it was raised, once
-                rec.ai = mind_records.ai_of(calls)
+                rec.ai = mind_records.with_tuning(mind_records.ai_of(calls), exc.tuning)
                 rec.ended = mind_records.WAKE_NOT_RUN if exc.waits else mind_records.WAKE_FAILED
                 rec.words = f"{'not run' if exc.waits else 'failed'}: {exc.words}"
                 # A fix: a turn that failed after it was shown its context keeps that on the wake's record, so the
                 # owner sees what it had when it stopped
                 rec.shown = exc.shown or None
                 return
-        rec.ai = mind_records.ai_of(calls)
+        # The model and tuning it ran with beside its calls (a fix: the record didn't say)
+        rec.ai = mind_records.with_tuning(mind_records.ai_of(calls), answer.tuning)
         decision, skill = answer.decision, answer.skill
         rec.character, rec.shown = answer.character or rec.character, answer.shown
         message = decision.message.strip()

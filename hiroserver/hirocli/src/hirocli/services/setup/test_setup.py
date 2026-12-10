@@ -118,21 +118,25 @@ def test_a_refused_key_saves_nothing_and_is_never_echoed(ctx: Context, provider:
     assert BAD_KEY not in saved.model_dump_json() and BAD_KEY not in caplog.text
 
 
-def test_a_provider_with_no_memory_model_shows_memory_waiting_and_says_so(ctx: Context, provider: list) -> None:
+def test_a_provider_with_no_memory_model_finishes_setup_with_long_term_memory_waiting(ctx: Context,
+                                                                                      provider: list) -> None:
+    # Mind B phase 9: setup is finished with a chat model alone. Memory stays on (what Hiro knows about a person,
+    # what is on their mind and the skills need no memory model); only long-term memory waits for one
     memory = next(f for f in by_id(ctx)["ai"].fields if f.key == "memory_model")
     assert recommended(memory, {"provider": "anthropic"}) == "later"  # shown before anything is saved
     _, saved = fill(ctx, "ai", {"provider": "anthropic", "api_key": GOOD_KEY})
     assert (saved.saved, saved.done) == (True, True)
     prefs = load_preferences(ctx.path)
-    assert prefs.memory.enabled is False and prefs.graph.embedder_profile is None
-    assert not by_id(ctx)["memory"].done  # left as an optional item
-    assert "Memory is off for now." in saved.said
+    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None
+    assert not by_id(ctx)["memory"].done  # long-term memory left as an optional item
+    assert "Long-term memory is off for now." in saved.said
 
 
-def test_memory_later_with_a_memory_model_on_offer_turns_memory_off(ctx: Context, provider: list) -> None:
+def test_memory_later_with_a_memory_model_on_offer_leaves_memory_on(ctx: Context, provider: list) -> None:
     _, saved = fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY, "memory_model": "later"})
     assert (saved.saved, saved.done) == (True, True)
-    assert load_preferences(ctx.path).memory.enabled is False and "remembers" not in saved.said
+    prefs = load_preferences(ctx.path)
+    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None and "remembers" not in saved.said
 
 
 def test_each_model_is_shown_with_the_recommended_one_marked(ctx: Context) -> None:

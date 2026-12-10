@@ -25,7 +25,7 @@ from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
-from ...domain.person_memory import OUTCOME_NOT_KNOWN, Group, Item
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Group, Item, spoken_words
 
 # Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
 # the citation instruction trails last (it refers back to the knowledge it annotates).
@@ -75,14 +75,17 @@ _SKILL_IN_USE_CLOSING = (
 )
 _ABOUT_HEADING = "## About {name}"
 _ABOUT_INTRO = (
-    "What you know about {name}, from what they told you. Use it the way a friend would, unasked when it fits; "
-    "never list it back."
+    "What you know about {name}, from what they told you, each with the days {name} and you spoke of it. Use it the "
+    "way a friend would; never list it back."
 )
 _ON_MIND_HEADING = "## On {name}'s mind"
 _ON_MIND_INTRO = (
-    "What {name} has going on now, the last spoken of first. Bring one up when it fits, as a friend would. One "
-    "whose outcome isn't known is a reason to ask how it went."
+    "What {name} has going on now, the last spoken of first, each with the days {name} spoke of it and the days you "
+    "did. What {name} keeps coming back to matters to them; what only you keep bringing up may not. In a reply, "
+    "{name} leads. One whose outcome isn't known is a reason to ask how it went."
 )
+# The character's own voice, as a turn reads it
+_YOU = "you"
 # How a turn names its person when it wasn't given their name
 _THE_PERSON = "the person"
 _KIND_WORDS = {"happened": "happened", "coming": "coming", "going_on": "going on"}
@@ -249,14 +252,20 @@ def memory_block(
     )
 
 
-def about_block(name: str, groups: Sequence[Group]) -> ContextBlock | None:
+def fact_line(fact: Fact, name: str, today: date) -> str:
+    """One fact as a turn reads it: its words, then who spoke of it, in the short form. Pure."""
+    spoken = spoken_words(fact, person=name or _THE_PERSON, character=_YOU, today=today, short=True)
+    return f"- {fact.fact}" + (f" ({spoken})" if spoken else "")
+
+
+def about_block(name: str, groups: Sequence[Group], today: date) -> ContextBlock | None:
     """What Hiro knows about the turn's person (Mind B's About you): each group's name, then its facts, one line
-    each. None while nothing is known."""
+    each with who spoke of it. None while nothing is known."""
     lines: list[str] = []
     for group in groups:
         if group.facts:
             lines.append(f"{group.name}:")
-            lines += [f"- {fact.fact}" for fact in group.facts]
+            lines += [fact_line(fact, name, today) for fact in group.facts]
     if not lines:
         return None
     name = name or _THE_PERSON
@@ -277,9 +286,9 @@ def _day_words(day: str, today: date) -> str:
     return f"{words} ({near or (f'in {apart} days' if apart > 0 else f'{-apart} days ago')})"
 
 
-def _item_words(item: Item, today: date) -> str:
+def item_line(item: Item, name: str, today: date) -> str:
     """One item as a turn reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
-    its outcome isn't known when its day has passed, then its words."""
+    its outcome isn't known when its day has passed, then its words; under it, who spoke of it. Pure."""
     parts = [_KIND_WORDS.get(item.kind, item.kind)]
     if item.own_date:
         parts.append(_day_words(item.own_date, today))
@@ -287,7 +296,8 @@ def _item_words(item: Item, today: date) -> str:
         parts.append("weighs heavily")
     if item.state == OUTCOME_NOT_KNOWN:
         parts.append("outcome not known")
-    return f"- {' · '.join(parts)}: {item.what}"
+    spoken = spoken_words(item, person=name or _THE_PERSON, character=_YOU, today=today)
+    return f"- {' · '.join(parts)}: {item.what}" + (f"\n    {spoken}" if spoken else "")
 
 
 def on_mind_block(name: str, items: Sequence[Item], today: date) -> ContextBlock | None:
@@ -297,7 +307,7 @@ def on_mind_block(name: str, items: Sequence[Item], today: date) -> ContextBlock
     if not items:
         return None
     name = name or _THE_PERSON
-    body = "\n".join([_ON_MIND_INTRO.format(name=name), *(_item_words(item, today) for item in items)])
+    body = "\n".join([_ON_MIND_INTRO.format(name=name), *(item_line(item, name, today) for item in items)])
     return ContextBlock(source="on_mind", heading=_ON_MIND_HEADING.format(name=name), body=body,
                         priority=_PRIORITY_ON_MIND)
 

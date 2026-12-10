@@ -182,14 +182,17 @@ def _said(turns: list[dict[str, Any]], person: str, character: str) -> list[Said
 
 
 def _summary(done: list[dict[str, str]]) -> str:
-    """What a run changed, in a few words: "2 facts, 1 item, 1 question", "nothing new"."""
+    """What a run changed, in a few words: "2 facts, 1 item, 1 question, 3 spoken of", "nothing new"."""
     facts = sum(1 for d in done if d["kind"] in (person_memory.FACT_ADDED, person_memory.FACT_CHANGED))
     items = sum(1 for d in done if d["kind"] in (person_memory.ITEM_ADDED, person_memory.ITEM_CHANGED,
                                                   person_memory.ITEM_CLOSED))
     left = sum(1 for d in done if d["kind"] == person_memory.ITEM_LEFT)
     asks = sum(1 for d in done if d["kind"] in (person_memory.ASK_ANSWERED, person_memory.ASK_REFUSED))
+    spoken = sum(1 for d in done if d["kind"] in (person_memory.PERSON_SPOKE_OF, person_memory.CHARACTER_SPOKE_OF))
     said = [f"{n} {word}{'' if n == 1 else 's'}"
             for n, word in ((facts, "fact"), (items, "item"), (asks, "question")) if n]
+    if spoken:
+        said.append(f"{spoken} spoken of")
     if left:
         said.append(f"{left} left")
     return ", ".join(said) or "nothing new"
@@ -292,7 +295,8 @@ class MemoryExtractions:
                          channel=channel_id, exchanges=count, edits=len(done),
                          not_applied=sum(1 for d in done if d["kind"] == person_memory.NOT_APPLIED))
                 await self._record(now, channel, user_id, person, started, calls, summary, said, done,
-                                   given=extraction.given(groups, items, asks))
+                                   given=extraction.given(groups, items, asks, person=person,
+                                                                  character=character, today=now.astimezone()))
         if not quiet and len(turns) < len(ordered_turns(rows)):  # what is left waits for the conversation to go quiet
             await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
         return None

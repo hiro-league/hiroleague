@@ -6,8 +6,19 @@ import { api } from '$kit/api/client';
 export type MemoryPersonData = { person_id: string; name: string };
 export type MemoryPeopleData = { people: MemoryPersonData[] };
 
+/** Who spoke of a remembered thing, each voice's first day, last day and count of days (0: never). The person's first
+ * day is `said_on`. */
+export type SpokenData = {
+  said_on: string;
+  last_spoken_of: string;
+  person_days: number;
+  hiro_first: string;
+  hiro_last: string;
+  hiro_days: number;
+};
+
 /** One lasting fact Hiro knows about a person. */
-export type AboutFactData = { id: number; fact: string; said_on: string };
+export type AboutFactData = { id: number; fact: string } & SpokenData;
 /** One group of a person's facts, in its place in their list. */
 export type AboutGroupData = { id: number; name: string; facts: AboutFactData[] };
 
@@ -15,13 +26,11 @@ export type ItemKind = 'happened' | 'coming' | 'going_on';
 export type ItemWeight = 'minor' | 'normal' | 'major';
 
 /** One thing on a person's mind. */
-export type ShortItemData = {
+export type ShortItemData = SpokenData & {
   id: number;
   kind: ItemKind;
   what: string;
   weight: ItemWeight;
-  said_on: string;
-  last_spoken_of: string;
   /** Its own day, '' when it has none. */
   own_date: string;
   /** The day it stops mattering. */

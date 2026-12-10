@@ -1,6 +1,7 @@
 """Memory extraction's AI call (Hiro Row 1 - Mind B): what it is told, and what a call that can't be made says.
 
-- It is given the person, the day, the two notes as they stand with their ids, and the new exchanges, dated.
+- It is given the person, the day, the two notes as they stand with their ids and who spoke of each thing, and the
+  new exchanges, dated.
 - A job with no model to run now, or at its AI limit, waits: its error says so, and no failure is counted.
 """
 
@@ -22,7 +23,9 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
     today = datetime(2026, 12, 9, 21, 40).astimezone()
     text = extraction.context_text(
         person="Michel", character="Hiro", today=today,
-        groups=[Group(id=1, name="Work", facts=[Fact(id=12, fact="his own software projects")])],
+        groups=[Group(id=1, name="Work", facts=[Fact(id=12, fact="his own software projects", said_on="2026-12-01",
+                                                     last_spoken_of="2026-12-05", person_days=3,
+                                                     hiro_first="2026-12-05", hiro_last="2026-12-05", hiro_days=1)])],
         items=[Item(id=7, kind="coming", what="blood test results", weight="major", own_date="2026-12-08",
                     matters_until="2026-12-12", state=OUTCOME_NOT_KNOWN),
                Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20")],
@@ -36,7 +39,7 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         "",
         "ABOUT Michel (each fact with its id):",
         "Work",
-        "- [12] his own software projects",
+        "- [12] his own software projects (Michel: 3 days, last Dec 5 · Hiro: 1 day (Dec 5))",
         "",
         "ON THEIR MIND (each item with its id):",
         "- [7] coming · major · its own day 2026-12-08 · matters until 2026-12-12 · outcome not known: "

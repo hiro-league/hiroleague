@@ -100,6 +100,14 @@ def ai_of(calls: Sequence[Any]) -> dict[str, Any] | None:
             "cost": round(sum(c.cost for c in calls), 6)}
 
 
+def with_tuning(ai: dict[str, Any] | None, tuning: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A part's AI calls (:func:`ai_of`) with the model and tuning it ran with (``tuning``: the profile, the model,
+    the temperature, the token limit, the thinking); None when it made no call."""
+    if ai is None:
+        return None
+    return {**ai, "tuning": dict(tuning)} if tuning else ai
+
+
 def judgement(at: datetime, verdict: Any, story_id: str = "") -> dict[str, Any]:
     """One time the gate judged an event: every rule it read, in order, with its answer (the gate's ``Verdict``)."""
     return {"at": stamp(at), "verdict": verdict.answer, "until": stamp(verdict.until) if verdict.until else "",

@@ -212,6 +212,10 @@ class InitiationNodes(NodeGroup):
             log.warning(f"⚠️ Initiation: the turn read the skill {named!r}, which isn't one — its message goes "
                         "with no skill", chat_channel_id=int(state.get("chat_channel_id") or 0))
         speaks = bool(decision.speak and decision.message.strip())
+        if not speaks:
+            # A fix: a quiet decision carries no skill's name. A skill is followed only by a message written with it,
+            # and a wake that read one and stayed quiet showed it on the record as if it had
+            skill = None
         observe(decision=("speak" if speaks else "quiet", skill.id if skill else "no_skill"),
                 output=f"message: {decision.message.strip()}" if speaks else f"quiet: {decision.reason.strip()}")
         return {"decision": {**decision.model_dump(), "skill": skill.id if skill else ""}}

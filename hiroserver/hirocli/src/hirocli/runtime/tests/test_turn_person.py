@@ -105,12 +105,14 @@ def _michel_known(house: Path) -> tuple[int, int]:
 def test_a_turn_shows_what_hiro_knows_about_its_person_and_what_is_on_their_mind(house: Path) -> None:
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id)
-    assert ("## About Michel\nWhat you know about Michel, from what they told you. Use it the way a friend would, "
-            "unasked when it fits; never list it back.\n"
-            "Work:\n- Builds his own software projects\n"
-            "Family:\n- Married to Sara\n- Two kids, Maro and Joe") in shown
+    spoken = "Michel: 1 day (Dec 6) · you: not yet"
+    assert ("## About Michel\nWhat you know about Michel, from what they told you, each with the days Michel and you "
+            "spoke of it. Use it the way a friend would; never list it back.\n"
+            f"Work:\n- Builds his own software projects ({spoken})\n"
+            f"Family:\n- Married to Sara ({spoken})\n- Two kids, Maro and Joe ({spoken})") in shown
     assert "## On Michel's mind\n" in shown
-    assert "- coming · Tuesday, December 8 (in 2 days) · weighs heavily: Blood test results" in shown
+    assert ("- coming · Tuesday, December 8 (in 2 days) · weighs heavily: Blood test results\n"
+            "    Michel spoke of it on 1 day (Dec 6) · you not yet") in shown
     assert "- going on: Repainting the kids' room" in shown
 
 
@@ -130,7 +132,7 @@ def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_o
     user_id, conversation_id = _person(house, "Michel")
     _knows(house, user_id, day="2026-12-01", items=[
         ItemEdit(kind="coming", what="The job interview", own_date="2026-12-04", matters_until="2026-12-10"),
-        ItemEdit(kind="happened", what="A cold", matters_until="2026-12-03"),
+        ItemEdit(kind="happened", what="A cold", weight="minor"),  # three days from Dec 1: past by Dec 6
         ItemEdit(kind="going_on", what="The move", matters_until="2026-12-30")])
     the_move = next(i for i in person_memory.items(house, user_id, "hiro", "2026-12-01") if i.what == "The move")
     person_memory.apply(house, user_id, "hiro", Edits(closed_items=[the_move.id]), day=TODAY, today=TODAY, size=30,
@@ -145,14 +147,14 @@ def test_a_persons_memories_are_shown_only_in_their_own_turns_with_their_own_cha
     kid_user, kid_conversation = _person(house, "Joe", role="kid")
     for theirs in (_shown(house, kid_user, kid_conversation, name="Joe"),
                    _shown(house, user_id, conversation_id, character="mira")):  # another character's memories
-        assert "About" not in theirs and "mind" not in theirs
+        assert "## About" not in theirs and "'s mind" not in theirs
         assert "Sara" not in theirs and "Blood test" not in theirs
 
 
 def test_nothing_known_shows_nothing(house: Path) -> None:
     user_id, conversation_id = _person(house, "Michel")
     shown = _shown(house, user_id, conversation_id)
-    assert "## About" not in shown and "mind" not in shown
+    assert "## About" not in shown and "'s mind" not in shown
     assert "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.\n" in shown + "\n"  # and no silence to tell
 
 
@@ -162,7 +164,7 @@ def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
     prefs = WorkspacePreferencesRuntime(house)
     prefs.change(lambda p: setattr(p.memory, "enabled", False))
     shown = _shown(house, user_id, conversation_id, prefs=prefs)
-    assert "About" not in shown and "mind" not in shown and "last talked" not in shown
+    assert "## About" not in shown and "'s mind" not in shown and "last talked" not in shown
     assert "Now (the house's time):" in shown
 
 
@@ -228,9 +230,31 @@ def test_the_blocks_words() -> None:
     assert on_mind_block("Michel", [], today) is None
     # a group with no fact has no line, and nothing known is no block
     empty = Group(id=1, name="Work")
-    assert about_block("Michel", [empty]) is None and about_block("Michel", []) is None
-    known = about_block("Michel", [empty, Group(id=2, name="Health", facts=[Fact(id=1, fact="Allergic to nuts")])])
+    assert about_block("Michel", [empty], today) is None and about_block("Michel", [], today) is None
+    known = about_block("Michel", [empty, Group(id=2, name="Health", facts=[Fact(id=1, fact="Allergic to nuts")])],
+                        today)
     assert known is not None and known.body.splitlines()[1:] == ["Health:", "- Allergic to nuts"]
+
+
+def test_each_remembered_thing_shows_both_voices_on_its_own_line() -> None:
+    """Who spoke of a thing, on the thing's own line: the person by name, the character as "you" (Mind B, phase 9)."""
+    today = date(2026, 12, 18)
+    gift = Item(id=1, kind="coming", what="Wife Dina's birthday on the 20th; no idea yet what to get her",
+                own_date="2026-12-20", matters_until="2026-12-21", said_on="2026-12-13", last_spoken_of="2026-12-13",
+                person_days=1, hiro_first="2026-12-13", hiro_last="2026-12-17", hiro_days=4)
+    block = on_mind_block("Sherif", [gift], today)
+    assert block is not None and block.body.splitlines()[1:] == [
+        "- coming · Sunday, December 20 (in 2 days): Wife Dina's birthday on the 20th; no idea yet what to get her",
+        "    Sherif spoke of it on 1 day (Dec 13) · you on 4 days, last Dec 17",
+    ]
+    wife = Fact(id=2, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
+                hiro_first="2026-12-13", hiro_last="2026-12-17", hiro_days=2)
+    known = about_block("Sherif", [Group(id=1, name="Family", facts=[wife])], today)
+    assert known is not None and known.body.splitlines()[2] == (
+        "- Wife is Dina (Sherif: 2 days, last Dec 17 · you: 2 days, last Dec 17)")
+    # never spoken of on a day counted (a thing kept before days were counted, with no day): no line
+    assert on_mind_block("Sherif", [Item(id=3, kind="going_on", what="Work", matters_until="2026-12-30")],
+                         today).body.splitlines()[1:] == ["- going on: Work"]  # type: ignore[union-attr]
 
 
 # -- a whole turn ------------------------------------------------------------------------------------------------------

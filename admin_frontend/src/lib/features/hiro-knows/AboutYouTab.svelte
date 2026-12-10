@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Memories page's "About you" tab (Hiro Row 1 - Mind B): the lasting facts Hiro knows about the person picked,
-  // in their groups, from the core. A fact opens in a side panel, where it is corrected, moved to another group or
+  // in their groups, from the core, each with the days the person and Hiro spoke of it. A fact opens in a side panel, where it is corrected, moved to another group or
   // removed. A group opens in one too, where it is renamed or merged into another.
   //
   // Built from: the UI kit's ResourceView, Panel, EditorSheet, Field and PickSelect; shadcn-svelte's Button, Input
@@ -15,14 +15,18 @@
   import Field from '$kit/ui/field.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import { plural } from '$kit/format/number';
+  import { day, dayOf } from '$kit/format/time';
+  import { spokenLine } from './hiro-knows-model';
   import type { HiroKnowsTabs } from './hiro-knows-tabs.svelte';
 
   let { c }: { c: HiroKnowsTabs } = $props();
   const uid = $props.id();
+  /** A stored day as the page says it ("Today", "Tue, Dec 8"), told from the house's day. */
+  const said = (d: string) => day(dayOf(d), c.now);
 </script>
 
 <ResourceView resource={c.known} empty={(d) => !d?.groups.length} emptyMessage="No facts yet" errorTitle="Could not load what Hiro knows">
-  {#snippet children()}
+  {#snippet children(known)}
     <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {#each c.groups as g (g.id)}
         <Panel title={g.name} description={plural(g.facts.length, 'fact')}>
@@ -32,7 +36,10 @@
           <ul class="grid gap-1">
             {#each g.facts as f (f.id)}
               <li class="flex items-start gap-2 text-sm">
-                <span class="min-w-0 flex-1 py-1">{f.fact}</span>
+                <span class="grid min-w-0 flex-1 gap-0.5 py-1">
+                  <span>{f.fact}</span>
+                  <span class="text-xs text-muted-foreground">{spokenLine(f, known?.name || 'Person', said)}</span>
+                </span>
                 <Button variant="ghost" size="icon-sm" title="Edit" aria-label="Edit: {f.fact}" onclick={() => c.editFact(f, g)}><Pencil /></Button>
               </li>
             {/each}

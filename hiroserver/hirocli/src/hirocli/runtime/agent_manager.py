@@ -1070,7 +1070,7 @@ class AgentManager:
         from ..domain.preferences import resolve_job_model
         from ..domain.said import USE_STARTED
         from ..services.ai_ask.gate import spending
-        from ..services.initiation.turn import JOB, Answer, Decision, InitiationError, record_of
+        from ..services.initiation.turn import JOB, Answer, Decision, InitiationError, record_of, tuning_of
         from ..services.skills.in_use import TOOL_NAME
         from .agent_graph.nodes.initiation import UnreadableDecision
 
@@ -1190,6 +1190,7 @@ class AgentManager:
                        output_preview=_preview(decision.message if speaks else decision.reason))
         except InitiationError as exc:
             exc.shown = record_of(final, person=ask.person, character=ch.name)
+            exc.tuning = tuning_of(resolved)
             raise
         finally:
             scope.close_run(row)
@@ -1199,7 +1200,7 @@ class AgentManager:
         log.info(f"Initiation: the turn for {ask.person} {'speaks' if speaks else 'stays quiet'}",
                  model_id=resolved.model_id, skill=skill_id, elapsed_ms=int((time.perf_counter() - started) * 1000))
         return Answer(decision=decision, skill=skill, character=ch.name,
-                      shown=record_of(final, person=ask.person, character=ch.name))
+                      shown=record_of(final, person=ask.person, character=ch.name), tuning=tuning_of(resolved))
 
     def _with_backups(self, llm_entry: Any, use: str, *, what: str) -> backups.WithBackups:
         """The model ``llm_entry`` names and its profile's usable backups, each through the AI gate for ``use``."""

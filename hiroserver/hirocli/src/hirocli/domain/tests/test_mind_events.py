@@ -151,6 +151,11 @@ def test_the_ai_calls_of_a_part_are_added_up() -> None:
     assert mind_records.ai_of(calls) == {"model": "openai:gpt", "calls": 2, "tokens_in": 150, "tokens_out": 30,
                                          "cost": 0.0015}
     assert mind_records.ai_of([]) is None
+    # A wake keeps the model and tuning it ran with beside its calls (Mind B phase 9); no call, nothing to keep
+    tuning = {"profile": "Chat", "model": "openai:gpt", "temperature": 0.3, "max_tokens": 8192, "thinking": "medium"}
+    assert mind_records.with_tuning(mind_records.ai_of(calls), tuning)["tuning"] == tuning
+    assert mind_records.with_tuning(None, tuning) is None
+    assert "tuning" not in mind_records.with_tuning(mind_records.ai_of(calls), {})
 
 
 # -- reads --------------------------------------------------------------------------------------------------------------

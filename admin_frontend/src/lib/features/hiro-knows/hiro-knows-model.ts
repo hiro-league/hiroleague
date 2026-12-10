@@ -1,6 +1,7 @@
 // The Memories page's About you and Short-term tabs: the words for an item's kind and weight, the copies their side
 // panels edit, and what a group's save asks for.
-import type { AboutFactData, AboutGroupData, ItemKind, ItemWeight, ShortItemData } from '$lib/api/person-memory';
+import { plural } from '$kit/format/number';
+import type { AboutFactData, AboutGroupData, ItemKind, ItemWeight, ShortItemData, SpokenData } from '$lib/api/person-memory';
 
 export const KIND_LABEL: Record<ItemKind, string> = { happened: 'Happened', coming: 'Coming', going_on: 'Going on' };
 export const WEIGHT_LABEL: Record<ItemWeight, string> = { minor: 'Minor', normal: 'Normal', major: 'Major' };
@@ -22,6 +23,18 @@ export const itemForm = (i: ShortItemData): ItemForm => ({
   own_date: i.own_date,
   matters_until: i.matters_until
 });
+
+/** One voice's days on a remembered thing: "Tue, Dec 8" for one day, "3 days, Dec 1 to Dec 8", '—' for none. `day`
+ * says a stored day (YYYY-MM-DD) as the page does. */
+export function voiceWords(days: number, first: string, last: string, day: (d: string) => string): string {
+  if (days <= 0 || !last) return '—';
+  if (days === 1) return day(last);
+  return `${plural(days, 'day')}, ${day(first || last)} to ${day(last)}`;
+}
+
+/** Both voices on a remembered thing, for its line: "Michel: Tue, Dec 8 · Hiro: —". */
+export const spokenLine = (s: SpokenData, person: string, day: (d: string) => string) =>
+  `${person}: ${voiceWords(s.person_days, s.said_on, s.last_spoken_of, day)} · Hiro: ${voiceWords(s.hiro_days, s.hiro_first, s.hiro_last, day)}`;
 
 /** What a group's save asks for: a merge when another group is picked, else its new name; null when there is neither. */
 export function groupChange(form: GroupForm): { into: number } | { name: string } | null {

@@ -146,7 +146,11 @@ export const tookWords = (n: number) => (n < 1000 ? `${count(n)} ms` : `${decima
 export function aiWords(ai: AiCallData | null): string | undefined {
   if (!ai) return undefined;
   const calls = ai.calls > 1 ? ` · ${plural(ai.calls, 'call')}` : '';
-  return `${ai.model} · ${count(ai.tokens_in + ai.tokens_out)} tokens · ${usd(ai.cost)}${calls}`;
+  const t = ai.tuning;
+  const tuning = t
+    ? ` · ${t.profile ? `${t.profile} profile, ` : ''}${t.max_tokens ? `${count(t.max_tokens)} tokens at most, ` : ''}thinking ${t.thinking}`
+    : '';
+  return `${ai.model} · ${count(ai.tokens_in + ai.tokens_out)} tokens · ${usd(ai.cost)}${calls}${tuning}`;
 }
 
 function toStep(s: EventStepData): Step {

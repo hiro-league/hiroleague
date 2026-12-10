@@ -5,18 +5,23 @@
 - **Short-term memory:** what is on a person's mind (``short_term_items``): each item happened, is coming or is going
   on, has a weight, and fades by itself.
 
-Both are kept per person (their chat user) and character, as long-term memory is. **Memory extraction is their one
-writer** (``services/memory/extraction.py``): it hands its edits to :func:`apply`, which checks each one, writes them
-and moves the conversation's bookmark in one transaction; a question of the About you skill's that the person answered
-or refused is ended there too (``domain/skill_records.py``). No turn of Hiro's writes here. **The owner corrects them**
+Both are kept per person (their chat user) and character, as long-term memory is. **Every remembered thing keeps both
+voices** (Mind B, phase 9): for the person and for the character, the first day either spoke of it, the last, and on
+how many days (:func:`counted`). Days are counted, not messages, and neither voice clears the other. A turn reads
+both on the thing's own line (:func:`spoken_words`) and judges for itself: no counter or rule here decides what Hiro
+brings up. **Memory extraction is their one writer** (``services/memory/extraction.py``): it hands its edits to
+:func:`apply`, which checks each one, writes them and moves the conversation's bookmark in one transaction; a question
+of the About you skill's that the person answered or refused is ended there too (``domain/skill_records.py``). No turn
+of Hiro's writes here. **The owner corrects them**
 on the admin's Memories page (``tools/person_memory.py``): a fact's words or group, a group's name or a merge into
 another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
-never moves the day a fact was said or an item was last spoken of.
+never moves either voice's days.
 
-**An item's life is code** (:func:`state_of`): the AI judges the day an item stops mattering, and the dates settle the
-rest. An item is live until the person says it is over (closed) or the day it stops mattering passes (expired); one
-with a date of its own is "outcome not known" once that date has passed, until the person tells how it went or gives
-it a new date. Only ``closed`` is stored. Closed and expired items are never read back (:func:`items`), and the daily
+**An item's life is code** (:func:`state_of`): the AI judges the day an item stops mattering, except for one that
+happened, which code settles from its weight (:func:`happened_until`); the dates settle the rest. An item is live
+until the person says it is over (closed) or the day it stops mattering passes (expired); one with a date of its own
+is "outcome not known" once that date has passed, until the person tells how it went or gives it a new date. Only
+``closed`` is stored. Closed and expired items are never read back (:func:`items`), and the daily
 sweep removes them (:func:`sweep`).
 
 **A person's short-term memory is held to a size** (:func:`leaving`): past it, the items the person has not spoken of
@@ -58,9 +63,19 @@ FACT_ADDED, FACT_CHANGED = "fact_added", "fact_changed"
 ITEM_ADDED, ITEM_CHANGED, ITEM_CLOSED, ITEM_LEFT = "item_added", "item_changed", "item_closed", "item_left"
 # A question of the About you skill's, ended by what the person said (``domain/skill_records.py``)
 ASK_ANSWERED, ASK_REFUSED = "ask_answered", "ask_refused"
+# Who spoke of a thing the store holds, with nothing new to keep (Mind B, phase 9)
+PERSON_SPOKE_OF, CHARACTER_SPOKE_OF = "person_spoke_of", "character_spoke_of"
 NOT_APPLIED = "not_applied"
 SHORT_TERM = "Short-term"
 ASKED = "Questions asked"
+
+# The two voices on a remembered thing
+PERSON, CHARACTER = "person", "character"
+Voice = Literal["person", "character"]
+
+# How long something that happened stays on a person's mind, by its weight, from the day they spoke of it: a rule in
+# code, so one event is kept as long in every run (the real-AI test kept one a week twice and three weeks once)
+HAPPENED_DAYS: dict[str, int] = {"minor": 3, "normal": 7, "major": 21}
 
 
 class PersonMemoryError(ValueError):
@@ -72,11 +87,17 @@ class NotThere(PersonMemoryError):
 
 
 class Fact(BaseModel):
-    """One lasting fact about a person."""
+    """One lasting fact about a person, with both voices: the person's first day (``said_on``), last day and count of
+    days, and the character's."""
 
     id: int
     fact: str
     said_on: str = ""
+    last_spoken_of: str = ""
+    person_days: int = 0
+    hiro_first: str = ""
+    hiro_last: str = ""
+    hiro_days: int = 0
 
 
 class Group(BaseModel):
@@ -88,7 +109,7 @@ class Group(BaseModel):
 
 
 class Item(BaseModel):
-    """One thing on a person's mind, with its state as of the day it was read."""
+    """One thing on a person's mind, with its state as of the day it was read, and both voices as a fact has them."""
 
     id: int
     kind: Kind
@@ -96,6 +117,10 @@ class Item(BaseModel):
     weight: Weight = "normal"
     said_on: str = ""
     last_spoken_of: str = ""
+    person_days: int = 0
+    hiro_first: str = ""
+    hiro_last: str = ""
+    hiro_days: int = 0
     own_date: str = ""
     matters_until: str = ""
     state: str = LIVE
@@ -107,6 +132,8 @@ class FactEdit(BaseModel):
     id: int | None = Field(default=None, description="The id of the fact this changes; null for a new fact")
     group: str = Field(description="The heading the fact belongs under: one that fits, or a new one")
     fact: str = Field(description="The fact, in one short line")
+    character_too: bool = Field(default=False, description="True when the character spoke of it too in these "
+                                                           "exchanges")
 
 
 class ItemEdit(BaseModel):
@@ -117,7 +144,10 @@ class ItemEdit(BaseModel):
     what: str = Field(description="The item, in one short line")
     weight: Weight = Field(default="normal", description="How much it weighs on the person: minor, normal or major")
     own_date: str = Field(default="", description="The item's own day, YYYY-MM-DD, when it has one; else empty")
-    matters_until: str = Field(description="The day a close friend would stop bringing it up, YYYY-MM-DD")
+    matters_until: str = Field(default="", description="The day a close friend would stop bringing it up, "
+                                                       "YYYY-MM-DD; empty for an item that happened")
+    character_too: bool = Field(default=False, description="True when the character spoke of it too in these "
+                                                           "exchanges")
 
 
 class AskEdit(BaseModel):
@@ -131,6 +161,14 @@ class AskEdit(BaseModel):
     ended: Literal["answered", "refused"] = Field(description="answered, or refused (they declined or dodged it)")
 
 
+class SpokeOf(BaseModel):
+    """Memory extraction's note that one voice spoke of a fact or an item the notes hold, by its id."""
+
+    thing: Literal["fact", "item"] = Field(description="fact or item")
+    id: int = Field(description="The id of the fact or the item")
+    who: Voice = Field(description="person or character")
+
+
 class Edits(BaseModel):
     """What memory extraction returns: edits only. Nothing new means no edits."""
 
@@ -139,6 +177,8 @@ class Edits(BaseModel):
     closed_items: list[int] = Field(default_factory=list, description="The ids of the items the person says are over")
     asks: list[AskEdit] = Field(default_factory=list, description="Questions the character asked the person about "
                                                                   "themselves that they answered or refused")
+    spoke_of: list[SpokeOf] = Field(default_factory=list, description="Who spoke of which fact or item, with nothing "
+                                                                      "to add or change")
 
 
 @dataclass(frozen=True)
@@ -174,6 +214,57 @@ def state_of(*, closed: bool, own_date: str, matters_until: str, today: str) -> 
     return LIVE
 
 
+def counted(first: str, last: str, days: int, day: str) -> tuple[str, str, int]:
+    """One voice's first day, last day and count of days once it spoke of a thing on ``day``. Days are counted, not
+    messages: a day already counted, or one before the last, changes nothing."""
+    if not day or (last and day <= last):
+        return first, last, days
+    return first or day, day, days + 1
+
+
+def happened_until(day: str, weight: str) -> str:
+    """The day something that happened stops mattering: ``HAPPENED_DAYS`` of its weight after ``day``, the day the
+    person spoke of it."""
+    from datetime import timedelta
+
+    return (Date.fromisoformat(day) + timedelta(days=HAPPENED_DAYS.get(weight, HAPPENED_DAYS["normal"]))).isoformat()
+
+
+def _short_day(day: str, today: Date) -> str:
+    """A stored day as a short date: "Dec 13", with the year when it isn't this one."""
+    try:
+        when = Date.fromisoformat(day)
+    except ValueError:
+        return day
+    return f"{when.strftime('%b')} {when.day}" + ("" if when.year == today.year else f", {when.year}")
+
+
+def _voice_words(days: int, first: str, last: str, today: Date) -> str:
+    """One voice's days in words: "on 1 day (Dec 13)", "on 4 days, last Dec 17"."""
+    if days <= 0 or not last:
+        return ""
+    if days == 1:
+        return f"on 1 day ({_short_day(last, today)})"
+    return f"on {days} days, last {_short_day(last, today)}"
+
+
+def spoken_words(thing: Fact | Item, *, person: str, character: str, today: Date, short: bool = False) -> str:
+    """Who spoke of a thing and when, as a turn reads it on the thing's own line: "Sherif spoke of it on 1 day (Dec 13)
+    · you on 4 days, last Dec 17", or, ``short`` (a fact), "Sherif: 2 days, last Dec 17 · you: 2 days, last Dec 17".
+    ``person`` and ``character`` name the two voices ("you" when the character reads it). "" when neither spoke of it
+    on a day counted. Pure."""
+    said = _voice_words(thing.person_days, thing.said_on, thing.last_spoken_of, today)
+    hiro = _voice_words(thing.hiro_days, thing.hiro_first, thing.hiro_last, today)
+    if not said and not hiro:
+        return ""
+    if short:
+        def part(who: str, words: str) -> str:
+            return f"{who}: {words.removeprefix('on ')}" if words else f"{who}: not yet"
+        return f"{part(person, said)} · {part(character, hiro)}"
+    first = f"{person} spoke of it {said}" if said else f"{person} hasn't spoken of it"
+    return f"{first} · {character} {hiro or 'not yet'}"
+
+
 def leaving(items: Sequence[Item], size: int) -> list[Item]:
     """The items that leave so that ``items`` (the ones still shown) are within ``size``: those the person has not
     spoken of for the longest time, the lightest first among those of one day, the oldest first among equals."""
@@ -206,9 +297,12 @@ def _about(conn: sqlite3.Connection, user_id: int, character_id: str) -> list[Gr
         (user_id, character_id))]
     by_id = {g.id: g for g in groups}
     for r in conn.execute(
-            "SELECT f.id, f.group_id, f.fact, f.said_on FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+            "SELECT f.* FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
             "WHERE g.user_id = ? AND g.character_id = ? ORDER BY f.id", (user_id, character_id)):
-        by_id[r["group_id"]].facts.append(Fact(id=r["id"], fact=r["fact"], said_on=r["said_on"]))
+        by_id[r["group_id"]].facts.append(Fact(
+            id=r["id"], fact=r["fact"], said_on=r["said_on"], last_spoken_of=r["last_spoken_of"],
+            person_days=r["person_days"], hiro_first=r["hiro_first"], hiro_last=r["hiro_last"],
+            hiro_days=r["hiro_days"]))
     return groups
 
 
@@ -226,8 +320,9 @@ def _items(conn: sqlite3.Connection, user_id: int, character_id: str, today: str
         state = state_of(closed=False, own_date=r["own_date"], matters_until=r["matters_until"], today=today)
         if state != EXPIRED:
             found.append(Item(id=r["id"], kind=r["kind"], what=r["what"], weight=r["weight"], said_on=r["said_on"],
-                              last_spoken_of=r["last_spoken_of"], own_date=r["own_date"],
-                              matters_until=r["matters_until"], state=state))
+                              last_spoken_of=r["last_spoken_of"], person_days=r["person_days"],
+                              hiro_first=r["hiro_first"], hiro_last=r["hiro_last"], hiro_days=r["hiro_days"],
+                              own_date=r["own_date"], matters_until=r["matters_until"], state=state))
     return found
 
 
@@ -244,6 +339,35 @@ def items(workspace_path: Path, user_id: int, character_id: str, today: str) -> 
 def _done(kind: str, where: str, what: str, before: str = "", why: str = "") -> dict[str, str]:
     """One edit as its extraction run keeps it: what became of it, where, what it says now and what it said before."""
     return {"kind": kind, "where": where, "what": what, "before": before, "why": why}
+
+
+# The columns of each voice: its first day, last day and count of days
+_VOICE_COLUMNS = {PERSON: ("said_on", "last_spoken_of", "person_days"),
+                  CHARACTER: ("hiro_first", "hiro_last", "hiro_days")}
+_TABLES = {"fact": "about_facts", "item": "short_term_items"}
+
+
+def _spoke(conn: sqlite3.Connection, thing: str, row_id: int, who: str, day: str) -> None:
+    """Count ``day`` for one voice on one fact or item (:func:`counted`)."""
+    table, (first_col, last_col, days_col) = _TABLES[thing], _VOICE_COLUMNS[who]
+    row = conn.execute(f"SELECT {first_col}, {last_col}, {days_col} FROM {table} WHERE id = ?",  # noqa: S608 (fixed names)
+                       (row_id,)).fetchone()
+    if row is None:
+        return
+    first, last, days = counted(row[0], row[1], int(row[2]), day)
+    conn.execute(f"UPDATE {table} SET {first_col} = ?, {last_col} = ?, {days_col} = ? WHERE id = ?",  # noqa: S608
+                 (first, last, days, row_id))
+
+
+def count_old_days(conn: sqlite3.Connection) -> int:
+    """The facts and items kept before the person's days were counted get their count, once (start-up, in data.db's
+    own steps): a fact said on one day, an item on one day or on two when it was spoken of again. Answers how many."""
+    facts = conn.execute("UPDATE about_facts SET last_spoken_of = said_on, person_days = 1 "
+                         "WHERE person_days = 0 AND said_on != ''").rowcount
+    items = conn.execute("UPDATE short_term_items SET last_spoken_of = CASE WHEN last_spoken_of = '' THEN said_on "
+                         "ELSE last_spoken_of END, person_days = CASE WHEN last_spoken_of IN ('', said_on) THEN 1 "
+                         "ELSE 2 END WHERE person_days = 0 AND said_on != ''").rowcount
+    return int(facts) + int(items)
 
 
 def _group_id(conn: sqlite3.Connection, user_id: int, character_id: str, name: str, now: str) -> int:
@@ -277,8 +401,11 @@ def _apply_fact(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
                             (group, fact)).fetchone()
         if same is not None:
             return _done(NOT_APPLIED, name, fact, why="already known")
-        conn.execute("INSERT INTO about_facts (group_id, fact, said_on, created_at, updated_at) VALUES (?,?,?,?,?)",
-                     (group, fact, day, now, now))
+        new_id = int(conn.execute(
+            "INSERT INTO about_facts (group_id, fact, said_on, last_spoken_of, person_days, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?)", (group, fact, day, day, 1 if day else 0, now, now)).lastrowid or 0)
+        if edit.character_too:
+            _spoke(conn, "fact", new_id, CHARACTER, day)
         return _done(FACT_ADDED, name, fact)
     row = conn.execute(
         "SELECT f.fact, g.name FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
@@ -286,8 +413,12 @@ def _apply_fact(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
     if row is None:
         return _done(NOT_APPLIED, name, fact, why=f"no fact {edit.id} of this person's")
     group = _group_id(conn, user_id, character_id, name, now)
-    conn.execute("UPDATE about_facts SET group_id = ?, fact = ?, said_on = ?, updated_at = ? WHERE id = ?",
-                 (group, fact, day, now, edit.id))
+    # The person spoke of it: their day is counted, and the first day it was said stays
+    conn.execute("UPDATE about_facts SET group_id = ?, fact = ?, updated_at = ? WHERE id = ?",
+                 (group, fact, now, edit.id))
+    _spoke(conn, "fact", edit.id, PERSON, day)
+    if edit.character_too:
+        _spoke(conn, "fact", edit.id, CHARACTER, day)
     before = row["fact"] if row["name"].lower() == name.lower() else f'{row["name"]}: {row["fact"]}'
     return _done(FACT_CHANGED, name, fact, before=before)
 
@@ -306,6 +437,9 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
         return _done(NOT_APPLIED, SHORT_TERM, what, why="an item needs its words")
     if (edit.own_date or "").strip() and not own:
         return _done(NOT_APPLIED, SHORT_TERM, what, why=f"its own date isn't a day: {edit.own_date!r}")
+    if edit.kind == "happened" and a_day(day):
+        # Fix: how long something that happened matters varied between runs; a rule in code settles it
+        until = happened_until(day, edit.weight)
     if not until:
         return _done(NOT_APPLIED, SHORT_TERM, what, why=f"the day it stops mattering isn't a day: "
                                                         f"{edit.matters_until!r}")
@@ -315,20 +449,26 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
         return _done(NOT_APPLIED, SHORT_TERM, what, why=f"it stopped mattering {until}")
     line = _item_line(edit.kind, edit.weight, what, own, until)
     if edit.id is None:
-        conn.execute(
+        new_id = int(conn.execute(
             "INSERT INTO short_term_items (user_id, character_id, kind, what, weight, said_on, last_spoken_of, "
-            "own_date, matters_until, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (user_id, character_id, edit.kind, what, edit.weight, day, day, own, until, now, now))
+            "person_days, own_date, matters_until, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (user_id, character_id, edit.kind, what, edit.weight, day, day, 1 if day else 0, own, until, now,
+             now)).lastrowid or 0)
+        if edit.character_too:
+            _spoke(conn, "item", new_id, CHARACTER, day)
         return _done(ITEM_ADDED, SHORT_TERM, line)
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
                        (edit.id, user_id, character_id)).fetchone()
     if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
                                matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
         return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} on this person's mind")
-    # Changed in place: the same item with its new date, words, weight or last day. The person spoke of it today.
+    # Changed in place: the same item with its new date, words, weight or last day. The person spoke of it that day.
     conn.execute(
-        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, "
-        "last_spoken_of = ?, updated_at = ? WHERE id = ?", (edit.kind, what, edit.weight, own, until, day, now, edit.id))
+        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, updated_at = ? "
+        "WHERE id = ?", (edit.kind, what, edit.weight, own, until, now, edit.id))
+    _spoke(conn, "item", edit.id, PERSON, day)
+    if edit.character_too:
+        _spoke(conn, "item", edit.id, CHARACTER, day)
     return _done(ITEM_CHANGED, SHORT_TERM, line,
                  before=_item_line(row["kind"], row["weight"], row["what"], row["own_date"], row["matters_until"]))
 
@@ -362,15 +502,39 @@ def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: 
     return _done(kind, ASKED, question)
 
 
+def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, edit: SpokeOf, day: str,
+                    today: str) -> dict[str, str]:
+    """Count the day one voice spoke of a fact or an item of this person's, with nothing new to keep."""
+    kind = PERSON_SPOKE_OF if edit.who == PERSON else CHARACTER_SPOKE_OF
+    if edit.thing == "fact":
+        row = conn.execute(
+            "SELECT f.fact AS what, g.name AS place FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+            "WHERE f.id = ? AND g.user_id = ? AND g.character_id = ?", (edit.id, user_id, character_id)).fetchone()
+        if row is None:
+            return _done(NOT_APPLIED, "", f"fact {edit.id}", why=f"no fact {edit.id} of this person's")
+        where = row["place"]
+    else:
+        row = conn.execute("SELECT what, closed, own_date, matters_until FROM short_term_items "
+                           "WHERE id = ? AND user_id = ? AND character_id = ?",
+                           (edit.id, user_id, character_id)).fetchone()
+        if row is None or state_of(closed=bool(row["closed"]), own_date=row["own_date"],
+                                   matters_until=row["matters_until"], today=today) in (CLOSED, EXPIRED):
+            return _done(NOT_APPLIED, SHORT_TERM, f"item {edit.id}", why=f"no item {edit.id} on this person's mind")
+        where = SHORT_TERM
+    _spoke(conn, edit.thing, edit.id, edit.who, day)
+    return _done(kind, where, row["what"])
+
+
 def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *, day: str, today: str, size: int,
           most_new: int, bookmark: Bookmark | None = None) -> list[dict[str, str]]:
     """Write memory extraction's edits for one person and character, and move the conversation's ``bookmark``, in one
     transaction. Answers what became of each edit, for the run's record.
 
-    ``day`` is the day of the exchanges the edits come from: a new or changed item was last spoken of then, and a
-    fact was said then. ``today`` settles each item's state. An edit that can't be applied (an id that isn't this
-    person's, a day that isn't one) is left out with its reason, and the others are applied. A run's new items are
-    held to ``most_new``, the heaviest kept; then the person's short-term memory is held to ``size``
+    ``day`` is the day of the exchanges the edits come from: a fact or an item added or changed was spoken of by the
+    person then, and each voice's ``spoke_of`` counts that day (:func:`counted`). ``today`` settles each item's
+    state. An edit that can't be applied (an id that isn't this person's, a day that isn't one) is left out with its
+    reason, and the others are applied. A run's new items are held to ``most_new``, the heaviest kept; then the
+    person's short-term memory is held to ``size``
     (:func:`leaving`). A question of the About you skill's that the person answered or refused is ended in the same
     transaction as the facts it gave (:func:`_apply_ask`)."""
     user_id, now = int(user_id), utc_iso(utc_now())
@@ -394,6 +558,9 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
             done.append(_close_item(conn, user_id, character_id, int(item_id), now))
         for ask in edits.asks:
             done.append(_apply_ask(conn, user_id, character_id, ask, now))
+        # Before the size rule: the person speaking of an item again keeps it
+        for spoke in edits.spoke_of:
+            done.append(_apply_spoke_of(conn, user_id, character_id, spoke, day, today))
         for gone in leaving(_items(conn, user_id, character_id, today), size):
             conn.execute("DELETE FROM short_term_items WHERE id = ?", (gone.id,))
             done.append(_done(ITEM_LEFT, SHORT_TERM, gone.what, why=f"short-term memory holds {size} items"))
@@ -558,6 +725,8 @@ def sweep(workspace_path: Path, today: str) -> int:
 
 
 __all__ = [
+    "CHARACTER", "CHARACTER_SPOKE_OF", "HAPPENED_DAYS", "PERSON", "PERSON_SPOKE_OF", "SpokeOf", "count_old_days",
+    "counted", "happened_until", "spoken_words",
     "CLOSED", "EXPIRED", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
     "KINDS", "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group",
     "Item", "ItemEdit", "NotThere", "PersonMemoryError", "a_day", "about", "apply", "correct_fact", "correct_item",

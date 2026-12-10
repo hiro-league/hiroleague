@@ -7,7 +7,9 @@ import type { Days } from '$lib/features/events/events-model';
 export type FactData = { label: string; value: string };
 
 /** A part's AI calls, added up: the model, the tokens and the cost. */
-export type AiCallData = { model: string; tokens_in: number; tokens_out: number; cost: number; calls: number };
+/** The model and tuning a part ran with (a wake keeps them): its AI profile, the token limit, the thinking. */
+export type AiTuningData = { profile: string; model: string; temperature: number | null; max_tokens: number | null; thinking: string };
+export type AiCallData = { model: string; tokens_in: number; tokens_out: number; cost: number; calls: number; tuning?: AiTuningData };
 
 /** One part's work on an event; `ms` null when the part takes no time of its own (the scheduler). */
 export type EventStepData = {

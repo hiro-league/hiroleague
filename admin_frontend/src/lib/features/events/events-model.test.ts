@@ -112,6 +112,10 @@ describe('the core’s answers, as the page shows them', () => {
     expect([tookWords(4), tookWords(1400), tookWords(12_000)]).toEqual(['4 ms', '1.4 s', '12 s']);
     expect(aiWords(null)).toBeUndefined();
     expect(aiWords({ model: 'm', tokens_in: 1000, tokens_out: 840, cost: 0.0012, calls: 2 })).toBe('m · 1,840 tokens · $0.0012 · 2 calls');
+    const tuning = { profile: 'Chat', model: 'm', temperature: 0.3, max_tokens: 8192, thinking: 'medium' };
+    expect(aiWords({ model: 'm', tokens_in: 100, tokens_out: 20, cost: 0.0012, calls: 1, tuning })).toBe(
+      'm · 120 tokens · $0.0012 · Chat profile, 8,192 tokens at most, thinking medium'
+    );
     expect(storyLink('abc')).toBe('/logs?tab=stories&story=abc');
     expect(storyLink('')).toBe('/logs?tab=stories');
   });

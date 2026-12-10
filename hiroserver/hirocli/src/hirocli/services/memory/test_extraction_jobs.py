@@ -336,9 +336,9 @@ def test_the_daily_sweep_is_set_once_and_removes_what_is_over(ws: Path) -> None:
     extraction_jobs.plan_sweep(ws)
     assert wake_ups.get(ws, PART, SWEEP_PURPOSE).version == sweep.version  # type: ignore[union-attr]
     user, today = get_default_user_id(ws), utc_now().astimezone().date()
-    pm.apply(ws, user, CHARACTER, Edits(items=[ItemEdit(kind="happened", what="the party",
-                                                         matters_until=(today - timedelta(days=1)).isoformat())]),
-             day=(today - timedelta(days=3)).isoformat(), today=(today - timedelta(days=3)).isoformat(), size=30,
+    # Something minor that happened stays three days from the day it was spoken of (``HAPPENED_DAYS``)
+    pm.apply(ws, user, CHARACTER, Edits(items=[ItemEdit(kind="happened", what="the party", weight="minor")]),
+             day=(today - timedelta(days=5)).isoformat(), today=(today - timedelta(days=5)).isoformat(), size=30,
              most_new=5)
     asyncio.run(MemoryExtractions(ws, _prefs).run(JobRun(ws, sweep)))
     with opened(data_db_path(ws)) as conn:
@@ -398,8 +398,11 @@ def test_a_run_keeps_what_it_was_given(ws: Path, model: _FakeModel) -> None:
              day="2026-01-01", today="2026-01-01", size=30, most_new=5)
     model.answers.append(_edits())
     _run(ws, cid)
-    assert json.loads(_runs(ws)[-1]["given"]) == {"about": [{"group": "Family", "facts": ["two kids"]}], "items": [],
-                                                  "asks": []}
+    given = json.loads(_runs(ws)[-1]["given"])
+    assert given["items"] == [] and given["asks"] == [] and given["about"][0]["group"] == "Family"
+    # each fact as memory extraction read it, who spoke of it included
+    fact = given["about"][0]["facts"][0]
+    assert fact.startswith("two kids (Misho: 1 day (Jan 1") and fact.endswith("agent-a: not yet)")
 
 
 # -- the About you skill's questions -----------------------------------------------------------------------------------

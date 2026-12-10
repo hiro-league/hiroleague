@@ -276,21 +276,28 @@ _DDL = [
     )
     """,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name ON about_groups(user_id, character_id, name COLLATE NOCASE)",
-    # One lasting fact Hiro knows about a person, in one group; ``said_on`` is the day (the house's) the person last
-    # said it. Kept until it is changed or removed.
+    # One lasting fact Hiro knows about a person, in one group. Both voices, each day the house's: the person spoke of
+    # it first on ``said_on``, last on ``last_spoken_of``, on ``person_days`` days; the character first on
+    # ``hiro_first``, last on ``hiro_last``, on ``hiro_days`` days. Kept until it is changed or removed.
     """
     CREATE TABLE IF NOT EXISTS about_facts (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        group_id   INTEGER NOT NULL REFERENCES about_groups(id) ON DELETE CASCADE,
-        fact       TEXT NOT NULL,
-        said_on    TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL DEFAULT '',
-        updated_at TEXT NOT NULL DEFAULT ''
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id       INTEGER NOT NULL REFERENCES about_groups(id) ON DELETE CASCADE,
+        fact           TEXT NOT NULL,
+        said_on        TEXT NOT NULL DEFAULT '',
+        last_spoken_of TEXT NOT NULL DEFAULT '',
+        person_days    INTEGER NOT NULL DEFAULT 0,
+        hiro_first     TEXT NOT NULL DEFAULT '',
+        hiro_last      TEXT NOT NULL DEFAULT '',
+        hiro_days      INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_about_facts_group ON about_facts(group_id)",
     # Short-term memory: one thing on a person's mind (it happened, it is coming, it is going on), with its weight,
-    # the day it was said, the day the person last spoke of it, its own date when it has one and the day it stops
+    # both voices as a fact has them (the person's first day ``said_on``, last ``last_spoken_of``, ``person_days``;
+    # the character's ``hiro_first``, ``hiro_last``, ``hiro_days``), its own date when it has one and the day it stops
     # mattering. Every day is the house's (YYYY-MM-DD). ``closed`` is the only state kept: the others follow from the
     # dates when the item is read. Kept until it is closed or its day passes; the daily sweep then removes it.
     """
@@ -303,6 +310,10 @@ _DDL = [
         weight         TEXT NOT NULL DEFAULT 'normal',
         said_on        TEXT NOT NULL DEFAULT '',
         last_spoken_of TEXT NOT NULL DEFAULT '',
+        person_days    INTEGER NOT NULL DEFAULT 0,
+        hiro_first     TEXT NOT NULL DEFAULT '',
+        hiro_last      TEXT NOT NULL DEFAULT '',
+        hiro_days      INTEGER NOT NULL DEFAULT 0,
         own_date       TEXT NOT NULL DEFAULT '',
         matters_until  TEXT NOT NULL DEFAULT '',
         closed         INTEGER NOT NULL DEFAULT 0,
@@ -480,6 +491,17 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("extraction_runs", "note_verdict", "TEXT NOT NULL DEFAULT ''"),
     ("extraction_runs", "note_words",   "TEXT NOT NULL DEFAULT ''"),
     ("extraction_runs", "noted_at",     "TEXT NOT NULL DEFAULT ''"),
+    # about_facts and short_term_items (Mind B, phase 9): both voices on every remembered thing, each a first day, a
+    # last day and a count of days (``domain/person_memory.py``)
+    ("about_facts", "last_spoken_of", "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "person_days",    "INTEGER NOT NULL DEFAULT 0"),
+    ("about_facts", "hiro_first",     "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "hiro_last",      "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "hiro_days",      "INTEGER NOT NULL DEFAULT 0"),
+    ("short_term_items", "person_days", "INTEGER NOT NULL DEFAULT 0"),
+    ("short_term_items", "hiro_first",  "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "hiro_last",   "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "hiro_days",   "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"
@@ -582,6 +604,14 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         saves = saves_for_pending(conn, utc_iso(utc_now().replace(microsecond=0)))
         if saves:
             log.info(f"Memory: {saves} conversation(s) with turns not yet saved get their save job", saves=saves)
+
+        # Mind B, phase 9: the facts and items kept before the person's days were counted get their count, once
+        from .person_memory import count_old_days
+
+        counted = count_old_days(conn)
+        if counted:
+            log.info(f"Memory: {counted} remembered thing(s) kept before days were counted get their count",
+                     counted=counted)
 
         conn.commit()
 

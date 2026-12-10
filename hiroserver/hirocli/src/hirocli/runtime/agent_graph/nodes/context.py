@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,8 @@ from ..context_assembly import (
     ContextAssembler,
     ContextBlock,
     about_block,
+    fact_line,
+    item_line,
     citation_block,
     instructions_block,
     knowledge_block,
@@ -136,12 +138,15 @@ def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: in
     return TurnSkills(lines=lines, in_use_id=used.id, in_use_name=used.name, in_use_text=used.text)
 
 
-def shown_of(person: TurnPerson, skills: TurnSkills) -> dict[str, Any]:
-    """What a turn was shown of its person and the skills, in plain values, for a record of the turn. Pure."""
+def shown_of(person: TurnPerson, skills: TurnSkills, *, name: str, today: date) -> dict[str, Any]:
+    """What a turn was shown of its person and the skills, in plain values, for a record of the turn: each fact and
+    item as the turn read it, who spoke of it included (Mind B, phase 9). Pure."""
     return {
         "last_talked": person.last_talked.isoformat() if person.last_talked else "",
-        "about": [{"group": g.name, "facts": [f.fact for f in g.facts]} for g in person.groups if g.facts],
-        "mind": [i.what for i in person.items],
+        "about": [{"group": g.name, "facts": [fact_line(f, name, today).removeprefix("- ") for f in g.facts]}
+                  for g in person.groups if g.facts],
+        # one line each, as the page lists them
+        "mind": [item_line(i, name, today).removeprefix("- ").replace("\n    ", " — ") for i in person.items],
         "skills": list(skills.lines),
     }
 
@@ -223,7 +228,7 @@ class ContextNodes(NodeGroup):
                 tools_block(list(state.get("tool_lines") or [])),
                 skills_block(skills.lines),
                 skill_in_use_block(skills.in_use_name, skills.in_use_text),
-                about_block(name, person.groups),
+                about_block(name, person.groups, now.date()),
                 on_mind_block(name, person.items, now.date()),
                 # What the turn's way in adds (a wake's last starts): none for a person's message
                 *(ContextBlock(**added) for added in state.get("way_in_blocks") or []),
@@ -248,7 +253,7 @@ class ContextNodes(NodeGroup):
         )
         out: dict[str, Any] = {"turn_context": turn_context, "skill_in_use": skills.in_use_id}
         if self._keeps_shown:
-            out["turn_shown"] = shown_of(person, skills)
+            out["turn_shown"] = shown_of(person, skills, name=name, today=now.date())
         return out
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:

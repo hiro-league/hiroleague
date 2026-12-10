@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Memories page's "Short-term" tab (Hiro Row 1 - Mind B): what is on the mind of the person picked, from the
-  // core, the last spoken of first. Per item: what it is, its kind, its weight, its own date, the day the person last
-  // spoke of it and the day it stops mattering. An item opens in a side panel, where it is corrected or removed.
+  // core, the last spoken of first. Per item: what it is, its kind, its weight, its own date, the days the person and
+  // Hiro spoke of it (each one's first day, last day and count) and the day it stops mattering. An item opens in a side panel, where it is corrected or removed.
   //
   // Built from: the UI kit's ResourceView, TableShell, EditorSheet, Field, PickSelect, Segmented and DateField;
   // shadcn-svelte's Table, Badge and Textarea.
@@ -17,7 +17,7 @@
   import DateField from '$kit/ui/date-field.svelte';
   import { day, dayOf } from '$kit/format/time';
   import type { ItemKind, ItemWeight } from '$lib/api/person-memory';
-  import { KIND_LABEL, WEIGHT_LABEL } from './hiro-knows-model';
+  import { KIND_LABEL, WEIGHT_LABEL, voiceWords } from './hiro-knows-model';
   import type { HiroKnowsTabs } from './hiro-knows-tabs.svelte';
 
   let { c }: { c: HiroKnowsTabs } = $props();
@@ -40,7 +40,8 @@
           <Table.Head class="w-28">Kind</Table.Head>
           <Table.Head class="w-24">Weight</Table.Head>
           <Table.Head class="w-36">Date</Table.Head>
-          <Table.Head class="w-36">Last spoken of</Table.Head>
+          <Table.Head class="w-44">Spoken of by {known?.name || 'person'}</Table.Head>
+          <Table.Head class="w-44">Spoken of by Hiro</Table.Head>
           <Table.Head class="w-36">Stops mattering</Table.Head>
         </Table.Row>
       </Table.Header>
@@ -56,7 +57,8 @@
             <Table.Cell>{KIND_LABEL[i.kind]}</Table.Cell>
             <Table.Cell><Badge variant={WEIGHT_VARIANT[i.weight]}>{WEIGHT_LABEL[i.weight]}</Badge></Table.Cell>
             <Table.Cell>{said(i.own_date)}</Table.Cell>
-            <Table.Cell class="text-muted-foreground">{said(i.last_spoken_of)}</Table.Cell>
+            <Table.Cell class="whitespace-normal text-muted-foreground">{voiceWords(i.person_days, i.said_on, i.last_spoken_of, said)}</Table.Cell>
+            <Table.Cell class="whitespace-normal text-muted-foreground">{voiceWords(i.hiro_days, i.hiro_first, i.hiro_last, said)}</Table.Cell>
             <Table.Cell class="text-muted-foreground">{said(i.matters_until)}</Table.Cell>
           </Table.Row>
         {/each}

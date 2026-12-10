@@ -217,6 +217,17 @@ async def test_a_skill_is_followed_by_reading_it_and_rides_the_decision(ws: Path
 
 
 @pytest.mark.asyncio
+async def test_a_quiet_decision_carries_no_skill_it_read(ws: Path) -> None:
+    # Mind B phase 9: a wake that read About you and stayed quiet showed the skill on its record as if it followed it
+    _a_skill(ws)
+    model = RecordingChatModel(responses=[ai_tool_call("skill_read", {"skill": "About you"}),
+                                          _decision(speak=False, reason="He is busy today")])
+    compiled, _, _ = _build(ws, model)
+    final = await compiled.ainvoke(_state(ws))
+    assert final["decision"]["speak"] is False and final["decision"]["skill"] == ""
+
+
+@pytest.mark.asyncio
 async def test_a_skill_that_isnt_one_leaves_the_decision_with_no_skill(ws: Path, caplog) -> None:
     caplog.set_level(logging.WARNING, logger="AGENT.GRAPH")
     model = ScriptedChatModel(responses=[ai_tool_call("skill_read", {"skill": "Horoscope"}),
@@ -364,6 +375,9 @@ async def test_the_manager_runs_the_turn_under_the_persons_rights_and_clock_with
     [run] = _runs(sink)
     assert run["run_id"] == f"wake-{ask.wake_id}" and run["status"] == "completed"
     assert run["decision_detail"] == "speak"
+    # The model and tuning it ran with, for the wake's record (a fix: the record didn't say)
+    assert answer.tuning == {"profile": "", "model": "fake:model", "temperature": 0.0, "max_tokens": 128,
+                             "thinking": "default"}
     # And nothing of it is left once the turn ended
     assert rights.current() is None and backups.clock.get() is None and usage_person.get() == ""
 
@@ -381,6 +395,7 @@ async def test_a_turn_whose_ai_fails_is_one_warning_and_no_decision(ws: Path, mo
     assert len(warned) == 1 and (getattr(warned[0], ATTRIBUTES, {}) or {}).get("error_type") == "RuntimeError"
     assert _runs(sink)[0]["status"] == "failed"
     assert failed.value.shown == {}  # it stopped before it was shown anything
+    assert failed.value.tuning["model"] == "fake:model"  # what it ran with, kept on the failed wake's record too
 
 
 @pytest.mark.asyncio

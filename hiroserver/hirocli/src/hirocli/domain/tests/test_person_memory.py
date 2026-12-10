@@ -9,6 +9,8 @@
 - A person's memories are their own: another person, or another character, reads none of them.
 - The owner corrects them: a fact's words and group, a group's name or its merge, an item's fields, a removal. A
   correction never moves the day the person said or last spoke of it, and one that can't be kept is refused in words.
+- Every remembered thing keeps both voices: for the person and the character, the first day, the last and on how
+  many days each spoke of it. Days are counted, not messages. Something that happened stays by its weight.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from hirocli.domain import person_memory as pm
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.memory_ingest_cursor import get_read_to
 from hirocli.domain import skill_records
-from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, Item, ItemEdit
+from hirocli.domain.person_memory import AskEdit, Edits, Fact, FactEdit, Item, ItemEdit, SpokeOf
 
 TODAY = "2026-12-06"
 HIRO = "hiro"
@@ -395,3 +397,112 @@ def test_a_removed_item_is_gone_and_one_past_its_day_cant_be_reached(ws: Path) -
         pm.remove_item(ws, user, HIRO, exam.id, "2026-12-13")  # its day passed: the list no longer shows it
     with pytest.raises(pm.NotThere):
         pm.remove_item(ws, user, "another-character", exam.id, TODAY)
+
+
+# -- both voices (Mind B, phase 9) -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("before", "day", "after"), [
+    (("", "", 0), "2026-12-13", ("2026-12-13", "2026-12-13", 1)),  # the first day
+    (("2026-12-13", "2026-12-13", 1), "2026-12-13", ("2026-12-13", "2026-12-13", 1)),  # the same day: not again
+    (("2026-12-13", "2026-12-13", 1), "2026-12-17", ("2026-12-13", "2026-12-17", 2)),  # another day
+    (("2026-12-13", "2026-12-17", 2), "2026-12-15", ("2026-12-13", "2026-12-17", 2)),  # a day before the last
+    (("2026-12-13", "2026-12-17", 2), "", ("2026-12-13", "2026-12-17", 2)),  # no day
+])
+def test_one_voice_counts_days_not_messages(before: tuple[str, str, int], day: str,
+                                             after: tuple[str, str, int]) -> None:
+    assert pm.counted(*before, day) == after
+
+
+def test_who_spoke_of_a_thing_counts_each_voice_on_its_own(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the gift for Dina", matters_until="2026-12-21", character_too=True)],
+                     facts=[FactEdit(group="Family", fact="Wife is Dina")]), day="2026-12-13", today="2026-12-13")
+    gift, wife = _items(ws, "2026-12-13")[0], pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
+    assert (gift.said_on, gift.last_spoken_of, gift.person_days) == ("2026-12-13", "2026-12-13", 1)
+    assert (gift.hiro_first, gift.hiro_last, gift.hiro_days) == ("2026-12-13", "2026-12-13", 1)  # Hiro spoke too
+    assert (wife.person_days, wife.hiro_days) == (1, 0)
+    # Hiro brings the gift up on three more days; twice in one day counts once. Neither voice clears the other.
+    for day in ("2026-12-15", "2026-12-15", "2026-12-16", "2026-12-17"):
+        done = _apply(ws, Edits(spoke_of=[SpokeOf(thing="item", id=gift.id, who="character")]), day=day, today=day)
+        assert _kinds(done) == [pm.CHARACTER_SPOKE_OF] and done[0]["what"] == "the gift for Dina"
+    gift = _items(ws, "2026-12-18")[0]
+    assert (gift.hiro_first, gift.hiro_last, gift.hiro_days) == ("2026-12-13", "2026-12-17", 4)
+    assert (gift.said_on, gift.last_spoken_of, gift.person_days) == ("2026-12-13", "2026-12-13", 1)
+    assert pm.spoken_words(gift, person="Sherif", character="you", today=pm.Date(2026, 12, 18)) == (
+        "Sherif spoke of it on 1 day (Dec 13) · you on 4 days, last Dec 17")
+    # The person speaking of a thing with nothing new counts too, on a fact as on an item
+    done = _apply(ws, Edits(spoke_of=[SpokeOf(thing="item", id=gift.id, who="person"),
+                                      SpokeOf(thing="fact", id=wife.id, who="person")]),
+                  day="2026-12-18", today="2026-12-18")
+    assert _kinds(done) == [pm.PERSON_SPOKE_OF, pm.PERSON_SPOKE_OF] and done[1]["where"] == "Family"
+    assert _items(ws, "2026-12-18")[0].last_spoken_of == "2026-12-18"
+    wife = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
+    assert (wife.said_on, wife.last_spoken_of, wife.person_days) == ("2026-12-13", "2026-12-18", 2)
+
+
+def test_a_changed_fact_keeps_the_first_day_it_was_said(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")]), day="2026-12-01")
+    fact_id = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0].id
+    _apply(ws, Edits(facts=[FactEdit(id=fact_id, group="Work", fact="teaches Arabic", character_too=True)]),
+           day="2026-12-05")
+    fact = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
+    assert (fact.said_on, fact.last_spoken_of, fact.person_days, fact.hiro_days) == ("2026-12-01", "2026-12-05", 2, 1)
+
+
+def test_the_person_speaking_of_an_item_again_keeps_it_past_the_size(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the exam"), _item("the trip")]), day="2026-12-01", today="2026-12-01")
+    exam = next(i for i in _items(ws, "2026-12-01") if i.what == "the exam")
+    _apply(ws, Edits(spoke_of=[SpokeOf(thing="item", id=exam.id, who="person")]), day="2026-12-03",
+           today="2026-12-03")
+    done = _apply(ws, Edits(items=[_item("the move")]), day="2026-12-04", today="2026-12-04", size=2)
+    assert {d["what"] for d in done if d["kind"] == pm.ITEM_LEFT} == {"the trip"}
+
+
+def test_spoken_of_that_isnt_this_persons_is_left_out(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the exam")]))
+    exam = _items(ws)[0]
+    _apply(ws, Edits(closed_items=[exam.id]))
+    done = _apply(ws, Edits(spoke_of=[SpokeOf(thing="item", id=exam.id, who="person"),
+                                      SpokeOf(thing="fact", id=999, who="character")]))
+    assert _kinds(done) == [pm.NOT_APPLIED, pm.NOT_APPLIED]
+    assert done[0]["why"] == f"no item {exam.id} on this person's mind" and done[1]["why"] == "no fact 999 of this person's"
+
+
+@pytest.mark.parametrize(("weight", "until"), [("minor", "2026-12-09"), ("normal", "2026-12-13"),
+                                                ("major", "2026-12-27")])
+def test_how_long_something_that_happened_stays_is_set_by_its_weight(ws: Path, weight: str, until: str) -> None:
+    # The day the AI gave is not used: one event is kept as long in every run
+    _apply(ws, Edits(items=[ItemEdit(kind="happened", what="the review went well", weight=weight,
+                                     matters_until="2027-03-01")]))
+    assert _items(ws)[0].matters_until == until
+
+
+def test_the_short_form_names_each_voice() -> None:
+    fact = Fact(id=1, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2)
+    today = pm.Date(2026, 12, 18)
+    assert pm.spoken_words(fact, person="Sherif", character="you", today=today, short=True) == (
+        "Sherif: 2 days, last Dec 17 · you: not yet")
+    assert pm.spoken_words(fact, person="Sherif", character="Hiro", today=pm.Date(2027, 1, 2)) == (
+        "Sherif spoke of it on 2 days, last Dec 17, 2026 · Hiro not yet")
+    assert pm.spoken_words(Fact(id=2, fact="Likes tea"), person="Sherif", character="you", today=today) == ""
+
+
+def test_what_was_kept_before_days_were_counted_gets_its_count_once(ws: Path) -> None:
+    user = get_default_user_id(ws)
+    with opened(data_db_path(ws)) as conn:
+        group = conn.execute("INSERT INTO about_groups (user_id, character_id, name) VALUES (?, ?, 'Work')",
+                             (user, HIRO)).lastrowid
+        conn.execute("INSERT INTO about_facts (group_id, fact, said_on) VALUES (?, 'a teacher', '2026-12-01')",
+                     (group,))
+        conn.execute("INSERT INTO short_term_items (user_id, character_id, kind, what, said_on, last_spoken_of, "
+                     "matters_until) VALUES (?, ?, 'coming', 'the exam', '2026-12-01', '2026-12-04', '2026-12-30')",
+                     (user, HIRO))
+        conn.execute("INSERT INTO short_term_items (user_id, character_id, kind, what, said_on, last_spoken_of, "
+                     "matters_until) VALUES (?, ?, 'coming', 'the trip', '2026-12-02', '2026-12-02', '2026-12-30')",
+                     (user, HIRO))
+        assert pm.count_old_days(conn) == 3
+        assert pm.count_old_days(conn) == 0  # once
+        conn.commit()
+    fact = pm.about(ws, user, HIRO)[0].facts[0]
+    assert (fact.last_spoken_of, fact.person_days) == ("2026-12-01", 1)
+    assert {i.what: i.person_days for i in _items(ws)} == {"the exam": 2, "the trip": 1}

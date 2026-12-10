@@ -39,9 +39,16 @@ class MemoryPeopleOut(BaseModel):
 
 
 class AboutFactOut(BaseModel):
+    """One fact, with both voices: the person's first day (``said_on``), last day and count of days, and Hiro's."""
+
     id: int
     fact: str
     said_on: str
+    last_spoken_of: str
+    person_days: int
+    hiro_first: str
+    hiro_last: str
+    hiro_days: int
 
 
 class AboutGroupOut(BaseModel):
@@ -57,6 +64,10 @@ class ShortItemOut(BaseModel):
     weight: str  # minor, normal or major
     said_on: str
     last_spoken_of: str
+    person_days: int
+    hiro_first: str
+    hiro_last: str
+    hiro_days: int
     own_date: str  # "" when it has none
     matters_until: str
     state: str  # live or outcome_not_known

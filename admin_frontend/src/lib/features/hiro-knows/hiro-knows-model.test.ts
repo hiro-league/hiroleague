@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { factForm, groupChange, groupForm, itemForm } from './hiro-knows-model';
+import { factForm, groupChange, groupForm, itemForm, spokenLine, voiceWords } from './hiro-knows-model';
 
-const group = { id: 4, name: 'Work', facts: [{ id: 9, fact: 'Teaches Arabic', said_on: '2026-12-01' }] };
+const never = { hiro_first: '', hiro_last: '', hiro_days: 0 };
+const group = {
+  id: 4,
+  name: 'Work',
+  facts: [{ id: 9, fact: 'Teaches Arabic', said_on: '2026-12-01', last_spoken_of: '2026-12-01', person_days: 1, ...never }]
+};
 
 describe('the panels’ copies', () => {
   it('a fact is edited with its group’s name', () => {
@@ -16,11 +21,27 @@ describe('the panels’ copies', () => {
       weight: 'major' as const,
       said_on: '2026-12-01',
       last_spoken_of: '2026-12-06',
+      person_days: 2,
+      ...never,
       own_date: '',
       matters_until: '2026-12-16',
       state: 'live' as const
     };
     expect(itemForm(item)).toEqual({ id: 3, what: 'A job interview', kind: 'coming', weight: 'major', own_date: '', matters_until: '2026-12-16' });
+  });
+});
+
+describe('who spoke of a remembered thing', () => {
+  const day = (d: string) => d.slice(5);
+
+  it('one day is that day, several are their count and span, none is a dash', () => {
+    expect(voiceWords(1, '2026-12-13', '2026-12-13', day)).toBe('12-13');
+    expect(voiceWords(4, '2026-12-13', '2026-12-17', day)).toBe('4 days, 12-13 to 12-17');
+    expect(voiceWords(0, '', '', day)).toBe('—');
+  });
+
+  it('a fact’s line names the person, then Hiro', () => {
+    expect(spokenLine(group.facts[0], 'Sherif', day)).toBe('Sherif: 12-01 · Hiro: —');
   });
 });
 
