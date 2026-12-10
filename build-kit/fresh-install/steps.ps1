@@ -165,3 +165,76 @@ function Invoke-Probe([string]$Bundle) {
     $ok = (Test-Check 'reaches the internet' 60 { Test-Answers 'https://astral.sh/uv/install.ps1' }) -and $ok
     return $ok
 }
+
+# --- Defender as a real PC has it, before the areas (run-windows.ps1's machine step) -------------------------------
+
+# Whether Defender has been quiet over the last $Window seconds of $Samples (Get-DefenderSample's, oldest first): the
+# same process and the same versions all along, using less than $Share of one processor. A pure rule (test_fresh.py).
+function Test-DefenderQuiet([object[]]$Samples, [int]$Window, [double]$Share) {
+    if (@($Samples).Count -lt 2) { return $false }
+    $last = $Samples[-1]
+    $from = @($Samples | Where-Object { $_.At -le $last.At - $Window }) | Select-Object -Last 1
+    if (-not $from) { return $false }
+    $span = @($Samples | Where-Object { $_.At -ge $from.At })
+    if (@($span | Where-Object { $_.Id -ne $last.Id -or $_.Versions -ne $last.Versions }).Count -gt 0) { return $false }
+    return (($last.Cpu - $from.Cpu) / ($last.At - $from.At)) -lt $Share
+}
+
+# Defender's process and versions now ($At: seconds since the wait began)
+function Get-DefenderSample([double]$At) {
+    $p = Get-Process MsMpEng -ErrorAction SilentlyContinue | Select-Object -First 1
+    $s = Get-MpComputerStatus -ErrorAction SilentlyContinue
+    [pscustomobject]@{
+        At = $At
+        Cpu = $(if ($p) { [double]$p.CPU } else { 0 })
+        Id = $(if ($p) { $p.Id } else { 0 })
+        Versions = $(if ($s) { "platform $($s.AMProductVersion), engine $($s.AMEngineVersion), definitions $($s.AntivirusSignatureVersion)" } else { '' })
+    }
+}
+
+# Defender brought up to date (its platform, engine and definitions), then waited for until it is quiet. A machine put
+# back to its snapshot starts with the snapshot's Defender (Windows 10's from 2019) and updates it by itself 8 to 24
+# minutes after it starts, restarting it: in the middle of the install, where its scans of the release's 39,000 new
+# files made the service install's package copy take 6 to 13 minutes, with uv itself busy for under 40 s of it (Dec
+# 10, 2026). A real PC's Defender is up to date and idle. Where Defender scans no file (Windows Sandbox), nothing waits.
+function Update-Defender([string]$Folder) {
+    $s = Get-MpComputerStatus -ErrorAction SilentlyContinue
+    if (-not $s -or -not $s.RealTimeProtectionEnabled) { "Defender scans no file here: nothing to wait for"; return $true }
+    "before: platform $($s.AMProductVersion), engine $($s.AMEngineVersion), definitions $($s.AntivirusSignatureVersion) ($($s.AntivirusSignatureAge) days old)"
+    # The platform is Microsoft's monthly update (KB4052623), from Microsoft's own link; run only when Microsoft signed
+    # it. Its exit code is said, never judged: an update that is already in place may end with one that isn't 0
+    New-Item -ItemType Directory -Force $Folder | Out-Null
+    $exe = Join-Path $Folder 'updateplatform.exe'
+    Invoke-WebRequest 'https://go.microsoft.com/fwlink/?LinkID=870379&clcid=0x409&arch=x64' -OutFile $exe -UseBasicParsing -TimeoutSec 300
+    $sig = Get-AuthenticodeSignature $exe
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        "the platform update isn't a file Microsoft signed ($($sig.Status), $($sig.SignerCertificate.Subject))"
+        return $false
+    }
+    $p = Start-Process $exe -PassThru -NoNewWindow
+    if (-not $p.WaitForExit(600000)) { "the platform update ran past 10 minutes"; return $false }
+    "the platform update: exit $($p.ExitCode)"
+    # The engine and the definitions, with the newest platform's own MpCmdRun
+    $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
+        Sort-Object { [version]($_.Directory.Name -replace '-.*$', '') } | Select-Object -Last 1
+    $mp = if ($mp) { $mp.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+    & $mp -SignatureUpdate | Out-String
+    "MpCmdRun -SignatureUpdate: exit $LASTEXITCODE"
+    # Then quiet: its scan after an update, its restart after a new platform, all done. The step's time limit ends a
+    # wait that never ends (a machine fault)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $samples = @()
+    $said = -60
+    while ($true) {
+        $samples += Get-DefenderSample $clock.Elapsed.TotalSeconds
+        if (Test-DefenderQuiet $samples 60 0.1) { break }
+        if ($clock.Elapsed.TotalSeconds - $said -ge 60) {
+            $said = $clock.Elapsed.TotalSeconds
+            $n = $samples[-1]
+            "{0,4} s: busy ({1:N0} processor s so far), {2}" -f [int]$said, $n.Cpu, $n.Versions
+        }
+        Start-Sleep 5
+    }
+    "after: $($samples[-1].Versions); quiet after $([int]$clock.Elapsed.TotalSeconds) s"
+    return $true
+}
