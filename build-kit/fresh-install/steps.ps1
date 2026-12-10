@@ -200,26 +200,31 @@ function Get-DefenderSample([double]$At) {
 function Update-Defender([string]$Folder) {
     $s = Get-MpComputerStatus -ErrorAction SilentlyContinue
     if (-not $s -or -not $s.RealTimeProtectionEnabled) { "Defender scans no file here: nothing to wait for"; return $true }
+    $step = [Diagnostics.Stopwatch]::StartNew()
     "before: platform $($s.AMProductVersion), engine $($s.AMEngineVersion), definitions $($s.AntivirusSignatureVersion) ($($s.AntivirusSignatureAge) days old)"
     # The platform is Microsoft's monthly update (KB4052623), from Microsoft's own link; run only when Microsoft signed
     # it. Its exit code is said, never judged: an update that is already in place may end with one that isn't 0
     New-Item -ItemType Directory -Force $Folder | Out-Null
     $exe = Join-Path $Folder 'updateplatform.exe'
     Invoke-WebRequest 'https://go.microsoft.com/fwlink/?LinkID=870379&clcid=0x409&arch=x64' -OutFile $exe -UseBasicParsing -TimeoutSec 300
+    "{0,4} s: the platform update downloaded ({1:N1} MB)" -f [int]$step.Elapsed.TotalSeconds, ((Get-Item $exe).Length / 1MB)
     $sig = Get-AuthenticodeSignature $exe
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
         "the platform update isn't a file Microsoft signed ($($sig.Status), $($sig.SignerCertificate.Subject))"
         return $false
     }
     $p = Start-Process $exe -PassThru -NoNewWindow
+    $null = $p.Handle  # read at once, or PowerShell 5.1 gives no exit code (an empty one, Dec 10, 2026)
     if (-not $p.WaitForExit(600000)) { "the platform update ran past 10 minutes"; return $false }
-    "the platform update: exit $($p.ExitCode)"
-    # The engine and the definitions, with the newest platform's own MpCmdRun
+    "{0,4} s: the platform update: exit {1}" -f [int]$step.Elapsed.TotalSeconds, $p.ExitCode
+    # The engine and the definitions, with the newest platform's own MpCmdRun. Only the folders named by a version
+    # (4.18.26100.4-0): Windows 11 has a CurrentVersion folder beside them, which a version sort can't read
     $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Directory.Name -match '^\d+(\.\d+){1,3}(-\d+)?$' } |
         Sort-Object { [version]($_.Directory.Name -replace '-.*$', '') } | Select-Object -Last 1
     $mp = if ($mp) { $mp.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
     & $mp -SignatureUpdate | Out-String
-    "MpCmdRun -SignatureUpdate: exit $LASTEXITCODE"
+    "{0,4} s: MpCmdRun -SignatureUpdate: exit {1}" -f [int]$step.Elapsed.TotalSeconds, $LASTEXITCODE
     # Then quiet: its scan after an update, its restart after a new platform, all done. The step's time limit ends a
     # wait that never ends (a machine fault)
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -235,6 +240,7 @@ function Update-Defender([string]$Folder) {
         }
         Start-Sleep 5
     }
-    "after: $($samples[-1].Versions); quiet after $([int]$clock.Elapsed.TotalSeconds) s"
+    "{0,4} s: after: {1}; quiet after {2} s of waiting" -f [int]$step.Elapsed.TotalSeconds, $samples[-1].Versions,
+        [int]$clock.Elapsed.TotalSeconds
     return $true
 }
