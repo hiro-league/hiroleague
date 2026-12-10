@@ -6,7 +6,9 @@ it. What WinSW 2.12.0 does, read in its source at the tag (``src/WinSW/WrapperSe
 
 - the program exits by itself with 0: WinSW reports the service stopped, and it stays stopped;
 - it exits with anything else (75 included, a crash, a kill): WinSW exits with that code without reporting a stop, so
-  the service manager runs the service's failure actions, which restart it (``<onfailure>``; the last one repeats);
+  the service manager runs the service's failure actions, which restart it (``<onfailure>``; the last one repeats).
+  Between the crash and that restart the service reads STOPPED, with exit code 1067: a stop then holds it stopped
+  through the restart delay (:func:`stop_service`);
 - a stop sends Ctrl+C to the program, waits ``<stoptimeout>``, then kills the whole process tree;
 - ``<serviceaccount>`` with no password installs it as a virtual account (``NT SERVICE\\<id>``), which Windows makes
   when the service is registered: no password, no admin rights.
@@ -49,6 +51,17 @@ WINSW_SHA256 = "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da
 SC = "sc.exe"
 # sc.exe exits with the Windows error code: ERROR_SERVICE_ALREADY_RUNNING
 _SERVICE_ALREADY_RUNNING = 1056
+# ERROR_SERVICE_NOT_ACTIVE: `sc stop` on a service that has just stopped by itself
+_SERVICE_NOT_ACTIVE = 1062
+# ERROR_PROCESS_ABORTED: the service's exit code when its program ended without a stop reported (a crash), so the
+# service manager's restart is due after the restart delay
+_CRASHED = 1067
+# The wait before the service manager starts a crashed service again (the systemd unit's RestartSec), and how much
+# longer a stop watches for that restart: the service manager's timer and the state read once a second
+RESTART_DELAY_S = 5
+_RESTART_MARGIN_S = 10.0
+# The longest a stop holds a service that keeps coming back
+_HOLD_LIMIT_S = 180.0
 ICACLS = "icacls.exe"
 # Well-known SIDs, so the grants work on a Windows in any language.
 SID_SYSTEM = "*S-1-5-18"
@@ -90,7 +103,7 @@ class WinswSpec:
     # How long a stop waits for the program after Ctrl+C before killing it (the systemd unit's TimeoutStopSec).
     stop_timeout_s: int = 60
     # The wait before the service manager starts it again (the systemd unit's RestartSec).
-    restart_delay_s: int = 5
+    restart_delay_s: int = RESTART_DELAY_S
 
     @property
     def account(self) -> str:
@@ -423,14 +436,48 @@ def start_service(name: str) -> ServiceState:
 
 
 def stop_service(name: str) -> ServiceState:
-    """Stop the service and wait until it has; a stopped one is left as it is."""
+    """Stop the service and wait until it has; a stopped one is left as it is, unless it stopped by a crash.
+    Fix (Dec 10, the fresh-install test on Windows 11): a program that crashes at start reads STOPPED between its
+    crash and the service manager's restart, so an upgrade going back skipped the stop; the manager then started the
+    crashing version again, and the old version, put back, wasn't running when the going back said it was."""
     require_windows()
     state = service_state(name)
-    if not state.installed or state.state == "STOPPED":
+    if not state.installed or (state.state == "STOPPED" and state.exit_code != _CRASHED):
         return state
-    _run_ok([SC, "stop", name], f"Stopping the service {name}")
+    if state.state != "STOPPED":
+        state = _stop_now(name)
+    return _hold_stopped(name, state)
+
+
+def _stop_now(name: str) -> ServiceState:
+    # 1062: it stopped by itself between the state read and the stop (a crash: the hold below sees to its restart)
+    _run_ok([SC, "stop", name], f"Stopping the service {name}", ok_codes=(0, _SERVICE_NOT_ACTIVE))
     # The stop timeout in the configuration (60 s) plus the time to report it.
     return wait_for_state(name, "STOPPED", timeout_s=90.0)
+
+
+def _hold_stopped(name: str, state: ServiceState) -> ServiceState:
+    """After a crash, watch through the restart delay: the service manager's restart is stopped as it comes. Done once
+    the service was stopped cleanly (exit code 0) or stayed stopped through the whole delay."""
+    if state.exit_code != _CRASHED:
+        return state
+    log.info(f"Service {name} stopped by a crash: held stopped through its restart in {RESTART_DELAY_S} s",
+             service=name)
+    limit = time.monotonic() + _HOLD_LIMIT_S
+    quiet_until = time.monotonic() + RESTART_DELAY_S + _RESTART_MARGIN_S
+    while time.monotonic() < quiet_until:
+        if time.monotonic() > limit:
+            raise ServiceError(f"The service {name} kept starting again for {int(_HOLD_LIMIT_S)} s after a stop.")
+        time.sleep(1.0)
+        state = service_state(name)
+        if state.state == "RUNNING":
+            log.info(f"Service {name} started again after its crash: stopped", service=name)
+            state = _stop_now(name)
+            if state.exit_code != _CRASHED:
+                return state
+        if state.state != "STOPPED":  # starting or stopping: watched again through a whole delay
+            quiet_until = time.monotonic() + RESTART_DELAY_S + _RESTART_MARGIN_S
+    return state
 
 
 def remove_service(name: str) -> bool:
