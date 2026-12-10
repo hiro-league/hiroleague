@@ -19,14 +19,14 @@ log = Logger.get("SVC.MEMORY.MODEL")
 
 
 class MemoryRetrievalModelCache:
-    """Cross-turn cache for the CHAT recall model (``memory.retrieval.profile`` → ``llm.chat_profile``).
+    """Cross-turn cache for the CHAT recall model (``memory.retrieval.profile``, else ``llm.background_profile``).
 
     Fixes a per-turn hot-path cost (review C2): ``memory_recall`` previously rebuilt the model on
     EVERY message via ``create_chat_model`` — full provider-client + credential setup — then threw it
     away. Spec resolution (``resolve_memory_retrieval_llm``) is cheap (reads the live prefs snapshot);
     building the client is not. So we re-resolve the spec each turn and rebuild only when the resolved
     ``(profile, model_id, temperature, max_tokens, thinking, num_ctx)`` actually changes — which
-    self-invalidates on any ``memory.retrieval.profile`` / ``llm.chat_profile`` / AI-profile edit.
+    self-invalidates on any ``memory.retrieval.profile`` / ``llm.background_profile`` / AI-profile edit.
 
     ``clear()`` drops the cached client so a credential/provider change rebinds it: the ``model_id``
     can be unchanged yet the stored client hold stale credentials, so the spec key alone would not

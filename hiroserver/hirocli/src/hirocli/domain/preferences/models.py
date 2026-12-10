@@ -176,9 +176,10 @@ __all__ = [
 class WorkspacePreferences(BaseModel):
     """Root preferences object persisted as preferences.json."""
 
-    # 7 = every profile has a daily limit; 6 = voices on Gemini; 5 = embedding and reranker profiles; 4 = AI profiles
-    # for Hiro's jobs. Older files are converted once on load (``convert_v4`` … ``convert_v7``, ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=7)
+    # 8 = the default profile for background jobs; 7 = every profile has a daily limit; 6 = voices on Gemini; 5 =
+    # embedding and reranker profiles; 4 = AI profiles for Hiro's jobs. Older files are converted once on load
+    # (``convert_v4`` … ``convert_v8``, ``io.load_preferences``).
+    version: int = pref_field(read_only=True, default=8)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)

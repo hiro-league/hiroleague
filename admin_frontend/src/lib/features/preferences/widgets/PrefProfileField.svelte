@@ -8,7 +8,7 @@
    *
    * The select lists the workspace's profiles from the draft (`ai.profiles` / `voice.profiles`); an AI
    * job can't use a plan tool's model (claude_code:* / codex:*), so those profiles are left out. Under
-   * it: the picked profile in one line, or — when none — what the job falls back to (on the draft), and
+   * it: the picked profile in one line, or — when none — what the job uses then (on the draft), and
    * a link to edit it in Catalog → Profiles. No reset dot: the schema default (null) means "not set",
    * not the job's default profile.
    */
@@ -104,7 +104,7 @@
 
 
   function onPick(value: string) {
-    // '' = not set (null): the job borrows its fallback's profile / Hiro doesn't speak.
+    // '' = not set (null): a background job uses the default profile / Hiro doesn't speak.
     field.value = value || null;
   }
 </script>

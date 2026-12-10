@@ -78,6 +78,7 @@ export type PreferencePath =
   | 'limits.quiet_from'
   | 'limits.quiet_to'
   | 'limits.starts_nothing'
+  | 'llm.background_profile'
   | 'llm.chat_profile'
   | 'llm.default_image_gen'
   | 'llm.default_image_profile'

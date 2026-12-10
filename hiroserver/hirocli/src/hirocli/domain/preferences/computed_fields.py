@@ -49,7 +49,7 @@ def _knowledge_answering_model_resolved_source(
     prefs: WorkspacePreferences, workspace_path: Path, workspace_id: str | None
 ) -> str | None:
     # Phase 7b step 5: the path of the AI-profile field supplying the model
-    # ("knowledge.answering.profile", else "llm.chat_profile"), was the model field's path.
+    # ("knowledge.answering.profile", else "llm.background_profile"), was the model field's path.
     from .resolvers import job_model_source
 
     return job_model_source(prefs, "knowledge")

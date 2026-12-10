@@ -33,6 +33,6 @@ class InitiationPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Initiation turn",
-        description="The AI profile Hiro decides and writes its first message with. Empty = Hiro's chat profile.",
+        description="The AI profile Hiro decides and writes its first message with. Empty = the default profile.",
     )
     prompt: str = Field(default=DEFAULT_INITIATION_PROMPT, title="Initiation turn prompt")

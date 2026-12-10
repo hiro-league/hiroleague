@@ -38,18 +38,21 @@ export type AiProfileRow = {
   jobs: string[];
 };
 
-/** One of Hiro's own jobs (`services/ai_ask/catalog_view.job_rows`, Phase 7b step 5). */
+/** What a job's unset field means (`domain/preferences/jobs.JobPreset.when_empty`). */
+export type JobWhenEmpty = 'background' | 'off';
+
+/** One of Hiro's own jobs, or the default profile (`services/ai_ask/catalog_view.job_rows`, Phase 7b step 5). */
 export type AiJobRow = {
   id: string;
   label: string;
   /** The preference field holding the job's AI profile id (PATCH it to change the job's profile). */
   path: string;
-  /** The profile the job's own field holds (null = not set: it borrows `falls_back_to`'s). */
+  /** The profile the job's own field holds (null = not set: see `when_empty`). */
   profile_id: string | null;
   /** The id of the profile made for the job by default. */
   default_profile_id: string;
-  /** The job whose profile an unset field borrows; null = nothing (the job is off). */
-  falls_back_to: string | null;
+  /** What an unset field means: the default profile (`llm.background_profile`), whole, or off. */
+  when_empty: JobWhenEmpty;
   /** The preference path whose profile supplies the model now; null when nothing is set. */
   source: string | null;
   /** The model the job runs with now (saved), and the profile it came from; null = none can run. */

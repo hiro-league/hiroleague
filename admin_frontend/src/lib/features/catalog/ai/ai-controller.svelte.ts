@@ -436,8 +436,8 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   }
 
   /** Delete in one atomic PATCH: the profile, fallbacks pointing at it, uses that asked it, and Hiro's
-   *  jobs that pointed at it (they borrow their fallback job's profile; the server refuses a job field
-   *  naming a missing profile). A job's default profile has no Delete. */
+   *  jobs that pointed at it (left unset: a background job then uses the default profile; the server refuses a
+   *  job field naming a missing profile). A job's default profile has no Delete. */
   async function confirmDelete() {
     const id = deletingId;
     if (!id) return;
@@ -478,19 +478,18 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     if (restoreAction.error) notify('error', restoreAction.error);
   }
 
-  /** Point one of Hiro's jobs at a profile ('' = not set: it borrows its fallback job's profile). */
+  /** Point one of Hiro's jobs at a profile ('' = not set: a background job uses the default profile). */
   async function setJobProfile(jobId: string, profileId: string) {
     const job = jobs.find((j) => j.id === jobId);
     if (!job) return;
     await jobAction.run(jobId, async () => {
       await patchPreferences({ [job.path]: profileId || null });
-      const parent = jobLabel(job.fallsBackTo);
       notify(
         'success',
         profileId
           ? `${job.label} now asks ${profileName(profileId) || profileId}.`
-          : parent
-            ? `${job.label} now borrows ${parent}'s profile.`
+          : job.whenEmpty === 'background'
+            ? `${job.label} now uses the default profile.`
             : `${job.label} is off.`
       );
       await loadProfiles();

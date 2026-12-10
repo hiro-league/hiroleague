@@ -179,8 +179,8 @@ def _mark_answered_by(reply: Any, model_id: str) -> None:
 def job_tries(workspace_path: Path, resolved: Any, use: str, *, prefs: Any, credential_store: Any = None,
               workspace_id: str | None = None) -> list[Try]:
     """The model ``resolved`` names, then the usable profiles after its profile in that profile's fallback chain, each
-    built through the AI gate for ``use`` (blocking: a provider client is set up). A model with no profile (a job's
-    preset) has no backups. A backup whose model can't be built is left out with a warning."""
+    built through the AI gate for ``use`` (blocking: a provider client is set up). A model with no profile has no
+    backups. A backup whose model can't be built is left out with a warning."""
     from ...domain.preferences.models_ai import ai_fallback_chain
     from ...domain.preferences.resolvers import model_kind, profile_model_available, resolved_from_profile
     from .gate import chat_model_for

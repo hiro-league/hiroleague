@@ -37,7 +37,7 @@ The character sometimes asks the person something about themselves. The question
 
 ## Who spoke of what
 
-For each fact and item the notes hold that the new exchanges speak of, say who spoke of it, by its id: the person, the character, or both (one each).
+For each fact and item the notes hold that the new exchanges speak of, say who spoke of it, by its id: the person, the character, or both, with the day of the line. One for each day each of them spoke of it.
 
 - The person speaking of it counts even with nothing new to add ("yes, let's do that").
 - A fact or item you add or change already counts as the person speaking of it. When the character spoke of it too, mark it `character_too`.

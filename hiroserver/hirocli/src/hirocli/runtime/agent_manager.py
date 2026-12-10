@@ -478,6 +478,13 @@ class AgentManager:
                 self._reload_ai_profiles_on_change,
                 key="agent.ai-profiles",
             )
+            # The default profile: the background jobs with no profile of their own run on it, memory's and the
+            # knowledge subgraph's built once, so they are rebuilt with it.
+            self._ctx.preference_reactor.on_change(
+                "llm.background_profile",
+                self._reload_background_profile_on_change,
+                key="agent.background-profile",
+            )
             # Knowledge retrieval (hybrid/rewrite-model/top_k…) is read by the subgraph nodes;
             # rebuild the compiled subgraph and drop chat graphs so the new shape/settings apply.
             self._ctx.preference_reactor.on_change(
@@ -1727,15 +1734,39 @@ class AgentManager:
         if not touched & _job_profile_ids(self._current_preferences()):
             log.info("AI profiles changed - chat graph cache cleared", profiles=sorted(touched))
             return
-        ok = await self._attach_new_memory_service(context="preferences.ai.profiles")
-        if self._graph is not None:
-            self._graph.services.knowledge_subgraph = self._build_knowledge_subgraph()
+        ok = await self._rebuild_job_models(context="preferences.ai.profiles")
         log.info(
             "AI profiles reloaded - preferences · jobs rebuilt",
             profiles=sorted(touched),
             memory_available=self._memory is not None,
             memory_reloaded=ok,
         )
+
+    async def _reload_background_profile_on_change(
+        self,
+        workspace_path,
+        changes: dict[str, tuple[Any, Any]],
+    ) -> None:
+        """Rebuild what the background jobs feed after the default profile pick (``llm.background_profile``) changes,
+        as an edit of a profile a job uses does."""
+        self._compiled_cache.clear()
+        old_value, new_value = changes.get("llm.background_profile", (None, None))
+        ok = await self._rebuild_job_models(context="preferences.llm.background_profile")
+        log.info(
+            "Default profile changed - preferences · jobs rebuilt",
+            old=old_value,
+            new=new_value,
+            memory_available=self._memory is not None,
+            memory_reloaded=ok,
+        )
+
+    async def _rebuild_job_models(self, *, context: str) -> bool:
+        """The memory service and the knowledge subgraph, rebuilt: both build their jobs' models once. True when the
+        new memory service was attached."""
+        ok = await self._attach_new_memory_service(context=context)
+        if self._graph is not None:
+            self._graph.services.knowledge_subgraph = self._build_knowledge_subgraph()
+        return ok
 
     def _build_knowledge_subgraph(self):
         """Compile the retrieval-only knowledge subgraph from the workspace knowledge service.
@@ -1815,7 +1846,7 @@ def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:
 
 
 def _job_profile_ids(prefs: Any) -> set[str]:
-    """Every AI profile one of Hiro's jobs uses now, its fallbacks included."""
+    """Every AI profile one of Hiro's jobs uses now, its fallbacks included (the default profile's too)."""
     from ..domain.preferences import JOB_PRESETS, ai_fallback_chain
     from ..domain.preferences.jobs import job_profile_ref
 

@@ -36,7 +36,7 @@ class RemindersPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Reminder agent",
-        description="The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.",
+        description="The AI profile that writes and looks after reminders. Empty = the default profile.",
     )
     # The prompt in three parts: every call sends the shared one, then its own case's
     agent_prompt: str = Field(default=DEFAULT_REMINDER_AGENT_PROMPT, title="Reminder agent prompt: shared")

@@ -149,10 +149,10 @@ describe('job mapping (Phase 7b step 5)', () => {
       path: 'graph.small_profile',
       profile_id: null,
       default_profile_id: 'hiro-graph-small',
-      falls_back_to: 'graph_extraction',
-      source: 'graph.extraction_profile',
+      when_empty: 'background',
+      source: 'llm.background_profile',
       model: 'openai:gpt-mini',
-      model_profile_id: 'hiro-graph-extraction',
+      model_profile_id: 'hiro-background',
       preset: { temperature: 0, max_tokens: 2048, thinking: 'off' }
     };
     expect(jobFromRow(job)).toEqual({
@@ -161,7 +161,7 @@ describe('job mapping (Phase 7b step 5)', () => {
       path: 'graph.small_profile',
       profileId: null,
       defaultProfileId: 'hiro-graph-small',
-      fallsBackTo: 'graph_extraction',
+      whenEmpty: 'background',
       model: 'openai:gpt-mini'
     });
   });

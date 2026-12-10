@@ -16,7 +16,7 @@ from hirocli.domain import credential_store
 from hirocli.domain.credential_store import CredentialStore
 from hirocli.domain.model_catalog import get_model_catalog
 from hirocli.domain.people import OWNER_ROLE, list_people
-from hirocli.domain.preferences import load_preferences
+from hirocli.domain.preferences import load_preferences, save_preferences
 from hirocli.services.setup import core_items, key_check
 from hirocli.services.setup.core_items import Context, SetupError, fill, read_items
 
@@ -157,6 +157,29 @@ def test_another_model_than_the_recommended_one_is_picked(ctx: Context, provider
     prefs = load_preferences(ctx.path)
     assert saved.saved and prefs.ai.profiles[prefs.llm.chat_profile].model == other.value
     assert saved.said.startswith(f"Hiro chats with {other.label}")
+
+
+def test_picking_hiros_chat_makes_the_background_jobs_profiles_and_they_follow_it(ctx: Context, provider: list) -> None:
+    # The default profile and the three jobs it doesn't fit get profiles of their own, made from chat's model. When
+    # setup moves chat to another model, those still on chat's old one move with it; one the owner changed stays.
+    fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY})
+    prefs = load_preferences(ctx.path)
+    first = prefs.ai.profiles[prefs.llm.chat_profile or ""].model
+    made = {"background": prefs.llm.background_profile, "memory": prefs.memory.retrieval.profile,
+            "initiation": prefs.initiation.profile, "knowledge": prefs.knowledge.answering.profile}
+    assert all(pid and (prefs.ai.profiles[pid].model, prefs.ai.profiles[pid].preset) == (first, job)
+               for job, pid in made.items())
+    chat = next(f for f in by_id(ctx)["ai"].fields if f.key == "chat_model")
+    other, owners = (o.value for o in options_for(chat, {"provider": "openai"})[1:3])
+    prefs.ai.profiles[made["knowledge"] or ""].model = owners
+    save_preferences(ctx.path, prefs)
+
+    fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY, "chat_model": other})
+
+    prefs = load_preferences(ctx.path)
+    models = {job: prefs.ai.profiles[pid or ""].model for job, pid in made.items()}
+    assert models == {"background": other, "memory": other, "initiation": other, "knowledge": owners}
+    assert len(prefs.ai.profiles) == 5  # chat's and the four: none made twice
 
 
 def test_another_providers_model_is_refused_before_the_key_is_checked(ctx: Context, provider: list) -> None:

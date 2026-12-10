@@ -88,9 +88,12 @@ def _house_day(moment: datetime) -> str:
 def to_read(rows: list[dict[str, Any]], *, quiet: bool) -> list[dict[str, Any]]:
     """Of a conversation's rows past the bookmark, the ones to read now, in order (``ordered_turns``): through the
     last of the person's messages that Hiro answered, with its replies. A message still waiting for its reply is left
-    for the next run, unless the conversation is ``quiet``: then through the person's last message. Nothing when the
-    person said nothing."""
+    for the next run. Once the conversation is ``quiet``, all of them: what Hiro said on his own after the person's
+    last message (a start nobody answered, a reminder) is read too, so the days Hiro spoke of a thing are counted
+    even when the person never writes back (Mind B, phase 9)."""
     turns = ordered_turns(rows)
+    if quiet:
+        return turns
     end = 0
     for at, row in enumerate(turns):
         if not _is_user(row):
@@ -243,14 +246,16 @@ class MemoryExtractions:
         quiet_at = parse_iso8601_utc(last) + _idle(getattr(prefs.extraction, "idle_flush_hours", 12))
         quiet = quiet_at <= now
         turns = to_read(rows, quiet=quiet)
-        at_once = quiet or answers_a_start(turns)
-        if exchanges_in(turns) < (1 if at_once else int(prefs.person.extraction_turns)):
-            if not quiet:  # too few yet: read once the conversation has been quiet
-                await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
+        if not quiet and exchanges_in(turns) < (1 if answers_a_start(turns) else int(prefs.person.extraction_turns)):
+            # too few yet: read once the conversation has been quiet
+            await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
+            return None
+        if not turns:
             return None
         # The bookmark goes to the person's last message read: its replies are left out of the next read by their
-        # own mark (``ordered_turns``), and what Hiro said on his own after it is read with the exchange that follows
-        last_read = next(r for r in reversed(turns) if _is_user(r))
+        # own mark (``ordered_turns``), and what Hiro said on his own after it is read with the exchange that follows.
+        # Quiet, everything was read, Hiro's own last messages included: the bookmark goes past them.
+        last_read = turns[-1] if quiet else next(r for r in reversed(turns) if _is_user(r))
         bookmark = person_memory.Bookmark(channel_id, str(last_read.get("external_id") or ""),
                                           str(last_read.get("created_at") or ""))
         said = _said(turns, person, character)
@@ -262,9 +267,11 @@ class MemoryExtractions:
                                        skill_records.ABOUT_YOU, open_only=True)
         started = time.perf_counter()
         count = exchanges_in(turns)
+        # A quiet read can hold only what Hiro said on his own: a start nobody answered
+        read_words = f"{count} exchange(s)" if count else f"{character}'s message(s) with no answer"
         calls: list[Any] = []
         with stories.started(stories.MEMORY_EXTRACTION, "memory.extraction_run", area="MEMORY",
-                             title=f"{person}: reading {count} exchange(s)", exchanges=count):
+                             title=f"{person}: reading {read_words}", exchanges=count):
             try:
                 with noting_calls() as calls:
                     edits = await extraction.ask(path, person=person, character=character, today=now.astimezone(),
@@ -274,24 +281,25 @@ class MemoryExtractions:
                     story.retitle(f"{person}: not read, {exc.words}")
                     return Later(now + (LIMIT_WAIT if exc.limit else OFF_WAIT))
                 if run.job.failures + 1 < ALLOWED:
-                    story.retitle(f"{person}: {count} exchange(s) not read, tried again")
+                    story.retitle(f"{person}: {read_words} not read, tried again")
                     await self._record(now, channel, user_id, person, started, calls, "failed", said, [])
                     raise JobFailed(FAILED_WORDS) from exc
                 # Its last try: the exchanges are passed over, so the conversation's later ones are read
                 await asyncio.to_thread(set_read_to, path, channel_id, last_read_id=bookmark.last_read_id,
                                         last_read_at=bookmark.last_read_at)
-                story.retitle(f"{person}: {count} exchange(s) passed over after {ALLOWED} tries")
-                log.warning(f"⚠️ Memory extraction: {count} exchange(s) of {person}'s passed over after {ALLOWED} "
+                story.retitle(f"{person}: {read_words} passed over after {ALLOWED} tries")
+                log.warning(f"⚠️ Memory extraction: {read_words} of {person}'s passed over after {ALLOWED} "
                             "tries — nothing kept from them", channel=channel_id, exchanges=count)
                 await self._record(now, channel, user_id, person, started, calls, "passed over", said, [])
             else:
                 done = await asyncio.to_thread(
                     person_memory.apply, path, user_id, channel.character_id, edits,
-                    day=_house_day(said[-1].at), today=today, size=int(prefs.person.short_term_size),
+                    day=_house_day(said[-1].at), since=_house_day(said[0].at), today=today,
+                    size=int(prefs.person.short_term_size),
                     most_new=int(prefs.person.new_items_per_run), bookmark=bookmark)
                 summary = _summary(done)
                 story.retitle(f"{person}: {summary}")
-                log.info(f"✅ Memory extraction: {count} exchange(s) read for {person}: {summary}",
+                log.info(f"✅ Memory extraction: {read_words} read for {person}: {summary}",
                          channel=channel_id, exchanges=count, edits=len(done),
                          not_applied=sum(1 for d in done if d["kind"] == person_memory.NOT_APPLIED))
                 await self._record(now, channel, user_id, person, started, calls, summary, said, done,

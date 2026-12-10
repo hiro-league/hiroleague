@@ -506,3 +506,24 @@ def test_what_was_kept_before_days_were_counted_gets_its_count_once(ws: Path) ->
     fact = pm.about(ws, user, HIRO)[0].facts[0]
     assert (fact.last_spoken_of, fact.person_days) == ("2026-12-01", 1)
     assert {i.what: i.person_days for i in _items(ws)} == {"the exam": 2, "the trip": 1}
+
+
+
+def test_each_mention_counts_on_the_day_of_its_line(ws: Path) -> None:
+    """Two starts on Monday and Tuesday, read together on Thursday, are two days (Mind B, phase 9)."""
+    _apply(ws, Edits(items=[_item("the gift", matters_until="2026-12-21")]), day="2026-12-13", today="2026-12-13")
+    gift = _items(ws, "2026-12-13")[0]
+    _apply(ws, Edits(spoke_of=[SpokeOf(thing="item", id=gift.id, who="character", on="2026-12-16"),
+                               SpokeOf(thing="item", id=gift.id, who="character", on="2026-12-15")]),
+           since="2026-12-15", day="2026-12-17", today="2026-12-17")
+    gift = _items(ws, "2026-12-17")[0]
+    assert (gift.hiro_first, gift.hiro_last, gift.hiro_days) == ("2026-12-15", "2026-12-16", 2)
+
+
+@pytest.mark.parametrize(("on", "counted_on"), [
+    ("2026-12-15", "2026-12-15"), ("", "2026-12-17"), ("not a day", "2026-12-17"),
+    ("2026-12-10", "2026-12-17"),  # before the exchanges read
+    ("2026-12-20", "2026-12-17"),  # after them
+])
+def test_a_mention_outside_the_days_read_counts_on_the_last(on: str, counted_on: str) -> None:
+    assert pm.spoken_on(on, since="2026-12-14", day="2026-12-17") == counted_on

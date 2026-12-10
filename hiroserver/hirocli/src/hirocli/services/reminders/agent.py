@@ -1,7 +1,7 @@
 """The reminder agent (Hiro Row 1 - Mind A): the reminder system's own AI. It writes a reminder from Hiro's note,
 tells a new one from one the person already has, and reads a person's reminders again at their next look.
 
-One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, falling back to Hiro's chat profile),
+One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, else the default profile),
 through the AI gate, with structured output. Its prompt is in three editable parts: the shared one
 (``reminders.agent_prompt``), then the case's own (``reminders.note_prompt`` or ``reminders.look_prompt``):
 

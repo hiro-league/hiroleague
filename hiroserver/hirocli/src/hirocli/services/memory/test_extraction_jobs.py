@@ -152,7 +152,8 @@ def test_a_message_still_waiting_for_its_reply_is_left_for_the_next_run() -> Non
             _row("u3", "user")]
     assert [r["external_id"] for r in to_read(rows, quiet=False)] == ["u1", "a1"]
     assert [r["external_id"] for r in to_read(rows, quiet=True)] == ["u1", "a1", "own", "u2", "u3"]
-    assert to_read([_row("own", "agent")], quiet=True) == []  # the person said nothing
+    # Quiet, what Hiro said on his own is read even when the person said nothing: his days of a thing count
+    assert [r["external_id"] for r in to_read([_row("own", "agent")], quiet=True)] == ["own"]
 
 
 # -- a turn sets the job -------------------------------------------------------------------------------------------------
@@ -439,3 +440,28 @@ def test_with_no_question_waiting_a_run_is_told_so(ws: Path, model: _FakeModel) 
     model.answers.append(Edits())
     _run(ws, cid)
     assert "QUESTIONS ASKED: none waiting" in model.sent[0]
+
+
+def test_a_start_nobody_answered_is_read_once_the_conversation_is_quiet(ws: Path, model: _FakeModel) -> None:
+    """What Hiro said on his own counts for his voice even when the person never writes back (Mind B, phase 9)."""
+    cid = _conversation(ws)
+    first = _exchange(ws, cid, 1, "Dina's birthday is on the 20th, no idea what to get her", minutes_ago=30 * 60)
+    _turn(ws, cid, first)
+    until = (utc_now().astimezone() + timedelta(days=5)).date().isoformat()
+    model.answers.append(Edits(items=[ItemEdit(kind="coming", what="the gift for Dina", matters_until=until)]))
+    _run(ws, cid)
+    gift = pm.items(ws, get_default_user_id(ws), CHARACTER, utc_now().astimezone().date().isoformat())[0]
+    # Hiro brings it up on his own, 13 hours ago; nobody answers. The delivery sets the job, as a reply does.
+    started = utc_now() - timedelta(hours=13)
+    _sync_save(ws, external_id="start-1", channel_id=cid, user_id=None, sender_type="agent", sender_id="x",
+               content_type="text", body="Any gift ideas for Dina yet?", metadata=None, created_at=utc_iso(started))
+    extraction_jobs.after_turn(ws, cid, _prefs().memory, message_id="start-1")
+    day = started.astimezone().date().isoformat()
+    model.answers.append(Edits(spoke_of=[pm.SpokeOf(thing="item", id=gift.id, who="character", on=day)]))
+    _run(ws, cid)
+    assert "agent-a: Any gift ideas for Dina yet?" in model.sent[-1] and "Misho:" not in model.sent[-1].split(
+        "THE NEW EXCHANGES:")[1]
+    gift = pm.items(ws, get_default_user_id(ws), CHARACTER, utc_now().astimezone().date().isoformat())[0]
+    assert (gift.hiro_first, gift.hiro_days) == (day, 1)
+    assert get_read_to(ws, cid)["last_read_id"] == "start-1"  # read once, never again
+    assert _runs(ws)[-1]["outcome"] == "1 spoken of"

@@ -1,7 +1,7 @@
 """Memory extraction's AI call (Hiro Row 1 - Mind B): the system's own AI, which reads a conversation's new exchanges
 and returns edits to the two memories Hiro keeps of a person (``domain/person_memory.py``).
 
-One AI call each run, the "Memory extraction" job (``memory.person.profile``, falling back to Hiro's chat profile),
+One AI call each run, the "Memory extraction" job (``memory.person.profile``, else the default profile),
 through the AI gate, with structured output. Its prompt is the owner's (``memory.person.prompt``). It is given the
 person, the character, today's date, About you and short-term memory as they stand (each fact and item with its id),
 the questions of the About you skill's that still wait for an answer (each with its id), and the new exchanges with

@@ -188,7 +188,7 @@ class MemoryRetrievalPreferences(BaseModel):
         title="Memory retrieval",
         description=(
             "The AI profile the chat's memory-retrieval loop uses to plan searches and call the "
-            "search_memory tool. Empty uses Hiro's chat model."
+            "search_memory tool. Empty = the default profile."
         ),
     )
     render: MemoryRetrievalRenderPreferences = Field(
@@ -226,7 +226,7 @@ class PersonMemoryPreferences(BaseModel):
         title="Memory extraction",
         description=(
             "The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on "
-            "their mind. Empty = Hiro's chat profile."
+            "their mind. Empty = the default profile."
         ),
     )
     prompt: str = Field(default=DEFAULT_PERSON_MEMORY_PROMPT, title="Memory extraction prompt")

@@ -44,7 +44,7 @@ from ...domain.model_catalog import get_model_catalog
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
 from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences
-from ...domain.preferences.jobs import preset_profile, unique_profile_id
+from ...domain.preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
 from ...domain.preferences.resolvers import resolve_graphiti_embedder_model
 from ...runtime.preferences_runtime import preferences_runtime_for
 from .key_check import CHECKS, check_key
@@ -216,14 +216,17 @@ def _model_name(model_id: str) -> str:
 
 
 def _pick_chat(prefs: WorkspacePreferences, model: str) -> None:
-    """Hiro's chat profile on `model`: the one it has (keeping its tuning), or a new one with the chat preset's."""
+    """Hiro's chat profile on `model`: the one it has (keeping its tuning), or a new one with the chat preset's; then
+    the background jobs' profiles made from it (``set_background_profiles``)."""
     profile = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
     if profile is not None:
-        profile.model = model
+        was, profile.model = profile.model, model
+        set_background_profiles(prefs, model, chat_was=was)
         return
     profile_id = unique_profile_id(prefs.ai.profiles, "hiro-chat")
     prefs.ai.profiles[profile_id] = preset_profile("chat", model)
     prefs.llm.chat_profile = profile_id
+    set_background_profiles(prefs, model)
 
 
 def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:

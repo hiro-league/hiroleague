@@ -205,7 +205,7 @@ def build_graph_service(
     if extraction is None:
         log.warning(
             "⚠️ graphiti — no extraction model available (pick an AI profile for "
-            "graph.extraction_profile or llm.chat_profile) · service not created"
+            "graph.extraction_profile or the default profile, llm.background_profile) · service not created"
         )
         return None
     small = (

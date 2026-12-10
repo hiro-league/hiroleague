@@ -3,9 +3,13 @@
 
 export type Version = number;
 /**
- * The AI profile Hiro chats with (and the model the other jobs borrow when their own profile isn't set). A character's own AI profiles come first.
+ * The AI profile Hiro chats with. A character's own AI profiles come first.
  */
 export type HiroSChat = string | null;
+/**
+ * Used by every background job that has no profile of its own.
+ */
+export type DefaultProfile = string | null;
 /**
  * The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.
  */
@@ -89,7 +93,7 @@ export type NumResultsMax = number;
  */
 export type HopsMax = number;
 /**
- * The AI profile the chat's memory-retrieval loop uses to plan searches and call the search_memory tool. Empty uses Hiro's chat model.
+ * The AI profile the chat's memory-retrieval loop uses to plan searches and call the search_memory tool. Empty = the default profile.
  */
 export type MemoryRetrieval = string | null;
 export type ShowEventTimeValidDate = boolean;
@@ -112,7 +116,7 @@ export type MaxMessageChars = number;
  */
 export type MaxEntitySummaryChars = number;
 /**
- * The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = Hiro's chat profile.
+ * The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = the default profile.
  */
 export type MemoryExtraction = string | null;
 export type MemoryExtractionPrompt = string;
@@ -171,11 +175,11 @@ export type RerankerProfile = string | null;
  */
 export type RerankResultsTopN = number;
 /**
- * The AI profile that answers from the knowledge base. Empty uses Hiro's chat model.
+ * The AI profile that answers from the knowledge base. Empty = the default profile.
  */
 export type KnowledgeAnswering = string | null;
 /**
- * The AI profile that rewrites a question into a search query (needs structured output; keep thinking off). Empty uses the knowledge answering model.
+ * The AI profile that rewrites a question into a search query (needs structured output; keep thinking off). Empty = the default profile.
  */
 export type KnowledgeQueryRewrite = string | null;
 export type AnsweringPrompt = string;
@@ -188,11 +192,11 @@ export type EnableQueryRewriteOnAskTab = boolean;
  */
 export type GraphBackend = "off" | "graphiti";
 /**
- * The AI profile Graphiti uses to read each chunk/turn and pull out entities + facts. Must be structured-output-capable; keep it deterministic. Empty uses Hiro's chat model.
+ * The AI profile Graphiti uses to read each chunk/turn and pull out entities + facts. Must be structured-output-capable; keep it deterministic. Empty = the default profile.
  */
 export type GraphExtraction = string | null;
 /**
- * A cheaper AI profile for Graphiti's sub-steps — node dedupe, entity summaries, timestamps. Empty uses the graph extraction model.
+ * A cheaper AI profile for Graphiti's sub-steps — node dedupe, entity summaries, timestamps. Empty = the default profile.
  */
 export type GraphSmallSteps = string | null;
 /**
@@ -294,7 +298,7 @@ export type WhatsAppRestartLongestWaitS = number;
  */
 export type RestartsBeforeItCountsAsDown = number;
 /**
- * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
+ * The AI profile that writes and looks after reminders. Empty = the default profile.
  */
 export type ReminderAgent = string | null;
 export type ReminderAgentPromptShared = string;
@@ -321,7 +325,7 @@ export type WakeFrequency = number;
  */
 export type KeepWakesForInDays = number;
 /**
- * The AI profile Hiro decides and writes its first message with. Empty = Hiro's chat profile.
+ * The AI profile Hiro decides and writes its first message with. Empty = the default profile.
  */
 export type InitiationTurn = string | null;
 export type InitiationTurnPrompt = string;
@@ -465,7 +469,7 @@ export interface WorkspacePreferences {
 }
 /**
  * Which catalog models to use when the workspace has credentials for them, and the AI profiles
- * of Hiro's chat and reading pictures.
+ * of Hiro's chat, of the background jobs that have none of their own (the default profile) and of reading pictures.
  *
  * Phase 7b step 5: ``default_chat`` + ``default_tuning_profile`` became ``chat_profile`` (one AI
  * profile), ``IMAGE_VISION_MODEL`` became ``vision_profile``, and ``default_tts`` moved to voice
@@ -474,6 +478,7 @@ export interface WorkspacePreferences {
  */
 export interface LLMPreferences {
   chat_profile: HiroSChat;
+  background_profile: DefaultProfile;
   vision_profile: ReadingPictures;
   default_stt: DefaultSpeechToTextModel;
   stt_max_cost_day: SpeechToTextDailyLimitUSD;

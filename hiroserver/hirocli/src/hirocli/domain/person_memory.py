@@ -167,6 +167,7 @@ class SpokeOf(BaseModel):
     thing: Literal["fact", "item"] = Field(description="fact or item")
     id: int = Field(description="The id of the fact or the item")
     who: Voice = Field(description="person or character")
+    on: str = Field(default="", description="The day of the line that speaks of it, YYYY-MM-DD")
 
 
 class Edits(BaseModel):
@@ -525,13 +526,21 @@ def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, e
     return _done(kind, where, row["what"])
 
 
+def spoken_on(on: str, *, since: str, day: str) -> str:
+    """The day a mention is counted on: the day of its line, when it is a day within the exchanges read (``since``
+    to ``day``); else ``day``, the last of them. Pure."""
+    when = a_day(on)
+    return when if when and (not since or since <= when) and when <= day else day
+
+
 def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *, day: str, today: str, size: int,
-          most_new: int, bookmark: Bookmark | None = None) -> list[dict[str, str]]:
+          most_new: int, bookmark: Bookmark | None = None, since: str = "") -> list[dict[str, str]]:
     """Write memory extraction's edits for one person and character, and move the conversation's ``bookmark``, in one
     transaction. Answers what became of each edit, for the run's record.
 
-    ``day`` is the day of the exchanges the edits come from: a fact or an item added or changed was spoken of by the
-    person then, and each voice's ``spoke_of`` counts that day (:func:`counted`). ``today`` settles each item's
+    ``day`` is the day of the exchanges the edits come from (the last of them, ``since`` the first): a fact or an
+    item added or changed was spoken of by the person then, and each ``spoke_of`` counts the day of its own line
+    (:func:`spoken_on`, :func:`counted`). ``today`` settles each item's
     state. An edit that can't be applied (an id that isn't this person's, a day that isn't one) is left out with its
     reason, and the others are applied. A run's new items are held to ``most_new``, the heaviest kept; then the
     person's short-term memory is held to ``size``
@@ -558,9 +567,12 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
             done.append(_close_item(conn, user_id, character_id, int(item_id), now))
         for ask in edits.asks:
             done.append(_apply_ask(conn, user_id, character_id, ask, now))
-        # Before the size rule: the person speaking of an item again keeps it
-        for spoke in edits.spoke_of:
-            done.append(_apply_spoke_of(conn, user_id, character_id, spoke, day, today))
+        # Before the size rule: the person speaking of an item again keeps it. Each mention counts on its own line's
+        # day (a start on Monday and another on Tuesday are two days, read together on Thursday), the earliest first
+        spoken = sorted(edits.spoke_of, key=lambda s: spoken_on(s.on, since=since, day=day))
+        for spoke in spoken:
+            done.append(_apply_spoke_of(conn, user_id, character_id, spoke, spoken_on(spoke.on, since=since, day=day),
+                                        today))
         for gone in leaving(_items(conn, user_id, character_id, today), size):
             conn.execute("DELETE FROM short_term_items WHERE id = ?", (gone.id,))
             done.append(_done(ITEM_LEFT, SHORT_TERM, gone.what, why=f"short-term memory holds {size} items"))
@@ -726,7 +738,7 @@ def sweep(workspace_path: Path, today: str) -> int:
 
 __all__ = [
     "CHARACTER", "CHARACTER_SPOKE_OF", "HAPPENED_DAYS", "PERSON", "PERSON_SPOKE_OF", "SpokeOf", "count_old_days",
-    "counted", "happened_until", "spoken_words",
+    "counted", "happened_until", "spoken_on", "spoken_words",
     "CLOSED", "EXPIRED", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
     "KINDS", "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group",
     "Item", "ItemEdit", "NotThere", "PersonMemoryError", "a_day", "about", "apply", "correct_fact", "correct_item",

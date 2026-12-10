@@ -68,7 +68,7 @@
     const jobs = ai.jobsUsing(deleting.id);
     const parts: string[] = [];
     if (used.length) parts.push(`Used by ${used.join(', ')}. Those uses are left without a profile and those fallbacks are cleared.`);
-    if (jobs.length) parts.push(`Hiro's ${jobs.join(', ')} will borrow the profile of the job they fall back to.`);
+    if (jobs.length) parts.push(`Hiro's ${jobs.join(', ')} will be left unset: a background job then uses the default profile.`);
     return parts.join(' ') || 'Nothing uses it.';
   });
   const view = $derived({
@@ -123,7 +123,7 @@
                   <Badge variant="outline">Default</Badge>
                   <HelpTip
                     label="the default profile"
-                    text={`Hiro's default profile for ${ai.jobLabel(profile.preset) || profile.preset}. Edit it freely; Restore default brings back the job's first settings (thinking, temperature, max tokens). It can't be deleted.`}
+                    text={`Hiro's default profile for ${profile.preset === 'background' ? 'background jobs' : ai.jobLabel(profile.preset) || profile.preset}. Edit it freely; Restore default brings back the job's first settings (thinking, temperature, max tokens). It can't be deleted.`}
                   />
                 {/if}
                 {#if !used.length && !hiroJobs.length}<Badge variant="outline">Unused</Badge>{/if}

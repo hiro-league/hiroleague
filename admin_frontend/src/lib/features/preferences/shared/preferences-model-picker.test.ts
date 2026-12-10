@@ -13,6 +13,7 @@ function makeDraft(): WorkspacePreferences {
     version: 1,
     llm: {
       chat_profile: null,
+      background_profile: null,
       vision_profile: null,
       stt_max_cost_day: 1,
       default_stt: null,

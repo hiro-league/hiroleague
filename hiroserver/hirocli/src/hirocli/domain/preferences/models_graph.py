@@ -130,7 +130,7 @@ class GraphPreferences(BaseModel):
         title="Graph extraction",
         description=(
             "The AI profile Graphiti uses to read each chunk/turn and pull out entities + facts. "
-            "Must be structured-output-capable; keep it deterministic. Empty uses Hiro's chat model."
+            "Must be structured-output-capable; keep it deterministic. Empty = the default profile."
         ),
     )
     small_profile: str | None = pref_field(
@@ -139,7 +139,7 @@ class GraphPreferences(BaseModel):
         title="Graph small steps",
         description=(
             "A cheaper AI profile for Graphiti's sub-steps — node dedupe, entity summaries, "
-            "timestamps. Empty uses the graph extraction model."
+            "timestamps. Empty = the default profile."
         ),
     )
     # An embedding profile (``embedding.profiles``). Locked once the graph holds vectors: they are

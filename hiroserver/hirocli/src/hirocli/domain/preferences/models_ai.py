@@ -54,8 +54,8 @@ class AiProfile(BaseModel):
     # Any whole number from 1: the owner sets how many asks a profile may run together.
     at_once: int = Field(default=1, ge=1)
     fallback: str | None = None
-    # Phase 7b step 5: the job (``jobs.JOB_PRESETS`` id: "chat", "memory", …) this profile was made for
-    # as its default, so the admin shows "Default", hides Delete and offers Restore default (which
+    # Phase 7b step 5: the job (``jobs.JOB_PRESETS`` id: "chat", "memory", …, or "background" for the default
+    # profile) this profile was made for as its default, so the admin shows "Default", hides Delete and offers Restore default (which
     # resets the tuning to the job's preset). None = a profile the owner made.
     preset: str | None = None
 

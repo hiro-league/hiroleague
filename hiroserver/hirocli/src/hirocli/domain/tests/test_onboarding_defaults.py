@@ -134,6 +134,23 @@ def test_apply_sets_chat_default_only(
     assert prefs.llm.chat_profile == "hiro-chat"
     profile = prefs.ai.profiles["hiro-chat"]
     assert (profile.model, profile.preset, profile.temperature, profile.max_tokens) == ("a:chat1", "chat", 0.3, 8192)
+    # With it, the background jobs' profiles on the same model: the default profile, and the three jobs it doesn't
+    # fit with their own (Michel's settings). The other jobs are left empty: they run on the default profile.
+    made = {
+        job: prefs.ai.profiles[pid] for job, pid in (
+            ("background", prefs.llm.background_profile), ("memory", prefs.memory.retrieval.profile),
+            ("initiation", prefs.initiation.profile), ("knowledge", prefs.knowledge.answering.profile),
+        )
+    }
+    tuning = {job: (p.model, p.temperature, p.max_tokens, p.thinking, p.preset, p.max_cost_day) for job, p in made.items()}
+    assert tuning == {
+        "background": ("a:chat1", 0.0, 4096, "off", "background", 1.0),
+        "memory": ("a:chat1", 0.0, 8192, "low", "memory", 1.0),
+        "initiation": ("a:chat1", 0.3, 4096, "off", "initiation", 1.0),
+        "knowledge": ("a:chat1", 0.2, 4096, "off", "knowledge", 1.0),
+    }
+    assert prefs.reminders.agent_profile is None and prefs.graph.extraction_profile is None
+    assert prefs.llm.vision_profile is None
 
 
 def test_onboarding_defaults_are_saved_through_the_preferences_one_writer(
@@ -165,6 +182,7 @@ def test_onboarding_defaults_are_saved_through_the_preferences_one_writer(
     prefs2 = load_preferences(ws)
     assert prefs2.llm.chat_profile == "hiro-chat"
     assert prefs2.ai.profiles["hiro-chat"].model == "a:chat1"
+    assert prefs2.ai.profiles[prefs2.llm.background_profile or ""].model == "a:chat1"
 
 
 @pytest.mark.parametrize("provider", ["google"])  # Gemini is the one provider that recommends a speech model

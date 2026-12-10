@@ -1,19 +1,21 @@
 /**
  * Hiro's own AI jobs (Phase 7b step 5): each job (chat, memory retrieval, knowledge answering, …)
- * points at ONE AI profile (`prefs.ai.profiles`) through its own preference field; an unset field
- * borrows the profile of the job it falls back to (chat-like jobs → chat; graph small steps → graph
- * extraction; …; chat and reading pictures fall back to nothing, i.e. off).
+ * points at ONE AI profile (`prefs.ai.profiles`) through its own preference field; an unset field of a
+ * background job uses the default profile (`llm.background_profile`) whole; chat, reading pictures and
+ * the default profile itself have nothing when unset, i.e. off.
  *
- * Mirrors the backend's `domain/preferences/jobs.JOB_PRESETS` (id, field, label, falls_back_to) so
+ * Mirrors the backend's `domain/preferences/jobs.JOB_PRESETS` (id, field, label, when_empty) so
  * pages that only hold preferences (Settings) can say what a job uses on the DRAFT.
  * `GET /api/ai/profiles` returns the same table as `jobs` (plus the model each runs with now); the
  * `hiro-jobs` test asserts the paths here are exactly the schema's `ai_profile_ref` fields. Pure.
  */
 import type { AiProfile, VoiceProfile } from '$lib/api/generated/preferences.generated';
 import type { PreferencePath } from '$lib/api/generated/preferences-paths.generated';
+import type { JobWhenEmpty } from '$lib/api/ai';
 
 export type HiroJobId =
   | 'chat'
+  | 'background'
   | 'memory'
   | 'knowledge'
   | 'rewrite'
@@ -29,26 +31,27 @@ export type HiroJob = {
   /** The preference field holding the job's AI profile id (null = not set). */
   path: PreferencePath;
   label: string;
-  /** The job whose profile an unset field borrows; null = nothing (the job is off). */
-  fallsBackTo: HiroJobId | null;
+  /** What an unset field means: the default profile, or nothing (the job is off). */
+  whenEmpty: JobWhenEmpty;
 };
 
 export const HIRO_JOBS: readonly HiroJob[] = [
-  { id: 'chat', path: 'llm.chat_profile', label: "Hiro's chat", fallsBackTo: null },
-  { id: 'memory', path: 'memory.retrieval.profile', label: 'Memory retrieval', fallsBackTo: 'chat' },
-  { id: 'knowledge', path: 'knowledge.answering.profile', label: 'Knowledge answering', fallsBackTo: 'chat' },
+  { id: 'chat', path: 'llm.chat_profile', label: "Hiro's chat", whenEmpty: 'off' },
+  { id: 'background', path: 'llm.background_profile', label: 'Default profile', whenEmpty: 'off' },
+  { id: 'memory', path: 'memory.retrieval.profile', label: 'Memory retrieval', whenEmpty: 'background' },
+  { id: 'knowledge', path: 'knowledge.answering.profile', label: 'Knowledge answering', whenEmpty: 'background' },
   {
     id: 'rewrite',
     path: 'knowledge.answering.rewrite_profile',
     label: 'Knowledge query rewrite',
-    fallsBackTo: 'knowledge'
+    whenEmpty: 'background'
   },
-  { id: 'graph_extraction', path: 'graph.extraction_profile', label: 'Graph extraction', fallsBackTo: 'chat' },
-  { id: 'graph_small', path: 'graph.small_profile', label: 'Graph small steps', fallsBackTo: 'graph_extraction' },
-  { id: 'vision', path: 'llm.vision_profile', label: 'Reading pictures', fallsBackTo: null },
-  { id: 'reminders', path: 'reminders.agent_profile', label: 'Reminder agent', fallsBackTo: 'chat' },
-  { id: 'memory_extraction', path: 'memory.person.profile', label: 'Memory extraction', fallsBackTo: 'chat' },
-  { id: 'initiation', path: 'initiation.profile', label: 'Initiation turn', fallsBackTo: 'chat' }
+  { id: 'graph_extraction', path: 'graph.extraction_profile', label: 'Graph extraction', whenEmpty: 'background' },
+  { id: 'graph_small', path: 'graph.small_profile', label: 'Graph small steps', whenEmpty: 'background' },
+  { id: 'vision', path: 'llm.vision_profile', label: 'Reading pictures', whenEmpty: 'off' },
+  { id: 'reminders', path: 'reminders.agent_profile', label: 'Reminder agent', whenEmpty: 'background' },
+  { id: 'memory_extraction', path: 'memory.person.profile', label: 'Memory extraction', whenEmpty: 'background' },
+  { id: 'initiation', path: 'initiation.profile', label: 'Initiation turn', whenEmpty: 'background' }
 ];
 
 /** Hiro's own voice: the voice profile its voice replies use after the character's own. */
@@ -90,24 +93,18 @@ export function jobProfileRef(prefs: unknown, id: HiroJobId): string | null {
 }
 
 export type ResolvedJobProfile = {
-  /** The job whose field supplied the profile (the job itself, or the one it borrows from). */
+  /** The field that supplied the profile: the job's own, or the default profile's. */
   from: HiroJob;
   profileId: string;
   /** Absent when the field names a profile that doesn't exist. */
   profile: AiProfile | undefined;
 };
 
-/** The profile a job runs with: its own field, else the field of the job it falls back to. */
+/** The profile a job runs with: its own field's, else the default profile's when its unset field means it. */
 export function resolveJobProfile(prefs: PrefsWithProfiles, id: HiroJobId): ResolvedJobProfile | null {
-  const seen = new Set<HiroJobId>();
-  let current: HiroJobId | null = id;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const ref = jobProfileRef(prefs, current);
-    if (ref) return { from: hiroJob(current), profileId: ref, profile: prefs.ai.profiles?.[ref] };
-    current = hiroJob(current).fallsBackTo;
-  }
-  return null;
+  const from = jobProfileRef(prefs, id) ? hiroJob(id) : hiroJob(id).whenEmpty === 'background' ? hiroJob('background') : null;
+  const ref = from && jobProfileRef(prefs, from.id);
+  return from && ref ? { from, profileId: ref, profile: prefs.ai.profiles?.[ref] } : null;
 }
 
 /** Jobs whose own field points straight at the profile ("Hiro's chat, Memory retrieval"). */
@@ -141,18 +138,22 @@ export function voiceProfileLine(profile: VoiceProfile, namer: ModelNamer = rawM
   return parts.join(' · ');
 }
 
+/** What an unset field means when it is off, in words. */
+export function jobOffLine(id: HiroJobId): string {
+  if (id === 'vision') return "Not set: pictures aren't read.";
+  if (id === 'background') return 'Not set: background jobs with no profile of their own are off.';
+  return 'Not set: off.';
+}
+
 /**
- * What an unset job field means, in words: "Not set: uses Graph extraction's profile (…)" or
+ * What an unset job field means, in words: "Not set: uses the default profile — Default profile: gemini-flash." or
  * "Not set: off." — computed on the given preferences (the draft on Settings).
  */
 export function jobFallbackLine(prefs: PrefsWithProfiles, id: HiroJobId, namer: ModelNamer = rawModelNamer): string {
-  const parent = hiroJob(id).fallsBackTo;
-  if (!parent) return id === 'vision' ? "Not set: pictures aren't read." : 'Not set: off.';
-  const resolved = resolveJobProfile(prefs, parent);
-  const parentLabel = hiroJob(parent).label;
-  if (!resolved) return `Not set: falls back to ${parentLabel}, which isn't set either (off).`;
+  if (hiroJob(id).whenEmpty === 'off') return jobOffLine(id);
+  const resolved = resolveJobProfile(prefs, id);
+  if (!resolved) return "Not set: uses the default profile, which isn't set either (off).";
   const name = resolved.profile?.label ?? resolved.profileId;
-  const via = resolved.from.id === parent ? '' : ` (via ${resolved.from.label})`;
   const line = resolved.profile ? `: ${namer(resolved.profile.model).model}` : '';
-  return `Not set: falls back to ${parentLabel} — ${name}${via}${line}.`;
+  return `Not set: uses the default profile — ${name}${line}.`;
 }

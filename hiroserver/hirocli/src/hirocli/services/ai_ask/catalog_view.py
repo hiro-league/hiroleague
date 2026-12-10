@@ -6,8 +6,8 @@
   ``new`` (not in its previous list) or ``removed`` (still in ``ai.uses`` but no longer declared)
   (``ai_uses_list``);
 - ``extension_use_map`` — one extension's use id → profile id (``ai.profiles``);
-- ``job_rows`` (Phase 7b step 5) — Hiro's own jobs: which profile each field holds, its default
-  profile id, what it borrows when empty, and the model it runs with now.
+- ``job_rows`` (Phase 7b step 5) — Hiro's own jobs and the default profile: which profile each field holds, its
+  default profile id, what an empty field means (the default profile, or off), and the model it runs with now.
 """
 
 from __future__ import annotations
@@ -103,7 +103,8 @@ def job_rows(
     prefs: WorkspacePreferences,
     store: CredentialStore | None,
 ) -> list[dict[str, Any]]:
-    """Hiro's own jobs (``JOB_PRESETS``): field, profile picked, default profile, model now."""
+    """Hiro's own jobs and the default profile (``JOB_PRESETS``): field, profile picked, default profile, what empty
+    means, model now."""
     rows: list[dict[str, Any]] = []
     for job, preset in JOB_PRESETS.items():
         resolved = resolve_job_model(prefs, workspace_path, job, credential_store=store)
@@ -114,7 +115,7 @@ def job_rows(
                 "path": preset.path,
                 "profile_id": job_profile_ref(prefs, job),
                 "default_profile_id": preset.profile_id,
-                "falls_back_to": preset.falls_back_to,
+                "when_empty": preset.when_empty,
                 "source": job_model_source(prefs, job),
                 "model": resolved.model_id if resolved is not None else None,
                 "model_profile_id": resolved.profile_id if resolved is not None else None,
