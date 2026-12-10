@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,14 +35,16 @@ from hiro_channel_sdk.constants import ENV_PAIRING_CODE
 from hiro_channel_sdk.models import ChannelInfo, UnifiedMessage
 from hiro_channel_sdk.runner import PluginRunner
 from hiro_commons.one_at_a_time import OneAtATime
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
-from hirocli.domain import reply_delivery
+from hirocli.domain import data_store, reply_delivery
 from hirocli.domain.access import CORE_SOURCE, set_rights
 from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.config import Config
 from hirocli.domain.conversation_channel import resolve_chat_channel_from_metadata
 from hirocli.domain.data_store import data_db_path, get_default_user_id
+from hirocli.domain.db import db_path, kept_open
 from hirocli.domain.message_store import COMPLETED, patch_message_metadata, save_message
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences import load_preferences
@@ -51,6 +54,7 @@ from hirocli.runtime import part_health as part_health_module
 from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.extension_manager import ExtensionManager
+from hirocli.runtime.loop_sentinel import run_loop_stall_sentinel
 from hirocli.runtime.graph_event_subscriber import _build_reply_envelope
 from hirocli.domain.events import get_domain_event_bus
 from hirocli.runtime import missed_messages, outbox
@@ -84,6 +88,17 @@ async def _wait_for(what: str, predicate: Callable[[], bool], timeout: float = 3
         await asyncio.sleep(0.05)
 
 
+async def _wait_for_rows(what: str, predicate: Callable[[], bool], timeout: float = 30.0) -> None:
+    """``_wait_for`` for a condition that reads the database: read in a thread, as the core reads it. On the lab's
+    Windows 10 (December 10, 2026) such a read, on the loop, waited 6 s on data.db, and a case whose checks had all
+    passed failed on "the core's loop stalled 5.97 s", a stall of the suite's own."""
+    deadline = time.monotonic() + timeout
+    while not await asyncio.to_thread(predicate):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"not reached in {timeout:.0f} s: {what}")
+        await asyncio.sleep(0.05)
+
+
 class _Hiro:
     """Hiro's stand-in: one turn at a time per conversation, in arrival order, as the agent's turn line does; each
     reply saved waiting on its channel, as the reply writer does, then queued on the send line."""
@@ -96,7 +111,10 @@ class _Hiro:
         self.answered: list[str] = []
 
     async def handle(self, msg: UnifiedMessage, *, inbound_pk: int | None) -> None:
-        conversation = resolve_chat_channel_from_metadata(self._workspace, msg.routing.metadata)
+        # Off the loop, as the agent reads a turn's conversation: on the lab's Windows 11 this read, on the loop,
+        # waited on data.db and the case failed with "the core's loop stalled 5.53 s", a stall of the stand-in's own
+        conversation = await asyncio.to_thread(resolve_chat_channel_from_metadata, self._workspace,
+                                               msg.routing.metadata)
         async with self._turns.hold(conversation.id):
             await asyncio.sleep(self.slow.get(msg.routing.sender_id, 0.0))
             reply_id = f"reply-{msg.routing.id}"
@@ -149,6 +167,7 @@ class _Core:
         self.scheduler.register(missed_messages.PART, self.missed.run_job, label="Missed messages", allowed=5)
         self.scheduler.register(outbox.PART, self.outbox.run_job, label="Outbox", ending=NEVER)
         self._running: list[asyncio.Task[Any]] = []
+        self._databases = ExitStack()
         self.longest_stall = 0.0
 
     def _told(self, name: str, state: str, *_: Any, **__: Any) -> None:
@@ -156,9 +175,16 @@ class _Core:
 
     async def start(self) -> None:
         get_domain_event_bus().attach_loop(asyncio.get_running_loop())  # the job table's changes wake the runner
+        # One connection to each database stays open while the core runs, as the server keeps them (db.kept_open)
+        await asyncio.to_thread(self._databases.enter_context,
+                                kept_open(db_path(self.workspace), data_db_path(self.workspace)))
         await outbox.settle_at_start(self.workspace)  # before any send line opens, as the core does
         self._running = [asyncio.create_task(self.manager.run()), asyncio.create_task(self.comm.serve()),
-                         asyncio.create_task(self._watch_loop()), asyncio.create_task(self.scheduler.run())]
+                         asyncio.create_task(self._watch_loop()), asyncio.create_task(self.scheduler.run()),
+                         # The core's own sentinel, at the suite's limit: a stall's line in the case's log names
+                         # where the loop was held (the lab's "stalled 5.53 s" named no place)
+                         asyncio.create_task(run_loop_stall_sentinel(warn_s=LOOP_STALL_S / 2, every_s=0.1,
+                                                                     sample_s=0.1))]
         await self.echo_up()
 
     async def echo_up(self) -> None:
@@ -177,12 +203,14 @@ class _Core:
         await asyncio.wait_for(self._running[0], 30)
         for task in self._running[1:]:
             task.cancel()
+        await asyncio.to_thread(self._databases.close)
 
     def kill(self) -> None:
         """The core ends at once, mid-work: its tasks end and nothing is stopped in order; its plugin is left running
         (the next start ends it, as a leftover)."""
         for task in self._running:
             task.cancel()
+        self._databases.close()
 
     async def _watch_loop(self) -> None:
         """The longest the loop went without a turn: a stall a blocking save on the loop would cause."""
@@ -199,7 +227,9 @@ class _Core:
                         voice=voice, start=start, metadata={"sender_number": _number(person)})
 
     def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:
-        with sqlite3.connect(str(data_db_path(self.workspace))) as conn:
+        """Blocking: a case reads through it in a thread (``_wait_for_rows``, ``asyncio.to_thread``), never on the
+        loop."""
+        with opened(data_db_path(self.workspace)) as conn:
             return conn.execute(sql, args).fetchall()
 
     def kept(self, prefix: str) -> list[str]:
@@ -260,10 +290,11 @@ async def test_many_senders_at_once_each_in_order_and_a_slow_one_holds_up_no_oth
 
         assert len(_taken(workspace)) == len(set(_taken(workspace))) == 50  # each reply once
         for n in range(1, 6):
-            assert core.kept(f"p{n}-") == [f"p{n}-{i}" for i in range(10)]  # each kept once, in order
+            kept = await asyncio.to_thread(core.kept, f"p{n}-")
+            assert kept == [f"p{n}-{i}" for i in range(10)]  # each kept once, in order
             replies = [t for t in _taken_ids(workspace) if t.startswith(f"p{n}-")]
             assert replies == [f"p{n}-{i}" for i in range(10)]  # answered in order
-        assert set(core.states().values()) == {reply_delivery.SENT}
+        assert set((await asyncio.to_thread(core.states)).values()) == {reply_delivery.SENT}
         core.assert_no_stall()
     finally:
         await core.stop()
@@ -302,6 +333,65 @@ async def test_a_writer_holding_the_database_delays_saves_and_never_the_loop(wor
         await core.stop()
 
 
+@pytest.mark.asyncio
+async def test_a_writer_holding_the_database_past_the_wait_loses_no_message(workspace: Path) -> None:
+    core = _Core(workspace)
+    await core.start()
+    try:
+        held = asyncio.Event()
+
+        def hold_the_database() -> None:
+            with sqlite3.connect(str(data_db_path(workspace)), isolation_level=None) as conn:
+                conn.execute("BEGIN EXCLUSIVE")
+                held.set()
+                # Past Python's 5 s busy wait, which a person's first message waited at admission before it was
+                # dropped (the lab's Windows 11, December 10, 2026): its write now takes its turn and waits longer
+                time.sleep(7)
+                conn.execute("COMMIT")
+
+        holder = asyncio.create_task(asyncio.to_thread(hold_the_database))
+        await _wait_for("the database is held", held.is_set)
+        await asyncio.gather(core.say(1, 3), core.say(2, 3))
+        await holder
+        await _wait_for("every message is answered", lambda: len(_taken(workspace)) == 6)
+        assert sorted(_taken_ids(workspace)) == sorted(f"p{n}-{i}" for n in (1, 2) for i in range(3))
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_message_a_held_database_keeps_out_comes_again_and_is_answered_once(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The wait shortened so that the hold outlasts it: admission can't make each person's chat user, answers "not kept
+    # yet", and the channel hands the message again until it is kept. Before, it was dropped with no tick.
+    monkeypatch.setattr(data_store, "WRITE_WAIT_S", 1.0)
+    core = _Core(workspace)
+    await core.start()
+    try:
+        held = asyncio.Event()
+
+        def hold_the_database() -> None:
+            with sqlite3.connect(str(data_db_path(workspace)), isolation_level=None) as conn:
+                conn.execute("BEGIN EXCLUSIVE")
+                held.set()
+                time.sleep(4)
+                conn.execute("COMMIT")
+
+        holder = asyncio.create_task(asyncio.to_thread(hold_the_database))
+        await _wait_for("the database is held", held.is_set)
+        await asyncio.gather(core.say(1, 3), core.say(2, 3))
+        await holder
+        await _wait_for("every message is answered", lambda: len(set(_taken(workspace))) == 6)
+        await asyncio.sleep(1)  # a second answer to a message handed again would arrive now
+        ids = sorted(f"p{n}-{i}" for n in (1, 2) for i in range(3))
+        assert sorted(_taken_ids(workspace)) == ids and sorted(await asyncio.to_thread(core.kept, "p")) == ids
+        core.assert_no_stall()
+    finally:
+        await core.stop()
+
+
 # -- the channel goes away, can't send, refuses, hangs ---------------------------------------------------------------
 
 
@@ -317,7 +407,7 @@ async def test_the_channel_stops_while_replies_go_and_each_arrives_once_after_it
         await _wait_for("every reply arrived", lambda: len(set(_taken(workspace))) == 12, timeout=60)
         await asyncio.sleep(1)
         assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(12))  # none twice
-        assert set(core.states().values()) == {reply_delivery.SENT}
+        assert set((await asyncio.to_thread(core.states)).values()) == {reply_delivery.SENT}
         core.assert_no_stall()
     finally:
         await core.stop()
@@ -330,14 +420,15 @@ async def test_a_channel_that_cant_send_marks_nothing_sent_and_each_goes_once_it
     try:
         await core.call("echo.mode", mode="not_sent")
         await core.say(1, 5)
-        await _wait_for("each reply waits", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 5)
+        await _wait_for_rows("each reply waits",
+                             lambda: list(core.states().values()).count(reply_delivery.WAITING) == 5)
         assert _taken(workspace) == []
         await core.call("echo.stop")  # signs in again in its settings' mode (record): what waits goes
         await _wait_for("each reply went", lambda: len(_taken(workspace)) == 5, timeout=60)
         assert sorted(_taken_ids(workspace)) == sorted(f"p1-{i}" for i in range(5))
         # The channel takes a reply before its answer reaches the core, so the last one may still be handed over
         # here: the lab caught it on Ubuntu
-        await _wait_for("each reply is marked sent", lambda: set(core.states().values()) == {reply_delivery.SENT})
+        await _wait_for_rows("each reply is marked sent", lambda: set(core.states().values()) == {reply_delivery.SENT})
     finally:
         await core.stop()
 
@@ -348,12 +439,14 @@ async def test_a_reply_refused_for_good_is_never_handed_over_again(workspace: Pa
     await core.start()
     try:
         await core.say(1, 3)
-        await _wait_for("each reply is refused", lambda: list(core.states().values()).count(reply_delivery.REFUSED) == 3)
+        await _wait_for_rows("each reply is refused",
+                             lambda: list(core.states().values()).count(reply_delivery.REFUSED) == 3)
         await core.call("echo.stop")
         await core.echo_up()
         await core.call("echo.mode", mode="record")
         await asyncio.sleep(2)
-        assert _taken(workspace) == [] and set(core.states().values()) == {reply_delivery.REFUSED}
+        states = await asyncio.to_thread(core.states)
+        assert _taken(workspace) == [] and set(states.values()) == {reply_delivery.REFUSED}
     finally:
         await core.stop()
 
@@ -397,8 +490,9 @@ async def test_a_channel_hanging_on_a_hand_over_holds_only_its_own_send_line(wor
                         "metadata": {"sender_number": _number(2)}},
             "content": [{"content_type": "text", "body": "hi"}]}))
         await _wait_for("the other channel's reply went", lambda: other.taken == ["reply-o-1"], timeout=5)
-        assert core.states()["p1-0"] == reply_delivery.HANDED_OVER  # echo's hand-over still hangs
-        await _wait_for("echo's reply is unsure", lambda: core.states()["p1-0"] == reply_delivery.UNSURE, timeout=10)
+        assert (await asyncio.to_thread(core.states))["p1-0"] == reply_delivery.HANDED_OVER  # echo's hand-over hangs
+        await _wait_for_rows("echo's reply is unsure", lambda: core.states()["p1-0"] == reply_delivery.UNSURE,
+                             timeout=10)
         core.assert_no_stall()
     finally:
         runner.stop()
@@ -422,7 +516,7 @@ async def test_one_sender_flooding_holds_up_no_other_and_every_message_is_kept_o
         await flood
         await _wait_for("every flood message is answered",
                         lambda: len([t for t in _taken_ids(workspace) if t.startswith("flood")]) == 100, timeout=90)
-        kept = core.kept("flood-")
+        kept = await asyncio.to_thread(core.kept, "flood-")
         assert sorted(kept) == sorted(f"flood-{i}" for i in range(100)) and len(kept) == 100  # each once
         assert len(_taken(workspace)) == len(set(_taken(workspace)))
         core.assert_no_stall()
@@ -523,10 +617,12 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
     # Each reply is saved as waiting before its hand-over, so the count alone could be reached while the last was still
     # with the channel: the kill then left it handed over, which is never sent again (Windows 11 in the lab). Wait for
     # the channel's three "not sent" answers too
-    await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
+    await _wait_for_rows("person 1's replies wait",
+                         lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
     await _wait_for_not_sent(core, 3)
-    await _wait_for("person 1's replies wait", lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
-    await _wait_for("person 2's messages are kept", lambda: len(core.kept("p2-")) == 2)
+    await _wait_for_rows("person 1's replies wait",
+                         lambda: list(core.states().values()).count(reply_delivery.WAITING) == 3)
+    await _wait_for_rows("person 2's messages are kept", lambda: len(core.kept("p2-")) == 2)
     core.kill()
     port = core.port
     await asyncio.sleep(0.5)
@@ -537,11 +633,12 @@ async def test_the_core_killed_mid_work_leaves_every_message_an_answer_or_a_noti
         await again.missed.sweep(utc_now() + timedelta(seconds=1))
         await _wait_for("person 1's waiting replies went", lambda: {f"reply-p1-{i}" for i in range(3)} <= set(
             _taken(workspace)), timeout=30)
-        await _wait_for("every message has an answer or a notice", lambda: all(
+        await _wait_for_rows("every message has an answer or a notice", lambda: all(
             _answered_or_noticed(again, m) for m in again.kept("p")), timeout=30)
-        await _wait_for("person 2's notice went", lambda: (notices := _notices(again)) and set(notices) <= set(
+        await _wait_for_rows("person 2's notice went", lambda: (notices := _notices(again)) and set(notices) <= set(
             _taken(workspace)), timeout=30)
-        assert len(_notices(again)) == 1  # one notice for person 2's conversation; person 1 was answered
+        # One notice for person 2's conversation; person 1 was answered
+        assert len(await asyncio.to_thread(_notices, again)) == 1
         assert len(_taken(workspace)) == len(set(_taken(workspace)))
     finally:
         await again.stop()

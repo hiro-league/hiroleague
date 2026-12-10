@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.constants.storage import DATA_DB_FILENAME, DATA_DIR, DB_DIR, MEDIA_DIR
 from hiro_commons.log import Logger
-from hiro_commons.sqlite import opened
+from hiro_commons.sqlite import Busy, opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from .db import add_missing_columns, first_open_lock, use_wal
@@ -29,6 +32,15 @@ log = Logger.get("DATA_STORE")
 _initialized: set[str] = set()
 
 _DEFAULT_USER_NAME = "owner"
+
+# How long a write on a message's path waits for data.db's write lock (Ground B, phase 14). Python's 5 s was too short
+# on a slow Windows under load: a reply's change of state failed on "database is locked" after a core kill, and in the
+# lab run of December 10, 2026 so did a person's first message at admission (dropped) and a reply's save. These writes
+# run in a thread, never on the loop, so a longer wait holds up only their own message.
+WRITE_WAIT_S = 30.0
+# They take turns here first, as the devices' writes do (domain/pairing.py): SQLite's busy wait keeps no queue, so a
+# writer that waits can lose every time
+_writes = threading.Lock()
 _DEFAULT_CHANNEL_NAME = "General"
 
 # ---------------------------------------------------------------------------
@@ -489,6 +501,22 @@ def _seed_defaults(conn: sqlite3.Connection, workspace_path: Path) -> None:
     conn.commit()
 
 
+@contextmanager
+def writing(workspace_path: Path) -> Iterator[sqlite3.Connection]:
+    """One write on a message's path (the person's first chat user and conversation, the message's save, its turn's
+    marks, the reply's save and its delivery states): its turn, then data.db with the longer wait; committed, and the
+    connection closed. A turn that doesn't come within the wait is :class:`Busy`, as SQLite's own wait running out
+    is "database is locked": ``hiro_commons.sqlite.busy`` reads both. Never taken inside itself."""
+    ensure_data_db(workspace_path)
+    if not _writes.acquire(timeout=WRITE_WAIT_S):
+        raise Busy(f"data.db's writers' turn didn't come in {WRITE_WAIT_S:g} s")
+    try:
+        with opened(data_db_path(workspace_path), timeout=WRITE_WAIT_S) as conn:
+            yield conn
+    finally:
+        _writes.release()
+
+
 def get_default_user_id(workspace_path: Path) -> int:
     """Return the seeded default user id."""
     ensure_data_db(workspace_path)
@@ -515,8 +543,14 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
     ensure_data_db(workspace_path)
     with opened(str(data_db_path(workspace_path))) as conn:
         row = conn.execute("SELECT id FROM users WHERE person_id = ?", (person_id,)).fetchone()
+    if row is not None:
+        return int(row[0])
+    # A person's first message makes their chat user, in the writers' turn: with the short wait and no turn, the lab's
+    # Windows 11 dropped that message at admission while another writer held data.db (December 10, 2026)
+    with writing(workspace_path) as conn:
+        row = conn.execute("SELECT id FROM users WHERE person_id = ?", (person_id,)).fetchone()
         if row is not None:
-            return int(row[0])
+            return int(row[0])  # another message of theirs made it meanwhile
         if owner:
             # Only while the seeded user is nobody's: a second owner gets a chat user of their own
             claimed = conn.execute(
@@ -525,7 +559,8 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
             if claimed:
                 conn.commit()
                 log.info("Conversations: the owner's chat user is now their person's", person_id=person_id)
-                return get_default_user_id(workspace_path)
+                seeded = conn.execute("SELECT id FROM users WHERE name = ?", (_DEFAULT_USER_NAME,)).fetchone()
+                return int(seeded[0])
         conn.execute(
             "INSERT OR IGNORE INTO users (name, created_at, person_id) VALUES (?, ?, ?)",
             (f"person:{person_id}", utc_iso(utc_now()), person_id),
