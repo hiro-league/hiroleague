@@ -70,6 +70,11 @@ runtime installer. Kept once in ``<root>/downloads`` (each checked: WinSW and Ca
 installer by Microsoft's signature; WinSW or Caddy downloaded again only when the core pins a new one), and put in
 the machine's downloads folder (``<Hiro home>/cache/downloads``) before the core installs, where the core looks first.
 
+**Defender up to date and quiet** (Windows, every run): a Windows machine put back to its snapshot starts with the
+snapshot's Defender, which updates itself in the middle of the install and scans every new file meanwhile. So before
+the areas, Defender's platform (Microsoft's own download, run only when Microsoft signed it), engine and definitions
+are brought up to date, and the run waits until Defender is idle, as on a real PC (steps.ps1's ``Update-Defender``).
+
 Nothing here touches this PC's or Simone's own Hiro League: no service, no uv tool, no workspace; the machine is
 thrown away.
 """

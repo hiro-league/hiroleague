@@ -4,7 +4,8 @@ The extension manager's chat handler lands here. ``receive()`` returns
 immediately in all cases:
 
   - ``message`` → saves it, emits the immediate ``message.received`` ack, then
-    hands it to the event hub as a person's message, which routes it to a conversation turn.
+    hands it to the event hub as a person's message, which routes it to a conversation turn. One the database was
+    too busy to take in or to save is answered "not kept yet": its channel hands it again.
   - ``request`` → dispatched to ``RequestHandler.handle`` in a background task;
     the returned response is enqueued by the task wrapper.
   - ``event``   → dispatched to ``EventHandler.handle`` in a background task.
@@ -32,7 +33,9 @@ from hiro_channel_sdk.constants import (
 from hiro_channel_sdk.log_scope_fields import unified_message_log_scope
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
+from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger, log_scope
+from hiro_commons.sqlite import busy
 
 from ..domain.message_store import persist_inbound
 from .chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, conversation_for, stamp, writer_of
@@ -80,6 +83,13 @@ def _admit(workspace_path: Path, msg: UnifiedMessage, person_id: str | None) -> 
     stamp(msg, writer, conversation_for(workspace_path, msg, writer))
 
 
+def _hands_again(msg: UnifiedMessage) -> bool:
+    """Whether the message's channel offers it again when its tick says "not kept": a channel that holds its messages
+    does (WhatsApp). A phone takes any tick as delivered and sends again only a message that got none; the admin's and
+    the command line's messages come on the phones' channel too."""
+    return msg.routing.channel != MANDATORY_CHANNEL_NAME
+
+
 class InboundPipeline:
     """Routes inbound UnifiedMessages by ``message_type``."""
 
@@ -106,8 +116,9 @@ class InboundPipeline:
         data: dict[str, Any],
         *,
         person_id: str | None = None,
-    ) -> None:
-        """Validate the raw dict, check who wrote it, and dispatch by type.
+    ) -> bool:
+        """Validate the raw dict, check who wrote it, and dispatch by type. Answers whether it was taken in: False for
+        one dropped, refused or answered "not kept yet", so an in-process sender never says "sent" for it.
 
         A chat ``message`` is in the database when this returns, so an in-process sender's next read sees it.
         ``person_id`` is the writer an in-process sender hands in (the admin's signed-in person; "" for the owner,
@@ -117,7 +128,7 @@ class InboundPipeline:
             msg = UnifiedMessage.model_validate(data)
         except Exception as exc:
             log.warning(f"⚠️ {LOG_IN} Dropping malformed message", error=str(exc))
-            return
+            return False
 
         try:
             # Off the loop: it reads the family list and the conversations, and may make a person's first one
@@ -128,15 +139,26 @@ class InboundPipeline:
                 f"{LOG_IN} Message dropped — {exc.reason} · {self._routing_tag(msg)}",
                 **comm_extras(msg, channel=msg.routing.channel),
             )
-            return
+            return False
         except Exception as exc:
+            if busy(exc):
+                # A busy database passes: the message is never dropped for it. It was, with no tick, so WhatsApp held
+                # it until its next sign-in and the admin was told "sent" (the lab's Windows 11, December 10, 2026).
+                again = "its channel hands it again" if _hands_again(msg) else "its sender sends it again"
+                log.warning(
+                    f"⚠️ {LOG_IN} The database was busy past its wait — the message isn't kept yet, {again}"
+                    f" · {self._routing_tag(msg)}",
+                    **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
+                )
+                await self._not_kept_yet(msg)
+                return False
             # Without a writer and a conversation the message can't be threaded or kept
             log.error(
                 f"❌ {LOG_IN} Could not tell who wrote the message — dropping",
                 **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
                 exc_info=True,
             )
-            return
+            return False
 
         (
             _dev, _mid, _meth, _pv, _tc, _tsc,
@@ -145,9 +167,15 @@ class InboundPipeline:
             device_id=_dev, msg_id=_mid, method=_meth,
             text_preview=_pv, traffic_class=_tc, traffic_subclass=_tsc,
         ):
-            await self._dispatch(msg)
+            return await self._dispatch(msg)
 
-    async def _dispatch(self, msg: UnifiedMessage) -> None:
+    async def _not_kept_yet(self, msg: UnifiedMessage) -> None:
+        """The tick that says a chat message isn't kept, as its sender's full lane answers
+        (``extension_manager._not_kept_yet``): a channel that holds its messages hands it again. A phone gets none."""
+        if _hands_again(msg):
+            await self._emit(EnvelopeFactory.ack_event(msg, answering=False, kept=False))
+
+    async def _dispatch(self, msg: UnifiedMessage) -> bool:
         match msg.message_type:
             case _ if msg.message_type == MESSAGE_TYPE_MESSAGE:
                 # Kept first, then the tick: the tick meant "delivered" while the row was written only at the turn's
@@ -155,6 +183,11 @@ class InboundPipeline:
                 # (the architecture review of December 1, 2026). The tick still comes before the graph starts.
                 async with self._saving:
                     inbound_pk = await self._keep(msg)
+                if inbound_pk is None and _hands_again(msg):
+                    # Its channel hands it again, and that copy is kept and answered. This one was answered too: two
+                    # turns for one message, two replies and two paid turns (found on December 10, 2026).
+                    await self._not_kept_yet(msg)
+                    return False
                 # The tick says whether Hiro will answer (one sent too long ago is kept and reported as missed) and
                 # whether the message is kept (Ground B, phase 6: WhatsApp offers one not kept again)
                 answering = within_window(msg, self._answer_window_min())
@@ -164,7 +197,7 @@ class InboundPipeline:
                     **comm_extras(msg, channel=msg.routing.channel),
                 )
                 if inbound_pk is _ALREADY_KEPT:
-                    return  # its tick again (the sender wasn't sure it arrived), never a second turn
+                    return True  # its tick again (the sender wasn't sure it arrived), never a second turn
                 # Hiro Row 1 - Mind A, phase 3: the message reaches its turn through the event hub, as every event will.
                 # The hand-over is a hop of the message's own story: a message the admin or the command line wrote
                 # comes in no story, and the hub's line would have started one of its own.
@@ -182,6 +215,7 @@ class InboundPipeline:
                               **comm_extras(msg), exc_info=True)
                     row = inbound_pk if isinstance(inbound_pk, int) else None
                     await never_ran.answer(self._ctx, self._emit, msg, row, never_ran.TURN_FAILED)
+                return True
 
             case _ if msg.message_type == MESSAGE_TYPE_REQUEST:
                 await self._dispatch_request(msg)
@@ -205,6 +239,8 @@ class InboundPipeline:
                         msg, f"Unknown message_type: {msg.message_type}",
                     )
                 )
+                return False
+        return True
 
     def _answer_window_min(self) -> int:
         prefs_runtime = getattr(self._ctx, "preferences", None)
@@ -216,14 +252,15 @@ class InboundPipeline:
 
     async def _keep(self, msg: UnifiedMessage) -> int | None | object:
         """Save a chat message and its voice files: its row's id; ``_ALREADY_KEPT`` when a message with its id is kept
-        already; None when it could not be saved. A failed save still gets its tick and its answer, as before: the
-        person is never left without a reply."""
+        already; None when it could not be saved. A message that could not be saved is answered once: its channel
+        hands it again and that copy is answered, or, from a phone (which doesn't), it is answered now."""
+        comes = "its channel hands it again" if _hands_again(msg) else "answering it anyway"
         try:
             return await persist_inbound(self._ctx.workspace_path, msg)
         except sqlite3.IntegrityError as exc:
             if "external_id" not in str(exc):
                 log.error(
-                    f"❌ {LOG_IN} Could not save the message — answering it anyway · {self._routing_tag(msg)}",
+                    f"❌ {LOG_IN} Could not save the message — {comes} · {self._routing_tag(msg)}",
                     **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
                     exc_info=True,
                 )
@@ -238,7 +275,7 @@ class InboundPipeline:
             return _ALREADY_KEPT
         except Exception as exc:
             log.error(
-                f"❌ {LOG_IN} Could not save the message — answering it anyway · {self._routing_tag(msg)}",
+                f"❌ {LOG_IN} Could not save the message — {comes} · {self._routing_tag(msg)}",
                 **comm_extras(msg, channel=msg.routing.channel, error=str(exc)),
                 exc_info=True,
             )

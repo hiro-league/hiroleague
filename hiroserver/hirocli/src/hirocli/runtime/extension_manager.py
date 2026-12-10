@@ -168,7 +168,7 @@ def _takes_allowed_senders(info: dict[str, Any]) -> bool:
     return isinstance(schema, dict) and "allowed_senders" in (schema.get("properties") or {})
 
 EventHandler = Callable[[str, str, dict[str, Any]], Awaitable[None]]
-ChatHandler = Callable[[dict[str, Any]], Awaitable[None]]
+ChatHandler = Callable[[dict[str, Any]], Awaitable[bool]]  # whether the frame was taken in
 
 
 class ChannelCallError(RuntimeError):

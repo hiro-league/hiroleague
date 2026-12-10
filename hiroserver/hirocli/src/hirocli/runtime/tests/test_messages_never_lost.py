@@ -14,8 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from hiro_channel_sdk.constants import EVENT_DATA_ANSWERING, MESSAGE_TYPE_MESSAGE
+from hiro_channel_sdk.constants import EVENT_DATA_ANSWERING, EVENT_DATA_KEPT, MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
+from hiro_commons.sqlite import Busy
 from hiro_commons.timestamps import utc_now
 
 from hirocli.domain.conversation_channel import _list_channels
@@ -124,6 +125,107 @@ def test_a_message_whose_save_fails_still_gets_its_tick_and_its_turn(workspace, 
     assert out.ticks == [(0, True)] and out.turns == [None]  # the person is still answered
     errors = _inbound_lines(caplog, logging.ERROR)
     assert len(errors) == 1 and "Could not save the message" in errors[0]
+
+
+# -- a busy database never loses a message, and a failed save is answered once (the lab run of December 10, 2026) ----
+
+
+def _from_whatsapp(channel_id: int, *, msg_id: str = "wa-1") -> UnifiedMessage:
+    routing = MessageRouting(id=msg_id, channel="whatsapp", direction="inbound", sender_id="lid-1",
+                             metadata={"chat_channel_id": f"server-{channel_id}"})
+    return UnifiedMessage(message_type=MESSAGE_TYPE_MESSAGE, routing=routing,
+                          content=[ContentItem(content_type="text", body="hi")])
+
+
+def _taken_in(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> tuple[list[bool], list[dict[str, Any]],
+                                                                         list[int | None]]:
+    """What the pipeline answers for each message (taken in or not), each tick's data and each turn's row."""
+    ticks: list[dict[str, Any]] = []
+    turns: list[int | None] = []
+
+    async def emit(tick: UnifiedMessage) -> None:
+        assert tick.event is not None
+        ticks.append(dict(tick.event.data))
+
+    async def run(_msg: UnifiedMessage, *, inbound_pk: int | None) -> None:
+        turns.append(inbound_pk)
+
+    ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+    pipeline = InboundPipeline(ctx, _hub_to(run), emit)  # type: ignore[arg-type]
+
+    async def receive_all() -> list[bool]:
+        return [await pipeline.receive(msg.model_dump(mode="json")) for msg in msgs]
+
+    return asyncio.run(receive_all()), ticks, turns
+
+
+def _busy_database(*_args: Any, **_kwargs: Any) -> None:
+    raise Busy("data.db's writers' turn didn't come in 30 s")
+
+
+def _anyone_may_write(*_args: Any, **_kwargs: Any) -> None:
+    """Admission, for a case about what comes after it: the message already names its conversation."""
+
+
+def test_a_whatsapp_message_a_busy_database_kept_out_is_answered_not_kept_yet(workspace, caplog, monkeypatch) -> None:
+    # Before: dropped with no tick, so WhatsApp held it until its next sign-in to the core
+    monkeypatch.setattr(inbound_pipeline, "_admit", _busy_database)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_whatsapp(workspace.general.id))
+
+    assert taken == [False] and turns == [] and _kept(workspace.path, "wa-1") == 0
+    assert ticks == [{EVENT_DATA_ANSWERING: False, EVENT_DATA_KEPT: False}]  # its channel hands it again
+    warnings = _inbound_lines(caplog, logging.WARNING)
+    assert len(warnings) == 1 and "database was busy past its wait" in warnings[0]
+    assert "its channel hands it again" in warnings[0]
+    assert _inbound_lines(caplog, logging.ERROR) == []
+
+
+def test_a_phones_message_a_busy_database_kept_out_gets_no_tick(workspace, caplog, monkeypatch) -> None:
+    # A phone takes any tick as delivered: with none it sends the message again by itself
+    monkeypatch.setattr(inbound_pipeline, "_admit", _busy_database)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_device(workspace.general.id))
+
+    assert taken == [False] and ticks == [] and turns == []
+    warnings = _inbound_lines(caplog, logging.WARNING)
+    assert len(warnings) == 1 and "its sender sends it again" in warnings[0]
+
+
+def test_a_message_kept_out_by_another_error_is_still_dropped_as_an_error(workspace, caplog, monkeypatch) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("no such table: users")  # nothing that passes by itself
+
+    monkeypatch.setattr(inbound_pipeline, "_admit", broken)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_whatsapp(workspace.general.id))
+
+    assert taken == [False] and ticks == [] and turns == []
+    errors = _inbound_lines(caplog, logging.ERROR)
+    assert len(errors) == 1 and "Could not tell who wrote the message" in errors[0]
+
+
+def test_a_whatsapp_message_whose_save_fails_is_answered_once(workspace, caplog, monkeypatch) -> None:
+    # Before: its tick said "not kept" and its turn ran anyway; WhatsApp handed it again and a second turn ran
+    saves: list[str] = []
+
+    async def fails_the_first_time(workspace_path: Path, msg: UnifiedMessage) -> int:
+        saves.append(msg.routing.id)
+        if len(saves) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return await persist_inbound(workspace_path, msg)
+
+    monkeypatch.setattr(inbound_pipeline, "_admit", _anyone_may_write)
+    monkeypatch.setattr(inbound_pipeline, "persist_inbound", fails_the_first_time)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    message = _from_whatsapp(workspace.general.id)
+    taken, ticks, turns = _taken_in(workspace, message, message)  # the second is the copy WhatsApp hands again
+
+    assert taken == [False, True] and _kept(workspace.path, "wa-1") == 1
+    assert [tick[EVENT_DATA_KEPT] for tick in ticks] == [False, True]
+    assert len(turns) == 1 and isinstance(turns[0], int)  # one answer, for the copy that is kept
+    errors = _inbound_lines(caplog, logging.ERROR)
+    assert len(errors) == 1 and "Could not save the message — its channel hands it again" in errors[0]
 
 
 def test_a_resent_message_is_kept_and_answered_once(workspace, caplog) -> None:

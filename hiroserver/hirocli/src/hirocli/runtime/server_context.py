@@ -23,6 +23,7 @@ from hirocli.domain.pairing import get_device_name
 from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.part_health import PartHealth
+from hirocli.runtime.state_file import StateFile
 from hirocli.runtime.preference_reactor import PreferenceReactor
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime, register_live_preferences
 
@@ -114,6 +115,7 @@ class ServerContext:
     device_links: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
     # The parts that can stop on their own (a channel's program, the gateway, a server part) and their health, as the
     # status shows it (runtime/part_health.py).
+    state_file: StateFile = field(init=False)
     part_health: PartHealth = field(init=False)
 
     # Mutable restart state — set by /_restart endpoint, read by shutdown handler.
@@ -126,7 +128,9 @@ class ServerContext:
         self.device_names = DeviceNameResolver(self.workspace_path)
         self.device_targeting = DeviceTargeting(self.workspace_path)
         self.device_passes = DevicePasses(self.workspace_path, self.config.attestation_expires_days)
-        self.part_health = PartHealth(self.workspace_path)
+        # The state file `hiro status` reads: its one writer, off the loop (runtime/state_file.py)
+        self.state_file = StateFile(self.workspace_path)
+        self.part_health = PartHealth(self.workspace_path, self.state_file)
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
         # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it
         self.preferences.follow_saves()

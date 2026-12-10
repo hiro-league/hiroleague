@@ -27,6 +27,7 @@ Workspace layout:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -231,22 +232,44 @@ def save_state(workspace_path: Path, state: State) -> None:
     files.write_text(workspace_state_file(workspace_path), state.model_dump_json(indent=2), keep_previous=False)
 
 
-def mark_connected(workspace_path: Path, gateway_url: str) -> None:
+# One change to the state file: the running core's goes through its one writer (runtime/state_file.py)
+StateChange = Callable[[State], None]
+
+
+def change_state(workspace_path: Path, changes: Iterable[StateChange]) -> None:
+    """Changes to the state file, read once and written once (blocking)."""
     state = load_state(workspace_path)
-    state.ws_connected = True
-    state.last_connected = datetime.now(timezone.utc).isoformat()
-    state.gateway_url = gateway_url
+    for change in changes:
+        change(state)
     save_state(workspace_path, state)
+
+
+def gateway_connected(gateway_url: str) -> StateChange:
+    """The gateway is connected, now."""
+    at = datetime.now(timezone.utc).isoformat()
+
+    def change(state: State) -> None:
+        state.ws_connected = True
+        state.last_connected = at
+        state.gateway_url = gateway_url
+
+    return change
+
+
+def gateway_disconnected(state: State) -> None:
+    """The gateway is no longer connected."""
+    state.ws_connected = False
+
+
+def parts_are(parts: dict[str, PartState]) -> StateChange:
+    """The running core's parts, as the status shows them ({} when the server starts and when it ends)."""
+    kept = dict(parts)
+
+    def change(state: State) -> None:
+        state.parts = dict(kept)
+
+    return change
 
 
 def mark_disconnected(workspace_path: Path) -> None:
-    state = load_state(workspace_path)
-    state.ws_connected = False
-    save_state(workspace_path, state)
-
-
-def mark_parts(workspace_path: Path, parts: dict[str, PartState]) -> None:
-    """The running core's parts, as the status shows them ({} when the server starts and when it ends)."""
-    state = load_state(workspace_path)
-    state.parts = dict(parts)
-    save_state(workspace_path, state)
+    change_state(workspace_path, [gateway_disconnected])

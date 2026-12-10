@@ -3,6 +3,9 @@
 Before: data.db and knowledge.db kept SQLite's default journal, so a read in progress made every write wait, and past
 the busy wait (5 s) the write failed with "database is locked". workspace.db had the mode only as a side effect of the
 chat's LangGraph checkpointer. Starting data.db also kept it locked for writes while the characters were seeded.
+
+With the log, the close of the last open connection writes it back and removes it under a lock that stops everyone:
+the running core keeps one connection open, so no call's close is that one (``db.kept_open``).
 """
 
 from __future__ import annotations
@@ -12,11 +15,12 @@ import threading
 from pathlib import Path
 
 import pytest
+from hiro_commons.sqlite import opened
 
 from hirocli.domain import data_store
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain import db as db_module
-from hirocli.domain.db import db_path, ensure_db, use_wal, use_wal_file
+from hirocli.domain.db import db_path, ensure_db, kept_open, use_wal, use_wal_file
 
 WRITERS, WRITES = 8, 20
 
@@ -91,6 +95,32 @@ def test_starting_data_db_keeps_it_open_for_writes_while_the_characters_are_seed
     monkeypatch.setattr("hirocli.domain.character.default_character_id", seed_while_another_part_writes)
     ensure_data_db(tmp_path)
     assert blocked == []
+
+
+def _log_of(database: Path) -> Path:
+    return database.with_name(database.name + "-wal")
+
+
+def _add_user(database: Path, name: str) -> None:
+    with opened(database) as conn:  # as every call does: its own connection, closed when it ends
+        conn.execute("INSERT INTO users (name, created_at) VALUES (?, '')", (name,))
+
+
+def test_while_the_core_keeps_a_connection_open_no_calls_close_is_the_last(workspace: Path) -> None:
+    database = data_db_path(workspace)
+    with kept_open(db_path(workspace), database):
+        _add_user(database, "first")
+        # The log is still there: the call's close didn't write it back under the lock that stops every reader and
+        # writer (before: each call's close did, and on a slow disk a save beside it failed on "database is locked")
+        assert _log_of(database).exists()
+        _add_user(database, "second")
+        # And the open connection keeps no read open: the log can be written back in full while it is there
+        with opened(database) as conn:
+            still_read, _pages, _written = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert still_read == 0
+    with opened(database) as conn:
+        names = conn.execute("SELECT name FROM users WHERE name IN ('first', 'second') ORDER BY id").fetchall()
+    assert names == [("first",), ("second",)]
 
 
 def _held_on_the_old_journal(path: Path) -> sqlite3.Connection:

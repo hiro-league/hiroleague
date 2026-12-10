@@ -14,6 +14,8 @@ The plugin's processes are stand-ins (no program is run), and the waits are shor
 from __future__ import annotations
 
 import asyncio
+import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +27,7 @@ from websockets.frames import Close
 
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hirocli.domain.channel_config import ChannelConfig, save_channel_config
-from hirocli.domain.config import Config
+from hirocli.domain.config import Config, State, load_state, save_state, workspace_state_file
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
 from hirocli.runtime import builtin_gateway, extension_manager as em, part_health
 from hirocli.runtime.extension_manager import ExtensionManager, _Connection
@@ -205,6 +207,46 @@ def test_start_again_while_down_gives_a_fresh_count(tmp_path: Path) -> None:
         manager._ctx.stop_event.set()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to swap in a file another program holds open")
+def test_a_state_file_another_program_holds_never_holds_up_the_restarts(tmp_path: Path) -> None:
+    # The lab's Windows 10 (December 10, 2026): each change of a part's state rewrote the state file on the loop, and
+    # with the file held its swap was tried again for about 2.75 s each time; the restarts stood still for 5 s
+    save_state(tmp_path, State())
+    held, free = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with open(workspace_state_file(tmp_path), "rb"):  # as an antivirus or `hiro status` holds it
+            held.set()
+            free.wait(10)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    held.wait()
+
+    async def scenario() -> float:
+        save_channel_config(tmp_path, ChannelConfig(name="echo", enabled=True))
+        starter = _Starter()
+        manager = _manager(tmp_path, starter)
+        manager._starter.start = _never_starts_after(starter, 1)  # type: ignore[method-assign]
+        await manager._start_enabled()
+        started = time.monotonic()
+        starter.procs[-1].die(1)
+        await _wait_for(lambda: _state(manager) == "down")
+        took = time.monotonic() - started
+        free.set()  # the other program lets go: the newest state reaches the file
+        await manager._ctx.part_health._state_file.saved()
+        await _wait_for(lambda: load_state(tmp_path).parts.get("echo", SimpleNamespace(state="")).state == "down")
+        manager._ctx.stop_event.set()
+        return took
+
+    try:
+        took = asyncio.run(scenario())
+    finally:
+        free.set()
+        holder.join(10)
+    assert took < 1.0, f"the restarts waited {took:.2f} s on the state file"  # before: several seconds
 
 
 def _never_starts_after(starter: _Starter, starts: int) -> Any:

@@ -2,6 +2,53 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.23 · build 25 - Thu, Dec 10, 2026, 6:57 PM
+
+### Core
+
+#### Added
+
+- The admin has a Background work page, under Configuration: every job the core keeps for later (reminders, memory saves, messages waiting to go out, app upgrades, knowledge imports, model downloads), with its stage, its steps and its runs. The owner can run a failed job again or clear it.
+- Preferences › Agent › Chat has "How long a message keeps trying" (10 hours by default): a message that can't go out is tried again, a minute later at first and up to an hour apart, until that time is over.
+- `hiro service install` on Linux and the Mac moves a core that ran as a person to its own account, once: it copies the data, checks the copy, keeps the old folder beside it, and goes back by itself if the core doesn't start.
+
+#### Changed
+
+- On Linux and the Mac the core runs under its own account, `hiro`. Its program belongs to root and its data is in its own home, so the core can't change what an administrator step runs. The person who installs it joins the `hiro` group and signs in again to use the `hiro` command.
+- Work that a restart interrupts goes on at the next start from the step it reached: a memory save, an app's upgrade, a knowledge import, a local model's download, a missed-messages notice. The owner is told once when a job gives up.
+- A message is kept with each way it goes out (the channel the person wrote on, the device app, WhatsApp), and each is sent again on its own. A WhatsApp sign-in or a device connecting sends what waits for it at once.
+- A house notice held for quiet hours survives a restart, and a newer notice about the same part replaces the older one still waiting.
+- A conversation's memory is saved once it has been quiet for its idle hours, instead of by an hourly sweep. A piece that fails three times is skipped, so the later ones are still remembered.
+- The Events page's Wake-ups tab moves to Background work.
+- `hiro uninstall`, `hiro teardown --purge` and `hiro workspaces remove --purge` remove the installed apps first. Their data is kept unless `--purge`.
+- `hiro channel enable` and `disable` start or stop the channel at once. A channel that fails to start stays off, and says why.
+- `hiro device revoke` and `hiro provider remove` exit 1 for a device or provider that doesn't exist.
+- Knowledge commands run through the running core, and an import is a job the command follows.
+- Pair again is refused while the app is connected, from the command line too.
+- Codex installs without running its package's install scripts.
+- The Windows service keeps its newest 3 releases.
+
+#### Removed
+
+- **Breaking:** `hiro service install --user` is gone on Linux and the Mac: the core always runs as its own account. Drop the option from any script that passes it.
+
+#### Fixed
+
+- A person's message is no longer lost when the database is busy: it is kept once the database answers, and a channel that couldn't hand it over sends it again.
+- A message whose save failed is answered once, instead of twice with two paid AI turns.
+- An app's message to someone with no WhatsApp number is no longer kept as said when nothing went out.
+- A stop before a missed-messages notice went out no longer loses the notice, and a second try never says it twice.
+- A channel that keeps crashing no longer holds the whole core for seconds on Windows while another program reads the state file.
+- On Windows the `hiro` command finds the installed service's core when the person has no workspace of their own, and a second workspace beside the service is refused.
+- Read commands such as `hiro status` work from another account, and say in words when a database is read-only.
+- `hiro status`, the admin's dashboard and its Workspaces page no longer create a workspace's folder by reading it.
+- A setting saved while the core is starting reaches it.
+- A wrong profile name or a bad preference is one sentence instead of a long validation dump.
+- A command run with the core stopped no longer warns "Domain event dropped".
+- Piped `hiro` output on Windows no longer fails on arrows and other non-ASCII characters.
+- On Windows an app's upgrade that goes back no longer leaves the new version running after a crash.
+- `hiro service install` on Linux restarts a core that is already running, so it runs the new release.
+
 ## Hiro League 0.3.22 · build 24 - Tue, Dec 8, 2026, 1:36 PM
 
 ### Core

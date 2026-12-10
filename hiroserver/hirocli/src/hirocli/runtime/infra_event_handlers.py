@@ -20,7 +20,7 @@ from hiro_commons.attestation import create_device_attestation
 from hiro_commons.log import Logger
 
 from hirocli.constants import DEVICE_ID_PREFIX, DEVICE_ID_SUFFIX_LENGTH
-from hirocli.domain.config import mark_connected, mark_disconnected
+from hirocli.domain.config import gateway_connected, gateway_disconnected
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME, MAX_WRONG_PAIRING_CODES
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.extensions import KIND_CHANNEL
@@ -280,11 +280,11 @@ class InfraEventHandlers:
 
     async def handle_gateway_connected(self, _extension_id: str, _event: str, data: dict[str, Any]) -> None:
         gateway_url = str(data.get("gateway_url") or self._ctx.config.gateway_url)
-        mark_connected(self._ctx.workspace_path, gateway_url)
+        self._ctx.state_file.change(gateway_connected(gateway_url))  # its one writer, off the loop
         await self.send_allowed_devices()
 
     async def handle_gateway_disconnected(self, _extension_id: str, _event: str, _data: dict[str, Any]) -> None:
-        mark_disconnected(self._ctx.workspace_path)
+        self._ctx.state_file.change(gateway_disconnected)
         self._ctx.device_links.clear()
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.clear_connected_devices()
