@@ -20,6 +20,7 @@ from hirocli.runtime import voice_for_extensions as voices
 from hirocli.runtime.request_handler import RequestRefused
 from hirocli.services import fakes
 from hirocli.services.ai_usage.store import hour_start, read_rows
+from hirocli.runtime.running_work import RunningWork
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def ctx(tmp_path: Path, monkeypatch) -> Any:
 
     monkeypatch.setattr(ai, "get_ask_runner", nobody)
     manager = SimpleNamespace(snapshot=lambda: {"x1": {"name": "home"}})
-    server = SimpleNamespace(extension_manager=manager, preferences=SimpleNamespace(current=WorkspacePreferences()))
+    server = SimpleNamespace(extension_manager=manager, running_work=RunningWork(), preferences=SimpleNamespace(current=WorkspacePreferences()))
     return SimpleNamespace(workspace_path=tmp_path, msg=SimpleNamespace(routing=SimpleNamespace(sender_id="x1")),
                            server_ctx=server)
 
@@ -112,3 +113,29 @@ def test_the_smallest_value_follows_refs_choices_and_limits():
                   "maybe": {"anyOf": [{"type": "null"}, {"type": "string"}]}, "on": {"type": "boolean"},
                   "name": {"type": ["string", "null"]}}}
     assert fakes.from_schema(schema) == {"items": [{"n": 3}, {"n": 3}], "maybe": None, "on": False, "name": "fake"}
+
+
+
+def test_while_the_core_stops_a_new_ask_or_voice_is_busy(board, ctx, monkeypatch):
+    """Ground B, phase 12: an app's ask runs as running now, named by what it is about; while the core stops a new one
+    is answered busy, which the kit asks again on."""
+    board({"ai": "fake", "voices": "fake"})
+    work = ctx.server_ctx.running_work
+    listed: list[Any] = []
+    stand_in = ai._fake_answer
+
+    async def answer_and_look(request: Any, rctx: Any) -> dict[str, Any]:
+        listed.extend((e.who, e.kind, e.what, e.name) for e in work.live())
+        return await stand_in(request, rctx)
+
+    monkeypatch.setattr(ai, "_fake_answer", answer_and_look)
+    asyncio.run(ai.handle_ai_ask({"use": "ask", "prompt": "Who is home?", "about": "the front door"}, ctx))
+    assert listed == [("home", "ai_ask", "AI ask for ask", "the front door")] and work.live() == []
+
+    work.begin_stopping()
+    with pytest.raises(RequestRefused) as refused:
+        asyncio.run(ai.handle_ai_ask({"use": "ask", "prompt": "Who is home?"}, ctx))
+    assert refused.value.code == "busy" and "restarting" in str(refused.value)
+    with pytest.raises(RequestRefused) as refused:
+        asyncio.run(voices.handle_voice_speak({"use": "announce", "text": "Dinner is ready"}, ctx))
+    assert refused.value.code == "busy"

@@ -43,6 +43,7 @@ from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import engine
 from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.tests.test_voice import _tone
+from hirocli.runtime.running_work import RunningWork
 
 DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
 
@@ -56,6 +57,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port),
         stop_event=asyncio.Event(),
+        running_work=RunningWork(),
         preferences=WorkspacePreferencesRuntime(workspace, initial=prefs),
         extension_manager=None,
     )

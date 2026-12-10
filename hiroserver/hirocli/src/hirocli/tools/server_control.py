@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -226,8 +227,17 @@ def _wait_through_ctrl_c(child: subprocess.Popen[bytes]) -> int:
             interrupted = True
 
 
-def stop_server(workspace_path: Path) -> tuple[bool, int | None]:
-    """Stop the server for a workspace.
+# Once no work runs (or the core no longer answers), the parts' own stop: Hiro's memory saves, the databases closed. A
+# core still there after this is stopped as a process.
+PARTS_STOP_S = 60.0
+
+# What a waiting stop is told while it waits: the live work still running (each a running-now entry)
+OnWait = Callable[[list[dict[str, Any]]], None]
+
+
+def stop_server(workspace_path: Path, mode: str = "wait", *, on_wait: OnWait | None = None) -> tuple[bool, int | None]:
+    """Stop the server for a workspace: ``wait`` lets its running work finish first (Ground B, phase 12: no limit of
+    its own, the work's own limits end it), ``now`` cuts it.
 
     Returns ``(was_running, pid)``.
     """
@@ -239,20 +249,45 @@ def stop_server(workspace_path: Path) -> tuple[bool, int | None]:
         return False, None
 
     config = load_config(workspace_path)
-    if graceful_http_stop(config.http_port, pid, workspace_path):
+    if graceful_http_stop(config.http_port, pid, workspace_path, mode=mode, on_wait=on_wait):
         return True, pid
 
     stopped = stop_process(workspace_path, PID_FILENAME)
     return stopped, pid
 
 
-def graceful_http_stop(http_port: int, pid: int, workspace_path: Path, timeout: float = 10.0) -> bool:
-    """POST /_shutdown to the server and wait for the process to exit.
+def live_work(workspace_path: Path) -> list[dict[str, Any]] | None:
+    """The live work running in the workspace's core now (Hiro's turns, the apps' asks), which a stop waits for; None
+    when the core doesn't answer. The jobs are left out: they run again after the start."""
+    import json
+    import urllib.request
 
-    Returns True if the process exited gracefully within the timeout.
+    from ..domain.workspace_server_client import control_headers
+    from ..runtime.running_work import JOB
+
+    config = load_config(workspace_path)
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{config.http_port}/status",
+                                     headers=control_headers(workspace_path))
+        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310 — 127.0.0.1
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 — not answering is an answer here
+        log.debug("The core's status wasn't read", http_port=config.http_port, error=str(exc))
+        return None
+    return [e for e in data.get("running_now") or [] if isinstance(e, dict) and e.get("kind") != JOB]
+
+
+def graceful_http_stop(http_port: int, pid: int, workspace_path: Path, *, mode: str = "wait",
+                       on_wait: OnWait | None = None) -> bool:
+    """POST /_shutdown to the server and wait for the process to exit: while its live work runs (told through
+    ``on_wait`` as it changes), then :data:`PARTS_STOP_S` for its parts. A fix (Ground B, phase 12): the process was
+    killed 10 s after the ask, whatever ran, which cut AI reviews and Hiro's memory saves.
+
+    Returns True if the process exited gracefully.
     Avoids Windows ``taskkill /F`` which bypasses signal handlers and
     orphans channel-plugin subprocesses.
     """
+    import json
     import time
     import urllib.request
 
@@ -261,19 +296,31 @@ def graceful_http_stop(http_port: int, pid: int, workspace_path: Path, timeout: 
     try:
         url = f"http://127.0.0.1:{http_port}/_shutdown"
         # The control port's token; a terminal that can't read it falls back to stopping the process, as before
-        req = urllib.request.Request(url, method="POST", data=b"", headers=control_headers(workspace_path))
+        headers = {**control_headers(workspace_path), "Content-Type": "application/json"}
+        req = urllib.request.Request(url, method="POST", data=json.dumps({"mode": mode}).encode(), headers=headers)
         urllib.request.urlopen(req, timeout=5)
     except Exception as exc:
         log.debug("Graceful shutdown request failed — the caller falls back to stopping the process", http_port=http_port, error=str(exc))
         return False
 
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    deadline: float | None = None
+    told: list[str] = []
+    while True:
         if not is_running(pid):
             remove_pid(workspace_path, PID_FILENAME)
             return True
+        if deadline is None:
+            live = live_work(workspace_path)
+            if not live:  # nothing runs, or the port has closed: the parts stop now
+                deadline = time.monotonic() + PARTS_STOP_S
+            elif [str(e.get("id")) for e in live] != told:
+                told = [str(e.get("id")) for e in live]
+                if on_wait is not None:
+                    on_wait(live)
+        elif time.monotonic() > deadline:
+            log.warning("⚠️ The core didn't end after its work: stopped as a process", pid=pid)
+            return False
         time.sleep(0.5)
-    return False
 
 
 # ---------------------------------------------------------------------------

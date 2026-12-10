@@ -20,6 +20,7 @@ from typing import Any
 from hiro_channel_sdk.constants import (
     METHOD_VOICE_PROFILES,
     METHOD_VOICE_SPEAK,
+    VOICE_ERROR_BUSY,
     VOICE_ERROR_FAILED,
     VOICE_ERROR_INVALID,
     VOICE_ERROR_NO_PROFILE,
@@ -32,7 +33,8 @@ from ..services.ai_ask.gate import Payer, spending
 from ..services.voice.engine import encode
 from ..services.voice.kit import MAX_CHARS, Speech
 from .ai_for_extensions import _caller_name, refuse_undeclared
-from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
+from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate, long_work
+from .running_work import VOICE
 
 log = Logger.get("VOICE")
 
@@ -46,6 +48,12 @@ async def handle_voice_speak(params: dict[str, Any], ctx: RequestContext) -> dic
     await refuse_undeclared(ctx, name, "voice_uses", use)  # Permissions phase 8
     if person_id and await asyncio.to_thread(get_person, ctx.workspace_path, person_id) is None:
         raise RequestRefused(VOICE_ERROR_INVALID, f"There's no person {person_id!r} in the family list.")
+    async with long_work(ctx, name, VOICE, f"voice for {use or profile_id}", busy=VOICE_ERROR_BUSY, name=label or None):
+        return await _speak(ctx, mode, name, text, use, profile_id, person_id, label)
+
+
+async def _speak(ctx: RequestContext, mode: str, name: str, text: str, use: str, profile_id: str, person_id: str,
+                 label: str) -> dict[str, Any]:
     if mode == "fake":
         # The stand-in (services/fakes.py): a soft tone as long as the words would take, encoded as a real clip is,
         # so players and voice notes work. No provider, nothing paid, not counted.

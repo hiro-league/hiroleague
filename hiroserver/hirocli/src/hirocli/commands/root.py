@@ -19,6 +19,40 @@ from ..domain.workspace import WorkspaceError
 
 log = Logger.get("CLI.SERVER")
 
+def _stop_mode(console: Console, workspace: str | None, *, wait: bool, now: bool) -> str:
+    """How a stop goes on past the server's running work (Ground B, phase 12): --now cuts it, --wait lets it finish;
+    with neither, a person at the terminal is shown what runs and asked, and anything else waits."""
+    import sys
+
+    from ..domain.workspace import resolve_workspace
+    from ..runtime.running_work import NOW, WAIT, describe
+    from ..tools.server_control import live_work
+
+    if now and wait:
+        raise typer.BadParameter("Choose --wait or --now, not both.")
+    if now:
+        return NOW
+    if wait or not sys.stdin.isatty():
+        return WAIT
+    entry, _ = resolve_workspace(workspace)
+    running = live_work(Path(entry.path))
+    if not running:
+        return WAIT
+    console.print("[bold]Running now in the server:[/bold]")
+    for e in running:
+        console.print(f"  • {describe(e)}")
+    answer = typer.prompt("Wait for it to finish, or stop it now? [wait/now]", default="wait")
+    return NOW if answer.strip().lower().startswith("n") else WAIT
+
+
+def _tell_waiting(console: Console, running: list[dict]) -> None:
+    """While a stop waits: what still runs."""
+    from ..runtime.running_work import describe
+
+    console.print("[dim]Waiting for: " + "; ".join(describe(e) for e in running)
+                  + " (Ctrl+C leaves it stopping; `hiro stop --now` cuts it)[/dim]")
+
+
 def register(app: typer.Typer, console: Console) -> None:
     """Register root-level commands on the provided app."""
 
@@ -106,14 +140,23 @@ def register(app: typer.Typer, console: Console) -> None:
             None, "--workspace", "-W",
             help="Workspace to stop (default: registry default).",
         ),
+        wait: bool = typer.Option(
+            False, "--wait",
+            help="With work running in the server (Hiro's answers, the apps' AI asks): let it finish first, without asking.",
+        ),
+        now: bool = typer.Option(
+            False, "--now",
+            help="With work running in the server: cut it and stop now.",
+        ),
     ) -> None:
-        """Stop the running Hiro server."""
-        log.info("hiro stop")
+        """Stop the running Hiro server: work running in it finishes first, or is cut with --now."""
+        log.info("hiro stop", wait=wait, now=now)
 
         from ..tools.server import StopTool
 
         try:
-            result = StopTool().execute(workspace=workspace)
+            mode = _stop_mode(console, workspace, wait=wait, now=now)
+            result = StopTool().execute(workspace=workspace, mode=mode, on_wait=lambda running: _tell_waiting(console, running))
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -144,15 +187,25 @@ def register(app: typer.Typer, console: Console) -> None:
             False, "--metrics",
             help="Enable system metrics collection for this run (not persisted).",
         ),
+        wait: bool = typer.Option(
+            False, "--wait",
+            help="With work running in the server (Hiro's answers, the apps' AI asks): let it finish first, without asking.",
+        ),
+        now: bool = typer.Option(
+            False, "--now",
+            help="With work running in the server: cut it and stop now.",
+        ),
     ) -> None:
-        """Gracefully restart the Hiro server (stop + start)."""
-        log.info("hiro restart", foreground=foreground, admin=admin, metrics=metrics)
+        """Gracefully restart the Hiro server (stop + start): work running in it finishes first, or is cut with --now."""
+        log.info("hiro restart", foreground=foreground, admin=admin, metrics=metrics, wait=wait, now=now)
 
         from ..tools.server import RestartTool
 
         try:
+            mode = _stop_mode(console, workspace, wait=wait, now=now)
             result = RestartTool().execute(
-                workspace=workspace, foreground=foreground, admin=admin, metrics=metrics,
+                workspace=workspace, foreground=foreground, admin=admin, metrics=metrics, mode=mode,
+                on_wait=lambda running: _tell_waiting(console, running),
             )
         except ValueError as exc:
             console.print(f"[red]{exc}[/red]")
@@ -228,6 +281,14 @@ def register(app: typer.Typer, console: Console) -> None:
             False, "--no-restart",
             help="Do not start the server again after a successful upgrade.",
         ),
+        wait: bool = typer.Option(
+            False, "--wait",
+            help="With work running in the server (Hiro's answers, the apps' AI asks): let it finish first, without asking.",
+        ),
+        now: bool = typer.Option(
+            False, "--now",
+            help="With work running in the server: cut it and stop now.",
+        ),
     ) -> None:
         """Upgrade Hiro League to the latest version on PyPI.
 
@@ -288,11 +349,18 @@ def register(app: typer.Typer, console: Console) -> None:
                 raise typer.Exit(1)
 
         # Step 2: actually execute.
+        try:
+            mode = _stop_mode(console, workspace, wait=wait, now=now) if plan.server_was_running and not no_stop else "wait"
+        except WorkspaceError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
         result = UpgradeTool().execute(
             workspace=workspace,
             dry_run=False,
             stop_server=not no_stop,
             restart_server=not no_restart,
+            mode=mode,
+            on_wait=lambda running: _tell_waiting(console, running),
         )
 
         if result.exit_code == 0:

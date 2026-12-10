@@ -30,6 +30,7 @@ from hirocli.runtime.agent_graph.history_repair import CUT_TOOL_RESULT
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
 from hirocli.runtime.outbound_sink import TAKEN
 from hirocli.runtime.speak import APP_MESSAGE, MISSED_NOTICE, REMINDER, REPLY, STARTED, Saying, speak
+from hirocli.runtime.running_work import RunningWork
 
 CHILD = "201112223334"
 
@@ -75,7 +76,7 @@ def _child(workspace: Path) -> tuple[str, int]:
 
 def _ctx(workspace: Path, channels: FakeChannels | None = None) -> SimpleNamespace:
     channels = channels or FakeChannels()
-    ctx = SimpleNamespace(workspace_path=workspace, agent_manager=FakeAgent(), extension_manager=channels,
+    ctx = SimpleNamespace(workspace_path=workspace, running_work=RunningWork(), agent_manager=FakeAgent(), extension_manager=channels,
                           preferences=SimpleNamespace(current=SimpleNamespace(chat=ChatPreferences())),
                           device_targeting=SimpleNamespace(for_conversation=lambda conversation: ["phone-1"]))
     ctx.send_lines = OutboundPipeline(ctx, channels)  # type: ignore[arg-type]
@@ -278,7 +279,7 @@ def test_at_start_every_past_copy_is_removed_and_a_cut_call_noted(workspace: Pat
             await compiled.ainvoke({"messages": [HumanMessage("q"), AIMessage("", tool_calls=[call])]},
                                    {"configurable": {"thread_id": am.turn_copy_id("m-1")}})
             await compiled.ainvoke({"messages": [HumanMessage("old")]}, {"configurable": {"thread_id": "1"}})
-            mgr = am.AgentManager(SimpleNamespace(workspace_path=workspace, preferences=None),
+            mgr = am.AgentManager(SimpleNamespace(workspace_path=workspace, running_work=RunningWork(), preferences=None),
                                   SimpleNamespace(enqueue_outbound=_no_frames))
             await mgr._remove_past_copies(saver)
             async with saver.conn.execute("SELECT count(*) FROM checkpoints") as c:

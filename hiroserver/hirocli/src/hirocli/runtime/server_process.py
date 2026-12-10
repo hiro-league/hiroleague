@@ -62,6 +62,7 @@ from hirocli.runtime.outbox import Outbox
 from hirocli.runtime.resource_changes_from_extensions import ResourceChangesFromExtensions
 from hirocli.runtime.request_handler import RequestHandler
 from hirocli.runtime.resource_change_broadcaster import ResourceChangeBroadcaster
+from hirocli.runtime.running_work import NOW, WAIT
 from hirocli.runtime.resource_versioning import ResourceVersionStore
 from hirocli.runtime.server_context import ServerContext
 from hirocli.runtime.service_watch import watch_service_wrapper
@@ -192,11 +193,29 @@ def _load_service_secrets() -> None:
     log.info("🔑 Service secrets loaded", path=path, count=len(names), names=sorted(names))
 
 
-def _register_signal_handlers(stop_event: asyncio.Event) -> None:
-    """Wire OS signals to trigger graceful shutdown."""
+# A service manager kills a core that hasn't ended this long after its stop signal (systemd's TimeoutStopSec, WinSW's
+# stoptimeout, launchd's ExitTimeOut); the parts' own stop needs the reserve (Hiro's memory saves, the databases closed),
+# so a signal from a service waits for the running work only the rest
+SERVICE_STOP_LIMIT_S = 60.0
+STOP_RESERVE_S = 25.0
+
+
+def _register_signal_handlers(ctx: ServerContext) -> None:
+    """Wire OS signals to a stop (Ground B, phase 12): the first waits for the running work (under a service, as long
+    as the service waits for the core), and refuses new long work meanwhile; a second cuts it now."""
+    service = bool(os.environ.get(ENV_SERVICE_MANAGER))
+
     def _on_signal(*_: object) -> None:
-        log.info("Shutdown signal received")
-        stop_event.set()
+        mode = NOW if ctx.running_work.stopping else WAIT
+        if mode == NOW:
+            log.info("Shutdown signal received again — stopping now")
+        elif ctx.running_work.live() and not service:
+            log.info("Shutdown signal received — the running work finishes first; press Ctrl+C again to stop now")
+        else:
+            log.info("Shutdown signal received")
+        deadline = SERVICE_STOP_LIMIT_S - STOP_RESERVE_S if service else None
+        ctx.loop.call_soon_threadsafe(
+            lambda: ctx.running_work.ask_stop(ctx.stop_event, mode, why="a stop signal", deadline_s=deadline))
 
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, _on_signal)
@@ -432,7 +451,7 @@ async def _main(
 
     part_notices = PartNotices(workspace_path, comm_manager.hub)
     ctx.part_health.on_turn(part_notices.tell)
-    scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED)
+    scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED, running_work=ctx.running_work)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
     scheduler.on_gave_up(part_notices.job_gave_up)
     reminder_keeper = ReminderKeeper(workspace_path, comm_manager.hub)
@@ -483,7 +502,7 @@ async def _main(
         log.error("❌ Gate: the review of what it holds couldn't be planned at start", exc_info=True)
     ctx.scheduler = scheduler
 
-    _register_signal_handlers(stop_event)
+    _register_signal_handlers(ctx)
 
     log.info(
         "Server ready — launching components",
@@ -536,6 +555,7 @@ async def _main(
         asyncio.gather(*(_logged_part(name, c, ctx) for name, c in coros), return_exceptions=True)
     )
 
+    ctx.ready = True
     await stop_event.wait()
     # Hiro's memory saves in progress get their time before the parts are cancelled (Ground B; every part's own stop
     # is phase 12's)

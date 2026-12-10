@@ -27,6 +27,7 @@ from hirocli.runtime import inbound_pipeline, missed_messages
 from hirocli.runtime.event_hub import CONVERSATION_TURN, EventHub
 from hirocli.runtime.inbound_pipeline import InboundPipeline
 from hirocli.runtime.missed_messages import MissedMessages, notice_words, within_window
+from hirocli.runtime.running_work import RunningWork
 
 
 @pytest.fixture
@@ -91,7 +92,7 @@ def _hub_to(run: Any) -> EventHub:
 
 def _receive(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> _Path:
     out = _Path(workspace.path)
-    ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
     pipeline = InboundPipeline(ctx, _hub_to(out.run), out.emit)  # type: ignore[arg-type]
 
     async def receive_all() -> None:
@@ -150,7 +151,7 @@ def _taken_in(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> tuple[list[b
     async def run(_msg: UnifiedMessage, *, inbound_pk: int | None) -> None:
         turns.append(inbound_pk)
 
-    ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
     pipeline = InboundPipeline(ctx, _hub_to(run), emit)  # type: ignore[arg-type]
 
     async def receive_all() -> list[bool]:
@@ -276,7 +277,7 @@ class _Agent:
     def __init__(self, workspace: SimpleNamespace, *, ready: bool = True) -> None:
         self.sent: list[UnifiedMessage] = []
         self.ran: list[str] = []
-        ctx = SimpleNamespace(workspace_path=workspace.path, preferences=None, stop_event=asyncio.Event(),
+        ctx = SimpleNamespace(workspace_path=workspace.path, preferences=None, stop_event=asyncio.Event(), running_work=RunningWork(),
                               device_names=SimpleNamespace(resolve=lambda d: d))
         self.manager = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=None, enqueue_outbound=self._send))
         self.manager._graph = object()
@@ -409,7 +410,7 @@ def test_the_sweep_leaves_turns_older_than_its_lookback(workspace) -> None:
         async def send(msg: UnifiedMessage) -> None:
             sent.append(msg)
 
-        ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+        ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
         later = utc_now() + missed_messages.SWEEP_LOOKBACK + timedelta(hours=1)
         missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
         await missed.sweep(later)

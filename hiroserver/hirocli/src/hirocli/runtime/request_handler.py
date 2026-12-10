@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -273,6 +274,41 @@ def gate(system: str, code: str, *, write: bool = True, fakes: bool = False) -> 
         return switchboard.check(system, write=write, fakes=fakes)
     except switchboard.Refused as exc:
         raise RequestRefused(code, str(exc)) from exc
+
+
+_APP_TITLES: dict[str, str] = {}
+
+
+async def _app_title(ctx: RequestContext, name: str) -> str:
+    """An app's title as its install names it ("CodeHiro"); an app the core didn't install goes by its name."""
+    if name not in _APP_TITLES:
+        from ..domain.installs import get_install
+
+        try:
+            install = await asyncio.to_thread(get_install, ctx.workspace_path, name)
+        except Exception:  # noqa: BLE001 — only a label: the app's name serves
+            log.debug("An app's title wasn't read — its name serves", app=name, exc_info=True)
+            install = None
+        _APP_TITLES[name] = install.title if install is not None and install.title else name
+    return _APP_TITLES[name]
+
+
+@asynccontextmanager
+async def long_work(ctx: RequestContext, app: str, kind: str, what: str, *, busy: str, name: str | None = None,
+                    limit_s: float | None = None) -> AsyncIterator[None]:
+    """An app's long ask, signed in as running now for as long as it runs (Ground B, phase 12). While the core stops a
+    new one is refused with the method's ``busy`` code, which the kit asks again on; one that belongs to work already
+    running (the same story: a turn that asked the app) still passes."""
+    from .running_work import Stopping
+
+    work = ctx.server_ctx.running_work
+    try:
+        work.admit()
+    except Stopping as exc:
+        log.info(f"⏹️ Refused while stopping — {app} · {what}", app=app)
+        raise RequestRefused(busy, str(exc)) from exc
+    with work.track(await _app_title(ctx, app), kind, what, name=name, limit_s=limit_s):
+        yield
 
 
 def device_asker(workspace_path: Any, device_id: str, right: DeviceRight) -> DeviceAsker:

@@ -26,9 +26,11 @@ message's writer (``tools/registry.py``'s ``port_policy``).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import time
-from typing import TYPE_CHECKING, Any
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -38,6 +40,7 @@ from hiro_commons.process import is_running, read_pid
 from pydantic import BaseModel
 
 from ..domain import control_token
+from .running_work import WAIT
 from ..domain.config import load_state
 from ..domain.workspace_server_client import error_name, is_expected
 from ..domain.character import (
@@ -87,20 +90,22 @@ def _ctx(request: Request) -> ServerContext:
     return ctx
 
 
-def request_shutdown() -> None:
-    """Trigger graceful shutdown with a short delay so HTTP responses can flush."""
+def request_shutdown(mode: str = WAIT, *, why: str = "asked") -> None:
+    """Ask the core to stop (Ground B, phase 12): with ``wait`` the live work finishes first and new long work is
+    refused meanwhile; ``now`` cuts it. A short delay first, so the answer to the ask flushes."""
     ctx = app.state.ctx
     if ctx is not None:
-        ctx.loop.call_soon_threadsafe(lambda: ctx.loop.call_later(0.5, ctx.stop_event.set))
+        ctx.loop.call_soon_threadsafe(
+            lambda: ctx.loop.call_later(0.5, lambda: ctx.running_work.ask_stop(ctx.stop_event, mode, why=why)))
 
 
-def request_restart(admin: bool = False) -> None:
+def request_restart(admin: bool = False, mode: str = WAIT, *, why: str = "a restart") -> None:
     """Trigger restart: graceful shutdown + respawn on exit."""
     ctx = app.state.ctx
     if ctx is not None:
         ctx.restart_requested = True
         ctx.restart_admin = admin
-    request_shutdown()
+    request_shutdown(mode, why=why)
 
 
 @app.get("/status")
@@ -117,6 +122,11 @@ async def get_status(request: Request) -> JSONResponse:
             "gateway_url": state.gateway_url,
             # Each part that can stop on its own, and its health (runtime/part_health.py)
             "parts": ctx.part_health.snapshot(),
+            # Ground B, phase 12: started (every part launched), stopping, and the work running now (a stop waits for
+            # the live work; the jobs are listed, and run again after the start)
+            "ready": ctx.ready and not ctx.running_work.stopping,
+            "stopping": ctx.running_work.stopping,
+            "running_now": [e.to_dict() for e in ctx.running_work.entries()],
         }
     )
 
@@ -257,24 +267,37 @@ async def put_package(request: Request, file: str, package: str = "") -> JSONRes
     return JSONResponse({"package": package_id})
 
 
-class _RestartBody(BaseModel):
+class _StopBody(BaseModel):
+    # wait: the live work finishes first; now: it is cut (Ground B, phase 12)
+    mode: Literal["wait", "now"] = WAIT
+
+
+class _RestartBody(_StopBody):
     admin: bool = False
 
 
+def _stopping(ctx: ServerContext, status: str, mode: str) -> JSONResponse:
+    """The answer to a stop: what it waits for (or cuts), at once."""
+    return JSONResponse({"status": status, "mode": mode, "running_now": [e.to_dict() for e in ctx.running_work.live()]})
+
+
 @app.post("/_shutdown")
-async def shutdown_server(request: Request) -> JSONResponse:
-    if request.app.state.ctx is None:
+async def shutdown_server(request: Request, body: _StopBody | None = None) -> JSONResponse:
+    ctx = request.app.state.ctx
+    if ctx is None:
         raise HTTPException(status_code=503, detail="Server not initialized")
-    request_shutdown()
-    return JSONResponse({"status": "shutting_down"})
+    mode = body.mode if body is not None else WAIT
+    request_shutdown(mode, why="asked on the control port")
+    return _stopping(ctx, "shutting_down", mode)
 
 
 @app.post("/_restart")
 async def restart_server(body: _RestartBody, request: Request) -> JSONResponse:
-    if request.app.state.ctx is None:
+    ctx = request.app.state.ctx
+    if ctx is None:
         raise HTTPException(status_code=503, detail="Server not initialized")
-    request_restart(admin=body.admin)
-    return JSONResponse({"status": "restarting"})
+    request_restart(admin=body.admin, mode=body.mode)
+    return _stopping(ctx, "restarting", body.mode)
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +358,16 @@ async def configure_metrics(body: _MetricsConfigureBody, request: Request) -> JS
 # ---------------------------------------------------------------------------
 
 
+class CoreServer(uvicorn.Server):
+    """uvicorn's server, without its own signal handlers. A fix (Ground B, phase 12): uvicorn took SIGTERM and Ctrl+C
+    while it served and closed the port at once, so a stop that waits for running work had no port to show it on, or
+    to be told "now". The core's handlers decide a stop (runtime/server_process.py)."""
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+
 async def run_http_server(ctx: ServerContext) -> None:
     """Start uvicorn and shut it down when stop_event is set."""
     uv_config = uvicorn.Config(
@@ -344,7 +377,7 @@ async def run_http_server(ctx: ServerContext) -> None:
         log_level="warning",
         loop="none",
     )
-    server = uvicorn.Server(uv_config)
+    server = CoreServer(uv_config)
 
     serve_task = asyncio.create_task(server.serve())
     stop_task = asyncio.create_task(ctx.stop_event.wait())

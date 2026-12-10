@@ -23,6 +23,7 @@ from hirocli.domain.pairing import get_device_name
 from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.part_health import PartHealth
+from hirocli.runtime.running_work import RunningWork
 from hirocli.runtime.state_file import StateFile
 from hirocli.runtime.preference_reactor import PreferenceReactor
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime, register_live_preferences
@@ -118,6 +119,11 @@ class ServerContext:
     state_file: StateFile = field(init=False)
     part_health: PartHealth = field(init=False)
 
+    # Ground B, phase 12: the live long work running now, and whether the core is stopping (runtime/running_work.py);
+    # ready once every part is launched
+    running_work: RunningWork = field(init=False)
+    ready: bool = field(default=False, init=False)
+
     # Mutable restart state — set by /_restart endpoint, read by shutdown handler.
     restart_requested: bool = field(default=False, init=False)
     restart_admin: bool = field(default=False, init=False)
@@ -131,6 +137,7 @@ class ServerContext:
         # The state file `hiro status` reads: its one writer, off the loop (runtime/state_file.py)
         self.state_file = StateFile(self.workspace_path)
         self.part_health = PartHealth(self.workspace_path, self.state_file)
+        self.running_work = RunningWork()
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
         # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it
         self.preferences.follow_saves()

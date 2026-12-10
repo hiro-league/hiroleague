@@ -37,6 +37,7 @@ from hirocli.runtime.request_handler import (
     RequestRefused,
 )
 from hirocli.runtime.request_methods import DEVICE_RIGHTS, handle_channels_list, handle_messages_history
+from hirocli.runtime.running_work import RunningWork
 
 # The locked map: Adult and Kid talk, and see their own conversations
 _ADULT = ["assistant.talk", "conversations.see:own", "conversations.change:own", "memories.see:own"]
@@ -100,7 +101,7 @@ class _Run:
 
 
 def _ctx(path: Path) -> SimpleNamespace:
-    return SimpleNamespace(workspace_path=path, device_names=SimpleNamespace(resolve=lambda device_id: device_id))
+    return SimpleNamespace(workspace_path=path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda device_id: device_id))
 
 
 def _hub_to(run: Any) -> EventHub:
@@ -293,7 +294,7 @@ def test_the_turns_story_is_titled_with_its_person(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(am.story, "named", lambda name, title="", **_: named.append((name, title)))
     manager = am.AgentManager.__new__(am.AgentManager)
     manager._graph = object()
-    manager._ctx = SimpleNamespace(workspace_path=Path("."))
+    manager._ctx = SimpleNamespace(workspace_path=Path("."), running_work=RunningWork())
 
     async def inner(_msg: UnifiedMessage, **_: Any) -> None:
         pass

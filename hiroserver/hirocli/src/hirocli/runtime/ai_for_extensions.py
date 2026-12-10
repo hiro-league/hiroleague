@@ -25,6 +25,7 @@ from typing import Any
 from datetime import UTC, datetime, timedelta
 
 from hiro_channel_sdk.constants import (
+    AI_ERROR_BUSY,
     AI_ERROR_FAILED,
     AI_ERROR_INVALID,
     METHOD_AI_ASK,
@@ -49,7 +50,8 @@ from ..services.ai_ask.runner import AskAnswer, AskRequest
 from ..services.ai_ask.gate import count_async
 from ..services.ai_usage import BILLINGS, UsageCall, read_rows
 from ..services.plans import ops as plan_ops
-from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate
+from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused, gate, long_work
+from .running_work import AI_ASK
 
 log = Logger.get("AI.ASK")
 
@@ -129,19 +131,35 @@ async def handle_ai_ask(params: dict[str, Any], ctx: RequestContext) -> dict[str
         raise RequestRefused(AI_ERROR_INVALID, "use is required (one of the extension's declared uses).")
     await refuse_undeclared(ctx, name, "uses", use.strip())
     use_key = f"{name}:{use.strip()}"
-    try:
-        request = ask_request_from_params(params, use_key=use_key, who=name)
-        if mode == FAKE:  # the stand-in answers: no profile, no provider, nothing paid
-            return await _fake_answer(request, ctx)
-        if request.folder:
-            request = replace(request, folder=str(await _checked_folder(request.folder, name, use.strip(), ctx)))
-        # Phase 7b: a person the core doesn't know would file the ask's usage under nobody.
-        if request.person_id and await asyncio.to_thread(get_person, ctx.workspace_path, request.person_id) is None:
-            raise AskError(AI_ERROR_INVALID, f"There's no person {request.person_id!r} in the family list.")
-        answer = await get_ask_runner(ctx.workspace_path).ask(request, prefs=ctx.server_ctx.preferences.current)
-    except AskError as exc:
-        raise RequestRefused(exc.code, exc.message) from exc
-    return answer.to_dict()
+    async with long_work(ctx, name, AI_ASK, f"AI ask for {use.strip()}", busy=AI_ERROR_BUSY, name=_about(params),
+                         limit_s=_limit(params)):
+        try:
+            request = ask_request_from_params(params, use_key=use_key, who=name)
+            if mode == FAKE:  # the stand-in answers: no profile, no provider, nothing paid
+                return await _fake_answer(request, ctx)
+            if request.folder:
+                request = replace(request, folder=str(await _checked_folder(request.folder, name, use.strip(), ctx)))
+            # Phase 7b: a person the core doesn't know would file the ask's usage under nobody.
+            if request.person_id and await asyncio.to_thread(get_person, ctx.workspace_path, request.person_id) is None:
+                raise AskError(AI_ERROR_INVALID, f"There's no person {request.person_id!r} in the family list.")
+            answer = await get_ask_runner(ctx.workspace_path).ask(request, prefs=ctx.server_ctx.preferences.current)
+        except AskError as exc:
+            raise RequestRefused(exc.code, exc.message) from exc
+        return answer.to_dict()
+
+
+def _about(params: dict[str, Any]) -> str | None:
+    """What the ask is about, as the stop shows it ("commit 3f2a1c"): the app's ``about``, else its usage label."""
+    for key in ("about", "label"):
+        value = params.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:120]
+    return None
+
+
+def _limit(params: dict[str, Any]) -> float | None:
+    value = params.get("timeout")
+    return float(value) if isinstance(value, int | float) and value > 0 else None
 
 
 async def handle_ai_chat(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
@@ -151,14 +169,16 @@ async def handle_ai_chat(params: dict[str, Any], ctx: RequestContext) -> dict[st
     if not isinstance(use, str) or not use.strip():
         raise RequestRefused(AI_ERROR_INVALID, "use is required (one of the extension's declared uses).")
     await refuse_undeclared(ctx, name, "uses", use.strip())
-    try:
-        request = chat_request_from_params(params, use_key=f"{name}:{use.strip()}", who=name)
-        if mode == FAKE:
-            return await _fake_answer(request, ctx)
-        answer = await get_ask_runner(ctx.workspace_path).ask(request, prefs=ctx.server_ctx.preferences.current)
-    except AskError as exc:
-        raise RequestRefused(exc.code, exc.message) from exc
-    return answer.to_dict()
+    async with long_work(ctx, name, AI_ASK, f"AI chat for {use.strip()}", busy=AI_ERROR_BUSY, name=_about(params),
+                         limit_s=_limit(params)):
+        try:
+            request = chat_request_from_params(params, use_key=f"{name}:{use.strip()}", who=name)
+            if mode == FAKE:
+                return await _fake_answer(request, ctx)
+            answer = await get_ask_runner(ctx.workspace_path).ask(request, prefs=ctx.server_ctx.preferences.current)
+        except AskError as exc:
+            raise RequestRefused(exc.code, exc.message) from exc
+        return answer.to_dict()
 
 
 async def handle_ai_profiles(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:

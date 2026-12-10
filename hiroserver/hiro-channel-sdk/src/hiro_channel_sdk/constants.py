@@ -308,6 +308,7 @@ METHOD_VOICE_PROFILES: str = "voice.profiles"
 VOICE_ERROR_NO_PROFILE: str = "no_profile"  # no profile given and none picked for the use
 VOICE_ERROR_INVALID: str = "invalid"        # the request itself is wrong (no text, too long, unknown person)
 VOICE_ERROR_FAILED: str = "failed"          # the provider failed (the message says why)
+VOICE_ERROR_BUSY: str = "busy"              # the core is stopping: asked again shortly (Ground B, phase 12)
 
 # Phase 8: one sign-in (docs/phase8-one-sign-in-design.md in hiroleague). An extension's site sends a signed-out
 # browser to the core's sign-in page (<admin>/sign-in?for=<extension name>&next=<path>); the core sends it back to

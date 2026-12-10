@@ -41,6 +41,7 @@ from hirocli.runtime.tests.graph_fakes import (
     make_inbound_envelope,
     run_graph,
 )
+from hirocli.runtime.running_work import RunningWork
 from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text, ai_tool_call
 
 
@@ -207,7 +208,8 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     prefs.chat.max_tool_rounds = 5
     subscriber = FakeSubscriber()
     ctx = SimpleNamespace(
-        workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda device_id: device_id)
+        workspace_path=tmp_path, running_work=RunningWork(), preferences=None,
+        device_names=SimpleNamespace(resolve=lambda device_id: device_id),
     )
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber, enqueue_outbound=_dropped))
     mgr._graph = graph
@@ -462,7 +464,7 @@ async def test_a_turn_cut_during_a_tool_call_leaves_the_next_turn_whole(tmp_path
 
 def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT")
-    ctx = SimpleNamespace(workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=tmp_path, running_work=RunningWork(), preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=FakeSubscriber(), enqueue_outbound=_dropped))
     limit_ms = 120_000
     mgr._warn_if_slow(_inbound(), "Owner", int(limit_ms * am.SLOW_REPLY_SHARE) - 1, 120)

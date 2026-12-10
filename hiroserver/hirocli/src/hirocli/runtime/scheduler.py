@@ -43,6 +43,7 @@ from ..domain import mind_records, wake_ups
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from ..domain.jobs_view import JobDetails, PartTerms, no_details
 from ..domain.wake_ups import Job
+from .running_work import CORE, JOB, Entry, RunningWork
 
 log = Logger.get("SCHEDULER")
 
@@ -130,15 +131,21 @@ class Registration:
 class Scheduler:
     """The runner over one workspace's job table."""
 
-    def __init__(self, workspace_path: Path, stop_event: asyncio.Event, *, started: datetime | None = None) -> None:
+    def __init__(self, workspace_path: Path, stop_event: asyncio.Event, *, started: datetime | None = None,
+                 running_work: RunningWork | None = None) -> None:
         self._workspace_path = workspace_path
         self._stop = stop_event
+        # Ground B, phase 12: while the core stops no job starts, and the running ones are listed as running now
+        self._work = running_work
+        if running_work is not None:
+            running_work.read_jobs(self.running_now)
         # When this process started: a job marked running from before was cut off by a stop; one marked since is
         # work held in this process (an upgrade the admin started before the runner ran)
         self._started = started or utc_now()
         self._parts: dict[str, Registration] = {}
         self._poked = asyncio.Event()
         self._running: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._running_jobs: dict[tuple[str, str], tuple[Job, datetime]] = {}
         # The jobs whose handler has ended: a stop lets each finish its ending (its run kept, the table, the warning,
         # the owner told), and cancels only the jobs still in their handler
         self._ending: set[tuple[str, str]] = set()
@@ -165,6 +172,16 @@ class Scheduler:
     def on_gave_up(self, tell: GaveUp) -> None:
         """How the owner is told that a job of a part that asked for it has no tries left."""
         self._gave_up = tell
+
+    def running_now(self) -> list[Entry]:
+        """The jobs running now, as the stop lists them (it doesn't wait for them: each runs again after the start)."""
+        out = []
+        for (part, purpose), (job, since) in list(self._running_jobs.items()):
+            registration = self._parts.get(part)
+            out.append(Entry(id=f"job:{part}:{purpose}", who=CORE, kind=JOB,
+                             what=registration.label if registration else part, name=job.what or None,
+                             since=since.isoformat().replace("+00:00", "Z"), limit_s=None, story=None))
+        return out
 
     def is_running(self, part: str, purpose: str) -> bool:
         return (part, purpose) in self._running
@@ -228,6 +245,8 @@ class Scheduler:
         """Start each job whose time has come (one not already running, of a part that is registered); answer how long
         to sleep before the next one."""
         now = utc_now()
+        if self._work is not None and self._work.stopping:
+            return CLOCK_CHECK  # the core stops: the jobs due run after the next start
         for job in await asyncio.to_thread(wake_ups.due, self._workspace_path, now):
             key = (job.part, job.purpose)
             if key in self._running:
@@ -240,6 +259,7 @@ class Scheduler:
                                 part=job.part, purpose=job.purpose)
                 continue
             self._running[key] = tasks.keep(self._run_one(job, registration), name=f"job {job.part}")
+            self._running_jobs[key] = (job, now)
         # The earliest time still ahead: those already due are running (each pokes when it ends), or have no part
         following = await asyncio.to_thread(wake_ups.next_after, self._workspace_path, now)
         if following is None:
@@ -288,6 +308,7 @@ class Scheduler:
                 await asyncio.to_thread(self._done, job)
         finally:
             self._running.pop(key, None)
+            self._running_jobs.pop(key, None)
             self._ending.discard(key)
             self.poke()
 

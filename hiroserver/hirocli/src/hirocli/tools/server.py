@@ -318,19 +318,34 @@ class StartTool(Tool):
         )
 
 
+def _mode(mode: str | None) -> str:
+    """A stop's mode: wait (the default) or now (Ground B, phase 12)."""
+    from ..runtime.running_work import MODES, WAIT
+
+    value = (mode or WAIT).strip().lower()
+    if value not in MODES:
+        raise ValueError(f"A stop waits for the running work (wait) or cuts it (now), not {mode!r}.")
+    return value
+
+
 class StopTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "stop"
     description = "Stop the running Hiro server for a workspace"
     params = {
         "workspace": ToolParam(str, "Workspace name or id to stop", required=False),
+        "mode": ToolParam(
+            str,
+            "With work running: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
-    def execute(self, workspace: str | None = None) -> StopResult:
+    def execute(self, workspace: str | None = None, mode: str = "wait", on_wait: ctrl.OnWait | None = None) -> StopResult:
         entry, _, workspace_path = ctrl.resolve_or_create(workspace)
         # Report what actually happened — stop_server identity-checks the pid, so a stale/recycled
         # pid file yields was_running=False ("not running") instead of a false "Server stopped".
-        was_running, pid = ctrl.stop_server(workspace_path)
+        was_running, pid = ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
         return StopResult(workspace=entry.name, was_running=was_running, pid=pid)
 
 
@@ -355,6 +370,11 @@ class RestartTool(Tool):
             "Enable system metrics collection for this run",
             required=False,
         ),
+        "mode": ToolParam(
+            str,
+            "With work running: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
     def execute(
@@ -365,6 +385,8 @@ class RestartTool(Tool):
         # (CLI: --no-admin) for headless runs.
         admin: bool = True,
         metrics: bool = False,
+        mode: str = "wait",
+        on_wait: ctrl.OnWait | None = None,
     ) -> RestartResult:
         entry, _, workspace_path = ctrl.resolve_or_create(workspace)
 
@@ -382,7 +404,7 @@ class RestartTool(Tool):
             if os.getpid() == pid:
                 from hirocli.runtime.http_server import request_restart
 
-                request_restart(admin=admin)
+                request_restart(admin=admin, mode=_mode(mode))
                 return RestartResult(
                     workspace=entry.name,
                     workspace_path=str(workspace_path),
@@ -394,7 +416,7 @@ class RestartTool(Tool):
                     admin_port=config.admin_port if admin else None,
                 )
 
-            ctrl.stop_server(workspace_path)
+            ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
 
         ctrl.start_server(
             workspace_path, config,
@@ -664,6 +686,11 @@ class UpgradeTool(Tool):
             "running before (default: true)",
             required=False,
         ),
+        "mode": ToolParam(
+            str,
+            "With work running in the server: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
     def execute(
@@ -672,6 +699,8 @@ class UpgradeTool(Tool):
         dry_run: bool = False,
         stop_server: bool = True,
         restart_server: bool = True,
+        mode: str = "wait",
+        on_wait: ctrl.OnWait | None = None,
     ) -> UpgradeResult:
         log = Logger.get("TOOLS.UPGRADE")
 
@@ -738,7 +767,7 @@ class UpgradeTool(Tool):
                 workspace=server_workspace,
                 pid=server_pid,
             )
-            ctrl.stop_server(workspace_path)
+            ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
 
         log.info(
             "⬆️ Running upgrade — HiroServer · upgrade",
