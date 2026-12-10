@@ -407,6 +407,28 @@ Test-Check 'after it' 20 {{ $true }} | Out-Null
     assert rows[0][4] == rows[2][4] == "ended at its time limit (3 s)"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_defender_is_quiet_only_after_a_whole_window_of_the_same_process_and_versions_at_low_use(tmp_path) -> None:
+    # Samples: seconds since the wait began, MsMpEng's processor seconds, its process id, its versions
+    cases = {
+        "idle a whole window": ("@(@(0,100,1,'a'), @(30,101,1,'a'), @(65,102,1,'a'))", True),
+        "busy": ("@(@(0,100,1,'a'), @(30,120,1,'a'), @(65,140,1,'a'))", False),
+        "not a whole window yet": ("@(@(0,100,1,'a'), @(30,100,1,'a'))", False),
+        "restarted inside the window (a new platform)": ("@(@(0,100,1,'a'), @(30,0,2,'a'), @(65,1,2,'a'))", False),
+        "updated inside the window": ("@(@(0,100,1,'a'), @(30,100,1,'b'), @(65,100,1,'b'))", False),
+        "busy, then idle a whole window": ("@(@(0,0,1,'a'), @(10,50,1,'a'), @(40,51,1,'a'), @(75,52,1,'a'))", True),
+        "one sample": ("@(,@(0,100,1,'a'))", False),
+    }
+    script = f"""$Results = '{tmp_path}'
+. '{fresh.HERE / "steps.ps1"}'
+function Read-Samples($rows) {{ @($rows | ForEach-Object {{ [pscustomobject]@{{ At = $_[0]; Cpu = $_[1]; Id = $_[2]; Versions = $_[3] }} }}) }}
+""" + "".join(f"'{name}=' + (Test-DefenderQuiet (Read-Samples {rows}) 60 0.1)\n" for name, (rows, _) in cases.items())
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-"], input=script,
+                         check=True, capture_output=True, text=True, timeout=60)
+    said = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    assert said == {name: str(want) for name, (_, want) in cases.items()}
+
+
 def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_tag() -> None:
     # A deploy tags its release (v0.3.0) without publishing it to PyPI: the upgrade area installs from PyPI
     tags = ["v0.3.0", "v0.2.0", "v0.1.3"]
