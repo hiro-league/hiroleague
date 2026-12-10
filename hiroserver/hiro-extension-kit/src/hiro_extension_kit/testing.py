@@ -304,6 +304,9 @@ class FakeCore:
 
     def __init__(self) -> None:
         self.connected = True
+        # The SDK's `answered`: True, the core welcomed the app before, so a link down is a restart that an ask waits
+        # through (the kit's asking.py); a test of a restart sets it
+        self.answered = False
         self.asked: list[tuple[str, dict[str, Any]]] = []
         self.timeouts: list[float] = []
         self.answers: dict[str, Any] = {}

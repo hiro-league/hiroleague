@@ -165,12 +165,15 @@ class ExtensionInfo(BaseModel):
 
 
 class ExtensionRequestError(Exception):
-    """A request was answered with an error, timed out, or couldn't be sent."""
+    """A request was answered with an error, timed out, or couldn't be sent. ``sent``: a request that failed on a
+    dropped link had gone out, and the core may have done part of it (Ground B, phase 12: one that never went out may be
+    sent again)."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, sent: bool = False) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
+        self.sent = sent
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +410,9 @@ class ExtensionClient:
         self._status = STATUS_STOPPED
         self._detail: dict[str, Any] = {}
         self._core: dict[str, Any] = {}
+        # Whether this core has welcomed the extension since its address or pairing last changed: a link down after
+        # that is the core restarting, not an extension never set up (Ground B, phase 12)
+        self._answered = False
 
     # -- what the extension sets up ------------------------------------------
 
@@ -453,23 +459,31 @@ class ExtensionClient:
     def connected(self) -> bool:
         return self._status == STATUS_CONNECTED and self._ws is not None
 
+    @property
+    def answered(self) -> bool:
+        """The core has welcomed the extension at this address and pairing (it may be restarting now)."""
+        return self._answered
+
     # -- control ---------------------------------------------------------------
 
     def set_url(self, url: str) -> None:
         """Point at another core address; reconnects there."""
         self._url = url.strip()
+        self._answered = False
         self._drop_connection()
 
     def pair(self, code: str) -> None:
         """Pair with a code from the core's admin. Replaces any earlier pairing."""
         self._credentials.forget()  # a fresh key for the new pairing
         self._pairing_code = code.strip()
+        self._answered = False
         self._drop_connection()
 
     def forget(self) -> None:
         """Unpair on this side: drop the key and id, disconnect."""
         self._credentials.forget()
         self._pairing_code = None
+        self._answered = False
         self._drop_connection()
 
     async def stop(self) -> None:
@@ -544,12 +558,15 @@ class ExtensionClient:
         fut: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[msg.request_id or ""] = fut
         try:
-            await ws.send(msg.model_dump_json())
+            try:
+                await ws.send(msg.model_dump_json())
+            except ConnectionClosed as exc:  # never went out
+                raise ExtensionRequestError("not_connected", "connection closed") from exc
             return await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError as exc:
             raise ExtensionRequestError("timeout", f"no answer to {method} in {timeout:.0f}s") from exc
         except ConnectionClosed as exc:
-            raise ExtensionRequestError("not_connected", "connection closed") from exc
+            raise ExtensionRequestError("not_connected", "connection closed", sent=True) from exc
         finally:
             self._pending.pop(msg.request_id or "", None)
 
@@ -620,6 +637,8 @@ class ExtensionClient:
 
     async def _set_status(self, status: str, detail: dict[str, Any]) -> None:
         self._status = status
+        if status == STATUS_CONNECTED:
+            self._answered = True
         self._detail = detail
         if self._on_status is None:
             return
@@ -719,8 +738,8 @@ class ExtensionClient:
             finally:
                 self._ws = None
                 for fut in self._pending.values():
-                    if not fut.done():
-                        fut.set_exception(ExtensionRequestError("not_connected", "connection closed"))
+                    if not fut.done():  # sent, and dropped while it ran
+                        fut.set_exception(ExtensionRequestError("not_connected", "connection closed", sent=True))
             return True
 
     async def _recv_json(self, ws: Any) -> dict[str, Any]:

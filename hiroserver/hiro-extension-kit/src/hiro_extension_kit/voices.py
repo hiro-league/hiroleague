@@ -38,7 +38,8 @@ from sqlmodel import Session
 from . import identity, settings
 from . import calls
 from .db import engine, run_db
-from .errors import Invalid, OutsideError, Unavailable, failed, refusal
+from .asking import CUT, ask_core, reachable
+from .errors import Busy, Invalid, OutsideError, Unavailable, failed, refusal
 from hiro_channel_sdk.workers import Worker
 from .extension import ext
 from .hiroleague import as_person, link
@@ -233,6 +234,10 @@ def _refused(exc: ExtensionRequestError) -> Exception:
         return refused
     if exc.code == "not_connected":
         return Unavailable(f"Not said: {_no_core()}")
+    if exc.code == "busy":  # the core restarts, past the ask's time (Ground B, phase 12)
+        return Busy(f"Not said: {exc.message}")
+    if exc.code == CUT:
+        return VoiceError(f"Not said: {exc.message}")
     if exc.code == "no_profile":
         return Invalid(f"No voice: {exc.message}")
     if exc.code == "invalid":
@@ -244,8 +249,9 @@ def _refused(exc: ExtensionRequestError) -> Exception:
 
 async def speak(profile_id: str | None, text: str, *, label: str = "") -> Spoken:
     """Say `text` with a profile of the core's (None or "": its voice use's default). Raises Unavailable without the
-    core, Invalid when it refuses (no voice picked, too long), VoiceError when it failed."""
-    if not link.client.connected:
+    core, Invalid when it refuses (no voice picked, too long), VoiceError when it failed. While the core restarts it is
+    asked again by itself within its time; past it, Busy."""
+    if not reachable(link.client):
         raise Unavailable(f"Not said: {_no_core()}")
     await run_db(_load)
     use = _voice_use()
@@ -258,7 +264,7 @@ async def speak(profile_id: str | None, text: str, *, label: str = "") -> Spoken
         params["label"] = label.strip()[:80]
     started = calls.start()
     try:
-        answer = await link.client.request(METHOD_VOICE_SPEAK, params, timeout=SPEAK_TIMEOUT)
+        answer = await ask_core(link.client, METHOD_VOICE_SPEAK, params, timeout=SPEAK_TIMEOUT, waits=True)
     except ExtensionRequestError as exc:
         raise _refused(exc) from exc
     calls.done(log, f"HiroLeague: {METHOD_VOICE_SPEAK}", started, timeout=SPEAK_TIMEOUT, paid=True)
