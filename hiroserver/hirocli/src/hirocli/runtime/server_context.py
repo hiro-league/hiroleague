@@ -123,6 +123,9 @@ class ServerContext:
     # ready once every part is launched
     running_work: RunningWork = field(init=False)
     ready: bool = field(default=False, init=False)
+    # When a service's stop must be over (the loop's clock), set by its stop signal: the memory saves and the parts'
+    # stop share what is left of it (Ground B, phase 12); None when nothing waits on the core
+    stop_by: float | None = field(default=None, init=False)
 
     # Mutable restart state — set by /_restart endpoint, read by shutdown handler.
     restart_requested: bool = field(default=False, init=False)

@@ -18,6 +18,7 @@ from hiro_commons.timestamps import utc_now
 from .base import Tool, ToolParam
 
 if TYPE_CHECKING:
+    from ..runtime.running_work import RunningWork
     from ..runtime.scheduler import Scheduler
 
 _WORKSPACE = ToolParam(str, "Workspace name (default: registry default)", required=False)
@@ -42,10 +43,24 @@ def _resolve(workspace: str | None, workspace_path: Path | None) -> Path:
     return Path(entry.path)
 
 
+def running_now(workspace_path: Path, running_work: RunningWork | None = None) -> list[dict[str, Any]]:
+    """The live work running in a core now (Hiro's turns, the apps' asks: who, what kind, its name, since when), which
+    a stop waits for (Ground B, phase 12). ``running_work`` is the core's own, given by the core that asks; another
+    workspace's core is asked through its control port. Empty when that core doesn't run or doesn't answer. The jobs
+    are left out: the Background work page lists them, and they run again after a start."""
+    if running_work is not None:
+        return [e.to_dict() for e in running_work.live()]
+    from .server_control import live_work
+
+    return live_work(workspace_path) or []
+
+
 @dataclass
 class JobsResult:
     # The table's jobs, the earliest first, then the jobs that ended lately; each with its times, terms and runs
     jobs: list[dict[str, Any]] = field(default_factory=list)
+    # The live work running now, beside the jobs (running_now)
+    running_now: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -66,7 +81,7 @@ class JobsTool(Tool):
     surfaces = frozenset({"cli"})
 
     def execute(self, workspace: str | None = None, *, workspace_path: Path | None = None,
-                scheduler: Scheduler | None = None) -> JobsResult:
+                scheduler: Scheduler | None = None, running_work: RunningWork | None = None) -> JobsResult:
         from ..domain import jobs_view, mind_events
 
         path = _resolve(workspace, workspace_path)
@@ -74,7 +89,8 @@ class JobsTool(Tool):
         terms = scheduler.terms() if scheduler is not None else {}
         running = scheduler.is_running if scheduler is not None else None
         set_off = mind_events.set_off_since(path, now - timedelta(days=jobs_view.ENDED_DAYS))
-        return JobsResult(jobs=jobs_view.jobs(path, terms, now, running, mind_events.job_words(path), set_off))
+        return JobsResult(jobs=jobs_view.jobs(path, terms, now, running, mind_events.job_words(path), set_off),
+                          running_now=running_now(path, running_work))
 
 
 class JobRunAgainTool(Tool):

@@ -1274,6 +1274,36 @@ def show_open(out: Out, plan) -> None:
         out("\nPlans not landed, not in this deploy: " + "; ".join(held))
 
 
+def running_words(entry: dict) -> str:
+    """One piece of the live core's running work in words (as the core's own running_work.describe says it): the app,
+    or the core, what it is, its name, since when. Pure."""
+    words = f"{'the core' if entry.get('who') == 'core' else entry.get('who')}: {entry.get('what')}"
+    if entry.get("name"):
+        words += f' "{entry["name"]}"'
+    if since := entry.get("since"):
+        at = datetime.fromisoformat(str(since).replace("Z", "+00:00")).astimezone()
+        words += f", since {at.strftime('%a')} {at.strftime('%I:%M %p').lstrip('0')}"
+    return words
+
+
+def show_running(out: Out, plan: Plan) -> None:
+    """What the live core runs now (Hiro's answers, the apps' asks), which its stop waits for, then cuts at the
+    service's limit (Ground B, phase 12): said before a deploy that restarts the core. Never the deploy's outcome."""
+    import json
+
+    if "hiroleague" not in plan.deploys:
+        return
+    try:
+        got = subprocess.run([*SSH, CORE_HEALTH_CURL], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=30)
+        running = [e for e in json.loads(got.stdout).get("running_now") or [] if e.get("kind") != "job"]
+    except Exception as e:  # noqa: BLE001 - a note, never the deploy's outcome (the core is down, ssh is down)
+        out(f"\nWhat the live core runs now wasn't read: {e}")
+        return
+    out("\nRunning now on the live core: " + ("nothing." if not running else "; ".join(map(running_words, running))
+        + ". Its stop lets this finish (35 s at most), then cuts it."))
+
+
 def all_stops(plan: Plan, rels: Releasing) -> dict[str, list[str]]:
     """Why the deploy can't go: the plan's (what lacks what) and the releases'."""
     out = {r: list(w) for r, w in plan.stops.items()}
@@ -1332,6 +1362,7 @@ def cmd_deploy(a) -> None:
         out("")
         show(out, facts, plan, rels)
         show_open(out, plan)
+        show_running(out, plan)
         if stops := all_stops(plan, rels):
             out("\nThe deploy would stop here: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
         return
@@ -1351,6 +1382,7 @@ def cmd_deploy(a) -> None:
                 out("")
                 show(out, facts, plan, rels)
                 show_open(out, plan)
+                show_running(out, plan)
                 if stops := all_stops(plan, rels):
                     raise hw.Stop("nothing moved: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
                 if plan.empty:

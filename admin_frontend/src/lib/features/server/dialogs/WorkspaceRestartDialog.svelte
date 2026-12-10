@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Checkbox } from '$kit/components/ui/checkbox/index.js';
-  import { Button } from '$kit/components/ui/button/index.js';
   import * as Dialog from '$kit/components/ui/dialog/index.js';
   import type { createWorkspaceStore } from '../state/workspace-store.svelte';
+  import RestartRunningNow from './RestartRunningNow.svelte';
 
   let { workspace }: { workspace: ReturnType<typeof createWorkspaceStore> } = $props();
 </script>
@@ -30,9 +30,15 @@
         This workspace is running the current Admin UI. Keep admin restart enabled.
       </p>
     {/if}
-    <Dialog.Footer>
-      <Button variant="outline" onclick={workspace.closeDialog}>Cancel</Button>
-      <Button disabled={workspace.busy} onclick={workspace.submitRestart}>Restart</Button>
-    </Dialog.Footer>
+    {#if workspace.selected}
+      {#key workspace.selected.id}
+        <RestartRunningNow
+          workspaceId={workspace.selected.id}
+          busy={workspace.busy}
+          oncancel={workspace.closeDialog}
+          onrestart={(mode) => void workspace.submitRestart(mode)}
+        />
+      {/key}
+    {/if}
   </Dialog.Content>
 </Dialog.Root>

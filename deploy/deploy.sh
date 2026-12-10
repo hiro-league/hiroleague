@@ -197,7 +197,9 @@ show_logs() {  # the journal is readable by members of the adm / systemd-journal
 }
 
 # --- 3. Stop, copy the databases --------------------------------------------------------------
-say "stopping ${UNIT}"
+# The stop is the core's signal (Ground B, phase 12): it refuses new long work, lets Hiro's answers and the apps' asks
+# running now finish, then stops; what still runs 35 s on is cut, within the unit's TimeoutStopSec.
+say "stopping ${UNIT} (what runs now may finish first, 35 s at most)"
 sudo -n "$SYSTEMCTL" stop "$UNIT" \
   || { cleanup_release; die "could not stop ${UNIT} (is the sudoers line from the deploy guide in place?): nothing was changed."; }
 say "copying the databases"

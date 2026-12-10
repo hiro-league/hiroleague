@@ -22,7 +22,7 @@ import time
 import signal
 import sys
 from contextlib import ExitStack
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -212,6 +212,59 @@ def _load_service_secrets() -> None:
 # so a signal from a service waits for the running work only the rest
 SERVICE_STOP_LIMIT_S = 60.0
 STOP_RESERVE_S = 25.0
+# Of the reserve: the databases' close and the state file after the parts, and the parts' own stop after the memory saves
+CLOSE_RESERVE_S = 5.0
+PARTS_RESERVE_S = 10.0
+
+# The order the server's parts stop in (Ground B, phase 12): Hiro and the chat first (no new turn), then the send
+# lines, the runner and the background parts, then the channels, the gateway and the admin, the control port last (it
+# answered the stop and says "stopping" until the end). A part not named here stops before the control port.
+STOP_ORDER = ("Hiro", "knowledge", "reply sender", "scheduler", "AI background", "metrics", "site names",
+              "extension socket", "gateway", "admin", "service watch", "control port")
+PART_STOP_S = 10.0  # each part's own time to stop once cancelled; past it the next part stops all the same
+
+
+def stop_order(names: Iterable[str]) -> list[str]:
+    """The parts in the order they stop: STOP_ORDER's, any other before the control port. Pure."""
+    known = [n for n in STOP_ORDER if n in names]
+    others = [n for n in names if n not in STOP_ORDER]
+    last = [n for n in known if n == STOP_ORDER[-1]]
+    return [n for n in known if n not in last] + others + last
+
+
+async def stop_parts(parts: dict[str, asyncio.Future[Any]], limit_s: float = PART_STOP_S,
+                     total_s: float | None = None) -> list[str]:
+    """Stop each part in turn, each within its own time (and all within ``total_s``, a service's rest); one that doesn't
+    stop in time is left behind, named in a warning, and the next stops all the same. A fix (Ground B, phase 12): the
+    server slept 1.5 s, then cancelled every part at once. Returns the parts that didn't stop in time."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + total_s if total_s is not None else None
+    late: list[str] = []
+    for name in stop_order(list(parts)):
+        task = parts[name]
+        if task.done():
+            continue
+        task.cancel()
+        wait = limit_s if end is None else max(0.1, min(limit_s, end - loop.time()))
+        done, _ = await asyncio.wait({task}, timeout=wait)
+        if not done:
+            late.append(name)
+            log.warning(f"⚠️ A server part didn't stop within {wait:.0f} s: {name}", part=name)
+    return late
+
+
+def _ask_stop(ctx: ServerContext, mode: str, deadline: float | None, service: bool) -> None:
+    """On the loop: a signal's stop; a service's first one sets when the whole stop must be over (``ctx.stop_by``)."""
+    if service and ctx.stop_by is None:
+        ctx.stop_by = ctx.loop.time() + SERVICE_STOP_LIMIT_S - CLOSE_RESERVE_S
+    ctx.running_work.ask_stop(ctx.stop_event, mode, why="a stop signal", deadline_s=deadline)
+
+
+def _left_s(ctx: ServerContext, keep_s: float = 0.0) -> float | None:
+    """What is left of a service's stop, less ``keep_s`` for what comes after; None when nothing waits on the core."""
+    if ctx.stop_by is None:
+        return None
+    return max(0.0, ctx.stop_by - ctx.loop.time() - keep_s)
 
 
 def _register_signal_handlers(ctx: ServerContext) -> None:
@@ -228,8 +281,7 @@ def _register_signal_handlers(ctx: ServerContext) -> None:
         else:
             log.info("Shutdown signal received")
         deadline = SERVICE_STOP_LIMIT_S - STOP_RESERVE_S if service else None
-        ctx.loop.call_soon_threadsafe(
-            lambda: ctx.running_work.ask_stop(ctx.stop_event, mode, why="a stop signal", deadline_s=deadline))
+        ctx.loop.call_soon_threadsafe(_ask_stop, ctx, mode, deadline, service)
 
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, _on_signal)
@@ -671,21 +723,19 @@ async def _main(
         "AI background": lambda: run_ai_background(ctx),
         "scheduler": scheduler.run,
     }
-    server_task = asyncio.ensure_future(
-        asyncio.gather(*(_logged_part(name, c, ctx, again.get(name)) for name, c in coros), return_exceptions=True)
-    )
+    parts = {name: asyncio.ensure_future(_logged_part(name, c, ctx, again.get(name))) for name, c in coros}
 
     ctx.ready = True
     watcher.ready()
     await stop_event.wait()
-    # Hiro's memory saves in progress get their time before the parts are cancelled (Ground B; every part's own stop
-    # is phase 12's)
-    await agent_manager.wait_stopped(MEMORY_STOP_WAIT_S + 5)
-    await asyncio.sleep(1.5)
-    server_task.cancel()
+    # Hiro's memory saves in progress get their time before the parts stop; under a service, only what its stop leaves
+    memory_s = MEMORY_STOP_WAIT_S + 5
+    if (left := _left_s(ctx, PARTS_RESERVE_S)) is not None:
+        memory_s = min(memory_s, left)
+    await agent_manager.wait_stopped(memory_s)
     try:
-        await server_task
-    except asyncio.CancelledError:
+        # Each part in turn, the control port last (it answered the stop and says "stopping" until then)
+        await stop_parts(parts, total_s=_left_s(ctx))
         log.debug("Server parts stopped")
     finally:
         resource_change_broadcaster.close()

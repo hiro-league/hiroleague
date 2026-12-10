@@ -7,6 +7,7 @@ import {
   regenerateWorkspaceKey,
   removeWorkspace,
   restartWorkspace,
+  type StopMode,
   setupWorkspace,
   startWorkspace,
   stopWorkspace,
@@ -195,11 +196,12 @@ export function createWorkspaceStore(notify: Notify) {
     else notify('success', result ?? 'Workspace removed.');
   }
 
-  async function submitRestart() {
+  /** `wait` lets the work running now finish first, `now` cuts it (Ground B phase 12). */
+  async function submitRestart(mode: StopMode = 'wait') {
     if (!selected) return;
     const row = selected;
     await work.run(async () => {
-      await restartWorkspace(row.id, restartForm.admin);
+      await restartWorkspace(row.id, restartForm.admin, mode);
       resetDialog();
       await load();
     });

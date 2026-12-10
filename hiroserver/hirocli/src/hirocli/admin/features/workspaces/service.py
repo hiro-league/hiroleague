@@ -9,7 +9,8 @@ from hiro_commons.process import is_running, read_pid
 
 from hirocli.constants import PID_FILENAME
 from hirocli.domain.config import workspace_log_dir
-from hirocli.domain.workspace import WorkspaceError
+from hirocli.domain.workspace import WorkspaceError, resolve_workspace
+from hirocli.tools.jobs import running_now
 from hirocli.tools.server import RestartTool, SetupTool, StartTool, StatusTool, StopTool
 from hirocli.tools.workspace import (
     WorkspaceCreateTool,
@@ -154,9 +155,14 @@ class WorkspaceService:
             return Result.failure(str(exc))
         return Result.success(f"'{result.workspace}' stopped.")
 
-    def restart(self, workspace_id: str, *, admin: bool) -> Result[None]:
+    def running_now(self, workspace_id: str, running_work: Any = None) -> list[dict[str, Any]]:
+        """The live work running in the workspace's core now (tools/jobs.py's running_now)."""
+        entry, _ = resolve_workspace(workspace_id, machine=True)
+        return running_now(Path(entry.path), running_work)
+
+    def restart(self, workspace_id: str, *, admin: bool, mode: str = "wait") -> Result[None]:
         try:
-            RestartTool().execute(workspace=workspace_id, admin=admin)
+            RestartTool().execute(workspace=workspace_id, admin=admin, mode=mode)
         except Exception as exc:
             log.warning("⚠️ Workspace restart failed — HiroAdmin · workspaces", workspace_id=workspace_id, error=str(exc), exc_info=True)
             return Result.failure(str(exc))

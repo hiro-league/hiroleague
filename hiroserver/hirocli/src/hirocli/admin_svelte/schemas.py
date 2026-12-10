@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -35,6 +35,8 @@ class WorkspaceRemoveRequest(BaseModel):
 
 class WorkspaceRestartRequest(BaseModel):
     admin: bool = False
+    # Wait for the live work running now, or cut it (Ground B, phase 12)
+    mode: Literal["wait", "now"] = "wait"
 
 
 class WorkspaceSetupRequest(BaseModel):

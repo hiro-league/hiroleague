@@ -6,10 +6,12 @@ from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.workspaces.service import WorkspaceService
 from hirocli.admin_svelte.deps import owner_for_another
+from hirocli.admin_svelte.routes.jobs import RunningOut
 from hirocli.admin_svelte.result_payload import _api_data
 from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id
 from hirocli.admin_svelte.schemas import (
@@ -90,11 +92,25 @@ async def stop_workspace(request: Request, workspace_id: str) -> Any:
     return _api_data(result)
 
 
+class RunningNowOut(BaseModel):
+    running_now: list[RunningOut]
+
+
+@workspaces_router.get("/workspaces/{workspace_id}/running", response_model=RunningNowOut)
+async def workspace_running_now(request: Request, workspace_id: str) -> RunningNowOut:
+    """The live work a restart would wait for (Ground B, phase 12): this core's own, or another workspace's core's."""
+    owner_for_another(request, workspace_id)  # another workspace's core is the owner's (Ground B, phase 12)
+    own = workspace_id == _hosting_workspace_id()
+    running_work = getattr(request.app.state.ctx, "running_work", None) if own else None
+    entries = await run_in_threadpool(WorkspaceService().running_now, workspace_id, running_work)
+    return RunningNowOut.model_validate({"running_now": entries})
+
+
 @workspaces_router.post("/workspaces/{workspace_id}/restart")
 async def restart_workspace(request: Request, workspace_id: str, body: WorkspaceRestartRequest) -> Any:
     owner_for_another(request, workspace_id)  # another workspace's core is the owner's (Ground B, phase 12)
     result = await run_in_threadpool(
-        partial(WorkspaceService().restart, workspace_id, admin=body.admin)
+        partial(WorkspaceService().restart, workspace_id, admin=body.admin, mode=body.mode)
     )
     return _api_data(result)
 

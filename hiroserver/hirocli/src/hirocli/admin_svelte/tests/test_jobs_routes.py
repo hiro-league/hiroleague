@@ -20,6 +20,7 @@ from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.db import ensure_db
 from hirocli.domain.jobs_view import JobDetails
 from hirocli.domain.wake_ups import Job
+from hirocli.runtime.running_work import AI_ASK, CHAT_TURN, CORE, RunningWork
 from hirocli.runtime.scheduler import KEPT, NEVER, JobRun, Scheduler
 
 
@@ -46,7 +47,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scheduler: Scheduler
     ensure_db(tmp_path)
     monkeypatch.setattr(route, "_workspace", lambda _wid: tmp_path)
     app = FastAPI()
-    app.state.ctx = SimpleNamespace(scheduler=scheduler)
+    app.state.ctx = SimpleNamespace(scheduler=scheduler, running_work=RunningWork())
     app.include_router(route.jobs_router, prefix="/api")
     app.dependency_overrides[_own_workspace_id] = lambda: None
     now = utc_now()
@@ -94,3 +95,16 @@ def test_clear_only_a_job_that_failed_for_good(client: TestClient, tmp_path: Pat
     assert jobs["upgrades:net"]["state"] == "failed" and jobs["upgrades:net"]["may_clear"]
     assert client.post("/api/jobs/clear", json={"part": "upgrades", "purpose": "net"}).json()["done"] == "cleared"
     assert wake_ups.get(tmp_path, "upgrades", "net") is None
+
+
+def test_running_now_lists_the_live_work_beside_the_jobs(client: TestClient) -> None:
+    """Phase 12: what a stop would wait for, above the jobs: who, what kind, its name, since when."""
+    assert client.get("/api/jobs").json()["running_now"] == []
+    work: RunningWork = client.app.state.ctx.running_work  # type: ignore[attr-defined]
+    with work.track(CORE, CHAT_TURN, "Hiro's answer", name="Michel"), \
+            work.track("CodeHiro", AI_ASK, "AI ask for review", name="commit 3f2a1c"):
+        running = client.get("/api/jobs").json()["running_now"]
+    assert [(r["who"], r["kind"], r["what"], r["name"]) for r in running] == [
+        (CORE, CHAT_TURN, "Hiro's answer", "Michel"), ("CodeHiro", AI_ASK, "AI ask for review", "commit 3f2a1c")]
+    assert all(r["since"] for r in running)
+    assert client.get("/api/jobs").json()["running_now"] == []  # signed out when each ended
