@@ -12,7 +12,7 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from pydantic import BaseModel
 
 from .conversation_channel_photo import remove_channel_photo_dir
-from .data_store import data_db_path, ensure_data_db, get_default_user_id
+from .data_store import data_db_path, ensure_data_db, get_default_user_id, writing
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
 from .message_attachments import media_file_path
 
@@ -193,8 +193,7 @@ def update_last_message_at(
     if conn is not None:
         conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
         return
-    ensure_data_db(workspace_path)
-    with opened(str(data_db_path(workspace_path))) as own:
+    with writing(workspace_path) as own:
         own.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (timestamp, channel_id))
         own.commit()
 
@@ -216,7 +215,8 @@ def create_channel(
     ensure_data_db(workspace_path)
     timestamp = created_at or utc_iso(utc_now())
     desc = (description or "").strip()
-    with opened(str(data_db_path(workspace_path))) as conn:
+    # In the writers' turn (data_store.writing): a person's first message makes their conversation here
+    with writing(workspace_path) as conn:
         conn.row_factory = sqlite3.Row
         existing = conn.execute(
             "SELECT * FROM channels WHERE user_id = ? AND name = ?",
@@ -240,8 +240,8 @@ def create_channel(
         if row is None:
             raise RuntimeError("Conversation channel creation succeeded but row could not be reloaded.")
         created = _row_to_channel(row)
-        _notify_channel_changed(workspace_path, created.id, created.user_id)
-        return created
+    _notify_channel_changed(workspace_path, created.id, created.user_id)
+    return created
 
 
 def person_conversation(workspace_path: Path, user_id: int) -> ConversationChannel:

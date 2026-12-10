@@ -20,6 +20,7 @@ import asyncio
 import os
 import signal
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +48,8 @@ from hirocli.domain.workspace import service_group_reads
 from hirocli.domain.crypto import load_or_create_master_key
 from hirocli.domain.workspace_layout import drop_old_copies
 from hirocli.domain.character import seed_default_characters
-from hirocli.domain.data_store import ensure_data_db
-from hirocli.domain.db import ensure_db
+from hirocli.domain.data_store import data_db_path, ensure_data_db
+from hirocli.domain.db import db_path, ensure_db, kept_open
 from hirocli.domain.events import get_domain_event_bus
 from hirocli.domain.features import feature_active
 from hirocli.services import log_store
@@ -324,6 +325,9 @@ async def _main(
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
     ensure_data_db(workspace_path)
+    # One connection to each stays open until the stop, so no call's close is the last one (db.kept_open)
+    databases = ExitStack()
+    await asyncio.to_thread(databases.enter_context, kept_open(db_path(workspace_path), data_db_path(workspace_path)))
     # Apps' LAN names: claimed by extensions, published (mDNS) and proxied (Caddy) by the core. A fix: started as soon
     # as the data store is there, so the front door serves the core's names within seconds; it came after the
     # knowledge stack and the agent, and a slow Windows 11 install gave up waiting for it (64 s against 60 s).
@@ -547,6 +551,8 @@ async def _main(
         log_store.stop()
         # No part runs any more (a restart under a service manager exits below)
         ctx.part_health.clear()
+        # Last: each database's log is written back into it and removed, off the loop
+        await asyncio.to_thread(databases.close)
 
     restart_in_terminal = False
     if ctx.restart_requested:

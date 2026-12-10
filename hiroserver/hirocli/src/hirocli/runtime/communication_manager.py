@@ -92,14 +92,15 @@ class CommunicationManager:
         data: dict[str, Any],
         *,
         person_id: str | None = None,
-    ) -> None:
-        """The extension manager's chat handler (relayed chat lands here).
+    ) -> bool:
+        """The extension manager's chat handler (relayed chat lands here). Answers whether the frame was taken in
+        (``InboundPipeline.receive``).
 
         A chat ``message`` is saved before this returns, so a synthetic injector's (Admin UI / CLI ``message_send``)
         follow-up HTTP refresh sees the row. ``person_id`` is the writer such an injector hands in (Permissions phase
         3): never read from the message.
         """
-        await self._inbound.receive(data, person_id=person_id)
+        return await self._inbound.receive(data, person_id=person_id)
 
     async def enqueue_outbound(self, msg: UnifiedMessage) -> None:
         """Place a message on the outbound queue."""
