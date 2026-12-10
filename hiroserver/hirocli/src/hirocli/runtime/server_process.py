@@ -551,6 +551,8 @@ async def _main(
         log_store.stop()
         # No part runs any more (a restart under a service manager exits below)
         ctx.part_health.clear()
+        # The state file has it before the server exits, and nothing writes it meanwhile (mark_disconnected below)
+        await ctx.state_file.saved()
         # Last: each database's log is written back into it and removed, off the loop
         await asyncio.to_thread(databases.close)
 
