@@ -185,3 +185,29 @@ def test_human_datetime_says_which_day_in_12_hour_clock() -> None:
     assert human_datetime(_local(2026, 11, 4, 23, 57), now) == "Yesterday, 11:57 PM"
     assert human_datetime(_local(2026, 9, 28, 9, 5), now) == "Mon, Sep 28, 9:05 AM"
     assert human_datetime(_local(2025, 12, 27, 0, 5), now) == "Sat, Dec 27, 2025, 12:05 AM"
+
+
+def test_unit_environment_reads_back_what_render_unit_wrote() -> None:
+    """Phase 13: the core finds its data folder from its unit's HIRO_DATA_DIR, so the reader is the writer's inverse."""
+    env = {"HIRO_DATA_DIR": "/opt/hiroleague/data", "NOTE": 'say "hi" 100% $HOME', "PATH": "/a b:/c"}
+    assert sd.unit_environment(sd.render_unit(_spec(environment=env))) == env
+
+
+def test_unit_environment_without_any_is_empty() -> None:
+    assert sd.unit_environment("[Service]\nUser=hiro\n") == {}
+
+
+def test_installed_environment_of_a_unit_that_isnt_there_is_empty(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(sd, "SYSTEMD_UNIT_DIR", tmp_path)
+    assert sd.installed_environment("hiro") == {}
+    (tmp_path / "hiro.service").write_text(sd.render_unit(_spec(environment={"HIRO_DATA_DIR": "/d"})), encoding="utf-8")
+    assert sd.installed_environment("hiro") == {"HIRO_DATA_DIR": "/d"}
+
+
+@pytest.mark.skipif(not hasattr(os, "chown"), reason="needs POSIX file ownership")
+def test_write_env_file_takes_a_group_and_a_mode(tmp_path) -> None:
+    """The Mac's secrets file: the administrator's, readable by the core's account through its group (0640)."""
+    user = sd.ServiceUser(name="me", uid=os.getuid(), gid=os.getgid(), group="me", home=tmp_path)
+    path = tmp_path / "hiro.env"
+    assert sd.write_env_file(path, "# first\n", user, group=os.getgid(), mode=0o640) is True
+    assert (path.stat().st_mode & 0o777) == 0o640

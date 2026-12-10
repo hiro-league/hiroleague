@@ -120,28 +120,52 @@ def _data_dir_override() -> Path | None:
 
 
 def _has_registry(folder: Path) -> bool:
+    """A registry of this account's own in ``folder`` (its own data folder, from HOME)."""
     try:
         (folder / REGISTRY_FILENAME).stat()
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
+        # A folder this account may not even look in isn't its own: `sudo -u hiro hiro ...` on a Mac keeps the
+        # person's HOME. A fix (Ground B, phase 13): that read the person's folder as the core's own and refused.
         return False
-    except PermissionError:  # there, but not this account's to read: _read_registry says so in words
-        return True
     return True
 
 
 @functools.cache
 def installed_service_data_dir() -> Path | None:
-    """The data folder of the HiroLeague Windows service installed on this PC (its HIRO_DATA_DIR); None elsewhere, or
-    with no service. Read once per process: it asks the service manager."""
-    if sys.platform != "win32":
-        return None
-    from ..tools.service_windows import status  # here: the service's tool imports the domain
+    """The data folder of the HiroLeague service installed on this machine: the HIRO_DATA_DIR it names (a Windows
+    service's configuration, a Linux unit, a Mac LaunchDaemon); None with no service, or one that names none. Read once
+    per process. A fix (Ground B, phase 13): Linux and the Mac had no answer, so a person's `hiro` never found the
+    service's workspace, which now lives in the Hiro home's data folder under the core's own account."""
+    if sys.platform == "win32":
+        from ..tools.service_windows import status  # here: the service's tool imports the domain
 
-    try:
-        found = status().data_dir
-    except ServiceError as exc:
-        log.warning(f"⚠️ Couldn't ask Windows about the HiroLeague service — {exc}")
-        return None
+        try:
+            found = status().data_dir
+        except ServiceError as exc:
+            log.warning(f"⚠️ Couldn't ask Windows about the HiroLeague service — {exc}")
+            return None
+        return Path(found) if found else None
+    return data_dir_named(_installed_environment())
+
+
+def _installed_environment() -> dict[str, str]:
+    """The installed default service's environment, from its unit or plist (both readable by every account)."""
+    if sys.platform == "darwin":
+        from hiro_commons.launchd_service import installed_environment
+
+        from ..mac_service import label
+
+        return installed_environment(label(None))
+    from hiro_commons.systemd_service import installed_environment
+
+    from ..linux_service import SERVICE_BASE_NAME
+
+    return installed_environment(SERVICE_BASE_NAME)
+
+
+def data_dir_named(environment: dict[str, str]) -> Path | None:
+    """The data folder a service's environment names (HIRO_DATA_DIR), or None. Pure."""
+    found = environment.get(ENV_DATA_DIR, "").strip()
     return Path(found) if found else None
 
 
@@ -209,10 +233,16 @@ def _read_registry(rp: Path) -> str | None:
     except PermissionError as exc:
         # Not an empty registry: read as one, a person in a normal terminal was told "No workspaces configured" about
         # the service's data folder, which admits only administrators and the service (a clean laptop, Nov 26, 2026).
-        raise WorkspaceError(
-            f"This account may not read {rp.parent}. The service's data admits only administrators: run the command "
-            "again from an administrator terminal."
-        ) from exc
+        raise WorkspaceError(f"This account may not read {rp.parent}. {who_reads_the_service(sys.platform)}") from exc
+
+
+def who_reads_the_service(system: str) -> str:
+    """Who may read the service's data, in words. Pure. A fix (Ground B, phase 13): Linux and the Mac were told to use
+    an administrator terminal, but there the core's data admits its own account and the people of its group."""
+    if system == "win32":
+        return "The service's data admits only administrators: run the command again from an administrator terminal."
+    return ("The core's data admits its own account and the people of its group, hiro: a person the install added "
+            "reads it from their next sign-in.")
 
 
 def load_registry() -> WorkspaceRegistry:
@@ -346,8 +376,9 @@ def refuse_beside_service() -> None:
     service = _services_folder_in_use()
     if service is not None:
         raise WorkspaceError(
-            f"The HiroLeague service is installed on this computer: its workspace, in {service}, is the one to use. "
-            "Run hiro commands from an administrator terminal to work with it."
+            f"The HiroLeague service is installed on this computer: its workspace, in {service}, is the one to use."
+            # Linux and the Mac reach it through the hiro group, with no administrator terminal (Ground B, phase 13)
+            + (" Run hiro commands from an administrator terminal to work with it." if sys.platform == "win32" else "")
         )
 
 
@@ -375,20 +406,37 @@ def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:
         raise WorkspaceError(f"{folder} already holds other files: a workspace needs a new or empty folder.")
 
 
-def close_to_others(folder: Path) -> None:
-    """Linux and the Mac: the folder is its owner's alone (0700). A fix (Ground B): the data folder and the workspaces
-    were readable by every account, the WhatsApp session file among them (a copy of it is the WhatsApp link). Folders,
-    not a umask: the core unpacks the apps' releases in the Hiro home, which the apps' accounts must read."""
+def service_group_reads() -> bool:
+    """Whether this core runs as the Linux or Mac service, under its own account: its data folder, its workspace and its
+    control token are then read by its group, the administrators the installer put in it (the design's phase 13). A
+    core a person runs keeps them to that person alone."""
+    from ..constants import ENV_SERVICE_MANAGER
+
+    return os.environ.get(ENV_SERVICE_MANAGER, "") in ("systemd", "launchd")
+
+
+def folder_mode(*, group_reads: bool) -> int:
+    """0750 for a service core's folders (its group reads them), 0700 otherwise. Pure."""
+    return 0o750 if group_reads else 0o700
+
+
+def close_to_others(folder: Path, *, group_reads: bool = False) -> None:
+    """Linux and the Mac: the folder is closed to every other account (folder_mode). A fix (Ground B): the data folder
+    and the workspaces were readable by every account, the WhatsApp session file among them (a copy of it is the
+    WhatsApp link). Folders, not a umask: the core unpacks the apps' releases in the Hiro home, which the apps' accounts
+    must read."""
     if os.name == "posix" and folder.is_dir():
-        folder.chmod(0o700)
+        folder.chmod(folder_mode(group_reads=group_reads))
 
 
 def close_core_folders(workspace_path: Path) -> None:
-    """At each start: the core's data folder and this workspace, closed to other accounts (close_to_others)."""
+    """At each start: the core's data folder and this workspace, closed to other accounts (close_to_others), open to
+    the core's group when it runs as the service."""
     data = _app_data_dir()
+    group_reads = service_group_reads()
     for folder in (data, workspace_path):
         try:
-            close_to_others(folder)
+            close_to_others(folder, group_reads=group_reads)
         except OSError as exc:  # a folder another account owns (a shared HIRO_DATA_DIR): said, and the start goes on
             log.warning(f"⚠️ Couldn't close {folder} to other accounts — {exc}", path=str(folder))
 

@@ -1,8 +1,8 @@
 """The Hiro server as a Linux systemd service: what `hiro service install` puts on the system.
 
-Builds the Hiro-specific parts (service name, the `hiro start --foreground` command line, the
-environment, the secrets-file template from the provider catalog) and hands them to the generic
-``hiro_commons.systemd_service``.
+Builds the Hiro-specific parts (service name, the `hiro start --foreground` command line of the Hiro home's current
+release, the environment with the data folder it names, the secrets-file template from the provider catalog) and hands
+them to the generic ``hiro_commons.systemd_service``. It runs as the core's own account (core_account).
 """
 
 from __future__ import annotations
@@ -18,13 +18,12 @@ from hiro_commons.systemd_service import (
     NULL_KEYRING_BACKEND,
     ServiceError,
     ServiceSpec,
-    ServiceUser,
     env_file_path,
     render_env_file,
     unit_file_name,
 )
 
-from .constants import ENV_SERVICE_MANAGER, SERVICE_RESTART_EXIT_CODE
+from .constants import ENV_DATA_DIR, ENV_SERVICE_MANAGER, SERVICE_RESTART_EXIT_CODE
 from .domain.hiro_home import ENV_HIRO_HOME, channels_folder, default_home
 
 SERVICE_BASE_NAME = "hiro"
@@ -66,16 +65,10 @@ def hiro_executable() -> str:
     )
 
 
-def sudo_command(exe: str, action: str, *, user: str | None, workspace: str | None,
-                 core_name: str | None = None) -> str:
-    """The exact command to re-run ``hiro service <action>`` as root.
-
-    The full path to `hiro` because sudo resets PATH (``~/.local/bin`` is not on it), and
-    ``--user`` spelled out so the service doesn't end up running as root.
-    """
+def sudo_command(exe: str, action: str, *, workspace: str | None, core_name: str | None = None) -> str:
+    """The exact command to re-run ``hiro service <action>`` as root: the full path to `hiro` because sudo resets
+    PATH (``~/.local/bin`` is not on it)."""
     parts = ["sudo", exe, "service", action]
-    if user:
-        parts += ["--user", user]
     if workspace:
         parts += ["--workspace", workspace]
     if core_name:
@@ -84,30 +77,31 @@ def sudo_command(exe: str, action: str, *, user: str | None, workspace: str | No
 
 
 def home() -> str:
-    """The Hiro home the service keeps its channels in: HIRO_HOME, else /opt/hiroleague (a POSIX path, whatever
-    system builds it: the tests run on Windows too)."""
+    """The Hiro home: HIRO_HOME, else /opt/hiroleague (a POSIX path, whatever system builds it: the tests run on
+    Windows too)."""
     return (os.environ.get(ENV_HIRO_HOME, "").strip() or str(default_home("linux"))).replace("\\", "/")
 
 
-def prepare_channels(user: ServiceUser) -> Path:
-    """The Hiro home's channels' folder, owned by the service's account, which installs its channels there (as root;
-    the home itself is left as it is: on Simone the deploy's account owns it)."""
-    folder = channels_folder(Path(home())).root
-    try:
-        folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-        os.chown(folder, user.uid, user.gid)
-    except OSError as exc:
-        raise ServiceError(f"Could not prepare {folder} for the service's channels: {exc}") from exc
-    return folder
+def program(home_folder: str) -> str:
+    """What the unit runs: the release ``current`` links to, root's (the design's phase 13), so a deploy or an install
+    that moves the link is picked up at the next start."""
+    return f"{home_folder.rstrip('/')}/current/bin/hiro"
 
 
-def build_spec(*, exe: str, user: str, group: str, workspace: str | None) -> ServiceSpec:
+def data_dir(home_folder: str) -> str:
+    """The core's data folder, named to the service by HIRO_DATA_DIR: ``<home>/data`` (as on Windows)."""
+    return f"{home_folder.rstrip('/')}/data"
+
+
+def build_spec(*, user: str, group: str, workspace: str | None, home_folder: str | None = None) -> ServiceSpec:
     name = service_name(workspace)
+    where = home_folder or home()
+    exe = program(where)
     exec_args = [exe, "start", "--foreground"]
     if workspace:
         exec_args += ["--workspace", workspace]
-    bin_dir = str(Path(exe).parent).replace("\\", "/")
-    channels_bin = str(channels_folder(Path(home())).bin).replace("\\", "/")
+    bin_dir = exe.rsplit("/", 1)[0]
+    channels_bin = str(channels_folder(Path(where)).bin).replace("\\", "/")
     return ServiceSpec(
         name=name,
         description=SERVICE_DESCRIPTION if not workspace else f"{SERVICE_DESCRIPTION} ({workspace})",
@@ -120,7 +114,8 @@ def build_spec(*, exe: str, user: str, group: str, workspace: str | None) -> Ser
             # (credential_store falls back to the catalog's env variables).
             "PYTHON_KEYRING_BACKEND": NULL_KEYRING_BACKEND,
             ENV_SERVICE_MANAGER: "systemd",
-            ENV_HIRO_HOME: home(),
+            ENV_HIRO_HOME: where,
+            ENV_DATA_DIR: data_dir(where),
             "PATH": f"{bin_dir}:{channels_bin}:{_SYSTEM_PATH}",
             # Log lines reach the journal as they happen, not when a buffer fills.
             "PYTHONUNBUFFERED": "1",
@@ -145,10 +140,11 @@ def provider_env_sections() -> list[tuple[str, list[str]]]:
     ]
 
 
-def env_file_content(name: str, user: str) -> str:
+def env_file_content(name: str) -> str:
     return render_env_file(
         service_name=name,
-        user=user,
+        user="root",
         restart_command=f"sudo systemctl restart {unit_file_name(name)}",
         sections=provider_env_sections(),
+        access_line="# Only root can read it (mode 0600): systemd hands its values to the service. Keep it that way.",
     )

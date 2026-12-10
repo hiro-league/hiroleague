@@ -50,7 +50,7 @@ from hiro_commons.systemd_service import ServiceError, ServiceSpec, render_unit
 
 from .domain.hiro_home import APPS
 from .domain.system_job import INSTALL, AppSystem, JobRefused
-from .windows_service import copy_uv_into
+from .release_install import copy_uv_into
 
 log = Logger.get("CLI.APP_SYSTEM")
 
@@ -577,16 +577,21 @@ def _mac_used_ids() -> set[int]:
 
 def _mac_account(app: AppSystem) -> None:
     """The app's hidden account and its own group, with no password and no shell; kept when it exists."""
+    mac_account(app.account, f"Hiro League app {app.key}", app.folder.data)
+
+
+def mac_account(name: str, real: str, home: PurePosixPath | Path) -> None:
+    """A hidden account and its own group, with no password and no shell, its home ``home``: an app's, and the core's
+    own (core_account); kept when it exists."""
     import grp
     import pwd
 
     try:
-        pwd.getpwnam(app.account)
+        pwd.getpwnam(name)
         return
     except KeyError:
         pass  # not made yet: made below
     n = str(free_mac_id(_mac_used_ids()))
-    name, real = app.account, f"Hiro League app {app.key}"
     try:
         grp.getgrnam(name)
     except KeyError:
@@ -596,7 +601,7 @@ def _mac_account(app: AppSystem) -> None:
     user = f"/Users/{name}"
     gid = str(grp.getgrnam(name).gr_gid)
     for args in ([], ["UniqueID", n], ["PrimaryGroupID", gid], ["UserShell", "/usr/bin/false"],
-                 ["NFSHomeDirectory", app.folder.data.as_posix()], ["RealName", real], ["IsHidden", "1"],
+                 ["NFSHomeDirectory", home.as_posix()], ["RealName", real], ["IsHidden", "1"],
                  ["Password", "*"]):
         _run([DSCL, ".", "-create", user, *args], f"Creating the account {name}")
 

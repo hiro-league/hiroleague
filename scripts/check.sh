@@ -63,9 +63,10 @@ fi
 # every app's deploy.
 part "build-kit: bash -n" "build-kit" \
     bash -c "cd '${REPO_ROOT}/build-kit' && for f in *.sh; do bash -n \"\$f\" || exit 1; done"
-# hiro-work, the environments' commands (build-kit/work): its choices of ports, reserved repos and environment. On
-# every core (-n auto): its git tests on temporary repos took about 2 min one after another, 25 s side by side.
-part "build-kit: hiro-work tests" "build-kit/work build-kit/check-engine.sh data.toml" \
+# hiro-work, the environments' commands (build-kit/work): its choices of ports, reserved repos and environment; and
+# the core's server deploy's root helpers (deploy/, test_server_helpers.py). On every core (-n auto): its git tests on
+# temporary repos took about 2 min one after another, 25 s side by side.
+part "build-kit: hiro-work tests" "build-kit/work build-kit/check-engine.sh data.toml deploy/hiro-release deploy/hiro-db-snapshot" \
     bash -c "cd '${REPO_ROOT}/hiroserver' && uv run python -m pytest ../build-kit/work -q -p no:cacheprovider -n auto"
 # An app's package (build-kit/package.py) and the test app it builds: the builder's own rules, and ruff over both
 part "build-kit: package" "build-kit/package.py build-kit/test_package.py build-kit/test-app hiroserver/hiro-channel-sdk" \

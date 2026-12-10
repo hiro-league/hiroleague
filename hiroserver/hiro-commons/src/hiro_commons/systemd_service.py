@@ -227,6 +227,39 @@ def render_unit(spec: ServiceSpec) -> str:
     return "\n".join(lines)
 
 
+def unit_environment(text: str) -> dict[str, str]:
+    """The ``Environment=`` values of a unit file's text, as :func:`render_unit` writes them (one quoted ``KEY=value``
+    a line); the inverse of its escaping. Pure: the core reads its own unit's data folder with it."""
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not (line.startswith('Environment="') and line.endswith('"')):
+            continue
+        body = line[len('Environment="'):-1]
+        unescaped, i = [], 0
+        while i < len(body):
+            ch = body[i]
+            if ch == "\\" and i + 1 < len(body):
+                unescaped.append(body[i + 1])
+                i += 2
+                continue
+            unescaped.append(ch)
+            i += 1
+        key, sep, value = "".join(unescaped).partition("=")
+        if sep and _ENV_NAME_RE.match(key):
+            found[key] = value.replace("%%", "%").replace("$$", "$")
+    return found
+
+
+def installed_environment(name: str) -> dict[str, str]:
+    """The environment the installed unit ``name`` names (its unit file, readable by every account); empty when it
+    isn't installed or can't be read."""
+    try:
+        return unit_environment(unit_path(name).read_text(encoding="utf-8"))
+    except OSError:
+        return {}
+
+
 def render_env_file(
     *,
     service_name: str,
@@ -364,8 +397,10 @@ def check_user_can_run(user: ServiceUser, exec_args: list[str]) -> None:
         )
 
 
-def write_env_file(path: Path, content: str, user: ServiceUser) -> bool:
-    """Create ``path`` (0600, owned by ``user``) unless it exists; return True when created.
+def write_env_file(path: Path, content: str, user: ServiceUser, *, group: int | None = None,
+                   mode: int = 0o600) -> bool:
+    """Create ``path`` (``mode``, owned by ``user`` and ``group``, its own group unless named) unless it exists; return
+    True when created.
 
     An existing file keeps its values; only its owner and mode are put right, since it holds
     secrets.
@@ -380,8 +415,8 @@ def write_env_file(path: Path, content: str, user: ServiceUser) -> bool:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(content)
             created = True
-        os.chown(path, user.uid, user.gid)
-        os.chmod(path, 0o600)
+        os.chown(path, user.uid, user.gid if group is None else group)
+        os.chmod(path, mode)
         return created
     except OSError as exc:
         log.error("❌ Could not write the service environment file — HiroServer · service", path=str(path), error=str(exc))
@@ -442,11 +477,26 @@ def uninstall_service(name: str) -> bool:
     return True
 
 
+def daemon_reload() -> None:
+    """systemd reads its unit files again (a unit written back by hand: a failed move's way back)."""
+    require_linux()
+    _systemctl_ok("daemon-reload")
+
+
 def start_service(name: str) -> None:
     require_linux()
     if not is_root():
         raise ServiceError("Starting a system service must run as root.")
     _systemctl_ok("start", unit_file_name(name))
+
+
+def restart_service(name: str) -> None:
+    """Start the service, or start it again when it runs (a stopped one just starts): what a re-install needs, so a
+    running core takes its new release and unit."""
+    require_linux()
+    if not is_root():
+        raise ServiceError("Restarting a system service must run as root.")
+    _systemctl_ok("restart", unit_file_name(name))
 
 
 def stop_service(name: str) -> None:

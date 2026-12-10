@@ -4,7 +4,8 @@ app folder's ACL. The same on Linux, the Mac and Windows, so each system's scrip
 itself; the token is read and sent here, so it is never a command's argument another account could read.
 
     <the core's python> state.py workspace                          the default workspace's folder
-    <the core's python> state.py data-dir                           the data folder (HIRO_DATA_DIR's, when set)
+    <the core's python> state.py data-dir                           the data folder (HIRO_DATA_DIR's, when set; else
+                                                                    the installed service's)
     <the core's python> state.py port <code> <token> <method> <path> [<body>]
                                                                     the port answers that code (token: none, wrong,
                                                                     right; body: JSON, or tool:<name> for that
@@ -41,6 +42,14 @@ _ACL_ENTRY = struct.Struct("<HHI")
 ACL_USER = 0x02
 ACL_MASK = 0x10
 RWX = 7
+
+
+def find_the_service() -> None:
+    """Look for the installed service's data folder, as the `hiro` command does. A fix (Ground B, phase 13): the core's
+    data left the person's folder, and only the `hiro` command looks for the service's."""
+    from hirocli.domain.workspace import find_the_service as look
+
+    look()
 
 
 def workspace() -> Path:
@@ -204,6 +213,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     kind, rest = argv[0], argv[1:]
+    find_the_service()
     if kind == "workspace":
         print(workspace())
         return 0

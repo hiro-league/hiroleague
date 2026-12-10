@@ -473,7 +473,10 @@ def test_as_root_the_services_logs_stay_its_own_accounts(tmp_path: Path, monkeyp
 
     assert to_logs() is True
     assert logs.is_dir()
-    assert seen_at_start == [["logs"]]
+    # The install's own file for today is the account's before its first line too (fixed, Ground B phase 13: the log
+    # opened it as root, and a root-owned install-<day>.jsonl stayed in the core's data)
+    assert len(seen_at_start) == 1 and seen_at_start[0][0] == "logs"
+    assert any(n.startswith("install-") and n.endswith(".jsonl") for n in seen_at_start[0])
     assert ("crash.log", owner.st_uid, owner.st_gid) in given
     assert all((uid, gid) == (owner.st_uid, owner.st_gid) for _, uid, gid in given)
 

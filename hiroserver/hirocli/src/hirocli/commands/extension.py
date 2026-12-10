@@ -48,10 +48,10 @@ def register(extension_app: typer.Typer, console: Console) -> None:
 
         import httpx
 
-        from ..domain import installs
-        from ..domain.extensions import get_paired_extension
-        from ..domain.hiro_home import app_folder
         from ..domain.workspace import resolve_workspace
+        from ..domain.workspace_server_client import CoreUnreachable, run_tool
+        from ..tools.extension import ExtensionListTool
+        from ..tools.extension_install import ExtensionInstallsTool
 
         try:
             entry, _ = resolve_workspace(workspace)
@@ -59,24 +59,32 @@ def register(extension_app: typer.Typer, console: Console) -> None:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
         workspace_path = Path(entry.path)
-        row = installs.get_install(workspace_path, name)
-        if row is None:
-            found = get_paired_extension(workspace_path, name)
-            row = installs.get_install(workspace_path, found.name) if found is not None else None
+        # Read where the core's databases are written (run_tool): a fix (Ground B, phase 13), the command opened them
+        # itself, and a person in the hiro group, who only reads them, got "attempt to write a readonly database"
+        try:
+            installed = {r["key"]: r for r in run_tool(ExtensionInstallsTool(), workspace=workspace).installs}
+            row = installed.get(name)
+            if row is None:
+                paired = next((e for e in run_tool(ExtensionListTool(), workspace=workspace).extensions
+                               if e["extension_id"] == name), None)
+                row = installed.get(paired["name"]) if paired is not None else None
+        except CoreUnreachable as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(1) from exc
         if row is None:
             return False
-        log.info("hiro extension remove: installed", key=row.key, purge=purge)
+        log.info("hiro extension remove: installed", key=row["key"], purge=purge)
         if purge and not yes:
             if not sys.stdin.isatty():
                 console.print("[red]--purge deletes the app's data: pass --yes too, or run it in a terminal.[/red]")
                 raise typer.Exit(1)
-            folder = app_folder(row.key, Path(row.home)).root
-            if not typer.confirm(f"Delete {row.title}'s folder and data too ({folder})? It can't be undone.",
+            folder = row["folder"]
+            if not typer.confirm(f"Delete {row['title']}'s folder and data too ({folder})? It can't be undone.",
                                  default=False):
                 console.print("Nothing was changed.")
                 raise typer.Exit(1)
         try:
-            extension_install.remove_installed(console, workspace_path, entry.id, row.key, purge=purge)
+            extension_install.remove_installed(console, workspace_path, entry.id, row["key"], purge=purge)
         except (extension_install._Stop, RuntimeError, OSError, httpx.HTTPError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
@@ -86,19 +94,20 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         """Remove a channel by its name: stopped, its row and its program gone; with purge its folder (its key and
         its account's link, such as WhatsApp's) and its secrets. False when no channel has that name."""
         import sys
-        from pathlib import Path
 
         import httpx
 
-        from ..domain.channel_config import load_channel_config
-        from ..domain.workspace import resolve_workspace
+        from ..domain.workspace_server_client import CoreUnreachable, run_tool
+        from ..tools.channel import ChannelListTool
 
+        # Read through the running core (run_tool), never by opening its databases here: a fix (Ground B, phase 13),
+        # a person in the hiro group, who only reads them, got "attempt to write a readonly database"
         try:
-            entry, _ = resolve_workspace(workspace)
-        except WorkspaceError as exc:
+            channels = run_tool(ChannelListTool(), workspace=workspace).channels
+        except (WorkspaceError, CoreUnreachable) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
-        if load_channel_config(Path(entry.path), name) is None:
+        if not any(c["name"] == name for c in channels):
             return False
         log.info("hiro extension remove: channel", channel=name, purge=purge)
         if purge and not yes:

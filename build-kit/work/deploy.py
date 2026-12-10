@@ -88,9 +88,13 @@ NO_HOOK = (AICAM, DOCS)
 # Where each deploy is checked on Simone (127.0.0.1 there): the core's /status, each app's /api/health
 CORE_HEALTH = "http://127.0.0.1:18080/status"
 # /status answers only a call with the live workspace's control token (new at each start), handed to curl on its
-# standard input: never a command's argument on Simone (safety.md)
+# standard input: never a command's argument on Simone (safety.md). The token is in the core's data folder,
+# <home>/data, which Michel reads through the core's group (Ground B, phase 13); a core still under his own account
+# keeps it in his ~/.local/share/hiro until `sudo hiro service install` moves it.
+CORE_TOKEN = "workspaces/default/run/control.token"
 CORE_HEALTH_CURL = ("printf 'header = \"Authorization: Bearer %s\"\\n' "
-                    "\"$(cat ~/.local/share/hiro/workspaces/default/run/control.token 2>/dev/null)\" "
+                    f"\"$(cat /opt/hiroleague/data/{CORE_TOKEN} 2>/dev/null || cat ~/.local/share/hiro/{CORE_TOKEN} "
+                    "2>/dev/null)\" "
                     f"| curl -fsS --max-time 5 -K - {CORE_HEALTH}")
 # What runs: the core's release folder (<time>-<commit>, deploy/deploy.sh) behind this link; each app's container (named
 # as its repo, compose.yaml) runs an image labelled with its commit (the build kit's and CodeHiro's Dockerfile)
