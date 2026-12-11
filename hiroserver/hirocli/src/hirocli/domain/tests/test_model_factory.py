@@ -11,6 +11,7 @@ import yaml
 from hirocli.domain.credential_store import CredentialStore
 from hirocli.domain.model_catalog import ModelCatalog, clear_model_catalog_cache
 from hirocli.domain.model_factory import (
+    all_required,
     catalog_embedding_dimensions,
     create_chat_model,
     create_embedding_model,
@@ -680,3 +681,65 @@ def test_with_structured_output_compat_anthropic_uses_native_json_schema() -> No
     claude = ChatAnthropic()
     assert with_structured_output_compat(claude, dict) == "structured"
     assert claude.calls == [{"include_raw": True, "method": "json_schema"}]
+
+
+def _optional(form: dict, defs: dict | None = None) -> int:
+    """How many fields a JSON schema lets an answer leave out, as Anthropic counts them."""
+    defs = form.get("$defs", {}) if defs is None else defs
+    if "$ref" in form:
+        return _optional(defs[form["$ref"].rsplit("/", 1)[-1]], defs)
+    count = sum(_optional(part, defs) for part in form.get("anyOf", []))
+    if isinstance(form.get("items"), dict):
+        count += _optional(form["items"], defs)
+    properties = form.get("properties", {})
+    count += len(set(properties) - set(form.get("required", [])))
+    return count + sum(_optional(p, defs) for p in properties.values())
+
+
+def test_all_required_leaves_no_field_to_leave_out_however_deep() -> None:
+    form = {
+        "$defs": {"Inner": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "integer"}}}},
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "inner": {"anyOf": [{"$ref": "#/$defs/Inner"}, {"type": "null"}]},
+            "rows": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "string"}}}},
+        },
+        "required": ["name"],
+    }
+    assert _optional(form) == 5
+    out = all_required(form)
+    assert _optional(out) == 0
+    assert out["required"] == ["name", "inner", "rows"] and out["$defs"]["Inner"]["required"] == ["a", "b"]
+    assert form["required"] == ["name"] and "required" not in form["$defs"]["Inner"]  # the one handed in is kept
+
+
+def test_claude_is_sent_the_reminder_agents_form_with_every_field_required() -> None:
+    """A fix: Anthropic refused the reminder agent's form, 400 "Schema is too complex": it lets an answer leave
+    out 32 fields, and a request may leave out 24. Claude gets every field required, and the answer is read back
+    as the model."""
+    from langchain_core.runnables import RunnableLambda
+
+    from hirocli.services.reminders.agent import AgentAnswer, LookAnswer
+
+    class ChatAnthropic:  # noqa: N801 — the helper keys on this class name.
+        def __init__(self, answer: dict) -> None:
+            self.answer, self.sent = answer, []
+
+        def with_structured_output(self, schema, include_raw=False, **kwargs):  # noqa: ANN001
+            self.sent.append(schema)
+            return RunnableLambda(lambda _: {"raw": "raw", "parsed": self.answer, "parsing_error": None})
+
+    assert _optional(AgentAnswer.model_json_schema()) > 24 and _optional(LookAnswer.model_json_schema()) > 24
+    answer = {"outcome": "added", "reminder_id": None, "question": "",
+              "reminder": {"title": "Dentist", "prompt": "Call the dentist", "repeat": None}}
+    claude = ChatAnthropic(answer)
+    out = with_structured_output_compat(claude, AgentAnswer).invoke("a note")
+    assert _optional(claude.sent[0]) == 0
+    assert isinstance(out["parsed"], AgentAnswer) and out["parsed"].reminder.title == "Dentist"
+    assert out["raw"] == "raw" and out["parsing_error"] is None
+    assert _optional(all_required(LookAnswer.model_json_schema())) == 0
+
+    # An answer that doesn't fit the model is said as langchain says its own: no answer, and why
+    bad = with_structured_output_compat(ChatAnthropic({"outcome": "sideways"}), AgentAnswer).invoke("a note")
+    assert bad["parsed"] is None and type(bad["parsing_error"]).__name__ == "ValidationError"

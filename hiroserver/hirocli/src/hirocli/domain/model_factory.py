@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from langchain.chat_models import init_chat_model
 from langchain.embeddings import init_embeddings
 from langchain_ollama import ChatOllama
+from pydantic import BaseModel, ValidationError
 
 from .credential_store import CredentialStore
 from .model_catalog import ModelCatalog, ModelSpec, get_model_catalog
@@ -331,7 +333,42 @@ def with_structured_output_compat(model: Any, schema: type | dict[str, Any], *, 
     method = structured_output_method(model)
     if method is None:
         return model.with_structured_output(schema, include_raw=include_raw)
+    if method == "json_schema" and isinstance(schema, type) and issubclass(schema, BaseModel):
+        # A fix: Claude refuses a form that leaves many fields optional (400 "Schema is too complex": at most 24
+        # across a request; the reminder agent's has 32). So Claude is sent the form with every field required, and
+        # writes a field's empty or default value where it would have left it out. The answer is read as ``schema``.
+        from langchain_core.runnables import RunnableLambda
+
+        form = model.with_structured_output(all_required(schema.model_json_schema()), include_raw=include_raw,
+                                            method=method)
+        return form | RunnableLambda(partial(_read_as, schema, include_raw))
     return model.with_structured_output(schema, include_raw=include_raw, method=method)
+
+
+def all_required(form: Any) -> Any:
+    """A JSON schema with every property of every object required, however deep; the schema handed in is left as
+    it was. A field that had a default is then written by the model, as its description says it."""
+    if isinstance(form, list):
+        return [all_required(item) for item in form]
+    if not isinstance(form, dict):
+        return form
+    out = {key: all_required(value) for key, value in form.items()}
+    if isinstance(form.get("properties"), dict):
+        out["required"] = list(form["properties"])
+    return out
+
+
+def _read_as(schema: type[BaseModel], include_raw: bool, result: Any) -> Any:
+    """A structured call's answer, read as ``schema``: the form Claude is sent is a JSON schema, so its answer comes
+    back as a dict. With ``include_raw`` an answer that doesn't fit is ``parsing_error``, as langchain says its own."""
+    if not include_raw:
+        return schema.model_validate(result)
+    if not isinstance(result, dict) or not isinstance(result.get("parsed"), dict):
+        return result
+    try:
+        return {**result, "parsed": schema.model_validate(result["parsed"])}
+    except ValidationError as exc:  # said to the caller, which logs it: nothing is lost here
+        return {**result, "parsed": None, "parsing_error": exc}
 
 
 def structured_output_method(model: Any) -> str | None:

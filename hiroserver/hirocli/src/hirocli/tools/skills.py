@@ -71,6 +71,32 @@ class SkillReadTool(Tool):
                                note="This skill is now in use: it stays with you through the conversation.")
 
 
+class WakeSkillReadTool(SkillReadTool):
+    """``skill_read`` as a wake is offered it (the initiation turn): it only reads a skill, by name.
+
+    A fix: a wake has no skill in use to put down (the skill it follows is the one it reads in that turn), and the
+    put-down's answer, "follow the person", says nothing to a turn nobody wrote to. Wakes on Claude called it with no
+    skill again and again, a whole AI call each time. Here the name is required, and a call without one is told to
+    write its answer. Never registered with Hiro's tools: the agent manager hands it to the initiation turn alone."""
+
+    description = (
+        "Read one of your skills in full, only when you will write your message with it: name it in `skill`, as "
+        "your list of skills gives it. With no skill to follow, don't call this: write your answer."
+    )
+    params = {
+        SKILL_PARAM: ToolParam(str, "The skill's name, as your list of skills gives it", required=True),
+        "workspace": SkillReadTool.params["workspace"],
+    }
+
+    def execute(self, skill: str | None = None, workspace: str | None = None, *,
+                workspace_path: Path | None = None) -> SkillReadResult:
+        if not (skill or "").strip():
+            log.info("Skills: a wake asked for no skill — told to write its answer")
+            return SkillReadResult(note="Nothing was read: this reads a skill by its name only. You follow no skill "
+                                        "now. Don't call skill_read again: write your answer.")
+        return super().execute(skill, workspace, workspace_path=workspace_path)
+
+
 def _resolve(workspace: str | None) -> Path:
     from ..domain.workspace import resolve_workspace
 

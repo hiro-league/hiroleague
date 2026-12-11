@@ -335,6 +335,46 @@ def test_with_memory_off_the_tool_has_no_skill_to_read(house: Path) -> None:
     assert answer.text == "" and answer.note == "There is no skill named 'About you'. You have no skill now."
 
 
+def test_a_wakes_skill_tool_only_reads_a_named_skill(house: Path, caplog) -> None:
+    # A fix: wakes on Claude called skill_read with no skill again and again (a put-down's answer says nothing to
+    # a turn nobody wrote to), a whole AI call each time. A wake's form of the tool needs the name
+    from hirocli.tools.skills import WakeSkillReadTool
+
+    caplog.set_level(logging.INFO, logger="SKILLS")
+    wake = WakeSkillReadTool()
+    assert wake.name == SkillReadTool.name and wake.right == SkillReadTool.right
+    assert wake.params["skill"].required and "put down" not in wake.description
+    lc = to_langchain(wake)
+    assert lc.args_schema.model_json_schema()["required"] == ["skill"]  # the model can't call it with no skill
+
+    assert wake.execute(skill="About you", workspace_path=house).text == SkillReadTool().execute(
+        skill="About you", workspace_path=house).text
+    empty = wake.execute(skill=" ", workspace_path=house)
+    assert empty.text == "" and "write your answer" in empty.note and "follow the person" not in empty.note
+    assert any("a wake asked for no skill" in r.getMessage() for r in caplog.records)
+    assert not any("put the skill in use down" in r.getMessage() for r in caplog.records)
+    # Hiro's tools, which a chat is offered, hold the one that can put a skill down, never the wake's
+    assert [type(t) for t in all_tools() if t.name == "skill_read"] == [SkillReadTool]
+
+
+def test_the_initiation_turn_is_handed_the_wakes_skill_tool(house: Path) -> None:
+    from types import SimpleNamespace
+
+    from hirocli.runtime import agent_manager as am
+    from hirocli.tools.langchain_adapter import HIRO_TOOL
+    from hirocli.tools.skills import WakeSkillReadTool
+
+    registry_ = ToolRegistry()
+    registry_.register_all(all_tools())
+    mgr = am.AgentManager(SimpleNamespace(workspace_path=house, preferences=None),
+                          SimpleNamespace(graph_subscriber=None, enqueue_outbound=None))
+    mgr._tool_registry = registry_
+    (tool,) = mgr._wake_tools()
+    assert tool.name == "skill_read" and isinstance(tool.metadata[HIRO_TOOL], WakeSkillReadTool)
+    mgr._tool_registry = None
+    assert mgr._wake_tools() == []
+
+
 # -- Hiro's tools are the same in every turn --------------------------------------------------------------------------
 
 

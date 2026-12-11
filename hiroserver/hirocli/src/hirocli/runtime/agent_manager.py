@@ -1034,7 +1034,6 @@ class AgentManager:
     def _compile_initiation(self, resolved: Any, system_prompt: str) -> "CompiledStateGraph":
         """The initiation turn's graph for this model and character text, kept beside the replies' graphs."""
         from ..services.initiation.turn import JOB
-        from ..services.skills.in_use import TOOL_NAME
 
         key = self._compile_key(resolved, system_prompt, "initiation-graph-v1")
         compiled = self._compiled_cache.get(key)
@@ -1042,15 +1041,14 @@ class AgentManager:
             self._compiled_cache.move_to_end(key)
             return compiled
         assert self._graph is not None
-        if self._lc_agent_tools is None:
-            self._lc_agent_tools = self._langchain_tools_for_agent()
         reg = self._tool_registry
         compiled = self._graph.build_initiation(
             ChatGraphConfig(
                 # Through the AI gate as the job's own use, with its profile's backups, as a reply's model is
                 model=self._with_backups(resolved, JOB, what="the initiation turn"),
-                # The one tool a turn with no person may use (reading a skill): no other is in its graph at all
-                tools=[t for t in self._lc_agent_tools if getattr(t, "name", "") == TOOL_NAME],
+                # The one tool a turn with no person may use (reading a skill): no other is in its graph at all.
+                # A wake's own form of it, which only reads (``WakeSkillReadTool``)
+                tools=self._wake_tools(),
                 live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=resolved.model_id,
                 system_prompt=_with_profile_instructions(system_prompt, resolved),
@@ -1063,6 +1061,17 @@ class AgentManager:
         while len(self._compiled_cache) > self._compiled_cache_max:
             self._compiled_cache.popitem(last=False)
         return compiled
+
+    def _wake_tools(self) -> list[Any]:
+        """What the initiation turn may call: reading a skill by name, while ``skill_read`` is one of Hiro's tools."""
+        from ..services.skills.in_use import TOOL_NAME
+        from ..tools.langchain_adapter import to_langchain
+        from ..tools.skills import WakeSkillReadTool
+
+        reg = self._tool_registry
+        if reg is None or all(t.name != TOOL_NAME for t in reg.hiro_tools()):
+            return []
+        return [to_langchain(WakeSkillReadTool())]
 
     async def initiation_turn(self, ask: "Ask") -> "Answer":
         """Run the initiation turn for one wake: the reply's own reasoning with the wake's way in
