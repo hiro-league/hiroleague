@@ -34,6 +34,7 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.systemd_service import ServiceError
 
+from .core_move import runs_as_person
 from .domain.site_names import DEFAULT_CORE_NAME, domain_of
 from .runtime import stories  # noqa: F401 — importing it declares the core's stories, core.install among them
 from .tools.service_models import ServiceInstallResult, ServiceStatusResult
@@ -193,6 +194,12 @@ def check_service(facts: Facts, probes: Probes) -> Seen:
     if seen.at_boot is False:
         return Seen(False, f"{seen.service} is registered but doesn't start at boot ({seen.boot_detail}).",
                     f"Run the install again: {seen.install_command}")
+    # A fix: on Simone the move never started. A core that runs as a person is moved by the service step's action
+    # (core_move), and the walk runs that action only when this step isn't done: a registered service passed here, the
+    # next check looked for the workspace where the core's own account keeps it, found none and stopped the install.
+    if facts.system != "win32" and runs_as_person(seen.user):
+        return Seen(False, f"{seen.service} runs as {seen.user}, a person's account, not as its own.",
+                    f"Run the install again, which moves it under its own account: {seen.install_command}")
     return Seen(True, f"{seen.service} is registered with {_MANAGERS.get(seen.manager, seen.manager)} and starts at boot.")
 
 
@@ -604,19 +611,10 @@ NOT_CHECKED = "not checked from this terminal"
 
 
 def data_dir_of(status: ServiceStatusResult | ServiceInstallResult) -> Path | None:
-    """Where the service's own registry lives: Windows names it (HIRO_DATA_DIR); Linux and Mac use the service
-    account's data folder."""
-    if status.data_dir:
-        return Path(status.data_dir)
-    try:
-        import pwd
-
-        home = Path(pwd.getpwnam(status.user).pw_dir)
-    except (ImportError, KeyError):
-        return None
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "hiro"
-    return home / ".local" / "share" / "hiro"
+    """Where the service's own registry lives: the data folder it names (HIRO_DATA_DIR) on every system. A fix (Ground
+    B, phase 13): Linux and the Mac took the service account's home, a person's own folder until the core had its own
+    account."""
+    return Path(status.data_dir) if status.data_dir else None
 
 
 @dataclass
@@ -680,6 +678,13 @@ class ServiceLogs:
         try:
             folder = resolve_log_dir(ws.path, load_config(ws.path))
             folder.mkdir(parents=True, exist_ok=True)
+            # Today's file made here, so it is given too: the log opens it only at its first line, as root. A fix
+            # (Ground B, phase 13): a root-owned install-<day>.jsonl stayed in the core's account's data.
+            from datetime import datetime
+
+            from hiro_commons.logging_foundation.daily import file_name
+
+            (folder / file_name(INSTALL_LOG, datetime.now().astimezone().date())).touch()
             _give_to_owner(folder, ws.path)  # before the first line: the service is starting and opens its own file
             # Off the terminal from here. Fix: each step was said twice there, as its log line and as its step line.
             (self.start or Logger.start)(folder, name=INSTALL_LOG, service="cli", console=False)

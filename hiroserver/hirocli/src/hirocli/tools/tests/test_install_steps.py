@@ -345,6 +345,49 @@ def test_a_registered_but_stopped_service_is_started_not_installed_again() -> No
     assert actions.calls == ["start"]
 
 
+def _as_a_person(machine: Machine, account: str = "michel") -> steps.Facts:
+    """A Linux machine whose registered, running service is a person's: its data is in that person's folder, so the
+    install finds no workspace where the core's own account keeps it."""
+    machine.status = _status(manager="systemd", user=account, install_command="sudo hiro service install")
+    machine.ws = None
+    return replace(machine.facts(), system="linux")
+
+
+def test_a_core_that_runs_as_a_person_is_not_registered_right() -> None:
+    seen = steps.check_service(_as_a_person(Machine()), steps.Probes())
+    assert not seen.done and "runs as michel, a person's account" in seen.detail
+    assert "sudo hiro service install" in seen.fix
+
+
+@pytest.mark.parametrize(("system", "account"), [("linux", "hiro"), ("linux", "root"), ("darwin", "hiro"),
+                                                 ("win32", "NT SERVICE\\hiro"), ("win32", "michel")])
+def test_a_core_under_its_own_account_is_registered(system: str, account: str) -> None:
+    facts = replace(Machine(status=_status(user=account)).facts(), system=system)
+    assert steps.check_service(facts, steps.Probes()).done
+
+
+def test_the_install_moves_a_core_that_runs_as_a_person(tmp_path: Path) -> None:
+    # Simone, December 10, 2026: step 1 "done already", then 90 s at "its workspace isn't made yet", nothing moved.
+    # The stop's marker of that run is there too: the run still starts at the service step.
+    marker = steps.marker_path(tmp_path, "hiro")
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps({"step": "started"}), encoding="utf-8")
+    machine = Machine()
+    facts = _as_a_person(machine)
+    actions = Actions(machine)
+
+    def install() -> ServiceInstallResult:  # the move: the core runs as its own account, its workspace in its place
+        result = actions.install()
+        machine.status, machine.ws = _status(manager="systemd", user="hiro"), WS
+        return result
+
+    zero = {s.id: 0.0 for s in steps.STEPS}
+    outcome = steps.walk(facts, {**actions.map(), steps.SERVICE: install}, probes=FakeProbes(machine), waits=zero,
+                         poll_s=0.0, marker=marker)
+    assert actions.calls == ["install"]
+    assert outcome.finished and not marker.exists()
+
+
 def test_a_run_that_finds_every_step_done_installs_again_as_asked(lines) -> None:
     machine = Machine()
     actions = Actions(machine)
@@ -473,7 +516,10 @@ def test_as_root_the_services_logs_stay_its_own_accounts(tmp_path: Path, monkeyp
 
     assert to_logs() is True
     assert logs.is_dir()
-    assert seen_at_start == [["logs"]]
+    # The install's own file for today is the account's before its first line too (fixed, Ground B phase 13: the log
+    # opened it as root, and a root-owned install-<day>.jsonl stayed in the core's data)
+    assert len(seen_at_start) == 1 and seen_at_start[0][0] == "logs"
+    assert any(n.startswith("install-") and n.endswith(".jsonl") for n in seen_at_start[0])
     assert ("crash.log", owner.st_uid, owner.st_gid) in given
     assert all((uid, gid) == (owner.st_uid, owner.st_gid) for _, uid, gid in given)
 

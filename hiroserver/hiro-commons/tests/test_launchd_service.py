@@ -109,3 +109,16 @@ def test_system_calls_refuse_another_system(monkeypatch) -> None:
     monkeypatch.setattr(ld.sys, "platform", "win32")
     with pytest.raises(ServiceError, match="not a Mac"):
         ld.service_state("com.hiroleague.hiro")
+
+
+def test_plist_environment_reads_back_the_spec_environment(tmp_path, monkeypatch) -> None:
+    """Phase 13: the core finds its data folder from its plist's HIRO_DATA_DIR."""
+    spec = ld.LaunchdSpec(label="com.hiroleague.hiro", user="hiro", program_args=["/x/current/bin/hiro"],
+                          working_directory=Path("/x/data"), log_path=Path("/x/logs/hiro.log"),
+                          environment={"HIRO_DATA_DIR": "/Library/Application Support/HiroLeague/data"})
+    assert ld.plist_environment(ld.render_plist(spec)) == spec.environment
+    assert ld.plist_environment(b"not a plist") == {}
+    monkeypatch.setattr(ld, "LAUNCH_DAEMONS_DIR", tmp_path)
+    assert ld.installed_environment("com.hiroleague.hiro") == {}
+    (tmp_path / "com.hiroleague.hiro.plist").write_bytes(ld.render_plist(spec))
+    assert ld.installed_environment("com.hiroleague.hiro") == spec.environment

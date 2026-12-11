@@ -31,8 +31,15 @@ def test_a_registry_this_account_may_not_read_says_to_run_as_an_administrator(
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, denied_call, denied)
-    with pytest.raises(workspace.WorkspaceError, match="administrator terminal"):
+    with pytest.raises(workspace.WorkspaceError, match="may not read"):
         workspace.resolve_workspace()
+
+
+def test_who_reads_the_service_names_the_group_on_linux_and_the_mac() -> None:
+    assert "administrator terminal" in workspace.who_reads_the_service("win32")
+    for system in ("linux", "darwin"):
+        words = workspace.who_reads_the_service(system)
+        assert "group, hiro" in words and "next sign-in" in words
 
 
 def test_no_registry_yet_still_says_to_create_a_workspace(tmp_path: Path, monkeypatch) -> None:
@@ -120,3 +127,40 @@ def test_the_service_itself_creates_its_workspace(tmp_path: Path, monkeypatch) -
     monkeypatch.setenv(ENV_DATA_DIR, str(tmp_path))
     entry, _ = workspace.create_workspace("default")
     assert Path(entry.path).is_relative_to(tmp_path)
+
+
+def test_the_service_names_its_data_folder_on_linux_and_the_mac(monkeypatch, tmp_path: Path) -> None:
+    """Phase 13: the unit or plist names HIRO_DATA_DIR, which the person's `hiro` finds the service's workspace by."""
+    assert workspace.data_dir_named({"HIRO_DATA_DIR": "/opt/hiroleague/data"}) == Path("/opt/hiroleague/data")
+    assert workspace.data_dir_named({"HIRO_DATA_DIR": "  "}) is None
+    assert workspace.data_dir_named({}) is None
+    # Read from the installed unit, which every account may read
+    from hiro_commons import systemd_service as sd
+
+    monkeypatch.setattr(workspace.sys, "platform", "linux")
+    monkeypatch.setattr(sd, "SYSTEMD_UNIT_DIR", tmp_path)
+    unit = '[Service]' + chr(10) + 'Environment="HIRO_DATA_DIR=/opt/hiroleague/data"' + chr(10)
+    (tmp_path / "hiro.service").write_text(unit, encoding="utf-8")
+    assert workspace.data_dir_named(workspace._installed_environment()) == Path("/opt/hiroleague/data")
+
+
+def test_a_service_cores_folders_are_read_by_its_group(monkeypatch) -> None:
+    """Phase 13: 0750 under the service (its group, the administrators, reads them), 0700 for a person's own core."""
+    assert workspace.folder_mode(group_reads=True) == 0o750
+    assert workspace.folder_mode(group_reads=False) == 0o700
+    for manager, reads in (("systemd", True), ("launchd", True), ("winsw", False), ("", False)):
+        monkeypatch.setenv("HIRO_SERVICE_MANAGER", manager)
+        assert workspace.service_group_reads() is reads
+
+
+def test_a_folder_this_account_may_not_look_in_holds_no_registry_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    # `sudo -u hiro hiro ...` on a Mac keeps the person's HOME: their folder isn't the core's account's own registry
+    real = Path.stat
+
+    def denied(self: Path, *args, **kwargs):
+        if self.parent == tmp_path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    assert workspace._has_registry(tmp_path) is False

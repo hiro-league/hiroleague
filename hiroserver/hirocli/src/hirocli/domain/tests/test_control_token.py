@@ -50,3 +50,20 @@ def test_only_the_exact_bearer_token_matches() -> None:
     for header in (None, "", "abc", "Bearer ", "Bearer abd", "Basic abc", "bearer abc"):
         assert not control_token.matches("abc", header), header
     assert not control_token.matches("", "Bearer ")  # a core with no token refuses everyone
+
+
+def test_a_service_cores_token_is_read_by_its_group() -> None:
+    """Phase 13: the administrators in the core's group read its token (`hiro status`, the deploy's health check); a
+    core a person runs keeps it to that person."""
+    assert control_token.token_mode(group_reads=True) == 0o640
+    assert control_token.token_mode(group_reads=False) == 0o600
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes; a Windows file takes its folder's rights")
+def test_a_service_cores_token_file_is_made_group_readable(tmp_path: Path) -> None:
+    old = os.umask(0o022)
+    try:
+        control_token.new_token(tmp_path, group_reads=True)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(control_token.token_path(tmp_path)).st_mode) == 0o640

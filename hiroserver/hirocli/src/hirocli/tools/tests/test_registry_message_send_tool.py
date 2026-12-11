@@ -11,11 +11,13 @@ from typing import Any
 import pytest
 
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.sqlite import Busy
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.conversation_channel import (
     CHAT_CHANNEL_LOCAL_ID_PREFIX,
     create_channel,
 )
+from hirocli.runtime import chat_writer
 from hirocli.tools.base import Tool, ToolParam
 from hirocli.tools.conversation import (
     SYNTHETIC_ADMIN_ORIGIN,
@@ -45,17 +47,19 @@ def _owner_at_this_machine():
 class FakeCommManager:
     """Minimal stand-in — ``MessageSendTool`` only needs ``ctx.workspace_path`` and ``receive()``."""
 
-    def __init__(self, workspace_path: Path) -> None:
+    def __init__(self, workspace_path: Path, *, takes_in: bool = True) -> None:
         self.ctx = SimpleNamespace(workspace_path=workspace_path)
         self.calls: list[dict[str, Any]] = []
+        self._takes_in = takes_in
 
     async def receive(
         self,
         data: dict[str, Any],
         *,
         person_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         self.calls.append({"data": data, "person_id": person_id})
+        return self._takes_in
 
 
 class EchoTool(Tool):
@@ -201,6 +205,36 @@ async def test_message_send_execute_async_audio_payload_metadata(tmp_path: Path)
     assert item["metadata"]["duration_ms"] == 500
     assert item["metadata"]["size"] == len(raw)
     assert item["metadata"]["chunk_count"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_a_message_the_core_didnt_take_in_is_not_reported_as_sent(tmp_path: Path) -> None:
+    # The core's database was busy past its wait at its own check: the tool answered "sent" for a dropped message
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="BusyCh", character_id="c4")
+    tool = MessageSendTool()
+    tool.attach_runtime(RuntimeContext(comm_manager=FakeCommManager(tmp_path, takes_in=False),
+                                       loop=asyncio.get_running_loop()))
+
+    with pytest.raises(ValueError, match="Not sent: Hiro couldn't take the message in just now"):
+        await tool.execute_async(ch.id, text="hello")
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_while_the_database_is_busy_is_refused_in_words(tmp_path: Path, monkeypatch) -> None:
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="BusyCheckCh", character_id="c6")
+    fake = FakeCommManager(tmp_path)
+    tool = MessageSendTool()
+    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=asyncio.get_running_loop()))
+
+    def busy_database(*_args: Any, **_kwargs: Any) -> None:
+        raise Busy("data.db's writers' turn didn't come in 30 s")
+
+    monkeypatch.setattr(chat_writer, "writer_of", busy_database)  # the tool's own check, before the core's
+    with pytest.raises(ValueError, match="Not sent: Hiro couldn't take the message in just now"):
+        await tool.execute_async(ch.id, text="hello")
+    assert fake.calls == []
 
 
 @pytest.mark.asyncio

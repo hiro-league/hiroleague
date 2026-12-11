@@ -602,3 +602,11 @@ def test_a_rebuild_naming_no_app_is_refused_before_the_deploys_window_opens(monk
     with pytest.raises(hw.Stop, match="no image to rebuild"):
         tr.cmd_deploy(type("A", (), {"repos": ["aicam"], "dry_run": False, "here": False, "id": None, "stop": False,
                                     "force": False, "rebuild": True})())
+
+
+def test_the_cores_health_check_reads_the_token_from_its_data_folder_first() -> None:
+    """Ground B, phase 13: the core's data is in <home>/data, read through its group; until Simone's move, in Michel's
+    own folder."""
+    curl = tr.CORE_HEALTH_CURL
+    assert curl.index("/opt/hiroleague/data/workspaces/default/run/control.token") < curl.index(
+        "~/.local/share/hiro/workspaces/default/run/control.token")

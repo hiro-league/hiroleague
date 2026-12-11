@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sqlite3
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.sqlite import busy
 
 from ..domain.blob_store import DEFAULT_CHUNK_SIZE, blob_id_for_bytes, chunk_count_for_size
 from ..domain.conversation_channel import (
@@ -120,6 +122,8 @@ class MessageSendResult:
 # preserves the source label for downstream filtering.
 SYNTHETIC_ADMIN_SENDER_ID = "admin"
 SYNTHETIC_ADMIN_ORIGIN = "admin"
+# What the sender reads when the core couldn't take their message in (its database was busy past its wait)
+_NOT_TAKEN_IN = "Not sent: Hiro couldn't take the message in just now. Try again in a moment."
 
 
 class MessageSendTool(Tool):
@@ -297,10 +301,17 @@ class MessageSendTool(Tool):
             await asyncio.to_thread(conversation_for, resolved_workspace_path, envelope, writer)
         except NotAllowed as exc:
             raise ValueError(f"Not sent: {exc.reason}.") from exc
+        except sqlite3.OperationalError as exc:
+            if not busy(exc):
+                raise
+            raise ValueError(_NOT_TAKEN_IN) from exc
 
         payload = envelope.model_dump(mode="json")
         # The message is saved before receive() returns, so the Admin UI's immediate /messages refresh sees the row.
-        await rt.comm_manager.receive(payload, person_id=person_id)
+        if not await rt.comm_manager.receive(payload, person_id=person_id):
+            # The core's own check didn't take it in (a database busy past its wait). Before, the sender was told
+            # "sent" for a message that was dropped.
+            raise ValueError(_NOT_TAKEN_IN)
         return MessageSendResult(message_id=msg_id, channel_id=channel_id)
 
 

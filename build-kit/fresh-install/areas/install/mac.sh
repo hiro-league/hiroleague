@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The install area on the Mac (sourced by run-mac.sh, on steps.sh), in two parts with a restart of the Mac between
 # them ($PART):
-#   path      uv, the core, `hiro service install` (a LaunchDaemon), Hello's install, its three upgrades and its
+#   path      uv, the core, `hiro service install` (a LaunchDaemon), the core's own account (checks.sh), Hello's install, its three upgrades and its
 #             removal, WhatsApp's install, upgrade and removal, the phones' channel refused, the core's LAN name, the
 #             logs read for problems, what every system checks once the service runs (checks.sh); then it asks for
 #             the restart
@@ -61,8 +61,12 @@ export -f core_stop core_start
 save_logs() {  # fails when it kept nothing (a fix: a step that kept nothing passed)
   local to="${RESULTS:?no results folder to keep the logs in}/logs/install-stopped" d dest kept=0
   mkdir -p "$to" || return 1
-  for d in "$HOME_DIR/logs" "$HOME_DIR/caddy/logs" "$HOME/Library/Application Support/hiro"/workspaces/*/logs; do
-    [ -d "$d" ] || { echo "none at $d"; continue; }
+  # The core's data is its own account's, in the Hiro home: listed by root (a fix, Ground B phase 13: it was in the
+  # person's Library)
+  local found=("$HOME_DIR/logs" "$HOME_DIR/caddy/logs")
+  while IFS= read -r d; do found+=("$d"); done < <(sudo sh -c 'ls -d "$1"/data/workspaces/*/logs 2>/dev/null' sh "$HOME_DIR")
+  for d in "${found[@]}"; do
+    sudo test -d "$d" || { echo "none at $d"; continue; }
     case "$d" in
       "$HOME_DIR/logs") dest="$to/service" ;;
       "$HOME_DIR/caddy/logs") dest="$to/caddy" ;;
@@ -104,6 +108,8 @@ if [ "$PART" = path ]; then
     || [ -n "$SKIP_WHY" ] || { gate "the service didn't install"; keep_logs; }
   [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
   check "service still runs after 60 s" 60 service_runs_once
+  # The core under its own account; from here `hiro` is the person's at their next sign-in (checks.sh)
+  account_checks
 
   group "Hello"
   step "Hello 0.1.0 install" ok "it runs and is paired" 900 hiro extension install "$HELLO/example_hello-0.1.0-py3-none-any.whl" --approve

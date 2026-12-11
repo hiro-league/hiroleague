@@ -393,7 +393,7 @@ def uninstall_mac() -> bool:
 def which_python(release: Path) -> Path:
     """The Python program that runs the core of ``release``: the one that opens UDP 5353 (a uv tool's python.exe is
     a launcher that starts its base Python, which owns the socket)."""
-    from .windows_service import python_home_of
+    from .release_install import python_home_of
 
     base = python_home_of(release)
     if base is None or not (base / "python.exe").is_file():
