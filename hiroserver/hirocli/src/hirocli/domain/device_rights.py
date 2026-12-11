@@ -4,14 +4,15 @@ A phone belongs to a person, and the core treats what it sends as that person: a
 owner's chats and memory. So a phone is paired only by its own person, signed in as themself; only an owner pairs one
 for someone else. The Devices right keeps the safe parts (seeing and removing phones), never an owner's phone.
 
-The control port and the `hiro` command are the owner's (they need the machine), so these rules hold the admin only.
+The device tools (``tools/device.py``) apply these rules to every call's caller, on every way in (Ground B phase 11):
+the owner at this machine (the control port, the `hiro` command) and the owner before setup are owner-grade.
 """
 
 from __future__ import annotations
 
 
-class DeviceRefused(Exception):
-    """An expected "no", in words for the person."""
+class DeviceRefused(ValueError):
+    """An expected "no", in words for the person (a ``ValueError``: the control port answers it as the tool's no)."""
 
 
 def pairing_person(asker_id: str, asker_owner: bool, wanted: str | None) -> str:

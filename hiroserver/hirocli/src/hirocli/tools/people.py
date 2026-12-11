@@ -212,12 +212,18 @@ class PersonSignInTool(Tool):
         "person": ToolParam(str, "The person: id, name or sign-in name"),
         "sign_in": ToolParam(str, "The name they sign in with"),
         "password": ToolParam(str, "Their password (at least 8 characters)"),
+        "sign_out_others": ToolParam(
+            bool, "Sign them out of their other browsers and apps (default: yes; their phones stay)", required=False),
         "workspace": _WORKSPACE,
     }
 
-    def execute(self, person: str, sign_in: str, password: str, workspace: str | None = None) -> PersonResult:
+    def execute(self, person: str, sign_in: str, password: str, workspace: str | None = None,
+                sign_out_others: bool | None = None, *, keep_session: str | None = None) -> PersonResult:
+        """``keep_session``: the hash of the admin session that sets it (the admin's own browser), which stays signed
+        in; given by the admin in-process, never on the command line."""
         workspace_path = _resolve_path(workspace)
-        updated = give_sign_in(workspace_path, find_person(workspace_path, person), sign_in=sign_in, password=password)
+        updated = give_sign_in(workspace_path, find_person(workspace_path, person), sign_in=sign_in, password=password,
+                               sign_out_others=sign_out_others is not False, keep_session=keep_session)
         return PersonResult(person=updated.public())
 
 

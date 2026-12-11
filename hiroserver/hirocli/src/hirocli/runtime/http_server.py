@@ -39,7 +39,7 @@ from hiro_commons.log import Logger
 from hiro_commons.process import is_running, read_pid
 from pydantic import BaseModel
 
-from ..domain import control_token
+from ..domain import callers, control_token
 from .running_work import WAIT
 from ..domain.config import load_state
 from ..domain.workspace_server_client import error_name, is_expected
@@ -211,7 +211,9 @@ async def invoke_tool(body: InvokeRequest, request: Request) -> JSONResponse:
         raise HTTPException(status_code=503, detail="Tool registry not initialised")
 
     try:
-        invoke_result = await registry.invoke_async(body.tool, body.params)
+        # Ground B phase 11: past the token check (require_control_token), the caller is the owner at this machine
+        with callers.acting(callers.OWNER_AT_THIS_MACHINE):
+            invoke_result = await registry.invoke_async(body.tool, body.params)
     except ToolNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ToolRefusedHere as exc:

@@ -29,6 +29,7 @@ from hiro_channel_sdk.constants import (
     AUTH_ERROR_INVALID_CODE,
     METHOD_AUTH_CODE,
     METHOD_AUTH_END,
+    METHOD_SIGN_IN_HELD,
     METHOD_SITES_LIST,
     OFFER_KIND_SITE,
 )
@@ -298,8 +299,25 @@ async def handle_auth_end(params: dict[str, Any], ctx: RequestContext) -> dict[s
     return {}
 
 
+HELD_MAX = 5000  # proofs one ask may name: far beyond any app's sessions
+
+
+async def handle_sign_in_held(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """Ground B phase 11: which of the proofs an app keeps (by their hashes) the core still holds for that app, so the
+    app drops the sessions of the others; asking counts as their use. Only the app's own: another app's hash is
+    never held for it."""
+    extension_id = getattr(getattr(ctx.msg, "routing", None), "sender_id", "") or ""
+    raw = params.get("hashes")
+    if not isinstance(raw, list) or len(raw) > HELD_MAX:
+        raise RequestRefused("invalid_params", f"sign_in.held takes hashes: a list of at most {HELD_MAX}.")
+    hashes = [str(h) for h in raw if isinstance(h, str) and h]
+    held = await asyncio.to_thread(person_tokens.held, Path(ctx.server_ctx.workspace_path), hashes, extension_id)
+    return {"held": held}
+
+
 SIGN_IN_REQUEST_HANDLERS: tuple[tuple[str, Any, frozenset[str]], ...] = (
     (METHOD_AUTH_CODE, handle_auth_code, EXTENSIONS_ONLY),
     (METHOD_AUTH_END, handle_auth_end, EXTENSIONS_ONLY),
+    (METHOD_SIGN_IN_HELD, handle_sign_in_held, EXTENSIONS_ONLY),
     (METHOD_SITES_LIST, handle_sites_list, EXTENSIONS_ONLY),  # the app switcher in every app
 )

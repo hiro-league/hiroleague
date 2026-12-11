@@ -156,8 +156,12 @@ def _run_here(tool: Any, workspace_path: Path, workspace: str | None, params: di
     """The tool in this process, with no core running. Opening the core's databases writes (their tables, the first
     roles) even for a read: another account's terminal, whose copy is read-only, is told so in words. A fix (Ground B):
     `hiro people list` from another account crashed on SQLite's "attempt to write a readonly database"."""
+    from .callers import OWNER_AT_THIS_MACHINE, acting
+
     try:
-        return tool.execute(**params, workspace=workspace)
+        # Ground B phase 11: the hiro command's own process is the owner at this machine, a caller of its own
+        with acting(OWNER_AT_THIS_MACHINE):
+            return tool.execute(**params, workspace=workspace)
     except sqlite3.OperationalError as exc:
         if "readonly database" not in str(exc):
             raise

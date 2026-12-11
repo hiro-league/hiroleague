@@ -33,7 +33,7 @@ from hirocli.runtime.request_handler import (
     CALLER_DEVICE,
     RequestContext,
     RequestHandler,
-    device_asker,
+    device_caller,
     RequestRefused,
 )
 from hirocli.runtime.request_methods import DEVICE_RIGHTS, handle_channels_list, handle_messages_history
@@ -188,8 +188,17 @@ def test_the_admin_writes_as_the_signed_in_person_only_in_their_own(family: Simp
     msg = _from_device("admin", owners_general.id)
     with pytest.raises(NotAllowed):
         writer_of(family.path, msg, person_id=family.mark.person_id)  # Mark may not talk
-    writer = writer_of(family.path, msg, person_id="")  # the command line: the owner
+    writer = writer_of(family.path, msg, person_id=family.misho.person_id)  # the command line names the owner
     assert writer.person_id == family.misho.person_id
+    with pytest.raises(NotAllowed):  # Ground B phase 11: a writer handed in as nobody is never the owner
+        writer_of(family.path, msg, person_id="")
+
+
+def test_with_no_family_list_the_admin_and_the_command_line_write_as_the_owner_before_setup(tmp_path: Path) -> None:
+    get_default_user_id(tmp_path)
+    msg = _from_device("admin", _list_channels(tmp_path)[0].id)
+    writer = writer_of(tmp_path, msg, person_id="")
+    assert (writer.person_id, writer.owner) == ("", True)
 
 
 def test_with_no_family_list_a_device_is_the_owners(tmp_path: Path) -> None:
@@ -218,7 +227,7 @@ def test_devices_paired_before_phase_3_become_the_owners(family: SimpleNamespace
 
 def _device_request(path: Path, device_id: str, method: str) -> RequestContext:
     ctx = RequestContext(_ctx(path), _from_device(device_id, 1))
-    ctx.asker = device_asker(path, device_id, DEVICE_RIGHTS.get(method, ("", "")))
+    ctx.caller = device_caller(path, device_id, DEVICE_RIGHTS.get(method, ("", "")))
     return ctx
 
 
@@ -241,11 +250,11 @@ def test_another_persons_history_answers_as_not_found(family: SimpleNamespace) -
 def test_a_device_whose_person_lacks_the_right_is_refused(family: SimpleNamespace) -> None:
     set_rights(family.path, "adult", "hiroleague", ["assistant.talk"])  # no conversations.see
     with pytest.raises(RequestRefused) as refused:
-        device_asker(family.path, "dev-mona", DEVICE_RIGHTS["channels.list"])
+        device_caller(family.path, "dev-mona", DEVICE_RIGHTS["channels.list"])
     assert refused.value.code == "not_allowed"
     with pytest.raises(RequestRefused):
-        device_asker(family.path, "dev-mona", ("", ""))  # a method with no right: the owner's devices only
-    assert device_asker(family.path, "dev-misho", ("", "")).person_id == family.misho.person_id
+        device_caller(family.path, "dev-mona", ("", ""))  # a method with no right: the owner's devices only
+    assert device_caller(family.path, "dev-misho", ("", "")).person_id == family.misho.person_id
 
 
 def test_the_request_handler_answers_a_refused_device_in_words(family: SimpleNamespace) -> None:

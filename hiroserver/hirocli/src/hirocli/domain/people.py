@@ -527,17 +527,21 @@ def remove_person(workspace_path: Path, person_id: str) -> Person:
     person = get_person(workspace_path, person_id)
     if person is None:
         raise PeopleError("That person isn't in the family list.")
-    with _connect(workspace_path) as conn:
+    from .pairing import device_writes
+    from .sign_ins import end_in, told
+
+    with device_writes, _connect(workspace_path) as conn:
         if OWNER_ROLE in person.role_ids:
             _check_not_last_owner(conn, person)
         if person.sign_in is not None:
             _check_not_last_sign_in(conn, person)
-        conn.execute("DELETE FROM admin_sessions WHERE person_id = ?", (person_id,))
-        # Permissions phase 8: their proofs given to apps end with their sessions here
-        conn.execute("DELETE FROM person_tokens WHERE person_id = ?", (person_id,))
+        # Ground B phase 11: every sign-in of theirs ends in the same write as the person: their admin sessions, their
+        # proofs given to apps and their phones (a fix: their phones stayed paired, connected and refused)
+        ended = end_in(conn, person_id=person_id, phones=True)
         conn.execute("DELETE FROM person_roles WHERE person_id = ?", (person_id,))
         conn.execute("DELETE FROM people WHERE person_id = ?", (person_id,))
         conn.commit()
+    told(workspace_path, ended, person_id=person_id, what="person_removed")
     _changed(workspace_path, "person_removed", person_id=person_id)
     return person
 
@@ -556,8 +560,11 @@ def find_by_number(workspace_path: Path, number: str) -> Person | None:
 # ---------------------------------------------------------------------------
 
 
-def set_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password_hash: str) -> Person:
-    """Give a person a sign-in, or change its name or password; ends their other sessions."""
+def set_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password_hash: str,
+                sign_out_others: bool = True, keep_session: str | None = None) -> Person:
+    """Give a person a sign-in, or change its name or password. With ``sign_out_others`` (the admin's box "Sign them
+    out of their other browsers and apps", ticked by default), their admin sessions end but the one whose hash is
+    ``keep_session`` (the browser that sets it), and every proof apps hold for them; never their phones."""
     sign_in = _clean_sign_in(sign_in)
     person = get_person(workspace_path, person_id)
     if person is None:
@@ -572,9 +579,10 @@ def set_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password_
             "UPDATE people SET sign_in = ?, password_hash = ?, updated_at = ? WHERE person_id = ?",
             (sign_in, password_hash, _now(), person_id),
         )
-        conn.execute("DELETE FROM admin_sessions WHERE person_id = ?", (person_id,))
-        # Permissions phase 8: their proofs given to apps end with their sessions here
-        conn.execute("DELETE FROM person_tokens WHERE person_id = ?", (person_id,))
+        if sign_out_others:  # Ground B phase 11: the one action, in the same write
+            from .sign_ins import end_in
+
+            end_in(conn, person_id=person_id, keep_session=keep_session)
         conn.commit()
     _changed(workspace_path, "sign_in_set", person_id=person_id)
     return person.model_copy(update={"sign_in": sign_in})
@@ -593,9 +601,10 @@ def clear_sign_in(workspace_path: Path, person_id: str) -> Person:
             "UPDATE people SET sign_in = NULL, password_hash = NULL, updated_at = ? WHERE person_id = ?",
             (_now(), person_id),
         )
-        conn.execute("DELETE FROM admin_sessions WHERE person_id = ?", (person_id,))
-        # Permissions phase 8: their proofs given to apps end with their sessions here
-        conn.execute("DELETE FROM person_tokens WHERE person_id = ?", (person_id,))
+        # Ground B phase 11: their admin sessions and proofs end in the same write, always; their phones stay
+        from .sign_ins import end_in
+
+        end_in(conn, person_id=person_id)
         conn.commit()
     _changed(workspace_path, "sign_in_cleared", person_id=person_id)
     return person.model_copy(update={"sign_in": None})

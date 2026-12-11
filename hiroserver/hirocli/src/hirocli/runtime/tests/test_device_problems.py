@@ -14,7 +14,7 @@ import pytest
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons.logging_foundation import story
 from hirocli.runtime import device_problems
-from hirocli.runtime.request_handler import RequestHandler, RequestRefused
+from hirocli.runtime.request_handler import CALLER_DEVICE, RequestHandler, RequestRefused
 from hirocli.runtime.request_methods import register_request_methods
 from hirocli.services import log_store
 
@@ -100,7 +100,7 @@ def test_the_phones_own_request_reaches_the_store(store):
     async def emit(_: object) -> None:
         return None
 
-    answer = asyncio.run(handler.handle(UnifiedMessage.model_validate(frame), emit_outbound=emit))
+    answer = asyncio.run(handler.handle(UnifiedMessage.model_validate(frame), emit_outbound=emit, caller=CALLER_DEVICE))
     assert answer is not None and json.loads(answer.content[0].body)["status"] == "ok"
     [found] = lines(store)
     assert found["TraceId"] == story.id_for(MESSAGE)

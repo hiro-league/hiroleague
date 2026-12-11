@@ -236,7 +236,10 @@ class AppContract:
         assert [a.permission for a in asks if a.permission not in ASKABLE] == [], f"not one of {sorted(ASKABLE)}"
         assert [a.permission for a in asks if not a.why.strip()] == [], "say why, in a line for the owner"
         assert [a for a in asks if a.permission == APPS_ASK and not (a.to or "").strip()] == [], \
-            "an ask of another app names it: ask(APPS_ASK, why, to='home')"
+            "an ask of another app names it: ask(APPS_ASK, why, to='home', methods=[...])"
+        # Ground B phase 11: the owner approves each method one app asks another, so an ask names its methods
+        assert [a.to for a in asks if a.permission == APPS_ASK and not [m for m in a.methods if m.strip()]] == [], \
+            "an ask of another app names each method it asks: ask(APPS_ASK, why, to='home', methods=['home.checks'])"
 
     # --- the port it serves on ---
 

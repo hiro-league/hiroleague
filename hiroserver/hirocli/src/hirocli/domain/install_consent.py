@@ -15,10 +15,10 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from hiro_channel_sdk.approvals import APPS_ASK, SITE_ADDRESS, SITE_NAME, ApprovedItem
+from hiro_channel_sdk.approvals import SITE_ADDRESS, SITE_NAME, ApprovedItem
 from hiro_channel_sdk.manifest import Manifest, dashed
 
-from .approvals import IDENTITY, Asked, approve, asked, with_lines
+from .approvals import IDENTITY, Asked, approve, ask_items, asked, with_lines
 
 
 def site_of(manifest: Manifest, domain: str) -> tuple[str, str]:
@@ -34,8 +34,7 @@ def sheet(manifest: Manifest, domain: str, port: int) -> list[Asked]:
     address, name = site_of(manifest, domain)
     items: list[Asked] = []
     for ask in manifest.asks:
-        subject = (ask.to or "").strip() if ask.permission == APPS_ASK else ""
-        items.append(Asked(ask.permission, subject, ask.required, ask.why))
+        items += ask_items(ask)  # an ask of another app: one item per method, as the Extensions page shows it
     items.append(Asked(SITE_ADDRESS, address, True, "Where HiroLeague sends people once they are signed in"))
     if name:
         items.append(Asked(SITE_NAME, f"{name}:{port}", True, "Its name on the home network"))

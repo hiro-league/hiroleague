@@ -4,7 +4,8 @@ When the core signs someone in for an app (the one sign-in's ``auth.code``), it 
 person. The app sends it with each ask a page makes for that person (``_signed_in``), and the core answers by that
 person's own rights. A token is good only from the app it was given to. Only its SHA-256 is kept, as the admin's
 own sessions are (admin_sign_in.py). It lasts while it is used: each use moves its end on (at most once an hour),
-and 90 days unused ends it; signing out of the app, being removed or a new password end it at once (people.py).
+and 90 days unused ends it; signing out of the app, being removed, a new password or the app's removal end it at once
+(``sign_ins.py``). The app asks which of its proofs still hold (:func:`held`), and drops the sessions of the others.
 """
 
 from __future__ import annotations
@@ -80,8 +81,30 @@ def end(workspace_path: Path, token: str, extension_id: str) -> None:
         conn.commit()
 
 
-def end_for_app(workspace_path: Path, extension_id: str) -> None:
-    """The app was removed: every proof it held ends."""
+def held(workspace_path: Path, hashes: list[str], extension_id: str) -> list[str]:
+    """Which of these proofs (by their hashes) the core still holds for this app, in the order asked. Asking counts as
+    their use (Ground B phase 11): each one held moves its end on, at most once an hour, as :func:`person_of` does,
+    so a person who uses only the app's own pages stays signed in."""
+    if not hashes:
+        return []
+    now = datetime.now(UTC)
+    out: list[str] = []
     with _connect(workspace_path) as conn:
-        conn.execute("DELETE FROM person_tokens WHERE extension_id = ?", (extension_id,))
+        for start in range(0, len(hashes), 500):  # SQLite's limit on bound values
+            chunk = hashes[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"SELECT token_hash, last_used FROM person_tokens WHERE extension_id = ? AND expires_at >= ? "
+                f"AND token_hash IN ({marks})",
+                (extension_id, utc_iso(now), *chunk),
+            ).fetchall()
+            for token_hash, last_used in rows:
+                out.append(str(token_hash))
+                if now - datetime.fromisoformat(last_used) >= TOUCH_EVERY:
+                    conn.execute(
+                        "UPDATE person_tokens SET last_used = ?, expires_at = ? WHERE token_hash = ?",
+                        (utc_iso(now), utc_iso(now + timedelta(days=TOKEN_DAYS)), token_hash),
+                    )
         conn.commit()
+    kept = set(out)
+    return [h for h in dict.fromkeys(hashes) if h in kept]

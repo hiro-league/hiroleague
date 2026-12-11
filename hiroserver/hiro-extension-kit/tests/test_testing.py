@@ -82,7 +82,7 @@ def test_the_core_holds_an_app_to_what_it_is_approved_for():
     core = FakeCore()
     core.answers.update({"ai.ask": {"text": "yes"}, "notify": {"results": []}})
     assert asyncio.run(core.request("ai.ask", {"use": "x"})) == {"text": "yes"}
-    core.approved = ["people.notify", ("apps.ask", "home")]
+    core.approved = ["people.notify", ("apps.ask", "home.speak")]
     with pytest.raises(ExtensionRequestError, match="isn't approved to ask AI") as info:
         asyncio.run(core.request("ai.ask", {"use": "x"}))
     assert info.value.code == "not_approved"

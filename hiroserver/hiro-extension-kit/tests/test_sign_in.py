@@ -364,3 +364,69 @@ def test_with_sign_in_off_everyone_is_the_owner(client, monkeypatch):
     me = client.get("/api/me").json()
     assert (me["way"], me["owner"]) == ("dev", True)
     assert client.get("/api/roles").status_code == 200
+
+
+# --- Ground B phase 11: a session lives only while the core holds its proof ----------------------------------------
+
+
+@pytest.fixture
+def held(core, monkeypatch):
+    from hiro_extension_kit.auth import held
+
+    monkeypatch.setattr(held, "link", testing.FakeLink(core))
+    return held
+
+
+def _sessions() -> list[WebSession]:
+    with Session(engine) as s:
+        return list(s.exec(select(WebSession)))
+
+
+def test_a_session_whose_proof_the_core_ended_is_dropped(client, core, held):
+    """The person removed, a new password or a sign-in taken away in the core ends their proofs there: the app asks
+    which it still holds and drops the sessions of the others."""
+    mark = join_family(core, "Mark", "kid")
+    come_back(client, code_for(core, mark))
+    other = signed_in(core, join_family(core, "Lea", "adult"))
+    assert len(_sessions()) == 2
+    assert asyncio.run(held.drop_ended()) == 0  # both held: nothing goes
+    proof = client.get("/api/proof").json()["proof"]
+    asked = [p for m, p in core.asked if m == "sign_in.held"][-1]
+    assert sorted(asked["hashes"]) == sorted(held.proof_hash(w.core_token or "") for w in _sessions())
+    assert proof not in str(asked)  # only the proofs' hashes travel
+
+    del core.tokens[proof]  # the core ended Mark's sign-in
+    assert asyncio.run(held.drop_ended()) == 1
+    assert client.get("/api/me").status_code == 401  # Mark signs in again
+    assert other.get("/api/me").status_code == 200  # Lea stays
+
+
+def test_a_session_that_keeps_no_proof_ends(client, core, held):
+    come_back(client, code_for(core, join_family(core, "Mark", "kid")))
+    with Session(engine) as s:
+        for w in s.exec(select(WebSession)):
+            w.core_token = None
+            s.add(w)
+        s.commit()
+    assert asyncio.run(held.drop_ended()) == 1
+    assert _sessions() == []
+
+
+def test_the_core_away_or_failing_drops_nothing(client, core, held):
+    come_back(client, code_for(core, join_family(core, "Mark", "kid")))
+    core.tokens.clear()
+    core.connected = False
+    assert asyncio.run(held.drop_ended()) == 0
+    core.connected = True
+    core.answers["sign_in.held"] = ExtensionRequestError("timeout", "no answer in 15s")
+    with pytest.raises(ExtensionRequestError):
+        asyncio.run(held.drop_ended())
+    assert len(_sessions()) == 1
+
+
+def test_the_people_note_reads_the_list_and_checks_the_sessions_even_when_the_read_fails(client, core, held, monkeypatch):
+    come_back(client, code_for(core, join_family(core, "Mark", "kid")))
+    core.tokens.clear()
+    core.answers["people.list"] = ExtensionRequestError("timeout", "no answer in 15s")
+    asyncio.run(family.follow_people())
+    assert _sessions() == []

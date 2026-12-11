@@ -57,10 +57,11 @@ export async function removePerson(personId: string) {
   return apiRequest<{ removed: string }>(`/people/${encodeURIComponent(personId)}`, { method: 'DELETE' });
 }
 
-export async function setSignIn(personId: string, signInName: string, password: string) {
+/** `signOutOthers`: end their sessions in their other browsers and apps (the core's default when absent). */
+export async function setSignIn(personId: string, signInName: string, password: string, signOutOthers = true) {
   return apiRequest<{ person: Person }>(`/people/${encodeURIComponent(personId)}/sign-in`, {
     method: 'PUT',
-    body: { sign_in: signInName, password }
+    body: { sign_in: signInName, password, sign_out_others: signOutOthers }
   });
 }
 

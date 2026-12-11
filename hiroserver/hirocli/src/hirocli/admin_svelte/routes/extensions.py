@@ -227,6 +227,8 @@ class ApprovalItem(BaseModel):
     approved: bool
     waiting: bool
     understood: bool
+    to: str = ""  # Ground B phase 11: the app asked, for an ask of another app (its subject is the method)
+    method_name: str = ""  # the method's name as the asked app offers it
 
 
 class AppApproval(BaseModel):

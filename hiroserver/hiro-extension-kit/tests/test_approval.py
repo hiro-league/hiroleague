@@ -45,7 +45,8 @@ def test_an_app_that_declares_no_asks_yet_sends_none_so_the_core_changes_nothing
 
 def test_its_asks_go_with_those_its_uses_need_each_once(monkeypatch):
     declares(monkeypatch, asks=(ask(PEOPLE_SEE, "Shows who is home"),
-                                ask(APPS_ASK, "Plays alerts on the speakers", required=False, to="home"),
+                                ask(APPS_ASK, "Plays alerts on the speakers", required=False, to="home",
+                                    methods=["home.speak"]),
                                 ask(AI_USE, "Sorts sites with AI")))
     asks = hiroleague.info_for("http://test.hiro.local").asks
     assert [(a.permission, a.to, a.required, a.why) for a in asks or []] == [
@@ -68,9 +69,12 @@ def test_the_contract_takes_only_permissions_the_sdk_knows_with_why_and_the_app_
     contract = AppContract()
     with pytest.raises(pytest.skip.Exception):  # not declared yet: nothing to check
         contract.test_what_it_asks_to_do_on_its_own_is_understood_and_says_why()
-    declares(monkeypatch, asks=(ask(PEOPLE_SEE, "Shows who is home"), ask(APPS_ASK, "Speakers", to="home")))
+    declares(monkeypatch, asks=(ask(PEOPLE_SEE, "Shows who is home"),
+                                ask(APPS_ASK, "Speakers", to="home", methods=["home.speak"])))
     contract.test_what_it_asks_to_do_on_its_own_is_understood_and_says_why()
-    for bad in (ask("people.everything", "All of it"), ask(PEOPLE_NOTIFY, "  "), ask(APPS_ASK, "Speakers")):
+    # Ground B phase 11: an ask of another app names each method it asks, the owner approving each on its own
+    for bad in (ask("people.everything", "All of it"), ask(PEOPLE_NOTIFY, "  "), ask(APPS_ASK, "Speakers"),
+                ask(APPS_ASK, "Speakers", methods=["home.speak"]), ask(APPS_ASK, "Speakers", to="home")):
         declares(monkeypatch, asks=(bad,))
         with pytest.raises(AssertionError):
             contract.test_what_it_asks_to_do_on_its_own_is_understood_and_says_why()
@@ -88,16 +92,16 @@ def link(monkeypatch):
     return link
 
 
-WIRE = {"approved": [{"permission": "people.see", "subject": ""}, {"permission": "apps.ask", "subject": "home"}],
-        "waiting": [{"permission": "ai.search", "subject": ""}, {"permission": "apps.ask", "subject": "net"}]}
+WIRE = {"approved": [{"permission": "people.see", "subject": ""}, {"permission": "apps.ask", "subject": "home.speak"}],
+        "waiting": [{"permission": "ai.search", "subject": ""}, {"permission": "apps.ask", "subject": "net.usage"}]}
 
 
 def test_the_welcome_says_what_it_is_approved_for(link):
     assert link.approved_for(AI_USE)  # nothing said yet: the core decides
     link._status(STATUS_CONNECTED, {"core": {"name": "HiroLeague"}, "approval": WIRE})
     assert link.approval == Approval.model_validate(WIRE)
-    assert link.approved_for(PEOPLE_SEE) and link.approved_for(APPS_ASK, "home")
-    assert not link.approved_for(APPS_ASK, "net") and not link.approved_for(AI_SEARCH)
+    assert link.approved_for(PEOPLE_SEE) and link.approved_for(APPS_ASK, "home.speak")
+    assert not link.approved_for(APPS_ASK, "net.usage") and not link.approved_for(AI_SEARCH)
     link._status(STATUS_CONNECTED, {"core": {"name": "HiroLeague"}})  # a core from before approvals: kept as it was
     assert link.approval == Approval.model_validate(WIRE)
 
@@ -139,7 +143,7 @@ def test_settings_lists_what_waits_in_words(link):
     link.approval = Approval.model_validate(WIRE)
     assert client.get("/api/hiroleague").json()["waiting"] == [
         {"permission": "ai.search", "subject": "", "words": "use the search models: turn texts into vectors and rank them"},
-        {"permission": "apps.ask", "subject": "net", "words": "ask another app for its data"},
+        {"permission": "apps.ask", "subject": "net.usage", "words": "ask another app"},
     ]
 
 
@@ -227,10 +231,13 @@ def test_a_name_not_approved_yet_is_refused_in_the_cores_words():
 
 def test_asking_another_app_not_approved_is_the_kits_error_and_its_own_no_stays_the_sdks():
     core = FakeCore()
-    core.extensions = {"home": {"home.speak": {"ok": True}}, "net": {}}
-    core.approved = [(APPS_ASK, "home")]
+    core.extensions = {"home": {"home.speak": {"ok": True}, "home.checks": {}}, "net": {}}
+    core.approved = [(APPS_ASK, "home.speak")]
     link = FakeLink(core)
     assert run(link.ask("home", "home.speak")) == {"ok": True}
+    # Ground B phase 11: approved per method: speaking in the house says nothing about reading its checks
+    with pytest.raises(NotApproved, match="isn't approved to ask another app"):
+        run(link.ask("home", "home.checks"))
     with pytest.raises(NotApproved, match="isn't approved to ask another app"):
         run(hiroleague.ask_app(core, "net", "net.usage"))
     core.approved = None

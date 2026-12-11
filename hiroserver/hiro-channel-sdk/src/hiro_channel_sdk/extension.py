@@ -72,7 +72,7 @@ from .constants import (
 )
 from .models import ContentItem, EventPayload, MessageRouting, UnifiedMessage
 from .access import ExtensionFeature
-from .approvals import AppAsk
+from .approvals import PARAM_SIGNED_IN, AppAsk
 from .offers import ExtensionOffers
 
 EXTENSION_AREA = "EXTENSION"
@@ -577,16 +577,17 @@ class ExtensionClient:
         params: dict[str, Any] | None = None,
         *,
         timeout: float = EXTENSION_REQUEST_TIMEOUT_SECONDS,
+        signed_in: str | None = None,
     ) -> dict[str, Any]:
         """Phase 9b: ask another extension (by its name) through the core; it must offer ``method`` in its
         ``offers.knows`` / ``offers.can_do``. Returns its answer or raises ExtensionRequestError (not_connected,
-        not_offered, timeout, or the asked extension's own error)."""
+        not_offered, timeout, or the asked extension's own error). ``signed_in``: the proof of the person the ask is
+        made for (Ground B phase 11); the asked extension answers by that person's rights. None: an ask for nobody."""
+        outer: dict[str, Any] = {"to": to, "method": method, "params": params or {}, "timeout": timeout}
+        if signed_in:
+            outer[PARAM_SIGNED_IN] = signed_in
         # The core waits up to `timeout` for the asked extension; this side waits a little longer for the core.
-        return await self.request(
-            METHOD_EXTENSIONS_ASK,
-            {"to": to, "method": method, "params": params or {}, "timeout": timeout},
-            timeout=timeout + 5.0,
-        )
+        return await self.request(METHOD_EXTENSIONS_ASK, outer, timeout=timeout + 5.0)
 
     async def send_event(self, event_type: str, data: dict[str, Any] | None = None) -> bool:
         """Tell the core something; False when not connected (events aren't queued)."""
