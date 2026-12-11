@@ -2,7 +2,65 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
-## Hiro League 0.3.25 · build 27 - Fri, Dec 11, 2026, 3:14 AM
+## Hiro League 0.3.26 · build 28 - Fri, Dec 11, 2026, 3:25 AM
+
+### Core
+
+#### Added
+
+- The admin's Background work page shows "Running now" above the jobs: each of Hiro's answers, each app's AI ask and each voice in progress, with who runs it and since when.
+- The Restart dialog lists what the core runs now. With work running it offers "Wait and restart" or "Restart now".
+- `hiro stop`, `hiro restart` and `hiro upgrade` take `--wait` and `--now`. At a terminal, with work running, they show it and ask which.
+- A channel or the gateway that stops answering is started again by itself, after 60 seconds by default. A core whose main loop is stuck is started again under its service, after 10 minutes by default. Both times are settings on Preferences › General, in the Channels card. On Linux run `sudo hiro service install` once, so the service also restarts a core that froze completely.
+- The password dialog has "Sign them out of their other browsers and apps", ticked by default.
+- The Permissions list names each method an app may ask of another app, each with its own switch. An approval given for the whole app carries over to its methods.
+
+#### Changed
+
+- A stop or a restart waits for the running work to finish, and refuses new long work meanwhile; under the service it waits 35 seconds at most. A message that arrives during a stop is reported as missed at the next start.
+- The core's parts stop one after the other, Hiro and the chat first and the control port last. A part that doesn't stop in its time is named, and the rest stop all the same.
+- Removing a person ends their admin sessions, their app sign-ins and their phones at once. Removing a phone ends that phone. Removing an app ends the sign-ins made through it.
+- An app that asks another app for a person signed in is answered by that person's rights in the asked app.
+- The `hiro` command and the control port act as the owner at this machine, and every other way in is held to its person's rights by one check.
+- A `hiro -W <workspace>` command writes its log in that workspace's folder.
+- The deploy's list says what the live core runs before it restarts it.
+
+#### Removed
+
+- The admin's workspace picker is gone: an admin acts on its own core's workspace only. Open the other workspace's own admin to change it; starting or stopping another workspace's core stays, for the owner.
+
+#### Fixed
+
+- A core no longer writes into another workspace's data when a command or a terminal names a different workspace: it refuses, in words.
+- `hiro stop` and `hiro restart` no longer cut an AI review or a memory save 10 seconds after asking.
+- The runner, the AI background work and the metrics start again by themselves when they end on an error.
+
+#### Security
+
+- A call that names no caller is refused, instead of running as the owner.
+- A new password signs the person out of their other browsers and of the apps, unless the box is cleared.
+
+### Backend kit
+
+#### Added
+
+- `ask(APPS_ASK, ..., methods=[...])` declares an ask of another app per method, and `required=False` lets the app run without it. `link.ask(..., signed_in=<proof>)` asks for the person signed in; the asked app's handler gets them as `_for_person`.
+- `sign_in.held`: after each family update the kit asks the core which of its sessions' proofs still hold, and signs out the rest.
+- An AI ask may carry `about` (a commit, an exam's title): the core shows it in its Running now list.
+
+#### Changed
+
+- AI asks, AI chats, voices and search are asked again by themselves while the core restarts or is away, within the ask's own time; past it they raise Busy. An ask cut while the core answered raises "stopped while it answered" and is never sent twice.
+- The fake core for tests is "never welcomed" unless a test says so.
+
+### Channel SDK
+
+#### Added
+
+- `AppAsk` has `methods`.
+- A request that fails on a dropped link says whether it was sent, and the client says whether the core welcomed it.
+
+## Hiro League 0.3.25 · build 27 - Fri, Dec 11, 2026, 3:14 AM [FAILED]
 
 ### Core
 
