@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sqlite3
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.sqlite import busy
 
 from ..domain.blob_store import DEFAULT_CHUNK_SIZE, blob_id_for_bytes, chunk_count_for_size
 from ..domain.conversation_channel import (
@@ -120,6 +122,8 @@ class MessageSendResult:
 # preserves the source label for downstream filtering.
 SYNTHETIC_ADMIN_SENDER_ID = "admin"
 SYNTHETIC_ADMIN_ORIGIN = "admin"
+# What the sender reads when the core couldn't take their message in (its database was busy past its wait)
+_NOT_TAKEN_IN = "Not sent: Hiro couldn't take the message in just now. Try again in a moment."
 
 
 class MessageSendTool(Tool):
@@ -175,9 +179,10 @@ class MessageSendTool(Tool):
         disable_tools: bool = False,
         person_id: str = "",
     ) -> MessageSendResult:
-        """``person_id`` is the writer, handed in by the admin in-process (its signed-in person); "" is the owner (the
-        command line, through the control port, which refuses a writer). Hiro never has this tool, so nobody speaks as
-        someone else through it."""
+        """``person_id`` is the writer, handed in by the admin in-process (its signed-in person); "" is the call's
+        caller (Ground B phase 11): the owner at this machine writes as the owner, through the control port, which
+        refuses a writer; a call that names nobody is refused. Hiro never has this tool, so nobody speaks as someone
+        else through it."""
         from ..runtime.chat_writer import NotAllowed, conversation_for, writer_of  # lazy: tools stay below runtime
 
         rt = getattr(self, "_runtime", None)
@@ -282,15 +287,31 @@ class MessageSendTool(Tool):
 
         # Permissions phase 3: a turn is its writer's, in a conversation of their own. Said here in words; the core's
         # inbound check refuses it again.
+        if not person_id:
+            # Ground B phase 11: the writer is the call's caller (the owner at this machine: the owner), never an
+            # owner filled in for a call that names nobody
+            from ..domain.callers import NoCaller, person_of, require
+
+            try:
+                person_id = person_of(resolved_workspace_path, require("Sending a message"), "Sending a message")
+            except NoCaller as exc:
+                raise ValueError(f"Not sent: {exc.words}") from exc
         try:
             writer = await asyncio.to_thread(writer_of, resolved_workspace_path, envelope, person_id=person_id)
             await asyncio.to_thread(conversation_for, resolved_workspace_path, envelope, writer)
         except NotAllowed as exc:
             raise ValueError(f"Not sent: {exc.reason}.") from exc
+        except sqlite3.OperationalError as exc:
+            if not busy(exc):
+                raise
+            raise ValueError(_NOT_TAKEN_IN) from exc
 
         payload = envelope.model_dump(mode="json")
         # The message is saved before receive() returns, so the Admin UI's immediate /messages refresh sees the row.
-        await rt.comm_manager.receive(payload, person_id=person_id)
+        if not await rt.comm_manager.receive(payload, person_id=person_id):
+            # The core's own check didn't take it in (a database busy past its wait). Before, the sender was told
+            # "sent" for a message that was dropped.
+            raise ValueError(_NOT_TAKEN_IN)
         return MessageSendResult(message_id=msg_id, channel_id=channel_id)
 
 
@@ -381,12 +402,19 @@ class ConversationChannelCreateTool(Tool):
         acting: Acting | None = None,
     ) -> ConversationChannelCreateResult:
         resolved_workspace_path = workspace_path or _resolve_path(workspace)
+        if acting is not None:
+            user_id = acting.user_id
+        else:
+            from ..domain.callers import chat_user_of
+
+            # Ground B phase 11: the admin's signed-in person makes their own; the owner at this machine, the owner's
+            user_id = chat_user_of(resolved_workspace_path, "Making a conversation")[0]
         channel = create_channel(
             resolved_workspace_path,
             name=channel_name,
             character_id=character_id,
-            # Hiro's turn makes it for its person; the command line and the admin, for the owner
-            user_id=acting.user_id if acting is not None else None,
+            # Hiro's turn makes it for its person; any other call, for its caller
+            user_id=user_id,
             description=(channel_description or "").strip(),
         )
         return ConversationChannelCreateResult(channel=channel.model_dump())

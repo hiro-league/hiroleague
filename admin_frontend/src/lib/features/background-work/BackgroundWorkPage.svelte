@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Background work page (Hiro Row 1 - Ground B, phase 10): the work Hiro does on its own, as jobs in the core's
   // job table. At the top, the journey every job follows, with how many jobs stand at each stage (a click shows them;
-  // the pointer on a job lights its path). Then the jobs, filtered by the feature that added them or by words, read
+  // the pointer on a job lights its path). Then what runs now (Hiro's answers, the apps' asks: phase 12). Then the jobs, filtered by the feature that added them or by words, read
   // again every few seconds; a job opens in the side panel.
   //
   // Built from: the UI kit's PageHeader, FilterBar, SearchInput, SectionLabel, ResourceView, EmptyState and
@@ -20,6 +20,7 @@
   import JobFlow from './JobFlow.svelte';
   import JobsTable from './JobsTable.svelte';
   import JobDetail from './JobDetail.svelte';
+  import RunningNowList from './RunningNowList.svelte';
 
   const c = new BackgroundWorkPage();
 
@@ -66,6 +67,13 @@
     <SectionLabel level={2}>A job's journey</SectionLabel>
     <JobFlow counts={c.counts} picked={c.filters.stage} onpick={c.pickStage} lit={c.lit} />
   </div>
+
+  {#if c.data.data}
+    <div class="grid gap-2">
+      <SectionLabel level={2}>Running now</SectionLabel>
+      <RunningNowList running={c.running} />
+    </div>
+  {/if}
 
   <div class="grid gap-2">
     <SectionLabel level={2}>Jobs</SectionLabel>

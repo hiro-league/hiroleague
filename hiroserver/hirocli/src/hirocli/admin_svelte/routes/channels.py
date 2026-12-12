@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.channels.service import ChannelService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, api_failure
 from hirocli.domain.channel_catalog import available_channels
 from hirocli.domain.channel_config import load_channel_config
@@ -128,7 +128,7 @@ async def channel_descriptor(name: str, request: Request) -> Any:
 # ---------------------------------------------------------------------------
 
 @channels_router.get("/channels/{name}/config")
-async def channel_config_show(name: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def channel_config_show(name: str, workspace_id: WorkspaceIdDep) -> Any:
     try:
         result = await run_in_threadpool(ChannelConfigShowTool().execute, name, workspace_id)
     except ValueError as exc:
@@ -143,7 +143,7 @@ class ConfigSetRequest(BaseModel):
 
 @channels_router.post("/channels/{name}/config")
 async def channel_config_set(
-    name: str, body: ConfigSetRequest, request: Request, workspace_id: SelectedWorkspaceIdDep
+    name: str, body: ConfigSetRequest, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     # The Tool takes a string and JSON-parses it; serialize non-string values so
     # lists/bools round-trip (a plain string is passed through as-is).
@@ -184,7 +184,7 @@ async def channel_config_set(
 # ---------------------------------------------------------------------------
 
 @channels_router.get("/channels/available")
-async def list_available_channels(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_available_channels(workspace_id: WorkspaceIdDep) -> Any:
     # Catalog channels the UI can install without prior CLI setup, minus any already
     # configured (so the "Install a channel" picker never offers a duplicate).
     listing = await run_in_threadpool(ChannelService().list_channels, workspace_id)
@@ -199,7 +199,7 @@ async def list_available_channels(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @channels_router.post("/channels/{name}/install")
-async def channel_install(name: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def channel_install(name: str, workspace_id: WorkspaceIdDep) -> Any:
     # The one install of a channel, `hiro extension install <name>`'s (extension_install_channel): its program as a
     # uv tool of its package (this checkout's folder in a source tree), then its row, switched off.
     result = await run_in_threadpool(ExtensionChannelInstallTool().execute, name, "", workspace_id)
@@ -210,7 +210,7 @@ async def channel_install(name: str, workspace_id: SelectedWorkspaceIdDep) -> An
 
 @channels_router.post("/channels/{name}/enable")
 async def enable_channel(
-    name: str, request: Request, workspace_id: SelectedWorkspaceIdDep
+    name: str, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     # The tool persists enabled=True (survives restart) and hot-spawns the plugin live (§5.5), as the CLI's does
     try:
@@ -222,7 +222,7 @@ async def enable_channel(
 
 @channels_router.post("/channels/{name}/disable")
 async def disable_channel(
-    name: str, request: Request, workspace_id: SelectedWorkspaceIdDep
+    name: str, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     # The tool persists enabled=False and stops the running plugin live, as the CLI's does
     try:

@@ -13,8 +13,9 @@ past its trying time is ``expired``; one its speaker took back (a part's "down" 
 A place is a detail of the row (``metadata.places.<channel>``): its state, its failures in a row, its next try, its
 trying time (``until``), its earliest time (the end of quiet hours), whether it waits, and for a WhatsApp copy its
 number (``to``) and its words when the row's body says more (``text``). Every change is one SQL statement
-(``json_set``), and taking a place is a compare-and-set, so two writers never lose one another's field. A row with no
-places (every message from before phase 6) is never sent again.
+(``json_set``), and taking a place is a compare-and-set, so two writers never lose one another's field. Each change
+takes the turn of the writes on a message's path (``data_store.writing``). A row with no places (every message from
+before phase 6) is never sent again.
 """
 
 from __future__ import annotations
@@ -22,9 +23,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,7 +32,7 @@ from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
-from .data_store import data_db_path, ensure_data_db
+from .data_store import data_db_path, ensure_data_db, writing
 from .preferences.models_chat import DEFAULT_ANSWER_WINDOW_MIN
 
 WAITING = "waiting"
@@ -49,14 +47,6 @@ STATES = (WAITING, HANDED_OVER, SENT, UNSURE, REFUSED, EXPIRED, WITHDRAWN)
 # The channels whose receiver keeps a message by its id, so a second copy is harmless: a place left handed over by a
 # stop waits again there. Anywhere else (WhatsApp can't say whether it went) it is unsure, never sent again.
 KEPT_BY_ID = frozenset({MANDATORY_CHANNEL_NAME})
-
-# How long a change of state waits for data.db's write lock (Ground B, phase 14). Python's 5 s was too short on a slow
-# Windows 10 under load: the message saves, the turns' marks and these changes queue on the lock with no order, and a
-# resend after a core kill failed on "database is locked", which left a waiting reply unsent. The changes run in a
-# thread, never on the loop, so a longer wait holds up only their own send line.
-WRITE_WAIT_S = 30.0
-# The changes take turns here first, as the devices' writes do (domain/pairing.py): SQLite's busy wait keeps no queue
-_writes = threading.Lock()
 
 PLACES_KEY = "places"
 # A channel's name is a key in the row's JSON path: only these characters, so a path is never built from anything else
@@ -241,7 +231,7 @@ def move(workspace_path: Path, row_id: int, channel: str, to_state: str, *, from
         froms = (from_state,) if isinstance(from_state, str) else from_state
         sql += f" AND json_extract(metadata, ?) IN ({', '.join('?' * len(froms))})"
         params = (*params, state_path, *froms)
-    with _writing(workspace_path) as conn:
+    with writing(workspace_path) as conn:
         moved = conn.execute(sql, params).rowcount
     return moved > 0
 
@@ -250,7 +240,7 @@ def due_now(workspace_path: Path, channel: str, now: datetime) -> int:
     """Every waiting place of a channel is due now (it signed in); answers how many (blocking)."""
     ensure_data_db(workspace_path)
     state_path, next_path = _path(channel, "state"), _path(channel, "next_try")
-    with _writing(workspace_path) as conn:
+    with writing(workspace_path) as conn:
         return conn.execute(
             "UPDATE messages SET metadata = json_set(metadata, ?, ?) WHERE sender_type = 'agent' "
             "AND json_valid(metadata) AND json_extract(metadata, ?) = ?",
@@ -271,7 +261,7 @@ def withdraw(workspace_path: Path, kind: str, code: str, channel: str) -> list[s
     once it is back): each becomes withdrawn. Answers the messages' ids (blocking)."""
     ensure_data_db(workspace_path)
     state_path = _path(channel, "state")
-    with _writing(workspace_path) as conn:
+    with writing(workspace_path) as conn:
         rows = conn.execute(
             "SELECT id, external_id FROM messages WHERE sender_type = 'agent' AND json_valid(metadata) "
             "AND json_extract(metadata, '$.said.kind') = ? AND json_extract(metadata, '$.said.code') = ? "
@@ -285,7 +275,7 @@ def withdraw(workspace_path: Path, kind: str, code: str, channel: str) -> list[s
 def add_place(workspace_path: Path, row_id: int, place_name: str) -> None:
     """Add a place the message reached to its ``sent_to`` list, in one statement (blocking)."""
     ensure_data_db(workspace_path)
-    with _writing(workspace_path) as conn:
+    with writing(workspace_path) as conn:
         conn.execute(
             "UPDATE messages SET metadata = json_set(metadata, '$.sent_to', "
             "json_insert(coalesce(json_extract(metadata, '$.sent_to'), json('[]')), '$[#]', ?)) WHERE id = ? "
@@ -293,13 +283,6 @@ def add_place(workspace_path: Path, row_id: int, place_name: str) -> None:
             "WHERE value = ?)",
             (place_name, row_id, place_name),
         )
-
-
-@contextmanager
-def _writing(workspace_path: Path) -> Iterator[sqlite3.Connection]:
-    """One change of state: its turn, then data.db with the longer wait; committed, and the connection closed."""
-    with _writes, opened(data_db_path(workspace_path), timeout=WRITE_WAIT_S) as conn:
-        yield conn
 
 
 # -- the one state from before, as one place (a start-time step of data.db: ``data_store.ensure_data_db``) ---------

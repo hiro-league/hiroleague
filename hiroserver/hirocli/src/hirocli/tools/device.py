@@ -2,6 +2,11 @@
 
 Four operations: generate a pairing code (for a person), list approved devices, say whose a device is, revoke one.
 Both the CLI (commands/device.py) and the AI agent call these directly.
+
+Ground B phase 11: the rules of whose phone a caller may pair, move or remove (``domain/device_rights.py``) hold here,
+on every way in, for the call's caller (``domain/callers.py``): the admin's signed-in person, the owner at this
+machine, the owner before setup. A call that names nobody is refused. Removing a phone ends its grant through the one
+action (``domain/sign_ins.py``).
 """
 
 from __future__ import annotations
@@ -11,16 +16,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..domain import callers, sign_ins
 from ..domain.config import load_config
+from ..domain.device_rights import check_move, check_remove, pairing_person
 from ..domain.pairing import (
     create_pairing_session,
     load_approved_devices,
-    revoke_approved_device,
     save_pairing_session,
     set_device_person,
 )
 from ..domain.people import get_person, list_people
-from ..domain.talkers import owner_person
+from ..domain.talkers import is_owner
 from ..domain.workspace import resolve_workspace
 from .base import Tool, ToolParam
 from .rights import ToolRight
@@ -58,14 +64,29 @@ class DeviceAssignResult:
     person_name: str
 
 
-def _person_or_owner(workspace_path: Path, person_id: str | None) -> str:
-    """Whose a device paired now will be: the person named, else the owner (Permissions phase 3)."""
-    if person_id:
-        if get_person(workspace_path, person_id) is None:
-            raise ValueError(f"Nobody in the family list has the id {person_id}.")
-        return person_id
-    owner = owner_person(list_people(workspace_path))
-    return owner.person_id if owner else ""
+def _whose(workspace_path: Path, person_id: str | None) -> str:
+    """Whose a device paired now will be (Permissions phase 3, Ground B phase 11): the person named, if the caller may
+    pair for them; else the caller's own (the owner at this machine's: the owner; before setup: nobody yet). A fix: a
+    call that named nobody paired the phone to the owner."""
+    caller = callers.require("Pairing a phone")
+    wanted = pairing_person(caller.person_id, caller.owner_grade, person_id)
+    if not wanted:
+        wanted = callers.person_of(workspace_path, caller, "Pairing a phone")
+    if wanted and get_person(workspace_path, wanted) is None:
+        raise ValueError(f"Nobody in the family list has the id {wanted}.")
+    return wanted
+
+
+def phone_is_an_owners(workspace_path: Path, device_id: str) -> bool:
+    """Whether a paired phone is an owner's. A phone with no person is the owner's (paired before setup); an unknown
+    phone is nobody's, so the tool says it isn't there."""
+    device = next((d for d in load_approved_devices(workspace_path) if d.device_id == device_id), None)
+    if device is None:
+        return False
+    if not device.person_id:
+        return True
+    person = get_person(workspace_path, device.person_id)
+    return person is not None and is_owner(person)
 
 
 @dataclass
@@ -107,7 +128,7 @@ class DeviceAddTool(Tool):
         session = create_pairing_session(
             code_length=code_length or config.pairing_code_length,
             ttl_seconds=ttl_seconds or config.pairing_code_ttl_seconds,
-            person_id=_person_or_owner(workspace_path, person_id),
+            person_id=_whose(workspace_path, person_id),
         )
         save_pairing_session(workspace_path, session)
         return DeviceAddResult(
@@ -167,6 +188,9 @@ class DeviceAssignTool(Tool):
 
     def execute(self, device_id: str, person_id: str, workspace: str | None = None) -> DeviceAssignResult:
         workspace_path = _resolve_path(workspace)
+        caller = callers.require("Giving a phone to someone")
+        check_move(caller.person_id, caller.owner_grade,
+                   phone_is_an_owners=phone_is_an_owners(workspace_path, device_id), to_person=person_id)
         person = get_person(workspace_path, person_id)
         if person is None:
             raise ValueError(f"Nobody in the family list has the id {person_id}.")
@@ -186,5 +210,8 @@ class DeviceRevokeTool(Tool):
 
     def execute(self, device_id: str, workspace: str | None = None) -> DeviceRevokeResult:
         workspace_path = _resolve_path(workspace)
-        removed = revoke_approved_device(workspace_path, device_id)
+        caller = callers.require("Removing a phone")
+        check_remove(caller.owner_grade, phone_is_an_owners=phone_is_an_owners(workspace_path, device_id))
+        # Its grant ends through the one action; the gateway hears the list without it and closes it now
+        removed = sign_ins.end(workspace_path, device_id=device_id).phones > 0
         return DeviceRevokeResult(removed=removed, device_id=device_id)

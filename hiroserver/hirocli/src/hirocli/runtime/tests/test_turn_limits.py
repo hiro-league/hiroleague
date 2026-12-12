@@ -41,6 +41,7 @@ from hirocli.runtime.tests.graph_fakes import (
     make_inbound_envelope,
     run_graph,
 )
+from hirocli.runtime.running_work import RunningWork
 from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text, ai_tool_call
 
 
@@ -207,7 +208,8 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     prefs.chat.max_tool_rounds = 5
     subscriber = FakeSubscriber()
     ctx = SimpleNamespace(
-        workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda device_id: device_id)
+        workspace_path=tmp_path, running_work=RunningWork(), preferences=None,
+        device_names=SimpleNamespace(resolve=lambda device_id: device_id),
     )
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber, enqueue_outbound=_dropped))
     mgr._graph = graph
@@ -335,7 +337,10 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     monkeypatch.setattr("hirocli.services.voice.engine.synthesize", _voice_never_ends)
     compiled, _, graph = _build(tmp_path, ScriptedChatModel(responses=[ai_text("hello"), ai_text("again")]), tools=(),
                                 checkpointer=InMemorySaver())
-    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=0.4)
+    # The lab's slow Windows 10 machine took longer than 0.4 s to reach the text reply, and the time limit's notice
+    # came where "hello" was expected: the limit leaves the reply room, and the voice's wait is its share of it
+    time_limit_s = 3.0
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
     asks_voice = _inbound("hi")
     asks_voice.routing.metadata["request_voice_reply"] = True
 
@@ -347,7 +352,7 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     assert not subscriber.payloads(GRAPH_RUN_FAILED)
     assert [p["reply_id"] for p in subscriber.payloads(GRAPH_RUN_COMPLETED)] == [
         subscriber.payloads(GRAPH_REPLY_COMPLETED)[0]["reply_id"]]
-    assert took < 0.4 * (1 + am.AFTER_REPLY_SHARE) + 1.0  # the voice's hour never held the conversation
+    assert took < time_limit_s * (1 + am.AFTER_REPLY_SHARE) + 1.0  # the voice's hour never held the conversation
     line = _lines(caplog, "AGENT", "Voice reply dropped at the after-reply limit")
     assert len(line) == 1 and line[0].levelno == logging.WARNING
     assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
@@ -459,7 +464,7 @@ async def test_a_turn_cut_during_a_tool_call_leaves_the_next_turn_whole(tmp_path
 
 def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT")
-    ctx = SimpleNamespace(workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=tmp_path, running_work=RunningWork(), preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=FakeSubscriber(), enqueue_outbound=_dropped))
     limit_ms = 120_000
     mgr._warn_if_slow(_inbound(), "Owner", int(limit_ms * am.SLOW_REPLY_SHARE) - 1, 120)

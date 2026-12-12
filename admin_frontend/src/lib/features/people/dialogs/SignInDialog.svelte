@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button } from '$kit/components/ui/button/index.js';
   import * as Dialog from '$kit/components/ui/dialog/index.js';
+  import CheckboxField from '$kit/ui/checkbox-field.svelte';
   import Field from '$kit/ui/field.svelte';
   import { Input } from '$kit/components/ui/input/index.js';
   import type { PeopleController } from '../state/people-controller.svelte';
@@ -27,9 +28,8 @@
       </Dialog.Title>
     </Dialog.Header>
     <form id="sign-in-form" class="grid gap-4" onsubmit={submit}>
-      <p class="text-sm text-muted-foreground">
-        Whoever signs in to the admin can do everything there. A new password signs them out everywhere.
-      </p>
+      <!-- whether a new password signs them out elsewhere is the box under the passwords' choice, so this line doesn't say -->
+      <p class="text-sm text-muted-foreground">Whoever signs in to the admin can do everything there.</p>
       <Field label="Sign-in name" for="{uid}-name">
         <Input id="{uid}-name" bind:value={ctrl.signInName} autocomplete="off" autocapitalize="none" spellcheck={false} required />
       </Field>
@@ -39,6 +39,7 @@
       <Field label="The password again" for="{uid}-again">
         <Input id="{uid}-again" bind:value={ctrl.passwordAgain} type="password" autocomplete="new-password" required />
       </Field>
+      <CheckboxField label="Sign them out of their other browsers and apps" bind:checked={ctrl.signOutOthers} />
       {#if ctrl.signInError}
         <p class="text-sm text-destructive" role="alert">{ctrl.signInError}</p>
       {/if}

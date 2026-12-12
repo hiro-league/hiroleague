@@ -19,7 +19,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.routes.extensions import _live_manager
 from hirocli.domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS, list_discovered_models
@@ -81,7 +81,7 @@ def _workspace_path(workspace_id: str | None) -> Path | None:
 
 
 @ai_router.get("/ai/profiles")
-async def ai_profiles(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_profiles(workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     try:
@@ -92,7 +92,7 @@ async def ai_profiles(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @ai_router.post("/ai/profiles/{profile_id}/restore-default")
-async def ai_profile_restore_default(profile_id: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_profile_restore_default(profile_id: str, workspace_id: WorkspaceIdDep) -> Any:
     """Phase 7b step 5: a job's default AI profile back to its preset tuning (model kept)."""
     if not workspace_id:
         return api_failure("No workspace selected.")
@@ -106,7 +106,7 @@ async def ai_profile_restore_default(profile_id: str, workspace_id: SelectedWork
 
 
 @ai_router.get("/ai/local-models")
-async def ai_local_models(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_local_models(workspace_id: WorkspaceIdDep) -> Any:
     """The models local servers last reported (offered as lm_studio:<name> / ollama:<name>)."""
     path = _workspace_path(workspace_id)
     if path is None:
@@ -116,7 +116,7 @@ async def ai_local_models(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @ai_router.post("/ai/try")
-async def ai_try(body: AiTryBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_try(body: AiTryBody, workspace_id: WorkspaceIdDep) -> Any:
     """Try it: one ask on a saved or draft profile (async — runs on the server loop like ai.ask)."""
     if not workspace_id:
         return api_failure("No workspace selected.")
@@ -135,7 +135,7 @@ async def ai_try(body: AiTryBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @ai_router.get("/ai/usage")
-async def ai_usage(workspace_id: SelectedWorkspaceIdDep, start: str, end: str) -> Any:
+async def ai_usage(workspace_id: WorkspaceIdDep, start: str, end: str) -> Any:
     """Phase 7b: Logs → AI usage — every paid AI call per hour in [start, end) (ISO date-times)."""
     if _workspace_path(workspace_id) is None:
         return api_failure("No workspace selected.")
@@ -147,7 +147,7 @@ async def ai_usage(workspace_id: SelectedWorkspaceIdDep, start: str, end: str) -
 
 
 @ai_router.get("/ai/uses")
-async def ai_uses(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_uses(request: Request, workspace_id: WorkspaceIdDep) -> Any:
     path = _workspace_path(workspace_id)
     if path is None:
         return api_failure("No workspace selected.")
@@ -165,7 +165,7 @@ async def ai_uses(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any
 
 
 @ai_router.put("/ai/uses/{key}")
-async def ai_use_set(key: str, body: AiUseBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_use_set(key: str, body: AiUseBody, workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     try:
@@ -178,7 +178,7 @@ async def ai_use_set(key: str, body: AiUseBody, workspace_id: SelectedWorkspaceI
 
 
 @ai_router.delete("/ai/uses/{key}")
-async def ai_use_forget(key: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_use_forget(key: str, workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     try:
@@ -189,7 +189,7 @@ async def ai_use_forget(key: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @ai_router.post("/ai/uses/refresh")
-async def ai_uses_refresh(body: AiRefreshBody, request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_uses_refresh(body: AiRefreshBody, request: Request, workspace_id: WorkspaceIdDep) -> Any:
     """Ask connected extensions for their uses again (the Uses tab's Refresh)."""
     path = _workspace_path(workspace_id)
     if path is None:
@@ -203,7 +203,7 @@ async def ai_uses_refresh(body: AiRefreshBody, request: Request, workspace_id: S
 
 @ai_router.post("/ai/local-servers/{provider_id}/check")
 async def ai_local_server_check(
-    provider_id: str, body: LocalServerCheckBody, workspace_id: SelectedWorkspaceIdDep
+    provider_id: str, body: LocalServerCheckBody, workspace_id: WorkspaceIdDep
 ) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
@@ -247,14 +247,14 @@ async def _run_tool(fn: Any, **kwargs: Any) -> Any:
 
 
 @ai_router.get("/ai/plans")
-async def ai_plans(workspace_id: SelectedWorkspaceIdDep, fresh: bool = False) -> Any:
+async def ai_plans(workspace_id: WorkspaceIdDep, fresh: bool = False) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     return await _run_tool(PlanStatusTool().execute, fresh=fresh, workspace=workspace_id)
 
 
 @ai_router.post("/ai/plans/{tool}/sign-in")
-async def ai_plan_sign_in(tool: str, body: PlanSignInBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_plan_sign_in(tool: str, body: PlanSignInBody, workspace_id: WorkspaceIdDep) -> Any:
     """Start / poll / paste the code / cancel. The sign-in's program runs in this (the server's) process."""
     if not workspace_id:
         return api_failure("No workspace selected.")
@@ -262,28 +262,28 @@ async def ai_plan_sign_in(tool: str, body: PlanSignInBody, workspace_id: Selecte
 
 
 @ai_router.post("/ai/plans/{tool}/sign-out")
-async def ai_plan_sign_out(tool: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_plan_sign_out(tool: str, workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     return await _run_tool(PlanSignOutTool().execute, tool=tool, workspace=workspace_id)
 
 
 @ai_router.post("/ai/plans/{tool}/test")
-async def ai_plan_test(tool: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_plan_test(tool: str, workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     return await _run_tool(PlanTestTool().execute, tool=tool, workspace=workspace_id)
 
 
 @ai_router.post("/ai/plans/update")
-async def ai_plans_update(body: PlanUpdateBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_plans_update(body: PlanUpdateBody, workspace_id: WorkspaceIdDep) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")
     return await _run_tool(PlanUpdateTool().execute, wait=body.wait, workspace=workspace_id)
 
 
 @ai_router.get("/ai/local-servers")
-async def ai_local_servers(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def ai_local_servers(workspace_id: WorkspaceIdDep) -> Any:
     """Both local server kinds, checked now (up/down, models, loaded, settings)."""
     if not workspace_id:
         return api_failure("No workspace selected.")
@@ -305,7 +305,7 @@ async def ai_local_servers(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 @ai_router.put("/ai/local-servers/{provider_id}")
 async def ai_local_server_set(
-    provider_id: str, body: LocalServerSetBody, workspace_id: SelectedWorkspaceIdDep
+    provider_id: str, body: LocalServerSetBody, workspace_id: WorkspaceIdDep
 ) -> Any:
     if not workspace_id:
         return api_failure("No workspace selected.")

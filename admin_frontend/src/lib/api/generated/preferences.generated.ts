@@ -277,6 +277,14 @@ export type WhatsAppRestartLongestWaitS = number;
  */
 export type RestartsBeforeItCountsAsDown = number;
 /**
+ * A channel's program or the gateway that answers no check for this long is ended and started again, and you are told.
+ */
+export type HungAfterS = number;
+/**
+ * When the core itself answers nothing for this long, it is ended and its service starts it again, and you are told. Each time in a row it waits twice as long.
+ */
+export type CoreHungAfterMin = number;
+/**
  * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
  */
 export type ReminderAgent = string | null;
@@ -662,6 +670,8 @@ export interface ChannelsPreferences {
   slow_restart_first_s: WhatsAppRestartFirstWaitS;
   slow_restart_longest_s: WhatsAppRestartLongestWaitS;
   restarts_before_giving_up: RestartsBeforeItCountsAsDown;
+  silent_after_s: HungAfterS;
+  core_stuck_after_min: CoreHungAfterMin;
 }
 /**
  * The reminder agent: its AI profile, its prompt (shared, then one per case), and how many reminders a note is compared with.

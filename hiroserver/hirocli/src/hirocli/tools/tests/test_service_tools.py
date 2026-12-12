@@ -492,3 +492,9 @@ def test_foreground_start_when_already_running_fails(monkeypatch) -> None:
     assert bg.exit_code == 0
 
 
+
+
+def test_the_cores_unit_asks_for_systemds_watchdog(monkeypatch) -> None:
+    """Ground B, phase 12: the core's watcher thread says it lives; a program whose every thread froze is restarted."""
+    monkeypatch.delenv("HIRO_HOME", raising=False)
+    assert ls.build_spec(user="hiro", group="hiro", workspace=None).watchdog_s == ls.WATCHDOG_S

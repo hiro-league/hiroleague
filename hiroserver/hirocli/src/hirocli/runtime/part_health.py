@@ -22,7 +22,9 @@ from pathlib import Path
 
 from hiro_commons.log import Logger
 
-from ..domain.config import PartState, mark_parts
+from .state_file import StateFile
+
+from ..domain.config import PartState, parts_are
 from ..domain.preferences.models_channels import ChannelsPreferences
 
 log = Logger.get("PARTS")
@@ -122,8 +124,8 @@ def _iso(at: datetime) -> str:
 class PartHealth:
     """Each part's health as the status shows it, kept on the server's context and in the state file."""
 
-    def __init__(self, workspace_path: Path) -> None:
-        self._workspace_path = workspace_path
+    def __init__(self, workspace_path: Path, state_file: StateFile | None = None) -> None:
+        self._state_file = state_file or StateFile(workspace_path)
         self._parts: dict[str, PartState] = {}
         # The parts the owner was told are down, until they are told each is back
         self._down: set[str] = set()
@@ -200,9 +202,6 @@ class PartHealth:
         self._save()
 
     def _save(self) -> None:
-        # A small file written on a part's change only (a start, a stop, a restart): on the loop, as the connection's
-        # own state is (mark_connected), so two writes never race.
-        try:
-            mark_parts(self._workspace_path, self._parts)
-        except OSError as exc:  # the status file is for the status only: the part goes on
-            log.warning("⚠️ Couldn't write the parts' health to the state file", error=str(exc))
+        # A small file written on a part's change only (a start, a stop, a restart), by the state file's one writer,
+        # off the loop: on the loop, a file another program held kept the whole core waiting (runtime/state_file.py)
+        self._state_file.change(parts_are(self._parts))

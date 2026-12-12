@@ -6,24 +6,19 @@
   import Notice from '$kit/ui/notice.svelte';
   import ResourceView from '$kit/ui/resource-view.svelte';
   import type { ApprovalItem } from '$lib/api/extensions';
-  import { itemKey } from '../shared/approval-items';
+  import { itemKey, itemWords } from '../shared/approval-items';
   import type { ApprovalSheet } from '../state/approval-sheet.svelte';
 
   interface Props {
     sheet: ApprovalSheet;
     /** The app's title, as people read it. */
     label: string;
-    /** Another app's title, by its name (for "Ask HomeHiro"). */
+    /** Another app's title, by its core name (for "Ask NetHiro: Internet use"). */
     titleOf: (name: string) => string;
   }
   let { sheet, label, titleOf }: Props = $props();
 
-  // The owner's words; an ask to another app names it, an address or a network name shows its subject
-  function words(i: ApprovalItem): string {
-    if (i.permission === 'apps.ask') return `Ask ${titleOf(i.subject)} for its data`;
-    const said = i.words.charAt(0).toUpperCase() + i.words.slice(1);
-    return i.subject ? `${said}: ${i.subject}` : said;
-  }
+  const words = (i: ApprovalItem): string => itemWords(i, titleOf);
 
   const view = $derived({
     data: sheet.approval,

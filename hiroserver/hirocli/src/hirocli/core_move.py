@@ -71,10 +71,16 @@ def person_data_folder(system: str, person_home: Path) -> Path:
     return person_home / ".local" / "share" / "hiro"
 
 
+def runs_as_person(runs_as: str) -> bool:
+    """Whether a service's account (its unit's User=, its plist's UserName) is a person's: neither the core's own nor
+    root's. Such a core is the one the install moves."""
+    return bool(runs_as) and runs_as not in (CORE_ACCOUNT, "root")
+
+
 def old_core(system: str, definition: Path, runs_as: str, environment: dict[str, str]) -> OldCore | None:
     """The installed core when it runs under a person's account (``runs_as``: its unit's User=, its plist's UserName);
     None when there is none, or it runs as the core's own account already."""
-    if not runs_as or runs_as in (CORE_ACCOUNT, "root") or not definition.is_file():
+    if not runs_as_person(runs_as) or not definition.is_file():
         return None
     import pwd
 
@@ -301,14 +307,14 @@ def health_target(data: Path) -> tuple[str, Path] | None:
     """The default workspace's /status address and its control token's file, from the registry; None before its first
     start made it."""
     from .domain.control_token import token_path
-    from .domain.workspace import WorkspaceRegistry, http_port_for
+    from .domain.workspace import entry_in, http_port_for, registry_in
 
     try:
-        registry = WorkspaceRegistry.model_validate_json((data / REGISTRY_FILENAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        registry = registry_in(data)
+    except PermissionError:
         return None
-    entry = registry.workspaces.get(registry.default_workspace) or next(iter(registry.workspaces.values()), None)
-    if entry is None:
+    entry = entry_in(registry) if registry is not None else None
+    if registry is None or entry is None:
         return None
     return f"http://127.0.0.1:{http_port_for(registry, entry.port_slot)}/status", token_path(Path(entry.path))
 

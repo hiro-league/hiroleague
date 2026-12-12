@@ -40,6 +40,7 @@ from .constants import (
     METHOD_ROLES_REMOVE,
     METHOD_ROLES_RENAME,
     METHOD_SITES_CLAIM,
+    METHOD_SIGN_IN_HELD,
     METHOD_SITES_LIST,
     METHOD_VOICE_PROFILES,
     METHOD_VOICE_SPEAK,
@@ -58,7 +59,7 @@ PEOPLE_NOTIFY: Final = "people.notify"
 AI_USE: Final = "ai.use"
 VOICE_SPEAK: Final = "voice.speak"
 AI_SEARCH: Final = "ai.search"
-APPS_ASK: Final = "apps.ask"  # its subject: the app asked (``to``)
+APPS_ASK: Final = "apps.ask"  # its subject: the method asked (``net.usage``), one item per method the app declares
 HIRO_TELL: Final = "hiro.tell"
 PEOPLE_ACT: Final = "people.act"
 
@@ -73,7 +74,7 @@ WORDS: Final[dict[str, str]] = {
     AI_USE: "ask AI for its jobs, on the profiles the owner picks",
     VOICE_SPEAK: "make spoken clips in the house's voices",
     AI_SEARCH: "use the search models: turn texts into vectors and rank them",
-    APPS_ASK: "ask another app for its data",
+    APPS_ASK: "ask another app",
     HIRO_TELL: "put text before Hiro when Hiro checks on the apps",
     PEOPLE_ACT: "act for the people signed in to it, with their own rights",
     SITE_ADDRESS: "send signed-in people to its address",
@@ -86,10 +87,15 @@ ASKABLE: Final[frozenset[str]] = frozenset(
 
 class AppAsk(BaseModel):
     """One thing an app asks to do on its own (its declaration's ``asks``). ``permission`` is a plain string: an id
-    this core doesn't know is shown as not understood and never approved, and never refuses the connect."""
+    this core doesn't know is shown as not understood and never approved, and never refuses the connect.
+
+    An ask to another app (``APPS_ASK``) names the app (``to``) and each method it asks of it (``methods``): the owner
+    approves each method on its own (Ground B phase 11), so "read its checks" is allowed without "speak in the
+    house"."""
 
     permission: str
     to: str | None = None  # the app asked, for apps.ask only
+    methods: list[str] = Field(default_factory=list)  # the methods asked of it, for apps.ask only
     required: bool = True  # the app can't work without it: declining it declines the app
     why: str = ""  # one line for the owner
 
@@ -128,6 +134,7 @@ APP_METHODS: Final[dict[str, Need]] = {
     METHOD_VOICE_PROFILES: Need(ALWAYS),
     METHOD_AUTH_CODE: Need(ALWAYS),
     METHOD_AUTH_END: Need(ALWAYS),
+    METHOD_SIGN_IN_HELD: Need(ALWAYS),  # the app's own proofs only: never another app's
     METHOD_PEOPLE_LIST: Need(PEOPLE_SEE),
     METHOD_PEOPLE_ADD: Need(NOT_ON_ITS_OWN, OWNER_ONLY),
     METHOD_PEOPLE_UPDATE: Need(NOT_ON_ITS_OWN, OWNER_ONLY),
@@ -146,7 +153,7 @@ APP_METHODS: Final[dict[str, Need]] = {
     METHOD_AI_RERANK: Need(AI_SEARCH),
     METHOD_MEMORY_SETTINGS: Need(AI_SEARCH),
     METHOD_KNOWLEDGE_SETTINGS: Need(AI_SEARCH),
-    METHOD_EXTENSIONS_ASK: Need(APPS_ASK),
+    METHOD_EXTENSIONS_ASK: Need(APPS_ASK),  # per method; for a person, with their proof and people.act (app_asks)
     METHOD_SITES_CLAIM: Need(SITE_NAME),
 }
 
