@@ -43,12 +43,15 @@ context for nothing — see ``media_failed_node`` for the canned-reply emission.
 
 The initiation turn's flow is:
 
-    wake_in → trim_history → context_build → compose_context → call_model
+    wake_in → context_build → compose_context → call_model
             → tools (loop; at the cap → last_answer) → decide → END
 
 Nobody wrote, so it has no intake and no search (there is no message to search with), and it ends in a decision,
-not a reply: nothing is said, spoken or written to memory here. What the decision becomes is the wake's
-(``services/initiation/wakes.py``). Its groups: ``InitiationNodes`` (wake_in, decide), ``ContextNodes``, ``LLMNodes``.
+not a reply: nothing is said, spoken or written to memory here. It has its own prompt (``wake_prompt.py``): a system
+message and one user message, built by ``wake_in`` and ``compose_context``, with the conversation as a transcript
+inside it, so it reads no history as live turns (no ``trim_history``) and ``context_build`` has no person's words to
+add. What the decision becomes is the wake's (``services/initiation/wakes.py``). Its groups: ``InitiationNodes``
+(wake_in, decide), ``ContextNodes``, ``LLMNodes``.
 """
 
 from __future__ import annotations
@@ -156,9 +159,9 @@ class ChatAgentGraph:
         ``config.tools`` holds the one tool the turn may use (reading a skill), or none. Compiled with no
         checkpointer: the turn is scratch, and what it decides is kept by the wake."""
         wake = InitiationNodes(self.services)
-        # No search step in this graph, so its context shows no knowledge or memory block, found or empty; and what
-        # it showed of the person and the skills is kept in the state, for the wake's record
-        context = ContextNodes(self.services, searched=False, keeps_shown=True)
+        # The wake's own prompt: no search step, none of the reply's blocks, and its context sent as its one user
+        # message; what it showed of the person and the skills is kept in the state, for the wake's record
+        context = ContextNodes(self.services, wake=True)
         llm = LLMNodes(self.services, config)
         b = StateGraph(GraphState)
 
@@ -166,8 +169,8 @@ class ChatAgentGraph:
             _mount(b, group)
 
         b.add_edge(START, "wake_in")
-        b.add_edge("wake_in", "trim_history")
-        b.add_edge("trim_history", "context_build")
+        # Its history is a transcript inside its message (``wake_in``), never live turns: no trim_history
+        b.add_edge("wake_in", "context_build")
         _wire_reasoning(b, llm, answered="decide")
         b.add_edge("decide", END)
 

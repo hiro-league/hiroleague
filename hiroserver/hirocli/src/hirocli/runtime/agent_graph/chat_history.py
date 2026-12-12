@@ -19,6 +19,9 @@ history is built from it:
    the reply of the turn that read it, in place of that read's line, or the message of a conversation Hiro started
    with it. A skill read in a conversation that has ended shows nothing there: it is no longer loaded.
 
+A wake (Mind B, phase 12) reads the same window and the same words as a transcript inside its one message, each line
+with its day and time and who wrote it (:func:`transcript`), never as live turns.
+
 Hiro's copy (the LangGraph checkpointer) holds only the turn in progress: it starts with this history and the new
 message, holds the tool rounds while the turn runs, and is removed when the turn ends (``agent_manager``).
 """
@@ -28,13 +31,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection, Sequence
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
-from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_now
+from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso8601_utc, utc_now
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
 from ...domain.said import label_of, said_of
@@ -180,11 +184,12 @@ def _skills_marked(row: dict[str, Any], skills: Sequence[Skill]) -> list[Skill]:
     return loaded.loaded_in([row], skills) if skills else []
 
 
-def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), *, skills: Sequence[Skill] = (),
-                current: Collection[str] = ()) -> list[AnyMessage]:
-    """Each row as the person's words or Hiro's. ``skills``: the skills there are, whose texts show where the
-    conversation going on loaded them; ``current``: the ids of that conversation's messages."""
-    out: list[AnyMessage] = []
+def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequence[Skill],
+             current: Collection[str], timed_labels: bool) -> list[tuple[dict[str, Any], str]]:
+    """Each row with the words a turn reads for it: the person's words with their pictures; Hiro's with the texts of
+    the skills loaded there, the tools of the turn it answers, and its kind's label (with its time when
+    ``timed_labels``: a transcript gives every message its time on its own line)."""
+    out: list[tuple[dict[str, Any], str]] = []
     tools_of: dict[str, list[str]] = {}
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
@@ -194,13 +199,13 @@ def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), 
             pictures = [str(p) for p in meta.get(PICTURES_KEY) or [] if p]
             text = "\n".join([body, *(f"[A picture: {p}]" for p in pictures)]).strip()
             tools_of[_id(row)] = _tool_lines(meta, live, marked, skills, _id(row) in current)
-            out.append(HumanMessage(content=text or "(an empty message)"))
+            out.append((row, text or "(an empty message)"))
             continue
         # A conversation Hiro started with a skill: its text sits inside his message, while that conversation goes on
         texts = [skill_text(skill) for skill in marked] if _id(row) in current else []
         label = label_of(meta)
         if label:
-            when = _when(str(row.get("created_at") or ""))
+            when = _when(str(row.get("created_at") or "")) if timed_labels else ""
             # Mind B's stamp reaches the turn that answers, and the next wake: where Hiro was going with a message
             # it started (its intent), beside its label. Why it chose that moment is the owner's to read, on the
             # wake's record: a fix, the turn was shown that instead.
@@ -208,8 +213,58 @@ def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), 
             intent = str(stamp.get("intent") or "") if isinstance(stamp, dict) else ""
             body = f"[{label}{', ' + when if when else ''}{' — to: ' + intent if intent else ''}] {body}"
         lines = tools_of.pop(str(meta.get("in_reply_to") or ""), [])
-        out.append(AIMessage(content="\n".join([*texts, *lines, body])))
+        out.append((row, "\n".join([*texts, *lines, body])))
     return out
+
+
+def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), *, skills: Sequence[Skill] = (),
+                current: Collection[str] = ()) -> list[AnyMessage]:
+    """Each row as the person's words or Hiro's. ``skills``: the skills there are, whose texts show where the
+    conversation going on loaded them; ``current``: the ids of that conversation's messages."""
+    return [HumanMessage(content=text) if _is_user(row) else AIMessage(content=text)
+            for row, text in _read_as(rows, live, skills=skills, current=current, timed_labels=True)]
+
+
+def _dated(row: dict[str, Any]) -> str:
+    try:
+        return dated_datetime(parse_iso8601_utc(str(row.get("created_at") or "")))
+    except ValueError:
+        return ""
+
+
+def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = frozenset(), *,
+               skills: Sequence[Skill] = (), current: Collection[str] = ()) -> list[str]:
+    """The rows as a wake's prompt reads them (Mind B, phase 12): one line per message, oldest first, with its day
+    and time and who wrote it ("you", or ``name``), and the words a reply's history gives it; a message's further
+    lines (a loaded skill's text) sit indented under it. Pure."""
+    lines: list[str] = []
+    for row, text in _read_as(rows, live, skills=skills, current=current, timed_labels=False):
+        at = _dated(row)
+        first, *rest = text.split("\n")
+        head = f"- {at + ' · ' if at else ''}{name if _is_user(row) else 'you'}: {first}"
+        lines.append("\n".join([head, *(f"  {line}" if line else "" for line in rest)]))
+    return lines
+
+
+@dataclass(frozen=True)
+class GoingOn:
+    """The skills there are, and of the conversation going on: its messages' ids (``current``), and those of its
+    messages that loaded a skill (``keep``: their exchanges stay in the window)."""
+
+    skills: list[Skill]
+    current: frozenset[str]
+    keep: frozenset[str]
+
+
+def going_on(workspace_path: Path, rows: list[dict[str, Any]], quiet: timedelta, now: datetime) -> GoingOn:
+    """The conversation going on at ``now`` in ``rows`` (oldest first), with the skills it loaded (blocking: the
+    skills are files)."""
+    from ...services.skills import registry
+
+    skills = registry.load(workspace_path)
+    now_on = rows[loaded.conversation_start(rows, now, quiet):]
+    return GoingOn(skills=skills, current=frozenset(_id(row) for row in now_on),
+                   keep=frozenset(_id(row) for row in now_on if _skills_marked(row, skills)))
 
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
@@ -218,16 +273,12 @@ def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
     ``quiet``: memory's quiet gap, with the skills on (None: off), so the skills the conversation going on loaded
     show their texts where they were read, and their exchanges stay however old."""
     from ...services.memory.windowed_ingest import ordered_turns
-    from ...services.skills import registry
 
     rows = ordered_turns(read_rows(workspace_path, channel_id, current_id))
     if quiet is None:
         return to_messages(window(rows, limit), live)
-    skills = registry.load(workspace_path)
-    going_on = rows[loaded.conversation_start(rows, utc_now(), quiet):]
-    current = frozenset(_id(row) for row in going_on)
-    keep = frozenset(_id(row) for row in going_on if _skills_marked(row, skills))
-    return to_messages(window(rows, limit, keep), live, skills=skills, current=current)
+    on = going_on(workspace_path, rows, quiet, utc_now())
+    return to_messages(window(rows, limit, on.keep), live, skills=on.skills, current=on.current)
 
 
 def record_cut_tools(workspace_path: Path, message_id: str, calls: list[dict[str, Any]]) -> None:

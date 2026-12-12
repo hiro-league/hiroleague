@@ -14,7 +14,7 @@ const wake = (over: Partial<WakeData> = {}): WakeData => ({
   words: 'stayed quiet',
   gate: { at: AT, verdict: 'pass', until: '', story_id: '', checks: [{ rule: 'quiet_hours', label: 'Quiet hours', answer: 'next', words: 'Outside' }] },
   shown: { reaching_out: 'Never ask twice.', last_talked: '', about: [], mind: [], skills: ['- About you: 2 asked'], starts: [{ at: AT, words: 'How was dinner?', intent: 'Ask about the dinner', answered: true }], recent: [] },
-  decision: { speak: false, skill: '', intent: '', why_now: '', reason: 'We talked an hour ago' },
+  decision: { speak: false, skill: '', intent: '', why_now: '', silence_reason: 'We talked an hour ago' },
   ai: null,
   took_ms: 800,
   message: null,

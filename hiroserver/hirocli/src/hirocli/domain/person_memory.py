@@ -258,6 +258,14 @@ def _voice_words(days: int, first: str, last: str, today: Date) -> str:
     return f"on {days} days, last {short_day(last, today)}"
 
 
+def spoken_days(thing: Fact | Item, voice: Voice, today: Date) -> str:
+    """One voice's days on a thing, as a table's cell reads them: "1 day (Dec 13)", "4 days, last Dec 17"; "" when
+    that voice never spoke of it on a day counted. Pure."""
+    if voice == PERSON:
+        return _voice_words(thing.person_days, thing.said_on, thing.last_spoken_of, today).removeprefix("on ")
+    return _voice_words(thing.hiro_days, thing.hiro_first, thing.hiro_last, today).removeprefix("on ")
+
+
 def spoken_words(thing: Fact | Item, *, person: str, character: str, today: Date, short: bool = False) -> str:
     """Who spoke of a thing and when, as a turn reads it on the thing's own line: "Sherif spoke of it on 1 day (Dec 13)
     · you on 4 days, last Dec 17", or, ``short`` (a fact), "Sherif: 2 days, last Dec 17 · you: 2 days, last Dec 17".

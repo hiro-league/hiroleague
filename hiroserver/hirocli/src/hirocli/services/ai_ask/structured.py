@@ -80,6 +80,18 @@ def form_of(schema: type[BaseModel]) -> str:
     return f"Answer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
 
 
+def fields_form(schema: type[BaseModel]) -> str:
+    """The answer's form as a prompt shows it, built from the model: one line per field, its name, then its type and
+    description ("speak": "boolean: Whether to write now"), in the model's order. Pure."""
+    fields = schema.model_json_schema().get("properties", {})
+    width = max((len(json.dumps(key)) for key in fields), default=0) + 2
+    lines = []
+    for key, field in fields.items():
+        words = f"{field.get('type', '')}: {field.get('description', '')}"
+        lines.append(f"  {(json.dumps(key) + ':').ljust(width)}{json.dumps(words, ensure_ascii=False)}")
+    return "{\n" + ",\n".join(lines) + "\n}"
+
+
 def parsed(result: Any, schema: type[Answer]) -> Answer:
     """The answer out of a structured call's result (``include_raw``: a dict with ``parsed``); ValueError when there
     is none to read."""
@@ -92,4 +104,4 @@ def parsed(result: Any, schema: type[Answer]) -> Answer:
     return schema.model_validate(answer)
 
 
-__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "form_of", "job_model", "parsed"]
+__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "fields_form", "form_of", "job_model", "parsed"]

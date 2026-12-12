@@ -76,16 +76,19 @@ _ABOUT_INTRO = (
     "way a friend would; never list it back."
 )
 _ON_MIND_HEADING = "## On {name}'s mind"
+# The block's opening, around the line a reply adds to it (``on_mind_block``'s ``reply_line``)
 _ON_MIND_INTRO = (
     "What {name} has going on now, the last spoken of first, each with the days {name} spoke of it and the days you "
-    "did. What {name} keeps coming back to matters to them; what only you keep bringing up may not. In a reply, "
-    "{name} leads. One whose outcome isn't known is a reason to ask how it went."
+    "did. What {name} keeps coming back to matters to them; what only you keep bringing up may not."
 )
+_ON_MIND_OUTCOME = "One whose outcome isn't known is a reason to ask how it went."
+# The reply's own line in the block (Mind B, phase 12: it left the shared opening, so a wake's prompt never reads it)
+REPLY_LEADS = "In a reply, {name} leads."
 # The character's own voice, as a turn reads it
-_YOU = "you"
+YOU = "you"
 # How a turn names its person when it wasn't given their name
-_THE_PERSON = "the person"
-_KIND_WORDS = {"happened": "happened", "coming": "coming", "going_on": "going on"}
+THE_PERSON = "the person"
+KIND_WORDS = {"happened": "happened", "coming": "coming", "going_on": "going on"}
 _CITATION_INSTRUCTION = (
     "When you use the knowledge above, cite the sources inline as [n], matching their rank."
 )
@@ -202,7 +205,7 @@ class SkillRow:
     last_used: str
 
 
-def _cell(text: str) -> str:
+def cell(text: str) -> str:
     """A table cell: one line, and no "|" that would end it early."""
     return " ".join(str(text or "").split()).replace("|", "\\|")
 
@@ -212,7 +215,7 @@ def skills_table(rows: Sequence[SkillRow]) -> str:
     wake's prompt each put their own above it. "" with no skill. Pure."""
     if not rows:
         return ""
-    lines = [f"| {_cell(r.name)} | {_cell(r.when)} | {_cell(r.status)} | {_cell(r.last_used)} |" for r in rows]
+    lines = [f"| {cell(r.name)} | {cell(r.when)} | {cell(r.status)} | {cell(r.last_used)} |" for r in rows]
     return "\n".join([_SKILLS_TABLE_HEAD, *lines])
 
 
@@ -221,7 +224,7 @@ def skills_block(name: str, rows: Sequence[SkillRow]) -> ContextBlock | None:
     last use with them; None with no skill."""
     if not rows:
         return None
-    body = "\n".join([_SKILLS_INTRO.format(name=name or _THE_PERSON), skills_table(rows)])
+    body = "\n".join([_SKILLS_INTRO.format(name=name or THE_PERSON), skills_table(rows)])
     return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
 
 
@@ -267,7 +270,7 @@ def memory_block(
 
 def fact_line(fact: Fact, name: str, today: date) -> str:
     """One fact as a turn reads it: its words, then who spoke of it, in the short form. Pure."""
-    spoken = spoken_words(fact, person=name or _THE_PERSON, character=_YOU, today=today, short=True)
+    spoken = spoken_words(fact, person=name or THE_PERSON, character=YOU, today=today, short=True)
     return f"- {fact.fact}" + (f" ({spoken})" if spoken else "")
 
 
@@ -281,12 +284,12 @@ def about_block(name: str, groups: Sequence[Group], today: date) -> ContextBlock
             lines += [fact_line(fact, name, today) for fact in group.facts]
     if not lines:
         return None
-    name = name or _THE_PERSON
+    name = name or THE_PERSON
     return ContextBlock(source="about_you", heading=_ABOUT_HEADING.format(name=name),
                         body="\n".join([_ABOUT_INTRO.format(name=name), *lines]), priority=_PRIORITY_ABOUT)
 
 
-def _day_words(day: str, today: date) -> str:
+def day_words(day: str, today: date) -> str:
     """A stored day (YYYY-MM-DD) as a person reads it, with how far it is from today: "Tuesday, December 8 (in 2
     days)". Code counts the days, so the model doesn't."""
     try:
@@ -302,30 +305,32 @@ def _day_words(day: str, today: date) -> str:
 def item_line(item: Item, name: str, today: date) -> str:
     """One item as a turn reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
     its outcome isn't known when its day has passed, then its words; under it, who spoke of it. Pure."""
-    parts = [_KIND_WORDS.get(item.kind, item.kind)]
+    parts = [KIND_WORDS.get(item.kind, item.kind)]
     if item.own_date:
-        parts.append(_day_words(item.own_date, today))
+        parts.append(day_words(item.own_date, today))
     if item.weight == "major":
         parts.append("weighs heavily")
     if item.state == OUTCOME_NOT_KNOWN:
         parts.append("outcome not known")
-    spoken = spoken_words(item, person=name or _THE_PERSON, character=_YOU, today=today)
+    spoken = spoken_words(item, person=name or THE_PERSON, character=YOU, today=today)
     return f"- {' · '.join(parts)}: {item.what}" + (f"\n    {spoken}" if spoken else "")
 
 
-def on_mind_block(name: str, items: Sequence[Item], today: date) -> ContextBlock | None:
+def on_mind_block(name: str, items: Sequence[Item], today: date, *, reply_line: str = "") -> ContextBlock | None:
     """What is on the turn's person's mind (Mind B's short-term memory): every item handed in, one line each, in the
     order given. The store hands in only the live ones and those whose outcome isn't known
-    (``person_memory.items``); None with none."""
+    (``person_memory.items``); None with none. ``reply_line``: the line the reply adds to the opening
+    (:data:`REPLY_LEADS`)."""
     if not items:
         return None
-    name = name or _THE_PERSON
-    body = "\n".join([_ON_MIND_INTRO.format(name=name), *(item_line(item, name, today) for item in items)])
+    name = name or THE_PERSON
+    intro = " ".join(part.format(name=name) for part in (_ON_MIND_INTRO, reply_line, _ON_MIND_OUTCOME) if part)
+    body = "\n".join([intro, *(item_line(item, name, today) for item in items)])
     return ContextBlock(source="on_mind", heading=_ON_MIND_HEADING.format(name=name), body=body,
                         priority=_PRIORITY_ON_MIND)
 
 
-def _ago(then: datetime, now: datetime) -> str:
+def ago(then: datetime, now: datetime) -> str:
     """How long ago ``then`` was, in the largest whole unit: minutes, hours, then days."""
     minutes = max(0, int((now - then).total_seconds() // 60))
     if minutes < 1:
@@ -341,11 +346,15 @@ def now_block(now: datetime, last_talked: datetime | None = None) -> ContextBloc
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
     a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
     Mind B) it also says how long ago they last talked."""
-    hour = now.strftime("%I").lstrip("0") or "12"
-    words = f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
-    talked = f" You last talked {_ago(last_talked, now)}." if last_talked is not None else ""
-    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.{talked}",
+    talked = f" You last talked {ago(last_talked, now)}." if last_talked is not None else ""
+    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {now_words(now)}.{talked}",
                         priority=_PRIORITY_NOW)
+
+
+def now_words(now: datetime) -> str:
+    """The house's day and time as a turn reads it: "Thursday, November 19, 2026, 11:30 AM". Pure."""
+    hour = now.strftime("%I").lstrip("0") or "12"
+    return f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
 
 
 def search_conclusion_block(draft: str | None) -> ContextBlock | None:

@@ -201,7 +201,7 @@
         ]}
       />
     {:else}
-      <DetailFieldGrid rows={[{ label: 'Reason', value: d.reason, wrap: true }]} />
+      <DetailFieldGrid rows={[{ label: 'Reason', value: d.silenceReason, wrap: true }]} />
     {/if}
   {/if}
 {/snippet}

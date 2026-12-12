@@ -87,7 +87,7 @@ def _wake_and_run(path: Path) -> None:
                "starts": [{"at": mind_records.stamp(now), "words": "How was dinner?", "intent": "Ask about the dinner",
                            "answered": True}],
                "recent": [{"who": "Misho", "at": mind_records.stamp(now), "words": "Good night"}]},
-        decision={"speak": False, "skill": "", "intent": "", "why_now": "", "reason": "We talked an hour ago"},
+        decision={"speak": False, "skill": "", "intent": "", "why_now": "", "silence_reason": "We talked an hour ago"},
         took_ms=800, story_id="s" * 32))
     mind_records.extraction_run(
         path, at=now, user_id=1, character_id="hiro", person="Misho", channel_id=1, took_ms=700, ai=None,
@@ -101,7 +101,7 @@ def test_the_wakes_and_the_extraction_runs_answer_their_shape(client: TestClient
     _wake_and_run(tmp_path)
     [wake] = client.get("/api/mind/wakes").json()["wakes"]
     assert (wake["person"], wake["ended"], wake["every"]) == ("Misho", "quiet", "Every hour")
-    assert wake["gate"]["checks"][0]["label"] == "Quiet hours" and wake["decision"]["reason"] == "We talked an hour ago"
+    assert wake["gate"]["checks"][0]["label"] == "Quiet hours" and wake["decision"]["silence_reason"] == "We talked an hour ago"
     assert wake["shown"]["about"] == [{"group": "Work", "facts": ["his own software"]}]
     # What only a wake is shown reaches the page: how the character reaches out, and where each start was going
     assert wake["shown"]["reaching_out"] == "Never ask twice."

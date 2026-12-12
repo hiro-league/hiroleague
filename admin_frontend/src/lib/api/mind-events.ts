@@ -121,7 +121,7 @@ export type WakeData = {
   words: string;
   gate: GateJudgementData | null;
   shown: WakeShownData | null;
-  decision: { speak: boolean; skill: string; intent: string; why_now: string; reason: string } | null;
+  decision: { speak: boolean; skill: string; intent: string; why_now: string; silence_reason: string } | null;
   ai: AiCallData | null;
   took_ms: number;
   message: { text: string; at: string; held: { rule: string; words: string; until: string } | null; sent_at: string; event_id: string } | null;

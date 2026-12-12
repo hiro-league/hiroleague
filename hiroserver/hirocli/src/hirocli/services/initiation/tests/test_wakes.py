@@ -170,7 +170,7 @@ def test_a_wake_the_gate_refuses_ends_with_no_ai_call(ws: Path, model: _FakeTurn
 
 
 def test_hiro_stays_quiet_with_his_reason_and_nothing_is_sent(ws: Path, model: _FakeTurn) -> None:
-    model.answers.append(Decision(speak=False, reason="We talked an hour ago"))
+    model.answers.append(Decision(speak=False, silence_reason="We talked an hour ago"))
     part, route = _part(ws, model)
     _wake(ws, part)
     assert route.events == []
@@ -182,7 +182,7 @@ def test_hiro_stays_quiet_with_his_reason_and_nothing_is_sent(ws: Path, model: _
     [kept] = _kept(ws)
     assert kept["ended"] == "quiet" and kept["words"] == "stayed quiet"
     assert kept["decision"] == {"speak": False, "skill": "", "intent": "", "why_now": "",
-                                "reason": "We talked an hour ago"}
+                                "silence_reason": "We talked an hour ago"}
     assert kept["shown"]["about"] == [] and kept["message"] is None
 
 
@@ -191,7 +191,7 @@ def test_speak_with_no_message_is_quiet(ws: Path, model: _FakeTurn) -> None:
     part, route = _part(ws, model)
     _wake(ws, part)
     assert route.events == [] and _kept(ws)[0]["ended"] == "quiet"
-    assert _kept(ws)[0]["decision"]["reason"] == "it wrote no message"
+    assert _kept(ws)[0]["decision"]["silence_reason"] == "it wrote no message"
 
 
 def test_one_stamped_message_goes_to_the_hub_as_hiro_wants_to_talk(ws: Path, model: _FakeTurn) -> None:
@@ -287,7 +287,7 @@ def test_a_turn_that_waits_leaves_the_wake_not_run(ws: Path, model: _FakeTurn) -
 def test_a_wake_that_reaches_the_turn_is_the_initiation_story_titled_with_what_hiro_did(
         ws: Path, model: _FakeTurn, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
-    model.answers.append(Decision(speak=False, reason="Nothing new"))
+    model.answers.append(Decision(speak=False, silence_reason="Nothing new"))
     part, _route = _part(ws, model)
     _wake(ws, part)
     fields = [getattr(r, ATTRIBUTES, {}) or {} for r in caplog.records]
@@ -536,7 +536,7 @@ def test_a_start_the_gate_held_for_a_person_then_switched_off_is_dropped_at_its_
 
 
 def test_the_owners_note_is_kept_with_its_wake(ws: Path, model: _FakeTurn) -> None:
-    model.answers.append(Decision(speak=False, reason="Nothing new"))
+    model.answers.append(Decision(speak=False, silence_reason="Nothing new"))
     part, _route = _part(ws, model)
     _wake(ws, part)
     record_id = _kept(ws)[0]["record_id"]

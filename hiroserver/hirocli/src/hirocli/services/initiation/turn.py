@@ -39,7 +39,7 @@ class Ask:
 
 @dataclass(frozen=True)
 class Answer:
-    """What the turn decided, the skill it read to write its message (None for none), the character's name, what
+    """What the turn decided, the skill its message comes from (None for none), the character's name, what
     it was shown, and the model and tuning it ran with, as the wake's record keeps them."""
 
     decision: Decision

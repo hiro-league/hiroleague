@@ -15,7 +15,7 @@
      there, with the gate's words.
   2. **The initiation turn** (``turn.py``: a graph of Hiro's, run by the agent manager) is shown what every turn is
      shown, and answers speak or stay quiet.
-  3. **Quiet:** nothing is sent; the wake is kept with the turn's reason.
+  3. **Quiet:** nothing is sent; the wake is kept with the turn's reason for its silence.
   4. **Speak:** the one message goes to the event hub as "Hiro wants to talk", with its stamp (the skill or none, the
      intent, why now) and the moment it loses its value. The gate judges it as it judges every event, and delivery
      sends it through the one outbox. A message the gate holds waits in the gate's list and is settled at a review:
@@ -340,10 +340,12 @@ class Initiation:
         rec.character, rec.shown = answer.character or rec.character, answer.shown
         message = decision.message.strip()
         rec.decision = {"speak": bool(decision.speak and message), "skill": skill.name if skill else "",
-                        "intent": decision.intent, "why_now": decision.why_now, "reason": decision.reason}
+                        "intent": decision.intent, "why_now": decision.why_now,
+                        "silence_reason": decision.silence_reason}
         if not decision.speak or not message:
-            reason = " ".join(decision.reason.split()) or ("it wrote no message" if decision.speak else "no reason given")
-            rec.decision["reason"] = reason
+            reason = (" ".join(decision.silence_reason.split())
+                      or ("it wrote no message" if decision.speak else "no reason given"))
+            rec.decision["silence_reason"] = reason
             rec.ended, rec.words = mind_records.WAKE_QUIET, "stayed quiet"
             log.info(f"Initiation: Hiro stayed quiet for {name}", user_id=user_id)
             return
@@ -373,7 +375,7 @@ class Initiation:
                                          f"fact(s), {len(shown.get('mind') or [])} item(s) on their mind, "
                                          f"{len(shown.get('skills') or [])} skill(s), "
                                          f"{len(shown.get('starts') or [])} last start(s)"),
-                               ("Skill read", skill.name if skill else "None")],
+                               ("Skill", skill.name if skill else "None")],
                               [("Intent", str(decision.get("intent") or "")), ("Why now", str(decision.get("why_now") or "")),
                                ("Message", rec.message)], rec.ai),
         ]

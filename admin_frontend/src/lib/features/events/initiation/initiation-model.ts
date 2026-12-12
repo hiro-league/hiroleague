@@ -74,7 +74,7 @@ export interface Wake {
   gate: GateJudgement | null;
   /** Not reached when the gate held the wake: no AI call was made. */
   shown: Shown | null;
-  decision: { speak: boolean; skill: string; intent: string; whyNow: string; reason: string } | null;
+  decision: { speak: boolean; skill: string; intent: string; whyNow: string; silenceReason: string } | null;
   ai?: string;
   took: string;
   /** at: when it was written. held: the gate's rule that held it at sending. sentAt: when it left, when it did. */
@@ -138,7 +138,7 @@ export function toWake(w: WakeData): Wake {
       starts: w.shown.starts.map((s) => ({ at: ms(s.at), text: s.words, intent: s.intent ?? '', answered: s.answered })),
       recent: w.shown.recent.map((r) => ({ at: ms(r.at), who: r.who, text: r.words }))
     },
-    decision: w.decision && { speak: w.decision.speak, skill: w.decision.skill, intent: w.decision.intent, whyNow: w.decision.why_now, reason: w.decision.reason },
+    decision: w.decision && { speak: w.decision.speak, skill: w.decision.skill, intent: w.decision.intent, whyNow: w.decision.why_now, silenceReason: w.decision.silence_reason },
     ai: aiWords(w.ai),
     took: tookWords(w.took_ms),
     message: w.message && {
@@ -174,7 +174,7 @@ export function toRun(r: ExtractionRunData): ExtractionRun {
 /** What a wake gave out, for its row: the message, why none was written, the gate's rule that held it, or how it
  * ended in the core's words. */
 export const wakeOutcome = (w: Wake) =>
-  w.message?.text ?? (w.decision?.reason || (w.ended === 'held' && w.gate?.checks.find((c) => c.answer === 'wait')?.why) || w.words);
+  w.message?.text ?? (w.decision?.silenceReason || (w.ended === 'held' && w.gate?.checks.find((c) => c.answer === 'wait')?.why) || w.words);
 
 /** The kind of the event a wake's message becomes, as the core names it. */
 export const START_KIND = 'hiro_wants_to_talk';

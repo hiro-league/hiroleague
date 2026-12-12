@@ -175,14 +175,17 @@ class GraphState(TypedDict, total=False):
     # The skills this conversation loaded before this turn, by id, in the order loaded (Mind B, phase 12: the marks
     # on its messages, ``services/skills/loaded.py``)
     skills_loaded: list[str]
-    # The blocks the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's last starts);
-    # none for a person's message
+    # The sections the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's instruction, its
+    # conversation's status and history); none for a person's message
     way_in_blocks: list[dict[str, Any]]
-    # The character's own text on how it starts a conversation ("" for none): the initiation turn's way in makes it
-    # a block. Set by the wake's run; a reply has none.
+    # The character's own text on how it starts a conversation ("" for none): the wake's system message carries it
+    # (the agent manager builds it), and its record shows it. Set by the wake's run; a reply has none.
     reaching_out: str
 
     # --- The initiation turn (Mind B: the graph of Hiro's own wake) ---
+    # The person the wake is for ("" for the seeded user before its owner talks): the gate's counts of what Hiro
+    # started are theirs
+    person_id: str
     # What compose_context showed of the person and the skills, kept for the wake's record (never in a reply)
     turn_shown: dict[str, Any]
     # What the wake's way in read of the conversation, for the wake's record: Hiro's last starts, the last messages

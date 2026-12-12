@@ -1032,10 +1032,14 @@ class AgentManager:
     # The initiation turn (Hiro Row 1 - Mind B)
     # ------------------------------------------------------------------
 
-    def _compile_initiation(self, resolved: Any, system_prompt: str) -> "CompiledStateGraph":
-        """The initiation turn's graph for this model and character text, kept beside the replies' graphs."""
+    def _compile_initiation(self, resolved: Any, character_text: str, reaching_out: str) -> "CompiledStateGraph":
+        """The initiation turn's graph for this model and character, kept beside the replies' graphs. Its system
+        message is the wake's own (``wake_prompt.wake_system``): the character's text with the AI profile's extra
+        instructions, then the character's text on how it reaches out."""
         from ..services.initiation.turn import JOB
+        from .agent_graph.wake_prompt import wake_system
 
+        system_prompt = wake_system(_with_profile_instructions(character_text, resolved), reaching_out)
         key = self._compile_key(resolved, system_prompt, "initiation-graph-v1")
         compiled = self._compiled_cache.get(key)
         if compiled is not None:
@@ -1052,7 +1056,7 @@ class AgentManager:
                 tools=self._wake_tools(),
                 live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=resolved.model_id,
-                system_prompt=_with_profile_instructions(system_prompt, resolved),
+                system_prompt=system_prompt,
                 temperature=resolved.temperature,
                 max_tokens=resolved.max_tokens,
                 thinking=getattr(resolved, "thinking", None),
@@ -1117,7 +1121,7 @@ class AgentManager:
             raise InitiationError("The initiation turn is off: it has no AI profile whose provider is set up.",
                                   waits=True)
         try:
-            compiled = self._compile_initiation(resolved, effective_character_system_prompt(ch))
+            compiled = self._compile_initiation(resolved, effective_character_system_prompt(ch), ch.reaching_out or "")
         except Exception as exc:
             log.error(f"❌ Initiation: the turn's graph can't be built — no turn for {ask.person}",
                       model_id=resolved.model_id, error=str(exc), exc_info=True)
@@ -1128,14 +1132,16 @@ class AgentManager:
             "inbound_id": "",  # nobody wrote: the history is the whole conversation so far
             "chat_channel_id": ask.channel_id,
             "character_id": ask.character_id,
-            # The character's own text on how it starts a conversation: the way in makes it a block
+            # The character's own text on how it starts a conversation: in the system message, and on the record
             "reaching_out": ch.reaching_out,
             "data_user_id": ask.user_id,
+            # Whose counts of what Hiro started the prompt shows: the gate's, for this person
+            "person_id": ask.person_id,
             "model_id": resolved.model_id,
             "tools_enabled": bool(offered),
             "tools_offered": offered,
             "tool_descriptions": await turn_descriptions(reg, offered, acting),
-            "tool_lines": turn_tool_lines(reg, offered),
+            # No tool lines: those are the reply's instructions, and the wake's prompt is its own
             "live_tools": sorted(reg.hiro_live_tool_names()) if reg is not None else [],
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
@@ -1205,7 +1211,7 @@ class AgentManager:
                     raise InitiationError("The initiation turn's AI couldn't be reached, so nothing was sent.") from exc
             speaks = bool(decision.speak and decision.message.strip())
             row.update(status="completed", decision_kind="completed", decision_detail="speak" if speaks else "quiet",
-                       output_preview=_preview(decision.message if speaks else decision.reason))
+                       output_preview=_preview(decision.message if speaks else decision.silence_reason))
         except InitiationError as exc:
             exc.shown = record_of(final, person=ask.person, character=ch.name)
             exc.tuning = tuning_of(resolved)

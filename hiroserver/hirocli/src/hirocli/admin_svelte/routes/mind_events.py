@@ -187,7 +187,7 @@ class WakeDecisionOut(BaseModel):
     skill: str = ""
     intent: str = ""
     why_now: str = ""
-    reason: str = ""
+    silence_reason: str = ""
 
 
 class MessageHeldOut(BaseModel):

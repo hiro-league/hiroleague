@@ -6,7 +6,9 @@ stateless nodes that prepare the chat-history side of the turn:
 - ``trim_history`` — the turn's history from the chat: the latest whole exchanges within ``chat.max_messages``
 - ``context_build`` — append the new user turn to the trimmed history
 - ``compose_context`` — assemble the ephemeral ``turn_context`` (the clock, the skills, what Hiro knows about the
-  person and what is on their mind, memory + knowledge + citation) injected at ``call_model`` time
+  person and what is on their mind, memory + knowledge + citation) injected at ``call_model`` time; in a wake, the
+  turn's one user message (its way in's sections, then the person and the skills in the wake's own form,
+  ``wake_prompt.py``)
 
 Reads ``messages``, ``retrieved_memories``, ``knowledge_sources``, ``user_text`` from state.
 Writes ``messages`` (RemoveAll + the history from the chat) and ``turn_context``.
@@ -25,8 +27,9 @@ from langchain_core.messages import HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import StreamWriter
 
-from .. import chat_history
+from .. import chat_history, wake_prompt
 from ..context_assembly import (
+    REPLY_LEADS,
     ContextAssembler,
     ContextBlock,
     about_block,
@@ -159,15 +162,18 @@ def shown_of(person: TurnPerson, skills: TurnSkills, *, name: str, today: date) 
 class ContextNodes(NodeGroup):
     """Stateless context-prep nodes — constructed from ``AgentServices`` only."""
 
-    def __init__(self, services, *, searched: bool = True, keeps_shown: bool = False) -> None:
+    def __init__(self, services, *, wake: bool = False) -> None:
         super().__init__(services)
         self._assembler = ContextAssembler()
-        # Whether this graph has a search step before the context (the reply's recall and knowledge). A graph with
-        # none (the initiation turn's) shows no knowledge or memory block, found or empty.
-        self._searched = searched
-        # Whether the turn's state keeps what the context showed of the person and the skills, for a record of the
-        # turn: the wake's record shows it to the owner. A reply keeps none: its checkpoint stays as it is.
-        self._keeps_shown = keeps_shown
+        # Whether this graph is the initiation turn's (Mind B, phase 12). A wake has its own prompt: no search step
+        # before it, so no knowledge or memory block; none of the reply's blocks; and its context is the turn's one
+        # user message. Its state keeps what it showed of the person and the skills, for the wake's record; a reply
+        # keeps none, so its checkpoint stays as it is.
+        self._wake = wake
+
+    def is_active(self, label: str) -> bool:
+        """A wake reads its history as a transcript inside its message: its graph has no ``trim_history``."""
+        return not (self._wake and label == "trim_history")
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """The turn's history, from the chat (Ground B, phase 8: ``chat_history.py``): the conversation's latest
@@ -214,22 +220,14 @@ class ContextNodes(NodeGroup):
         now = house_now()
         person, skills = await self._turn_memories(state, now)
         name = str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
+        if self._wake:
+            return self._wake_message(state, person, skills, name=name, today=now.date())
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
         # empty); the citation instruction, the recall-loop conclusion (P4), and the memory-grounding
         # nudge (P4) are conditional. Knowledge renders from the structured sources (tagged,
         # neutralized), not the pre-joined string. The conclusion + grounding ride in turn_context
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
-        found = (
-            knowledge_block(sources),
-            memory_block(memories, self.prefs.memory_recall_render()),
-            search_conclusion_block(draft),
-            memory_grounding_block(has_memory=bool(memories) or bool(draft)),
-            citation_block(
-                has_sources=bool(sources),
-                cite_enabled=self.prefs.cite_sources(),
-            ),
-        ) if self._searched else ()
         blocks = [
             block
             for block in (
@@ -238,33 +236,52 @@ class ContextNodes(NodeGroup):
                 tools_block(list(state.get("tool_lines") or [])),
                 skills_block(name, skills.rows),
                 about_block(name, person.groups, now.date()),
-                on_mind_block(name, person.items, now.date()),
-                # What the turn's way in adds (a wake's last starts): none for a person's message
-                *(ContextBlock(**added) for added in state.get("way_in_blocks") or []),
-                *found,
+                on_mind_block(name, person.items, now.date(), reply_line=REPLY_LEADS),
+                knowledge_block(sources),
+                memory_block(memories, self.prefs.memory_recall_render()),
+                search_conclusion_block(draft),
+                memory_grounding_block(has_memory=bool(memories) or bool(draft)),
+                citation_block(
+                    has_sources=bool(sources),
+                    cite_enabled=self.prefs.cite_sources(),
+                ),
             )
             if block is not None
         ]
         turn_context = self._assembler.assemble(blocks=blocks)
-        facts = sum(len(group.facts) for group in person.groups)
         source_names = ",".join(block.source for block in blocks) or "none"
         observe(
             input=(
                 f"knowledge: {len(sources)} · "
                 f"memories: {len(state.get('retrieved_memories') or [])}"
-                # the skills only when there are some: a house with none keeps its ledger rows as they were
-                + (f" · skills: {len(skills.rows)}, loaded: {', '.join(skills.loaded_names) or 'none'}"
-                   if skills.rows else "")
-                # the same for the person's two memories: counts only, never their words
-                + (f" · about: {facts} fact(s) · on mind: {len(person.items)}" if facts or person.items else "")
+                + _shown_counts(person, skills)
             ),
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context)}",
         )
-        out: dict[str, Any] = {"turn_context": turn_context, "skills_loaded": skills.loaded_ids}
-        if self._keeps_shown:
-            out["turn_shown"] = shown_of(person, skills, name=name, today=now.date())
-        return out
+        return {"turn_context": turn_context, "skills_loaded": skills.loaded_ids}
+
+    def _wake_message(self, state: GraphState, person: TurnPerson, skills: TurnSkills, *, name: str,
+                      today: date) -> dict[str, Any]:
+        """A wake's context: its way in's sections (the instruction, the conversation's status and history), with
+        what Hiro knows about the person, their recent events and the skills in the wake's own form, sent as the
+        turn's one user message. No ``turn_context`` is left to add: the model reads no "Last User Message"."""
+        blocks = [
+            block
+            for block in (
+                *(ContextBlock(**added) for added in state.get("way_in_blocks") or []),
+                wake_prompt.block("about", wake_prompt.about_section(name, person.groups, today)),
+                wake_prompt.block("recent_events", wake_prompt.recent_events_section(name, person.items, today)),
+                wake_prompt.block("skills", wake_prompt.skills_section(name, skills.rows)),
+            )
+            if block is not None
+        ]
+        message = self._assembler.assemble(blocks=blocks)
+        source_names = ",".join(block.source for block in sorted(blocks, key=lambda b: b.priority)) or "none"
+        observe(input=f"wake{_shown_counts(person, skills)}", decision=("composed", source_names),
+                output=f"blocks: {source_names} · chars={len(message)}")
+        return {"messages": [HumanMessage(content=message)], "turn_context": "", "skills_loaded": skills.loaded_ids,
+                "turn_shown": shown_of(person, skills, name=name, today=today)}
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:
         """What the turn is shown of its person and of the skills (Mind B), read off the loop with one read of the
@@ -286,6 +303,14 @@ class ContextNodes(NodeGroup):
             log.fineinfo(f"Skills: {', '.join(skills.loaded_names)} loaded in this conversation",
                          skills=skills.loaded_ids, chat_channel_id=int(state.get("chat_channel_id") or 0))
         return person, skills
+
+
+def _shown_counts(person: TurnPerson, skills: TurnSkills) -> str:
+    """What a turn was shown of the skills and the person, for its ledger row: counts only, never their words. A house
+    with no skill, and a person Hiro knows nothing of, add nothing, so their rows stay as they were."""
+    facts = sum(len(group.facts) for group in person.groups)
+    return ((f" · skills: {len(skills.rows)}, loaded: {', '.join(skills.loaded_names) or 'none'}" if skills.rows else "")
+            + (f" · about: {facts} fact(s) · on mind: {len(person.items)}" if facts or person.items else ""))
 
 
 def _memories(workspace_path: Path, *, channel_id: int, current_id: str, user_id: int, character_id: str,
