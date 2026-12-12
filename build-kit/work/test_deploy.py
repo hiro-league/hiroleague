@@ -610,3 +610,72 @@ def test_the_cores_health_check_reads_the_token_from_its_data_folder_first() -> 
     curl = tr.CORE_HEALTH_CURL
     assert curl.index("/opt/hiroleague/data/workspaces/default/run/control.token") < curl.index(
         "~/.local/share/hiro/workspaces/default/run/control.token")
+
+
+OLD_RUN, NEW_RUN = "a" * 32, "b" * 32
+
+
+def _journal(*entries: dict) -> list[str]:
+    import json
+    return [json.dumps(e) for e in entries]
+
+
+def test_the_old_release_stopping_is_not_the_new_releases_error():
+    """0.3.23 was marked failed for 0.3.22's uvicorn lifespan CancelledError traceback as the deploy stopped it."""
+    journal = _journal(
+        {"MESSAGE": "Stopping hiro.service - Hiro League...", "INVOCATION_ID": OLD_RUN},
+        {"MESSAGE": "ERROR uvicorn.error: Traceback (most recent call last): ... CancelledError",
+         "_SYSTEMD_INVOCATION_ID": OLD_RUN},
+        {"MESSAGE": "Started hiro.service - Hiro League.", "INVOCATION_ID": NEW_RUN},
+        {"MESSAGE": "INFO server started", "_SYSTEMD_INVOCATION_ID": NEW_RUN},
+    )
+    assert tr.error_lines(tr.new_run_lines(journal, OLD_RUN))[0] == 0
+
+
+def test_the_new_releases_own_errors_still_count_a_restarted_run_included():
+    journal = _journal(
+        {"MESSAGE": "ERROR old release stopping", "_SYSTEMD_INVOCATION_ID": OLD_RUN},
+        {"MESSAGE": "ERROR new release: the database is locked", "_SYSTEMD_INVOCATION_ID": NEW_RUN},
+        {"MESSAGE": "CRITICAL crashed, systemd starts it again", "_SYSTEMD_INVOCATION_ID": "c" * 32},
+        {"MESSAGE": list(b"ERROR not utf-8 \xff"), "_SYSTEMD_INVOCATION_ID": NEW_RUN},
+        {"MESSAGE": "hiro.service: Failed with result 'exit-code'.", "INVOCATION_ID": "c" * 32},
+    )
+    count, shown = tr.error_lines(tr.new_run_lines(journal, OLD_RUN))
+    assert count == 3
+    assert shown[0] == "ERROR new release: the database is locked"
+
+
+def test_with_no_old_run_known_every_line_counts():
+    journal = [*_journal({"MESSAGE": "ERROR old release stopping", "_SYSTEMD_INVOCATION_ID": OLD_RUN}),
+               "Traceback (most recent call last): not json"]
+    assert tr.error_lines(tr.new_run_lines(journal, ""))[0] == 2
+
+
+def test_the_core_and_a_packaged_app_are_services_whose_runs_are_told_apart():
+    assert tr.service_of("hiroleague") == "hiro"
+    packaged = next(repo for repo, kind in tr.DEPLOY.items() if kind == tr.PACKAGE)
+    assert tr.service_of(packaged) == f"hiro-{tr.APP_KEY[packaged].replace('.', '-')}"
+    assert tr.service_of("homehiro") is None and tr.service_of("aicam") is None
+    assert "_SYSTEMD_INVOCATION_ID" in tr.journal_since("hiro", 1)
+
+
+def test_verify_counts_only_the_new_releases_lines(tmp_path, monkeypatch):
+    monkeypatch.setattr(hw, "EVENTS", tmp_path / "events.jsonl")
+    lines = ["ANSWERS", *_journal(
+        {"MESSAGE": "ERROR lifespan CancelledError", "_SYSTEMD_INVOCATION_ID": OLD_RUN},
+        {"MESSAGE": "INFO up", "_SYSTEMD_INVOCATION_ID": NEW_RUN})]
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append(cmd[-1])
+        return type("R", (), {"stdout": "\n".join(lines), "returncode": 0})()
+
+    monkeypatch.setattr(tr.subprocess, "run", run)
+    f = tr.Facts("hiroleague", "1" * 40)
+    r = tr.Result("hiroleague")
+    tr.verify(tr.Out(None), "deploy-x", f, r, 1, OLD_RUN)
+    assert r.answers and r.errors == 0
+    lines.append(_journal({"MESSAGE": "ERROR new release broke", "_SYSTEMD_INVOCATION_ID": NEW_RUN})[0])
+    with pytest.raises(hw.Stop, match="1 error line"):
+        tr.verify(tr.Out(None), "deploy-x", f, tr.Result("hiroleague"), 1, OLD_RUN)
+    assert "-o json" in ran[0]

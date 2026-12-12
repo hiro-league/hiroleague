@@ -21,6 +21,7 @@ them on any system.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import stat
@@ -107,6 +108,91 @@ def sudoers_text(system: str, admins: list[str], home: str, service: str) -> str
         f"HIRO_ADMINS ALL=(root) NOPASSWD: {', '.join(root_cmds)}\n"
         f"HIRO_ADMINS ALL=({CORE_ACCOUNT}) NOPASSWD: {hiro}\n"
     )
+
+
+@dataclass(frozen=True)
+class HandLines:
+    """A sudoers file written by hand that holds lines of the installer's own file: ``covered``, its lines the
+    installer's file allows already, which can go; ``kept``, its other lines, which stay (another tool's, the nightly
+    backup's tar...)."""
+
+    file: str
+    covered: list[str]
+    kept: list[str]
+
+
+_ALIASES = ("User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias", "Cmd_Alias")
+_TAGS = re.compile(r"^(?:[A-Z_]+:\s*)+")  # NOPASSWD: SETENV: ...
+
+
+def _sudo_lines(text: str) -> list[str]:
+    """A sudoers file's lines, comments and blank lines left out, a line continued with a backslash joined, spaces
+    made single. ``#`` and a number is a user id, never a comment. Pure."""
+    lines: list[str] = []
+    held = ""
+    for raw in text.splitlines():
+        line = f"{held} {raw.strip()}".strip() if held else raw.strip()
+        held = ""
+        if line.endswith("\\"):
+            held = line[:-1].rstrip()
+            continue
+        if not line or (line.startswith("#") and not re.match(r"#\d", line)):
+            continue
+        lines.append(" ".join(line.split()))
+    if held:
+        lines.append(" ".join(held.split()))
+    return lines
+
+
+def _rule(line: str) -> tuple[list[str], list[tuple[str, str]]] | None:
+    """A sudoers rule read as its users and its (run as, command) pairs, or None for a line that is no plain rule
+    (Defaults, an alias, several host lists). A command with no run-as names root's, as sudo reads it. Pure."""
+    head, sep, rest = line.partition("=")
+    if not sep or head.split(" ", 1)[0] in (*_ALIASES, "Defaults") or ":" in rest.split("(", 1)[0]:
+        return None
+    left = head.rsplit(None, 1)
+    if len(left) != 2:
+        return None
+    users = [u.strip() for u in left[0].split(",") if u.strip()]
+    runas, cmds = "root", []
+    for piece in re.split(r"(?<!\\),", rest):
+        piece = piece.strip()
+        if piece.startswith("("):
+            spec, _, piece = piece[1:].partition(")")
+            runas = spec.split(":", 1)[0].strip() or "root"
+        piece = _TAGS.sub("", piece.strip()).strip()
+        if piece:
+            cmds.append((runas, piece))
+    return users, cmds
+
+
+def covered_lines(text: str, own: str) -> tuple[list[str], list[str]]:
+    """Which of a sudoers file's lines the installer's own file (``own``) allows already, and which it doesn't. A line
+    is covered only when each of its people is one of the installer's administrators and each of its commands, run as
+    the same account, is one the installer's lines allow (sudo's ``*`` matching as sudo does). An alias, a Defaults
+    line or a rule read otherwise is never covered: it stays. Pure."""
+    aliases: dict[str, set[str]] = {}
+    people: set[str] = set()
+    allowed: list[tuple[str, str]] = []
+    for line in _sudo_lines(own):
+        if line.startswith("User_Alias "):
+            name, _, members = line[len("User_Alias "):].partition("=")
+            aliases[name.strip()] = {m.strip() for m in members.split(",") if m.strip()}
+            continue
+        rule = _rule(line)
+        if rule:
+            for user in rule[0]:
+                people |= aliases.get(user, {user})
+            allowed += rule[1]
+    covered: list[str] = []
+    kept: list[str] = []
+    for line in _sudo_lines(text):
+        rule = _rule(line)
+        ok = bool(rule and rule[1]) and all(u in people for u in rule[0]) and all(
+            any(runas == own_runas and fnmatch.fnmatchcase(cmd, pattern) for own_runas, pattern in allowed)
+            for runas, cmd in rule[1])
+        (covered if ok else kept).append(line)
+    return covered, kept
 
 
 def moved_name(folder: Path) -> Path:
@@ -253,22 +339,30 @@ def write_sudoers(text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def lines_by_hand(service: str) -> list[str]:
-    """The other sudoers files that name the core's service or the deploy's helpers: lines written by hand before the
-    installer's file, which now holds them (said to the administrator, never removed here)."""
+def lines_by_hand() -> list[HandLines]:
+    """The other sudoers files holding lines the installer's file allows now: lines written by hand before it, said
+    to the administrator, never removed here. A fix: a file was named whole when its text named the service anywhere
+    (aicam-backup's comment does), and its removal advised, though its nightly backup's tar line is in no file of the
+    installer's. Now each line is compared with the installer's (covered_lines); a file none of whose lines it covers
+    isn't named."""
     folder = Path(str(SUDOERS_FILE.parent))
-    found: list[str] = []
     try:
-        files = sorted(p for p in folder.iterdir() if p.is_file() and p.name != SUDOERS_FILE.name)
-    except OSError:
+        own = Path(str(SUDOERS_FILE)).read_text(encoding="utf-8", errors="replace")
+        files = sorted(p for p in folder.iterdir() if p.is_file() and p.name != SUDOERS_FILE.name
+                       and "." not in p.name and not p.name.endswith("~"))  # what sudo itself skips
+    except OSError:  # no file of the installer's (no administrator): nothing is covered
         return []
+    found: list[HandLines] = []
     for file in files:
         try:
             text = file.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            log.warning("⚠️ A sudoers file couldn't be read: its lines aren't compared — HiroServer · service",
+                        file=str(file), error=str(exc))
             continue
-        if service in text or "hiro-db-snapshot" in text:
-            found.append(str(file))
+        covered, kept = covered_lines(text, own)
+        if covered:
+            found.append(HandLines(str(file), covered, kept))
     return found
 
 
