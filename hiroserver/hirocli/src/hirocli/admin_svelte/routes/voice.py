@@ -17,7 +17,7 @@ from hiro_commons.log import Logger
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.routes.ai import _ok, _workspace_path
 from hirocli.domain.people import get_person
@@ -76,7 +76,7 @@ _ERRORS = (VoiceError, WorkspaceError, ValueError, OSError)
 
 
 @voice_router.get("/voice/profiles")
-async def voice_profiles(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_profiles(workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await VoiceProfilesListTool().execute_async(workspace=workspace_id)))
     except _ERRORS as exc:
@@ -84,7 +84,7 @@ async def voice_profiles(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @voice_router.get("/voice/catalog")
-async def voice_catalog(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_catalog(workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await run_in_threadpool(VoiceCatalogTool().execute, workspace=workspace_id)))
     except _ERRORS as exc:
@@ -93,7 +93,7 @@ async def voice_catalog(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 @voice_router.get("/voice/voices")
 async def voice_voices(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     source: str | None = None,
     language: str | None = None,
     gender: str | None = None,
@@ -111,7 +111,7 @@ async def voice_voices(
 
 
 @voice_router.get("/voice/voices/{voice_id}/sample")
-async def voice_sample(voice_id: str, workspace_id: SelectedWorkspaceIdDep) -> Response:
+async def voice_sample(voice_id: str, workspace_id: WorkspaceIdDep) -> Response:
     path = _workspace_path(workspace_id)
     if path is None:
         return Response(status_code=404)
@@ -124,7 +124,7 @@ async def voice_sample(voice_id: str, workspace_id: SelectedWorkspaceIdDep) -> R
 
 
 @voice_router.post("/voice/voices")
-async def voice_design(body: VoiceDesignBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_design(body: VoiceDesignBody, workspace_id: WorkspaceIdDep) -> Any:
     try:
         result = await VoiceDesignTool().execute_async(
             name=body.name, description=body.description, language=body.language, gender=body.gender,
@@ -136,7 +136,7 @@ async def voice_design(body: VoiceDesignBody, workspace_id: SelectedWorkspaceIdD
 
 
 @voice_router.post("/voice/voices/add")
-async def voice_add(body: VoiceIdBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_add(body: VoiceIdBody, workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await VoiceAddTool().execute_async(voice_id=body.voice_id, workspace=workspace_id)))
     except _ERRORS as exc:
@@ -144,7 +144,7 @@ async def voice_add(body: VoiceIdBody, workspace_id: SelectedWorkspaceIdDep) -> 
 
 
 @voice_router.delete("/voice/voices/{voice_id}")
-async def voice_delete(voice_id: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_delete(voice_id: str, workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await VoiceDeleteTool().execute_async(voice_id=voice_id, workspace=workspace_id)))
     except _ERRORS as exc:
@@ -152,7 +152,7 @@ async def voice_delete(voice_id: str, workspace_id: SelectedWorkspaceIdDep) -> A
 
 
 @voice_router.post("/voice/try")
-async def voice_try(body: VoiceTryBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_try(body: VoiceTryBody, workspace_id: WorkspaceIdDep) -> Any:
     try:
         result = await VoiceTryTool().execute_async(
             text=body.text, profile_id=body.profile_id, draft=body.draft, workspace=workspace_id
@@ -175,7 +175,7 @@ async def voice_clip(clip_id: str, download: bool = False) -> Response:
 
 @voice_router.post("/voice/clips/{clip_id}/send")
 async def voice_clip_send(
-    clip_id: str, body: ClipSendBody, request: Request, workspace_id: SelectedWorkspaceIdDep
+    clip_id: str, body: ClipSendBody, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     """Send a Try it take to a family member as a WhatsApp voice note (through the core's WhatsApp)."""
     path = _workspace_path(workspace_id)
@@ -205,7 +205,7 @@ async def voice_clip_send(
 
 
 @voice_router.get("/voice/uses")
-async def voice_uses(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_uses(workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await run_in_threadpool(VoiceUsesListTool().execute, workspace=workspace_id)))
     except _ERRORS as exc:
@@ -213,7 +213,7 @@ async def voice_uses(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @voice_router.put("/voice/uses/{key}")
-async def voice_use_set(key: str, body: VoiceUseBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_use_set(key: str, body: VoiceUseBody, workspace_id: WorkspaceIdDep) -> Any:
     try:
         result = await run_in_threadpool(
             VoiceUsesSetTool().execute, key=key, profile_id=body.profile_id, workspace=workspace_id
@@ -224,7 +224,7 @@ async def voice_use_set(key: str, body: VoiceUseBody, workspace_id: SelectedWork
 
 
 @voice_router.get("/voice/clip-cache")
-async def voice_clip_cache(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def voice_clip_cache(workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await run_in_threadpool(VoiceClipCacheTool().execute, workspace=workspace_id)))
     except _ERRORS as exc:

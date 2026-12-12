@@ -14,7 +14,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.person_memory import NotThere, PersonMemoryError
 from hirocli.domain.workspace import resolve_workspace
@@ -184,51 +184,51 @@ def _remove(workspace_id: str | None, person: str, character: str, what: str, re
 
 
 @person_memory_router.get("/person-memory/people", response_model=MemoryPeopleOut)
-async def person_memory_people(workspace_id: SelectedWorkspaceIdDep) -> MemoryPeopleOut:
+async def person_memory_people(workspace_id: WorkspaceIdDep) -> MemoryPeopleOut:
     """The people the page's picker offers: the family list."""
     return await run_in_threadpool(_people, workspace_id)
 
 
 @person_memory_router.get("/person-memory", response_model=PersonMemoryOut)
-async def person_memory(person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+async def person_memory(person: str, workspace_id: WorkspaceIdDep, character: str = "") -> Any:
     """What a character knows about one person: their facts in their groups, and what is on their mind."""
     return await run_in_threadpool(_list, workspace_id, person, character)
 
 
 @person_memory_router.get("/person-memory/skills", response_model=PersonSkillsOut)
-async def person_skills(person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+async def person_skills(person: str, workspace_id: WorkspaceIdDep, character: str = "") -> Any:
     """Hiro's skills as they stand for one person: each one's status, text and record with them."""
     return await run_in_threadpool(_skills, workspace_id, person, character)
 
 
 @person_memory_router.put("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
-async def correct_fact(fact_id: int, body: FactIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def correct_fact(fact_id: int, body: FactIn, workspace_id: WorkspaceIdDep) -> Any:
     """Save a fact's words and group."""
     return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "fact", fact_id, text=body.text,
                                    group=body.group)
 
 
 @person_memory_router.delete("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
-async def remove_fact(fact_id: int, person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+async def remove_fact(fact_id: int, person: str, workspace_id: WorkspaceIdDep, character: str = "") -> Any:
     """Remove a fact."""
     return await run_in_threadpool(_remove, workspace_id, person, character, "fact", fact_id)
 
 
 @person_memory_router.put("/person-memory/groups/{group_id}", response_model=PersonMemoryOut)
-async def correct_group(group_id: int, body: GroupIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def correct_group(group_id: int, body: GroupIn, workspace_id: WorkspaceIdDep) -> Any:
     """Rename a group, or merge it into another."""
     return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "group", group_id, name=body.name,
                                    into=body.into)
 
 
 @person_memory_router.put("/person-memory/items/{item_id}", response_model=PersonMemoryOut)
-async def correct_item(item_id: int, body: ItemIn, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def correct_item(item_id: int, body: ItemIn, workspace_id: WorkspaceIdDep) -> Any:
     """Save an item's words, kind, weight, date and the day it stops mattering."""
     return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "item", item_id, text=body.what,
                                    kind=body.kind, weight=body.weight, date=body.own_date, until=body.matters_until)
 
 
 @person_memory_router.delete("/person-memory/items/{item_id}", response_model=PersonMemoryOut)
-async def remove_item(item_id: int, person: str, workspace_id: SelectedWorkspaceIdDep, character: str = "") -> Any:
+async def remove_item(item_id: int, person: str, workspace_id: WorkspaceIdDep, character: str = "") -> Any:
     """Remove an item."""
     return await run_in_threadpool(_remove, workspace_id, person, character, "item", item_id)

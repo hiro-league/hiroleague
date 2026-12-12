@@ -71,11 +71,28 @@ def _start(cmd: list[str], out: IO[str] | None) -> tuple[subprocess.Popen[bytes]
     return proc, job
 
 
+# How often the core asks the gateway "are you there?" (its /health)
+CHECK_EVERY_S = 20.0
+
+
+def _answers(port: int) -> bool:
+    """Whether the gateway answers its /health on the machine (blocking, a few seconds at most)."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://{DEFAULT_LOCALHOST}:{port}/health", timeout=10) as resp:  # noqa: S310
+            return resp.status == 200
+    except Exception as exc:  # noqa: BLE001 — no answer, whatever the reason
+        log.debug("The gateway didn't answer its check", port=port, error=str(exc))
+        return False
+
+
 class BuiltinGateway:
     """Runs the core's gateway for as long as the server runs."""
 
     def __init__(self, ctx: ServerContext) -> None:
         self._ctx = ctx
+        self._hung = False  # the last run was ended for answering no check (Ground B, phase 12)
 
     def wanted(self) -> bool:
         return feature_active("devices") and self._ctx.config.gateway_builtin
@@ -105,10 +122,11 @@ class BuiltinGateway:
                 self._ctx.part_health.down(PART, restarts=restarts.in_a_row, allowed=waits.allowed, wait_s=delay,
                                            reason=f"it keeps stopping, tried every {delay:.0f} s", exit_code=code)
             else:
-                log.warning(f"⚠️ Gateway stopped; starting it again in {delay:.0f} s (restart {restarts.in_a_row} of "
-                            f"{waits.allowed})", exit_code=code)
+                reason = "it stopped answering" if self._hung else "it stopped on its own"
+                log.warning(f"⚠️ Gateway stopped ({reason}); starting it again in {delay:.0f} s (restart "
+                            f"{restarts.in_a_row} of {waits.allowed})", exit_code=code)
                 self._ctx.part_health.restarting(PART, restarts=restarts.in_a_row, allowed=waits.allowed,
-                                                 wait_s=delay, reason="it stopped on its own", exit_code=code)
+                                                 wait_s=delay, reason=reason, exit_code=code)
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=delay)
                 return
@@ -142,11 +160,27 @@ class BuiltinGateway:
         )
         ended = asyncio.ensure_future(asyncio.to_thread(proc.wait))
         stopping = asyncio.ensure_future(self._ctx.stop_event.wait())
+        self._hung = False
         try:
-            done, _ = await asyncio.wait({ended, stopping}, timeout=BACK_AFTER_S, return_when=asyncio.FIRST_COMPLETED)
-            if not done:
-                self._ctx.part_health.steady(PART)  # it ran a while: when it was down, it is back and the owner is told
-                await asyncio.wait({ended, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            started, last_answer, steady = time.monotonic(), time.monotonic(), False
+            while True:
+                done, _ = await asyncio.wait({ended, stopping}, timeout=CHECK_EVERY_S,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if done:
+                    break
+                now = time.monotonic()
+                if not steady and now - started >= BACK_AFTER_S:
+                    steady = True
+                    self._ctx.part_health.steady(PART)  # it ran a while: when it was down, it is back, the owner told
+                # Are you there? (Ground B, phase 12): a gateway whose loop is stuck answers no /health, though its
+                # process runs; past the setting's time it is ended, and started again as one that stopped
+                if await asyncio.to_thread(_answers, self._ctx.config.gateway_port):
+                    last_answer = now
+                elif now - last_answer >= self._channel_prefs().silent_after_s:
+                    self._hung = True
+                    log.warning(f"⚠️ Gateway answers no check for {now - last_answer:.0f} s — ended, to start again",
+                                pid=proc.pid)
+                    break
         finally:
             stopping.cancel()
             if not ended.done():

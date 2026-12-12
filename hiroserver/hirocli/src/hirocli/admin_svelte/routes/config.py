@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.workspace_ctx import _hiro_package_version, _workspace_name
 from hirocli.domain import core_version
 from hirocli.environment import get_environment_config
@@ -17,7 +17,7 @@ config_router = APIRouter()
 
 
 @config_router.get("/config")
-async def get_admin_config(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def get_admin_config(workspace_id: WorkspaceIdDep) -> Any:
     config = get_environment_config()
     data = dataclasses.asdict(config)
     data.update(

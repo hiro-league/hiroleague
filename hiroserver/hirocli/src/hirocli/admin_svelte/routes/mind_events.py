@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.mind_events import (
     MindEventsTool,
@@ -320,20 +320,20 @@ def _looks(workspace_id: str | None, day: date | None, to: date | None) -> MindL
 
 
 @mind_events_router.get("/mind/events", response_model=MindEventsOut)
-async def mind_events(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+async def mind_events(workspace_id: WorkspaceIdDep, day: date | None = DayQuery,
                       to: date | None = ToQuery) -> MindEventsOut:
     """The events the hub received on the house's day (or span), newest first."""
     return await run_in_threadpool(_events, workspace_id, day, to)
 
 
 @mind_events_router.get("/mind/held", response_model=MindHeldOut)
-async def mind_held(workspace_id: SelectedWorkspaceIdDep) -> MindHeldOut:
+async def mind_held(workspace_id: WorkspaceIdDep) -> MindHeldOut:
     """What the permission gate holds now."""
     return await run_in_threadpool(_held, workspace_id)
 
 
 @mind_events_router.get("/mind/looks", response_model=MindLooksOut)
-async def mind_looks(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+async def mind_looks(workspace_id: WorkspaceIdDep, day: date | None = DayQuery,
                      to: date | None = ToQuery) -> MindLooksOut:
     """The reminder agent's look rounds on the house's day (or span), newest first."""
     return await run_in_threadpool(_looks, workspace_id, day, to)
@@ -359,20 +359,20 @@ def _note(workspace_id: str | None, body: NoteIn) -> NoteOut:
 
 
 @mind_events_router.get("/mind/wakes", response_model=MindWakesOut)
-async def mind_wakes(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery,
+async def mind_wakes(workspace_id: WorkspaceIdDep, day: date | None = DayQuery,
                      to: date | None = ToQuery) -> MindWakesOut:
     """The time trigger's wakes on the house's day (or span), newest first."""
     return await run_in_threadpool(_wakes, workspace_id, day, to)
 
 
 @mind_events_router.get("/mind/extraction-runs", response_model=MindExtractionRunsOut)
-async def mind_extraction_runs(workspace_id: SelectedWorkspaceIdDep,
+async def mind_extraction_runs(workspace_id: WorkspaceIdDep,
                                day: date | None = DayQuery, to: date | None = ToQuery) -> MindExtractionRunsOut:
     """Memory extraction's runs on the house's day (or span), newest first."""
     return await run_in_threadpool(_runs, workspace_id, day, to)
 
 
 @mind_events_router.put("/mind/note", response_model=NoteOut)
-async def mind_note(workspace_id: SelectedWorkspaceIdDep, body: NoteIn) -> NoteOut:
+async def mind_note(workspace_id: WorkspaceIdDep, body: NoteIn) -> NoteOut:
     """The owner's note on a wake or a run: right or wrong, and a few words."""
     return await run_in_threadpool(_note, workspace_id, body)

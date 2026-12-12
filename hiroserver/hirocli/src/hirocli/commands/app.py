@@ -67,6 +67,16 @@ def own_log_folder() -> Path:
     return Path(user_log_dir("hiro", appauthor=False))
 
 
+def workspace_named(args: list[str]) -> str | None:
+    """The workspace a command line names (``-W name``, ``--workspace name``, ``--workspace=name``); None when none."""
+    for i, arg in enumerate(args):
+        if arg in ("-W", "--workspace") and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith("--workspace="):
+            return arg.split("=", 1)[1] or None
+    return None
+
+
 @app.callback(invoke_without_command=True)
 def _cli_init(ctx: typer.Context) -> None:
     utf8_streams()
@@ -90,7 +100,9 @@ def _cli_init(ctx: typer.Context) -> None:
         from ..domain.config import load_config, resolve_log_dir
         from ..domain.workspace import resolve_workspace
 
-        entry, _ = resolve_workspace(None)
+        # The workspace the command names, else the default (a fix, Ground B phase 12: `hiro -W env2 ...` logged into
+        # the default workspace's folder, at its level)
+        entry, _ = resolve_workspace(workspace_named(sys.argv[1:]))
         config = load_config(Path(entry.path))
         Logger.set_level(config.log_level)
         if config.module_log_levels:

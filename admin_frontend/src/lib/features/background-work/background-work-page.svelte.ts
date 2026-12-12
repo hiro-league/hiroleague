@@ -13,6 +13,8 @@ const EVERY = 5_000;
 export class BackgroundWorkPage {
   readonly data = new Resource((signal) => getJobs(signal), { every: EVERY });
   readonly all = $derived(this.data.data?.jobs ?? []);
+  /** The live work running now, which a stop waits for (phase 12). */
+  readonly running = $derived(this.data.data?.running_now ?? []);
   readonly counts = $derived(stageCounts(this.all));
   readonly features = $derived(featuresOf(this.all));
   /** The moment the list was last read, for the times it shows ("Today, 3:10 PM"). */

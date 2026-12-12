@@ -571,7 +571,7 @@ def _service_data(tmp_path: Path, **cfg: Any) -> Path:
     ws = tmp_path / "workspaces" / "home"
     ws.mkdir(parents=True)
     (ws / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-    registry = {"default_workspace": "id-1", "workspaces": {"id-1": {"name": "home", "path": str(ws)}}}
+    registry = {"default_workspace": "id-1", "workspaces": {"id-1": {"id": "id-1", "name": "home", "path": str(ws), "port_slot": 0}}}
     (tmp_path / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
     return tmp_path
 

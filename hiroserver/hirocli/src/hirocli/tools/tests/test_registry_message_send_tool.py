@@ -29,8 +29,19 @@ from hirocli.tools.registry import (
     RuntimeContext,
     ToolAsyncOnlyError,
     ToolExecutionError,
+    ToolRefusedHere,
     ToolRegistry,
 )
+
+
+@pytest.fixture(autouse=True)
+def _owner_at_this_machine():
+    """These calls stand for the control port and the hiro command, which name the owner at this machine (Ground B
+    phase 11: a call that names nobody is refused)."""
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):
+        yield
 
 
 class FakeCommManager:
@@ -246,3 +257,21 @@ def test_tool_registry_tool_instances_sorted_by_name() -> None:
     reg.register(TracksRuntimeTool())
     reg.register(EchoTool())
     assert [t.name for t in reg.tool_instances()] == ["echo_registry_test", "tracks_runtime_registry_test"]
+
+
+@pytest.mark.asyncio
+async def test_a_registry_call_that_names_nobody_is_refused() -> None:
+    """Ground B phase 11: a registry with no policy ran anything for anyone; a call now runs only for a caller."""
+    from hirocli.domain.callers import _CURRENT
+
+    reg = ToolRegistry()
+    reg.register(EchoTool())
+    token = _CURRENT.set(None)
+    try:
+        with pytest.raises(ToolRefusedHere) as refused:
+            await reg.invoke_async("echo_registry_test", {"s": "ping"})
+        with pytest.raises(ToolRefusedHere):
+            reg.invoke("echo_registry_test", {"s": "ping"})
+    finally:
+        _CURRENT.reset(token)
+    assert refused.value.reason == "no_caller"

@@ -51,6 +51,9 @@ PART_STATE = Declared("core.part_state", "event", "A part's state")
 # ("3 messages sent again on whatsapp, 1 unsure"), and at start the ones a stop left handed over, settled ("2 messages
 # settled at start: 1 unsure, 1 waiting again"); none when nothing is due
 OUTBOX_ROUND = Declared("core.outbox_round", "round", "Messages sent again")
+# Ground B, phase 12: a stop of the core, from the ask to its parts stopping: what ran, what it waited for, what it cut,
+# titled by its outcome ("Stopped: waited for 2 pieces of work", "Stopped now: 1 cut")
+CORE_STOP = Declared("core.stop", "action", "Stop the core")
 
 # Hiro Row 1 - Mind B: a run of memory extraction, reading a conversation's new exchanges for what Hiro knows about
 # the person and what is on their mind, titled with the person and what it changed ("Michel: 2 facts, 1 item")
@@ -64,7 +67,7 @@ INITIATION = Declared("core.initiation", "round", "Hiro's wake")
 STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
-           OUTBOX_ROUND, MEMORY_EXTRACTION, INITIATION)
+           OUTBOX_ROUND, MEMORY_EXTRACTION, INITIATION, CORE_STOP)
 story.declare(*STORIES)
 
 

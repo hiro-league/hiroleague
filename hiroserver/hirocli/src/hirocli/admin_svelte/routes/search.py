@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.routes.ai import _workspace_path
 
@@ -49,7 +49,7 @@ def search_use_groups(workspace_path: Path, prefs: Any) -> list[dict[str, Any]]:
 
 
 @search_router.get("/search/uses")
-async def search_uses(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def search_uses(workspace_id: WorkspaceIdDep) -> Any:
     path = _workspace_path(workspace_id)
     if path is None:
         return api_failure("No workspace selected.")

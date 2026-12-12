@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from hirocli.admin_svelte.deps import _resolved_workspace_id
+from hirocli.admin_svelte.deps import _own_workspace_id
 from hirocli.admin_svelte.routes import person_memory as route
 from hirocli.domain import mind_events, people, skill_records
 from hirocli.domain import person_memory as pm
@@ -37,7 +37,7 @@ def house(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, 
     monkeypatch.setattr(route, "_workspace", lambda _wid: tmp_path)
     app = FastAPI()
     app.include_router(route.person_memory_router, prefix="/api")
-    app.dependency_overrides[_resolved_workspace_id] = lambda: None
+    app.dependency_overrides[_own_workspace_id] = lambda: None
     return TestClient(app), ids
 
 

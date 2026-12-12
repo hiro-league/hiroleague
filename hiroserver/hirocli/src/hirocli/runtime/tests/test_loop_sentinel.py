@@ -90,3 +90,29 @@ async def test_a_loop_that_answers_is_never_reported(caplog: pytest.LogCaptureFi
     with contextlib.suppress(asyncio.CancelledError):
         await sentinel
     assert not [r for r in caplog.records if r.name == "RUNTIME.LOOP" and r.levelno == logging.WARNING]
+
+
+def test_a_stuck_loop_is_judged_only_once_the_core_is_ready_and_once_per_stall() -> None:
+    """Ground B, phase 12: a slow start is never a stuck core; once ready, a loop held past its limit is, once; the
+    heartbeat goes on meanwhile."""
+    stuck: list[float] = []
+    beats: list[str] = []
+
+    async def scenario() -> None:
+        watcher = loop_sentinel.LoopWatcher(stuck_after_s=lambda: 0.3, on_stuck=lambda held, at: stuck.append(held),
+                                            warn_s=0.1, every_s=0.02, sample_s=0.05, heartbeat_s=0.05,
+                                            notify=lambda m: beats.append(m) or True)
+        watcher.watch(asyncio.get_running_loop())
+        watcher.start()
+        await asyncio.sleep(0.1)
+        _hold_the_loop(0.6)  # starting: held past the limit, not judged
+        await asyncio.sleep(0.1)
+        assert stuck == []
+        watcher.ready()
+        _hold_the_loop(0.7)
+        await asyncio.sleep(0.1)
+        watcher.stop()
+
+    asyncio.run(scenario())
+    assert len(stuck) == 1 and stuck[0] >= 0.3
+    assert len(beats) >= 3 and set(beats) == {"WATCHDOG=1"}
