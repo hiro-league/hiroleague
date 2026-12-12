@@ -240,7 +240,7 @@ def happened_until(day: str, weight: str) -> str:
     return (Date.fromisoformat(day) + timedelta(days=HAPPENED_DAYS.get(weight, HAPPENED_DAYS["normal"]))).isoformat()
 
 
-def _short_day(day: str, today: Date) -> str:
+def short_day(day: str, today: Date) -> str:
     """A stored day as a short date: "Dec 13", with the year when it isn't this one."""
     try:
         when = Date.fromisoformat(day)
@@ -254,8 +254,8 @@ def _voice_words(days: int, first: str, last: str, today: Date) -> str:
     if days <= 0 or not last:
         return ""
     if days == 1:
-        return f"on 1 day ({_short_day(last, today)})"
-    return f"on {days} days, last {_short_day(last, today)}"
+        return f"on 1 day ({short_day(last, today)})"
+    return f"on {days} days, last {short_day(last, today)}"
 
 
 def spoken_words(thing: Fact | Item, *, person: str, character: str, today: Date, short: bool = False) -> str:

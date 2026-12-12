@@ -2,7 +2,8 @@
 
 - ``registry.py``: finding the skills, their index lines, their status lines and their texts.
 - ``about_you.py``: the About you skill's status line, registered here.
-- ``in_use.py``: the skill a conversation has in use, read from the chat, and what a turn is shown of the skills.
+- ``loaded.py``: the skills a conversation has loaded, kept by code as marks on its messages, and each skill's last
+  use with a person.
 
 Hiro reads a skill's text with one tool, ``skill_read`` (``tools/skills.py``); what a skill did with a person is in
 ``domain/skill_records.py``.

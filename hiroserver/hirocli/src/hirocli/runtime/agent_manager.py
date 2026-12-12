@@ -926,6 +926,7 @@ class AgentManager:
                     _close_run(accumulator, ledger_run_id, run_row)
             scope.end()
             await self._remove_turn_copy(turn_copy, msg.routing.id)
+            await self._mark_loaded_skills(msg.routing.id, scope.skills.read)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -1047,7 +1048,7 @@ class AgentManager:
                 # Through the AI gate as the job's own use, with its profile's backups, as a reply's model is
                 model=self._with_backups(resolved, JOB, what="the initiation turn"),
                 # The one tool a turn with no person may use (reading a skill): no other is in its graph at all.
-                # A wake's own form of it, which only reads (``WakeSkillReadTool``)
+                # The reply's own tool, which only reads
                 tools=self._wake_tools(),
                 live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=resolved.model_id,
@@ -1063,15 +1064,16 @@ class AgentManager:
         return compiled
 
     def _wake_tools(self) -> list[Any]:
-        """What the initiation turn may call: reading a skill by name, while ``skill_read`` is one of Hiro's tools."""
-        from ..services.skills.in_use import TOOL_NAME
+        """What the initiation turn may call: reading a skill, the reply's own tool, while ``skill_read`` is one of
+        Hiro's tools."""
+        from ..services.skills.loaded import TOOL_NAME
         from ..tools.langchain_adapter import to_langchain
-        from ..tools.skills import WakeSkillReadTool
+        from ..tools.skills import SkillReadTool
 
         reg = self._tool_registry
         if reg is None or all(t.name != TOOL_NAME for t in reg.hiro_tools()):
             return []
-        return [to_langchain(WakeSkillReadTool())]
+        return [to_langchain(SkillReadTool())]
 
     async def initiation_turn(self, ask: "Ask") -> "Answer":
         """Run the initiation turn for one wake: the reply's own reasoning with the wake's way in
@@ -1087,7 +1089,7 @@ class AgentManager:
         from ..domain.said import USE_STARTED
         from ..services.ai_ask.gate import spending
         from ..services.initiation.turn import JOB, Answer, Decision, InitiationError, record_of, tuning_of
-        from ..services.skills.in_use import TOOL_NAME
+        from ..services.skills.loaded import TOOL_NAME
         from .agent_graph.nodes.initiation import UnreadableDecision
 
         if self._graph is None:
@@ -1265,6 +1267,20 @@ class AgentManager:
         except Exception:
             log.error("❌ Hiro's copy of a turn not removed — the next start removes it", msg_id=message_id,
                       exc_info=True)
+
+    async def _mark_loaded_skills(self, message_id: str, skill_ids: list[str]) -> None:
+        """A turn's end: the skills it read, first in its conversation, marked on its person's message (Mind B,
+        phase 12): its conversation's next turns show their texts there. Never raises: a mark not kept leaves the
+        skill unloaded, and the next read loads it again."""
+        from ..services.skills import loaded
+
+        if not skill_ids:
+            return
+        try:
+            await asyncio.to_thread(loaded.mark, self._ctx.workspace_path, message_id, list(skill_ids))
+        except Exception:
+            log.error("❌ The skills a turn read not marked on its message — the next turns won't have them loaded",
+                      msg_id=message_id, skills=list(skill_ids), exc_info=True)
 
     async def _remove_past_copies(self, checkpointer: Any) -> None:
         """At start, no turn runs: every copy left is a past one (a crash's, or every turn's from before phase 8).

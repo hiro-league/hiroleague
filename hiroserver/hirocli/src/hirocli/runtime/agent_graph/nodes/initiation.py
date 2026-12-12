@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ....domain.said import STARTED, said_of
 from ....services.ai_ask.structured import form_of
-from ....services.skills.in_use import SKILL_PARAM, TOOL_NAME
+from ....services.skills.loaded import SKILL_PARAM, TOOL_NAME
 from .. import chat_history
 from ..context_assembly import ContextBlock
 from ..graph_kit import tool_call_args, tool_call_name
@@ -138,8 +138,9 @@ def read_decision(text: str) -> Decision:
 
 
 def skill_named(messages: list[AnyMessage]) -> str:
-    """The skill this turn last read with ``skill_read``, as the model named it; "" when it read none, or put it
-    down after. Only this turn's own calls count: those after its instruction, the last human message. Pure."""
+    """The skill this turn last read with ``skill_read``, as the model named it (a read that answered "already
+    loaded" counts: the skill is the conversation's); "" when it read none. Only this turn's own calls count: those
+    after its instruction, the last human message. Pure."""
     turn_from = max((at for at, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1) + 1
     for message in reversed(messages[turn_from:]):
         if not isinstance(message, AIMessage):

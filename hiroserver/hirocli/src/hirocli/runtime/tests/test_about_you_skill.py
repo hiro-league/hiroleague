@@ -5,7 +5,8 @@
   memory), the questions that wait for an answer and the ones they refused (the skill's record).
 - **A question is never asked twice:** a start stamped with the skill opens its question; the person's answer, read
   by memory extraction, ends it and writes the fact, and a refusal closes it for good. Every turn after shows it so.
-- **The answer's conversation keeps the skill in use:** the turn that receives the answer is shown the skill's text.
+- **The answer's conversation has the skill loaded:** the turn that receives the answer has the skill's text in its
+  history, inside the message Hiro started with it.
 - **The skill writes nothing:** only the wake's record of a start and memory extraction's edits do.
 """
 
@@ -29,6 +30,7 @@ from hirocli.domain.people import add_person
 from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, Group
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.domain.skill_records import ABOUT_YOU, Entry
+from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import make_agent_services
@@ -55,6 +57,9 @@ def test_about_you_ships_with_the_core_as_a_skill_with_a_status() -> None:
     for said in ("One question", "They resist", "You have enough for now", "Never overdo it",
                  "You save nothing yourself"):
         assert said in skill.text
+    # Written for a reply and a wake (Mind B, phase 12): it ends with the conversation, with no step to put it down
+    assert "As the conversation goes on:" in skill.text and "When to leave it:" in skill.text
+    assert "put the skill down" not in skill.text.lower() and "in use" not in skill.text
 
 
 # -- its status line ----------------------------------------------------------------------------------------------------
@@ -133,8 +138,9 @@ def _shown(house: Path, user_id: int, conversation_id: int, current: str) -> dic
 
 
 def _line(shown: dict[str, Any]) -> str:
-    [line] = [row for row in shown["turn_context"].splitlines() if row.startswith("- About you:")]
-    return line
+    """The About you skill's status, as its row in the skills list shows it."""
+    [line] = [row for row in shown["turn_context"].splitlines() if row.startswith("| About you |")]
+    return line.split(" | ")[2]
 
 
 def _extraction(house: Path, user_id: int, edits: Edits) -> None:
@@ -148,16 +154,18 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
     # Before anything is asked, every turn shows the skill with what is known
     _answers(house, conversation_id, "m-0")
     assert _line(_shown(house, user_id, conversation_id, "m-0")) == (
-        "- About you: you want to know the person better, or they are telling you about themselves. "
         "You know 1 thing about them (Work). Nothing asked is waiting.")
 
     # Hiro starts with the skill, long before the answer comes
     _hiro_started(house, conversation_id, user_id, "By the way, how old are you?", "his age", hours_ago=9)
     _answers(house, conversation_id, "m-1")
     answering = _shown(house, user_id, conversation_id, "m-1")
-    # The turn that receives the answer has the skill in use, with its own text
-    assert answering["skill_in_use"] == ABOUT_YOU
-    assert "## Skill in use: About you\nA friend gets to know someone over months" in answering["turn_context"]
+    # The turn that receives the answer has the skill loaded: its text is in the history, at Hiro's start
+    assert answering["skills_loaded"] == [ABOUT_YOU]
+    history = chat_history.history(house, conversation_id, "m-1", 6, quiet=timedelta(minutes=120))
+    [started] = [m for m in history if "how old are you?" in str(m.content)]
+    assert '[I read my skill "About you" here.' in str(started.content)
+    assert "A friend gets to know someone over months" in str(started.content)
     assert "Asked, no answer yet: his age (" in _line(answering)
 
     # Memory extraction reads the answer: the fact is kept and the question ends. The skill wrote neither.

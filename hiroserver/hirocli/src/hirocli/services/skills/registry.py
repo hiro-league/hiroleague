@@ -20,9 +20,9 @@ out with one WARNING; the others stand.
 
 Each part of a skill, and when Hiro sees it:
 
-- its index line (name, when it applies) and its status line (built by code from its record for this person): in
-  every turn;
-- its text: in every turn while the skill is in use (``in_use.py``).
+- its line in the skills list (name, when it applies, and its status, built by code from its record for this
+  person): in every turn;
+- its text: once, at the message where Hiro read it, for the rest of that conversation (``loaded.py``).
 
 Reading the files blocks: call :func:`load` off the loop.
 """
@@ -179,7 +179,8 @@ def status_line(skill: Skill, standing: Standing) -> str:
 
 
 def index_line(skill: Skill, status: str = "") -> str:
-    """The skill's line in every turn: its name, when it applies, and its status when it has one."""
+    """The skill in one line, for a turn's record (a wake's, on the owner's page): its name, when it applies, and its
+    status when it has one. The turn itself shows the skills list as a table."""
     when = skill.when.rstrip(". ")
     return f"{skill.name}: {when}. {status}".strip() if status else f"{skill.name}: {when}."
 

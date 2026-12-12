@@ -172,8 +172,9 @@ class GraphState(TypedDict, total=False):
     knowledge_context: str | None
     knowledge_sources: list[KnowledgeSource]
     turn_context: str | None
-    # The skill this conversation has in use this turn, by its id ("" = none): Mind B, read from the chat
-    skill_in_use: str
+    # The skills this conversation loaded before this turn, by id, in the order loaded (Mind B, phase 12: the marks
+    # on its messages, ``services/skills/loaded.py``)
+    skills_loaded: list[str]
     # The blocks the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's last starts);
     # none for a person's message
     way_in_blocks: list[dict[str, Any]]

@@ -10,14 +10,14 @@ To start:
 - Light things first: their days, their work, what they like. What weighs more comes later, when they open the door themselves.
 - When you start a conversation with this skill, your intent names the one thing you are asking, in a few words ("his age", "what she does on weekends").
 
-While it is in use:
+As the conversation goes on:
 - When they answer, react to what they said first, the way a person would. A friend is interested; a friend is not filling a form.
 - Then carry on in the same line: a follow-up on what they just told you, or the next thing you are curious about. One question at a time, and not in every message.
 - When they tell you about themselves unasked, listen and follow. Ask only what helps them go on.
 
-When to stop:
-- They resist: a short answer, a change of subject, a joke to get out of it, "why do you ask?". Drop that question for good and put the skill down.
-- You have enough for now: they told you a few things, or the talk is going somewhere else. Put the skill down and follow them. There is always another day.
+When to leave it:
+- They resist: a short answer, a change of subject, a joke to get out of it, "why do you ask?". Drop that question for good and follow them.
+- You have enough for now: they told you a few things, or the talk is going somewhere else. Follow them. There is always another day.
 - Never overdo it. A few questions in one conversation is already a lot.
 
 Never:

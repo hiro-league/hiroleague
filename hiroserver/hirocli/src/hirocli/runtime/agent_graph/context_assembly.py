@@ -37,9 +37,9 @@ _PRIORITY_NOW = 16
 _PRIORITY_ON_MIND = 17
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
-# Mind B: the skills index, then the text of the skill in use. Both change rarely, so they sit before the clock
+# Mind B: the skills list. It changes rarely, so it sits before the clock (a loaded skill's text is in the history,
+# at the message that read it)
 _PRIORITY_SKILLS = 13
-_PRIORITY_SKILL_IN_USE = 14
 # Mind B: About you, the lasting facts. They change only when memory extraction learns one
 _PRIORITY_ABOUT = 15
 _PRIORITY_KNOWLEDGE = 20
@@ -63,16 +63,13 @@ _MEMORY_GROUNDING_INSTRUCTION = (
 )
 _EMPTY_SECTION = "(none for this message)"
 _SKILLS_HEADING = "## Skills"
+# The reply's opening line; a wake's prompt has its own over the same table (``skills_table``)
 _SKILLS_INTRO = (
-    "What you do on purpose, each with when it applies. When one applies, read it in full with skill_read before "
-    "you act on it: it then stays in use and gives the conversation its aim, until you put it down."
+    "What you do with {name} on purpose, each with when it applies, its status now and its last use. When one "
+    "applies, read it with skill_read before you act on it: its text says how, and it stays with you for the rest "
+    "of the conversation."
 )
-_SKILL_IN_USE_HEADING = "## Skill in use: {name}"
-_SKILL_IN_USE_CLOSING = (
-    "This skill is in use: it gives the conversation its aim, and you need not read it again. Carry on in its "
-    "line, one step at a time, and never overdo it. When the person resists or you have enough, put it down "
-    "(skill_read, naming no skill) and follow the person."
-)
+_SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 _ABOUT_HEADING = "## About {name}"
 _ABOUT_INTRO = (
     "What you know about {name}, from what they told you, each with the days {name} and you spoke of it. Use it the "
@@ -195,21 +192,37 @@ def tools_block(lines: list[str]) -> ContextBlock | None:
     )
 
 
-def skills_block(lines: list[str]) -> ContextBlock | None:
-    """The skills index (Mind B): one line per skill, with its status for this person; None with no skill."""
-    if not lines:
+@dataclass(frozen=True)
+class SkillRow:
+    """One skill as the skills list shows it: its name, when it applies, its status for the person, its last use."""
+
+    name: str
+    when: str
+    status: str
+    last_used: str
+
+
+def _cell(text: str) -> str:
+    """A table cell: one line, and no "|" that would end it early."""
+    return " ".join(str(text or "").split()).replace("|", "\\|")
+
+
+def skills_table(rows: Sequence[SkillRow]) -> str:
+    """The skills list as a table, with its column names and no heading or opening line: a reply's turn and a
+    wake's prompt each put their own above it. "" with no skill. Pure."""
+    if not rows:
+        return ""
+    lines = [f"| {_cell(r.name)} | {_cell(r.when)} | {_cell(r.status)} | {_cell(r.last_used)} |" for r in rows]
+    return "\n".join([_SKILLS_TABLE_HEAD, *lines])
+
+
+def skills_block(name: str, rows: Sequence[SkillRow]) -> ContextBlock | None:
+    """The skills list a reply's turn shows (Mind B): one row per skill, with its status for this person and its
+    last use with them; None with no skill."""
+    if not rows:
         return None
-    body = "\n".join([_SKILLS_INTRO, *(f"- {line}" for line in lines)])
+    body = "\n".join([_SKILLS_INTRO.format(name=name or _THE_PERSON), skills_table(rows)])
     return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
-
-
-def skill_in_use_block(name: str, text: str) -> ContextBlock | None:
-    """The text of the skill the conversation has in use (Mind B), in every turn until Hiro puts it down; None
-    with no skill in use."""
-    if not (name and text.strip()):
-        return None
-    return ContextBlock(source="skill_in_use", heading=_SKILL_IN_USE_HEADING.format(name=name),
-                        body=f"{text.strip()}\n\n{_SKILL_IN_USE_CLOSING}", priority=_PRIORITY_SKILL_IN_USE)
 
 
 def knowledge_block(sources: list[Any]) -> ContextBlock:

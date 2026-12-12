@@ -39,8 +39,8 @@ from ..context_assembly import (
     memory_grounding_block,
     now_block,
     on_mind_block,
+    SkillRow,
     search_conclusion_block,
-    skill_in_use_block,
     skills_block,
     tools_block,
 )
@@ -60,12 +60,13 @@ def house_now() -> datetime:
 
 @dataclass(frozen=True)
 class TurnSkills:
-    """What a turn is shown of the skills (Mind B): one line per skill, and the skill in use with its text."""
+    """What a turn is shown of the skills (Mind B): the skills list's rows, the same as one line each for the turn's
+    record, and the skills the conversation loaded before this turn (their ids and names, in the order loaded)."""
 
+    rows: list[SkillRow] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
-    in_use_id: str = ""
-    in_use_name: str = ""
-    in_use_text: str = ""
+    loaded_ids: list[str] = field(default_factory=list)
+    loaded_names: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -118,24 +119,28 @@ def turn_person(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: in
 
 def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: int, character_id: str,
                 quiet: timedelta, now: datetime, about: list[Group] | None = None) -> TurnSkills:
-    """The skills as this turn sees them (blocking): each skill's index line with its status for this person and
-    character (built from the skill's record and from ``about``, what Hiro knows about them), and the skill the
-    conversation has in use, read from the chat's ``rows`` (``services/skills/in_use.py``)."""
+    """The skills as this turn sees them (blocking): each skill's row, with its status for this person and character
+    (built from the skill's record and from ``about``, what Hiro knows about them) and its last use with them (the
+    marks across their conversations with the character); and the skills the conversation loaded before this turn,
+    from the chat's ``rows`` (``services/skills/loaded.py``)."""
     from ....domain import skill_records
-    from ....services.skills import registry
-    from ....services.skills.in_use import in_use_from
+    from ....services.skills import loaded, registry
 
     skills = registry.load(workspace_path)
     if not skills:
         return TurnSkills()
     with_record = [s for s in skills if s.status]
     record = skill_records.entries(workspace_path, user_id, character_id) if with_record and user_id else []
-    lines = [registry.index_line(s, registry.status_line(s, registry.Standing(
-        record=[e for e in record if e.skill == s.id], about=about or []))) for s in skills]
-    used = in_use_from(rows, skills, now, quiet)
-    if used is None:
-        return TurnSkills(lines=lines)
-    return TurnSkills(lines=lines, in_use_id=used.id, in_use_name=used.name, in_use_text=used.text)
+    statuses = [registry.status_line(s, registry.Standing(record=[e for e in record if e.skill == s.id],
+                                                          about=about or [])) for s in skills]
+    uses = loaded.last_uses(workspace_path, user_id, character_id)
+    today = now.date()
+    shown = list(zip(skills, statuses, strict=True))
+    table = [SkillRow(name=s.name, when=s.when, status=status, last_used=loaded.last_used_words(uses.get(s.id), today))
+             for s, status in shown]
+    before = loaded.loaded_from(rows, skills, now, quiet)
+    return TurnSkills(rows=table, lines=[registry.index_line(s, status) for s, status in shown],
+                      loaded_ids=[s.id for s in before], loaded_names=[s.name for s in before])
 
 
 def shown_of(person: TurnPerson, skills: TurnSkills, *, name: str, today: date) -> dict[str, Any]:
@@ -166,19 +171,24 @@ class ContextNodes(NodeGroup):
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """The turn's history, from the chat (Ground B, phase 8: ``chat_history.py``): the conversation's latest
-        whole exchanges within ``chat.max_messages``, Hiro's own messages labelled, past tools one line each.
+        whole exchanges within ``chat.max_messages``, Hiro's own messages labelled, past tools one line each, and the
+        exchanges that loaded a skill of this conversation, with its text (Mind B, phase 12).
 
         Runs *before* the parallel memory + knowledge branches so both consume the same
         window (knowledge's history-aware query rewrite must see exactly what memory sees).
         A history that can't be read fails the turn, as a turn that never ran: the person reads that Hiro couldn't
         answer.
         """
+        from ....services.skills import registry
+
         channel_id = int(state.get("chat_channel_id") or 0)
         if not channel_id:
             return {}
+        # With the skills on, the conversation's loaded skills show their texts where they were read
+        quiet = self.prefs.quiet_gap() if registry.on(self.prefs.current) else None
         history = await asyncio.to_thread(chat_history.history, Path(self.services.workspace_path), channel_id,
                                           str(state.get("inbound_id") or ""), self.prefs.history_window(),
-                                          frozenset(state.get("live_tools") or []))
+                                          frozenset(state.get("live_tools") or []), quiet=quiet)
         log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history]}
 
@@ -226,8 +236,7 @@ class ContextNodes(NodeGroup):
                 now_block(now, person.last_talked),
                 instructions_block(self.prefs.chat_instructions()),
                 tools_block(list(state.get("tool_lines") or [])),
-                skills_block(skills.lines),
-                skill_in_use_block(skills.in_use_name, skills.in_use_text),
+                skills_block(name, skills.rows),
                 about_block(name, person.groups, now.date()),
                 on_mind_block(name, person.items, now.date()),
                 # What the turn's way in adds (a wake's last starts): none for a person's message
@@ -244,14 +253,15 @@ class ContextNodes(NodeGroup):
                 f"knowledge: {len(sources)} · "
                 f"memories: {len(state.get('retrieved_memories') or [])}"
                 # the skills only when there are some: a house with none keeps its ledger rows as they were
-                + (f" · skills: {len(skills.lines)}, in use: {skills.in_use_name or 'none'}" if skills.lines else "")
+                + (f" · skills: {len(skills.rows)}, loaded: {', '.join(skills.loaded_names) or 'none'}"
+                   if skills.rows else "")
                 # the same for the person's two memories: counts only, never their words
                 + (f" · about: {facts} fact(s) · on mind: {len(person.items)}" if facts or person.items else "")
             ),
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context)}",
         )
-        out: dict[str, Any] = {"turn_context": turn_context, "skill_in_use": skills.in_use_id}
+        out: dict[str, Any] = {"turn_context": turn_context, "skills_loaded": skills.loaded_ids}
         if self._keeps_shown:
             out["turn_shown"] = shown_of(person, skills, name=name, today=now.date())
         return out
@@ -259,7 +269,7 @@ class ContextNodes(NodeGroup):
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:
         """What the turn is shown of its person and of the skills (Mind B), read off the loop with one read of the
         conversation. Nothing while memory is off: the two memories and the skills follow memory's own setting."""
-        from ....services.skills import registry
+        from ....services.skills import loaded, registry
 
         if not registry.on(self.prefs.current):
             return TurnPerson(), TurnSkills()
@@ -267,9 +277,14 @@ class ContextNodes(NodeGroup):
             _memories, Path(self.services.workspace_path), channel_id=int(state.get("chat_channel_id") or 0),
             current_id=str(state.get("inbound_id") or ""), user_id=int(state.get("data_user_id") or 0),
             character_id=str(state.get("character_id") or ""), quiet=self.prefs.quiet_gap(), now=now)
-        if skills.in_use_id:
-            log.fineinfo(f"Skills: {skills.in_use_name} is in use in this conversation", skill=skills.in_use_id,
-                     chat_channel_id=int(state.get("chat_channel_id") or 0))
+        # The running turn's set starts with what the conversation loaded before it: skill_read answers "already
+        # loaded" for those, and adds what this turn reads (``services/skills/loaded.py``)
+        turn = loaded.current()
+        if turn is not None:
+            turn.before.update(skills.loaded_ids)
+        if skills.loaded_ids:
+            log.fineinfo(f"Skills: {', '.join(skills.loaded_names)} loaded in this conversation",
+                         skills=skills.loaded_ids, chat_channel_id=int(state.get("chat_channel_id") or 0))
         return person, skills
 
 

@@ -121,7 +121,7 @@ async def test_the_history_window_is_the_runtime_chat_max_messages(tmp_path, mon
     graph = ContextNodes(services)
     asked: list[tuple[int, str, int]] = []
 
-    def history(_path, channel_id, current_id, limit, _live=frozenset()):
+    def history(_path, channel_id, current_id, limit, _live=frozenset(), **_kw):
         asked.append((channel_id, current_id, limit))
         return [HumanMessage(content="m4")]
 

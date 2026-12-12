@@ -275,8 +275,8 @@ def test_the_skill_a_turn_follows_is_the_last_it_read_in_this_turn() -> None:
     assert skill_named([*earlier, opening, ai_text("{}")]) == ""  # an earlier turn's read is not this turn's
     read = [ai_tool_call("skill_read", {"skill": "About you"}), ToolMessage(content="…", tool_call_id="c1")]
     assert skill_named([*earlier, opening, *read, ai_text("{}")]) == "About you"
-    put_down = [ai_tool_call("skill_read", {"skill": ""}), ToolMessage(content="…", tool_call_id="c2")]
-    assert skill_named([*earlier, opening, *read, *put_down, ai_text("{}")]) == ""
+    another = [ai_tool_call("skill_read", {"skill": "Evening wind-down"}), ToolMessage(content="…", tool_call_id="c2")]
+    assert skill_named([*earlier, opening, *read, *another, ai_text("{}")]) == "Evening wind-down"
 
 
 def test_the_last_starts_are_the_newest_few() -> None:

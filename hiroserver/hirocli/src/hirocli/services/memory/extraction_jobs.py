@@ -53,7 +53,7 @@ from ...runtime.scheduler import JobFailed, JobRun, Later
 from ..ai_ask.gate import noting_calls
 from . import extraction
 from .extraction import ExtractionError, Said
-from ..skills.in_use import start_stamp
+from ..skills.loaded import start_stamp
 from .windowed_ingest import _is_user, ordered_turns, speakers
 
 log = Logger.get("SVC.MEMORY.EXTRACTION_JOBS")

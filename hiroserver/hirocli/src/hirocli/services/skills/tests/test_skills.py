@@ -4,14 +4,15 @@
   house's are found together; a file that can't be read is left out with one WARNING and the others stand.
 - A skill's status line is built by the code its file names, from its record; a name no code builds, or code that
   fails, gives no status and a line in the log.
-- The skill in use is read from the chat: the newest skill_read that ran, until Hiro puts it down (the tool naming no
-  skill), takes up another, or the conversation goes quiet. A call that didn't run changes nothing.
+- The skills a conversation loaded are the marks on its messages: a turn's mark on its person's message, a
+  conversation Hiro started with a skill by its stamp. A conversation runs between two quiet gaps, or from Hiro's
+  start on. A skill's last use with the person reads from the same marks, as the skills list says it.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,17 @@ import pytest
 from hirocli.domain.skill_records import Entry
 from hirocli.runtime.agent_graph.graph_kit import tool_args_one_line
 from hirocli.services.skills import registry
-from hirocli.services.skills.in_use import SKILL_PARAM, TOOL_NAME, in_use_from
+from hirocli.services.skills.loaded import (
+    MARK_KEY,
+    SKILL_PARAM,
+    TOOL_NAME,
+    LastUse,
+    conversation_start,
+    last_used_words,
+    last_uses_in,
+    loaded_from,
+    named_in,
+)
 from hirocli.services.skills.registry import Skill, SkillFileError, Standing
 
 ABOUT_YOU = (
@@ -181,11 +192,72 @@ def test_the_skills_follow_memorys_own_setting() -> None:
     assert registry.on(prefs) is False and registry.on(None) is False
 
 
-# -- the skill in use, read from the chat -----------------------------------------------------------------------------
+# -- the skills a conversation loaded, from its marks ------------------------------------------------------------------
 
 SKILLS = [Skill("about_you", "About you", "w", "text"), Skill("wind_down", "Evening wind-down", "w", "text")]
 NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
 QUIET = timedelta(minutes=120)
+
+
+def _said(minutes_ago: int, *loaded: str) -> dict[str, Any]:
+    """A message of the person's, with the mark its turn left: the skills it loaded."""
+    meta: dict[str, Any] = {MARK_KEY: list(loaded)} if loaded else {}
+    return {"external_id": f"m{minutes_ago}", "sender_type": "user",
+            "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metadata": meta}
+
+
+def _hiro(minutes_ago: int) -> dict[str, Any]:
+    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metadata": {}}
+
+
+def _start(minutes_ago: int, skill: str = "") -> dict[str, Any]:
+    """A message Hiro wrote first, with its stamp (the skill it spoke with, or none)."""
+    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
+            "metadata": {"said": {"kind": "started", "stamp": {"skill": skill, "intent": "x"}}}}
+
+
+def _loaded(*rows: dict[str, Any]) -> list[str]:
+    return [s.id for s in loaded_from(list(rows), SKILLS, NOW, QUIET)]
+
+
+def test_a_skill_a_turn_loaded_stays_loaded_through_the_conversation() -> None:
+    assert _loaded(_said(50, "about_you"), _hiro(49), _said(20), _hiro(19), _said(5), _hiro(4)) == ["about_you"]
+    assert _loaded(_said(20), _hiro(19)) == [] and _loaded() == []
+
+
+def test_a_conversation_loads_several_skills_each_once_in_the_order_loaded() -> None:
+    assert _loaded(_said(50, "wind_down", "about_you"), _hiro(49), _said(20, "about_you"), _hiro(19)) == [
+        "wind_down", "about_you"]
+
+
+def test_the_set_ends_with_the_conversation_at_a_quiet_gap() -> None:
+    # loaded 3 hours ago, nothing said since: the conversation has ended
+    assert _loaded(_said(180, "about_you"), _hiro(179)) == []
+    # a silence in the middle ends it too, however lively the talk since
+    assert _loaded(_said(400, "about_you"), _hiro(399), _said(30), _hiro(29), _said(5, "wind_down")) == ["wind_down"]
+    # a long talk with no silence longer than the gap keeps it
+    assert _loaded(_said(300, "about_you"), _hiro(200), _said(100), _hiro(5)) == ["about_you"]
+
+
+def test_a_conversation_hiro_started_with_a_skill_has_it_loaded_by_its_stamp_however_late_the_answer() -> None:
+    late = int(QUIET.total_seconds() // 60) * 5
+    assert _loaded(_start(late, "about_you")) == ["about_you"]
+    assert _loaded(_start(late, "about_you"), _said(2, "wind_down"), _hiro(1)) == ["about_you", "wind_down"]
+
+
+def test_hiros_start_begins_a_new_conversation() -> None:
+    assert _loaded(_said(50, "about_you"), _hiro(49), _start(30)) == []
+    assert _loaded(_said(50, "about_you"), _hiro(49), _start(30, "wind_down")) == ["wind_down"]
+    rows = [_said(50), _hiro(49), _start(30), _said(2)]
+    assert conversation_start(rows, NOW, QUIET) == 2
+    assert conversation_start(rows[:2], NOW + timedelta(hours=5), QUIET) == 2  # gone quiet since: nothing goes on
+
+
+def test_a_mark_naming_no_skill_there_is_is_left_out() -> None:
+    assert loaded_from([_said(20, "about_you")], SKILLS[1:], NOW, QUIET) == []
+    assert _loaded(_said(20, "the_news"), {"sender_type": "user", "created_at": "", "metadata": None}) == []
+    # the mark is a person's message's: Hiro's own reply holds none
+    assert _loaded({**_hiro(10), "metadata": {MARK_KEY: ["about_you"]}}) == []
 
 
 def _call(skill: str | None, status: str = "completed", name: str = TOOL_NAME) -> dict[str, Any]:
@@ -194,88 +266,33 @@ def _call(skill: str | None, status: str = "completed", name: str = TOOL_NAME) -
     return {"id": "c", "name": name, "status": status, "args": tool_args_one_line(args)}
 
 
-def _said(minutes_ago: int, *calls: dict[str, Any]) -> dict[str, Any]:
-    return {"sender_type": "user", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
-            "metadata": {"agent": {"tools": list(calls)}}}
+@pytest.mark.parametrize("call, named", [
+    (_call("About you"), "About you"),
+    (_call("About you", "refused"), ""),
+    (_call("About you", "cut"), ""),
+    (_call("About you", name="reminder_find"), ""),
+    ({"id": "c", "name": TOOL_NAME, "status": "completed", "args": '{"skill":"About yo...'}, ""),
+    ("not a record", ""),
+])
+def test_a_kept_read_names_its_skill_only_when_it_ran(call: Any, named: str) -> None:
+    assert named_in(call) == named
 
 
-def _hiro(minutes_ago: int) -> dict[str, Any]:
-    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metadata": {}}
+# -- a skill's last use with the person ---------------------------------------------------------------------------------
 
 
-def _in_use(*rows: dict[str, Any]) -> str:
-    skill = in_use_from(list(rows), SKILLS, NOW, QUIET)
-    return skill.id if skill is not None else ""
+def test_a_skills_last_use_is_its_newest_mark_in_a_reply_or_in_a_start() -> None:
+    uses = last_uses_in([_start(3000, "about_you"), _said(2000, "about_you", "wind_down"), _start(100, "about_you")])
+    assert uses["about_you"] == LastUse(NOW - timedelta(minutes=100), started=True)
+    assert uses["wind_down"] == LastUse(NOW - timedelta(minutes=2000), started=False)
+    assert last_uses_in([_said(5), _start(4), _hiro(3)]) == {}
 
 
-def test_a_skill_hiro_read_stays_in_use_through_the_conversation() -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20), _hiro(19), _said(5), _hiro(4)) == "about_you"
-
-
-def test_with_no_skill_read_none_is_in_use() -> None:
-    assert _in_use(_said(20, _call("x", name="reminder_find")), _hiro(19)) == ""
-    assert _in_use() == ""
-
-
-def test_naming_no_skill_puts_the_skill_down() -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, _call(None)), _hiro(19)) == ""
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, _call("")), _hiro(19)) == ""
-
-
-def test_taking_up_another_skill_replaces_the_one_in_use() -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, _call("wind_down")), _hiro(19)) == "wind_down"
-    # within one turn, the last call counts
-    assert _in_use(_said(20, _call("About you"), _call(None), _call("Evening wind-down"))) == "wind_down"
-    assert _in_use(_said(20, _call("Evening wind-down"), _call(None))) == ""
-
-
-def test_a_conversation_gone_quiet_puts_the_skill_down() -> None:
-    # read 3 hours ago, nothing said since: the silence put it down
-    assert _in_use(_said(180, _call("About you")), _hiro(179)) == ""
-    # a silence in the middle counts too, however lively the talk since
-    assert _in_use(_said(400, _call("About you")), _hiro(399), _said(30), _hiro(29), _said(5), _hiro(4)) == ""
-    # a long talk with no silence longer than the gap keeps it
-    assert _in_use(_said(300, _call("About you")), _hiro(200), _said(100), _hiro(5)) == "about_you"
-
-
-@pytest.mark.parametrize("status", ["refused", "failed", "cut"])
-def test_a_call_that_didnt_run_changes_nothing(status: str) -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, _call(None, status)), _hiro(19)) == "about_you"
-    assert _in_use(_said(20, _call("About you", status)), _hiro(19)) == ""
-
-
-def test_a_name_that_is_no_skill_changes_nothing() -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, _call("the news")), _hiro(19)) == "about_you"
-
-
-def test_a_skill_that_is_gone_is_no_longer_in_use() -> None:
-    assert in_use_from([_said(20, _call("About you"))], SKILLS[1:], NOW, QUIET) is None
-
-
-def test_a_record_that_cant_be_read_is_no_call() -> None:
-    broken = {"id": "c", "name": TOOL_NAME, "status": "completed", "args": '{"skill":"About yo...'}
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _said(20, broken, "not a record")) == "about_you"
-    assert _in_use({"sender_type": "user", "created_at": "", "metadata": None}) == ""
-
-
-# -- a conversation Hiro started -----------------------------------------------------------------------------------------
-
-
-def _start(minutes_ago: int, skill: str = "") -> dict[str, Any]:
-    """A message Hiro wrote first, with its stamp (the skill it follows, or none)."""
-    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
-            "metadata": {"said": {"kind": "started", "stamp": {"skill": skill, "intent": "x"}}}}
-
-
-def test_a_conversation_hiro_started_with_a_skill_has_it_in_use_however_late_the_answer() -> None:
-    late = int(QUIET.total_seconds() // 60) * 5
-    assert _in_use(_start(late, "about_you")) == "about_you"
-    assert _in_use(_start(late, "about_you"), _said(2), _hiro(1)) == "about_you"
-
-
-def test_a_start_with_no_skill_puts_none_in_use_and_ends_what_came_before() -> None:
-    assert _in_use(_said(50, _call("About you")), _hiro(49), _start(30)) == ""
-
-
-def test_hiro_puts_down_the_skill_he_started_with() -> None:
-    assert _in_use(_start(30, "about_you"), _said(5, _call(None)), _hiro(4)) == ""
+def test_the_last_use_reads_as_a_day_and_where() -> None:
+    noon = datetime(2026, 12, 10, 12, 0).astimezone()  # the house's time
+    today = date(2026, 12, 12)
+    assert last_used_words(LastUse(noon), today) == "Dec 10, in a reply"
+    assert last_used_words(LastUse(noon - timedelta(days=6), started=True), today) == (
+        "Dec 4, in a conversation you started")
+    assert last_used_words(LastUse(noon - timedelta(days=365)), today) == "Dec 10, 2025, in a reply"
+    assert last_used_words(None, today) == "not yet"
