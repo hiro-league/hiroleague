@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -287,6 +288,62 @@ def error_lines(log: str, limit: int = 5) -> tuple[int, list[str]]:
     """The error lines in a log: how many, and the first few, camera addresses redacted."""
     hits = [redact(ln.strip()) for ln in log.splitlines() if ERROR_RE.search(ln)]
     return len(hits), hits[:limit]
+
+
+def service_of(repo: str) -> str | None:
+    """The systemd service a repo's deploy restarts on Simone: the core's, or a packaged app's (hiro-<key>, the core
+    names it so); none for an app in a container, aicam or the docs."""
+    if DEPLOY.get(repo) == CORE:
+        return "hiro"
+    if DEPLOY.get(repo) == PACKAGE:
+        return f"hiro-{APP_KEY[repo].replace('.', '-')}"
+    return None
+
+
+def journal_since(service: str, since: int) -> str:
+    """A shell command for a service's journal since a time, one JSON object a line, each with its run's id."""
+    return (f"journalctl -u {service} --since @{since} --no-pager -o json"
+            " --output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,INVOCATION_ID 2>/dev/null | tail -n 2000")
+
+
+def new_run_lines(journal: list[str], old_run: str) -> str:
+    """The journal's lines less the run that was stopped for the deploy (``old_run``, its systemd invocation id).
+    A fix: counted from the deploy's start, the window held the old release's own words as it stopped (0.3.22's uvicorn
+    lifespan CancelledError traceback), and 0.3.23 was marked failed for them. Its lines are told by their run's id, not
+    by time or words, so every line of the new release counts, a run restarted after a crash included. With no old run
+    known, nothing is left out; a line that isn't JSON is kept as it reads."""
+    kept = []
+    for line in journal:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            kept.append(line)
+            continue
+        if not isinstance(entry, dict):
+            kept.append(line)
+            continue
+        # A service's own line carries _SYSTEMD_INVOCATION_ID; systemd's line about it ("Stopping...", "Failed with
+        # result...") carries INVOCATION_ID
+        run = entry.get("_SYSTEMD_INVOCATION_ID") or entry.get("INVOCATION_ID") or ""
+        if old_run and run == old_run:
+            continue
+        message = entry.get("MESSAGE") or ""
+        if isinstance(message, list):  # journald writes a message that isn't UTF-8 as its bytes
+            message = bytes(message).decode("utf-8", errors="replace")
+        kept.append(str(message))
+    return "\n".join(kept)
+
+
+def running_run(service: str) -> str:
+    """The systemd invocation id of the service's run now, read before the deploy restarts it; empty when it can't be
+    read or nothing runs (then the verify leaves no line out)."""
+    try:
+        res = subprocess.run([*SSH, f"systemctl show -p InvocationID --value {service}"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        return ""
+    run = res.stdout.strip()
+    return run if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{32}", run) else ""
 
 
 def restart_hints(changed: list[str]) -> list[str]:
@@ -949,6 +1006,8 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
     then the checks that it went live."""
     d, main = hw.repo_dir(0, f.repo), hw.main_of(f.repo)
     since = int(time.time()) - 5  # Simone's log lines from here on are this deploy's (clocks within seconds)
+    service = service_of(f.repo)
+    old_run = running_run(service) if service else ""  # its lines in the window are the old release's, not counted
     log = hw.LOGS / "deploy" / f"{task}-{f.repo}-deploy.log"
     # Its stages (the checks, the build and the tests in it, the migrations' trial, the start), timed inside "deploy"
     # as the deploy's own lines name them
@@ -997,11 +1056,12 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
     except hw.Stop as e:
         r.deployed, r.failed = False, str(e)
     with contextlib.suppress(hw.Stop):
-        verify(out, task, f, r, since)
+        verify(out, task, f, r, since, old_run)
 
 
-def verify(out: Out, task: str, f: Facts, r: Result, since: int) -> None:
-    """The standard's "Verify after a deploy": it answers, and its log shows no new errors."""
+def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = "") -> None:
+    """The standard's "Verify after a deploy": it answers, and its log shows no new errors. A service's log is the new
+    release's only: the lines of the run that was stopped for the deploy (``old_run``) aren't its."""
     kind = DEPLOY[f.repo]
     if kind == AICAM:
         script = 'git -C ~/aicam rev-parse HEAD; git -C ~/aicam status --porcelain | wc -l'
@@ -1009,13 +1069,13 @@ def verify(out: Out, task: str, f: Facts, r: Result, since: int) -> None:
         script = f'git --git-dir="$HOME/{bare_name(f.repo)}.git" rev-parse refs/heads/main'
     elif kind == CORE:
         script = (f"{CORE_HEALTH_CURL} | grep -q '\"running\": *true' && echo ANSWERS || echo SILENT;"
-                  f" journalctl -u hiro --since @{since} --no-pager -o cat 2>/dev/null | tail -n 2000")
+                  f" {journal_since('hiro', since)}")
     else:
-        # An app's own log: its container's, or a packaged app's service's (hiro-<key>, the core names it so)
-        logs = (f"journalctl -u hiro-{APP_KEY[f.repo].replace('.', '-')} --since @{since} --no-pager -o cat"
-                if kind == PACKAGE else f"docker logs --since {since} {f.repo}")
+        # An app's own log: its container's (a new container, so the new release's only), or a packaged app's service's
+        logs = (journal_since(service_of(f.repo) or "", since) if kind == PACKAGE
+                else f"docker logs --since {since} {f.repo} 2>&1 | tail -n 2000")
         script = (f"curl -fsS --max-time 5 http://127.0.0.1:{APP_PORT[f.repo]}/api/health >/dev/null && echo ANSWERS "
-                  f"|| echo SILENT; {logs} 2>&1 | tail -n 2000")
+                  f"|| echo SILENT; {logs}")
     with timed(out, task, "verify", f.repo):
         res = subprocess.run([*SSH, script], capture_output=True, text=True, encoding="utf-8", errors="replace",
                              timeout=120)
@@ -1031,11 +1091,12 @@ def verify(out: Out, task: str, f: Facts, r: Result, since: int) -> None:
                 raise hw.Stop("~/aicam isn't at the pushed commit, or has uncommitted files")
             return
         r.answers = bool(lines) and lines[0].strip() == "ANSWERS"
-        r.errors, r.error_samples = error_lines("\n".join(lines[1:]))
+        log = new_run_lines(lines[1:], old_run) if kind in (CORE, PACKAGE) else "\n".join(lines[1:])
+        r.errors, r.error_samples = error_lines(log)
         if not r.answers:
             raise hw.Stop("it doesn't answer")
         if r.errors:
-            raise hw.Stop(f"{r.errors} error line(s) in its log since the deploy started")
+            raise hw.Stop(f"{r.errors} error line(s) in the new release's log since the deploy started")
 
 
 def run_deploy(out: Out, task: str, facts: list[Facts], plan: Plan) -> list[Result]:

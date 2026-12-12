@@ -45,6 +45,10 @@ if (Invoke-Probe $Bundle) {
             Get-Content 'C:\ProgramData\uv\uv.toml' | Out-String
             Test-Path 'C:\ProgramData\uv\uv.toml'
         }
+        # How long uv waits for a download's next bytes (30 s when not set), for every step's process: with several
+        # machines downloading at once the cache's workers are all busy, and a small file waited past 30 s (the
+        # core's install then failed). The value the Macs' areas set
+        $env:UV_HTTP_TIMEOUT = '1800'
     }
     # The pinned downloads (fresh.py, unless --fresh): WinSW, Caddy and Microsoft's C++ runtime installer, in the
     # machine's downloads folder, where the core looks first (each still checked there: the hash it pins, Microsoft's
@@ -72,6 +76,12 @@ if (Invoke-Probe $Bundle) {
         $script:CoreWheel = (Get-ChildItem (Join-Path $Core "hiroleague-$CoreVersion-*.whl") | Select-Object -First 1).FullName
         $script:CoreInstall = "--find-links $Core --constraints $Core\hiro-constraints.txt `"$CoreWheel`""
         $script:CoreCode = 'C:\hiro-test\hiroleague-code'
+        # `hiro service install`'s time limit, for the areas that run it (install, onboarding): it installs the
+        # release's packages again, then starts Hiro and its front door. On the Windows 11 machine the whole step took
+        # 878 s beside one other machine, and beside five it was cut at 900 s with the front door still to come (its
+        # package install alone took 815 s); on Windows 10, 591 s and 721 s. About twice the slowest: the limit ends
+        # a step that hangs, never one on a busy host
+        $script:ServiceInstallLimit = 1800
         foreach ($a in ($Areas -split ',')) {
             Set-Area $a
             . (Join-Path $Bundle "areas\$a\windows.ps1")

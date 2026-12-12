@@ -5,7 +5,8 @@
 #     area|step|ok|seconds|detail|log|group        ok: yes, no or skip
 # The area is the one being run (Set-Area install), or 'machine' for the machine's own steps (the probe): fresh.py
 # reads a failed machine step as a machine fault and a failed area step as a product failure, by where it sits,
-# never by its words. A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
+# never by its words (but for a download that timed out, uv's own words in the step's log: fresh.py reads that as the
+# machine's). A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
 # area the steps come in groups, for people (Set-Group 'Hello': the steps after it, until the next group or area).
 # Each step also says its start and its end on the output, one line each, for the lab's live events (fresh.py reads
 # and drops them): ##lab|start|area|group|step and ##lab|end|area|group|step|ok|seconds|detail

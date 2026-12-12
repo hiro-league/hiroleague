@@ -58,7 +58,8 @@ def linux_as_root(monkeypatch, linux_as_user, tmp_path):
     monkeypatch.setattr(service_linux.account, "admins", lambda: ["michel"])
     monkeypatch.setattr(service_linux.account, "set_owners", lambda home, core: order.append(("owners", core.name)))
     monkeypatch.setattr(service_linux.account, "write_sudoers", lambda text: calls.update(sudoers=text))
-    monkeypatch.setattr(service_linux.account, "lines_by_hand", lambda unit: ["/etc/sudoers.d/hiroleague-deploy"])
+    monkeypatch.setattr(service_linux.account, "lines_by_hand",
+                        lambda: [service_linux.account.HandLines("/etc/sudoers.d/hiroleague-deploy", ["a line"], [])])
     monkeypatch.setattr(service_linux, "check_user_can_run",
                         lambda user, args: calls.setdefault("checked", (user.name, args)))
     monkeypatch.setattr(service_linux, "start_service", lambda name: order.append(("start", name)))
@@ -175,7 +176,7 @@ def test_install_as_root_runs_the_core_under_its_own_account(linux_as_root) -> N
     assert result.user == "hiro"
     assert result.data_dir == "/opt/hiroleague/data"
     assert result.admins == ["michel"]
-    assert result.by_hand == ["/etc/sudoers.d/hiroleague-deploy"]
+    assert [h.file for h in result.by_hand] == ["/etc/sudoers.d/hiroleague-deploy"]
     assert result.moved_from is None
     assert result.service == "hiro.service"
     assert result.manager == "systemd"
