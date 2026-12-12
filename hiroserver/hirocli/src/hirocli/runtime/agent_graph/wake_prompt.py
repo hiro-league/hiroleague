@@ -6,8 +6,8 @@ A wake is sent a system message and one user message, then its own tool rounds; 
   when it has none (:func:`wake_system`).
 - **The user message:** the instruction, the owner's setting (``initiation.prompt``: Objective, Initiation, Topic
   selection, The message, Answer), with the person's name and the answer's form filled in (:func:`instruction`);
-  then the inputs code builds, in this order: About {name}, Recent events, Skills, Conversation status, Conversation
-  history.
+  then the inputs code builds, in this order: Recent events, Skills, Conversation status, Conversation history,
+  About {name}.
 
 Every section here is pure: the wake's nodes read what it shows (``nodes/initiation.py``, ``nodes/context.py``) and
 hand it in. The texts are Michel's approved ones (the Mind B design, "Draft prompts").
@@ -53,8 +53,8 @@ _RECENT = (
 _RECENT_HEAD = "| Event | Kind | Its day | {name} spoke of it | You spoke of it |\n|---|---|---|---|---|"
 _SKILLS = (
     "## Skills\n\n"
-    "What you do with {name} on purpose, each with when it applies, its status now and its last use. When you pick a "
-    "skill as the topic, read it with `skill_read` before you write: its text says how."
+    "This is a list of skills to help you initiate a conversation. Read a skill with `skill_read` before you write a "
+    "message."
 )
 _STATUS = "## Conversation status\n\nWhere the conversation with {name} stands now."
 _STARTS = "Conversations you started lately:"
@@ -120,7 +120,7 @@ def instruction(setting: str, name: str, form: str) -> str:
 
 
 # The user message's sections, in their order
-_ORDER = ("instruction", "about", "recent_events", "skills", "status", "history")
+_ORDER = ("instruction", "recent_events", "skills", "status", "history", "about")
 
 
 def block(source: str, text: str | None) -> ContextBlock | None:

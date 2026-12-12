@@ -7,6 +7,7 @@
 - The status says now, the last message, the house's limits with today's counts (a limit that is off is left out),
   and the conversations Hiro started lately.
 - The history is a transcript: each message with its day and time and who wrote it.
+- The sections come in one order: the instruction, Recent events, Skills, the status, the history, then About.
 - The reply still says "In a reply, {name} leads." in its own block, word for word as before.
 """
 
@@ -26,6 +27,7 @@ from hirocli.runtime.agent_graph.wake_prompt import (
     LastMessage,
     Start,
     about_section,
+    block,
     history_section,
     instruction,
     recent_events_section,
@@ -111,13 +113,21 @@ def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
                    last_used="Dec 4, in a conversation you started")
     assert skills_section("Sherif", [row]) == (
         "## Skills\n\n"
-        "What you do with Sherif on purpose, each with when it applies, its status now and its last use. When you "
-        "pick a skill as the topic, read it with `skill_read` before you write: its text says how.\n\n"
+        "This is a list of skills to help you initiate a conversation. Read a skill with `skill_read` before you write "
+        "a message.\n\n"
         "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n"
         "| About you | you want to know the person better | Nothing asked is waiting. | Dec 4, in a conversation you "
         "started |"
     )
     assert skills_section("Sherif", []) is None
+
+
+def test_the_sections_come_in_one_order_with_about_last() -> None:
+    sources = ("about", "history", "skills", "instruction", "status", "recent_events")
+    blocks = [block(source, "x") for source in sources]
+    assert [b.source for b in sorted(blocks, key=lambda b: b.priority)] == [  # type: ignore[union-attr]
+        "instruction", "recent_events", "skills", "status", "history", "about"]
+    assert block("about", None) is None and block("about", "") is None
 
 
 def test_the_status_says_now_the_last_message_the_limits_and_the_starts() -> None:

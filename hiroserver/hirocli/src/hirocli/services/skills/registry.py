@@ -4,8 +4,8 @@ texts. It never decides which skill applies: Hiro does, from the index.
 A skill is a folder holding one text file, ``skill.md``: its name, when it applies, then its text.
 
     name: About you
-    when: you want to know the person better, or they are telling you
-          about themselves
+    when: keep using this skill from time to time to learn as much as you
+          can about the person, or when they are telling you about themselves
     status: about_you
 
     A friend learns someone over months. ...

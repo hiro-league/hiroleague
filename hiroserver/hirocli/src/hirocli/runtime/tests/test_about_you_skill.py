@@ -51,7 +51,9 @@ def _the_skill() -> registry.Skill:
 def test_about_you_ships_with_the_core_as_a_skill_with_a_status() -> None:
     skill = _the_skill()
     assert (skill.name, skill.built_in, skill.status) == ("About you", True, about_you.STATUS)
-    assert skill.when == "you want to know the person better, or they are telling you about themselves"
+    assert skill.when == (
+        "keep using this skill from time to time to learn as much as you can about the person, or when they are "
+        "telling you about themselves")
     assert registry._STATUS[skill.status] is about_you.status  # its status code is registered with the skills
     # What Michel asked of it: one question at a time, carried on until the person resists or Hiro has enough
     for said in ("One question", "They resist", "You have enough for now", "Never overdo it",
@@ -76,10 +78,10 @@ def _group(name: str, *facts: str) -> Group:
 
 
 def test_the_status_says_what_is_known_what_waits_and_what_was_refused() -> None:
-    assert about_you.status(Standing()) == "You know nothing about them yet. Nothing asked is waiting."
+    assert about_you.status(Standing()) == "You know nothing about them yet."
     known = [_group("Work", "builds software", "works from home"), _group("Family", "two kids"), _group("Empty")]
     assert about_you.status(Standing(about=known)) == (
-        "You know 3 things about them (Work, Family). Nothing asked is waiting.")
+        "You know 3 things about them (Work, Family).")
     asked_on = datetime(2026, 12, 3, 12, 0, tzinfo=UTC).astimezone()
     record = [_entry(1, "his age"), _entry(2, "his work", "answered"), _entry(3, "what he earns", "refused"),
               _entry(4, "his weekends")]
@@ -154,7 +156,7 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
     # Before anything is asked, every turn shows the skill with what is known
     _answers(house, conversation_id, "m-0")
     assert _line(_shown(house, user_id, conversation_id, "m-0")) == (
-        "You know 1 thing about them (Work). Nothing asked is waiting.")
+        "You know 1 thing about them (Work).")
 
     # Hiro starts with the skill, long before the answer comes
     _hiro_started(house, conversation_id, user_id, "By the way, how old are you?", "his age", hours_ago=9)
@@ -174,7 +176,7 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
                                       asks=[AskEdit(id=asked.id, ended="answered")]))
     _answers(house, conversation_id, "m-2")
     after = _shown(house, user_id, conversation_id, "m-2")
-    assert _line(after).endswith("You know 2 things about them (Work, Basics). Nothing asked is waiting.")
+    assert _line(after).endswith("You know 2 things about them (Work, Basics).")
     assert "- He is 44" in after["turn_context"]  # under About Michel, where the skill tells Hiro to look
     assert [(e.what, e.ended) for e in skill_records.entries(house, user_id, "hiro", ABOUT_YOU)] == [
         ("his age", "answered")]

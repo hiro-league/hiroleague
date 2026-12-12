@@ -51,8 +51,6 @@ def status(standing: Standing) -> str:
         parts.append(f"Asked, no answer yet: {'; '.join(waiting)}.")
     if refused:
         parts.append(f"Asked and refused, never ask again: {'; '.join(refused)}.")
-    if not waiting and not refused:
-        parts.append("Nothing asked is waiting.")
     return " ".join(parts)
 
 

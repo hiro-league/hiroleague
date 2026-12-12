@@ -1,5 +1,5 @@
 name: About you
-when: you want to know the person better, or they are telling you about themselves
+when: keep using this skill from time to time to learn as much as you can about the person, or when they are telling you about themselves
 status: about_you
 
 A friend gets to know someone over months, a little at a time. What you know about the person is under "About" them. Anything that isn't there, you don't know yet.

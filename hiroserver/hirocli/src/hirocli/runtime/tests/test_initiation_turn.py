@@ -240,7 +240,7 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
 
 
 @pytest.mark.asyncio
-async def test_the_person_and_the_skills_are_tables_between_the_answer_and_the_status(
+async def test_the_events_and_the_skills_are_tables_before_the_status_and_about_comes_last(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _a_skill(ws)
     wife = Fact(id=1, fact="Wife is Dina", said_on="2026-01-10", last_spoken_of="2026-01-17", person_days=2)
@@ -254,12 +254,12 @@ async def test_the_person_and_the_skills_are_tables_between_the_answer_and_the_s
     await compiled.ainvoke(_state(ws))
 
     user = model.sent[0][1].content
-    assert _in_order(user, "## Answer", "## About Misho", "## Recent events", "## Skills", "## Conversation status")
+    assert _in_order(user, "## Answer", "## Recent events", "## Skills", "## Conversation status", "## About Misho")
     assert ("### Family\n\n| Fact | Misho spoke of it | You spoke of it |\n|---|---|---|\n"
             "| Wife is Dina | 2 days, last Jan 17 | not yet |") in user
     assert ("| Event | Kind | Its day | Misho spoke of it | You spoke of it |\n|---|---|---|---|---|\n"
             "| Youssef's math exam | coming | ") in user and "(in 2 days) | 1 day (Jan 15) | not yet |" in user
-    assert ("When you pick a skill as the topic, read it with `skill_read` before you write: its text says how.\n\n"
+    assert ("Read a skill with `skill_read` before you write a message.\n\n"
             "| Skill | When it applies | Status | Last used |") in user
     assert "| About you | " in user and "| not yet |" in user
     # No history yet: no section for it, and no last message

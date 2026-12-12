@@ -142,7 +142,7 @@ def test_the_skills_as_they_stand_for_a_person(house: tuple[TestClient, dict[str
     assert (body["name"], body["character_id"]) == ("Karim", "hiro")
     [about_you] = [s for s in body["skills"] if s["id"] == "about_you"]
     assert about_you["name"] == "About you" and about_you["built_in"] is True
-    assert about_you["when"].startswith("you want to know the person better")
+    assert about_you["when"].startswith("keep using this skill from time to time")
     assert "A friend gets to know someone over months" in about_you["text"]
     assert about_you["status"].startswith("You know 2 things about them (Work, Likes). Asked, no answer yet: his weekends (")
     # Its record, the newest first, each with how it ended
@@ -150,7 +150,7 @@ def test_the_skills_as_they_stand_for_a_person(house: tuple[TestClient, dict[str
     # One who never talked to Hiro: the skill with nothing known and no record, and no chat user made by the read
     yara = client.get("/api/person-memory/skills", params={"person": ids["Yara"]}).json()
     [hers] = [s for s in yara["skills"] if s["id"] == "about_you"]
-    assert hers["record"] == [] and hers["status"] == "You know nothing about them yet. Nothing asked is waiting."
+    assert hers["record"] == [] and hers["status"] == "You know nothing about them yet."
     # Another character has its own record with the person
     sara = client.get("/api/person-memory/skills", params={"person": ids["Karim"], "character": "sara"}).json()
     assert [s["record"] for s in sara["skills"] if s["id"] == "about_you"] == [[]]
