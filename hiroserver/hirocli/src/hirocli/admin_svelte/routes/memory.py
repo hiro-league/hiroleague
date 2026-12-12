@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request
 from hiro_commons.log import Logger
 from hiro_memory.routes import graph_routes
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.data_store import get_default_user_id
 from hirocli.domain.preferences import load_preferences
@@ -52,7 +52,7 @@ async def _memory_for(request: Request, workspace_path: Path) -> Any | None:
     return service
 
 
-def _selected_workspace(workspace_id: SelectedWorkspaceIdDep) -> Path:
+def _selected_workspace(workspace_id: WorkspaceIdDep) -> Path:
     entry, _ = resolve_workspace(workspace_id)
     return Path(entry.path).resolve()
 
@@ -94,7 +94,7 @@ def _service_unavailable() -> Any:
 
 @memory_router.post("/memory/clear")
 async def clear_workspace_memories(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Delete all long-term memories for the workspace default user."""
@@ -113,7 +113,7 @@ async def clear_workspace_memories(
 @memory_router.delete("/memory/{memory_id}")
 async def delete_workspace_memory(
     memory_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Delete one long-term memory (Graphiti fact edge) by id."""

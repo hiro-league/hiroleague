@@ -1,5 +1,4 @@
 import { base } from '$app/paths';
-import { PREF_KEYS } from '$lib/preferences/keys';
 import { signalServerMaybeUnavailable } from '$lib/runtime/server-stale-signal';
 import { signalSignedOut } from '$lib/runtime/sign-in-signal';
 
@@ -50,15 +49,10 @@ export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const selectedWorkspace =
-    typeof localStorage === 'undefined' ? null : localStorage.getItem(PREF_KEYS.selectedWorkspace);
+  // No workspace is sent: every route acts on its own core's workspace (Ground B, phase 12).
   const headers = new Headers();
   if (options.body !== undefined) {
     headers.set('content-type', 'application/json');
-  }
-  if (selectedWorkspace) {
-    // Future workspace-scoped APIs can read this without coupling UI prefs to URL shape.
-    headers.set('x-hiro-workspace', selectedWorkspace);
   }
 
   const controller = new AbortController();

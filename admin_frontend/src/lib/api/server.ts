@@ -99,10 +99,13 @@ export async function stopWorkspace(id: string) {
   return apiRequest<string>(`/workspaces/${encodeURIComponent(id)}/stop`, { method: 'POST' });
 }
 
-export async function restartWorkspace(id: string, admin: boolean) {
+/** `wait` lets the work running now finish first; `now` cuts it (Ground B phase 12). */
+export type StopMode = 'wait' | 'now';
+
+export async function restartWorkspace(id: string, admin: boolean, mode: StopMode = 'wait') {
   return apiRequest<null>(`/workspaces/${encodeURIComponent(id)}/restart`, {
     method: 'POST',
-    body: { admin }
+    body: { admin, mode }
   });
 }
 

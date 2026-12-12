@@ -35,8 +35,8 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable
-from contextlib import asynccontextmanager
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -695,6 +695,25 @@ def use_wal(conn: sqlite3.Connection) -> None:
             if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
                 raise
         time.sleep(WAL_SWITCH_RETRY_S)
+
+
+@contextmanager
+def kept_open(*databases: Path) -> Iterator[None]:
+    """One connection to each database, open for as long as the block runs: the running core's, from its start to its
+    stop (``runtime/server_process.py``).
+
+    Every call opens its own connection and closes it. With the write-ahead log, the close of the last open connection
+    writes the log back into the database and deletes it, under a lock that stops every reader and writer. With nothing
+    else open, each call's close was that last one: on the lab's slow Windows disks those closes held data.db for
+    seconds, and a message's save failed with "database is locked" though nobody held the database (Ground B, the lab
+    run of December 10, 2026). While this connection is open no call's close is the last, and the log is written back
+    in passing, which stops nobody. It reads once, so that it holds the database open, and keeps no read open after."""
+    with ExitStack() as held:
+        for database in databases:
+            # Closed by the thread that stops the core, not the one that started it
+            conn = held.enter_context(opened(database, check_same_thread=False))
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchall()
+        yield
 
 
 def use_wal_file(path: Path) -> None:

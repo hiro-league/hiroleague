@@ -16,7 +16,6 @@ folder (read_apps, the one step both take).
 
 from __future__ import annotations
 
-import getpass
 import os
 import sqlite3
 from collections.abc import Callable
@@ -131,11 +130,9 @@ def _service_running(entry: WorkspaceEntry, is_default: bool) -> tuple[str, str 
             return None
         if not st.installed:
             continue
-        own_registry = registry_path().parent
-        if st.data_dir:  # Windows: the service's own data folder
-            if _same_path(st.data_dir, own_registry):
-                return st.service, asked
-        elif st.user == getpass.getuser():  # Linux, Mac: the service account's own data folder is this one
+        # The service names its data folder on every system (HIRO_DATA_DIR). A fix (Ground B, phase 13): Linux and the
+        # Mac matched the account it runs as to this one, and the core runs under its own account now.
+        if st.data_dir and _same_path(st.data_dir, registry_path().parent):
             return st.service, asked
     return None
 

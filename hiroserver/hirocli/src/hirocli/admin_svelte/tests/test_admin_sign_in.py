@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from hirocli.admin_svelte.route_rules import require_rule
 from hirocli.admin_svelte.routes import auth as auth_routes
 from hirocli.admin_svelte.routes.auth import RequireSignIn, auth_router
+from hirocli.domain import callers
 from hirocli.domain.admin_sign_in import give_sign_in
 from hirocli.domain.people import add_person
 
@@ -26,6 +27,11 @@ def _app(workspace: Path) -> FastAPI:
     @api.get("/secret")
     async def secret() -> str:
         return "family"
+
+    @api.get("/who")
+    async def who() -> dict:  # Ground B phase 11: the caller a route runs as
+        caller = callers.current()
+        return {"kind": caller.kind if caller else None, "person": caller.name if caller else None}
 
     app.include_router(api)
 
@@ -156,3 +162,9 @@ def test_the_address_behind_the_front_door_is_the_browsers() -> None:
 
     assert auth_routes.client_address(request("127.0.0.1", "192.168.1.40, 127.0.0.1")) == "192.168.1.40"
     assert auth_routes.client_address(request("192.168.1.66", "10.0.0.1")) == "192.168.1.66"  # not ours to believe
+
+
+def test_a_route_runs_as_the_signed_in_person(client: TestClient) -> None:
+    # Ground B phase 11: every admin route names its caller, the person signed in; never the owner by default
+    client.post("/api/auth/sign-in", json={"sign_in": "michel", "password": "correct horse"})
+    assert client.get("/api/who").json() == {"kind": callers.PERSON, "person": "Michel"}

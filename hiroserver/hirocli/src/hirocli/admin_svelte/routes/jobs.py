@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.jobs import JobClearTool, JobRunAgainTool, JobsError, JobsTool
@@ -74,8 +74,23 @@ class JobOut(BaseModel):
     runs: list[JobRunOut]
 
 
+class RunningOut(BaseModel):
+    """One piece of live work running now (runtime/running_work.py's Entry): the app's name or the core, its kind,
+    its name, since when (Ground B, phase 12)."""
+
+    id: str
+    who: str
+    kind: str
+    what: str
+    name: str | None
+    since: str
+    limit_s: float | None
+    story: str | None
+
+
 class JobsOut(BaseModel):
     jobs: list[JobOut]
+    running_now: list[RunningOut]
 
 
 class JobPick(BaseModel):
@@ -98,8 +113,13 @@ def _scheduler(request: Request) -> Any:
     return getattr(request.app.state.ctx, "scheduler", None)
 
 
-def _jobs(workspace_id: str | None, scheduler: Any) -> JobsOut:
-    result = JobsTool().execute(workspace_path=_workspace(workspace_id), scheduler=scheduler)
+def _running_work(request: Request) -> Any:
+    return getattr(request.app.state.ctx, "running_work", None)
+
+
+def _jobs(workspace_id: str | None, scheduler: Any, running_work: Any) -> JobsOut:
+    result = JobsTool().execute(workspace_path=_workspace(workspace_id), scheduler=scheduler,
+                                running_work=running_work)
     return JobsOut.model_validate(asdict(result))
 
 
@@ -116,13 +136,13 @@ def _clear(workspace_id: str | None, scheduler: Any, pick: JobPick) -> JobAction
 
 
 @jobs_router.get("/jobs", response_model=JobsOut)
-async def jobs(request: Request, workspace_id: SelectedWorkspaceIdDep) -> JobsOut:
+async def jobs(request: Request, workspace_id: WorkspaceIdDep) -> JobsOut:
     """Every job and the jobs that ended lately."""
-    return await run_in_threadpool(_jobs, workspace_id, _scheduler(request))
+    return await run_in_threadpool(_jobs, workspace_id, _scheduler(request), _running_work(request))
 
 
 @jobs_router.post("/jobs/run-again", response_model=JobActionOut)
-async def job_run_again(request: Request, workspace_id: SelectedWorkspaceIdDep,
+async def job_run_again(request: Request, workspace_id: WorkspaceIdDep,
                         pick: JobPick) -> JobActionOut | JSONResponse:
     """Run a job again now (the owner's)."""
     try:
@@ -132,7 +152,7 @@ async def job_run_again(request: Request, workspace_id: SelectedWorkspaceIdDep,
 
 
 @jobs_router.post("/jobs/clear", response_model=JobActionOut)
-async def job_clear(request: Request, workspace_id: SelectedWorkspaceIdDep, pick: JobPick) -> JobActionOut | JSONResponse:
+async def job_clear(request: Request, workspace_id: WorkspaceIdDep, pick: JobPick) -> JobActionOut | JSONResponse:
     """Clear a job that failed for good (the owner's)."""
     try:
         return await run_in_threadpool(_clear, workspace_id, _scheduler(request), pick)

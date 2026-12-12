@@ -61,12 +61,14 @@ def _resolve(workspace: str | None, workspace_path: Path | None) -> Path:
 
 def _who(acting: Acting | None, workspace_path: Path) -> tuple[int, str, str]:
     """The chat user whose reminders these are, their name for the agent, and who acts: Hiro's turn for its person,
-    else the owner (the command line, the admin)."""
+    else the call's caller (the admin's signed-in person, the owner at this machine). A fix (Ground B phase 11): a
+    call with no turn read the owner's reminders whoever made it; one that names nobody is refused now."""
     if acting is not None:
         return acting.user_id, acting.name, "hiro"
-    from ..domain.data_store import get_default_user_id
+    from ..domain.callers import chat_user_of
 
-    return get_default_user_id(workspace_path), "the owner", "owner"
+    user_id, name, owner = chat_user_of(workspace_path, "Reading or changing reminders")
+    return user_id, name, "owner" if owner else "person"
 
 
 class ReminderKeepTool(Tool):

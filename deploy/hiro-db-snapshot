@@ -15,8 +15,9 @@ deploy user's reach:
 and allowed with exactly these arguments in sudoers (deploy guide: hiro-docs mintdocs/build/local-build/server-deploy.mdx). It only takes those three
 forms, finds everything else itself, and refuses to run while the service is running.
 
-What it copies: every workspace of the service's user (their registry.json), its <workspace>/db/
-folder: the SQLite files (through SQLite's backup, so what is still in a -wal file comes too, then
+What it copies: every workspace of the service (the registry.json in the data folder its unit names, HIRO_DATA_DIR:
+<Hiro home>/data, the core's own account's; a unit that names none, a core still under a person's account, keeps it
+in that account's ~/.local/share/hiro), its <workspace>/db/ folder: the SQLite files (through SQLite's backup, so what is still in a -wal file comes too, then
 checked with quick_check), the Kuzu graph and the Qdrant store (as files: only consistent while
 the server is stopped). One copy per service, replaced by the next deploy, in
 /var/backups/hiro/<service>/ (root only). The nightly backup is separate.
@@ -95,9 +96,19 @@ def service_user(unit: str) -> pwd.struct_passwd:
         raise SnapshotError(f"{unit} runs as '{user}', which does not exist.") from exc
 
 
-def workspaces(user: pwd.struct_passwd) -> list[dict[str, str]]:
-    """The user's workspaces from their registry (platformdirs' Linux data folder for `hiro`)."""
-    registry = Path(user.pw_dir) / ".local" / "share" / "hiro" / "registry.json"
+def data_folder(unit: str, user: pwd.struct_passwd) -> Path:
+    """The service's data folder: the HIRO_DATA_DIR its unit names (the design's phase 13), else the account's own
+    (platformdirs' Linux data folder for `hiro`: a core still under a person's account)."""
+    for item in systemctl_show(unit, "Environment").split():
+        key, sep, value = item.partition("=")
+        if sep and key == "HIRO_DATA_DIR" and value:
+            return Path(value)
+    return Path(user.pw_dir) / ".local" / "share" / "hiro"
+
+
+def workspaces(unit: str, user: pwd.struct_passwd) -> list[dict[str, str]]:
+    """The service's workspaces, from the registry in its data folder."""
+    registry = data_folder(unit, user) / "registry.json"
     if not registry.exists():
         return []  # never started yet: nothing to copy
     try:
@@ -147,7 +158,7 @@ def consolidate_sqlite(path: Path) -> None:
 def save(unit: str) -> None:
     user = service_user(unit)
     dest_root = SNAPSHOT_ROOT / unit
-    found = workspaces(user)
+    found = workspaces(unit, user)
     entries = []
     total = 0
     for ws in found:

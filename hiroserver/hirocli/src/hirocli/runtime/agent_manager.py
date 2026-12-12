@@ -53,6 +53,7 @@ from .agent_graph import (
 )
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
+from .running_work import CHAT_TURN, CORE
 from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph import chat_history, history_repair
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
@@ -536,6 +537,13 @@ class AgentManager:
             await self._handle_in_turn(msg, inbound_pk)
 
     async def _handle_in_turn(self, msg: UnifiedMessage, inbound_pk: int | None) -> None:
+        if self._ctx.running_work.stopping:
+            # Ground B, phase 12: a stop waits for the turns running, and starts none: the message is told missed
+            # (its conversation hears it at the next start), as one the core was down for
+            log.info(f"⏹️ The core is stopping — the message isn't answered · {comm_peer_label(msg, self._ctx)}",
+                     msg_id=msg.routing.id)
+            await self.missed.miss(msg, inbound_pk)
+            return
         if not await self._answerable(msg):
             await self.missed.miss(msg, inbound_pk)
             return
@@ -569,7 +577,9 @@ class AgentManager:
                     else:
                         story.named(stories.CHAT_TURN.name, title=f"{who} · {comm_kind(msg)}",
                                     **{"story.message": msg.routing.id})
-                    await self._handle_inner(msg, inbound_pk=inbound_pk)
+                    # Running now: a stop waits for the answer (Ground B, phase 12)
+                    with self._ctx.running_work.track(CORE, CHAT_TURN, "Hiro's answer", name=who):
+                        await self._handle_inner(msg, inbound_pk=inbound_pk)
             except Exception as exc:
                 log.error(
                     f"❌ graph run failed — {comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}",

@@ -53,6 +53,8 @@ export function createPeopleController(notify: Notify) {
   let signInName = $state('');
   let password = $state('');
   let passwordAgain = $state('');
+  /** Ticked each time the dialog opens: a new password ends their other sessions unless unticked. */
+  let signOutOthers = $state(true);
 
   let removeTarget = $state<Person | null>(null);
   let removeSignInTarget = $state<Person | null>(null);
@@ -123,6 +125,7 @@ export function createPeopleController(notify: Notify) {
     signInName = person.sign_in ?? person.name.split(' ')[0].toLowerCase();
     password = '';
     passwordAgain = '';
+    signOutOthers = true;
     saveSignInAction.clear();
   }
 
@@ -135,9 +138,10 @@ export function createPeopleController(notify: Notify) {
     if (!signInFor) return;
     const person = signInFor;
     const same = password === passwordAgain;
+    const others = signOutOthers;
     await saveSignInAction.run(async () => {
       if (!same) throw new Error("The two passwords aren't the same.");
-      await setSignIn(person.person_id, signInName.trim(), password);
+      await setSignIn(person.person_id, signInName.trim(), password, others);
       notify('success', `${person.name} signs in as ${signInName.trim()}.`);
       signInFor = null;
       await list.reload();
@@ -217,6 +221,12 @@ export function createPeopleController(notify: Notify) {
     },
     set passwordAgain(value: string) {
       passwordAgain = value;
+    },
+    get signOutOthers() {
+      return signOutOthers;
+    },
+    set signOutOthers(value: boolean) {
+      signOutOthers = value;
     },
     get signInError() {
       return saveSignInAction.error || null;

@@ -58,11 +58,28 @@ export type JobData = {
   runs: JobRunData[];
 };
 
-export type JobsData = { jobs: JobData[] };
+/** One piece of live work running now (Ground B phase 12): who (an app's name, or "core"), its kind, what it is, its
+ *  name, since when. A stop waits for it, or cuts it. */
+export type RunningData = {
+  id: string;
+  who: string;
+  kind: string;
+  what: string;
+  name: string | null;
+  since: string;
+  limit_s: number | null;
+  story: string | null;
+};
+
+export type JobsData = { jobs: JobData[]; running_now: RunningData[] };
+export type RunningNowData = { running_now: RunningData[] };
 
 export type JobActionData = { part: string; purpose: string; done: string };
 
 export const getJobs = (signal?: AbortSignal) => api<JobsData>('jobs', { signal });
+/** What a workspace's core runs now, which its restart would wait for. */
+export const getRunningNow = (workspaceId: string, signal?: AbortSignal) =>
+  api<RunningNowData>(`workspaces/${encodeURIComponent(workspaceId)}/running`, { signal });
 export const runJobAgain = (part: string, purpose: string) =>
   api<JobActionData>('jobs/run-again', { method: 'POST', body: { part, purpose } });
 export const clearJob = (part: string, purpose: string) =>

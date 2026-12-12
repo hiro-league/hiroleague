@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 # on Simone, where a commit's sync takes about 3 ms, renewals from many phones at once let one writer lose the file's
 # lock past its 5 s wait and fail with "database is locked", which refuses that phone's frame.
 _device_writes = threading.Lock()
+device_writes = _device_writes  # the same turn, for a write that ends phones elsewhere (sign_ins.py, people.py)
 
 
 class PairingSession(BaseModel):

@@ -13,6 +13,9 @@ export CORE_HOME
 # has nothing to clear.
 clear_core() {
   local hiro
+  # The install area's wrapper (checks.sh, use_next_sign_in) goes first: the person's own command is the one to clear
+  rm -rf "$HOME/.lab-signed-in"
+  hash -r
   hiro="$(command -v hiro)" || { echo "no core on this machine"; return 0; }
   echo "\$ sudo $hiro service uninstall"
   sudo "$hiro" service uninstall || return 1

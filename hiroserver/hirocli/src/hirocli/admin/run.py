@@ -104,7 +104,10 @@ async def run_admin_ui(ctx: ServerContext) -> None:
         log_level="warning",
         loop="none",
     )
-    server = uvicorn.Server(uv_config)
+    # The core's signal handlers decide a stop, not uvicorn's (Ground B, phase 12: runtime/http_server.py)
+    from hirocli.runtime.http_server import CoreServer
+
+    server = CoreServer(uv_config)
 
     serve_task = asyncio.create_task(server.serve())
     stop_task = asyncio.create_task(ctx.stop_event.wait())

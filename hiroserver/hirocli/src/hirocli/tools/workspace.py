@@ -211,7 +211,7 @@ class WorkspaceRemoveTool(Tool):
     }
 
     def execute(self, workspace: str, purge: bool = False) -> WorkspaceRemoveResult:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         return remove_planned(plan_remove(entry, registry, purge=purge))
 
 
@@ -263,7 +263,7 @@ class WorkspaceUpdateTool(Tool):
         set_default: bool = False,
         gateway_url: str | None = None,
     ) -> WorkspaceUpdateResult:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         renamed = False
         default_changed = False
         gateway_updated = False
@@ -316,7 +316,7 @@ class WorkspaceShowTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspaceShowResult:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         state = _load_workspace_state_safe(ws_path)
@@ -352,7 +352,7 @@ class WorkspaceGetPublicKeyTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspacePublicKeyResult:
-        entry, _ = resolve_workspace(workspace)
+        entry, _ = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         if config is None:
@@ -390,7 +390,7 @@ class WorkspaceRegenerateKeyTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspacePublicKeyResult:
-        entry, _ = resolve_workspace(workspace)
+        entry, _ = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         if config is None:
