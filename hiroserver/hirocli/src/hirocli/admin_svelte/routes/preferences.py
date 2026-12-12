@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.schemas import PreferencesPatchRequest
 from hirocli.domain.features import owner_off
@@ -126,7 +126,7 @@ def hiro_tool_views(tools_off: list[str], features_off: frozenset[str] = frozens
 
 
 @preferences_router.get("/preferences/hiro-tools", response_model=list[HiroToolView])
-async def get_hiro_tools(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def get_hiro_tools(request: Request, workspace_id: WorkspaceIdDep) -> Any:
     """Hiro's tools for their switches. Each switch saves to ``chat.tools_off``."""
     try:
         runtime = _preferences_runtime(request, workspace_id)
@@ -139,7 +139,7 @@ async def get_hiro_tools(request: Request, workspace_id: SelectedWorkspaceIdDep)
 @preferences_router.get("/preferences")
 async def get_preferences(
     request: Request,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     try:
         runtime = _preferences_runtime(request, workspace_id)
@@ -165,7 +165,7 @@ async def get_preferences(
 async def patch_preferences(
     body: PreferencesPatchRequest,
     request: Request,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     # Human-first breadcrumb: prefs edits change runtime behavior, so log who changed which paths on
     # every PATCH. Computed before the try so the failure branches can report the attempted paths too.

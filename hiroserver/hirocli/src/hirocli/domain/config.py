@@ -154,6 +154,10 @@ class State(BaseModel):
     # The parts of the running core, by name, while it runs (cleared at its start and its end): `hiro status` reads
     # them here, the admin from the server itself.
     parts: dict[str, PartState] = Field(default_factory=dict)
+    # Ground B, phase 12: why the core last ended when it ended itself (STUCK_LOOP: its main loop answered nothing past
+    # its limit), and how many times in a row it ended for a stuck loop (each waits twice as long; a clean stop resets)
+    last_end: str = ""
+    stuck_in_a_row: int = 0
 
 
 # ---------------------------------------------------------------------------

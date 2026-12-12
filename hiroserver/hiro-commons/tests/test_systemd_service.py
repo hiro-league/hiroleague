@@ -211,3 +211,10 @@ def test_write_env_file_takes_a_group_and_a_mode(tmp_path) -> None:
     path = tmp_path / "hiro.env"
     assert sd.write_env_file(path, "# first\n", user, group=os.getgid(), mode=0o640) is True
     assert (path.stat().st_mode & 0o777) == 0o640
+
+
+def test_a_unit_with_a_watchdog_lets_its_main_process_say_it_lives() -> None:
+    # Ground B, phase 12: the core's watcher thread says "I'm alive"; a program whose every thread froze is ended
+    lines = _unit_lines(sd.render_unit(_spec(watchdog_s=120)))
+    assert "WatchdogSec=120" in lines and "NotifyAccess=main" in lines
+    assert "WatchdogSec" not in sd.render_unit(_spec())

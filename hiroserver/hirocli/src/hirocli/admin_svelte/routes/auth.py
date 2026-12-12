@@ -45,6 +45,7 @@ from hirocli.domain.admin_sign_in import (
     session_person,
     start_session,
 )
+from hirocli.domain import callers
 from hirocli.domain import home_assistant_sign_in as ha_sign_in
 from hirocli.domain.access import admin_access
 from hirocli.domain.people import anyone_signs_in, get_person, get_role, list_roles
@@ -207,6 +208,18 @@ class RequireSignIn:
                 await denied(scope, receive, send)
                 return
             scope.setdefault("state", {})["admin_person"] = person
+            # Ground B phase 11: the route runs as its signed-in person, the caller every tool it calls reads
+            caller = await run_in_threadpool(callers.of_person, self.workspace_path, person)
+            with callers.acting(caller):
+                await self.app(scope, receive, send)
+            return
+        if path.startswith(AUTH_PREFIX):
+            # The sign-in's own routes: while the family list is empty (the first setup), the owner before setup
+            setup = await run_in_threadpool(callers.before_setup, self.workspace_path)
+            if setup is not None:
+                with callers.acting(setup):
+                    await self.app(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.chat_channels.service import ChatChannelsService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.photo_decode import _decode_photo_data_url
 from hirocli.admin_svelte.result_payload import _api_data, _api_list, api_failure
 from hirocli.admin_svelte.schemas import ChatChannelMessageSendRequest, ChatChannelPhotoUploadRequest, ChatChannelSaveRequest
@@ -23,7 +23,7 @@ _MAX_MESSAGE_PK_RESYNC = 16
 
 
 @chat_channels_router.get("/chat-channels")
-async def list_chat_channels(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_chat_channels(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
         ChatChannelsService().list_channels,
         workspace_id,
@@ -34,7 +34,7 @@ async def list_chat_channels(workspace_id: SelectedWorkspaceIdDep) -> Any:
 @chat_channels_router.post("/chat-channels")
 async def create_chat_channel(
     body: ChatChannelSaveRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         partial(
@@ -52,7 +52,7 @@ async def create_chat_channel(
 async def update_chat_channel(
     channel_id: int,
     body: ChatChannelSaveRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         partial(
@@ -70,7 +70,7 @@ async def update_chat_channel(
 @chat_channels_router.delete("/chat-channels/{channel_id}")
 async def delete_chat_channel(
     channel_id: int,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ChatChannelsService().delete_channel,
@@ -83,7 +83,7 @@ async def delete_chat_channel(
 @chat_channels_router.post("/chat-channels/{channel_id}/messages/clear")
 async def clear_chat_channel_messages(
     channel_id: int,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ChatChannelsService().clear_messages,
@@ -97,7 +97,7 @@ async def clear_chat_channel_messages(
 async def send_chat_channel_message(
     channel_id: int,
     body: ChatChannelMessageSendRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """``message_send`` on the live server, as the signed-in person: the turn is theirs, in a conversation of their
@@ -128,7 +128,7 @@ async def send_chat_channel_message(
 @chat_channels_router.get("/chat-channels/{channel_id}/messages")
 async def list_chat_channel_messages(
     channel_id: int,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     after: str | None = None,
     after_id: str | None = None,
     limit: int | None = None,
@@ -185,7 +185,7 @@ async def get_chat_message_attachment_media(
     channel_id: int,
     external_message_id: str,
     slot: int,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> FileResponse:
     """Stream one message attachment for admin `<audio>` playback (workspace-scoped)."""
     if slot < 0:
@@ -212,7 +212,7 @@ async def get_chat_message_attachment_media(
 async def upload_chat_channel_photo(
     channel_id: int,
     body: ChatChannelPhotoUploadRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     try:
         raw = _decode_photo_data_url(body.data_url)

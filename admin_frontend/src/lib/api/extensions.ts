@@ -151,11 +151,18 @@ export async function askExtensionInfo(extensionId: string) {
 
 // --- Permissions phase 8: what an app is approved for (the route's AppApproval) ---
 
-/** One thing an app asks: a permission, its subject (the app asked, the address, "name:port"), in the owner's words. */
+/**
+ * One thing an app asks: a permission, its subject (an ask's method "net.usage", the address, "name:port"), in the
+ * owner's words.
+ */
 export type ApprovalItem = {
   permission: string;
   subject: string;
   words: string;
+  /** For `apps.ask`: the asked app's core name ("net"); "" for other permissions. */
+  to: string;
+  /** For `apps.ask`: the method's name as the asked app offers it ("Internet use"); "" when unknown. */
+  method_name: string;
   required: boolean;
   why: string;
   approved: boolean;

@@ -9,7 +9,9 @@ CLI commands and offline code that target workspace-scoped tools keep calling
 ``tool.execute()`` on imported instances directly when appropriate.
 
 The server's registry holds every call to :func:`port_policy`, its one check point: what a call through the control
-port may run, and in which workspace (the core's own).
+port may run, and in which workspace (the core's own). Ground B phase 11: a call runs only for a caller
+(``domain/callers.py``): the control port names the owner at this machine after its token check; a registry call that
+names nobody is refused (``no_caller``), whatever policy the registry has.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ class ToolAsyncOnlyError(Exception):
 
 class ToolRefusedHere(Exception):
     """A tool this caller may not run: ``words`` for the person, ``reason`` for the log (``not_on_port``,
-    ``names_writer``, ``other_workspace``)."""
+    ``names_writer``, ``other_workspace``, ``no_caller``)."""
 
     def __init__(self, words: str, reason: str) -> None:
         super().__init__(words)
@@ -119,6 +121,15 @@ def _own_workspace(tool: Tool, asked: Any, own: PortWorkspace) -> str:
         f"'{asked}': run the command for that workspace's own core.",
         "other_workspace",
     )
+
+
+def _named_caller(tool: Tool) -> None:
+    """A registry call runs only for a caller: a fix (Ground B phase 11), a registry with no policy ran anything for
+    anyone."""
+    from ..domain.callers import current
+
+    if current() is None:
+        raise ToolRefusedHere(f"{tool.name} was refused: the call names nobody.", "no_caller")
 
 
 class ToolExecutionError(Exception):
@@ -219,6 +230,7 @@ class ToolRegistry:
 
         tool = self._tools[tool_name]
         params = params or {}
+        _named_caller(tool)
         if self._policy is not None:
             params = self._policy(tool, params)
         safe_params = {k: v for k, v in params.items() if k in tool.params}
@@ -242,6 +254,7 @@ class ToolRegistry:
 
         tool = self._tools[tool_name]
         params = params or {}
+        _named_caller(tool)
         if self._policy is not None:
             params = self._policy(tool, params)
         safe_params = {k: v for k, v in params.items() if k in tool.params}

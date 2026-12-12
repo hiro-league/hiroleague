@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hiro_commons.constants.storage import CONFIG_FILENAME, REGISTRY_FILENAME
+from hiro_commons.constants.storage import CONFIG_FILENAME
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.systemd_service import ServiceError
@@ -593,16 +593,14 @@ def _default_gateway_port() -> int:
 
 def service_workspace_path(data_dir: Path, workspace: str | None) -> Path | None:
     """The service's workspace (by name or id, else its registry's default) in its data folder's registry."""
+    from .domain.workspace import entry_in, registry_in
+
     try:
-        reg = json.loads((data_dir / REGISTRY_FILENAME).read_text(encoding="utf-8"))
+        registry = registry_in(data_dir)
     except PermissionError as exc:
         raise Unreadable(_UNREADABLE) from exc
-    except (OSError, ValueError):
-        return None  # the first start hasn't made it yet
-    entries = reg.get("workspaces") or {}
-    key = workspace or reg.get("default_workspace")
-    entry = entries.get(key) or next((e for e in entries.values() if e.get("name") == key), None)
-    return Path(entry["path"]) if entry and entry.get("path") else None
+    entry = entry_in(registry, workspace) if registry is not None else None  # None: the first start hasn't made it
+    return Path(entry.path) if entry is not None and entry.path else None
 
 
 _UNREADABLE = "Hiro's workspace can't be read from this terminal: it is the service's own."

@@ -624,9 +624,9 @@ class HiroLeagueLink(Worker):
         return apps
 
     async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *,
-                  timeout: float = APPS_ASK_TIMEOUT) -> dict[str, Any]:
+                  timeout: float = APPS_ASK_TIMEOUT, signed_in: str | None = None) -> dict[str, Any]:
         """Ask another app through the core (`extensions.ask`): `ask_app` on this link's client."""
-        return await ask_app(self.client, to, method, params, timeout=timeout)
+        return await ask_app(self.client, to, method, params, timeout=timeout, signed_in=signed_in)
 
     async def test(self) -> dict[str, Any]:
         """The app's test call: ask the core its name and version."""
@@ -642,13 +642,17 @@ link = HiroLeagueLink()
 
 
 async def ask_app(client: Any, to: str, method: str, params: dict[str, Any] | None = None, *,
-                  timeout: float = APPS_ASK_TIMEOUT) -> dict[str, Any]:
+                  timeout: float = APPS_ASK_TIMEOUT, signed_in: str | None = None) -> dict[str, Any]:
     """Ask another app through the core (`extensions.ask`, `link.ask`): its answer, or ExtensionRequestError for the
     app's own no, not being connected and the rest, for the app's asks module to say in words. The core's refusals
-    (Permissions phase 8: not approved to ask that app) come as the kit's errors, in its words (errors.refusal):
-    never asked again."""
+    (not approved to ask that method; the person's proof ended) come as the kit's errors, in its words
+    (errors.refusal): never asked again.
+
+    `signed_in`: the proof of the person a page asks for (`core_token(request)`, as `as_person` takes it for the
+    core's methods): the other app answers by that person's rights in it (Ground B phase 11). None: an ask for
+    nobody, which the other app answers by the asking app's approval alone."""
     try:
-        return await client.ask(to, method, params, timeout=timeout)
+        return await client.ask(to, method, params, timeout=timeout, signed_in=signed_in)
     except ExtensionRequestError as exc:
         if (refused := refusal(exc)) is not None:
             raise refused from exc

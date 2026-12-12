@@ -96,6 +96,11 @@ class ServiceSpec:
     # The file mode mask its files are made with (UMask=): an app the core installs makes its data group-writable
     # (0007), so the core's account, in the data folder's group, can copy and put back its databases.
     umask: str | None = None
+    # systemd's watchdog (WatchdogSec=): the program says "I'm alive" (sd_notify WATCHDOG=1) at least this often, or
+    # systemd ends it and starts it again (Restart=on-failure counts a watchdog timeout). Only its main process may say
+    # it (NotifyAccess=main). The core's loop watcher thread says it (Ground B, phase 12): a program whose every thread
+    # froze is noticed. None: no watchdog.
+    watchdog_s: int | None = None
 
 
 @dataclass
@@ -214,6 +219,8 @@ def render_unit(spec: ServiceSpec) -> str:
     ]
     if spec.restart_exit_code is not None:
         lines.append(f"RestartForceExitStatus={spec.restart_exit_code}")
+    if spec.watchdog_s is not None:
+        lines += [f"WatchdogSec={spec.watchdog_s}", "NotifyAccess=main"]
     lines += [
         # SIGTERM goes to the server only, so it can stop its own child processes (channel
         # plugins) in order; anything still left after it exits is then killed.

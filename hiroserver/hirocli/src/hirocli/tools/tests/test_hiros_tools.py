@@ -135,6 +135,16 @@ def _told(line: str) -> list[ApprovedItem]:
     return [approvals.Kept(permission=HIRO_TELL, why=line)]
 
 
+@pytest.fixture(autouse=True)
+def _called_by_the_core():
+    """A turn's descriptions are built inside its turn; built here outside one, the call names the core itself
+    (Ground B phase 11: a call that names nobody reads no app's line)."""
+    from hirocli.domain.callers import CORE_ITSELF, acting
+
+    with acting(CORE_ITSELF):
+        yield
+
+
 def _app_status(path: Path, apps: dict[str, tuple[dict[str, Any], list[ApprovedItem] | None]]) -> ExtensionStateTool:
     """App status with a running core's apps: each paired in the workspace with its approval, and connected."""
     live: dict[str, dict[str, Any]] = {}

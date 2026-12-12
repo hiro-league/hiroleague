@@ -4,31 +4,30 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from hiro_commons.log import Logger
 
-from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id, _selected_workspace_id
+from hirocli.admin_svelte.workspace_ctx import _hosting_workspace_id
 from hirocli.domain.talkers import is_owner
 
 log = Logger.get("ADMIN.RULES")
 
-# Canonical header name for OpenAPI; HTTP is case-insensitive (admin SPA sends ``x-hiro-workspace``).
-HIRO_WORKSPACE_HEADER = "X-Hiro-Workspace"
+
+def _own_workspace_id() -> str | None:
+    """The workspace every admin route acts on: its own core's (Ground B, phase 12). A request names none: the
+    admin's workspace picker wrote another workspace's data from this core's process."""
+    return _hosting_workspace_id()
 
 
-def _resolved_workspace_id(
-    request: Request,
-    x_hiro_workspace: str | None = Header(default=None, alias=HIRO_WORKSPACE_HEADER),
-) -> str | None:
-    """Resolved workspace id: header value if set, else hosting workspace. Only an owner names another workspace
-    (Ground B): a person's roles are the hosting workspace's, so they held over any workspace a request named."""
-    selected = _selected_workspace_id(x_hiro_workspace)
-    hosting = _hosting_workspace_id()
+WorkspaceIdDep = Annotated[str | None, Depends(_own_workspace_id)]
+
+
+def owner_for_another(request: Request, workspace_id: str) -> None:
+    """Starting, stopping or changing another workspace's core is an action on the machine: the owner's alone (a
+    person's roles are this workspace's)."""
+    if workspace_id == _hosting_workspace_id():
+        return
     person = getattr(request.state, "admin_person", None)
-    if selected != hosting and person is not None and not is_owner(person):
-        log.warning(f"⚠️ Another workspace refused — {person.name}", workspace_id=selected)
-        raise HTTPException(status_code=403, detail="Only an owner works on another workspace.")
-    return selected
-
-
-SelectedWorkspaceIdDep = Annotated[str | None, Depends(_resolved_workspace_id)]
+    if person is not None and not is_owner(person):
+        log.warning(f"⚠️ Another workspace refused — {person.name}", workspace_id=workspace_id)
+        raise HTTPException(status_code=403, detail="Only an owner acts on another workspace.")

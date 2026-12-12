@@ -878,6 +878,28 @@
     "min": 1,
     "max": 100
   },
+  "channels.silent_after_s": {
+    "path": "channels.silent_after_s",
+    "nullable": false,
+    "type": "integer",
+    "default": 60,
+    "title": "Hung after (s)",
+    "description": "A channel's program or the gateway that answers no check for this long is ended and started again, and you are told.",
+    "advanced": true,
+    "min": 20,
+    "max": 3600
+  },
+  "channels.core_stuck_after_min": {
+    "path": "channels.core_stuck_after_min",
+    "nullable": false,
+    "type": "integer",
+    "default": 10,
+    "title": "Core hung after (min)",
+    "description": "When the core itself answers nothing for this long, it is ended and its service starts it again, and you are told. Each time in a row it waits twice as long.",
+    "advanced": true,
+    "min": 2,
+    "max": 240
+  },
   "reminders.agent_profile": {
     "path": "reminders.agent_profile",
     "nullable": true,

@@ -487,3 +487,126 @@ def test_a_server_part_that_ends_with_an_error_shows_as_stopped(tmp_path: Path) 
     part = asyncio.run(scenario())
     assert part.state == "stopped"
     assert part.reason == "it ended with an error"
+
+
+# -- a part that stops answering (Ground B, phase 12) ----------------------------------------------------------------
+
+
+class _HungProc(_Proc):
+    """A program that runs on, its socket to the core gone: only ending its tree stops it."""
+
+    _pids = iter(range(4000, 5000))
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pid = next(self._pids)
+
+
+def test_a_program_with_no_socket_past_the_silent_time_is_ended_and_started_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO", logger="EXTENSIONS")
+    ended: list[int] = []
+
+    class _Starter2(_Starter):
+        def start(self, cfg: ChannelConfig, pairing_code: str) -> _Proc | None:
+            proc = _HungProc()
+            self.procs.append(proc)
+            self._current[cfg.name] = proc
+            return proc
+
+    starter = _Starter2()
+
+    def kill(pid: int, *, include_tree: bool = False) -> bool:
+        assert include_tree  # its whole tree
+        ended.append(pid)
+        next(p for p in starter.procs if getattr(p, "pid", None) == pid).die(9)
+        return True
+
+    monkeypatch.setattr(em, "kill_process", kill)
+
+    async def scenario() -> None:
+        save_channel_config(tmp_path, ChannelConfig(name="echo", enabled=True))
+        manager = _manager(tmp_path, starter)
+        monkeypatch.setattr(manager, "_channel_prefs", lambda: SimpleNamespace(silent_after_s=0.05))
+        await manager._start_enabled()
+        await _wait_for(lambda: len(starter.procs) == 2 and _state(manager) == "running")
+        manager._ctx.stop_event.set()
+
+    asyncio.run(scenario())
+    assert ended and ended[0] == starter.procs[0].pid
+    assert any("answers nothing" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
+    assert any("stopped answering" in r.getMessage() for r in caplog.records)
+
+
+def test_a_program_whose_socket_is_open_is_left_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(em, "kill_process", lambda *_a, **_k: pytest.fail("a live program was ended"))
+
+    async def scenario() -> None:
+        save_channel_config(tmp_path, ChannelConfig(name="echo", enabled=True))
+        starter = _Starter()
+        manager = _manager(tmp_path, starter)
+        monkeypatch.setattr(manager, "_channel_prefs", lambda: SimpleNamespace(silent_after_s=0.05))
+        monkeypatch.setattr(manager, "_channel", lambda name: object())  # its socket is there
+        await manager._start_enabled()
+        await asyncio.sleep(0.2)
+        assert len(starter.procs) == 1 and starter.running("echo")
+        manager._ctx.stop_event.set()
+
+    asyncio.run(scenario())
+
+
+def test_a_gateway_that_answers_no_check_is_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped = threading.Event()
+
+    class _Gw:
+        pid = 4242
+        returncode: int | None = None
+
+        def wait(self) -> int:
+            stopped.wait(5)
+            self.returncode = -9
+            return -9
+
+    proc = _Gw()
+    monkeypatch.setattr(builtin_gateway, "_start", lambda cmd, out: (proc, SimpleNamespace(terminate=lambda: None)))
+    monkeypatch.setattr(builtin_gateway, "gateway_command", lambda ctx: ["hirogateway"])
+    monkeypatch.setattr(builtin_gateway, "write_pid", lambda *a: None)
+    monkeypatch.setattr(builtin_gateway, "remove_pid", lambda *a: None)
+    monkeypatch.setattr(builtin_gateway, "CHECK_EVERY_S", 0.01)
+    monkeypatch.setattr(builtin_gateway, "_answers", lambda port: False)
+
+    async def scenario() -> tuple[int | None, bool]:
+        ctx = _ctx(tmp_path)
+        gateway = builtin_gateway.BuiltinGateway(ctx)  # type: ignore[arg-type]
+        monkeypatch.setattr(gateway, "_channel_prefs", lambda: SimpleNamespace(silent_after_s=0.05))
+        monkeypatch.setattr(gateway, "_stop", lambda p: stopped.set())
+        code = await asyncio.wait_for(gateway._run_once(), 5)
+        return code, gateway._hung
+
+    code, hung = asyncio.run(scenario())
+    assert hung and code == -9
+
+
+def test_a_server_part_that_can_run_again_is_started_again(tmp_path: Path) -> None:
+    """Ground B, phase 12: the runner, AI background work and the metrics end with an error and come back, as a
+    channel does."""
+    runs = 0
+
+    async def flaky() -> None:
+        nonlocal runs
+        runs += 1
+        if runs < 3:
+            raise RuntimeError("a bug")
+        await asyncio.Event().wait()  # the third run lasts
+
+    async def scenario() -> Any:
+        ctx = _ctx(tmp_path)
+        task = asyncio.create_task(_logged_part("scheduler", flaky(), ctx, flaky))  # type: ignore[arg-type]
+        await _wait_for(lambda: runs == 3)
+        state = ctx.part_health.of("scheduler")
+        task.cancel()
+        return state
+
+    part = asyncio.run(scenario())
+    assert runs == 3 and part.state == "running"

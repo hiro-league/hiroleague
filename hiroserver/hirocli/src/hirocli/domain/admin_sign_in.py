@@ -73,9 +73,17 @@ def _dummy_hash() -> str:
     return _DUMMY_HASH
 
 
-def give_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password: str) -> Person:
-    """Set a person's sign-in name and password (new, changed or reset)."""
-    return set_sign_in(workspace_path, person_id, sign_in=sign_in, password_hash=hash_password(password))
+def give_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password: str, sign_out_others: bool = True,
+                 keep_session: str | None = None) -> Person:
+    """Set a person's sign-in name and password (new, changed or reset); with ``sign_out_others``, their other admin
+    sessions and their proofs given to apps end (``people.set_sign_in``)."""
+    return set_sign_in(workspace_path, person_id, sign_in=sign_in, password_hash=hash_password(password),
+                       sign_out_others=sign_out_others, keep_session=keep_session)
+
+
+def session_hash(token: str | None) -> str | None:
+    """A session's cookie token as the core keeps it (its hash), for the session to keep when others end."""
+    return _token_hash(token) if token else None
 
 
 def check_password(workspace_path: Path, sign_in: str, password: str) -> Person | None:

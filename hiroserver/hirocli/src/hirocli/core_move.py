@@ -307,14 +307,14 @@ def health_target(data: Path) -> tuple[str, Path] | None:
     """The default workspace's /status address and its control token's file, from the registry; None before its first
     start made it."""
     from .domain.control_token import token_path
-    from .domain.workspace import WorkspaceRegistry, http_port_for
+    from .domain.workspace import entry_in, http_port_for, registry_in
 
     try:
-        registry = WorkspaceRegistry.model_validate_json((data / REGISTRY_FILENAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        registry = registry_in(data)
+    except PermissionError:
         return None
-    entry = registry.workspaces.get(registry.default_workspace) or next(iter(registry.workspaces.values()), None)
-    if entry is None:
+    entry = entry_in(registry) if registry is not None else None
+    if registry is None or entry is None:
         return None
     return f"http://127.0.0.1:{http_port_for(registry, entry.port_slot)}/status", token_path(Path(entry.path))
 

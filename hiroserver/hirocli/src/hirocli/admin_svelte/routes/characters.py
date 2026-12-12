@@ -11,7 +11,7 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.characters.service import CharacterService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.photo_decode import _decode_photo_data_url
 from hirocli.admin_svelte.result_payload import _api_data, _api_list, api_failure
 from hirocli.admin_svelte.schemas import CharacterPhotoUploadRequest, CharacterSaveRequest
@@ -27,7 +27,7 @@ def _character_save_payload(data: Any) -> dict[str, Any]:
 
 
 @characters_router.get("/characters")
-async def list_characters(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_characters(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
         CharacterService().list_characters_with_preview_images,
         workspace_id,
@@ -38,7 +38,7 @@ async def list_characters(workspace_id: SelectedWorkspaceIdDep) -> Any:
 @characters_router.post("/characters")
 async def create_character(
     body: CharacterSaveRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         partial(
@@ -63,7 +63,7 @@ async def create_character(
 @characters_router.get("/characters/{character_id}")
 async def get_character(
     character_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         CharacterService().get_character,
@@ -86,7 +86,7 @@ async def get_character(
 @characters_router.get("/characters/{character_id}/resolved")
 async def get_character_resolved(
     character_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     """Phase 7: runtime resolution preview (the character's AI / voice profiles vs keys; Phase 7b step 5)."""
     result = await run_in_threadpool(
@@ -101,7 +101,7 @@ async def get_character_resolved(
 async def update_character(
     character_id: str,
     body: CharacterSaveRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         partial(
@@ -126,7 +126,7 @@ async def update_character(
 @characters_router.delete("/characters/{character_id}")
 async def delete_character(
     character_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         CharacterService().delete_character,
@@ -140,7 +140,7 @@ async def delete_character(
 async def upload_character_photo(
     character_id: str,
     body: CharacterPhotoUploadRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     try:
         raw = _decode_photo_data_url(body.data_url)

@@ -16,7 +16,8 @@ from hiro_channel_sdk import ExtensionRequestError
 from hiro_channel_sdk.constants import METHOD_AI_EMBED, METHOD_AI_RERANK, METHOD_KNOWLEDGE_SETTINGS, METHOD_MEMORY_SETTINGS
 
 from .. import calls, identity
-from ..errors import Invalid, Unavailable, refusal
+from ..asking import CUT, ask_core, reachable
+from ..errors import Busy, Invalid, Unavailable, refusal
 from ..extension import ext
 from ..hiroleague import link
 from . import LLMError
@@ -75,6 +76,10 @@ def _refused(exc: ExtensionRequestError, use: str, what: str) -> Exception:
         return refused
     if exc.code == "not_connected":
         return Unavailable(_no_core())
+    if exc.code == "busy":  # the core restarts, past the ask's time (Ground B, phase 12)
+        return Busy(exc.message)
+    if exc.code == CUT:
+        return LLMError(f"HiroLeague didn't {what}: {exc.message}")
     if exc.code == "no_profile":
         return Unavailable(f"No {what} profile for '{use}': pick one in {WHERE}. ({exc.message})")
     if exc.code == "invalid":
@@ -85,11 +90,11 @@ def _refused(exc: ExtensionRequestError, use: str, what: str) -> Exception:
 
 
 async def _request(method: str, params: dict[str, Any], use: str, what: str, timeout: float) -> dict[str, Any]:
-    if not link.client.connected:
+    if not reachable(link.client):
         raise Unavailable(_no_core())
     started = calls.start()
     try:
-        answer = await link.client.request(method, params, timeout=timeout)
+        answer = await ask_core(link.client, method, params, timeout=timeout, waits=True)
     except ExtensionRequestError as exc:
         raise _refused(exc, use, what) from exc
     calls.done(log, f"HiroLeague: {method} ({use})", started, timeout=timeout, paid=True)

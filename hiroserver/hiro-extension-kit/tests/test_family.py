@@ -129,7 +129,7 @@ def test_the_worker_keeps_the_family_copy_through_the_links_one_follower(fake_co
 
     async def scenario():
         worker.start()
-        assert link.followed["people"] is family.sync
+        assert link.followed["people"] is family.follow_people  # the list, then the sessions (Ground B phase 11)
         fake_core.person("Mona")
         await link.followed["people"]()
         await worker.stop()
