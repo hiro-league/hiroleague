@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 from hiro_channel_sdk.constants import ASK_ERROR_NOT_OFFERED, ASKED_BY, FOR_PERSON
+
+from hirocli.domain.callers import APP_FOR_PERSON, Caller, of_app
 from hiro_channel_sdk.extension import ExtensionRequestError
 
 from hirocli.domain.extensions import add_paired_extension
@@ -34,12 +36,13 @@ class FakeManager:
         return self.answer
 
 
-def _ctx(workspace: Path, manager: FakeManager) -> SimpleNamespace:
+def _ctx(workspace: Path, manager: FakeManager, caller: Caller | None = None) -> SimpleNamespace:
     home = add_paired_extension(workspace, name="home", public_key="k", info={"name": "home"})
     return SimpleNamespace(
         server_ctx=SimpleNamespace(workspace_path=workspace, extension_manager=manager),
         workspace_path=workspace,
         msg=SimpleNamespace(routing=SimpleNamespace(sender_id=home.extension_id)),
+        caller=caller or of_app(home.extension_id),  # what app_asks.check made (Ground B phase 11)
     )
 
 
@@ -67,6 +70,15 @@ def test_a_person_an_app_names_never_reaches_the_asked_app(tmp_path: Path) -> No
         _ctx(tmp_path, manager)))
     params = manager.asked[0][2]
     assert FOR_PERSON not in params and params["person_id"] == "p1"
+
+
+def test_an_ask_made_for_a_person_carries_the_person_the_core_checked(tmp_path: Path) -> None:
+    """Ground B phase 11: the person comes from the proof the core checked (app_asks.py), never from the params."""
+    manager = FakeManager({"ext-net": {"name": "net", "info": NET_INFO}}, answer={})
+    caller = Caller(APP_FOR_PERSON, person_id="cp-kid", name="Mark", app="ext-home")
+    asyncio.run(handle_extensions_ask(
+        {"to": "net", "method": "net.person_usage", "params": {FOR_PERSON: "cp-owner"}}, _ctx(tmp_path, manager, caller)))
+    assert manager.asked[0][2][FOR_PERSON] == "cp-kid"
 
 
 @pytest.mark.parametrize(("live", "params", "code"), [

@@ -106,7 +106,10 @@ def _check(provider_id: str, key: str, base_url: str) -> str | None:
     if prov.hosting == "local":
         from ...tools.provider import ProviderCheckEndpointTool  # the Catalog page's own probe
 
-        probed = ProviderCheckEndpointTool().execute(provider_id=provider_id, base_url=base_url or None)
+        from ...domain.callers import CORE_ITSELF, acting
+
+        with acting(CORE_ITSELF):  # Ground B phase 11: a setup check is the core's own work
+            probed = ProviderCheckEndpointTool().execute(provider_id=provider_id, base_url=base_url or None)
         return None if probed.online else f"{prov.display_name} doesn't answer at {probed.base_url}. Start it, then try again."
     if not key:
         return f"Paste the {prov.display_name} API key."

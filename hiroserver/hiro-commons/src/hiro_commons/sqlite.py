@@ -26,3 +26,19 @@ def opened(path: str | os.PathLike[str], **kwargs: Any) -> Iterator[sqlite3.Conn
             yield conn
     finally:
         conn.close()
+
+
+class Busy(sqlite3.OperationalError):
+    """A write's turn didn't come in time: the database's writers take turns in the process (the core's
+    ``data_store.writing``), and the ones before held the turn past the wait."""
+
+
+def busy(exc: BaseException) -> bool:
+    """Whether an error says the database was busy past its wait ("database is locked"), which passes by itself, and
+    not that something is wrong with it."""
+    if isinstance(exc, Busy):
+        return True
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    # The primary code: SQLite's extended codes (a busy snapshot, a busy recovery) keep it in their low byte
+    return (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

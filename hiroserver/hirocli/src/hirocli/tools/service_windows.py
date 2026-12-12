@@ -34,6 +34,7 @@ from hiro_commons.winsw_service import (
 from .. import cpp_runtime
 from .. import front_door_setup as door
 from .. import linux_service as ls
+from .. import release_install as rel
 from .. import windows_service as ws
 from ..constants import ENV_CORE_NAME, ENV_DATA_DIR, ENV_SECRETS_FILE
 from ..domain.front_door import ENV_FRONT_DOOR
@@ -112,10 +113,10 @@ def install(
     require_permissions_disk(lay.data_dir, "The data folder")
     lay.home.mkdir(parents=True, exist_ok=True)
     lock_program_folder(lay.home)
-    exe = ws.install_release(lay, source or ws.installed_package_spec())
+    exe = rel.install_release(lay, source or rel.installed_package_spec())
     # The service core installs channels and apps' releases with uv, and has no PATH of the person's: without the
     # home's own copy, a channel installed before any app failed to find uv.
-    ws.copy_uv_into(lay.home)
+    rel.copy_uv_into(lay.home)
     # The core's graph database needs Microsoft's C++ runtime, which a fresh Windows lacks: without it the service
     # never starts (DLL load failed while importing _kuzu, the fresh-install test in Windows Sandbox).
     runtime = cpp_runtime.install(lay.home / "cache", shared_downloads(lay.home))
@@ -144,7 +145,7 @@ def install(
     lock_file(secrets, service_id=name)
     start_service(name)
     # Once the service runs the new release: the old ones go, past the newest three (a fix: none was ever removed)
-    ws.prune_releases(lay, current=exe.parent.parent)
+    rel.prune_releases(lay, current=exe.parent.parent)
     log.info("✅ HiroLeague service installed and started — HiroServer · service", service=name, home=str(lay.home))
     return ServiceInstallResult(
         service=name,

@@ -293,6 +293,18 @@ def test_a_tool_s_call_is_named_without_json_to_quote(workspace) -> None:
     assert _FakeControlPort.seen[-1] == ("POST", "/invoke", json.dumps({"tool": "setup_link", "params": {}}))
 
 
+def test_each_read_looks_for_the_installed_service_s_data_first(monkeypatch, tmp_path, capsys) -> None:
+    # The core's data is in the Hiro home, under its own account: state.py finds it as the `hiro` command does
+    from hirocli.domain import workspace as ws_module
+
+    looked = []
+    monkeypatch.setattr(ws_module, "find_the_service", lambda: looked.append(True))
+    monkeypatch.setattr(state, "data_dir", lambda: tmp_path)
+    assert state.main(["data-dir"]) == 0
+    assert looked == [True]
+    assert str(tmp_path) in capsys.readouterr().out
+
+
 def test_ready_waits_for_the_port_and_gives_up_at_its_limit(workspace, tmp_path) -> None:
     assert state.ready(workspace, 5, every_s=0.1)
     started = tmp_path / "starting"

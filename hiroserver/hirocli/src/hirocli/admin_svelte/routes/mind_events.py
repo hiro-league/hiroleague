@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.mind_events import MindEventsTool, MindHeldTool, MindLooksTool
 
@@ -156,18 +156,18 @@ def _looks(workspace_id: str | None, day: date | None) -> MindLooksOut:
 
 
 @mind_events_router.get("/mind/events", response_model=MindEventsOut)
-async def mind_events(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindEventsOut:
+async def mind_events(workspace_id: WorkspaceIdDep, day: date | None = DayQuery) -> MindEventsOut:
     """The events the hub received on the house's day, newest first."""
     return await run_in_threadpool(_events, workspace_id, day)
 
 
 @mind_events_router.get("/mind/held", response_model=MindHeldOut)
-async def mind_held(workspace_id: SelectedWorkspaceIdDep) -> MindHeldOut:
+async def mind_held(workspace_id: WorkspaceIdDep) -> MindHeldOut:
     """What the permission gate holds now."""
     return await run_in_threadpool(_held, workspace_id)
 
 
 @mind_events_router.get("/mind/looks", response_model=MindLooksOut)
-async def mind_looks(workspace_id: SelectedWorkspaceIdDep, day: date | None = DayQuery) -> MindLooksOut:
+async def mind_looks(workspace_id: WorkspaceIdDep, day: date | None = DayQuery) -> MindLooksOut:
     """The reminder agent's look rounds on the house's day, newest first."""
     return await run_in_threadpool(_looks, workspace_id, day)

@@ -1,6 +1,7 @@
 # One run inside a fresh Windows (a new Windows Sandbox), started at its logon by fresh.py, never on a machine anyone
 # uses: the probe (the machine itself: steps.ps1), the machine set up for the run (the bundle copied in as a person
-# unzips it, the package cache, the pinned downloads), then each area picked, in order (areas\<area>\windows.ps1).
+# unzips it, the package cache, the pinned downloads, Defender up to date and quiet), then each area picked, in order
+# (areas\<area>\windows.ps1).
 #
 #     run-windows.ps1 -Bundle <bundle folder> -Results <results folder> -Areas <areas, comma-separated>
 #                     -CoreName <the core's name: machines.py's row>
@@ -55,6 +56,12 @@ if (Invoke-Probe $Bundle) {
             Get-ChildItem 'C:\ProgramData\HiroLeague\cache\downloads' | Select-Object Name, Length | Out-String
             $?
         }
+    }
+    # Defender up to date and idle, as on a real PC, before anything is installed and timed (steps.ps1's
+    # Update-Defender says why)
+    if ($ready) {
+        $script:CheckFunctions += @('Update-Defender', 'Get-DefenderSample', 'Test-DefenderQuiet')
+        $ready = Test-Check 'Defender up to date and quiet' 1500 { Update-Defender 'C:\hiro-test\defender' }
     }
     if ($ready) {
         # The core's packages (fresh.py: build-kit/package.py --core), every wheel stamped with one release: what the

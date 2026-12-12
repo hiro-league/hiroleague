@@ -43,6 +43,7 @@ from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import engine
 from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.tests.test_voice import _tone
+from hirocli.runtime.running_work import RunningWork
 
 DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
 
@@ -56,6 +57,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port),
         stop_event=asyncio.Event(),
+        running_work=RunningWork(),
         preferences=WorkspacePreferencesRuntime(workspace, initial=prefs),
         extension_manager=None,
     )
@@ -126,14 +128,23 @@ def test_an_extension_speaks_with_its_uses_profile_from_the_cache_the_second_tim
             await client.request(METHOD_VOICE_SPEAK, {"use": "speak", "text": "Hi", "person": "nobody"})
         assert err.value.code == "invalid"
 
-        # HomeHiro picks its own use's profile (saved in voice.uses); an undeclared use or an unknown profile is invalid.
-        assert await client.request("voice.uses.set", {"use": "speak", "profile": None}) == {"use": "speak", "profile": None}
+        # HomeHiro picks its own use's profile (saved in voice.uses), for the owner signed in to it (their proof: a
+        # person's method, Ground B phase 11); an undeclared use or an unknown profile is invalid.
+        from hiro_channel_sdk.approvals import PARAM_SIGNED_IN
+
+        from hirocli.domain import person_tokens
+        from hirocli.domain.people import add_person
+
+        owner = add_person(workspace, name="Michel", role_id="owner")
+        proof = {PARAM_SIGNED_IN: person_tokens.issue(workspace, owner.person_id, paired.extension_id)}
+        assert await client.request("voice.uses.set", {"use": "speak", "profile": None, **proof}) == {
+            "use": "speak", "profile": None}
         assert ctx.preferences.current.voice.uses["home:speak"] is None
-        await client.request("voice.uses.set", {"use": "speak", "profile": "door"})
+        await client.request("voice.uses.set", {"use": "speak", "profile": "door", **proof})
         assert ctx.preferences.current.voice.uses["home:speak"] == "door"
         for bad in ({"use": "tale", "profile": "door"}, {"use": "speak", "profile": "gone"}):
             with pytest.raises(ExtensionRequestError) as err:
-                await client.request("voice.uses.set", bad)
+                await client.request("voice.uses.set", {**bad, **proof})
             assert err.value.code == "invalid"
 
         # The app (a device) can't call the voice methods.

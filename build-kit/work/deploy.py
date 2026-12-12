@@ -88,9 +88,13 @@ NO_HOOK = (AICAM, DOCS)
 # Where each deploy is checked on Simone (127.0.0.1 there): the core's /status, each app's /api/health
 CORE_HEALTH = "http://127.0.0.1:18080/status"
 # /status answers only a call with the live workspace's control token (new at each start), handed to curl on its
-# standard input: never a command's argument on Simone (safety.md)
+# standard input: never a command's argument on Simone (safety.md). The token is in the core's data folder,
+# <home>/data, which Michel reads through the core's group (Ground B, phase 13); a core still under his own account
+# keeps it in his ~/.local/share/hiro until `sudo hiro service install` moves it.
+CORE_TOKEN = "workspaces/default/run/control.token"
 CORE_HEALTH_CURL = ("printf 'header = \"Authorization: Bearer %s\"\\n' "
-                    "\"$(cat ~/.local/share/hiro/workspaces/default/run/control.token 2>/dev/null)\" "
+                    f"\"$(cat /opt/hiroleague/data/{CORE_TOKEN} 2>/dev/null || cat ~/.local/share/hiro/{CORE_TOKEN} "
+                    "2>/dev/null)\" "
                     f"| curl -fsS --max-time 5 -K - {CORE_HEALTH}")
 # What runs: the core's release folder (<time>-<commit>, deploy/deploy.sh) behind this link; each app's container (named
 # as its repo, compose.yaml) runs an image labelled with its commit (the build kit's and CodeHiro's Dockerfile)
@@ -1270,6 +1274,36 @@ def show_open(out: Out, plan) -> None:
         out("\nPlans not landed, not in this deploy: " + "; ".join(held))
 
 
+def running_words(entry: dict) -> str:
+    """One piece of the live core's running work in words (as the core's own running_work.describe says it): the app,
+    or the core, what it is, its name, since when. Pure."""
+    words = f"{'the core' if entry.get('who') == 'core' else entry.get('who')}: {entry.get('what')}"
+    if entry.get("name"):
+        words += f' "{entry["name"]}"'
+    if since := entry.get("since"):
+        at = datetime.fromisoformat(str(since).replace("Z", "+00:00")).astimezone()
+        words += f", since {at.strftime('%a')} {at.strftime('%I:%M %p').lstrip('0')}"
+    return words
+
+
+def show_running(out: Out, plan: Plan) -> None:
+    """What the live core runs now (Hiro's answers, the apps' asks), which its stop waits for, then cuts at the
+    service's limit (Ground B, phase 12): said before a deploy that restarts the core. Never the deploy's outcome."""
+    import json
+
+    if "hiroleague" not in plan.deploys:
+        return
+    try:
+        got = subprocess.run([*SSH, CORE_HEALTH_CURL], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=30)
+        running = [e for e in json.loads(got.stdout).get("running_now") or [] if e.get("kind") != "job"]
+    except Exception as e:  # noqa: BLE001 - a note, never the deploy's outcome (the core is down, ssh is down)
+        out(f"\nWhat the live core runs now wasn't read: {e}")
+        return
+    out("\nRunning now on the live core: " + ("nothing." if not running else "; ".join(map(running_words, running))
+        + ". Its stop lets this finish (35 s at most), then cuts it."))
+
+
 def all_stops(plan: Plan, rels: Releasing) -> dict[str, list[str]]:
     """Why the deploy can't go: the plan's (what lacks what) and the releases'."""
     out = {r: list(w) for r, w in plan.stops.items()}
@@ -1328,6 +1362,7 @@ def cmd_deploy(a) -> None:
         out("")
         show(out, facts, plan, rels)
         show_open(out, plan)
+        show_running(out, plan)
         if stops := all_stops(plan, rels):
             out("\nThe deploy would stop here: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
         return
@@ -1347,6 +1382,7 @@ def cmd_deploy(a) -> None:
                 out("")
                 show(out, facts, plan, rels)
                 show_open(out, plan)
+                show_running(out, plan)
                 if stops := all_stops(plan, rels):
                     raise hw.Stop("nothing moved: " + "; ".join(f"{r}: {', '.join(w)}" for r, w in stops.items()))
                 if plan.empty:

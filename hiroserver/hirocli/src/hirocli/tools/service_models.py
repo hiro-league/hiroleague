@@ -19,7 +19,16 @@ class ServiceInstallResult:
     edit_secrets: str  # how to add the provider keys
     restart_command: str  # how to load them
     logs: str  # where to read what the service prints
-    data_dir: str | None = None  # Windows: the service's own data folder (HIRO_DATA_DIR)
+    data_dir: str | None = None  # the service's own data folder (HIRO_DATA_DIR), <home>/data unless named
+    # Linux and Mac (the design's phase 13): the administrators in the core's group, the installer's sudo lines, the
+    # other sudoers files that name the service (written by hand before), and a move from a person's account: where
+    # the data came from, the old folder kept, the apps that couldn't be set up again
+    admins: list[str] = field(default_factory=list)
+    sudo_lines: str | None = None
+    by_hand: list[str] = field(default_factory=list)
+    moved_from: str | None = None
+    kept_folder: str | None = None
+    apps_not_set: list[str] = field(default_factory=list)
     # The front door the install set up (the default service only: one per machine): its service, the account it runs
     # as, and the firewall rules added (Windows).
     front_door: str | None = None
@@ -62,8 +71,8 @@ class ServiceStatusResult:
     secrets_file: str | None
     install_command: str  # what to run when it is not installed
     logs: str
-    # Windows: the service's own data folder (its HIRO_DATA_DIR), whose registry holds the workspace it runs; Linux
-    # and Mac: None, the service account's own data folder.
+    # The service's own data folder (its HIRO_DATA_DIR), whose registry holds the workspace it runs; None when its
+    # definition names none.
     data_dir: str | None = None
 
 

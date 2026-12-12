@@ -16,6 +16,9 @@ function Test-Hello([string]$Want) {
     $json
     $rows = @((ConvertFrom-Json $json).installs | Where-Object { $_.key -eq 'example.hello' })
     if ($Want -eq 'gone') { return ($rows.Count -eq 0) }
+    # The service manager's own word, with its exit code (1067: a crash, and a restart due): a check that read
+    # "running": false once kept nothing to say why
+    & sc.exe queryex hiro-example-hello | Out-String
     return ($rows.Count -eq 1 -and $rows[0].version -eq $Want -and $rows[0].running -eq $true)
 }
 # What the checks read: each runs in a PowerShell of its own (steps.ps1)
@@ -226,7 +229,7 @@ Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension in
 # A standard user's terminal on the service's data: told to run as an administrator (a test account of this
 # throwaway machine, its password made here and never kept)
 Set-Group 'A standard user'
-Test-Check 'a standard user is told to be an administrator' 300 {
+Test-Check 'a standard user is told to be an administrator' 600 {
     $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
     $plain = [Guid]::NewGuid().ToString('N') + 'Aa1!'
     # New-LocalUser asks nothing: `net user /add` asks yes or no for a password past 14 characters, the answer
@@ -259,14 +262,24 @@ Test-Check 'a standard user is told to be an administrator' 300 {
     $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/d /s /c `"$userLine`"" -WorkingDirectory C:\
     Register-ScheduledTask -TaskName fresh-user -Action $action -User freshperson -Password $plain -RunLevel Limited | Out-Null
     Start-ScheduledTask -TaskName fresh-user
-    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log
-    $deadline = (Get-Date).AddSeconds(120)
+    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log.
+    # A fix (Dec 10, Windows 11): its two commands took more than the 120 s the wait gave them (30 s on Windows 10),
+    # the task was cut while running (267009) and both outputs were empty. The wait is most of the check's limit, and
+    # when each command ended goes in the log
+    $started = Get-Date
+    $deadline = $started.AddSeconds(540)
     do {
         Start-Sleep 1
         $info = Get-ScheduledTaskInfo -TaskName fresh-user
     } while (($info.LastTaskResult -eq 267011 -or (Get-ScheduledTask -TaskName fresh-user).State -ne 'Ready') -and
         (Get-Date) -lt $deadline)
-    "exit $($info.LastTaskResult)"
+    "exit $($info.LastTaskResult) after $([int]((Get-Date) - $started).TotalSeconds) s"
+    foreach ($out in $userOut, $peopleOut) {
+        $file = Get-Item $out -ErrorAction SilentlyContinue
+        if ($file) { "$out`: $($file.Length) bytes, last written $([int]($file.LastWriteTime - $started).TotalSeconds) s in" }
+        else { "$out`: none" }
+    }
+    if ((Get-ScheduledTask -TaskName fresh-user).State -eq 'Running') { Stop-ScheduledTask -TaskName fresh-user }
     Unregister-ScheduledTask -TaskName fresh-user -Confirm:$false
     $text = Get-Content $userOut -ErrorAction SilentlyContinue | Out-String
     $text

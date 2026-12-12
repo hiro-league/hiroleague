@@ -4,7 +4,9 @@ An extension never connects to another one. It asks the core, which passes the a
 connected and offers that method (``ExtensionInfo.offers``: ``knows`` and ``can_do``, each ``{"method", ...}``), and
 hands back its answer as it is (an error too). The asked extension gets the params plus who asked (``ASKED_BY``), so
 it can answer or refuse per asker. First uses: Home asks NetHiro for a person's internet use; NetHiro asks Home for the
-router's counters (Home keeps the one Home Assistant connection). Contract: hiro_channel_sdk.constants.
+router's counters (Home keeps the one Home Assistant connection). Ground B phase 11: each method is approved on its own,
+and an ask made for a person signed in to the asking app carries that person to the asked app (``FOR_PERSON``).
+Contract: hiro_channel_sdk.constants.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from hiro_channel_sdk.constants import (
 from hiro_channel_sdk.extension import ExtensionRequestError
 from hiro_commons.log import Logger
 
+from ..domain.callers import APP_FOR_PERSON
 from .ai_for_extensions import _caller_name
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
 
@@ -76,9 +79,14 @@ async def handle_extensions_ask(params: dict[str, Any], ctx: RequestContext) -> 
     extension_id, info = target
     if method not in offered_methods(info):
         raise RequestRefused(ASK_ERROR_NOT_OFFERED, f"{to} doesn't offer {method}.")
-    log.info(f"⬆️ Extension ask passed on — {asker} → {to} · {method}")
-    # Only the core names the person an ask is for: one the asking app put in never reaches the asked app.
+    # Only the core names the person an ask is for: one the asking app put in never reaches the asked app. An ask
+    # made for a person (their proof checked in app_asks.py, Ground B phase 11) carries that person, and the asked
+    # app answers by their rights there; an ask for nobody, by the asking app's approval alone.
     passed = {k: v for k, v in inner.items() if k != FOR_PERSON}
+    caller = ctx.caller
+    if caller is not None and caller.kind == APP_FOR_PERSON and caller.person_id:
+        passed[FOR_PERSON] = caller.person_id
+    log.info(f"⬆️ Extension ask passed on — {asker} → {to} · {method}", for_person=passed.get(FOR_PERSON, ""))
     try:
         return await manager.request(extension_id, method, {**passed, ASKED_BY: asker}, timeout=_timeout(params))
     except ExtensionRequestError as exc:

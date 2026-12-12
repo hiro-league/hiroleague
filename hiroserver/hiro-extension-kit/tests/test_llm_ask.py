@@ -63,7 +63,9 @@ def test_a_copys_own_profile_and_sound_and_an_apps_line_go_along(fake_ai):
     assert params["sound"] == {"b64": base64.b64encode(b"RIFFxx").decode(), "mime": "audio/wav"}
     assert "pictures" not in params
     assert "label" not in params  # asked without a label ("Other"): none for AI usage either
-    assert fake_ai.timeouts == [40 + profiles.SLACK]
+    # A fix: the ask gets the time it has left (asking.ask_core), a hair under its whole time on a fine clock (Linux);
+    # the exact comparison failed the core's deploy check on Simone.
+    assert fake_ai.timeouts == [pytest.approx(40 + profiles.SLACK, abs=1)]
 
 
 def test_a_folder_to_read_goes_along(fake_ai):

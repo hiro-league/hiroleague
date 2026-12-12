@@ -17,6 +17,7 @@ from hiro_commons.systemd_service import ServiceError
 from hirocli import cpp_runtime
 from hirocli import front_door_setup as door
 from hirocli import linux_service as ls
+from hirocli import release_install as rel
 from hirocli import windows_service as ws
 from hirocli.constants import ENV_DATA_DIR, ENV_SECRETS_FILE, ENV_SERVICE_MANAGER
 from hirocli.tools import service as service_tools
@@ -49,8 +50,8 @@ def elevated(monkeypatch, windows):
         calls.append(("release", source))
         return exe
 
-    monkeypatch.setattr(ws, "install_release", fake_release)
-    monkeypatch.setattr(ws, "copy_uv_into", lambda home: calls.append(("uv", home)))
+    monkeypatch.setattr(rel, "install_release", fake_release)
+    monkeypatch.setattr(rel, "copy_uv_into", lambda home: calls.append(("uv", home)))
 
     def fake_runtime(cache, downloads):
         calls.append(("cpp_runtime", cache, downloads))
@@ -88,7 +89,7 @@ def elevated(monkeypatch, windows):
         service_windows, "start_service",
         lambda name: calls.append(("start", name)) or w.ServiceState(name=name, installed=True, state="RUNNING"),
     )
-    monkeypatch.setattr(ws, "prune_releases", lambda lay, current: calls.append(("prune", current)) or [])
+    monkeypatch.setattr(rel, "prune_releases", lambda lay, current: calls.append(("prune", current)) or [])
     return calls
 
 
@@ -111,7 +112,7 @@ def test_layout_refuses_a_relative_folder() -> None:
 
 
 def test_spec_runs_the_server_under_winsw_with_its_own_data_and_secrets() -> None:
-    lay = ws.Layout(home=HOME, data_dir=HOME / "data")
+    lay = rel.Layout(home=HOME, data_dir=HOME / "data", system="win32")
     exe = HOME / "releases" / "r1" / "bin" / "hiro.exe"
     spec = ws.build_spec(exe=exe, lay=lay, workspace=None)
 
@@ -131,7 +132,7 @@ def test_spec_runs_the_server_under_winsw_with_its_own_data_and_secrets() -> Non
 
 
 def test_spec_for_a_named_workspace_is_a_service_of_its_own() -> None:
-    lay = ws.Layout(home=HOME, data_dir=HOME / "data")
+    lay = rel.Layout(home=HOME, data_dir=HOME / "data", system="win32")
     spec = ws.build_spec(exe=HOME / "bin" / "hiro.exe", lay=lay, workspace="home")
     assert spec.id == "hiro-home"
     assert spec.arguments[-2:] == ["--workspace", "home"]
@@ -221,23 +222,23 @@ def test_install_on_a_disk_with_no_permissions_changes_nothing(elevated, monkeyp
 
 
 def test_a_failed_release_install_leaves_no_folder(tmp_path, monkeypatch) -> None:
-    lay = ws.Layout(home=tmp_path, data_dir=tmp_path / "data")
-    monkeypatch.setattr(ws.shutil, "which", lambda name: r"C:\uv\uv.exe")
+    lay = rel.Layout(home=tmp_path, data_dir=tmp_path / "data", system="win32")
+    monkeypatch.setattr(rel.shutil, "which", lambda name: r"C:\uv\uv.exe")
 
     def fake_run(cmd, **kw):
         Path(kw["env"]["UV_TOOL_BIN_DIR"]).mkdir(parents=True)  # uv got as far as making its folder
         return subprocess.CompletedProcess(cmd, 2)
 
-    monkeypatch.setattr(ws.subprocess, "run", fake_run)
+    monkeypatch.setattr(rel.subprocess, "run", fake_run)
     with pytest.raises(ServiceError, match="uv exit code 2"):
-        ws.install_release(lay, "hiroleague==0.2.0")
+        rel.install_release(lay, "hiroleague==0.2.0")
     assert list((tmp_path / "releases").iterdir()) == []
 
 
 def test_release_install_without_uv_says_so(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(ws.shutil, "which", lambda name: None)
+    monkeypatch.setattr(rel.shutil, "which", lambda name: None)
     with pytest.raises(ServiceError, match="uv is needed"):
-        ws.install_release(ws.Layout(home=tmp_path, data_dir=tmp_path / "data"), "hiroleague==0.2.0")
+        rel.install_release(rel.Layout(home=tmp_path, data_dir=tmp_path / "data", system="win32"), "hiroleague==0.2.0")
 
 
 def test_status_reads_the_service_and_its_configuration(windows, tmp_path, monkeypatch) -> None:
@@ -247,7 +248,7 @@ def test_status_reads_the_service_and_its_configuration(windows, tmp_path, monke
     secrets.write_text("", encoding="utf-8")
     # The program is a Windows path on every system (WinSW refuses anything else); the files the status reads are real.
     exe = Path(r"C:\HiroLeague\releases\r1\bin\hiro.exe")
-    spec = ws.build_spec(exe=exe, lay=ws.Layout(home=tmp_path, data_dir=tmp_path / "data"), workspace=None)
+    spec = ws.build_spec(exe=exe, lay=rel.Layout(home=tmp_path, data_dir=tmp_path / "data", system="win32"), workspace=None)
     (service_dir / "hiro.xml").write_text(w.render_config(spec), encoding="utf-8")
     monkeypatch.setattr(
         service_windows, "service_state",
@@ -377,19 +378,19 @@ def test_a_checkout_install_rebuilds_its_packages_and_pins_its_lock(tmp_path, mo
     (root / "hirocli").mkdir()
     (root / ".venv" / "lib").mkdir(parents=True)
     (root / "uv.lock").write_text("", encoding="utf-8")
-    (root / ws.ADMIN_ASSETS).mkdir(parents=True)
-    (root / ws.ADMIN_ASSETS / "index.html").write_text("<html></html>", encoding="utf-8")
+    (root / rel.ADMIN_ASSETS).mkdir(parents=True)
+    (root / rel.ADMIN_ASSETS / "index.html").write_text("<html></html>", encoding="utf-8")
     (root / "hiroleague" / "pyproject.toml").write_text('[project]\nname = "hiroleague"\n', encoding="utf-8")
     (root / "hirocli" / "pyproject.toml").write_text('[project]\nname = "hirocli"\n', encoding="utf-8")
     (root / ".venv" / "lib" / "pyproject.toml").write_text('[project]\nname = "somebody-else"\n', encoding="utf-8")
     exported: list = []
     monkeypatch.setattr(
-        ws.subprocess, "run",
+        rel.subprocess, "run",
         lambda cmd, **kw: exported.append((cmd, kw["cwd"])) or subprocess.CompletedProcess(cmd, 0),
     )
     release = tmp_path / "releases" / "r1"
 
-    args = ws._checkout_args("uv", root / "hiroleague", release)
+    args = rel._checkout_args("uv", root / "hiroleague", release)
 
     assert args == [
         "--refresh-package", "hirocli", "--refresh-package", "hiroleague",
@@ -417,20 +418,20 @@ def _fake_uv(home_line: str):
 
 
 def test_a_release_on_a_python_in_someones_profile_is_refused(tmp_path, monkeypatch) -> None:
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
-    monkeypatch.setattr(ws.shutil, "which", lambda name: r"C:\uv\uv.exe")
-    monkeypatch.setattr(ws.subprocess, "run", _fake_uv(r"C:\Users\michel\AppData\Local\Programs\Python\Python312"))
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
+    monkeypatch.setattr(rel.shutil, "which", lambda name: r"C:\uv\uv.exe")
+    monkeypatch.setattr(rel.subprocess, "run", _fake_uv(r"C:\Users\michel\AppData\Local\Programs\Python\Python312"))
 
     with pytest.raises(ServiceError, match="could not start it"):
-        ws.install_release(lay, "hiroleague==0.2.0")
+        rel.install_release(lay, "hiroleague==0.2.0")
     assert list(lay.releases_dir.iterdir()) == []
 
 
 def test_a_release_copies_its_libraries_never_links_them_to_the_persons_uv_cache(tmp_path, monkeypatch) -> None:
     # A hard link shares its permissions with the person's cache: the service's account couldn't load
     # _pydantic_core from it, and every start failed (a clean laptop, Nov 26, 2026).
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
-    monkeypatch.setattr(ws.shutil, "which", lambda name: r"C:\uv\uv.exe")
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
+    monkeypatch.setattr(rel.shutil, "which", lambda name: r"C:\uv\uv.exe")
     fake = _fake_uv(str(lay.python_dir / "cpython-3.12.10-windows-x86_64-none"))
     envs: list[dict] = []
 
@@ -439,12 +440,12 @@ def test_a_release_copies_its_libraries_never_links_them_to_the_persons_uv_cache
             envs.append(kw["env"])
         return fake(cmd, **kw)
 
-    monkeypatch.setattr(ws.subprocess, "run", run)
-    ws.install_release(lay, "hiroleague==0.2.0")
+    monkeypatch.setattr(rel.subprocess, "run", run)
+    rel.install_release(lay, "hiroleague==0.2.0")
     assert [env.get("UV_LINK_MODE") for env in envs] == ["copy"]
 
 
-def _releases(lay: ws.Layout, *names: str) -> None:
+def _releases(lay: rel.Layout, *names: str) -> None:
     for name in names:
         (lay.releases_dir / name / "bin").mkdir(parents=True)
         (lay.releases_dir / name / "bin" / "hiro.exe").write_bytes(b"")
@@ -452,7 +453,7 @@ def _releases(lay: ws.Layout, *names: str) -> None:
 
 def test_an_install_keeps_the_newest_three_releases_and_any_a_service_runs(tmp_path) -> None:
     # The fix: every install made a new release folder (a whole Python environment) and none was ever removed
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
     _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z",
               "20261105T000000Z", "20261106T000000Z")
     # Another workspace's service still runs the oldest one
@@ -461,15 +462,15 @@ def test_an_install_keeps_the_newest_three_releases_and_any_a_service_runs(tmp_p
     (lay.service_dir / "hiro-test.xml").write_text(f"<service><executable>{other}</executable></service>",
                                                    encoding="utf-8")
 
-    gone = ws.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z")
+    gone = rel.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z")
     assert gone == ["20261103T000000Z", "20261102T000000Z"]
     assert sorted(p.name for p in lay.releases_dir.iterdir()) == [
         "20261101T000000Z", "20261104T000000Z", "20261105T000000Z", "20261106T000000Z"]
-    assert ws.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z") == []  # nothing more to remove
+    assert rel.prune_releases(lay, current=lay.releases_dir / "20261106T000000Z") == []  # nothing more to remove
 
 
 def test_a_release_with_a_file_in_use_is_kept_with_a_line(tmp_path, monkeypatch, caplog) -> None:
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
     _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z",
               "20261105T000000Z")
     real_rename = Path.rename
@@ -481,9 +482,9 @@ def test_a_release_with_a_file_in_use_is_kept_with_a_line(tmp_path, monkeypatch,
 
     monkeypatch.setattr(Path, "rename", rename)
     caplog.set_level("WARNING", logger="CLI.SERVICE")
-    assert ws.prune_releases(lay, current=lay.releases_dir / "20261105T000000Z") == ["20261102T000000Z"]
+    assert rel.prune_releases(lay, current=lay.releases_dir / "20261105T000000Z") == ["20261102T000000Z"]
     assert (lay.releases_dir / "20261101T000000Z" / "bin" / "hiro.exe").is_file()
-    assert not list(lay.releases_dir.glob(f"{ws.REMOVING}*"))
+    assert not list(lay.releases_dir.glob(f"{rel.REMOVING}*"))
     [kept] = [r for r in caplog.records if "kept" in r.getMessage()]
     assert kept.levelname == "WARNING" and "20261101T000000Z" in kept.getMessage()
 
@@ -491,21 +492,21 @@ def test_a_release_with_a_file_in_use_is_kept_with_a_line(tmp_path, monkeypatch,
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' own refusal of a folder with an open file")
 def test_a_release_in_use_on_windows_stays_whole(tmp_path) -> None:
     # A fix: rmtree deleted every file it could and left the release a running `hiro` uses half gone
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
     _releases(lay, "20261101T000000Z", "20261102T000000Z", "20261103T000000Z", "20261104T000000Z")
     old = lay.releases_dir / "20261101T000000Z"
     (old / "Lib").mkdir()
     (old / "Lib" / "site.py").write_text("x", encoding="utf-8")
     with (old / "bin" / "hiro.exe").open("rb"):  # in use, as a running hiro.exe is
-        assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
+        assert rel.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
     assert (old / "Lib" / "site.py").is_file() and (old / "bin" / "hiro.exe").is_file()
-    assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == ["20261101T000000Z"]
+    assert rel.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == ["20261101T000000Z"]
 
 
 def test_a_release_renamed_but_not_removed_goes_at_the_next_install(tmp_path) -> None:
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
-    _releases(lay, "20261104T000000Z", f"{ws.REMOVING}20261101T000000Z")
-    assert ws.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
+    _releases(lay, "20261104T000000Z", f"{rel.REMOVING}20261101T000000Z")
+    assert rel.prune_releases(lay, current=lay.releases_dir / "20261104T000000Z") == []
     assert [p.name for p in lay.releases_dir.iterdir()] == ["20261104T000000Z"]
 
 
@@ -513,27 +514,27 @@ def test_the_home_gets_its_own_uv_once(tmp_path, monkeypatch) -> None:
     person_uv = tmp_path / "person" / "uv.exe"
     person_uv.parent.mkdir()
     person_uv.write_bytes(b"uv")
-    monkeypatch.setattr(ws.shutil, "which", lambda name: str(person_uv))
+    monkeypatch.setattr(rel.shutil, "which", lambda name: str(person_uv))
 
-    ws.copy_uv_into(tmp_path / "HiroLeague")
+    rel.copy_uv_into(tmp_path / "HiroLeague", "win32")
     assert (tmp_path / "HiroLeague" / "bin" / "uv.exe").read_bytes() == b"uv"
     person_uv.write_bytes(b"newer")
-    ws.copy_uv_into(tmp_path / "HiroLeague")  # kept: every app's admin step calls it again
+    rel.copy_uv_into(tmp_path / "HiroLeague", "win32")  # kept: every app's admin step calls it again
     assert (tmp_path / "HiroLeague" / "bin" / "uv.exe").read_bytes() == b"uv"
 
 
 def test_the_home_without_uv_anywhere_says_to_install_it(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(ws.shutil, "which", lambda name: None)
+    monkeypatch.setattr(rel.shutil, "which", lambda name: None)
     with pytest.raises(ServiceError, match="install uv"):
-        ws.copy_uv_into(tmp_path / "HiroLeague")
+        rel.copy_uv_into(tmp_path / "HiroLeague", "win32")
 
 
 def test_a_release_on_the_homes_own_python_is_kept(tmp_path, monkeypatch) -> None:
-    lay = ws.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data")
-    monkeypatch.setattr(ws.shutil, "which", lambda name: r"C:\uv\uv.exe")
-    monkeypatch.setattr(ws.subprocess, "run", _fake_uv(str(lay.python_dir / "cpython-3.12.10-windows-x86_64-none")))
+    lay = rel.Layout(home=tmp_path / "HiroLeague", data_dir=tmp_path / "HiroLeague" / "data", system="win32")
+    monkeypatch.setattr(rel.shutil, "which", lambda name: r"C:\uv\uv.exe")
+    monkeypatch.setattr(rel.subprocess, "run", _fake_uv(str(lay.python_dir / "cpython-3.12.10-windows-x86_64-none")))
 
-    exe = ws.install_release(lay, "hiroleague==0.2.0")
+    exe = rel.install_release(lay, "hiroleague==0.2.0")
     assert exe.name == "hiro.exe" and exe.is_file()
 
 
@@ -543,7 +544,7 @@ def test_a_checkout_without_its_admin_pages_is_refused_with_the_build_command(tm
     (root / "uv.lock").write_text("", encoding="utf-8")
 
     with pytest.raises(ServiceError, match="admin pages aren't built") as info:
-        ws._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1")
+        rel._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1")
     assert "run package:python" in str(info.value)
     assert str(tmp_path / "hiroleague" / "admin_frontend") in str(info.value)
 
@@ -554,14 +555,14 @@ def test_from_a_checkout_the_install_defaults_to_that_checkout(monkeypatch, tmp_
     (tmp_path / "hiroleague").mkdir()
     (tmp_path / "hiroleague" / "pyproject.toml").write_text('[project]\nname = "hiroleague"\n', encoding="utf-8")
     monkeypatch.setattr(process, "find_workspace_root", lambda start=None: tmp_path)
-    assert ws.installed_package_spec() == str(tmp_path / "hiroleague")
+    assert rel.installed_package_spec() == str(tmp_path / "hiroleague")
 
 
 def test_an_installed_hiro_defaults_to_its_own_version(monkeypatch) -> None:
     from hiro_commons import process
 
     monkeypatch.setattr(process, "find_workspace_root", lambda start=None: None)
-    assert ws.installed_package_spec().startswith("hiroleague==")
+    assert rel.installed_package_spec().startswith("hiroleague==")
 
 
 @pytest.mark.parametrize("given", [".", "hiroserver", "hiroserver/hiroleague"])
@@ -572,21 +573,21 @@ def test_a_checkout_is_installed_from_its_top_folder_or_its_package(tmp_path, gi
     package.mkdir(parents=True)
     (package / "pyproject.toml").write_text('[project]\nname = "hiroleague"\n', encoding="utf-8")
 
-    assert ws.checkout_package(tmp_path / given) == package.resolve()
+    assert rel.checkout_package(tmp_path / given) == package.resolve()
 
 
 def test_a_folder_with_no_hiroleague_package_is_refused(tmp_path) -> None:
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "somebody-else"\n', encoding="utf-8")
     with pytest.raises(ServiceError, match="isn't a Hiro League checkout"):
-        ws.checkout_package(tmp_path)
+        rel.checkout_package(tmp_path)
 
 
 def _checkout_with_pages(tmp_path: Path) -> Path:
     root = tmp_path / "hiroleague" / "hiroserver"
     (root / "hiroleague").mkdir(parents=True)
     (root / "uv.lock").write_text("", encoding="utf-8")
-    (root / ws.ADMIN_ASSETS).mkdir(parents=True)
-    (root / ws.ADMIN_ASSETS / "index.html").write_text("<html></html>", encoding="utf-8")
+    (root / rel.ADMIN_ASSETS).mkdir(parents=True)
+    (root / rel.ADMIN_ASSETS / "index.html").write_text("<html></html>", encoding="utf-8")
     (tmp_path / "hiroleague" / "admin_frontend" / "src").mkdir(parents=True)
     return root
 
@@ -598,11 +599,11 @@ def test_admin_pages_older_than_their_sources_are_refused(tmp_path) -> None:
     root = _checkout_with_pages(tmp_path)
     page = tmp_path / "hiroleague" / "admin_frontend" / "src" / "page.svelte"
     page.write_text("<p></p>", encoding="utf-8")
-    built = (root / ws.ADMIN_ASSETS / "index.html").stat().st_mtime
+    built = (root / rel.ADMIN_ASSETS / "index.html").stat().st_mtime
     os.utime(page, (built + 60, built + 60))
 
     with pytest.raises(ServiceError, match="older than their sources") as info:
-        ws._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1")
+        rel._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1")
     assert "page.svelte" in str(info.value) and "run package:python" in str(info.value)
 
 
@@ -612,7 +613,7 @@ def test_admin_pages_built_after_their_sources_pass(tmp_path) -> None:
     root = _checkout_with_pages(tmp_path)
     page = tmp_path / "hiroleague" / "admin_frontend" / "src" / "page.svelte"
     page.write_text("<p></p>", encoding="utf-8")
-    built = (root / ws.ADMIN_ASSETS / "index.html").stat().st_mtime
+    built = (root / rel.ADMIN_ASSETS / "index.html").stat().st_mtime
     os.utime(page, (built - 60, built - 60))
 
-    assert ws._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1") == []
+    assert rel._checkout_args("uv", root / "hiroleague", tmp_path / "releases" / "r1") == []

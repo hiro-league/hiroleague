@@ -52,6 +52,13 @@ from ..runtime.extension_starter import key_dir
 
 log = Logger.get("EXTENSIONS.CHANNELS")
 
+
+def core_itself():
+    """The core itself as the caller of the tools a channel's install runs (Ground B phase 11)."""
+    from ..domain.callers import CORE_ITSELF, acting
+
+    return acting(CORE_ITSELF)
+
 _UV_TIMEOUT_S = 900
 _START_TIMEOUT_S = 60
 
@@ -277,11 +284,12 @@ def install(workspace_path: Path, workspace: str | None, name: str, version: str
         raise ChannelInstallRefused("installed", f"{entry.label} is installed already: upgrade it, or remove it "
                                                  "first.")
     source = install_source(entry, version)
-    ChannelInstallTool().execute(name, source.target, source.editable, packages=source.packages)
-    command = installed_channel_command(name) or entry.command
-    check_starts(command, entry.label)
-    # workspace_dir "": the program runs as uv installed it, never wrapped in `uv run` (its own environment)
-    ChannelSetupTool().execute(name, command, False, workspace, "")
+    with core_itself():  # Ground B phase 11: the core's own work names the core itself as the tools' caller
+        ChannelInstallTool().execute(name, source.target, source.editable, packages=source.packages)
+        command = installed_channel_command(name) or entry.command
+        check_starts(command, entry.label)
+        # workspace_dir "": the program runs as uv installed it, never wrapped in `uv run` (its own environment)
+        ChannelSetupTool().execute(name, command, False, workspace, "")
     done = installed_version(entry.package)
     log.info(f"✅ Channel installed — {entry.label} {done}: switched off until it is switched on", channel=name,
              source=source.target)
@@ -296,7 +304,8 @@ def upgrade(name: str, version: str = "") -> tuple[str, str]:
     entry = catalog_entry(name)
     source = upgrade_source(entry, version)
     before = installed_version(entry.package)
-    ChannelInstallTool().execute(name, source.target, source.editable, reinstall=True, packages=source.packages)
+    with core_itself():  # Ground B phase 11: the core's own work names the core itself as the tool's caller
+        ChannelInstallTool().execute(name, source.target, source.editable, reinstall=True, packages=source.packages)
     check_starts(installed_channel_command(name) or entry.command, entry.label)
     after = installed_version(entry.package)
     log.info(f"✅ Channel upgraded — {entry.label} {before} → {after}", channel=name, source=source.target)

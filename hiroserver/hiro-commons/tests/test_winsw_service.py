@@ -162,3 +162,58 @@ def test_a_start_that_really_fails_says_so(monkeypatch) -> None:
         stderr=""))
     with pytest.raises(ServiceError, match="Starting the service hiro-example-hello failed"):
         w.start_service("hiro-example-hello")
+
+
+class _Manager:
+    """The service manager as a stop sees it: the states it reads in turn (the last repeats), the sc commands it ran,
+    and a clock that moves only with the stop's sleeps."""
+
+    def __init__(self, monkeypatch, states: list[tuple[str, int]]) -> None:
+        import subprocess
+
+        self.states = list(states)
+        self.commands: list[list[str]] = []
+        self.now = 0.0
+        monkeypatch.setattr(w, "require_windows", lambda: None)
+        monkeypatch.setattr(w, "service_state", self.read)
+        monkeypatch.setattr(w.time, "sleep", self.sleep)
+        monkeypatch.setattr(w.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(w, "_run", lambda cmd, **kw: (self.commands.append(cmd),
+                                                          subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""))[1])
+
+    def read(self, name: str) -> w.ServiceState:
+        state, code = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return w.ServiceState(name=name, installed=True, state=state, exit_code=code)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_a_stopped_service_is_left_as_it_is(monkeypatch) -> None:
+    manager = _Manager(monkeypatch, [("STOPPED", 0)])
+    assert w.stop_service("hiro-example-hello").state == "STOPPED"
+    assert manager.commands == []
+    assert manager.now == 0.0
+
+
+def test_a_crash_s_restart_is_stopped_as_it_comes(monkeypatch) -> None:
+    # The fresh-install test on Windows 11 (Dec 10, 2026): Hello 0.1.3 crashes at start; the going back read it
+    # STOPPED between a crash and the restart, skipped the stop, and the service manager started 0.1.3 again
+    manager = _Manager(monkeypatch, [("STOPPED", 1067), ("STOPPED", 1067), ("START_PENDING", 0), ("RUNNING", 0),
+                                     ("STOPPED", 0)])
+    assert w.stop_service("hiro-example-hello").exit_code == 0
+    assert manager.commands == [["sc.exe", "stop", "hiro-example-hello"]]
+
+
+def test_a_crashed_service_that_stays_stopped_is_held_through_its_restart_delay(monkeypatch) -> None:
+    manager = _Manager(monkeypatch, [("STOPPED", 1067)])
+    assert w.stop_service("hiro-example-hello").state == "STOPPED"
+    assert manager.commands == []
+    assert manager.now >= w.RESTART_DELAY_S
+
+
+def test_a_service_that_keeps_coming_back_says_so(monkeypatch) -> None:
+    manager = _Manager(monkeypatch, [("STOPPED", 1067), ("START_PENDING", 0)])
+    with pytest.raises(ServiceError, match="kept starting again"):
+        w.stop_service("hiro-example-hello")
+    assert manager.commands == []

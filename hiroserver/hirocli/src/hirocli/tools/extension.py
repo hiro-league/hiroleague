@@ -37,7 +37,7 @@ from ..domain.extensions import (
     start_extension_pairing,
 )
 from ..domain.people import drop_source_rights
-from ..domain import approvals, core_version, person_tokens
+from ..domain import approvals, core_version, sign_ins
 from ..domain.site_names import list_claims, release
 from ..runtime import stories
 from ..domain.workspace import resolve_workspace
@@ -470,7 +470,8 @@ def _remove_app(workspace_path: Path, ext: PairedExtension) -> ExtensionRemoveRe
 
     if not remove_paired_extension(workspace_path, ext.extension_id):
         return ExtensionRemoveResult(removed=False, extension_id=ext.extension_id, kind=ext.kind, name=ext.name)
-    person_tokens.end_for_app(workspace_path, ext.extension_id)  # Permissions phase 8: the proofs it held end
+    # Ground B phase 11: every grant in it ends, through the one action: the proofs it held for people
+    sign_ins.end(workspace_path, extension_id=ext.extension_id)
     site_name = release(workspace_path, ext.extension_id) or ""
     rights: dict[str, list[str]] = {}
     picks: list[str] = []

@@ -30,6 +30,7 @@ from hiro_channel_sdk.constants import METHOD_AI_ASK, METHOD_AI_CHAT
 from .. import identity
 from .. import calls
 from ..errors import Busy, AppError, Unavailable, refusal
+from ..asking import CUT, ask_core, reachable
 from ..hiroleague import link
 from ..extension import ext
 from . import Detail, LLMError, core_ai, recorder
@@ -130,6 +131,8 @@ def _refused(exc: ExtensionRequestError, use: str, timeout: float) -> AppError:
     code, said = exc.code, exc.message
     if code == "not_connected":
         return Unavailable(f"Not asked: {core_ai._no_core()}")
+    if code == CUT:  # the core stopped while it answered (Ground B, phase 12): not asked again by itself
+        return LLMError(f"Not answered: {said}")
     if code == "timeout":
         return LLMError(f"HiroLeague didn't answer in {timeout:.0f} s")
     if code == "no_profile":
@@ -147,7 +150,7 @@ def _refused(exc: ExtensionRequestError, use: str, timeout: float) -> AppError:
 
 async def ask(profile_id: str | None, use: str, prompt: str, pictures: list[bytes], schema: dict,
               detail: Detail = "medium", local_only: bool = False, timeout: float | None = None, line: str = "",
-              sound: bytes | None = None, folder: str | None = None) -> Asked:
+              sound: bytes | None = None, folder: str | None = None, about: str = "") -> Asked:
     """One question, asked of the HiroLeague core (see the module's notes), about `pictures` (JPEGs, in order; none:
     words only). `profile_id`: one of the core's profiles; None: the core's profile for `use`. `local_only`: the
     picture may only go to a model on the home's own machines (a camera's privacy, vision/): the core passes over
@@ -156,17 +159,24 @@ async def ask(profile_id: str | None, use: str, prompt: str, pictures: list[byte
     line of its own, answered `Busy` instead of waiting: the id of the app that asks (apps_api.py), or CodeHiro's
     reviews. `sound`: a WAV heard with the words (the Wake
     word's check). `folder`: the folder a plan tool reads to answer, as the core's machine names it (CodeHiro's review
-    of a checkout); the core asks only within the folders its admin allows the app (ai.folders)."""
-    if not link.client.connected:  # checked first: nothing was asked, nothing to log
+    of a checkout); the core asks only within the folders its admin allows the app (ai.folders). `about`: what the ask
+    is for, in a few words (a commit, an exam's title): the core shows it while the ask runs, to whoever stops it.
+
+    While the core restarts, an ask that waits (no `line`) is asked again by itself within its time; one with a `line`
+    is `Busy` at once (asking.py)."""
+    if not reachable(link.client):  # checked first: nothing was asked, nothing to log
         raise Unavailable(f"Not asked: {core_ai._no_core()}")
     if recorder.active():
-        return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder)
+        return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder,
+                          about)
     async with recorder.recording("Other", "Asked without a label"):  # kept in Logs → LLM requests all the same
-        return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder)
+        return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder,
+                          about)
 
 
 async def _ask(profile_id: str | None, use: str, prompt: str, pictures: list[bytes], schema: dict, detail: Detail,
-               local_only: bool, timeout: float | None, line: str, sound: bytes | None, folder: str | None) -> Asked:
+               local_only: bool, timeout: float | None, line: str, sound: bytes | None, folder: str | None,
+               about: str = "") -> Asked:
     labels = recorder.labels()
     params: dict[str, Any] = {
         "use": use, "prompt": prompt, "schema": schema, "detail": detail, "local_only": local_only, "wait": not line,
@@ -177,13 +187,14 @@ async def _ask(profile_id: str | None, use: str, prompt: str, pictures: list[byt
         **({"sound": {"b64": base64.b64encode(sound).decode(), "mime": "audio/wav"}} if sound else {}),
         **({"timeout": timeout} if timeout else {}),
         **({"folder": folder} if folder else {}),
+        **({"about": about.strip()[:120]} if about.strip() else {}),
         # Phase 7b: the core's AI usage files the ask under this label (the camera, or the task).
         **({"label": label} if (label := recorder.usage_label()) else {}),
     }
     wait = (timeout or ASK_TIMEOUT) + SLACK
     started, clock = calls.start(), time.monotonic()
     try:
-        answer = await link.client.request(METHOD_AI_ASK, params, timeout=wait)
+        answer = await ask_core(link.client, METHOD_AI_ASK, params, timeout=wait, waits=not line)
     except ExtensionRequestError as exc:
         error = _refused(exc, use, wait)
         if isinstance(error, LLMError):  # the core tried (or may have): kept in the requests log as a failed try
@@ -212,7 +223,7 @@ async def chat(use: str, messages: list[dict[str, Any]], tools: list[dict[str, A
     tool, content, tool_calls?, tool_call_id?}], the `tools` the model may call [{name, description, parameters}], or a
     `schema` for a JSON answer (not both). The profile picked for `use` answers with its model and tuning; the messages
     are the whole prompt. Errors as `ask()`'s."""
-    if not link.client.connected:  # checked first: nothing was asked, nothing to log
+    if not reachable(link.client):  # checked first: nothing was asked, nothing to log
         raise Unavailable(f"Not asked: {core_ai._no_core()}")
     if recorder.active():
         return await _chat(use, messages, tools, schema, timeout, profile_id)
@@ -234,7 +245,7 @@ async def _chat(use: str, messages: list[dict[str, Any]], tools: list[dict[str, 
     wait = (timeout or ASK_TIMEOUT) + SLACK
     started, clock = calls.start(), time.monotonic()
     try:
-        answer = await link.client.request(METHOD_AI_CHAT, params, timeout=wait)
+        answer = await ask_core(link.client, METHOD_AI_CHAT, params, timeout=wait, waits=True)
     except ExtensionRequestError as exc:
         error = _refused(exc, use, wait)
         if isinstance(error, LLMError):  # the core tried (or may have): kept in the requests log as a failed try
