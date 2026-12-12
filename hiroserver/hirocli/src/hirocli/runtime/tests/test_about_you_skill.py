@@ -60,7 +60,12 @@ def test_about_you_ships_with_the_core_as_a_skill_with_a_status() -> None:
                  "You save nothing yourself"):
         assert said in skill.text
     # Written for a reply and a wake (Mind B, phase 12): it ends with the conversation, with no step to put it down
-    assert "As the conversation goes on:" in skill.text and "When to leave it:" in skill.text
+    assert "## As the conversation goes on\n" in skill.text and "## When to leave it\n" in skill.text
+    # What to learn about: groups of topics given as examples, which the rules point to
+    assert "## What to learn about\n" in skill.text and "never a full list" in skill.text
+    for group in ("The basics", "Home and family", "Work and study", "Beliefs and values", "Plans and dreams"):
+        assert f"- **{group}:**" in skill.text
+    assert skill.text.count('(see "What to learn about")') == 2
     assert "put the skill down" not in skill.text.lower() and "in use" not in skill.text
 
 
