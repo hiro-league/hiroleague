@@ -170,6 +170,7 @@ def _patch_catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                 "provider_id": "openai",
                 "display_name": "text-embedding-3-small",
                 "model_kind": "embedding",
+                "embedding_dimensions": 1536,
             },
             {
                 # Colon in the api id (gemma4:12b) exercises split-on-first-colon id handling.
@@ -543,6 +544,15 @@ def test_create_embedding_model_openai(tmp_path: Path, monkeypatch: pytest.Monke
     assert catalog_embedding_dimensions("openai:text-embedding-3-small") == 1536
 
 
+def test_each_provider_is_asked_the_size_in_its_own_words() -> None:
+    from hirocli.domain.model_factory import _embedding_size_kwargs
+
+    assert _embedding_size_kwargs("google", 3072) == {"output_dimensionality": 3072}
+    assert _embedding_size_kwargs("openai", 1536) == {"dimensions": 1536}
+    assert _embedding_size_kwargs("ollama", 768) == {"dimensions": 768}
+    assert _embedding_size_kwargs("google", None) == {}
+
+
 def test_create_embedding_model_delegates_to_init_embeddings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -571,12 +581,13 @@ def test_create_embedding_model_delegates_to_init_embeddings(
     kwargs = calls["kwargs"]
     assert isinstance(kwargs, dict)
     assert kwargs["api_key"] == "sk-test"
+    assert kwargs["dimensions"] == 1536  # the catalog's size is asked of the provider
     # A warm-keepalive http_client is injected so human-paced chat turns don't re-handshake on
     # every query embed (see _embedding_provider_kwargs); assert it's wired with our keepalive.
     http_client = kwargs["http_client"]
     assert isinstance(http_client, httpx2.Client)
     assert http_client.timeout.read == 30.0
-    assert set(kwargs) == {"api_key", "http_client"}
+    assert set(kwargs) == {"api_key", "http_client", "dimensions"}
 
 
 def test_openai_chat_model_gets_warm_keepalive_http_clients(

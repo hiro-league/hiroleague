@@ -1,6 +1,6 @@
 // The screen for watching events go through Hiro's parts, for debugging (Hiro Row 1 - Mind - Design): every event
 // reaches the event hub, passes the permission gate (pass, wait or drop), then a conversation turn or delivery. Beside
-// them: the scheduler's wake-ups and the reminder agent's looks. Here: the shape of what the screen shows (mapped from
+// them: the reminder agent's looks (the scheduler's jobs are on Background work). Here: the shape of what the screen shows (mapped from
 // the core's answers, lib/api/mind-events.ts), the filters and the counts per part. Pure: no Svelte.
 import { usd } from '$kit/format/money';
 import { count, decimal, plural } from '$kit/format/number';
@@ -10,8 +10,7 @@ import type {
   GateJudgementData,
   HeldEventData,
   HubEventData,
-  LookRoundData,
-  WakeUpData
+  LookRoundData
 } from '$lib/api/mind-events';
 
 export type PartKey = 'scheduler' | 'reminders' | 'hub' | 'gate' | 'turn' | 'delivery';
@@ -107,20 +106,6 @@ export interface HeldEvent extends HubEvent {
   reviewAt: number | null;
 }
 
-/** One wake-up in the scheduler's list. */
-export interface Wakeup {
-  id: string;
-  at: number;
-  /** How often it comes back: "Once", "Every day". */
-  repeats: string;
-  setBy: string;
-  what: string;
-  state: 'ran' | 'waiting';
-  /** What it set off, when it ran. */
-  result: string;
-  storyId: string;
-}
-
 export type LookOutcome = 'nothing_yet' | 'check_in' | 'changed' | 'over' | 'skipped' | 'left_out' | 'not_read';
 export const LOOK_OUTCOME_LABEL: Record<LookOutcome, string> = {
   nothing_yet: 'Nothing to say yet',
@@ -199,10 +184,6 @@ export function toHeldEvent(e: HeldEventData): HeldEvent {
   return { ...toHubEvent(e), heldBy: e.held_by, reviewAt: e.review_at ? ms(e.review_at) : null };
 }
 
-export function toWakeup(w: WakeUpData): Wakeup {
-  return { id: w.id, at: ms(w.at), repeats: w.repeats, setBy: w.set_by, what: w.what, state: w.state, result: w.set_off, storyId: w.story_id };
-}
-
 export function toLookRound(r: LookRoundData): LookRound {
   return {
     id: r.id,
@@ -265,11 +246,11 @@ export function filterEvents(events: HubEvent[], f: EventFilters): HubEvent[] {
 }
 
 /** The line under each part in the flow: what it did that day. */
-export function partCounts(events: HubEvent[], wakeups: Wakeup[], rounds: LookRound[]): Record<PartKey, string> {
+export function partCounts(events: HubEvent[], rounds: LookRound[]): Record<PartKey, string> {
   const by = (part: PartKey) => events.filter((e) => touches(e, part)).length;
   const verdict = (v: Verdict) => events.filter((e) => e.verdict === v).length;
   return {
-    scheduler: `${plural(wakeups.filter((w) => w.state === 'ran').length, 'wake-up')} · ${wakeups.filter((w) => w.state === 'waiting').length} waiting`,
+    scheduler: 'Its jobs: Background work',
     reminders: `${plural(by('reminders'), 'event')} sent · ${plural(rounds.length, 'look round')}`,
     hub: plural(events.length, 'event'),
     gate: `${verdict('passed')} passed · ${verdict('held')} held · ${verdict('dropped')} dropped`,

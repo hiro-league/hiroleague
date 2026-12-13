@@ -4,6 +4,8 @@ import {
   loadedWords,
   planAccountWords,
   planToolStatus,
+  planLimitWords,
+  planWorthWords,
   serverStatus,
   aiProvidersFromCatalog,
   catalogThinkingLevels,
@@ -127,8 +129,9 @@ describe('notes', () => {
 
   it('writes usage against the budget', () => {
     expect(usageLabel(profile('a'), 'api')).toBe('$0.34 of $1.00 today · 41 asks');
-    const plan = { ...profile('a'), budget: { costPerDay: null, perHour: 10, atOnce: 1 }, usage: { todayAsks: 1, todayCost: 0, thisHour: 3 } };
-    expect(usageLabel(plan, 'plan')).toBe('3 of 10 this hour · 1 ask today');
+    // A plan's day is in real dollars, at its plan's price (Ground B, phase 5); its hourly limit shows beside it
+    const plan = { ...profile('a'), budget: { costPerDay: 5, perHour: 10, atOnce: 1 }, usage: { todayAsks: 1, todayCost: 0.5, thisHour: 3 } };
+    expect(usageLabel(plan, 'plan')).toBe('$0.50 of $5.00 today · 1 ask · 3 of 10 this hour');
   });
 
   it('counts days and makes unique ids', () => {
@@ -200,8 +203,21 @@ describe('local-server and plan-tool rows', () => {
     models: [],
     models_problem: null,
     sign_in: { state: 'none' as const, link: null, code: null, takes_code: true, code_sent: false, message: null },
-    queue_note: ''
+    queue_note: '',
+    price: { price_month: 200, worth_month: 9000, month_api_value: 412, month_plan_value: 9.16 }
   };
+
+  it("says a plan profile's daily limit in plan dollars and at API prices", () => {
+    expect(planLimitWords(73, tool.price)).toBe('$73.00 of your $200.00 plan a day ≈ $3285.00 at API prices.');
+    expect(planLimitWords(null, tool.price)).toBeNull();
+    expect(planLimitWords(73, { ...tool.price, worth_month: null })).toBeNull();
+    expect(planLimitWords(73, undefined)).toBeNull();
+  });
+
+  it("says what this month's plan asks were worth", () => {
+    expect(planWorthWords(tool.price)).toBe('This month: worth $412.00 at API prices, about $9.16 of your $200.00 plan.');
+    expect(planWorthWords({ ...tool.price, price_month: null })).toContain('of your plan.');
+  });
 
   it('words a plan tool status', () => {
     expect(planToolStatus(tool)).toMatchObject({ tone: 'warn', word: 'expires soon' });

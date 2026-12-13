@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from .data_store import data_db_path, ensure_data_db
@@ -106,13 +107,15 @@ def judgement(at: datetime, verdict: Any, story_id: str = "") -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Woken:
-    """The wake-up the scheduler is running: an event sent while it runs starts with the scheduler's step."""
+    """The job the runner is running: an event sent while it runs starts with the runner's step."""
 
     part: str
     purpose: str
     due_at: datetime
     ran_at: datetime
     every_s: int = 0
+    what: str = ""
+    added_at: datetime | None = None
 
 
 _WOKEN: ContextVar[Woken | None] = ContextVar("mind_woken", default=None)
@@ -153,11 +156,12 @@ def safely(what: str, write: Callable[..., T], *args: Any, **kwargs: Any) -> T |
         return None
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_data_db(workspace_path)
-    conn = sqlite3.connect(str(data_db_path(workspace_path)))
-    conn.row_factory = sqlite3.Row
-    return conn
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 _PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at"}
@@ -276,17 +280,22 @@ def set_outcome(workspace_path: Path, sending_id: str, outcome: str) -> None:
 
 # -- wake_up_runs ---------------------------------------------------------------------------------------------------------
 
+# How a run of a job ends: its work done; a failure, tried again later; put off by its part with no failure counted;
+# cut off by a stop; and the three endings when no tries are left (kept as failed, skipped, or never given up)
+RUN_OUTCOMES = ("done", "failed", "later", "cut off", "gave up", "skipped", "keeps trying")
+
 
 def wake_up_ran(workspace_path: Path, wake: Woken, *, took_ms: int, outcome: str, words: str = "",
-                story_id: str = "") -> None:
-    """Keep one wake-up the scheduler ran: ``outcome`` is "done" or "failed", ``words`` say more (a failure's wait)."""
+                story_id: str = "", step: str = "", error: str = "") -> None:
+    """Keep one run of a job: ``outcome`` is one of :data:`RUN_OUTCOMES`, ``words`` say more (a failure's wait),
+    ``step`` is the last step the run finished and ``error`` its error's words."""
     now = utc_now()
     with _connect(workspace_path) as conn:
         conn.execute(
-            "INSERT INTO wake_up_runs (part, purpose, every_s, due_at, ran_at, took_ms, outcome, words, story_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO wake_up_runs (part, purpose, every_s, due_at, ran_at, took_ms, outcome, words, story_id, "
+            "what, added_at, step, error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (wake.part, wake.purpose, wake.every_s, stamp(wake.due_at), stamp(wake.ran_at), took_ms, outcome, words,
-             story_id),
+             story_id, wake.what, stamp(wake.added_at) if wake.added_at else "", step, error),
         )
         _prune(conn, "wake_up_runs", now)
         conn.commit()

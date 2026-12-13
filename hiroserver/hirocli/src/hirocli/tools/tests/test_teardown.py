@@ -110,3 +110,144 @@ def test_workspace_remove_takes_its_service_down_first(data_dir: Path, monkeypat
     result = WorkspaceRemoveTool().execute(workspace="work", purge=True)
     assert services.removed == ["hiro-work"] and result.teardown is not None
     assert entry.id not in load_registry().workspaces and not Path(entry.path).exists()
+
+
+# ---------------------------------------------------------------------------------- the apps the core installed
+
+
+def _installed(workspace_path: Path, home: Path, key: str = "example.hello", title: str = "Hello") -> None:
+    from hirocli.domain import installs
+
+    installs.add_install(workspace_path, key=key, kind="app", title=title, version="0.1.0", port=8190,
+                         service="hiro-example-hello", account="hiro-example-hello", home=str(home))
+
+
+class _Remover:
+    """Removes an app as the CLI's administrator step would, and says in which order things went."""
+
+    def __init__(self, services: _Services, *, refuse: str = "") -> None:
+        self.services = services
+        self.refuse = refuse
+        self.removed: list[tuple[str, bool, list[str]]] = []
+
+    def __call__(self, workspace_path: Path, workspace_id: str, app: teardown.AppTeardown) -> None:
+        if self.refuse:
+            raise teardown.AppNotRemoved(self.refuse)
+        self.removed.append((app.key, app.purge, list(self.services.removed)))
+
+
+def test_uninstall_lists_each_app_and_what_happens_to_its_data(data_dir: Path, monkeypatch) -> None:
+    entry, _ = create_workspace("home")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    _services(monkeypatch, _Services({}))
+    data = data_dir / "HiroHome" / "apps" / "example.hello" / "data"
+    [kept] = teardown.plan_uninstall(purge=False).lines()
+    assert "its app Hello (example.hello) is removed first" in kept and f"its data in {data} is kept" in kept
+    [deleted] = teardown.plan_uninstall(purge=True).lines()
+    assert f"its data in {data} is deleted" in deleted
+
+
+def test_uninstall_removes_each_app_before_the_core_and_says_where_its_data_stays(data_dir: Path, monkeypatch) -> None:
+    # The fix: uninstalling the core left every installed app behind (its service, account and sudo rule)
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    services = _services(monkeypatch, _Services({"hiro-work": str(data_dir)}))
+    remover = _Remover(services)
+    plan = teardown.carry_out(teardown.plan_uninstall(purge=False), remove_app=remover)
+    assert remover.removed == [("example.hello", False, [])]  # before the core's own service went
+    w = plan.workspaces[0]
+    data = data_dir / "HiroHome" / "apps" / "example.hello" / "data"
+    assert w.done[:2] == [f"app Hello removed, its data kept in {data}", "service hiro-work removed"]
+
+
+def test_a_purge_reads_the_apps_before_the_workspace_and_its_table_go(data_dir: Path, monkeypatch) -> None:
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    remover = _Remover(_services(monkeypatch, _Services({})))
+    plan = teardown.carry_out(teardown.plan_uninstall(purge=True), remove_app=remover)
+    assert remover.removed == [("example.hello", True, [])] and not Path(entry.path).exists()
+    assert plan.workspaces[0].done[0] == "app Hello removed, its data deleted"
+
+
+def test_an_app_not_removed_leaves_the_core_and_its_workspace_as_they_were(data_dir: Path, monkeypatch) -> None:
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    services = _services(monkeypatch, _Services({"hiro-work": str(data_dir)}))
+    plan = teardown.carry_out(teardown.plan_uninstall(purge=True),
+                              remove_app=_Remover(services, refuse="sudo was declined"))
+    assert "its app Hello wasn't removed (sudo was declined)" in (plan.workspaces[0].problem or "")
+    assert services.removed == [] and Path(entry.path).exists() and load_registry().workspaces
+    # With no way to remove it (the control port's uninstall), it is said, and nothing goes either
+    plan = teardown.carry_out(teardown.plan_uninstall(purge=True))
+    assert "`hiro uninstall`" in (plan.workspaces[0].problem or "") and Path(entry.path).exists()
+
+
+def test_apps_that_cant_be_read_leave_the_workspace_untouched(data_dir: Path, monkeypatch) -> None:
+    import sqlite3
+
+    from hirocli.domain import installs
+
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    services = _services(monkeypatch, _Services({"hiro-work": str(data_dir)}))
+
+    def unreadable(path: Path) -> list:
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(installs, "list_installs", unreadable)
+    plan = teardown.plan_uninstall(purge=True)
+    assert "its installed apps can't be read, so nothing of it is touched" in plan.lines()[0]
+    teardown.carry_out(plan, remove_app=_Remover(services))
+    assert services.removed == [] and Path(entry.path).exists()
+
+
+def test_a_purging_teardown_removes_the_apps_first_as_uninstall_does(data_dir: Path, monkeypatch) -> None:
+    # A fix: `hiro workspaces teardown <ws> --purge` deleted the installs table and left every app behind
+    from hirocli.tools.server import plan_teardown
+
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    remover = _Remover(_services(monkeypatch, _Services({})))
+    step = plan_teardown("work", purge=True)
+    data = data_dir / "HiroHome" / "apps" / "example.hello" / "data"
+    [line] = teardown.TeardownPlan(workspaces=[step]).lines()
+    assert "its app Hello (example.hello) is removed first" in line and f"its data in {data} is deleted" in line
+    teardown.carry_out_workspace(step, remove_app=remover)
+    assert remover.removed == [("example.hello", True, [])] and not Path(entry.path).exists()
+    assert step.done[0] == "app Hello removed, its data deleted"
+
+
+def test_a_teardown_that_keeps_the_workspace_keeps_its_apps(data_dir: Path, monkeypatch) -> None:
+    from hirocli.tools.server import plan_teardown
+
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    _services(monkeypatch, _Services({}))
+    assert plan_teardown("work", purge=False).apps == []
+
+
+def test_removing_a_workspace_with_purge_removes_its_apps_first(data_dir: Path, monkeypatch) -> None:
+    # A fix: `hiro workspaces remove <ws> --purge` deleted the installs table and left every app behind
+    from hirocli.tools.workspace import plan_remove, remove_planned
+
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    remover = _Remover(_services(monkeypatch, _Services({})))
+    step = plan_remove(entry, load_registry(), purge=True)
+    [line] = teardown.TeardownPlan(workspaces=[step]).lines()
+    assert "its app Hello (example.hello) is removed first" in line
+    result = remove_planned(step, remove_app=remover)
+    assert remover.removed == [("example.hello", True, [])] and result.purged and not Path(entry.path).exists()
+    assert step.done[0] == "app Hello removed, its data deleted"
+
+
+def test_the_remove_tool_alone_refuses_a_purge_while_apps_are_installed(data_dir: Path, monkeypatch) -> None:
+    # The admin and the tool have no administrator step: the workspace stays, and the words name the command
+    from hirocli.domain.workspace import WorkspaceError
+
+    entry, _ = create_workspace("work")
+    _installed(Path(entry.path), data_dir / "HiroHome")
+    _services(monkeypatch, _Services({}))
+    with pytest.raises(WorkspaceError, match="hiro workspaces teardown --purge"):
+        WorkspaceRemoveTool().execute(workspace="work", purge=True)
+    assert Path(entry.path).exists() and entry.id in load_registry().workspaces

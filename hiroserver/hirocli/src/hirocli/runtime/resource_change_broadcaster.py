@@ -78,6 +78,9 @@ class ResourceChangeBroadcaster:
         # Permissions phase 3: the chat users whose conversations changed since a resource's last hint (or None: a
         # change about no one conversation), so the hint reaches only their devices
         self._changed_users: dict[str, set[int] | None] = {}
+        # Ground B phase 11: the people a note to the apps is about (a person removed, signed out): the note carries
+        # them, so an app checks its sessions of theirs (the kit asks sign_in.held)
+        self._changed_people: dict[str, set[str]] = {}
         self._extensions: ExtensionManager | None = None
         self._debounce_tasks: dict[str, asyncio.Task[None]] = {}
 
@@ -127,6 +130,7 @@ class ResourceChangeBroadcaster:
             log.debug("Signal ignored (no resources)", signal=signal)
             return
         user_id = (payload or {}).get("user_id")
+        person_id = (payload or {}).get("person_id")
         # Per-resource emission already logs ``⬆️ Resource hints sent``; no need
         # to also log "marked dirty" between signal-received and flush.
         for resource in resources:
@@ -134,6 +138,8 @@ class ResourceChangeBroadcaster:
                 self._changed_users.setdefault(resource, set()).add(user_id)  # type: ignore[union-attr]
             else:
                 self._changed_users[resource] = None  # a change about everyone's: every device
+            if isinstance(person_id, str) and person_id:
+                self._changed_people.setdefault(resource, set()).add(person_id)
             self._schedule_emit(resource, signal)
 
     def _schedule_emit(self, resource: str, reason: str) -> None:
@@ -227,7 +233,13 @@ class ResourceChangeBroadcaster:
         if not live:
             log.debug(f"Hint skipped (no apps) — resource:{resource}", reason=reason)
             return
-        data = {"resource": resource, "reason": reason, "resource_sync_version": self._version_store.bump(resource)}
+        data: dict[str, Any] = {"resource": resource, "reason": reason,
+                                "resource_sync_version": self._version_store.bump(resource)}
+        people = sorted(self._changed_people.pop(resource, set()))
+        if people:  # whom the change is about: one person_id, or several since the last note
+            data["person_ids"] = people
+            if len(people) == 1:
+                data["person_id"] = people[0]
         told = [
             str(app.get("name") or extension_id)
             for extension_id, app in live.items()

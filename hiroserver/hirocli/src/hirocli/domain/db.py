@@ -33,15 +33,17 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
-from contextlib import asynccontextmanager
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiosqlite
-
 from hiro_commons.constants.domain import DEFAULT_ATTESTATION_EXPIRY_DAYS
 from hiro_commons.constants.storage import DB_DIR, WORKSPACE_DB_FILENAME
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .core_features import CORE_SOURCE, every_core_key
@@ -51,6 +53,8 @@ _log = logging.getLogger(__name__)
 # Per-process cache: paths for which ensure_db has already run successfully.
 # Keyed by the resolved string workspace path.
 _initialized: set[str] = set()
+_first_open_locks: dict[str, threading.Lock] = {}
+_first_open_guard = threading.Lock()
 
 # ---------------------------------------------------------------------------
 # DDL — CREATE TABLE statements for fresh databases
@@ -472,9 +476,22 @@ def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    """Add any column in _EXPECTED_COLUMNS that its table lacks (a table not made yet is skipped)."""
+    add_missing_columns(conn, _EXPECTED_COLUMNS)
+
+
+def first_open_lock(database: Path) -> threading.Lock:
+    """The lock a database's first open in this process holds (``ensure_db``, ``ensure_data_db``). A fix (Ground B):
+    two threads opening a new workspace at once both ran its setup, and data.db's bare ALTER failed on the column the
+    other had just added."""
+    with _first_open_guard:
+        return _first_open_locks.setdefault(str(database), threading.Lock())
+
+
+def add_missing_columns(conn: sqlite3.Connection, expected: Iterable[tuple[str, str, str]]) -> None:
+    """Add any (table, column, definition) in ``expected`` that its table lacks (a table not made yet is skipped):
+    workspace.db's and data.db's one way."""
     table_existing: dict[str, set[str]] = {}
-    for table, col_name, col_def in _EXPECTED_COLUMNS:
+    for table, col_name, col_def in expected:
         if table not in table_existing:
             table_existing[table] = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
         if not table_existing[table]:
@@ -680,14 +697,30 @@ def use_wal(conn: sqlite3.Connection) -> None:
         time.sleep(WAL_SWITCH_RETRY_S)
 
 
+@contextmanager
+def kept_open(*databases: Path) -> Iterator[None]:
+    """One connection to each database, open for as long as the block runs: the running core's, from its start to its
+    stop (``runtime/server_process.py``).
+
+    Every call opens its own connection and closes it. With the write-ahead log, the close of the last open connection
+    writes the log back into the database and deletes it, under a lock that stops every reader and writer. With nothing
+    else open, each call's close was that last one: on the lab's slow Windows disks those closes held data.db for
+    seconds, and a message's save failed with "database is locked" though nobody held the database (Ground B, the lab
+    run of December 10, 2026). While this connection is open no call's close is the last, and the log is written back
+    in passing, which stops nobody. It reads once, so that it holds the database open, and keeps no read open after."""
+    with ExitStack() as held:
+        for database in databases:
+            # Closed by the thread that stops the core, not the one that started it
+            conn = held.enter_context(opened(database, check_same_thread=False))
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchall()
+        yield
+
+
 def use_wal_file(path: Path) -> None:
     """``use_wal`` for a database the core opens through a library of its own (the knowledge catalog)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
-    try:
+    with opened(path) as conn:
         use_wal(conn)
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -708,13 +741,18 @@ def ensure_db(workspace_path: Path) -> None:
     key = str(workspace_path.resolve())
     if key in _initialized:
         return
+    with first_open_lock(db_path(workspace_path)):
+        if key in _initialized:
+            return
+        _set_up_workspace_db(workspace_path, key)
 
+
+def _set_up_workspace_db(workspace_path: Path, key: str) -> None:
     # Ensure the consolidated db/ folder exists before SQLite opens the file.
     db_path(workspace_path).parent.mkdir(parents=True, exist_ok=True)
 
     # isolation_level=None: each statement commits by itself, and the copy runs its own transaction.
-    conn = sqlite3.connect(str(db_path(workspace_path)), isolation_level=None)
-    try:
+    with opened(db_path(workspace_path), isolation_level=None) as conn:
         use_wal(conn)
         for ddl in _DDL:
             conn.execute(ddl)
@@ -725,8 +763,6 @@ def ensure_db(workspace_path: Path) -> None:
         filled = _fill_person_roles(conn)
         given = _give_core_to_admin_roles(conn)
         devices = _give_devices_to_owner(conn)
-    finally:
-        conn.close()
     if renewed:
         _log.info("Devices: %d paired device(s) got a fresh pass, renewed from now on each time they connect", renewed)
     if devices:

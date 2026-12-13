@@ -407,9 +407,74 @@ Test-Check 'after it' 20 {{ $true }} | Out-Null
     assert rows[0][4] == rows[2][4] == "ended at its time limit (3 s)"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_defender_is_quiet_only_after_a_whole_window_of_the_same_process_and_versions_at_low_use(tmp_path) -> None:
+    # Samples: seconds since the wait began, MsMpEng's processor seconds, its process id, its versions
+    cases = {
+        "idle a whole window": ("@(@(0,100,1,'a'), @(30,101,1,'a'), @(65,102,1,'a'))", True),
+        "busy": ("@(@(0,100,1,'a'), @(30,120,1,'a'), @(65,140,1,'a'))", False),
+        "not a whole window yet": ("@(@(0,100,1,'a'), @(30,100,1,'a'))", False),
+        "restarted inside the window (a new platform)": ("@(@(0,100,1,'a'), @(30,0,2,'a'), @(65,1,2,'a'))", False),
+        "updated inside the window": ("@(@(0,100,1,'a'), @(30,100,1,'b'), @(65,100,1,'b'))", False),
+        "busy, then idle a whole window": ("@(@(0,0,1,'a'), @(10,50,1,'a'), @(40,51,1,'a'), @(75,52,1,'a'))", True),
+        "one sample": ("@(,@(0,100,1,'a'))", False),
+    }
+    script = f"""$Results = '{tmp_path}'
+. '{fresh.HERE / "steps.ps1"}'
+function Read-Samples($rows) {{ @($rows | ForEach-Object {{ [pscustomobject]@{{ At = $_[0]; Cpu = $_[1]; Id = $_[2]; Versions = $_[3] }} }}) }}
+""" + "".join(f"'{name}=' + (Test-DefenderQuiet (Read-Samples {rows}) 60 0.1)\n" for name, (rows, _) in cases.items())
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-"], input=script,
+                         check=True, capture_output=True, text=True, timeout=60)
+    said = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    assert said == {name: str(want) for name, (_, want) in cases.items()}
+
+
 def test_the_upgrade_starts_from_the_newest_release_pypi_holds_not_the_newest_tag() -> None:
     # A deploy tags its release (v0.3.0) without publishing it to PyPI: the upgrade area installs from PyPI
     tags = ["v0.3.0", "v0.2.0", "v0.1.3"]
     assert fresh.newest_on_pypi(tags, {"0.1.3", "0.2.0"}) == "0.2.0"
     assert fresh.newest_on_pypi(tags, {"0.3.0", "0.2.0"}) == "0.3.0"
     assert fresh.newest_on_pypi(tags, set()) is None
+
+
+_NO_SS = shutil.which("ss") is None or shutil.which("curl") is None
+
+
+def _listener(code: str) -> tuple[subprocess.Popen[str], str]:
+    """A process on a free port that prints its port, then runs ``code`` with the socket ``s``."""
+    proc = subprocess.Popen([sys.executable, "-c", "import socket, sys, time; s = socket.create_server(('127.0.0.1', 0)); "  # noqa: S603
+                             f"print(s.getsockname()[1], flush=True); {code}"], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
+    port = proc.stdout.readline().strip()
+    # A listener that died at its start printed no port, and the script then took the page for the port
+    assert port.isdigit(), f"the listener didn't start (exit {proc.wait(timeout=5)})"
+    return proc, port
+
+
+def _end_wedged(port: str) -> subprocess.CompletedProcess[str]:
+    script = Path(__file__).resolve().parent / "cache-start.sh"
+    return subprocess.run(["bash", "-c", f'source "{script}"; end_wedged {port} /health proxpi'],  # noqa: S603, S607
+                          capture_output=True, text=True, timeout=60, check=True)
+
+
+@pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
+def test_a_cache_that_listens_but_doesnt_answer_is_ended() -> None:
+    # proxpi wedged after 9 days up: it listened and answered nothing, the start saw it listening, and every run failed
+    wedged, port = _listener("time.sleep(120)")
+    try:
+        assert "listens but doesn't answer" in _end_wedged(port).stderr
+        assert wedged.wait(timeout=15) is not None
+    finally:
+        wedged.kill()
+
+
+@pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
+def test_a_cache_that_answers_is_left_running() -> None:
+    # A raw string: the escapes are the listener's own. Written plain, they were real line breaks in its code, which then
+    # failed at its start (on Simone, where ss runs this test; the PC skips it)
+    answering, port = _listener(r"c, _ = s.accept(); c.recv(1024); c.sendall(b'HTTP/1.0 200 OK\r\n\r\n'); time.sleep(120)")
+    try:
+        assert _end_wedged(port).stderr == ""
+        assert answering.poll() is None
+    finally:
+        answering.kill()

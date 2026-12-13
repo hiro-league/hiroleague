@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,9 @@ from hirocli.domain.admin_sign_in import (
     session_person,
     start_session,
 )
+from hirocli.domain.db import db_path, ensure_db
 from hirocli.domain.people import (
+    DEFAULT_ROLES,
     PeopleError,
     add_person,
     add_role,
@@ -38,6 +42,24 @@ def test_owner_adult_and_kid_are_there_from_the_start(tmp_path: Path) -> None:
         ("adult", "Adult", False),
         ("kid", "Kid", False),
     ]
+
+
+def test_two_first_reads_at_once_seed_the_roles_once(tmp_path: Path) -> None:
+    # The other first read has found no roles and is inserting them, not committed yet, when this one looks
+    ensure_db(tmp_path)
+    other = sqlite3.connect(str(db_path(tmp_path)), check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    other.executemany("INSERT INTO roles (role_id, name, built_in, position, admin) VALUES (?, ?, ?, ?, ?)",
+                      [(rid, name, int(built_in), pos, int(rid == "owner"))
+                       for pos, (rid, name, built_in) in enumerate(DEFAULT_ROLES)])
+    commit = threading.Timer(0.3, other.commit)
+    commit.start()
+    try:
+        roles = list_roles(tmp_path)  # failed on roles.role_id: both inserted
+    finally:
+        commit.join()
+        other.close()
+    assert [r.role_id for r in roles] == ["owner", "adult", "kid"]
 
 
 def test_people_are_listed_by_role_then_name(tmp_path: Path) -> None:

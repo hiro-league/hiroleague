@@ -478,12 +478,22 @@ def _anthropic_thinking_kwargs(thinking: ThinkingLevel | None, spec: ModelSpec) 
 
 
 def catalog_embedding_dimensions(model_id: str) -> int:
-    """Known output dimensions for bundled catalog embedding models."""
-    return {
-        "openai:text-embedding-3-small": 1536,
-        "google:gemini-embedding-001": 768,
-        "ollama:nomic-embed-text": 512,
-    }.get(model_id, 1536)
+    """An embedding model's vector size, from the catalog (``embedding_dimensions``). ValueError for a model the
+    catalog doesn't size: a guessed size would make a store its vectors don't fit."""
+    spec = get_model_catalog().get_model(model_id)
+    if spec is None or not spec.embedding_dimensions:
+        raise ValueError(f"The catalog doesn't say the vector size of {model_id!r}")
+    return spec.embedding_dimensions
+
+
+def _embedding_size_kwargs(catalog_provider_id: str, dimensions: int | None) -> dict[str, Any]:
+    """The vector size asked of the provider, in its client's words (Google: ``output_dimensionality``; OpenAI, LM
+    Studio, Ollama: ``dimensions``). Without one, the provider's own default size comes back."""
+    if not dimensions:
+        return {}
+    if catalog_provider_id == "google":
+        return {"output_dimensionality": dimensions}
+    return {"dimensions": dimensions}
 
 
 def _embedding_init_provider(catalog_provider_id: str) -> str:
@@ -577,6 +587,8 @@ def create_embedding_model(
     # Embeddings keep model_http's fixed 30s fast timeout; only the keepalive pref applies here.
     keepalive_s, _policy = _http_settings(workspace_path)
     provider_kwargs = _embedding_provider_kwargs(pid, store=store, cat=cat, keepalive_s=keepalive_s)
+    # The catalog's size, asked of the provider: Gemini's default (3072) once met a store made for 768 (Ground B)
+    provider_kwargs.update(_embedding_size_kwargs(pid, spec.embedding_dimensions))
 
     # LM Studio is OpenAI-compatible but not a built-in init_embeddings provider key.
     if pid == "lm_studio":

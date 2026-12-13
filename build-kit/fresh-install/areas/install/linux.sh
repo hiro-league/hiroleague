@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The install area on a Linux machine (sourced by run-linux.sh, on steps.sh): uv, the core, `hiro service install`,
-# Hello's install, its own account and rights, its three upgrades and its removal, WhatsApp's install, upgrade and
+# the core's own account, its owners and sudo lines (checks.sh), Hello's install, its own account and rights, its three upgrades and its removal, WhatsApp's install, upgrade and
 # removal, the phones' channel refused, the core's LAN name, the service's own log read for problems, then what every
 # system checks once the service runs (checks.sh: the control port, changes through the core and by themselves,
 # another account, a setting kept, a part that keeps stopping). Each step has its time limit; the steps every other
@@ -27,6 +27,35 @@ core_stop() { sudo systemctl stop hiro && ! systemctl is-active hiro; }
 core_start() { sudo systemctl start hiro && core_ready; }
 export -f core_stop core_start
 
+# An install that stops keeps its logs for a look, in results/logs/install-stopped: the core's and the front door's
+# journals, and each workspace's logs folder. A fix: the lab kept no log when an install stopped.
+save_logs() {  # fails when it kept nothing (a fix: with no RESULTS it kept nothing and still passed)
+  local to="${RESULTS:?no results folder to keep the logs in}/logs/install-stopped" d dest kept=0
+  mkdir -p "$to" || return 1
+  if sudo journalctl -u hiro -u hiro-caddy --no-pager >"$to/journal-hiro-and-caddy.txt" 2>&1 \
+      && grep -qv '^-- No entries --$' "$to/journal-hiro-and-caddy.txt"; then
+    echo "the journal of hiro and hiro-caddy: $(wc -l <"$to/journal-hiro-and-caddy.txt") lines"
+    kept=$((kept + 1))
+  else
+    echo "no journal of hiro and hiro-caddy"
+  fi
+  # The core's data is its own account's: listed by root (a fix, Ground B phase 13: it was in the person's folder)
+  for d in $(sudo sh -c 'ls -d /opt/hiroleague/data/workspaces/*/logs 2>/dev/null'); do
+    dest="$to/workspace-$(basename "$(dirname "$d")")"
+    mkdir -p "$dest" && sudo cp -R "$d/." "$dest/" && sudo chown -R "$(id -un)" "$dest" && echo "kept $d" \
+      && kept=$((kept + 1))
+  done
+  echo "kept $kept"
+  [ "$kept" -gt 0 ]
+}
+export -f save_logs
+keep_logs() {  # always runs, past the gate that skips the rest of the area
+  local why="$SKIP_WHY"
+  SKIP_WHY=""
+  check "the logs kept for a look" 300 save_logs
+  SKIP_WHY="$why"
+}
+
 # Hello's own account and its folder (the design's §8: an app never in the core's group, its data shared by ACL)
 APP=hiro-example-hello
 APP_DATA=/opt/hiroleague/apps/example.hello/data
@@ -52,30 +81,32 @@ app_data_shared() {  # setgid in the app's group, and an ACL giving the core's a
   [ "$group" = "$APP" ] && [ "${mode:6:1}" = s ] && state acl "$APP_DATA" "$(id -u "$core")"
 }
 
-app_writes_refused() {  # as the app's account: no write in the core's install, its workspace, the channels, Caddy's
+app_writes_refused() {  # as the app's account: no write in the core's program, its data, workspace, channels, Caddy's
   local ws f bad=0
   ws="$(state workspace)" || return 1
-  for f in "$(uv tool dir)/hiroleague" "$ws" /opt/hiroleague/channels /opt/hiroleague/caddy; do
-    [ -d "$f" ] || { echo "no folder $f"; bad=1; continue; }
+  for f in /opt/hiroleague/releases /opt/hiroleague/data "$ws" /opt/hiroleague/channels /opt/hiroleague/caddy; do
+    sudo test -d "$f" || { echo "no folder $f"; bad=1; continue; }  # root looks: the workspace is the hiro group's
     if sudo -u "$APP" touch "$f/.lab-app-write" 2>&1; then
       echo "WROTE in $f"; rm -f "$f/.lab-app-write"; bad=1
     else
       echo "refused in $f"
     fi
   done
-  [ -s "$ws/run/control.token" ] || { echo "no control token at $ws/run"; bad=1; }
+  signed_in test -s "$ws/run/control.token" || { echo "no control token at $ws/run"; bad=1; }
   if sudo -u "$APP" cat "$ws/run/control.token" >/dev/null 2>&1; then echo "READ the control token"; bad=1; else
     echo "the control token is unreadable"; fi
   return $bad
 }
 
 both_write_app_data() {  # the core's account and the app's each make a file in the app's data and add to the other's
-  echo core >"$APP_DATA/.lab-core" &&
+  local core
+  core="$(core_account)"
+  sudo -u "$core" sh -c 'echo core >"$1/.lab-core"' sh "$APP_DATA" &&
     sudo -u "$APP" sh -c 'echo app >"$1/.lab-app" && echo app >>"$1/.lab-core"' sh "$APP_DATA" &&
-    echo core >>"$APP_DATA/.lab-app" &&
-    ls -la "$APP_DATA" && cat "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
+    sudo -u "$core" sh -c 'echo core >>"$1/.lab-app"' sh "$APP_DATA" &&
+    sudo ls -la "$APP_DATA" && sudo cat "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
   local ok=$?
-  rm -f "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
+  sudo rm -f "$APP_DATA/.lab-core" "$APP_DATA/.lab-app"
   return $ok
 }
 export -f core_account app_unit_is_its_own app_only_in_its_group app_data_shared app_writes_refused both_write_app_data
@@ -90,9 +121,12 @@ check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hirol
 check "torch is the processor-only build" 120 sh -c '"$(uv tool dir)/hiroleague/bin/python" -c "import torch, sys; sys.exit(not torch.__version__.endswith(\"+cpu\"))" && ! ls -d "$(uv tool dir)"/hiroleague/lib/python3.12/site-packages/nvidia* >/dev/null 2>&1'
 # As a person does: `hiro service install` says to run it again through sudo, with its full path
 step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"
-step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" || gate "the service didn't install"
+step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \
+  || [ -n "$SKIP_WHY" ] || { gate "the service didn't install"; keep_logs; }
 [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
 check "service still runs after 60 s" 60 sh -c 'systemctl is-active hiro && [ "$(systemctl show hiro -p NRestarts --value)" = 0 ]'
+# The core under its own account; from here `hiro` is the person's at their next sign-in (checks.sh)
+account_checks
 
 group "Hello"
 step "Hello 0.1.0 install" ok "it runs and is paired" 900 hiro extension install "$HELLO/example_hello-0.1.0-py3-none-any.whl" --approve

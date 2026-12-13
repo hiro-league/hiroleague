@@ -29,7 +29,7 @@ from hirocli.domain.extensions import KIND_CHANNEL
 from hirocli.runtime.approval_effects import after_approval
 from hirocli.tools.extension import ExtensionApprovalTool, ExtensionApproveTool
 from hirocli.tools.channel import mandatory_channel
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, api_failure
 
 log = Logger.get("ADMIN.EXTENSIONS")
@@ -148,7 +148,7 @@ def _live_manager(request: Request, workspace_path: Path | None) -> Any:
 
 
 @extensions_router.get("/extensions", response_model=ExtensionList)
-async def list_extensions(request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any:
     service = ExtensionService()
     listed = await run_in_threadpool(service.list_extensions, workspace_id)
     if not listed.ok:
@@ -227,6 +227,8 @@ class ApprovalItem(BaseModel):
     approved: bool
     waiting: bool
     understood: bool
+    to: str = ""  # Ground B phase 11: the app asked, for an ask of another app (its subject is the method)
+    method_name: str = ""  # the method's name as the asked app offers it
 
 
 class AppApproval(BaseModel):
@@ -246,7 +248,7 @@ class ApproveBody(BaseModel):
 
 
 @extensions_router.get("/extensions/{extension_id}/approval", response_model=AppApproval)
-async def get_extension_approval(extension_id: str, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def get_extension_approval(extension_id: str, workspace_id: WorkspaceIdDep) -> Any:
     """What the app asks to do on its own, what is approved and what waits."""
     try:
         result = await run_in_threadpool(ExtensionApprovalTool().execute, extension_id, workspace_id)
@@ -257,7 +259,7 @@ async def get_extension_approval(extension_id: str, workspace_id: SelectedWorksp
 
 @extensions_router.put("/extensions/{extension_id}/approval", response_model=AppApproval)
 async def approve_extension(
-    extension_id: str, body: ApproveBody, request: Request, workspace_id: SelectedWorkspaceIdDep
+    extension_id: str, body: ApproveBody, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     """The owner's yes: every required item, and the optional ones switched on. The app's LAN name is claimed and
     the app is told, when the running server serves this workspace."""
@@ -274,7 +276,7 @@ async def approve_extension(
 
 
 @extensions_router.post("/extensions/pairing-code")
-async def generate_extension_pairing_code(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def generate_extension_pairing_code(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(ExtensionService().generate_pairing_code, workspace_id)
     if not result.ok or result.data is None:
         return _api_data(result)
@@ -282,18 +284,12 @@ async def generate_extension_pairing_code(workspace_id: SelectedWorkspaceIdDep) 
 
 
 @extensions_router.post("/extensions/{extension_id}/pair-again")
-async def pair_extension_again(extension_id: str, request: Request, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def pair_extension_again(extension_id: str, request: Request, workspace_id: WorkspaceIdDep) -> Any:
     """A pairing code for one paired app that lost its key: it pairs again on its own record, keeping its rights, AI
-    picks and LAN name. Refused while the app is connected (Ground B): a code then could only hand its approvals to
-    another program."""
-    workspace_path = await run_in_threadpool(ExtensionService().workspace_path, workspace_id)
-    manager = _live_manager(request, workspace_path)
-    if manager is not None and manager.name_of(extension_id):
-        log.warning(f"⚠️ Pair again refused — {manager.name_of(extension_id)} is connected", extension_id=extension_id)
-        return api_failure(
-            f"{manager.name_of(extension_id)} is connected, so it still has its key: pair it again only once it can't connect."
-        )
-    result = await run_in_threadpool(ExtensionService().pair_again_code, extension_id, workspace_id)
+    picks and LAN name. The tool refuses it while the app is connected (Ground B)."""
+    result = await run_in_threadpool(
+        ExtensionService().pair_again_code, extension_id, workspace_id, getattr(request.app.state, "ctx", None)
+    )
     if not result.ok or result.data is None:
         return _api_data(result)
     return asdict(result.data)
@@ -301,7 +297,7 @@ async def pair_extension_again(extension_id: str, request: Request, workspace_id
 
 @extensions_router.delete("/extensions/{extension_id}", response_model=ExtensionRemoved)
 async def remove_extension(
-    extension_id: str, request: Request, workspace_id: SelectedWorkspaceIdDep
+    extension_id: str, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     """Remove one extension: an app is forgotten (it pairs again with a new code); a channel is stopped, its
     settings deleted and its program uninstalled. The mandatory channel is refused."""
@@ -339,7 +335,7 @@ async def remove_extension(
 
 
 @extensions_router.put("/extensions/address")
-async def set_extension_address(body: AddressBody, workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def set_extension_address(body: AddressBody, workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(ExtensionService().address, workspace_id, body.host)
     if not result.ok or result.data is None:
         return _api_data(result)
@@ -348,7 +344,7 @@ async def set_extension_address(body: AddressBody, workspace_id: SelectedWorkspa
 
 @extensions_router.post("/extensions/{extension_id}/info")
 async def ask_extension_info(
-    extension_id: str, request: Request, workspace_id: SelectedWorkspaceIdDep
+    extension_id: str, request: Request, workspace_id: WorkspaceIdDep
 ) -> Any:
     """The core's test call: ask a connected extension for its name and version."""
     workspace_path = await run_in_threadpool(ExtensionService().workspace_path, workspace_id)

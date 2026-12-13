@@ -37,10 +37,36 @@ def test_a_declaration_without_asks_asks_nothing_known_and_changes_nothing() -> 
 
 
 def test_what_a_declaration_asks_holds_its_address_and_its_lan_names() -> None:
-    items = approvals.asked(_info({"permission": PEOPLE_SEE}, {"permission": APPS_ASK, "to": "net"}), ["home.hiro.local:8100"])
+    items = approvals.asked(_info({"permission": PEOPLE_SEE},
+                                  {"permission": APPS_ASK, "to": "net", "methods": ["net.usage", "net.summary"]}),
+                            ["home.hiro.local:8100"])
     assert [(a.permission, a.subject) for a in items or []] == [
-        (PEOPLE_SEE, ""), (APPS_ASK, "net"), (SITE_ADDRESS, "http://home.hiro.local"), (SITE_NAME, "home.hiro.local:8100"),
+        (PEOPLE_SEE, ""), (APPS_ASK, "net.usage"), (APPS_ASK, "net.summary"), (SITE_ADDRESS, "http://home.hiro.local"),
+        (SITE_NAME, "home.hiro.local:8100"),
     ]
+    assert {a.to for a in items or [] if a.permission == APPS_ASK} == {"net"}
+
+
+def test_an_ask_of_another_app_that_names_no_method_asks_nothing() -> None:
+    """Ground B phase 11: the owner approves each method one app asks another; an ask that names none has nothing
+    to approve (the kit's contract refuses it in the app)."""
+    items = approvals.asked(_info({"permission": APPS_ASK, "to": "net"}), [])
+    assert [(a.permission, a.subject) for a in items or []] == [(SITE_ADDRESS, "http://home.hiro.local")]
+
+
+def test_an_approval_for_a_whole_app_carries_over_to_each_method_it_declares() -> None:
+    """Ground B phase 11: nothing that runs stops at the upgrade: an app approved to ask NetHiro is approved for each
+    method it now declares of NetHiro, at its first connect; an app it asked nothing of keeps nothing."""
+    approved = [ApprovedItem(permission=PEOPLE_SEE), ApprovedItem(permission=APPS_ASK, subject="net"),
+                ApprovedItem(permission=SITE_ADDRESS, subject="http://home.hiro.local")]
+    items = approvals.asked(_info({"permission": PEOPLE_SEE},
+                                  {"permission": APPS_ASK, "to": "net", "methods": ["net.usage", "net.summary"]},
+                                  {"permission": APPS_ASK, "to": "study", "methods": ["study.week"]}), [])
+    after = approvals.settled(items, approved)
+    assert _keys(after) == {(PEOPLE_SEE, ""), (APPS_ASK, "net.usage"), (APPS_ASK, "net.summary"),
+                            (SITE_ADDRESS, "http://home.hiro.local")}
+    assert [a.subject for a in approvals.waiting(items, after)] == ["study.week"]  # never approved: it waits
+    assert approvals.settled(items, after) == after  # settled once
 
 
 def test_an_app_from_before_is_approved_for_everything_until_it_declares_then_for_exactly_that() -> None:

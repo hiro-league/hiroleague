@@ -14,8 +14,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from hiro_channel_sdk.constants import EVENT_DATA_ANSWERING, MESSAGE_TYPE_MESSAGE
+from hiro_channel_sdk.constants import EVENT_DATA_ANSWERING, EVENT_DATA_KEPT, MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
+from hiro_commons.sqlite import Busy
 from hiro_commons.timestamps import utc_now
 
 from hirocli.domain.conversation_channel import _list_channels
@@ -26,19 +27,7 @@ from hirocli.runtime import inbound_pipeline, missed_messages
 from hirocli.runtime.event_hub import CONVERSATION_TURN, EventHub
 from hirocli.runtime.inbound_pipeline import InboundPipeline
 from hirocli.runtime.missed_messages import MissedMessages, notice_words, within_window
-
-
-@pytest.fixture(autouse=True)
-def quick_notice(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 0.05)  # shorten the wait for a conversation's quiet
-
-
-@pytest.fixture
-def quiet_after_a_slow_write(monkeypatch: pytest.MonkeyPatch) -> None:
-    """For a test whose misses share one notice: a quiet longer than the row's write between two misses. A fix: at
-    0.05 s, the lab's Windows 11 VM wrote the sweep's first row slower than that, and its two misses got two notices
-    (the product waits 3 s)."""
-    monkeypatch.setattr(missed_messages, "NOTICE_QUIET_S", 1.0)
+from hirocli.runtime.running_work import RunningWork
 
 
 @pytest.fixture
@@ -103,7 +92,7 @@ def _hub_to(run: Any) -> EventHub:
 
 def _receive(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> _Path:
     out = _Path(workspace.path)
-    ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
     pipeline = InboundPipeline(ctx, _hub_to(out.run), out.emit)  # type: ignore[arg-type]
 
     async def receive_all() -> None:
@@ -137,6 +126,107 @@ def test_a_message_whose_save_fails_still_gets_its_tick_and_its_turn(workspace, 
     assert out.ticks == [(0, True)] and out.turns == [None]  # the person is still answered
     errors = _inbound_lines(caplog, logging.ERROR)
     assert len(errors) == 1 and "Could not save the message" in errors[0]
+
+
+# -- a busy database never loses a message, and a failed save is answered once (the lab run of December 10, 2026) ----
+
+
+def _from_whatsapp(channel_id: int, *, msg_id: str = "wa-1") -> UnifiedMessage:
+    routing = MessageRouting(id=msg_id, channel="whatsapp", direction="inbound", sender_id="lid-1",
+                             metadata={"chat_channel_id": f"server-{channel_id}"})
+    return UnifiedMessage(message_type=MESSAGE_TYPE_MESSAGE, routing=routing,
+                          content=[ContentItem(content_type="text", body="hi")])
+
+
+def _taken_in(workspace: SimpleNamespace, *msgs: UnifiedMessage) -> tuple[list[bool], list[dict[str, Any]],
+                                                                         list[int | None]]:
+    """What the pipeline answers for each message (taken in or not), each tick's data and each turn's row."""
+    ticks: list[dict[str, Any]] = []
+    turns: list[int | None] = []
+
+    async def emit(tick: UnifiedMessage) -> None:
+        assert tick.event is not None
+        ticks.append(dict(tick.event.data))
+
+    async def run(_msg: UnifiedMessage, *, inbound_pk: int | None) -> None:
+        turns.append(inbound_pk)
+
+    ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
+    pipeline = InboundPipeline(ctx, _hub_to(run), emit)  # type: ignore[arg-type]
+
+    async def receive_all() -> list[bool]:
+        return [await pipeline.receive(msg.model_dump(mode="json")) for msg in msgs]
+
+    return asyncio.run(receive_all()), ticks, turns
+
+
+def _busy_database(*_args: Any, **_kwargs: Any) -> None:
+    raise Busy("data.db's writers' turn didn't come in 30 s")
+
+
+def _anyone_may_write(*_args: Any, **_kwargs: Any) -> None:
+    """Admission, for a case about what comes after it: the message already names its conversation."""
+
+
+def test_a_whatsapp_message_a_busy_database_kept_out_is_answered_not_kept_yet(workspace, caplog, monkeypatch) -> None:
+    # Before: dropped with no tick, so WhatsApp held it until its next sign-in to the core
+    monkeypatch.setattr(inbound_pipeline, "_admit", _busy_database)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_whatsapp(workspace.general.id))
+
+    assert taken == [False] and turns == [] and _kept(workspace.path, "wa-1") == 0
+    assert ticks == [{EVENT_DATA_ANSWERING: False, EVENT_DATA_KEPT: False}]  # its channel hands it again
+    warnings = _inbound_lines(caplog, logging.WARNING)
+    assert len(warnings) == 1 and "database was busy past its wait" in warnings[0]
+    assert "its channel hands it again" in warnings[0]
+    assert _inbound_lines(caplog, logging.ERROR) == []
+
+
+def test_a_phones_message_a_busy_database_kept_out_gets_no_tick(workspace, caplog, monkeypatch) -> None:
+    # A phone takes any tick as delivered: with none it sends the message again by itself
+    monkeypatch.setattr(inbound_pipeline, "_admit", _busy_database)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_device(workspace.general.id))
+
+    assert taken == [False] and ticks == [] and turns == []
+    warnings = _inbound_lines(caplog, logging.WARNING)
+    assert len(warnings) == 1 and "its sender sends it again" in warnings[0]
+
+
+def test_a_message_kept_out_by_another_error_is_still_dropped_as_an_error(workspace, caplog, monkeypatch) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("no such table: users")  # nothing that passes by itself
+
+    monkeypatch.setattr(inbound_pipeline, "_admit", broken)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    taken, ticks, turns = _taken_in(workspace, _from_whatsapp(workspace.general.id))
+
+    assert taken == [False] and ticks == [] and turns == []
+    errors = _inbound_lines(caplog, logging.ERROR)
+    assert len(errors) == 1 and "Could not tell who wrote the message" in errors[0]
+
+
+def test_a_whatsapp_message_whose_save_fails_is_answered_once(workspace, caplog, monkeypatch) -> None:
+    # Before: its tick said "not kept" and its turn ran anyway; WhatsApp handed it again and a second turn ran
+    saves: list[str] = []
+
+    async def fails_the_first_time(workspace_path: Path, msg: UnifiedMessage) -> int:
+        saves.append(msg.routing.id)
+        if len(saves) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return await persist_inbound(workspace_path, msg)
+
+    monkeypatch.setattr(inbound_pipeline, "_admit", _anyone_may_write)
+    monkeypatch.setattr(inbound_pipeline, "persist_inbound", fails_the_first_time)
+    caplog.set_level(logging.DEBUG, logger="INBOUND")
+    message = _from_whatsapp(workspace.general.id)
+    taken, ticks, turns = _taken_in(workspace, message, message)  # the second is the copy WhatsApp hands again
+
+    assert taken == [False, True] and _kept(workspace.path, "wa-1") == 1
+    assert [tick[EVENT_DATA_KEPT] for tick in ticks] == [False, True]
+    assert len(turns) == 1 and isinstance(turns[0], int)  # one answer, for the copy that is kept
+    errors = _inbound_lines(caplog, logging.ERROR)
+    assert len(errors) == 1 and "Could not save the message — its channel hands it again" in errors[0]
 
 
 def test_a_resent_message_is_kept_and_answered_once(workspace, caplog) -> None:
@@ -187,7 +277,7 @@ class _Agent:
     def __init__(self, workspace: SimpleNamespace, *, ready: bool = True) -> None:
         self.sent: list[UnifiedMessage] = []
         self.ran: list[str] = []
-        ctx = SimpleNamespace(workspace_path=workspace.path, preferences=None, stop_event=asyncio.Event(),
+        ctx = SimpleNamespace(workspace_path=workspace.path, preferences=None, stop_event=asyncio.Event(), running_work=RunningWork(),
                               device_names=SimpleNamespace(resolve=lambda d: d))
         self.manager = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=None, enqueue_outbound=self._send))
         self.manager._graph = object()
@@ -205,16 +295,19 @@ class _Agent:
         await self.manager.handle(msg, inbound_pk=await persist_inbound(self.manager._ctx.workspace_path, msg))
 
 
-async def _quiet() -> None:
-    """Until each conversation's notice has gone out: its wait for quiet, then its row and its frame. A fix: a fixed
-    sleep ended first on a slow machine (the lab's Windows 10 VM), and `asyncio.run` cancelled the notice unsent."""
-    notices = [t for t in asyncio.all_tasks() if t.get_name().startswith("missed-notice-")]
-    if notices:
-        await asyncio.wait_for(asyncio.gather(*notices), timeout=30)
+async def _quiet(missed: MissedMessages) -> None:
+    """Each conversation's notice job run, as the runner runs it once its misses have been quiet (Ground B phase 10:
+    the job table holds the gathering, not a task in memory)."""
+    from hirocli.domain import wake_ups
+    from hirocli.runtime.scheduler import JobRun
+
+    path = Path(missed._ctx.workspace_path)
+    for job in wake_ups.of_part(path, missed_messages.PART):
+        await missed.run_job(JobRun(path, job))
+        wake_ups.remove(path, missed_messages.PART, job.purpose)
 
 
-def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog,
-                                                                          quiet_after_a_slow_write) -> None:
+def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspace, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT.MISSED")
     agent = _Agent(workspace)
     held = utc_now() - timedelta(hours=3)
@@ -224,7 +317,7 @@ def test_old_messages_are_not_run_and_their_conversation_gets_one_notice(workspa
         await agent.handle(_from_device(workspace.general.id, msg_id="old-1", sent=held))
         await agent.handle(_from_device(workspace.general.id, msg_id="old-2", sent=held + timedelta(minutes=40)))
         await agent.handle(_from_device(workspace.general.id, msg_id="new-1"))
-        await _quiet()
+        await _quiet(agent.manager.missed)
 
     asyncio.run(scenario())
 
@@ -260,7 +353,7 @@ def test_a_message_hiro_isnt_ready_for_within_its_window_is_reported(workspace, 
 
     async def scenario() -> None:
         await agent.handle(msg)
-        await _quiet()
+        await _quiet(agent.manager.missed)
 
     asyncio.run(scenario())
     assert agent.ran == []
@@ -271,7 +364,7 @@ def test_a_message_hiro_isnt_ready_for_within_its_window_is_reported(workspace, 
 # -- the start's sweep -----------------------------------------------------------------------------------------------
 
 
-def test_the_start_reports_what_the_last_stop_left_unanswered(workspace, quiet_after_a_slow_write) -> None:
+def test_the_start_reports_what_the_last_stop_left_unanswered(workspace) -> None:
     async def scenario() -> list[UnifiedMessage]:
         path = workspace.path
         received = await persist_inbound(path, _from_device(workspace.general.id, msg_id="waiting"))
@@ -293,8 +386,9 @@ def test_the_start_reports_what_the_last_stop_left_unanswered(workspace, quiet_a
             sent.append(msg)
 
         ctx = SimpleNamespace(workspace_path=path, device_names=SimpleNamespace(resolve=lambda d: d))
-        await MissedMessages(ctx, send).sweep(started)  # type: ignore[arg-type]
-        await _quiet()
+        missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+        await missed.sweep(started)
+        await _quiet(missed)
         return sent
 
     sent = asyncio.run(scenario())
@@ -316,10 +410,11 @@ def test_the_sweep_leaves_turns_older_than_its_lookback(workspace) -> None:
         async def send(msg: UnifiedMessage) -> None:
             sent.append(msg)
 
-        ctx = SimpleNamespace(workspace_path=workspace.path, device_names=SimpleNamespace(resolve=lambda d: d))
+        ctx = SimpleNamespace(workspace_path=workspace.path, running_work=RunningWork(), device_names=SimpleNamespace(resolve=lambda d: d))
         later = utc_now() + missed_messages.SWEEP_LOOKBACK + timedelta(hours=1)
-        await MissedMessages(ctx, send).sweep(later)  # type: ignore[arg-type]
-        await _quiet()
+        missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+        await missed.sweep(later)
+        await _quiet(missed)
         return sent
 
     assert asyncio.run(scenario()) == []
@@ -350,6 +445,37 @@ async def test_a_message_hiro_told_it_cant_answer_is_not_reported_as_missed_late
         sent.append(m)
 
     ctx = SimpleNamespace(workspace_path=tmp_path, device_names=SimpleNamespace(resolve=lambda d: d))
-    await MissedMessages(ctx, send).sweep(utc_now() + timedelta(seconds=1))  # type: ignore[arg-type]
-    await _quiet()
+    missed = MissedMessages(ctx, send)  # type: ignore[arg-type]
+    await missed.sweep(utc_now() + timedelta(seconds=1))
+    await _quiet(missed)
     assert sent == []
+
+
+def test_a_burst_of_misses_is_one_notice_job_that_a_stop_keeps(workspace) -> None:
+    # Ground B phase 10: the gathering is a job, due a few seconds after the last miss; a stop before it went kept
+    # nothing before (a task in memory), now the next start sends it, by its own id, never twice
+    from hirocli.domain import wake_ups
+
+    agent = _Agent(workspace)
+    held = utc_now() - timedelta(hours=3)
+
+    async def scenario() -> None:
+        for i in range(3):
+            await agent.handle(_from_device(workspace.general.id, msg_id=f"old-{i}", sent=held + timedelta(minutes=i)))
+
+    asyncio.run(scenario())
+    [job] = wake_ups.of_part(workspace.path, missed_messages.PART)
+    assert len(job.data["sent"]) == 3 and job.at > utc_now()  # one notice, after the burst is quiet
+    assert agent.sent == []  # nothing went before its time
+
+    again = _Agent(workspace)  # the next start's core
+
+    async def start() -> None:
+        from hirocli.runtime.scheduler import JobRun
+
+        run = JobRun(workspace.path, job)
+        await again.manager.missed.run_job(run)
+        await again.manager.missed.run_job(run)  # tried again after a failure: not said twice
+
+    asyncio.run(start())
+    assert len(again.sent) == 1 and again.sent[0].content[0].body.startswith("I missed 3 messages")

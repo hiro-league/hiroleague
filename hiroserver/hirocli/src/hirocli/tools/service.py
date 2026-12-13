@@ -61,9 +61,6 @@ class ServiceInstallTool(Tool):
         "(systemd, a Windows service or a Mac LaunchDaemon; needs root or an administrator)"
     )
     params = {
-        "user": ToolParam(
-            str, "Linux and Mac: the account the service runs as (default: the one installing it)", required=False,
-        ),
         "workspace": _WORKSPACE,
         "home": ToolParam(
             str, "Windows: the folder for the program and its Python (default: %ProgramData%\\HiroLeague)",
@@ -81,7 +78,6 @@ class ServiceInstallTool(Tool):
 
     def execute(
         self,
-        user: str | None = None,
         workspace: str | None = None,
         home: str | None = None,
         data_dir: str | None = None,
@@ -91,7 +87,7 @@ class ServiceInstallTool(Tool):
         # Checked before anything is installed or an admin is asked: the service's first start sets its workspace up
         # with it (ENV_CORE_NAME)
         name = check_core_name(core_name) if core_name and core_name.strip() else None
-        return system_module().install(user=user, workspace=workspace, home=home, data_dir=data_dir, source=source,
+        return system_module().install(workspace=workspace, home=home, data_dir=data_dir, source=source,
                                        core_name=name)
 
 

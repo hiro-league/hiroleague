@@ -39,6 +39,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             // Profiles), replacing the default chat / TTS models and the default tuning profile.
             { kind: 'aiProfile', path: 'llm.chat_profile' },
             { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
+            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
+            { kind: 'number', path: 'llm.stt_max_cost_day' },
             { kind: 'aiProfile', path: 'llm.vision_profile' },
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.
@@ -57,6 +59,19 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'llm.max_retries' }
           ]
         }
+      ]
+    },
+    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
+    // the logs folder may grow (the oldest days go first past it)
+    {
+      kind: 'card',
+      id: 'logs',
+      title: 'Logs',
+      bodyId: 'preferences-section-logs',
+      collapsible: true,
+      body: [
+        { kind: 'toggle', path: 'logs.keep_conversation_text' },
+        { kind: 'number', path: 'logs.folder_limit_mb' }
       ]
     },
     // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.
@@ -118,7 +133,7 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       kind: 'card',
       id: 'channels',
       title: 'Channels',
-      description: "How a channel's program that stopped on its own is started again, and how long a reply's hand-over may take.",
+      description: "How a channel's program that stopped or hung is started again, when a part or the core counts as hung, and how long a reply's hand-over may take.",
       bodyId: 'preferences-section-channels',
       collapsible: true,
       body: [
@@ -130,7 +145,10 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'channels.slow_restart_first_s' },
             { kind: 'number', path: 'channels.slow_restart_longest_s' },
             { kind: 'number', path: 'channels.restarts_before_giving_up' },
-            { kind: 'number', path: 'channels.send_time_limit_s' }
+            { kind: 'number', path: 'channels.send_time_limit_s' },
+            // Ground B, phase 12: when a part that answers nothing counts as hung, and the core itself
+            { kind: 'number', path: 'channels.silent_after_s' },
+            { kind: 'number', path: 'channels.core_stuck_after_min' }
           ]
         }
       ]

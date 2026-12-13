@@ -479,3 +479,15 @@ def test_the_admin_steps_folder_lets_the_person_read_what_an_administrator_write
             assert folder.stat().st_uid == os.getuid() and folder.parent == Path(tempfile.gettempdir())
     finally:
         folder.rmdir()
+
+
+def test_the_install_sheet_asks_each_method_of_another_app_on_its_own() -> None:
+    # Ground B phase 11: an ask of another app is approved per method, at install as on the Extensions page
+    from hiro_channel_sdk.approvals import APPS_ASK
+
+    from hirocli.domain.install_consent import sheet
+
+    asks = (AppAsk(permission=APPS_ASK, to="net", methods=["net.usage", "net.summary"], required=False, why="Figures"),
+            AppAsk(permission=APPS_ASK, to="net", why="Names no method: left out"))
+    items = [a for a in sheet(manifest(asks=asks), "hiro.local", 7300) if a.permission == APPS_ASK]
+    assert [(a.subject, a.to, a.required) for a in items] == [("net.usage", "net", False), ("net.summary", "net", False)]

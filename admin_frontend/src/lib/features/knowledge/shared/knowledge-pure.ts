@@ -66,14 +66,9 @@ export type KnowledgeBrowseFilterKey = (typeof KNOWLEDGE_BROWSE_FILTER_KEYS)[num
 export const KNOWLEDGE_CHUNK_PAGE_SIZE = 100;
 export const KNOWLEDGE_CHUNK_FETCH_SIZE = KNOWLEDGE_CHUNK_PAGE_SIZE + 1;
 
-export function selectedWorkspaceId(): string {
-  return typeof localStorage === 'undefined'
-    ? 'default'
-    : (localStorage.getItem(PREF_KEYS.selectedWorkspace) ?? 'default');
-}
-
+/** The Add tab's last folder: one per admin, since each admin is its own core's (Ground B, phase 12). */
 export function folderStorageKey(): string {
-  return `${PREF_KEYS.knowledgeLastFolderPrefix}.${selectedWorkspaceId()}`;
+  return PREF_KEYS.knowledgeLastFolder;
 }
 
 /** Last folder path for the Add tab (per workspace); empty string when unset. */

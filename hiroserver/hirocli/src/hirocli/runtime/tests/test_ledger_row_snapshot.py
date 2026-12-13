@@ -121,7 +121,7 @@ async def _capture_rows(
     if state_over:
         state.update(state_over)
     await run_graph(compiled, state)
-    return rows_to_fixture(read_graph_log_rows(tmp_path / "logs" / "graph.log"))
+    return rows_to_fixture(read_graph_log_rows(tmp_path / "logs"))
 
 
 @pytest.mark.asyncio

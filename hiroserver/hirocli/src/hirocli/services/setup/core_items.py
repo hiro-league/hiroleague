@@ -146,6 +146,14 @@ def _memory_ready(prefs: WorkspacePreferences) -> bool:
     return prefs.memory.enabled and resolve_graphiti_embedder_model(prefs) is not None
 
 
+def _voice_ready(ctx: Context) -> bool:
+    """Hiro speaks: a voice is picked for its replies, and the key of its provider (Google's) is set. A picked voice
+    alone isn't: with no key, no reply is ever spoken."""
+    voice = load_preferences(ctx.path).voice
+    profile = voice.profiles.get(voice.hiro_profile or "")
+    return profile is not None and CredentialStore(ctx.path, ctx.workspace_id).is_configured(profile.model.partition(":")[0])
+
+
 def _models(kind: str) -> list[SetupChoice]:
     """Each key provider's models for `kind` (chat, stt, embedding), as the catalog lists them with none deprecated, each
     going with its provider and the catalog's recommended one first and marked: the person sees what is picked for
@@ -312,8 +320,7 @@ ITEMS: tuple[CoreItem, ...] = (
     _on_a_page("family", "Your family", GROUP_FAMILY, "/people", lambda ctx: len(list_people(ctx.path)) > 1),
     _on_a_page("phone", "The phone app", GROUP_REACH, "/devices", lambda ctx: bool(load_approved_devices(ctx.path))),
     _on_a_page("whatsapp", "WhatsApp", GROUP_REACH, "/extensions", _whatsapp_on),
-    _on_a_page("voice", "Spoken replies", GROUP_HEAR, "/catalog?tab=voices",
-               lambda ctx: load_preferences(ctx.path).voice.hiro_profile is not None),
+    _on_a_page("voice", "Spoken replies", GROUP_HEAR, "/catalog?tab=voices", lambda ctx: _voice_ready(ctx)),
     CoreItem("name", _read_name),
 )
 _BY_ID = {item.id: item for item in ITEMS}

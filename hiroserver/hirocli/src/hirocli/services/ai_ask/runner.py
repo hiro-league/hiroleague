@@ -5,7 +5,7 @@
 - picks the profile: the one given (a copy's own pick), else ``ai.uses["<extension>:<use>"]``;
   neither → ``no_profile``;
 - walks profile → fallback → … (at most AI_MAX_FALLBACKS after the first, never a loop) and moves
-  on when a profile is over its limit (``max_cost_day`` for API models, ``max_per_hour`` for plan
+  on when a profile is over its limit (``max_cost_day``, a plan's calls at its plan's price; ``max_per_hour`` for plan
   and local models), its provider fails or times out, it can't take what was sent (pictures,
   sound), or ``local_only`` rules it out (a camera's pictures may stay in the home);
 - a plan profile already answering ``at_once`` asks, with ``wait`` false (an app's line), answers
@@ -205,7 +205,7 @@ class AskRunner:
             if profile is None:
                 walk.skip(current, None, "a profile that no longer exists", label=current)
                 break
-            answer = await self._ask_profile(request, current, profile, store, walk, prefs.ai.local_servers)
+            answer = await self._ask_profile(request, current, profile, store, walk, prefs)
             if answer is not None:
                 return answer
             current = profile.fallback
@@ -232,10 +232,11 @@ class AskRunner:
         profile: AiProfile,
         store: CredentialStore | None,
         walk: _Walk,
-        local_settings: dict[str, LocalServerSettings],
+        prefs: WorkspacePreferences,
     ) -> AskAnswer | None:
         """This profile's answer, or None after noting why the walk moves on."""
         label = profile.label
+        local_settings = prefs.ai.local_servers
         try:
             target = resolve_target(self._workspace_path, profile.model, store=store)
         except ValueError as exc:
@@ -257,7 +258,11 @@ class AskRunner:
             except Exception as exc:  # a limit we can't read must not stop the ask; it's logged
                 log.error(f"❌ AI usage unreadable — {label}", error=str(exc), exc_info=True)
                 seen_usage = None
-            why = usage.why_limited(profile, target.kind, seen_usage) if seen_usage is not None else None
+            why = (
+                usage.why_limited(profile, target.kind, seen_usage, plan_ratio=prefs.ai.plan_ratio(profile.model))
+                if seen_usage is not None
+                else None
+            )
             if why:
                 walk.limited = True
                 walk.skip(pid, target, why, label=label)

@@ -23,6 +23,7 @@ from hirocli.domain.conversation_channel import resolve_default_channel
 from hirocli.domain.message_store import list_messages
 from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime.request_handler import RequestRefused
+from hirocli.runtime.tests.send_lines import Taking, with_send_lines
 from hirocli.runtime.whatsapp_for_extensions import (
     handle_whatsapp_check,
     handle_whatsapp_send,
@@ -32,7 +33,7 @@ from hirocli.runtime.whatsapp_for_extensions import (
 OWNER = "201001234569"
 
 
-class FakeChannels:
+class FakeChannels(Taking):
     def __init__(self, error: ChannelCallError | None = None, connected: bool = True) -> None:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.error = error
@@ -69,6 +70,8 @@ def _ctx(workspace: Path, channels: FakeChannels | None, agent: FakeAgent | None
         extension_manager=channels,
         channel_status={},
     )
+    if channels is not None:
+        with_send_lines(server_ctx, channels)
     msg = SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home"))
     return SimpleNamespace(server_ctx=server_ctx, msg=msg, workspace_path=workspace)
 

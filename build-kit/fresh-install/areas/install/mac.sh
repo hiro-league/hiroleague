@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The install area on the Mac (sourced by run-mac.sh, on steps.sh), in two parts with a restart of the Mac between
 # them ($PART):
-#   path      uv, the core, `hiro service install` (a LaunchDaemon), Hello's install, its three upgrades and its
+#   path      uv, the core, `hiro service install` (a LaunchDaemon), the core's own account (checks.sh), Hello's install, its three upgrades and its
 #             removal, WhatsApp's install, upgrade and removal, the phones' channel refused, the core's LAN name, the
 #             logs read for problems, what every system checks once the service runs (checks.sh); then it asks for
 #             the restart
@@ -54,6 +54,37 @@ core_stop() {
 }
 core_start() { sudo launchctl kickstart "system/$LABEL" && core_ready; }
 export -f core_stop core_start
+
+# An install that stops keeps its logs for a look, in results/logs/install-stopped: the service's log folder (what the
+# server prints before its own log file is open), the front door's, and each workspace's logs folder. A fix: the lab
+# kept no log when an install stopped.
+save_logs() {  # fails when it kept nothing (a fix: a step that kept nothing passed)
+  local to="${RESULTS:?no results folder to keep the logs in}/logs/install-stopped" d dest kept=0
+  mkdir -p "$to" || return 1
+  # The core's data is its own account's, in the Hiro home: listed by root (a fix, Ground B phase 13: it was in the
+  # person's Library)
+  local found=("$HOME_DIR/logs" "$HOME_DIR/caddy/logs")
+  while IFS= read -r d; do found+=("$d"); done < <(sudo sh -c 'ls -d "$1"/data/workspaces/*/logs 2>/dev/null' sh "$HOME_DIR")
+  for d in "${found[@]}"; do
+    sudo test -d "$d" || { echo "none at $d"; continue; }
+    case "$d" in
+      "$HOME_DIR/logs") dest="$to/service" ;;
+      "$HOME_DIR/caddy/logs") dest="$to/caddy" ;;
+      *) dest="$to/workspace-$(basename "$(dirname "$d")")" ;;
+    esac
+    mkdir -p "$dest" && sudo cp -R "$d/." "$dest/" && sudo chown -R "$(id -un)" "$dest" && echo "kept $d" \
+      && kept=$((kept + 1))
+  done
+  echo "kept $kept"
+  [ "$kept" -gt 0 ]
+}
+export -f save_logs
+keep_logs() {  # always runs, past the gate that skips the rest of the area
+  local why="$SKIP_WHY"
+  SKIP_WHY=""
+  check "the logs kept for a look" 300 save_logs
+  SKIP_WHY="$why"
+}
 # shellcheck source=checks.sh
 . "$BUNDLE/areas/install/checks.sh"
 
@@ -73,9 +104,12 @@ if [ "$PART" = path ]; then
   check "the core says its packages' version" 60 sh -c '[ "$("$(uv tool dir)/hiroleague/bin/python" -c "import hirocli; print(hirocli.__version__)")" = "$CORE_VERSION" ]'
   # As a person does: `hiro service install` says to run it again through sudo, with its full path
   step "service install (asks for sudo)" fails "needs root" 300 hiro service install --name "$NAME"
-  step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" || gate "the service didn't install"
+  step "service install" ok "" 900 sudo "$(command -v hiro)" service install --name "$NAME" \
+    || [ -n "$SKIP_WHY" ] || { gate "the service didn't install"; keep_logs; }
   [ -n "$SKIP_WHY" ] || sleep 60  # a service that fails at start restarts in this time
   check "service still runs after 60 s" 60 service_runs_once
+  # The core under its own account; from here `hiro` is the person's at their next sign-in (checks.sh)
+  account_checks
 
   group "Hello"
   step "Hello 0.1.0 install" ok "it runs and is paired" 900 hiro extension install "$HELLO/example_hello-0.1.0-py3-none-any.whl" --approve

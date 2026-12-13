@@ -4,6 +4,7 @@
   without tools; it never goes silent.
 - A turn still without its reply at its time limit (``chat.turn_time_limit_s``) is stopped: the person is told, and
   the conversation's saved history stays whole for the next turn. The time stops counting once the reply is out.
+- A turn whose AI profile reaches its limit between rounds is stopped: the person reads which limit (Ground B).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
 from hirocli.runtime.agent_graph.events import GRAPH_REPLY_COMPLETED, GRAPH_RUN_COMPLETED, GRAPH_RUN_FAILED
 from hirocli.runtime.agent_graph.nodes.llm import LAST_ANSWER_FALLBACK
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
+from hirocli.services.ai_ask.gate import GateLimitReached
 from hirocli.runtime.tests.graph_fakes import (
     FakeMemory,
     echo_tool,
@@ -39,6 +41,7 @@ from hirocli.runtime.tests.graph_fakes import (
     make_inbound_envelope,
     run_graph,
 )
+from hirocli.runtime.running_work import RunningWork
 from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text, ai_tool_call
 
 
@@ -205,7 +208,8 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     prefs.chat.max_tool_rounds = 5
     subscriber = FakeSubscriber()
     ctx = SimpleNamespace(
-        workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda device_id: device_id)
+        workspace_path=tmp_path, running_work=RunningWork(), preferences=None,
+        device_names=SimpleNamespace(resolve=lambda device_id: device_id),
     )
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=subscriber, enqueue_outbound=_dropped))
     mgr._graph = graph
@@ -267,6 +271,37 @@ async def test_a_turn_that_hangs_ends_at_the_time_limit_and_its_history_stays_wh
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["next turn's reply"]
 
 
+class LimitedAfterOneRound(ScriptedChatModel):
+    """A model whose AI profile reaches its limit after its first round: the gate refuses the next one."""
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> Any:
+        rounds = self.__dict__.setdefault("rounds", [])
+        rounds.append(1)
+        if len(rounds) > 1:
+            raise GateLimitReached("The AI limit is used — Main: its $1 for today is used (again after midnight)",
+                                   "Main: its $1 for today is used (again after midnight)")
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_profile_reaches_its_limit_between_rounds_stops_with_the_limits_words(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="AGENT")
+    model = LimitedAfterOneRound(responses=[ai_tool_call("echo_tool", {"text": "lights"}), ai_text("never")])
+    compiled, _, graph = _build(tmp_path, model)
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=30)
+    monkeypatch.setattr(am, "tools_offered", lambda *a: ["echo_tool"])
+
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+
+    words = "I can't answer right now: my AI limit is used (Main: its $1 for today is used (again after midnight))."
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == [words]
+    assert subscriber.payloads(GRAPH_RUN_FAILED)[-1]["code"] == "ai_limit"
+    line = _lines(caplog, "AGENT", "Turn stopped at the AI limit")
+    assert len(line) == 1 and line[0].levelno == logging.WARNING
+
+
 @pytest.mark.asyncio
 async def test_the_time_limit_stops_counting_once_the_reply_is_out(tmp_path: Path, monkeypatch, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT")
@@ -302,7 +337,10 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     monkeypatch.setattr("hirocli.services.voice.engine.synthesize", _voice_never_ends)
     compiled, _, graph = _build(tmp_path, ScriptedChatModel(responses=[ai_text("hello"), ai_text("again")]), tools=(),
                                 checkpointer=InMemorySaver())
-    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=0.4)
+    # The lab's slow Windows 10 machine took longer than 0.4 s to reach the text reply, and the time limit's notice
+    # came where "hello" was expected: the limit leaves the reply room, and the voice's wait is its share of it
+    time_limit_s = 3.0
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
     asks_voice = _inbound("hi")
     asks_voice.routing.metadata["request_voice_reply"] = True
 
@@ -314,7 +352,7 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     assert not subscriber.payloads(GRAPH_RUN_FAILED)
     assert [p["reply_id"] for p in subscriber.payloads(GRAPH_RUN_COMPLETED)] == [
         subscriber.payloads(GRAPH_REPLY_COMPLETED)[0]["reply_id"]]
-    assert took < 0.4 * (1 + am.AFTER_REPLY_SHARE) + 1.0  # the voice's hour never held the conversation
+    assert took < time_limit_s * (1 + am.AFTER_REPLY_SHARE) + 1.0  # the voice's hour never held the conversation
     line = _lines(caplog, "AGENT", "Voice reply dropped at the after-reply limit")
     assert len(line) == 1 and line[0].levelno == logging.WARNING
     assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
@@ -426,7 +464,7 @@ async def test_a_turn_cut_during_a_tool_call_leaves_the_next_turn_whole(tmp_path
 
 def test_a_reply_late_inside_the_limit_writes_a_warning(tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT")
-    ctx = SimpleNamespace(workspace_path=tmp_path, preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
+    ctx = SimpleNamespace(workspace_path=tmp_path, running_work=RunningWork(), preferences=None, device_names=SimpleNamespace(resolve=lambda d: d))
     mgr = am.AgentManager(ctx, SimpleNamespace(graph_subscriber=FakeSubscriber(), enqueue_outbound=_dropped))
     limit_ms = 120_000
     mgr._warn_if_slow(_inbound(), "Owner", int(limit_ms * am.SLOW_REPLY_SHARE) - 1, 120)

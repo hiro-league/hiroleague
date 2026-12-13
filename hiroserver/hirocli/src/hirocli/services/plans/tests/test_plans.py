@@ -1,7 +1,7 @@
 """Phase 7a Part B: plan tools — parsers, the strict schema, lines, sign-in and an ask against fake tools.
 
 The fake tools are small Python scripts standing in for ``claude`` / ``codex`` (``cli.command`` is pointed at
-them), and the fake npm one standing in for ``npm install`` (``updates.npm_command`` is pointed at it), so
+them), and the fake npm one standing in for ``npm install`` (``updates.npm_commands`` is pointed at it), so
 nothing here needs Node, npm, the real tools or a plan.
 """
 
@@ -81,17 +81,17 @@ from pathlib import Path
 here = Path(__file__).parent
 gives = json.loads((here / "npm.json").read_text("utf-8"))
 prefix = Path(sys.argv[sys.argv.index("--prefix") + 1])
+package = sys.argv[sys.argv.index("--prefix") + 2]
 modules = prefix / "node_modules" if os.name == "nt" else prefix / "lib" / "node_modules"
-shutil.rmtree(modules, ignore_errors=True)
+shutil.rmtree(modules / package, ignore_errors=True)
 (here / "npm-running").touch()
 while (here / "npm-hold").exists():
     time.sleep(0.02)
 if gives.get("fail"):
     print("npm error network", file=sys.stderr)
     sys.exit(1)
-for package, version in gives["versions"].items():
-    (modules / package).mkdir(parents=True)
-    (modules / package / "package.json").write_text(json.dumps({"version": version}), "utf-8")
+(modules / package).mkdir(parents=True)
+(modules / package / "package.json").write_text(json.dumps({"version": gives["versions"][package]}), "utf-8")
 '''
 
 
@@ -101,7 +101,12 @@ def fake_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     npm = tmp_path / "npm"
     npm.mkdir()
     (npm / "npm.py").write_text(FAKE_NPM, encoding="utf-8")
-    monkeypatch.setattr(updates, "npm_command", lambda folder: [sys.executable, str(npm / "npm.py"), "--prefix", str(folder)])
+    monkeypatch.setattr(updates, "npm_commands", lambda folder: [
+        [sys.executable, str(npm / "npm.py"), "--prefix", str(folder), k.package] for k in (CLAUDE, CODEX)])
+    # The registry's latest versions are what the fake npm's next run installs
+    packages = {k.package: k.id for k in (CLAUDE, CODEX)}
+    monkeypatch.setattr(updates, "latest_versions", lambda env: {
+        packages[p]: v for p, v in json.loads((npm / "npm.json").read_text("utf-8"))["versions"].items()})
     return npm
 
 
@@ -150,9 +155,22 @@ def test_parsers_read_what_the_tools_print() -> None:
     assert (seen.link, seen.code) == ("https://auth.openai.com/device", "WXYZ-9876")
     blocked = CODEX.signin_text("Enable device code authorization in ChatGPT Security settings first")
     assert blocked.blocked
-    a = CODEX.answered(0, '{"seen": null, "n": 1}', "model: gpt-6.1-sol\ntokens used\n 1,234\n", "x",
+    # codex exec --json: one event a line (the Codex docs' own example lines, the answer as --output-schema asks)
+    events = "\n".join(json.dumps(e) for e in (
+        {"type": "thread.started", "thread_id": "0199a213"},
+        {"type": "turn.started"},
+        {"type": "item.completed", "item": {"id": "item_0", "type": "reasoning", "text": "thinking"}},
+        {"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": '{"seen": null, "n": 1}'}},
+        {"type": "turn.completed", "usage": {"input_tokens": 24763, "cached_input_tokens": 24448, "output_tokens": 122,
+                                             "reasoning_output_tokens": 0}},
+    ))
+    a = CODEX.answered(0, events, "", "gpt-6.1-sol",
                        {"type": "object", "properties": {"seen": {"type": "boolean"}, "n": {"type": "integer"}}, "required": ["n"]})
-    assert json.loads(a.text) == {"n": 1} and a.tokens_total == 1234 and a.model == "gpt-6.1-sol"
+    assert json.loads(a.text) == {"n": 1} and a.model == "gpt-6.1-sol"
+    assert (a.tokens_in, a.tokens_out, a.tokens_total) == (24763, 122, 24885)
+    assert (a.cache_fresh, a.cache_read) == (315, 24448)  # the API-price estimate prices the cached input as cached
+    with pytest.raises(kinds.AnswerUnreadable, match="usage limit reached"):
+        CODEX.answered(1, json.dumps({"type": "turn.failed", "error": {"message": "usage limit reached"}}), "", "x", None)
     with pytest.raises(kinds.AnswerUnreadable):
         CODEX.answered(1, "", "error: not signed in", "x", None)
 
@@ -166,18 +184,19 @@ def test_strict_closes_every_object_and_opens_the_answer_again() -> None:
     assert json.loads(strict.opened('{"a": "x", "b": null}', schema)) == {"a": "x"}
 
 
-def test_updates_run_once_a_night_after_four() -> None:
+def test_updates_run_once_a_week_from_four() -> None:
     now = datetime(2026, 11, 8, 5, 0).astimezone()
     assert updates.due(None, now)
-    assert updates.due(now - timedelta(days=1), now)
-    assert not updates.due(now.replace(hour=4, minute=30), now)
-    assert updates.next_run(now.replace(hour=3)).hour == 4
-    assert updates.next_run(now).day == 9
+    assert not updates.due(now - timedelta(days=1), now)
+    assert not updates.due(now - timedelta(days=6), now)  # its week ends tomorrow at 4 AM
+    assert updates.due(now - timedelta(days=7), now)  # a week ago at 5 AM: due from 4 AM today
+    assert updates.next_run(now - timedelta(days=1), now) == now.replace(day=14, hour=4)
+    assert updates.next_run(None, now) == now
 
 
-def test_the_nightly_update_only_runs_where_plan_tools_are_used(tmp_path: Path) -> None:
-    assert updates.updater.nightly_due(tmp_path, uses_plans=False) is False
-    assert updates.updater.nightly_due(tmp_path, uses_plans=True) is True  # missing tools: install
+def test_the_weekly_update_only_runs_where_plan_tools_are_used(tmp_path: Path) -> None:
+    assert updates.updater.update_due(tmp_path, uses_plans=False) is False
+    assert updates.updater.update_due(tmp_path, uses_plans=True) is True  # missing tools: install
 
 
 def test_a_line_runs_at_once_waiting_asks_queue_and_an_apps_ask_is_busy() -> None:
@@ -322,6 +341,17 @@ def test_the_environment_keeps_nothing_of_the_cores(tmp_path: Path, monkeypatch:
     assert "GOOGLE_API_KEY" not in env and env["CODEX_HOME"].endswith("codex") and env["DISABLE_AUTOUPDATER"] == "1"
 
 
+def test_only_a_tool_that_needs_its_install_script_runs_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Ground B, phase 5: the tools install without their scripts. Claude Code's placeholder program needs its own.
+    monkeypatch.setattr(updates, "_npm", lambda: "npm")
+
+    commands = {cmd[-1]: cmd for cmd in updates.npm_commands(Path("tools-new"))}
+
+    assert set(commands) == {f"{CLAUDE.package}@latest", f"{CODEX.package}@latest"}
+    assert "--ignore-scripts" in commands[f"{CODEX.package}@latest"]
+    assert "--ignore-scripts" not in commands[f"{CLAUDE.package}@latest"]
+
+
 def test_an_update_installs_beside_the_tools_and_takes_their_place(fake_npm: Path, tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     _npm_gives(fake_npm, "1.0.0", "2.0.0")
@@ -332,6 +362,30 @@ def test_an_update_installs_beside_the_tools_and_takes_their_place(fake_npm: Pat
     second = updates.updater.update(ws, background=False)
     assert second.ok and second.message == "Claude Code 1.0.0 → 1.0.1; Codex 2.0.0 (no change)"
     assert [p.name for p in cli.plans_dir(ws).iterdir()] == ["tools"]  # nothing left beside the tools
+
+
+def test_an_update_installs_nothing_when_the_registry_has_nothing_newer(fake_npm: Path, tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    again = updates.updater.update(ws, background=False)
+    assert again.ok and again.message == "Claude Code 1.0.0 (no change); Codex 2.0.0 (no change)"
+    assert not (fake_npm / "npm-running").exists()  # npm install never ran
+
+
+def test_a_registry_that_cant_be_read_installs_nothing(fake_npm: Path, tmp_path: Path, monkeypatch) -> None:
+    ws = tmp_path / "ws"
+    _npm_gives(fake_npm, "1.0.0", "2.0.0")
+    updates.updater.update(ws, background=False)
+
+    def unreadable(env: dict[str, str]) -> dict[str, str]:
+        raise updates.RegistryUnreadable("npm couldn't read Claude Code's latest version (exit code 1): ENOTFOUND")
+
+    monkeypatch.setattr(updates, "latest_versions", unreadable)
+    failed = updates.updater.update(ws, background=False)
+    assert failed.ok is False and "ENOTFOUND" in failed.message
+    assert failed.versions == {"claude_code": "1.0.0", "codex": "2.0.0"}
 
 
 def test_the_tools_stay_in_place_while_npm_runs(fake_npm: Path, tmp_path: Path) -> None:

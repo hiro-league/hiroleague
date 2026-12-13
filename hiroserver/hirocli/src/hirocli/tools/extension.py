@@ -37,7 +37,7 @@ from ..domain.extensions import (
     start_extension_pairing,
 )
 from ..domain.people import drop_source_rights
-from ..domain import approvals, core_version, person_tokens
+from ..domain import approvals, core_version, sign_ins
 from ..domain.site_names import list_claims, release
 from ..runtime import stories
 from ..domain.workspace import resolve_workspace
@@ -55,6 +55,20 @@ log = Logger.get("EXTENSIONS")
 def _resolve_path(workspace: str | None) -> Path:
     entry, _ = resolve_workspace(workspace)
     return Path(entry.path)
+
+
+def live_extension_manager(runtime: Any, workspace_path: Path) -> Any:
+    """The running ExtensionManager when it serves this workspace, else None. ``runtime`` is what the server's
+    ``/invoke`` attaches (it holds the server as ``comm_manager.ctx``) or the server itself (an admin route's)."""
+    server = runtime if hasattr(runtime, "extension_manager") else getattr(getattr(runtime, "comm_manager", None), "ctx", None)
+    manager = getattr(server, "extension_manager", None)
+    if manager is None:
+        return None
+    try:
+        same = Path(server.workspace_path).resolve() == workspace_path.resolve()
+    except (OSError, TypeError):
+        same = False
+    return manager if same else None
 
 
 def extension_address(config: Config) -> str:
@@ -155,6 +169,8 @@ class ExtensionAddTool(Tool):
 
 class ExtensionPairAgainTool(Tool):
     surfaces = frozenset({"cli", "http"})
+    # The live connections tell whether the app still has its key
+    runtime = True
     name = "extension_pair_again"
     description = (
         "Generate a pairing code for one paired app that lost its key: it pairs again keeping its rights, AI picks "
@@ -165,6 +181,9 @@ class ExtensionPairAgainTool(Tool):
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
+
     def execute(self, extension_id: str, workspace: str | None = None) -> ExtensionAddResult:
         workspace_path = _resolve_path(workspace)
         ext = get_paired_extension(workspace_path, extension_id)
@@ -172,6 +191,15 @@ class ExtensionPairAgainTool(Tool):
             raise ValueError("That extension isn't in the list any more.")
         if ext.kind != KIND_APP:
             raise ValueError(f"{ext.name} is a channel: the core pairs it by itself when it starts it.")
+        # Refused while the app is connected (Ground B): a code then could only hand its approvals to another program.
+        # Here, not in the admin route, so `hiro extension pair-again` and the control port meet it too. With no core
+        # running the command runs this itself, and no app can be connected.
+        manager = live_extension_manager(getattr(self, "_runtime", None), workspace_path)
+        if manager is not None and manager.name_of(ext.extension_id):
+            log.warning(f"⚠️ Pair again refused — {ext.name} is connected", extension_id=ext.extension_id)
+            raise ValueError(
+                f"{ext.name} is connected, so it still has its key: pair it again only once it can't connect."
+            )
         config = load_config(workspace_path)
         session = start_extension_pairing(
             workspace_path,
@@ -442,7 +470,8 @@ def _remove_app(workspace_path: Path, ext: PairedExtension) -> ExtensionRemoveRe
 
     if not remove_paired_extension(workspace_path, ext.extension_id):
         return ExtensionRemoveResult(removed=False, extension_id=ext.extension_id, kind=ext.kind, name=ext.name)
-    person_tokens.end_for_app(workspace_path, ext.extension_id)  # Permissions phase 8: the proofs it held end
+    # Ground B phase 11: every grant in it ends, through the one action: the proofs it held for people
+    sign_ins.end(workspace_path, extension_id=ext.extension_id)
     site_name = release(workspace_path, ext.extension_id) or ""
     rights: dict[str, list[str]] = {}
     picks: list[str] = []

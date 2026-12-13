@@ -47,6 +47,7 @@ import {
 import { listCatalogModels, type CatalogModelRow, type CatalogProviderRow } from '$lib/api/catalog';
 import type { AiProfile as AiProfilePrefs } from '$lib/api/generated/preferences.generated';
 import { patchPreferences } from '$lib/api/preferences';
+import { DAILY_LIMIT_DEFAULT } from '$lib/catalog/daily-limit';
 import type { Notify } from '$kit/ui/toast.svelte';
 import {
   jobFromRow,
@@ -99,7 +100,7 @@ function blankProfile(id: string): AiProfile {
     maxTokens: null,
     context: null,
     instructions: '',
-    budget: { costPerDay: 1, perHour: null, atOnce: 1 },
+    budget: { costPerDay: DAILY_LIMIT_DEFAULT, perHour: null, atOnce: 1 },
     fallbackId: null,
     usage: { todayAsks: 0, todayCost: 0, thisHour: 0 },
     preset: null,
@@ -400,13 +401,9 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     draft.thinking = thinkingFor(model, draft.thinking);
     if (temperatureNote(provider, draft.thinking)) draft.temperature = null;
     draft.context = kind === 'local' ? (draft.context ?? 8192) : null;
-    if (kind === 'api') {
-      draft.budget.costPerDay = draft.budget.costPerDay ?? 1;
-      draft.budget.perHour = null;
-    } else {
-      draft.budget.perHour = draft.budget.perHour ?? 30;
-      draft.budget.costPerDay = null;
-    }
+    // Every profile has a daily limit; asks an hour is for plan tools and local models (Ground B, phase 5)
+    draft.budget.costPerDay = draft.budget.costPerDay ?? DAILY_LIMIT_DEFAULT;
+    draft.budget.perHour = kind === 'api' ? null : (draft.budget.perHour ?? 30);
   }
 
   async function saveProfile() {

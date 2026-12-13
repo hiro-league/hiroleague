@@ -8,6 +8,7 @@ import '../../application/gateway/gateway_notifier.dart';
 import '../experiments/dot_matrix/dot_matrix_game.dart';
 import 'chat_app_bar.dart';
 import 'widgets/pair_again_banner.dart';
+import 'widgets/update_app_banner.dart';
 import 'widgets/input_bar/message_input_bar.dart';
 import 'widgets/message_list.dart';
 
@@ -56,6 +57,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       body: Column(
         children: [
           const PairAgainBanner(),
+          const UpdateAppBanner(),
           // --- Dot matrix panel: collapsible ---
           AnimatedSize(
             duration: const Duration(milliseconds: 300),

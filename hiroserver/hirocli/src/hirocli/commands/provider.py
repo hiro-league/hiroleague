@@ -14,7 +14,7 @@ from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
 from ..domain.available_models import AvailableModelsService
-from ..domain.credential_store import CredentialStore
+from ..domain.credential_store import CredentialStore, EnvKeysRefused
 from ..domain.model_catalog import Provider, get_model_catalog
 from ..domain.onboarding_defaults import (
     DefaultSuggestion,
@@ -269,6 +269,11 @@ def interactive_credential_provisioning(
     session_order: list[str] = []
 
     discovered = discovered_env_keys_rows()
+    try:
+        store.refuse_env_import()
+    except EnvKeysRefused as refused:  # a test environment with fake AI: keys are typed here, not imported
+        console.print(f"[yellow]{refused}[/yellow]")
+        discovered = []
     if discovered and Confirm.ask(
         "Would you like to import API keys from your environment?",
         default=True,
@@ -434,6 +439,7 @@ def register(provider_app: typer.Typer, console: Console) -> None:
             console.print(f"[green]Removed[/green] provider [bold]{provider_id}[/bold].")
         else:
             console.print(f"[yellow]No entry for[/yellow] {provider_id!r}.")
+            raise typer.Exit(1)  # nothing removed: a script must see it failed (a fix: it exited 0)
 
     @provider_app.command("list")
     def provider_list(
@@ -504,10 +510,15 @@ def register(provider_app: typer.Typer, console: Console) -> None:
             from ..tools.provider import ProviderAddApiKeyTool
 
             before_ids = {p.provider_id for p in store.list_configured()}
+            try:
+                detected = store.detected_env_keys()
+            except EnvKeysRefused as refused:  # a test environment with fake AI never takes the terminal's keys
+                console.print(f"[red]{refused}[/red]")
+                raise typer.Exit(1) from refused
             n = 0
             # Found in this terminal's environment, stored by the running core when one runs (its keyring, its
             # account: a service core reads its own), else here.
-            for provider_id, env_name, key, account_id in store.detected_env_keys():
+            for provider_id, env_name, key, account_id in detected:
                 try:
                     run_tool(ProviderAddApiKeyTool(), provider_id=provider_id, api_key=key, account_id=account_id,
                              workspace=entry.id)

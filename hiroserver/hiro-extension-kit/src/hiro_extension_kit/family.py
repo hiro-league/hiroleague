@@ -333,9 +333,24 @@ async def sync() -> list[str]:
     return said
 
 
+async def follow_people() -> None:
+    """What the link runs when the people may have changed (the core's note, a connect, the slow round): the copy
+    read again, then the app's sessions checked against the proofs the core still holds (auth/held.py, Ground B
+    phase 11). One failing never skips the other; each is logged, and the next note, connect or round tries again."""
+    from .auth import held
+
+    for what, step in (("reading HiroLeague's family list", sync),
+                       ("checking the app's sessions with HiroLeague", held.drop_ended)):
+        try:
+            await step()
+        except Exception as exc:  # the follower would log it too, but then the second step would be skipped
+            failed(log, f"Family: {what}", exc)
+
+
 class FamilySync(Worker):
     """Keeps the copy of the core's family list: the link reads it again when the core says it changed, when it
-    connects, and in its slow round (follow.py). With the core away, the last copy stays."""
+    connects, and in its slow round (follow.py), and checks the app's sessions after each read. With the core away,
+    the last copy stays."""
 
     name = "family"
 
@@ -344,7 +359,7 @@ class FamilySync(Worker):
         self._unfollow: Callable[[], None] | None = None
 
     def on_start(self) -> None:
-        self._unfollow = link.follow(RESOURCE_PEOPLE, sync)
+        self._unfollow = link.follow(RESOURCE_PEOPLE, follow_people)
 
     def on_stop(self) -> None:
         if self._unfollow:

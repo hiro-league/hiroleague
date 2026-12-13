@@ -1,5 +1,6 @@
-"""The Events page's reads (Hiro Row 1 - Mind A): one tool each for the events of a day, what the gate holds now, the
-wake-ups of a day and the reminder agent's look rounds of a day. The reads are ``domain/mind_events.py``'s.
+"""The Events page's reads (Hiro Row 1 - Mind A): one tool each for the events of a day, what the gate holds now and
+the reminder agent's look rounds of a day. The reads are ``domain/mind_events.py``'s. (The scheduler's jobs are the
+Background work page's, ``tools/jobs.py``.)
 
 For debugging Hiro's parts: the admin's Events page reads them. Not Hiro's tools (``available_to_hiro`` stays
 "never").
@@ -40,13 +41,6 @@ class MindHeldResult:
 
 
 @dataclass
-class MindWakeUpsResult:
-    day: str = ""
-    # The earliest first: what ran that day, then (today) what still waits
-    wake_ups: list[dict[str, Any]] = field(default_factory=list)
-
-
-@dataclass
 class MindLooksResult:
     day: str = ""
     # Newest first: each round of next looks, with what came of each reminder
@@ -80,23 +74,6 @@ class MindHeldTool(Tool):
         from ..domain import mind_events
 
         return MindHeldResult(held=mind_events.held_now(_resolve(workspace, workspace_path)))
-
-
-class MindWakeUpsTool(Tool):
-    name = "mind_wake_ups"
-    description = (
-        "The scheduler's wake-ups on one day: what ran (when, for what, set by which part, what it set off) and, "
-        "today, what still waits"
-    )
-    params = {"day": _DAY, "workspace": _WORKSPACE}
-
-    def execute(self, day: str | None = None, workspace: str | None = None, *,
-                workspace_path: Path | None = None) -> MindWakeUpsResult:
-        from ..domain import mind_events
-
-        picked = mind_events.parse_day(day)
-        return MindWakeUpsResult(day=picked.isoformat(),
-                                 wake_ups=mind_events.wake_ups_of_day(_resolve(workspace, workspace_path), picked))
 
 
 class MindLooksTool(Tool):

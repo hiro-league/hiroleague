@@ -12,6 +12,16 @@ from hirocli.tools.memory import MemoryClearTool, MemoryListTool
 from hirocli.tools.registry import RuntimeContext
 
 
+@pytest.fixture(autouse=True)
+def _owner_at_this_machine():
+    """These calls stand for the control port and the hiro command, which name the owner at this machine (Ground B
+    phase 11: a call that names nobody is refused)."""
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):
+        yield
+
+
 class FakeCommManager:
     def __init__(self, workspace_path: Path, memory_service: Any) -> None:
         self.ctx = SimpleNamespace(

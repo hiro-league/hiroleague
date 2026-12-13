@@ -2,6 +2,338 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.26 · build 28 - Fri, Dec 11, 2026, 3:25 AM
+
+### Core
+
+#### Added
+
+- The admin's Background work page shows "Running now" above the jobs: each of Hiro's answers, each app's AI ask and each voice in progress, with who runs it and since when.
+- The Restart dialog lists what the core runs now. With work running it offers "Wait and restart" or "Restart now".
+- `hiro stop`, `hiro restart` and `hiro upgrade` take `--wait` and `--now`. At a terminal, with work running, they show it and ask which.
+- A channel or the gateway that stops answering is started again by itself, after 60 seconds by default. A core whose main loop is stuck is started again under its service, after 10 minutes by default. Both times are settings on Preferences › General, in the Channels card. On Linux run `sudo hiro service install` once, so the service also restarts a core that froze completely.
+- The password dialog has "Sign them out of their other browsers and apps", ticked by default.
+- The Permissions list names each method an app may ask of another app, each with its own switch. An approval given for the whole app carries over to its methods.
+
+#### Changed
+
+- A stop or a restart waits for the running work to finish, and refuses new long work meanwhile; under the service it waits 35 seconds at most. A message that arrives during a stop is reported as missed at the next start.
+- The core's parts stop one after the other, Hiro and the chat first and the control port last. A part that doesn't stop in its time is named, and the rest stop all the same.
+- Removing a person ends their admin sessions, their app sign-ins and their phones at once. Removing a phone ends that phone. Removing an app ends the sign-ins made through it.
+- An app that asks another app for a person signed in is answered by that person's rights in the asked app.
+- The `hiro` command and the control port act as the owner at this machine, and every other way in is held to its person's rights by one check.
+- A `hiro -W <workspace>` command writes its log in that workspace's folder.
+- The deploy's list says what the live core runs before it restarts it.
+
+#### Removed
+
+- The admin's workspace picker is gone: an admin acts on its own core's workspace only. Open the other workspace's own admin to change it; starting or stopping another workspace's core stays, for the owner.
+
+#### Fixed
+
+- A core no longer writes into another workspace's data when a command or a terminal names a different workspace: it refuses, in words.
+- `hiro stop` and `hiro restart` no longer cut an AI review or a memory save 10 seconds after asking.
+- The runner, the AI background work and the metrics start again by themselves when they end on an error.
+
+#### Security
+
+- A call that names no caller is refused, instead of running as the owner.
+- A new password signs the person out of their other browsers and of the apps, unless the box is cleared.
+
+### Backend kit
+
+#### Added
+
+- `ask(APPS_ASK, ..., methods=[...])` declares an ask of another app per method, and `required=False` lets the app run without it. `link.ask(..., signed_in=<proof>)` asks for the person signed in; the asked app's handler gets them as `_for_person`.
+- `sign_in.held`: after each family update the kit asks the core which of its sessions' proofs still hold, and signs out the rest.
+- An AI ask may carry `about` (a commit, an exam's title): the core shows it in its Running now list.
+
+#### Changed
+
+- AI asks, AI chats, voices and search are asked again by themselves while the core restarts or is away, within the ask's own time; past it they raise Busy. An ask cut while the core answered raises "stopped while it answered" and is never sent twice.
+- The fake core for tests is "never welcomed" unless a test says so.
+
+### Channel SDK
+
+#### Added
+
+- `AppAsk` has `methods`.
+- A request that fails on a dropped link says whether it was sent, and the client says whether the core welcomed it.
+
+## Hiro League 0.3.25 · build 27 - Fri, Dec 11, 2026, 3:14 AM [FAILED]
+
+### Core
+
+#### Added
+
+- The admin's Background work page shows "Running now" above the jobs: each of Hiro's answers, each app's AI ask and each voice in progress, with who runs it and since when.
+- The Restart dialog lists what the core runs now. With work running it offers "Wait and restart" or "Restart now".
+- `hiro stop`, `hiro restart` and `hiro upgrade` take `--wait` and `--now`. At a terminal, with work running, they show it and ask which.
+- A channel or the gateway that stops answering is started again by itself, after 60 seconds by default. A core whose main loop is stuck is started again under its service, after 10 minutes by default. Both times are settings on Preferences › General, in the Channels card. On Linux run `sudo hiro service install` once, so the service also restarts a core that froze completely.
+- The password dialog has "Sign them out of their other browsers and apps", ticked by default.
+- The Permissions list names each method an app may ask of another app, each with its own switch. An approval given for the whole app carries over to its methods.
+
+#### Changed
+
+- A stop or a restart waits for the running work to finish, and refuses new long work meanwhile; under the service it waits 35 seconds at most. A message that arrives during a stop is reported as missed at the next start.
+- The core's parts stop one after the other, Hiro and the chat first and the control port last. A part that doesn't stop in its time is named, and the rest stop all the same.
+- Removing a person ends their admin sessions, their app sign-ins and their phones at once. Removing a phone ends that phone. Removing an app ends the sign-ins made through it.
+- An app that asks another app for a person signed in is answered by that person's rights in the asked app.
+- The `hiro` command and the control port act as the owner at this machine, and every other way in is held to its person's rights by one check.
+- A `hiro -W <workspace>` command writes its log in that workspace's folder.
+- The deploy's list says what the live core runs before it restarts it.
+
+#### Removed
+
+- The admin's workspace picker is gone: an admin acts on its own core's workspace only. Open the other workspace's own admin to change it; starting or stopping another workspace's core stays, for the owner.
+
+#### Fixed
+
+- A core no longer writes into another workspace's data when a command or a terminal names a different workspace: it refuses, in words.
+- `hiro stop` and `hiro restart` no longer cut an AI review or a memory save 10 seconds after asking.
+- The runner, the AI background work and the metrics start again by themselves when they end on an error.
+
+#### Security
+
+- A call that names no caller is refused, instead of running as the owner.
+- A new password signs the person out of their other browsers and of the apps, unless the box is cleared.
+
+### Backend kit
+
+#### Added
+
+- `ask(APPS_ASK, ..., methods=[...])` declares an ask of another app per method, and `required=False` lets the app run without it. `link.ask(..., signed_in=<proof>)` asks for the person signed in; the asked app's handler gets them as `_for_person`.
+- `sign_in.held`: after each family update the kit asks the core which of its sessions' proofs still hold, and signs out the rest.
+- An AI ask may carry `about` (a commit, an exam's title): the core shows it in its Running now list.
+
+#### Changed
+
+- AI asks, AI chats, voices and search are asked again by themselves while the core restarts or is away, within the ask's own time; past it they raise Busy. An ask cut while the core answered raises "stopped while it answered" and is never sent twice.
+- The fake core for tests is "never welcomed" unless a test says so.
+
+### Channel SDK
+
+#### Added
+
+- `AppAsk` has `methods`.
+- A request that fails on a dropped link says whether it was sent, and the client says whether the core welcomed it.
+
+## Hiro League 0.3.24 · build 26 - Thu, Dec 10, 2026, 7:15 PM
+
+### Core
+
+#### Added
+
+- The admin has a Background work page, under Configuration: every job the core keeps for later (reminders, memory saves, messages waiting to go out, app upgrades, knowledge imports, model downloads), with its stage, its steps and its runs. The owner can run a failed job again or clear it.
+- Preferences › Agent › Chat has "How long a message keeps trying" (10 hours by default): a message that can't go out is tried again, a minute later at first and up to an hour apart, until that time is over.
+- `hiro service install` on Linux and the Mac moves a core that ran as a person to its own account, once: it copies the data, checks the copy, keeps the old folder beside it, and goes back by itself if the core doesn't start.
+
+#### Changed
+
+- On Linux and the Mac the core runs under its own account, `hiro`. Its program belongs to root and its data is in its own home, so the core can't change what an administrator step runs. The person who installs it joins the `hiro` group and signs in again to use the `hiro` command.
+- Work that a restart interrupts goes on at the next start from the step it reached: a memory save, an app's upgrade, a knowledge import, a local model's download, a missed-messages notice. The owner is told once when a job gives up.
+- A message is kept with each way it goes out (the channel the person wrote on, the device app, WhatsApp), and each is sent again on its own. A WhatsApp sign-in or a device connecting sends what waits for it at once.
+- A house notice held for quiet hours survives a restart, and a newer notice about the same part replaces the older one still waiting.
+- A conversation's memory is saved once it has been quiet for its idle hours, instead of by an hourly sweep. A piece that fails three times is skipped, so the later ones are still remembered.
+- The Events page's Wake-ups tab moves to Background work.
+- `hiro uninstall`, `hiro teardown --purge` and `hiro workspaces remove --purge` remove the installed apps first. Their data is kept unless `--purge`.
+- `hiro channel enable` and `disable` start or stop the channel at once. A channel that fails to start stays off, and says why.
+- `hiro device revoke` and `hiro provider remove` exit 1 for a device or provider that doesn't exist.
+- Knowledge commands run through the running core, and an import is a job the command follows.
+- Pair again is refused while the app is connected, from the command line too.
+- Codex installs without running its package's install scripts.
+- The Windows service keeps its newest 3 releases.
+
+#### Removed
+
+- **Breaking:** `hiro service install --user` is gone on Linux and the Mac: the core always runs as its own account. Drop the option from any script that passes it.
+
+#### Fixed
+
+- A person's message is no longer lost when the database is busy: it is kept once the database answers, and a channel that couldn't hand it over sends it again.
+- A message whose save failed is answered once, instead of twice with two paid AI turns.
+- An app's message to someone with no WhatsApp number is no longer kept as said when nothing went out.
+- A stop before a missed-messages notice went out no longer loses the notice, and a second try never says it twice.
+- A channel that keeps crashing no longer holds the whole core for seconds on Windows while another program reads the state file.
+- On Windows the `hiro` command finds the installed service's core when the person has no workspace of their own, and a second workspace beside the service is refused.
+- Read commands such as `hiro status` work from another account, and say in words when a database is read-only.
+- `hiro status`, the admin's dashboard and its Workspaces page no longer create a workspace's folder by reading it.
+- A setting saved while the core is starting reaches it.
+- A wrong profile name or a bad preference is one sentence instead of a long validation dump.
+- A command run with the core stopped no longer warns "Domain event dropped".
+- Piped `hiro` output on Windows no longer fails on arrows and other non-ASCII characters.
+- On Windows an app's upgrade that goes back no longer leaves the new version running after a crash.
+- `hiro service install` on Linux restarts a core that is already running, so it runs the new release.
+
+## Hiro League 0.3.23 · build 25 - Thu, Dec 10, 2026, 6:57 PM [FAILED]
+
+### Core
+
+#### Added
+
+- The admin has a Background work page, under Configuration: every job the core keeps for later (reminders, memory saves, messages waiting to go out, app upgrades, knowledge imports, model downloads), with its stage, its steps and its runs. The owner can run a failed job again or clear it.
+- Preferences › Agent › Chat has "How long a message keeps trying" (10 hours by default): a message that can't go out is tried again, a minute later at first and up to an hour apart, until that time is over.
+- `hiro service install` on Linux and the Mac moves a core that ran as a person to its own account, once: it copies the data, checks the copy, keeps the old folder beside it, and goes back by itself if the core doesn't start.
+
+#### Changed
+
+- On Linux and the Mac the core runs under its own account, `hiro`. Its program belongs to root and its data is in its own home, so the core can't change what an administrator step runs. The person who installs it joins the `hiro` group and signs in again to use the `hiro` command.
+- Work that a restart interrupts goes on at the next start from the step it reached: a memory save, an app's upgrade, a knowledge import, a local model's download, a missed-messages notice. The owner is told once when a job gives up.
+- A message is kept with each way it goes out (the channel the person wrote on, the device app, WhatsApp), and each is sent again on its own. A WhatsApp sign-in or a device connecting sends what waits for it at once.
+- A house notice held for quiet hours survives a restart, and a newer notice about the same part replaces the older one still waiting.
+- A conversation's memory is saved once it has been quiet for its idle hours, instead of by an hourly sweep. A piece that fails three times is skipped, so the later ones are still remembered.
+- The Events page's Wake-ups tab moves to Background work.
+- `hiro uninstall`, `hiro teardown --purge` and `hiro workspaces remove --purge` remove the installed apps first. Their data is kept unless `--purge`.
+- `hiro channel enable` and `disable` start or stop the channel at once. A channel that fails to start stays off, and says why.
+- `hiro device revoke` and `hiro provider remove` exit 1 for a device or provider that doesn't exist.
+- Knowledge commands run through the running core, and an import is a job the command follows.
+- Pair again is refused while the app is connected, from the command line too.
+- Codex installs without running its package's install scripts.
+- The Windows service keeps its newest 3 releases.
+
+#### Removed
+
+- **Breaking:** `hiro service install --user` is gone on Linux and the Mac: the core always runs as its own account. Drop the option from any script that passes it.
+
+#### Fixed
+
+- A person's message is no longer lost when the database is busy: it is kept once the database answers, and a channel that couldn't hand it over sends it again.
+- A message whose save failed is answered once, instead of twice with two paid AI turns.
+- An app's message to someone with no WhatsApp number is no longer kept as said when nothing went out.
+- A stop before a missed-messages notice went out no longer loses the notice, and a second try never says it twice.
+- A channel that keeps crashing no longer holds the whole core for seconds on Windows while another program reads the state file.
+- On Windows the `hiro` command finds the installed service's core when the person has no workspace of their own, and a second workspace beside the service is refused.
+- Read commands such as `hiro status` work from another account, and say in words when a database is read-only.
+- `hiro status`, the admin's dashboard and its Workspaces page no longer create a workspace's folder by reading it.
+- A setting saved while the core is starting reaches it.
+- A wrong profile name or a bad preference is one sentence instead of a long validation dump.
+- A command run with the core stopped no longer warns "Domain event dropped".
+- Piped `hiro` output on Windows no longer fails on arrows and other non-ASCII characters.
+- On Windows an app's upgrade that goes back no longer leaves the new version running after a crash.
+- `hiro service install` on Linux restarts a core that is already running, so it runs the new release.
+
+## Hiro League 0.3.22 · build 24 - Tue, Dec 8, 2026, 1:36 PM
+
+### Core
+
+#### Added
+
+- Every AI, voice, embedding, reranker and image profile has a daily limit, which can't be removed. A new profile starts at $1 a day; at the upgrade each existing profile gets $1, or twice its busiest day of the last month when that is more.
+- Speech to text has its own daily limit in Preferences, beside its model.
+- A plan tool's panel (Claude Code, Codex) sets the plan's price and worth, shows what this month's asks were worth, and shows its daily limit in both plan dollars and API prices.
+- Preferences › General › Logs has "Keep conversation text in logs and diagnostics", and a size limit for the logs folder (2 GB by default).
+
+#### Changed
+
+- The family's words are kept out of the logs, the stories and Graph Runs unless the owner turns that setting on. A new house starts with it off; an existing house keeps the words, as before.
+- Every reply's AI rounds count against their profile's daily limit, a person's own turn included. Past the limit the reply moves to a backup profile under its limit; when every one is at its limit, the person is told which limit stopped it.
+- A voice note past speech to text's daily limit is answered with that limit, instead of "couldn't understand the audio".
+- The reminder agent says its daily limit is used, instead of "couldn't be reached".
+- The admin asks you to confirm a daily limit over $20.
+- Codex asks count against their profile at the plan's price, like Claude Code's.
+- Claude Code and Codex update once a week, and only when a newer version is out. The Update button does the same.
+- The logs folder keeps to its size limit: files older than 30 days go first, then the oldest files; today's logs are always kept.
+- The setup item "Spoken replies" is done only when Hiro's voice is picked and Google's key is set.
+
+#### Fixed
+
+- No AI cost is lost when its save fails: it is kept aside and added at the next save, and the daily limits count it meanwhile.
+- A memory step that falls back to another profile on the same model is no longer refused for the first profile's limit.
+- Knowledge indexed with a Gemini embedding model fits the knowledge store again.
+- On a Mac the core no longer runs out of open files under load.
+- A reply waiting to be sent after a restart goes out even when the database is busy, instead of failing with "database is locked".
+- The first messages to a new house no longer lose a missed-messages notice when they arrive together.
+
+### Device app
+
+#### Added
+
+- An app too old for the core says "Update the app", instead of "Pair again". The web version reloads itself.
+- Arabic messages, transcripts and spoken replies read right to left and start at the right side of their bubble. A phone set to Arabic lays the whole app out right to left.
+- Screen readers read each delivery tick: sending, sent, delivered, read or not sent.
+
+#### Changed
+
+- Release builds are signed with the release key, so a new build installs over the last one.
+
+### Backend kit
+
+#### Added
+
+- `hiro_commons.sqlite.opened` opens a SQLite connection for one block, commits or rolls back as `with sqlite3.connect()` does, then closes it.
+- `hiro_commons.open_files.raise_open_files_limit` raises a process's open-files limit up to what the system allows.
+
+#### Changed
+
+- A log field named for a person's words is written as its size unless the process keeps the words (`hiro_commons.logging_foundation.words`).
+
+### Channel SDK
+
+#### Added
+
+- The device app and the core exchange their versions at sign-in. A core one step ahead still talks to the app, and the core refuses an app older than `OLDEST_DEVICE_APP` with `auth_failed` code `update_app`.
+
+## Hiro League 0.3.21 · build 23 - Tue, Dec 8, 2026, 12:53 PM [FAILED]
+
+### Core
+
+#### Added
+
+- Every AI, voice, embedding, reranker and image profile has a daily limit, which can't be removed. A new profile starts at $1 a day; at the upgrade each existing profile gets $1, or twice its busiest day of the last month when that is more.
+- Speech to text has its own daily limit in Preferences, beside its model.
+- A plan tool's panel (Claude Code, Codex) sets the plan's price and worth, shows what this month's asks were worth, and shows its daily limit in both plan dollars and API prices.
+- Preferences › General › Logs has "Keep conversation text in logs and diagnostics", and a size limit for the logs folder (2 GB by default).
+
+#### Changed
+
+- The family's words are kept out of the logs, the stories and Graph Runs unless the owner turns that setting on. A new house starts with it off; an existing house keeps the words, as before.
+- Every reply's AI rounds count against their profile's daily limit, a person's own turn included. Past the limit the reply moves to a backup profile under its limit; when every one is at its limit, the person is told which limit stopped it.
+- A voice note past speech to text's daily limit is answered with that limit, instead of "couldn't understand the audio".
+- The reminder agent says its daily limit is used, instead of "couldn't be reached".
+- The admin asks you to confirm a daily limit over $20.
+- Codex asks count against their profile at the plan's price, like Claude Code's.
+- Claude Code and Codex update once a week, and only when a newer version is out. The Update button does the same.
+- The logs folder keeps to its size limit: files older than 30 days go first, then the oldest files; today's logs are always kept.
+- The setup item "Spoken replies" is done only when Hiro's voice is picked and Google's key is set.
+
+#### Fixed
+
+- No AI cost is lost when its save fails: it is kept aside and added at the next save, and the daily limits count it meanwhile.
+- A memory step that falls back to another profile on the same model is no longer refused for the first profile's limit.
+- Knowledge indexed with a Gemini embedding model fits the knowledge store again.
+- On a Mac the core no longer runs out of open files under load.
+- A reply waiting to be sent after a restart goes out even when the database is busy, instead of failing with "database is locked".
+- The first messages to a new house no longer lose a missed-messages notice when they arrive together.
+
+### Device app
+
+#### Added
+
+- An app too old for the core says "Update the app", instead of "Pair again". The web version reloads itself.
+- Arabic messages, transcripts and spoken replies read right to left and start at the right side of their bubble. A phone set to Arabic lays the whole app out right to left.
+- Screen readers read each delivery tick: sending, sent, delivered, read or not sent.
+
+#### Changed
+
+- Release builds are signed with the release key, so a new build installs over the last one.
+
+### Backend kit
+
+#### Added
+
+- `hiro_commons.sqlite.opened` opens a SQLite connection for one block, commits or rolls back as `with sqlite3.connect()` does, then closes it.
+- `hiro_commons.open_files.raise_open_files_limit` raises a process's open-files limit up to what the system allows.
+
+#### Changed
+
+- A log field named for a person's words is written as its size unless the process keeps the words (`hiro_commons.logging_foundation.words`).
+
+### Channel SDK
+
+#### Added
+
+- The device app and the core exchange their versions at sign-in. A core one step ahead still talks to the app, and the core refuses an app older than `OLDEST_DEVICE_APP` with `auth_failed` code `update_app`.
+
 ## Hiro League 0.3.20 · build 22 - Mon, Dec 7, 2026, 6:07 PM
 
 ### Core

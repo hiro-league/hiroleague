@@ -22,7 +22,7 @@ import { voiceProfileId } from '$lib/features/catalog/voice/voice-controller.sve
 export type RetrievalKind = 'embedding' | 'reranker';
 
 /** What a profile holds (the preferences shape). */
-// max_cost_day: USD a day for a cloud model; past it its calls are refused until midnight (null = no limit).
+// max_cost_day: USD a day; past it its calls are refused until midnight. Every profile has one (null while typed).
 export type RetrievalFields = { label: string; model: string; device?: string | null; max_cost_day?: number | null };
 export type RetrievalProfile = RetrievalFields & { id: string; kind: RetrievalKind };
 
@@ -191,9 +191,8 @@ export class RetrievalController {
   save = async (kind: RetrievalKind, id: string | null, fields: RetrievalFields): Promise<string> => {
     const taken = new Set(this.profiles(kind).map((p) => p.id));
     const pid = id ?? voiceProfileId(fields.label, taken);
-    // An empty or non-positive limit is no limit (the backend wants > 0 or null).
-    const max = fields.max_cost_day;
-    const max_cost_day = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : null;
+    // Every profile has a daily limit (the editor refuses an empty one)
+    const max_cost_day = fields.max_cost_day;
     const payload: RetrievalFields =
       kind === 'reranker'
         ? { label: fields.label, model: fields.model, device: fields.device || null, max_cost_day }

@@ -22,7 +22,7 @@ const profile = (label: string, model: string, extra: Partial<AiProfile> = {}): 
   max_tokens: 2048,
   num_ctx: null,
   instructions: '',
-  max_cost_day: null,
+  max_cost_day: 1,
   max_per_hour: null,
   at_once: 1,
   fallback: null,
@@ -144,7 +144,7 @@ describe("Hiro's jobs (Phase 7b step 5)", () => {
       }))
     ).toBe('OpenAI · GPT · thinking: model default');
     expect(
-      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '', max_cost_day: null })
+      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '', max_cost_day: 1 })
     ).toBe('google · gemini-3.8-flash-tts · Kore');
   });
 });

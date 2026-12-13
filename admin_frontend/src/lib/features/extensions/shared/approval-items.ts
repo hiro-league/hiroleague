@@ -3,8 +3,22 @@
 // name are on the Info tab, so they show here only when a new one waits for the owner's yes.
 import type { AppApproval, ApprovalItem } from '$lib/api/extensions';
 
-/** The item as the approve route takes it: "permission" or "permission:subject". */
+/**
+ * The item as the approve route takes it: "permission" or "permission:subject". Unique per item: an ask's subject is
+ * its method ("apps.ask:net.usage"), so two methods of one app are two keys and two switches.
+ */
 export const itemKey = (i: ApprovalItem): string => (i.subject ? `${i.permission}:${i.subject}` : i.permission);
+
+/**
+ * The owner's words for an item. An ask names the app and the method, as the asked app calls it ("Ask NetHiro:
+ * Internet use"; the method's key when the app gives no name); an address or a network name shows its subject.
+ * `titleOf` gives an app's title by its core name.
+ */
+export function itemWords(i: ApprovalItem, titleOf: (name: string) => string): string {
+  if (i.permission === 'apps.ask') return `Ask ${titleOf(i.to)}: ${i.method_name || i.subject}`;
+  const said = i.words.charAt(0).toUpperCase() + i.words.slice(1);
+  return i.subject ? `${said}: ${i.subject}` : said;
+}
 
 const IDENTITY = new Set(['site.address', 'site.name']);
 

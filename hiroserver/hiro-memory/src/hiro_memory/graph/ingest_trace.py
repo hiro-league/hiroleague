@@ -43,6 +43,7 @@ from threading import Lock
 from typing import Any
 
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import words
 
 from .retrieval_trace import _edge_brief, _node_brief
 
@@ -305,7 +306,7 @@ def build_episode_trace(
 
 
 def trace_dir(workspace_path: Path) -> Path:
-    """Sidecar directory: ``<workspace>/logs/ingest_trace`` (beside graph.log)."""
+    """Sidecar directory: ``<workspace>/logs/ingest_trace`` (beside the run ledger's daily files)."""
     return Path(workspace_path) / "logs" / INGEST_TRACE_DIRNAME
 
 
@@ -321,6 +322,10 @@ def write_ingest_trace_sidecar(
     One file per ``run_id`` (``<run_id>.jsonl``); one line per episode, tagged with
     ``step_index`` so the dialog can link a trace to its episode ledger row. A trace
     render/IO hiccup must never break ingestion — failures are logged and swallowed."""
+    # Ground B, phase 4: a trace holds the person's words and Hiro's (queries, facts, answers), so it is written only
+    # while the owner keeps conversation text in the logs; its readers then answer as they do with tracing off
+    if not words.kept():
+        return
     try:
         directory = trace_dir(workspace_path)
         directory.mkdir(parents=True, exist_ok=True)

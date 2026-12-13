@@ -216,6 +216,7 @@ async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from ...runtime.preferences_runtime import preferences_runtime_for
+    from ..ai_ask.gate import GateLimitReached
 
     # The shared part, then only this case's: a note's call never carries the look's instructions, nor the reverse
     prompts = preferences_runtime_for(workspace_path).current.reminders
@@ -232,6 +233,11 @@ async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person
         try:
             result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text + form)])
             answer = _parsed(result, schema)
+        except GateLimitReached as exc:
+            # Expected: the agent's profile, and every backup, reached its AI limit (each call is checked)
+            log.warning(f"⚠️ Reminders: nothing kept for {person} — the AI limit is used", command=command,
+                        model=model_id, why=exc.why)
+            raise ReminderAgentError(f"Reminders wait: the reminder agent's AI limit is used ({exc.why}).") from exc
         except (ValueError, ValidationError) as exc:
             log.warning(f"⚠️ Reminders: the reminder agent's answer can't be read — nothing kept for {person}",
                         command=command, model=model_id, error_type=type(exc).__name__,

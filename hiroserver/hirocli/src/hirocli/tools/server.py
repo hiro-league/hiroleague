@@ -177,17 +177,18 @@ class SetupTool(Tool):
         ctrl.ensure_mandatory_devices_channel(workspace_path, config)
         ctrl.ensure_default_preferences(workspace_path)
 
-        from ..domain.credential_store import CredentialStore
+        from ..domain.credential_store import CredentialStore, EnvKeysRefused
         from ..domain.onboarding_defaults import fill_onboarding_defaults
         from ..runtime.preferences_runtime import preferences_runtime_for
 
         providers_imported = 0
         if not skip_env_import:
             cred_store = CredentialStore(workspace_path, entry.id)
-            providers_imported = cred_store.import_detected_env_keys()
+            try:
+                providers_imported = cred_store.import_detected_env_keys()
+            except EnvKeysRefused as refused:  # a test environment with fake AI: setup goes on without them
+                Logger.get("TOOLS.SETUP").info(f"Setup: {refused}", workspace=entry.name)
             if providers_imported:
-                from hiro_commons.log import Logger
-
                 Logger.get("TOOLS.SETUP").info(
                     "✅ Imported provider API keys from environment — HiroServer · setup",
                     count=providers_imported,
@@ -199,8 +200,6 @@ class SetupTool(Tool):
                 lambda prefs: fill_onboarding_defaults(prefs, workspace_path, entry.id, ordered),
             )
             if applied:
-                from hiro_commons.log import Logger
-
                 Logger.get("TOOLS.SETUP").info(
                     "✅ Applied catalog default models — HiroServer · setup · onboarding",
                     models=", ".join(f"{s.catalog_kind}={s.model_id}" for s in applied),
@@ -319,19 +318,34 @@ class StartTool(Tool):
         )
 
 
+def _mode(mode: str | None) -> str:
+    """A stop's mode: wait (the default) or now (Ground B, phase 12)."""
+    from ..runtime.running_work import MODES, WAIT
+
+    value = (mode or WAIT).strip().lower()
+    if value not in MODES:
+        raise ValueError(f"A stop waits for the running work (wait) or cuts it (now), not {mode!r}.")
+    return value
+
+
 class StopTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "stop"
     description = "Stop the running Hiro server for a workspace"
     params = {
         "workspace": ToolParam(str, "Workspace name or id to stop", required=False),
+        "mode": ToolParam(
+            str,
+            "With work running: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
-    def execute(self, workspace: str | None = None) -> StopResult:
+    def execute(self, workspace: str | None = None, mode: str = "wait", on_wait: ctrl.OnWait | None = None) -> StopResult:
         entry, _, workspace_path = ctrl.resolve_or_create(workspace)
         # Report what actually happened — stop_server identity-checks the pid, so a stale/recycled
         # pid file yields was_running=False ("not running") instead of a false "Server stopped".
-        was_running, pid = ctrl.stop_server(workspace_path)
+        was_running, pid = ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
         return StopResult(workspace=entry.name, was_running=was_running, pid=pid)
 
 
@@ -356,6 +370,11 @@ class RestartTool(Tool):
             "Enable system metrics collection for this run",
             required=False,
         ),
+        "mode": ToolParam(
+            str,
+            "With work running: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
     def execute(
@@ -366,6 +385,8 @@ class RestartTool(Tool):
         # (CLI: --no-admin) for headless runs.
         admin: bool = True,
         metrics: bool = False,
+        mode: str = "wait",
+        on_wait: ctrl.OnWait | None = None,
     ) -> RestartResult:
         entry, _, workspace_path = ctrl.resolve_or_create(workspace)
 
@@ -383,7 +404,7 @@ class RestartTool(Tool):
             if os.getpid() == pid:
                 from hirocli.runtime.http_server import request_restart
 
-                request_restart(admin=admin)
+                request_restart(admin=admin, mode=_mode(mode))
                 return RestartResult(
                     workspace=entry.name,
                     workspace_path=str(workspace_path),
@@ -395,7 +416,7 @@ class RestartTool(Tool):
                     admin_port=config.admin_port if admin else None,
                 )
 
-            ctrl.stop_server(workspace_path)
+            ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
 
         ctrl.start_server(
             workspace_path, config,
@@ -434,7 +455,7 @@ class StatusTool(Tool):
             return StatusResult(workspaces=[])
 
         if workspace is not None:
-            entry, _ = resolve_workspace(workspace)
+            entry, _ = resolve_workspace(workspace, machine=True)
             ids = [entry.id]
         else:
             ids = list(registry.workspaces.keys())
@@ -469,9 +490,14 @@ class StatusTool(Tool):
 
 def plan_teardown(workspace: str | None, *, purge: bool) -> WorkspaceTeardown:
     """What tearing one workspace down does (tools/teardown.py): read before it is done. A workspace that isn't in
-    the registry is a WorkspaceError: none is made to be taken down."""
-    entry, registry = resolve_workspace(workspace)
-    return teardown.plan_workspace(entry, registry, purge=purge, leaves_list=purge)
+    the registry is a WorkspaceError: none is made to be taken down. With purge, its installed apps go first, as
+    `hiro uninstall`'s do (a fix: the purge deleted the table that named them, and they were left behind); without,
+    the workspace and its table stay, and so do they."""
+    entry, registry = resolve_workspace(workspace, machine=True)
+    step = teardown.plan_workspace(entry, registry, purge=purge, leaves_list=purge)
+    if purge:
+        teardown.read_apps(step, purge=True)
+    return step
 
 
 class TeardownTool(Tool):
@@ -660,6 +686,11 @@ class UpgradeTool(Tool):
             "running before (default: true)",
             required=False,
         ),
+        "mode": ToolParam(
+            str,
+            "With work running in the server: wait for it to finish (wait, the default) or cut it now (now)",
+            required=False,
+        ),
     }
 
     def execute(
@@ -668,6 +699,8 @@ class UpgradeTool(Tool):
         dry_run: bool = False,
         stop_server: bool = True,
         restart_server: bool = True,
+        mode: str = "wait",
+        on_wait: ctrl.OnWait | None = None,
     ) -> UpgradeResult:
         log = Logger.get("TOOLS.UPGRADE")
 
@@ -734,7 +767,7 @@ class UpgradeTool(Tool):
                 workspace=server_workspace,
                 pid=server_pid,
             )
-            ctrl.stop_server(workspace_path)
+            ctrl.stop_server(workspace_path, _mode(mode), on_wait=on_wait)
 
         log.info(
             "⬆️ Running upgrade — HiroServer · upgrade",

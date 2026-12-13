@@ -37,7 +37,7 @@ from ..domain.workspace import (
     set_default_workspace,
 )
 from .base import Tool, ToolParam
-from .teardown import WorkspaceTeardown, carry_out_workspace, plan_workspace
+from .teardown import AppRemover, WorkspaceTeardown, carry_out_workspace, plan_workspace, read_apps
 from .rights import ToolRight
 from hiro_commons.log import Logger
 
@@ -211,14 +211,18 @@ class WorkspaceRemoveTool(Tool):
     }
 
     def execute(self, workspace: str, purge: bool = False) -> WorkspaceRemoveResult:
-        entry, registry = resolve_workspace(workspace)
-        step = plan_remove(entry, registry, purge=purge)
-        # The same teardown as `hiro workspaces teardown`: its service first (else it would start the server again),
-        # then its server, then the entry (and its folder with purge).
-        carry_out_workspace(step)
-        if step.problem:
-            raise WorkspaceError(f"Workspace '{entry.name}' wasn't removed: {step.problem}.")
-        return WorkspaceRemoveResult(id=entry.id, name=entry.name, purged=purge and not step.folder_kept, teardown=step)
+        entry, registry = resolve_workspace(workspace, machine=True)
+        return remove_planned(plan_remove(entry, registry, purge=purge))
+
+
+def remove_planned(step: WorkspaceTeardown, remove_app: AppRemover | None = None) -> WorkspaceRemoveResult:
+    """The removal `plan_remove` planned. The same teardown as `hiro workspaces teardown`: with purge its installed
+    apps first (`remove_app`: the hiro command's administrator step; without one, the removal stops and says so),
+    then its service (else it would start the server again), its server, then the entry (and its folder with purge)."""
+    carry_out_workspace(step, remove_app)
+    if step.problem:
+        raise WorkspaceError(f"Workspace '{step.name}' wasn't removed: {step.problem}.")
+    return WorkspaceRemoveResult(id=step.id, name=step.name, purged=step.purge and not step.folder_kept, teardown=step)
 
 
 def plan_remove(entry: WorkspaceEntry, registry: WorkspaceRegistry, *, purge: bool) -> WorkspaceTeardown:
@@ -232,7 +236,10 @@ def plan_remove(entry: WorkspaceEntry, registry: WorkspaceRegistry, *, purge: bo
             f"Workspace '{entry.name}' is the default workspace. "
             "Set another workspace as the default before removing this one."
         )
-    return plan_workspace(entry, registry, purge=purge, leaves_list=True)
+    step = plan_workspace(entry, registry, purge=purge, leaves_list=True)
+    if purge:  # a fix: the purge deleted the table naming its installed apps, and left them behind (read_apps)
+        read_apps(step, purge=True)
+    return step
 
 
 class WorkspaceUpdateTool(Tool):
@@ -256,7 +263,7 @@ class WorkspaceUpdateTool(Tool):
         set_default: bool = False,
         gateway_url: str | None = None,
     ) -> WorkspaceUpdateResult:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         renamed = False
         default_changed = False
         gateway_updated = False
@@ -309,7 +316,7 @@ class WorkspaceShowTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspaceShowResult:
-        entry, registry = resolve_workspace(workspace)
+        entry, registry = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         state = _load_workspace_state_safe(ws_path)
@@ -345,7 +352,7 @@ class WorkspaceGetPublicKeyTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspacePublicKeyResult:
-        entry, _ = resolve_workspace(workspace)
+        entry, _ = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         if config is None:
@@ -383,7 +390,7 @@ class WorkspaceRegenerateKeyTool(Tool):
     }
 
     def execute(self, workspace: str | None = None) -> WorkspacePublicKeyResult:
-        entry, _ = resolve_workspace(workspace)
+        entry, _ = resolve_workspace(workspace, machine=True)
         ws_path = Path(entry.path)
         config = _load_workspace_config_safe(ws_path)
         if config is None:

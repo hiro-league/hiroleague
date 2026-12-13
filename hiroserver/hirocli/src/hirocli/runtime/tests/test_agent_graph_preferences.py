@@ -299,6 +299,45 @@ async def test_memory_ingest_delegates_to_windowed_ingest(tmp_path, monkeypatch)
     assert kw["chunk_min_tokens"] == 1000
 
 
+_TURN = {
+    "reply_text": "Noted.", "reply_id": "reply-abc", "user_text": "remember that I like tea", "thread_id": "thread-1",
+    "chat_channel_id": 12, "character_id": "hiro", "inbound_id": "in-1",
+}
+
+
+@pytest.mark.asyncio
+async def test_a_turn_sets_its_conversations_save_job(tmp_path, monkeypatch) -> None:
+    """Ground B phase 10: the turn's trailing windows are its conversation's job, due once it has been quiet; a turn
+    whose save failed sets the job as failed once, and the next turn leaves the save to it (each try pays)."""
+    from hiro_commons.timestamps import utc_now
+
+    from hirocli.domain import wake_ups
+    from hirocli.services.memory import memory_saves
+
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    _enable_memory(runtime)
+    graph = MemoryNodes(make_agent_services(tmp_path, memory=_MemoryService(), preferences=runtime))
+    calls: list[dict] = []
+    _patch_ingest(monkeypatch, returns=1, sink=calls)
+
+    await graph.memory_ingest_node(dict(_TURN), [].append)
+    job = wake_ups.get(tmp_path, memory_saves.PART, "conversation-12")
+    assert job is not None and job.failures == 0 and job.at > utc_now()
+
+    import hirocli.services.memory.windowed_ingest as wi
+
+    async def _fails(_memory, **_kw):
+        raise wi.WindowFailed("memory window u1 failed")
+
+    monkeypatch.setattr(wi, "ingest_pending_windows", _fails)
+    await graph.memory_ingest_node(dict(_TURN), [].append)
+    assert wake_ups.get(tmp_path, memory_saves.PART, "conversation-12").failures == 1
+
+    _patch_ingest(monkeypatch, returns=1, sink=calls)
+    await graph.memory_ingest_node(dict(_TURN), [].append)
+    assert len(calls) == 1  # the failing conversation's save is its job's: no third paid try by the turn
+
+
 @pytest.mark.asyncio
 async def test_store_turn_memory_threads_ledger_sink_and_leaves_row_usage_blank(
     tmp_path, monkeypatch

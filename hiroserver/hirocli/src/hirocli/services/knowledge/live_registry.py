@@ -60,7 +60,7 @@ def live_owner_tokens(workspace_path: Path) -> set[str]:
 
 
 def maybe_recover_abandoned_work(workspace_path: Path) -> None:
-    """Recover stale running jobs unless another live owner still holds them."""
+    """Recover stale running jobs unless another live owner still holds them, or the core's job table resumes them."""
     resolved = Path(workspace_path).resolve()
     if has_live_knowledge_service(resolved):
         return
@@ -69,7 +69,12 @@ def maybe_recover_abandoned_work(workspace_path: Path) -> None:
         return
     catalog = CatalogStore(db_path)
     catalog.ensure_schema()
-    catalog.recover_abandoned_work(live_tokens=live_owner_tokens(resolved))
+    # The core's own imports are jobs of its job table (Ground B phase 10): the runner resumes them, never failed here
+    from hirocli.domain import wake_ups
+    from hirocli.services.knowledge.service import IMPORT_PART
+
+    resumable = {job.purpose for job in wake_ups.of_part(resolved, IMPORT_PART)}
+    catalog.recover_abandoned_work(live_tokens=live_owner_tokens(resolved), resumable=resumable)
 
 
 def count_knowledge_points(workspace_path: Path) -> int:

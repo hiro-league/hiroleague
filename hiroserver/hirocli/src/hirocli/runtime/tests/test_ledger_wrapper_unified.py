@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hiro_commons.log import Logger
-from hiro_memory.ledger import LedgerSink, graph_logged
+from hiro_memory.ledger import LedgerSink, graph_logged, read_ledger_rows
 from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
 from hiro_memory.ledger.wrapper import wrap_graph_callable, wrap_graph_node
 
@@ -30,9 +29,7 @@ def _ledger_logger_setup() -> None:
 
 
 def _rows(tmp_path: Path) -> list[dict[str, str]]:
-    path = tmp_path / "logs" / "graph.log"
-    with path.open(encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+    return read_ledger_rows(tmp_path / "logs")
 
 
 def _state() -> dict[str, Any]:

@@ -40,6 +40,11 @@ CHANNELS_ONLY = frozenset({KIND_CHANNEL})
 APPS_ONLY = frozenset({KIND_APP})
 
 
+# The core's socket stops once each connection's handler has returned (each records its app's last seen first): as in
+# test_extension_manager.py, long enough for the lab's load, and at once when the stop ends
+STOP_WAIT_S = 30.0
+
+
 class _Plugin(ChannelPlugin):
     def __init__(self) -> None:
         self.config: dict[str, Any] | None = None
@@ -201,7 +206,7 @@ def test_a_channel_plugin_pairs_starts_relays_and_answers(tmp_path: Path, caplog
                    for r in caplog.records)
 
         manager._ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -234,7 +239,7 @@ def test_an_app_may_not_relay_chat(tmp_path: Path, caplog) -> None:
         await client.stop()
         await asyncio.wait_for(running, 5)
         manager._ctx.stop_event.set()
-        await asyncio.wait_for(server, 5)
+        await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 
@@ -280,7 +285,7 @@ def test_a_chat_channel_is_handed_who_may_talk_and_not_its_own_list(tmp_path: Pa
             runner.stop()
             await asyncio.wait_for(running, 5)
             manager._ctx.stop_event.set()
-            await asyncio.wait_for(server, 5)
+            await asyncio.wait_for(server, STOP_WAIT_S)
 
     asyncio.run(scenario())
 

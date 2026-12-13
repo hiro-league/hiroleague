@@ -14,10 +14,13 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 
 from .db import db_path, ensure_db
@@ -36,9 +39,11 @@ def _hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def _connect(workspace_path: Path) -> sqlite3.Connection:
+@contextmanager
+def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
     ensure_db(workspace_path)
-    return sqlite3.connect(str(db_path(workspace_path)))
+    with opened(db_path(workspace_path)) as conn:
+        yield conn
 
 
 def has_owner(workspace_path: Path) -> bool:

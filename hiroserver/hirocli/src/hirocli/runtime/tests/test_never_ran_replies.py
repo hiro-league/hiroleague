@@ -31,6 +31,7 @@ from hirocli.runtime import never_ran
 from hirocli.runtime.event_hub import CONVERSATION_TURN, EventHub
 from hirocli.runtime.graph_event_subscriber import _FALLBACK_ERROR_BODY, GraphEventSubscriber
 from hirocli.runtime.inbound_pipeline import InboundPipeline
+from hirocli.runtime.running_work import RunningWork
 
 pytestmark = pytest.mark.asyncio
 
@@ -42,7 +43,7 @@ def ws(tmp_path: Path) -> SimpleNamespace:
 
 
 def _ctx(path: Path) -> SimpleNamespace:
-    return SimpleNamespace(workspace_path=path, preferences=None, stop_event=asyncio.Event(),
+    return SimpleNamespace(workspace_path=path, preferences=None, stop_event=asyncio.Event(), running_work=RunningWork(),
                            device_names=SimpleNamespace(resolve=lambda d: d))
 
 
@@ -89,7 +90,8 @@ def _assert_waiting_reply(ws: SimpleNamespace, sent: list[UnifiedMessage] | None
     """One reply: saved waiting on the message's channel, and its frame (when the test sees it) is the saved row."""
     [reply] = _replies(ws.path)
     # Phase 8: the one mark says it is a reply that never ran, and why
-    assert (reply["delivery"], reply["delivery_channel"], reply["said"]["kind"], reply["said"]["code"]) == (
+    [(channel, place)] = reply["places"].items()
+    assert (place["state"], channel, reply["said"]["kind"], reply["said"]["code"]) == (
         reply_delivery.WAITING, "devices", "never_ran", kind)
     if sent is None:
         return reply

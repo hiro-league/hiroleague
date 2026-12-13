@@ -27,7 +27,7 @@ import re
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .defaults import pref_field
+from .defaults import daily_limit_field, pref_field
 
 SEARCH_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # No dots: a use key is one segment of a preferences PATCH path ("embedding.uses.eval:embedding").
@@ -63,8 +63,7 @@ class EmbeddingProfile(BaseModel):
     label: str = Field(min_length=1, max_length=80, title="Name")
     # A catalog embedding model ("openai:text-embedding-3-small") or a local one ("sentence-transformers/…").
     model: str = Field(min_length=3, title="Model")
-    # The AI gate stops this profile's calls once they cost this much today (USD; a local model is free, the server's day); None = no limit.
-    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
+    max_cost_day: float = daily_limit_field()  # a local model is free
 
     @field_validator("label")
     @classmethod
@@ -85,8 +84,7 @@ class RerankProfile(BaseModel):
     model: str = Field(min_length=3, title="Model")
     # Local models only: "cpu", "cuda"; None = the best one found.
     device: str | None = Field(default=None, title="Device")
-    # The AI gate stops this profile's calls once they cost this much today (USD; a local model is free, the server's day); None = no limit.
-    max_cost_day: float | None = Field(default=None, gt=0, title="Cost per day (USD)", description="USD a day")
+    max_cost_day: float = daily_limit_field()  # a local model is free
 
     @field_validator("label")
     @classmethod

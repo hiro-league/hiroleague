@@ -594,51 +594,58 @@ def _model_row(m: Any) -> dict[str, Any]:
 
 
 class AiImportHomeHiroTool(Tool):
+    """The plan is read from the person's file by the command (``read_plan``) and written here, in the running core:
+    a fix, the command wrote the server addresses into the credential store in its own process."""
+
     surfaces = frozenset({"cli", "http"})
     name = "ai_import_homehiro"
     description = (
-        "Import HomeHiro's LLM profiles (a copy of homehiro.db) as AI profiles hh-<HomeHiro id>, its defaults as "
-        "home:<use> uses and its local server addresses. dry_run shows what it would write."
+        "Import HomeHiro's LLM profiles as AI profiles hh-<HomeHiro id>, its defaults as home:<use> uses and its "
+        "local server addresses: the plan read from a copy of homehiro.db. dry_run shows what it would write."
     )
     params = {
-        "db_path": ToolParam(str, "Path to a copy of HomeHiro's homehiro.db"),
+        "plan": ToolParam(dict, "What to write, as read from a copy of HomeHiro's homehiro.db (read_plan)"),
         "dry_run": ToolParam(bool, "Only show what would be written", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
-    def execute(self, db_path: str, dry_run: bool = False, workspace: str | None = None) -> AiImportResult:
-        from ..services.ai_ask.import_homehiro import apply_plan, read_plan
+    def execute(self, plan: dict[str, Any], dry_run: bool = False, workspace: str | None = None) -> AiImportResult:
+        from ..services.ai_ask.import_homehiro import apply_plan, plan_from
 
         wid, path = _workspace(workspace)
-        plan = read_plan(Path(db_path).expanduser())
+        read = plan_from(plan)
         if not dry_run:
-            apply_plan(path, plan, workspace_id=wid)
+            apply_plan(path, read, workspace_id=wid)
             log.info(
-                f"✅ HomeHiro AI profiles imported — {len(plan.profiles)} profiles, {len(plan.uses)} uses",
-                servers=list(plan.servers),
+                f"✅ HomeHiro AI profiles imported — {len(read.profiles)} profiles, {len(read.uses)} uses",
+                servers=list(read.servers),
             )
-        return AiImportResult(**plan.to_dict(), dry_run=bool(dry_run))
+        return AiImportResult(**read.to_dict(), dry_run=bool(dry_run))
 
 
 class AiUsageImportHomeHiroTool(Tool):
+    """The rows are read from the person's file by the command (``read_usage``) and added here, in the running core:
+    a fix, the command wrote them into the core's database in its own process."""
+
     surfaces = frozenset({"cli", "http"})
     name = "ai_usage_import_homehiro"
     description = (
-        "Add HomeHiro's LLM usage history (a copy of homehiro.db, its llmtotal rows) to the core's AI usage under "
-        "the source home — only the hours before the core counted Home itself, so running it again adds nothing. "
-        "dry_run shows what it would add."
+        "Add HomeHiro's LLM usage history (its llmtotal rows, read from a copy of homehiro.db) to the core's AI usage "
+        "under the source home — only the hours before the core counted Home itself, so running it again adds "
+        "nothing. dry_run shows what it would add."
     )
     params = {
-        "db_path": ToolParam(str, "Path to a copy of HomeHiro's homehiro.db"),
+        "usage": ToolParam(dict, "HomeHiro's usage rows, as read from a copy of its homehiro.db (read_usage)"),
         "dry_run": ToolParam(bool, "Only show what would be added", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
-    def execute(self, db_path: str, dry_run: bool = False, workspace: str | None = None) -> AiUsageImportResult:
-        from ..services.ai_usage.import_homehiro import import_usage
+    def execute(self, usage: dict[str, Any], dry_run: bool = False,
+                workspace: str | None = None) -> AiUsageImportResult:
+        from ..services.ai_usage.import_homehiro import HomeHiroUsage, import_usage
 
         _wid, path = _workspace(workspace)
-        done = import_usage(path, _prefs(path), Path(db_path).expanduser(), dry_run=bool(dry_run))
+        done = import_usage(path, _prefs(path), HomeHiroUsage.from_dict(usage), dry_run=bool(dry_run))
         if done.written:
             log.info(
                 f"✅ HomeHiro AI usage imported — {done.imported} rows, {done.requests} requests",

@@ -147,7 +147,7 @@ class PlanToolProvider:
     def estimate(self, answered: Answered) -> float | None:
         """What the ask would have cost on an API key (catalog price of the model that answered)."""
         if not (answered.tokens_in or answered.tokens_out):
-            return None  # Codex: a total only
+            return None  # no token counts to price
         spec_id = _catalog_id(self.kind.id, answered.model)
         spec = get_model_catalog().get_model(spec_id) if spec_id else None
         price = spec.pricing if spec else None

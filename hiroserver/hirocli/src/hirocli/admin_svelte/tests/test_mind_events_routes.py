@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hiro_commons.timestamps import utc_now
 
-from hirocli.admin_svelte.deps import _resolved_workspace_id
+from hirocli.admin_svelte.deps import _own_workspace_id
 from hirocli.admin_svelte.routes import mind_events as route
 from hirocli.domain import held_events, mind_events, mind_records
 from hirocli.domain.data_store import ensure_data_db
@@ -25,7 +25,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(route, "_workspace", lambda _wid: tmp_path)
     app = FastAPI()
     app.include_router(route.mind_events_router, prefix="/api")
-    app.dependency_overrides[_resolved_workspace_id] = lambda: None
+    app.dependency_overrides[_own_workspace_id] = lambda: None
     now = utc_now()
     mind_records.record_event(tmp_path, mind_records.EventRecord(
         at=now, sending_id="reminder:1:x", kind="due_reminder", kind_label="Due reminder", verdict="passed",
@@ -48,9 +48,6 @@ def test_each_route_answers_the_days_records(client: TestClient) -> None:
     assert events["events"][0]["steps"][0]["took_in"] == [{"label": "Kind", "value": "Due reminder"}]
     held = client.get("/api/mind/held").json()["held"]
     assert [(h["id"], h["held_by"]) for h in held] == [("check_in:2:x", "quiet hours")]
-    wakes = client.get(f"/api/mind/wake-ups?day={today}").json()["wake_ups"]
-    assert [(w["what"], w["state"]) for w in wakes] == [("Review what the gate holds", "ran"),
-                                                         ("Review what the gate holds", "waiting")]
     rounds = client.get("/api/mind/looks").json()["rounds"]
     assert rounds[0]["items"][0]["reminder"] == "Exam"
 

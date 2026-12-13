@@ -104,6 +104,7 @@ from hiro_commons.keys import load_public_key_b64
 from hiro_commons.log import FINEINFO, Logger, log_scope
 from hiro_commons.logging_foundation import story
 from hiro_commons.nonces import generate_nonce
+from hiro_commons.process import kill_process
 from hiro_commons.signing import verify_signature
 
 from ..domain.channel_catalog import restarts_slowly
@@ -168,7 +169,7 @@ def _takes_allowed_senders(info: dict[str, Any]) -> bool:
     return isinstance(schema, dict) and "allowed_senders" in (schema.get("properties") or {})
 
 EventHandler = Callable[[str, str, dict[str, Any]], Awaitable[None]]
-ChatHandler = Callable[[dict[str, Any]], Awaitable[None]]
+ChatHandler = Callable[[dict[str, Any]], Awaitable[bool]]  # whether the frame was taken in
 
 
 class ChannelCallError(RuntimeError):
@@ -574,18 +575,19 @@ class ExtensionManager:
 
     # -- starting and stopping the ones the core runs -------------------------
 
-    async def activate(self, channel_name: str) -> None:
+    async def activate(self, channel_name: str) -> bool:
         """Start a configured channel plugin live. No-op if it already runs. Switched on (the admin's Start again on a
-        part that is down included), it gets a fresh count of restarts and starts now."""
+        part that is down included), it gets a fresh count of restarts and starts now. False when its process
+        couldn't start (the starter logged why; it is tried again until a deactivate): the switch can be undone."""
         async with self._starting:
             if self._starter.running(channel_name):
                 log.info(f"Extension already running — {channel_name}")
-                return
+                return True
             cfg = await asyncio.to_thread(load_channel_config, self._ctx.workspace_path, channel_name)
             if cfg is None:
                 raise ValueError(f"Channel '{channel_name}' is not configured.")
             self._new_turn(channel_name)
-            await self._launch(cfg)
+            return await self._launch(cfg)
 
     def _new_turn(self, name: str) -> int:
         """Switched on or off: a waiting restart or a watch of the turn before leaves the plugin alone."""
@@ -605,32 +607,49 @@ class ExtensionManager:
         tasks.keep(self._watch(cfg.name, proc, turn), name=f"extension-watch-{cfg.name}")
         return True
 
-    async def _launch(self, cfg: ChannelConfig) -> None:
-        """Start a plugin; one that couldn't start is tried again as one that stopped (its command may be back)."""
-        if not await self._start(cfg):
-            turn = self._turns.get(cfg.name, 0)
-            tasks.keep(self._start_again(cfg.name, turn, 0.0, None, "it couldn't start"),
-                       name=f"extension-restart-{cfg.name}")
+    async def _launch(self, cfg: ChannelConfig) -> bool:
+        """Start a plugin; one that couldn't start is tried again as one that stopped (its command may be back).
+        Whether it started now."""
+        if await self._start(cfg):
+            return True
+        turn = self._turns.get(cfg.name, 0)
+        tasks.keep(self._start_again(cfg.name, turn, 0.0, None, "it couldn't start"),
+                   name=f"extension-restart-{cfg.name}")
+        return False
 
     async def _watch(self, name: str, proc: subprocess.Popen[bytes], turn: int) -> None:
         """Wait for a plugin's process to end. Polled (cheap, no thread held for the plugin's life); one that ended on
         its own, not stopped by the core, is started again."""
         started = time.monotonic()
         steady = False
+        hung = False
+        last_seen = started  # its socket to the core last seen open (a fresh process has its time to connect)
         while proc.poll() is None:
             try:
                 await asyncio.wait_for(self._ctx.stop_event.wait(), timeout=_WATCH_EVERY_S)
                 return  # the server stops: it stops its plugins itself
             except TimeoutError:
                 pass
-            if not steady and time.monotonic() - started >= BACK_AFTER_S and self._turns.get(name, 0) == turn:
+            now = time.monotonic()
+            if not steady and now - started >= BACK_AFTER_S and self._turns.get(name, 0) == turn:
                 steady = True
                 self._ctx.part_health.steady(name)  # a part that was down is back: the owner is told
+            # Are you there? (Ground B, phase 12): the socket answers its keepalive pings, and one that stops
+            # answering is closed; a program whose socket isn't back within the setting's time is hung, ended with its
+            # whole tree, and started again as one that stopped
+            if self._channel(name) is not None:
+                last_seen = now
+            elif not hung and now - last_seen >= self._channel_prefs().silent_after_s:
+                hung = True
+                log.warning(f"⚠️ Extension answers nothing — {name}: no socket to the core for "
+                            f"{now - last_seen:.0f} s; ended, to start again", pid=proc.pid)
+                await asyncio.to_thread(partial(kill_process, proc.pid, include_tree=True))
         if self._ctx.stop_event.is_set() or self._turns.get(name, 0) != turn or self._starter.current(name) is not proc:
             return  # the core stopped it (switched off), or started another
         ran_s = time.monotonic() - started
         await asyncio.to_thread(self._starter.ended, name, proc)
-        await self._start_again(name, turn, ran_s, proc.returncode, "it stopped on its own")
+        await self._start_again(name, turn, ran_s, proc.returncode,
+                                "it stopped answering" if hung else "it stopped on its own")
 
     async def _start_again(self, name: str, turn: int, ran_s: float, exit_code: int | None, reason: str) -> None:
         """Start a plugin that stopped (or couldn't start) again, after a wait that grows at each restart in a row

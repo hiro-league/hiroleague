@@ -12,6 +12,8 @@
   import * as Dialog from '$kit/components/ui/dialog/index.js';
   import { Input } from '$kit/components/ui/input/index.js';
   import Field from '$kit/ui/field.svelte';
+  import DailyLimitField from '$lib/catalog/DailyLimitField.svelte';
+  import { DAILY_LIMIT_DEFAULT, dailyLimitProblem } from '$lib/catalog/daily-limit';
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import Section from '$kit/ui/section.svelte';
@@ -31,7 +33,7 @@
     label: kind === 'embedding' ? 'New embedding profile' : 'New reranker profile',
     model: '',
     device: null,
-    max_cost_day: null
+    max_cost_day: DAILY_LIMIT_DEFAULT
   });
   let d = $state<RetrievalFields>(blank());
   const saving = new Action();
@@ -127,18 +129,18 @@
         </Section>
       {/if}
 
-      {#if model && !model.local}
-        <Field label="Cost per day (USD)" for="{uid}-cost" hint="Past it, this profile's calls are refused until midnight. Empty = no limit.">
-          <Input id="{uid}-cost" type="number" min="0" step="0.25" bind:value={d.max_cost_day} />
-        </Field>
-      {/if}
+      <DailyLimitField
+        id="{uid}-cost"
+        bind:value={d.max_cost_day}
+        hint={model?.local ? 'A model on this machine is free.' : "Past it, this profile's calls are refused until midnight."}
+      />
     </div>
 
     {#if saving.error}<Notice message={saving.error} />{/if}
 
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-      <Button onclick={save} disabled={saving.busy || !d.label.trim() || !d.model || !dirty}>Save</Button>
+      <Button onclick={save} disabled={saving.busy || !d.label.trim() || !d.model || !!dailyLimitProblem(d.max_cost_day) || !dirty}>Save</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

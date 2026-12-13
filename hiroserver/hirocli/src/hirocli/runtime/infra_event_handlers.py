@@ -20,7 +20,7 @@ from hiro_commons.attestation import create_device_attestation
 from hiro_commons.log import Logger
 
 from hirocli.constants import DEVICE_ID_PREFIX, DEVICE_ID_SUFFIX_LENGTH
-from hirocli.domain.config import mark_connected, mark_disconnected
+from hirocli.domain.config import gateway_connected, gateway_disconnected
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME, MAX_WRONG_PAIRING_CODES
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.extensions import KIND_CHANNEL
@@ -280,11 +280,11 @@ class InfraEventHandlers:
 
     async def handle_gateway_connected(self, _extension_id: str, _event: str, data: dict[str, Any]) -> None:
         gateway_url = str(data.get("gateway_url") or self._ctx.config.gateway_url)
-        mark_connected(self._ctx.workspace_path, gateway_url)
+        self._ctx.state_file.change(gateway_connected(gateway_url))  # its one writer, off the loop
         await self.send_allowed_devices()
 
     async def handle_gateway_disconnected(self, _extension_id: str, _event: str, _data: dict[str, Any]) -> None:
-        mark_disconnected(self._ctx.workspace_path)
+        self._ctx.state_file.change(gateway_disconnected)
         self._ctx.device_links.clear()
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.clear_connected_devices()
@@ -296,7 +296,17 @@ class InfraEventHandlers:
             return
         # A device that connects keeps its pass (Ground B phase 2, Q3)
         self._ctx.device_passes.seen(device_id)
-        self._keep_links(device_id, data, default_connections=1)
+        links = self._keep_links(device_id, data, default_connections=1)
+        # Which app it runs, as it said at sign-in (Ground B phase 3): before, the core never knew
+        log.info(
+            f"📱 Device connected — {data.get('device_name') or device_id} · app {links['app_version'] or 'unknown'}",
+            device_id=device_id, app_version=links["app_version"],
+        )
+        # What waits for the device app goes now (Ground B, phase 10): the app keeps a message by its id, so the
+        # person's other devices take a second copy as the same message
+        outbox = getattr(self._ctx, "outbox", None)
+        if outbox is not None:
+            outbox.signed_in(MANDATORY_CHANNEL_NAME)
         if self._resource_change_broadcaster is not None:
             await self._resource_change_broadcaster.handle_device_connected(device_id)
             log.fineinfo(
@@ -336,12 +346,16 @@ class InfraEventHandlers:
             log.fineinfo("Device connections changed", device_id=device_id, connections=links["connections"])
 
     def _keep_links(self, device_id: str, data: dict[str, Any], *, default_connections: int) -> dict[str, Any]:
-        """Keep what the gateway says of a device's connections, for the Devices page."""
+        """Keep what the gateway says of a device's connections, for the Devices page, and the app version it said at
+        sign-in (kept from before when this event doesn't carry it)."""
         connections = data.get("connections")
         addresses = data.get("addresses")
+        app_version = data.get("app_version")
         links = {
             "connections": connections if isinstance(connections, int) else default_connections,
             "addresses": sorted({str(a) for a in addresses}) if isinstance(addresses, list) else [],
+            "app_version": app_version if isinstance(app_version, str) and app_version
+            else self._ctx.device_links.get(device_id, {}).get("app_version"),
         }
         self._ctx.device_links[device_id] = links
         return links

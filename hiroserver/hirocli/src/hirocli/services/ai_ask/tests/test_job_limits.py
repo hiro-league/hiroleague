@@ -14,12 +14,12 @@ import pytest
 from hiro_commons.logging_foundation.line import ATTRIBUTES
 
 from hirocli.domain.preferences import resolve_character_llm, resolve_job_model
-from hirocli.domain.preferences.jobs import job_profile_chain, profile_for_call
+from hirocli.domain.preferences.jobs import job_profile_chain
 from hirocli.domain.tests.test_preferences import _fixture_workspace, _key, _patch_catalog, _with_profiles
 from hirocli.services.ai_ask import usage as usage_mod
 from hirocli.services.ai_ask.usage import JobLimits
 from hirocli.services.ai_ask import gate
-from hirocli.services.ai_usage.store import UsageCall, profile_usage, record_strict
+from hirocli.services.ai_usage.store import UsageCall, record_strict
 
 PROFILES = {
     "main": {"label": "Main", "model": "openai:gpt-test", "max_cost_day": 1.0, "fallback": "spare"},
@@ -128,26 +128,31 @@ def test_a_limit_that_cant_be_read_never_stops_the_job(tmp_path, monkeypatch, ca
     assert len(line) == 1 and line[0].levelno == logging.ERROR
 
 
-def test_a_job_call_is_counted_under_the_profile_that_answered_it(tmp_path, monkeypatch) -> None:
-    _workspace(tmp_path, monkeypatch)
-    prefs = _with_profiles(PROFILES, graph__extraction_profile="main")
-    # The graph's small steps borrow the extraction job's chain; a call on the fallback's model is the fallback's.
-    assert job_profile_chain(prefs, "graph_small") == ["main", "spare"]
-    assert profile_for_call(prefs, "graph", "openai:gpt-other") == ("spare", "Spare")
-    assert profile_for_call(prefs, "graph", "openai:gpt-unknown") is None
-    assert profile_for_call(prefs, "chat", "openai:gpt-test") is None  # the chat turn files its own
+def test_a_graph_call_is_counted_under_the_profile_its_job_resolved_to(tmp_path, monkeypatch) -> None:
+    from graphiti_core.llm_client.config import ModelSize
 
+    from hirocli.services.knowledge import graph_factory
+
+    _workspace(tmp_path, monkeypatch)
+    # A fallback on the same model as its first profile: the fallback pays once the first is at its limit (a lookup by
+    # model name filed it under the first, which the gate then refused)
+    prefs = _with_profiles({**PROFILES, "spare": {**PROFILES["spare"], "model": "openai:gpt-test"}},
+                           graph__extraction_profile="main")
+    assert job_profile_chain(prefs, "graph_small") == ["main", "spare"]  # the small steps borrow extraction's chain
     monkeypatch.setattr(
         "hirocli.runtime.preferences_runtime.preferences_runtime_for",
         lambda wp: type("R", (), {"current": prefs})(),
     )
-    who = profile_for_call(prefs, "graph", "openai:gpt-test")
-    assert who is not None
-    gate.record(tmp_path, gate.Payer("graph", "ai", *who), kind="question", model_id="openai:gpt-test",
-                tokens_in=10, tokens_out=5, ms=40, cost=0.25)
-    gate.flush()
-    assert usage_mod.meter_for(tmp_path).seen("ai", "main").cost_today == pytest.approx(0.25)
-    assert profile_usage(tmp_path, "main").cost_today == pytest.approx(0.25)
+    payers: list[gate.Payer] = []
+    monkeypatch.setattr(graph_factory, "chat_model", lambda wp, model_id, payer, **kw: payers.append(payer))
+    spec_for = graph_factory._limited_spec_source(tmp_path, None, None, {})
+    build = graph_factory._model_builder(tmp_path, None, None)
+
+    build(spec_for(ModelSize.medium))
+    _spent(tmp_path, "main", 1.0)
+    build(spec_for(ModelSize.medium))
+    assert [(p.use, p.profile_id, p.profile_name) for p in payers] == [("graph", "main", "Main"),
+                                                                      ("graph", "spare", "Spare")]
 
 
 def test_the_graph_checks_its_limit_on_each_call(tmp_path, monkeypatch) -> None:

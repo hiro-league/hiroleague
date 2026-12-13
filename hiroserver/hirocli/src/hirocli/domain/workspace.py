@@ -26,8 +26,10 @@ Example (default port_range_start=18080):
 
 from __future__ import annotations
 
+import functools
 import os
 import shutil
+import sys
 import uuid as _uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +45,7 @@ from hiro_commons.constants.network import (
     PORTS_PER_SLOT,
 )
 from hiro_commons.ports import port_free
+from hiro_commons.systemd_service import ServiceError
 from hiro_commons.constants.storage import CONFIG_FILENAME, REGISTRY_FILENAME, WORKSPACE_MARK_FILENAME
 
 from ..constants import APP_NAME, ENV_DATA_DIR, ENV_WORKSPACE
@@ -76,10 +79,94 @@ class WorkspaceRegistry(BaseModel):
 def _app_data_dir() -> Path:
     # A Windows service runs as its own account, whose data folder no `hiro` command could reach: the service names
     # a machine-wide folder instead (constants.ENV_DATA_DIR).
+    override = _data_dir_override()
+    if override is not None:
+        return override
+    # A fix (Ground B): a normal terminal on a PC with the service found no registry in the person's own folder and
+    # said "No workspaces configured"; the service's folder is the core's, and _read_registry words the rights case.
+    # Only the person's `hiro` command looks there (find_the_service): never a test, a server or a script.
+    service = _services_folder_in_use()
+    if service is None:
+        return Path(user_data_dir(APP_NAME, appauthor=False))
+    _pin_the_service(service)
+    return service
+
+
+_FIND_THE_SERVICE = False
+_PINNED_SERVICE: Path | None = None  # the service's folder this process put in HIRO_DATA_DIR (_pin_the_service)
+
+
+def _pin_the_service(service: Path) -> None:
+    """The fallback's folder, put in HIRO_DATA_DIR for this process and every child it starts. A fix (Ground B): a
+    core `hiro start` spawned read the person's own empty registry, so it had no workspace id (no credentials, every
+    workspace tool refused on its control port)."""
+    global _PINNED_SERVICE
+    _PINNED_SERVICE = service
+    os.environ[ENV_DATA_DIR] = str(service)
+
+
+def find_the_service() -> None:
+    """Called by the `hiro` command (its callback): with no HIRO_DATA_DIR and no registry of the person's own, it
+    works on the installed Windows service's workspace, and every process it starts inherits that folder
+    (_pin_the_service). Any other process (the tests, the environments, which set HIRO_DATA_DIR or have the person's
+    registry) keeps its own folder."""
+    global _FIND_THE_SERVICE
+    _FIND_THE_SERVICE = True
+
+
+def _data_dir_override() -> Path | None:
     override = os.environ.get(ENV_DATA_DIR, "").strip()
-    if override:
-        return Path(override)
-    return Path(user_data_dir(APP_NAME, appauthor=False))
+    return Path(override) if override else None
+
+
+def _has_registry(folder: Path) -> bool:
+    """A registry of this account's own in ``folder`` (its own data folder, from HOME)."""
+    try:
+        (folder / REGISTRY_FILENAME).stat()
+    except (FileNotFoundError, PermissionError):
+        # A folder this account may not even look in isn't its own: `sudo -u hiro hiro ...` on a Mac keeps the
+        # person's HOME. A fix (Ground B, phase 13): that read the person's folder as the core's own and refused.
+        return False
+    return True
+
+
+@functools.cache
+def installed_service_data_dir() -> Path | None:
+    """The data folder of the HiroLeague service installed on this machine: the HIRO_DATA_DIR it names (a Windows
+    service's configuration, a Linux unit, a Mac LaunchDaemon); None with no service, or one that names none. Read once
+    per process. A fix (Ground B, phase 13): Linux and the Mac had no answer, so a person's `hiro` never found the
+    service's workspace, which now lives in the Hiro home's data folder under the core's own account."""
+    if sys.platform == "win32":
+        from ..tools.service_windows import status  # here: the service's tool imports the domain
+
+        try:
+            found = status().data_dir
+        except ServiceError as exc:
+            log.warning(f"⚠️ Couldn't ask Windows about the HiroLeague service — {exc}")
+            return None
+        return Path(found) if found else None
+    return data_dir_named(_installed_environment())
+
+
+def _installed_environment() -> dict[str, str]:
+    """The installed default service's environment, from its unit or plist (both readable by every account)."""
+    if sys.platform == "darwin":
+        from hiro_commons.launchd_service import installed_environment
+
+        from ..mac_service import label
+
+        return installed_environment(label(None))
+    from hiro_commons.systemd_service import installed_environment
+
+    from ..linux_service import SERVICE_BASE_NAME
+
+    return installed_environment(SERVICE_BASE_NAME)
+
+
+def data_dir_named(environment: dict[str, str]) -> Path | None:
+    """The data folder a service's environment names (HIRO_DATA_DIR), or None. Pure."""
+    found = environment.get(ENV_DATA_DIR, "").strip()
+    return Path(found) if found else None
 
 
 def registry_path() -> Path:
@@ -146,10 +233,16 @@ def _read_registry(rp: Path) -> str | None:
     except PermissionError as exc:
         # Not an empty registry: read as one, a person in a normal terminal was told "No workspaces configured" about
         # the service's data folder, which admits only administrators and the service (a clean laptop, Nov 26, 2026).
-        raise WorkspaceError(
-            f"This account may not read {rp.parent}. The service's data admits only administrators: run the command "
-            "again from an administrator terminal."
-        ) from exc
+        raise WorkspaceError(f"This account may not read {rp.parent}. {who_reads_the_service(sys.platform)}") from exc
+
+
+def who_reads_the_service(system: str) -> str:
+    """Who may read the service's data, in words. Pure. A fix (Ground B, phase 13): Linux and the Mac were told to use
+    an administrator terminal, but there the core's data admits its own account and the people of its group."""
+    if system == "win32":
+        return "The service's data admits only administrators: run the command again from an administrator terminal."
+    return ("The core's data admits its own account and the people of its group, hiro: a person the install added "
+            "reads it from their next sign-in.")
 
 
 def load_registry() -> WorkspaceRegistry:
@@ -165,6 +258,30 @@ def load_registry() -> WorkspaceRegistry:
         broken = files.BrokenFileError(rp, str(exc).splitlines()[0])
         log.error(f"❌ Workspace registry unreadable — {broken}", path=str(rp))
         raise WorkspaceError(str(broken)) from exc
+
+
+def registry_in(folder: Path) -> WorkspaceRegistry | None:
+    """The registry in a data folder that may not be this process's own (a service's, a moved core's); None before its
+    first start made it, or when it can't be read as one. A folder this account may not read raises PermissionError.
+    The one reader of another folder's registry (Ground B, phase 12: three parsers, three rules for the default)."""
+    try:
+        text = (folder / REGISTRY_FILENAME).read_text(encoding="utf-8")
+    except PermissionError:
+        raise
+    except OSError:
+        return None
+    try:
+        return WorkspaceRegistry.model_validate_json(text)
+    except ValueError:  # half written by a first start: read again later
+        return None
+
+
+def entry_in(registry: WorkspaceRegistry, identifier: str | None = None) -> WorkspaceEntry | None:
+    """The workspace an identifier names (id or name), else the registry's default; with no default, its only one."""
+    key = identifier or registry.default_workspace
+    if key:
+        return _find_entry(registry, key)
+    return next(iter(registry.workspaces.values())) if len(registry.workspaces) == 1 else None
 
 
 def save_registry(registry: WorkspaceRegistry) -> None:
@@ -201,12 +318,17 @@ def _find_entry(registry: WorkspaceRegistry, identifier: str) -> WorkspaceEntry 
 # Resolution
 # ---------------------------------------------------------------------------
 
-def resolve_workspace(identifier: str | None = None) -> tuple[WorkspaceEntry, WorkspaceRegistry]:
+def resolve_workspace(identifier: str | None = None, *, machine: bool = False) -> tuple[WorkspaceEntry, WorkspaceRegistry]:
     """Resolve a workspace entry by id or name.
 
-    Resolution order: identifier arg → HIRO_WORKSPACE env var → registry default.
+    Outside a core (a `hiro` command, a test): identifier arg → HIRO_WORKSPACE env var → registry default.
+    Inside a running core (:func:`serve_only`): its own workspace, and a call for another is refused
+    (:func:`own_workspace`), unless ``machine``: an action on the machine's list (the workspaces, starting or
+    stopping another one's core), which the caller holds to the owner.
     Raises WorkspaceError if the workspace cannot be found.
     """
+    if _OWN is not None and not machine:
+        return own_workspace(identifier)
     registry = load_registry()
 
     if not registry.workspaces:
@@ -232,6 +354,58 @@ def resolve_workspace(identifier: str | None = None) -> tuple[WorkspaceEntry, Wo
     return entry, registry
 
 
+# The one workspace a running core serves, set at its start (Ground B, phase 12). A fix: a call that named no workspace
+# took the machine's default, so a tool or an admin page run in one environment's core wrote another's data (env2
+# wrote a chat into env0's). None outside a core.
+_OWN: Path | None = None
+
+
+def serve_only(workspace_path: Path | None) -> None:
+    """This process is the core of ``workspace_path`` (None: it no longer is): every call in it acts on that one."""
+    global _OWN
+    _OWN = workspace_path
+
+
+def serving() -> Path | None:
+    """The workspace this process's core serves; None outside a core."""
+    return _OWN
+
+
+def own_workspace(identifier: str | None = None) -> tuple[WorkspaceEntry, WorkspaceRegistry]:
+    """The running core's own workspace, for a call that names none or names it. A call naming another is refused,
+    in words. A core whose folder isn't in the registry still serves it: its entry comes from the folder's mark."""
+    own = _OWN
+    if own is None:
+        raise WorkspaceError("This process serves no workspace.")
+    try:
+        registry = load_registry()
+    except WorkspaceError:
+        registry = WorkspaceRegistry()
+    entry = _entry_for_path(registry, own) or WorkspaceEntry(
+        id=workspace_mark(own) or own.name, name=own.name, path=str(own), port_slot=0
+    )
+    if identifier and identifier not in (entry.id, entry.name, str(own), own.name):
+        raise WorkspaceError(
+            f"This core serves the workspace '{entry.name}' only: '{identifier}' is another one. "
+            "Use that workspace's own core."
+        )
+    return entry, registry
+
+
+def _entry_for_path(registry: WorkspaceRegistry, workspace_path: Path) -> WorkspaceEntry | None:
+    try:
+        resolved = workspace_path.resolve()
+    except OSError:
+        return None
+    for entry in registry.workspaces.values():
+        try:
+            if Path(entry.path).resolve() == resolved:
+                return entry
+        except OSError:
+            continue
+    return None
+
+
 # ---------------------------------------------------------------------------
 # CRUD
 # ---------------------------------------------------------------------------
@@ -248,6 +422,7 @@ def create_workspace(
     taken, so removing the workspace with purge deleted whatever it pointed at. A folder that already holds a workspace
     (a copy, hiro-work's environments) is taken as it is.
     """
+    refuse_beside_service()
     registry = load_registry()
 
     if _find_by_name(registry, name) is not None:
@@ -274,6 +449,32 @@ def create_workspace(
     return entry, registry
 
 
+def refuse_beside_service() -> None:
+    """The `hiro` command of a person with no workspaces of their own, on a PC with the HiroLeague service, works on
+    the service's workspace: it makes no second one beside it (a fix, Ground B: a core nobody runs). A person with
+    their own registry (hiro-work's environments), the service itself and anyone who names a data folder
+    (HIRO_DATA_DIR) make workspaces as before."""
+    service = _services_folder_in_use()
+    if service is not None:
+        raise WorkspaceError(
+            f"The HiroLeague service is installed on this computer: its workspace, in {service}, is the one to use."
+            # Linux and the Mac reach it through the hiro group, with no administrator terminal (Ground B, phase 13)
+            + (" Run hiro commands from an administrator terminal to work with it." if sys.platform == "win32" else "")
+        )
+
+
+def _services_folder_in_use() -> Path | None:
+    """The service's data folder when this process looks there (``_app_data_dir``'s fallback), else None."""
+    if not _FIND_THE_SERVICE:
+        return None
+    override = _data_dir_override()
+    if override is not None:  # pinned by the fallback (still the service's), or named by the person (not)
+        return override if override == _PINNED_SERVICE else None
+    if _has_registry(Path(user_data_dir(APP_NAME, appauthor=False))):
+        return None
+    return installed_service_data_dir()
+
+
 def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:
     """A new workspace's folder: new, empty, or a workspace's own folder no other workspace in the list uses."""
     target = folder.resolve()
@@ -286,20 +487,37 @@ def check_new_folder(registry: WorkspaceRegistry, folder: Path) -> None:
         raise WorkspaceError(f"{folder} already holds other files: a workspace needs a new or empty folder.")
 
 
-def close_to_others(folder: Path) -> None:
-    """Linux and the Mac: the folder is its owner's alone (0700). A fix (Ground B): the data folder and the workspaces
-    were readable by every account, the WhatsApp session file among them (a copy of it is the WhatsApp link). Folders,
-    not a umask: the core unpacks the apps' releases in the Hiro home, which the apps' accounts must read."""
+def service_group_reads() -> bool:
+    """Whether this core runs as the Linux or Mac service, under its own account: its data folder, its workspace and its
+    control token are then read by its group, the administrators the installer put in it (the design's phase 13). A
+    core a person runs keeps them to that person alone."""
+    from ..constants import ENV_SERVICE_MANAGER
+
+    return os.environ.get(ENV_SERVICE_MANAGER, "") in ("systemd", "launchd")
+
+
+def folder_mode(*, group_reads: bool) -> int:
+    """0750 for a service core's folders (its group reads them), 0700 otherwise. Pure."""
+    return 0o750 if group_reads else 0o700
+
+
+def close_to_others(folder: Path, *, group_reads: bool = False) -> None:
+    """Linux and the Mac: the folder is closed to every other account (folder_mode). A fix (Ground B): the data folder
+    and the workspaces were readable by every account, the WhatsApp session file among them (a copy of it is the
+    WhatsApp link). Folders, not a umask: the core unpacks the apps' releases in the Hiro home, which the apps' accounts
+    must read."""
     if os.name == "posix" and folder.is_dir():
-        folder.chmod(0o700)
+        folder.chmod(folder_mode(group_reads=group_reads))
 
 
 def close_core_folders(workspace_path: Path) -> None:
-    """At each start: the core's data folder and this workspace, closed to other accounts (close_to_others)."""
+    """At each start: the core's data folder and this workspace, closed to other accounts (close_to_others), open to
+    the core's group when it runs as the service."""
     data = _app_data_dir()
+    group_reads = service_group_reads()
     for folder in (data, workspace_path):
         try:
-            close_to_others(folder)
+            close_to_others(folder, group_reads=group_reads)
         except OSError as exc:  # a folder another account owns (a shared HIRO_DATA_DIR): said, and the start goes on
             log.warning(f"⚠️ Couldn't close {folder} to other accounts — {exc}", path=str(folder))
 
@@ -386,15 +604,5 @@ def set_default_workspace(ws_id: str) -> None:
 
 def workspace_id_for_path(workspace_path: Path) -> str | None:
     """Return the registry workspace id for an on-disk path, or None if unknown."""
-    registry = load_registry()
-    try:
-        resolved = workspace_path.resolve()
-    except OSError:
-        return None
-    for entry in registry.workspaces.values():
-        try:
-            if Path(entry.path).resolve() == resolved:
-                return entry.id
-        except OSError:
-            continue
-    return None
+    entry = _entry_for_path(load_registry(), workspace_path)
+    return entry.id if entry is not None else None

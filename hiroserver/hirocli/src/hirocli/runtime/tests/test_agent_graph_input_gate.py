@@ -61,6 +61,25 @@ def _collect_events() -> tuple[list[dict[str, Any]], Any]:
 
 
 @pytest.mark.asyncio
+async def test_a_voice_note_past_speech_to_texts_limit_is_answered_with_the_limit(tmp_path: Path) -> None:
+    graph = _graph(tmp_path)
+    _events, writer = _collect_events()
+    why = "Speech to text: its $1 for today is used (again after midnight)"
+
+    result = await graph.media_failed_node(
+        {
+            "inbound_id": "in-stt",
+            "chat_channel_id": 1,
+            "thread_id": "t-1",
+            "errors": [{"node": "stt", "item_index": 0, "error": "ai_limit", "words": why}],
+        },
+        writer,
+    )
+
+    assert result["reply_text"] == f"I can't listen to voice messages right now: my AI limit is used ({why})."
+
+
+@pytest.mark.asyncio
 async def test_media_failed_node_emits_canned_reply_for_stt_failure(tmp_path: Path) -> None:
     graph = _graph(tmp_path)
     events, writer = _collect_events()

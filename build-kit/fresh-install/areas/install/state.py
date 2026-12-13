@@ -4,7 +4,8 @@ app folder's ACL. The same on Linux, the Mac and Windows, so each system's scrip
 itself; the token is read and sent here, so it is never a command's argument another account could read.
 
     <the core's python> state.py workspace                          the default workspace's folder
-    <the core's python> state.py data-dir                           the data folder (HIRO_DATA_DIR's, when set)
+    <the core's python> state.py data-dir                           the data folder (HIRO_DATA_DIR's, when set; else
+                                                                    the installed service's)
     <the core's python> state.py port <code> <token> <method> <path> [<body>]
                                                                     the port answers that code (token: none, wrong,
                                                                     right; body: JSON, or tool:<name> for that
@@ -12,7 +13,8 @@ itself; the token is read and sent here, so it is never a command's argument ano
     <the core's python> state.py ready <limit s>                    the port answers 200, within the limit
     <the core's python> state.py profile                            an AI profile the install has (empty when none)
     <the core's python> state.py uses <profile or -> <key>...        each AI use points at it (- for none)
-    <the core's python> state.py wal                                data.db, knowledge.db, workspace.db in WAL
+    <the core's python> state.py wal                                data.db and workspace.db in WAL, and knowledge.db
+                                                                    while knowledge is shown (any there is in WAL)
     <the core's python> state.py acl <folder> <uid>                 Linux: its ACL gives that account rwx, access and
                                                                     default (read from the extended attributes: Debian
                                                                     minimal and Ubuntu's cloud image have no getfacl)
@@ -32,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 DATABASES = ("data.db", "knowledge.db", "workspace.db")
+KNOWLEDGE_DB = "knowledge.db"
 WRONG_TOKEN = "not-the-token"
 # A POSIX ACL in an extended attribute: a 4-byte header, then 8-byte entries (tag, rights, id), little-endian
 _ACL_HEADER = 4
@@ -39,6 +42,14 @@ _ACL_ENTRY = struct.Struct("<HHI")
 ACL_USER = 0x02
 ACL_MASK = 0x10
 RWX = 7
+
+
+def find_the_service() -> None:
+    """Look for the installed service's data folder, as the `hiro` command does. A fix (Ground B, phase 13): the core's
+    data left the person's folder, and only the `hiro` command looks for the service's."""
+    from hirocli.domain.workspace import find_the_service as look
+
+    look()
 
 
 def workspace() -> Path:
@@ -148,13 +159,23 @@ def journal(path: Path) -> str:
     return "wal" if header[18] == 2 and header[19] == 2 else "rollback"
 
 
-def wal(ws: Path) -> bool:
+def knowledge_shown() -> bool:
+    """The knowledge feature is shown in the core's feature ledger (hidden by default)."""
+    from hirocli.domain.features import feature_active
+
+    return feature_active("knowledge")
+
+
+def wal(ws: Path, knowledge: bool) -> bool:
+    """Each database there is in WAL; data.db and workspace.db are always there, knowledge.db while knowledge is shown.
+    A fix: knowledge.db was required, and since Ground B phase 9 a core with knowledge hidden never builds it."""
     ok = True
     for name in DATABASES:
         path = ws / "db" / name
-        mode = journal(path) if path.exists() else "missing"
+        needed = name != KNOWLEDGE_DB or knowledge
+        mode = journal(path) if path.exists() else "missing" if needed else "not made: knowledge is hidden"
         print(f"{path}: {mode}")
-        ok = ok and mode == "wal"
+        ok = ok and (mode == "wal" or (not needed and not path.exists()))
     return ok
 
 
@@ -192,6 +213,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     kind, rest = argv[0], argv[1:]
+    find_the_service()
     if kind == "workspace":
         print(workspace())
         return 0
@@ -210,7 +232,7 @@ def main(argv: list[str]) -> int:
         want, *keys = rest
         return 0 if uses(workspace(), None if want == "-" else want, keys) else 1
     if kind == "wal":
-        return 0 if wal(workspace()) else 1
+        return 0 if wal(workspace(), knowledge_shown()) else 1
     if kind == "acl":
         return 0 if acl(Path(rest[0]), int(rest[1])) else 1
     print(f"no such check: {kind}\n{__doc__}")

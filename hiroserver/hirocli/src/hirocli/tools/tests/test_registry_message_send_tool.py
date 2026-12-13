@@ -11,11 +11,13 @@ from typing import Any
 import pytest
 
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+from hiro_commons.sqlite import Busy
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.conversation_channel import (
     CHAT_CHANNEL_LOCAL_ID_PREFIX,
     create_channel,
 )
+from hirocli.runtime import chat_writer
 from hirocli.tools.base import Tool, ToolParam
 from hirocli.tools.conversation import (
     SYNTHETIC_ADMIN_ORIGIN,
@@ -27,24 +29,37 @@ from hirocli.tools.registry import (
     RuntimeContext,
     ToolAsyncOnlyError,
     ToolExecutionError,
+    ToolRefusedHere,
     ToolRegistry,
 )
+
+
+@pytest.fixture(autouse=True)
+def _owner_at_this_machine():
+    """These calls stand for the control port and the hiro command, which name the owner at this machine (Ground B
+    phase 11: a call that names nobody is refused)."""
+    from hirocli.domain.callers import OWNER_AT_THIS_MACHINE, acting
+
+    with acting(OWNER_AT_THIS_MACHINE):
+        yield
 
 
 class FakeCommManager:
     """Minimal stand-in — ``MessageSendTool`` only needs ``ctx.workspace_path`` and ``receive()``."""
 
-    def __init__(self, workspace_path: Path) -> None:
+    def __init__(self, workspace_path: Path, *, takes_in: bool = True) -> None:
         self.ctx = SimpleNamespace(workspace_path=workspace_path)
         self.calls: list[dict[str, Any]] = []
+        self._takes_in = takes_in
 
     async def receive(
         self,
         data: dict[str, Any],
         *,
         person_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         self.calls.append({"data": data, "person_id": person_id})
+        return self._takes_in
 
 
 class EchoTool(Tool):
@@ -193,22 +208,33 @@ async def test_message_send_execute_async_audio_payload_metadata(tmp_path: Path)
 
 
 @pytest.mark.asyncio
-async def test_message_send_execute_async_rejects_workspace_mismatch(tmp_path: Path) -> None:
+async def test_a_message_the_core_didnt_take_in_is_not_reported_as_sent(tmp_path: Path) -> None:
+    # The core's database was busy past its wait at its own check: the tool answered "sent" for a dropped message
     ensure_data_db(tmp_path)
-    ch = create_channel(tmp_path, name="WsCh", character_id="c4")
-
-    other = tmp_path / "other_ws"
-    other.mkdir()
-    ensure_data_db(other)
-    create_channel(other, name="Other", character_id="o1")
-
-    fake = FakeCommManager(tmp_path)
-    loop = asyncio.get_running_loop()
+    ch = create_channel(tmp_path, name="BusyCh", character_id="c4")
     tool = MessageSendTool()
-    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=loop))
+    tool.attach_runtime(RuntimeContext(comm_manager=FakeCommManager(tmp_path, takes_in=False),
+                                       loop=asyncio.get_running_loop()))
 
-    with pytest.raises(ValueError, match="workspace"):
-        await tool.execute_async(ch.id, workspace_path=other)
+    with pytest.raises(ValueError, match="Not sent: Hiro couldn't take the message in just now"):
+        await tool.execute_async(ch.id, text="hello")
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_while_the_database_is_busy_is_refused_in_words(tmp_path: Path, monkeypatch) -> None:
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name="BusyCheckCh", character_id="c6")
+    fake = FakeCommManager(tmp_path)
+    tool = MessageSendTool()
+    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=asyncio.get_running_loop()))
+
+    def busy_database(*_args: Any, **_kwargs: Any) -> None:
+        raise Busy("data.db's writers' turn didn't come in 30 s")
+
+    monkeypatch.setattr(chat_writer, "writer_of", busy_database)  # the tool's own check, before the core's
+    with pytest.raises(ValueError, match="Not sent: Hiro couldn't take the message in just now"):
+        await tool.execute_async(ch.id, text="hello")
+    assert fake.calls == []
 
 
 @pytest.mark.asyncio
@@ -231,3 +257,21 @@ def test_tool_registry_tool_instances_sorted_by_name() -> None:
     reg.register(TracksRuntimeTool())
     reg.register(EchoTool())
     assert [t.name for t in reg.tool_instances()] == ["echo_registry_test", "tracks_runtime_registry_test"]
+
+
+@pytest.mark.asyncio
+async def test_a_registry_call_that_names_nobody_is_refused() -> None:
+    """Ground B phase 11: a registry with no policy ran anything for anyone; a call now runs only for a caller."""
+    from hirocli.domain.callers import _CURRENT
+
+    reg = ToolRegistry()
+    reg.register(EchoTool())
+    token = _CURRENT.set(None)
+    try:
+        with pytest.raises(ToolRefusedHere) as refused:
+            await reg.invoke_async("echo_registry_test", {"s": "ping"})
+        with pytest.raises(ToolRefusedHere):
+            reg.invoke("echo_registry_test", {"s": "ping"})
+    finally:
+        _CURRENT.reset(token)
+    assert refused.value.reason == "no_caller"

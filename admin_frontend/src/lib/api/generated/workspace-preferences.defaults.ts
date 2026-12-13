@@ -3,11 +3,12 @@
 import type { WorkspacePreferences } from './preferences.generated';
 
 export const DEFAULT_WORKSPACE_PREFERENCES = {
-  "version": 6,
+  "version": 7,
   "llm": {
     "chat_profile": null,
     "vision_profile": null,
     "default_stt": null,
+    "stt_max_cost_day": 1.0,
     "http_keepalive_s": 300,
     "request_timeout_s": 180,
     "max_retries": 2,
@@ -135,6 +136,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "max_tool_rounds": 10,
     "turn_time_limit_s": 120,
     "answer_window_min": 10,
+    "trying_hours": 10,
     "preferred_answering_language": "en"
   },
   "channels": {
@@ -143,7 +145,9 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "restart_longest_s": 60,
     "slow_restart_first_s": 30,
     "slow_restart_longest_s": 600,
-    "restarts_before_giving_up": 5
+    "restarts_before_giving_up": 5,
+    "silent_after_s": 60,
+    "core_stuck_after_min": 10
   },
   "reminders": {
     "agent_profile": null,
@@ -171,6 +175,10 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "most_unanswered": 3,
     "most_spent": 0.2
   },
+  "logs": {
+    "keep_conversation_text": false,
+    "folder_limit_mb": 2048
+  },
   "image_profiles": {
     "image_playground": {
       "label": "Playground",
@@ -181,14 +189,24 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
       "style_prefix": "",
       "style_suffix": "",
       "seed": null,
-      "max_cost_day": null
+      "max_cost_day": 1.0
     }
   },
   "ai": {
     "profiles": {},
     "uses": {},
     "local_servers": {},
-    "folders": {}
+    "folders": {},
+    "plans": {
+      "claude_code": {
+        "price_month": 200.0,
+        "worth_month": 9000.0
+      },
+      "codex": {
+        "price_month": 20.0,
+        "worth_month": 900.0
+      }
+    }
   },
   "voice": {
     "profiles": {},

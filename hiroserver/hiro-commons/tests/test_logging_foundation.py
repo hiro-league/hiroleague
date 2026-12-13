@@ -90,12 +90,13 @@ def test_the_links_structlog_lines_land_in_the_file_with_their_fields(folder):
 
 def test_a_ledger_rows_area_stays_in_its_own_file(folder):
     foundation.setup(folder, name="testapp", service="test", console=False)
-    handler = Logger.add_file_sink(str(folder / "graph.log"), level="INFO", csv_columns=["event"],
+    handler = Logger.add_file_sink(folder, "graph", level="INFO", csv_columns=["event"],
                                    include_prefix="AGENT.GRAPH.LEDGER.ab")
     try:
         Logger.get("AGENT.GRAPH.LEDGER.ab").info("node_done")
         handler.flush()
-        assert "node_done" in (folder / "graph.log").read_text(encoding="utf-8")
+        (day_file,) = [path for _day, path in daily.files(folder, "graph", ".csv")]
+        assert "node_done" in day_file.read_text(encoding="utf-8")
         assert lines(folder) == []
     finally:
         Logger.remove_file_sink(handler)

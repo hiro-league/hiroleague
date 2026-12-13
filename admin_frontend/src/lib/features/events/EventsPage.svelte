@@ -2,7 +2,7 @@
   // The Events page (Hiro Row 1 - Mind A), for watching Hiro's parts work and debugging them, laid on the design's
   // blocks. At the top, the day (with ‹ › and Today) and the parts in the order an event goes through them, with what
   // each did that day. Then four tabs: the events (each opens its journey: the gate's every rule and each part's in
-  // and out), what the gate holds now, the scheduler's wake-ups, and the reminder agent's look rounds. Read from the
+  // and out), what the gate holds now, and the reminder agent's look rounds (the scheduler's jobs are on Background work). Read from the
   // core's records (lib/api/mind-events.ts).
   //
   // Built from: the UI kit's PageHeader, PageTabs, SectionLabel, FilterBar, SearchInput, ResourceView and DetailSheet;
@@ -24,7 +24,7 @@
   import PartsFlow from './PartsFlow.svelte';
   import EventsTable from './EventsTable.svelte';
   import EventJourney from './EventJourney.svelte';
-  import GateAndScheduler from './GateAndScheduler.svelte';
+  import HeldAtGate from './HeldAtGate.svelte';
   import LookRounds from './LookRounds.svelte';
   import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
 
@@ -33,7 +33,6 @@
   const pageTabs = $derived([
     { id: 'events' as const, label: 'Events', count: c.allEvents.length },
     { id: 'held' as const, label: 'Held at the gate', count: c.held.length, countTone: 'warn' as const },
-    { id: 'wakeups' as const, label: 'Wake-ups', count: c.wakeups.length },
     // The reminder agent's tab follows the reminders feature: switched off, it hides
     ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : [])
   ]);
@@ -106,17 +105,7 @@
     </ResourceView>
   {:else if c.tab === 'held'}
     <ResourceView resource={c.heldData} errorTitle="Could not read what the gate holds" loadingLabel="Reading what the gate holds…">
-      {#snippet children(_data)}<GateAndScheduler show="held" held={c.held} wakeups={[]} now={c.now} onopen={c.show} />{/snippet}
-    </ResourceView>
-  {:else if c.tab === 'wakeups'}
-    <ResourceView
-      resource={c.wakeupsData}
-      empty={(d) => d.wake_ups.length === 0}
-      emptyMessage="No wake-ups this day"
-      errorTitle="Could not read the wake-ups"
-      loadingLabel="Reading the wake-ups…"
-    >
-      {#snippet children(_data)}<GateAndScheduler show="wakeups" held={[]} wakeups={c.wakeups} now={c.now} onopen={c.show} />{/snippet}
+      {#snippet children(_data)}<HeldAtGate held={c.held} now={c.now} onopen={c.show} />{/snippet}
     </ResourceView>
   {:else}
     <ResourceView

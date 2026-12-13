@@ -12,7 +12,6 @@ supersession count surfaces. No Kuzu/LLM.
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
 from pathlib import Path
 from typing import Any
@@ -31,7 +30,7 @@ from hiro_memory.graph.ingest_ledger import (
 )
 from hiro_memory.graph.ledger_tracer import SpanRecord, current_spans
 
-from hiro_memory.ledger import LedgerSink
+from hiro_memory.ledger import LedgerSink, read_ledger_rows
 
 from hirocli.runtime.agent_graph.workspace_ledger import workspace_ledger_sink
 
@@ -112,8 +111,7 @@ def _ep() -> GraphitiEpisodeInput:
 
 
 def _rows(tmp_path: Path) -> list[dict[str, str]]:
-    with (tmp_path / "logs" / "graph.log").open(encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+    return read_ledger_rows(tmp_path / "logs")
 
 
 @pytest.mark.asyncio

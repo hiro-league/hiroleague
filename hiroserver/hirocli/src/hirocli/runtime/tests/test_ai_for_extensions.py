@@ -41,6 +41,7 @@ from hirocli.runtime.request_handler import CALLER_DEVICE, CALLER_EXTENSION, Req
 from hirocli.services.ai_ask import providers as providers_mod
 from hirocli.services.ai_ask import runner as runner_mod
 from hirocli.services.ai_ask import use_rows
+from hirocli.runtime.running_work import RunningWork
 
 GEMINI = "google:gemini-3.8-flash"
 
@@ -89,6 +90,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port),
         stop_event=asyncio.Event(),
+        running_work=RunningWork(),
         preferences=WorkspacePreferencesRuntime(workspace, initial=prefs),
         extension_manager=None,
     )
@@ -135,7 +137,7 @@ def test_uses_are_kept_asks_answer_and_refresh_marks_new_and_removed(tmp_path: P
         listed = await client.request("ai.profiles")
         assert listed["uses"] == {"sites": "sites"}
         [row] = listed["profiles"]
-        assert (row["id"], row["kind"], row["provider"], row["budget_hint"]) == ("sites", "api", "google", "no limit")
+        assert (row["id"], row["kind"], row["provider"], row["budget_hint"]) == ("sites", "api", "google", "$1 a day")
 
         # ai.ask on the use's profile; the answer has the contract's shape.
         answer = await client.request(

@@ -33,6 +33,7 @@ from hirocli.runtime.event_hub import DELIVERY, DUE_REMINDER, REMINDER_CHECK_IN,
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.scheduler import Scheduler
 from hirocli.services.ai_ask import gate as ai_gate
+from hirocli.runtime.tests.send_lines import with_send_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -66,7 +67,7 @@ def _hub(ws: Path, limits: LimitsPreferences = OPEN) -> EventHub:
     async def emit(_frame: Any) -> None:
         return None
 
-    ctx = SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws), extension_manager=None)
+    ctx = with_send_lines(SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws)))
     hub = EventHub(gate=PermissionGate(ws, lambda: limits), workspace_path=ws)
     hub.route(DELIVERY, Delivery(ctx, emit).deliver)  # type: ignore[arg-type]
     return hub
@@ -120,7 +121,7 @@ async def test_held_then_passed_at_a_review_keeps_the_rule_that_held_it(ws: Path
     async def emit(_frame: Any) -> None:
         return None
 
-    ctx = SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws), extension_manager=None)
+    ctx = with_send_lines(SimpleNamespace(workspace_path=ws, agent_manager=_Agent(ws)))
     hub.route(DELIVERY, Delivery(ctx, emit).deliver)  # type: ignore[arg-type]
     event = REMINDER_CHECK_IN.event(for_person="", sending_id="check_in:3:x", carries=_carries(ws))
     await hub.receive(event)
@@ -164,18 +165,18 @@ async def test_the_scheduler_keeps_each_wake_up_it_ran_in_its_story(ws: Path) ->
 
     seen: list[Any] = []
 
-    async def part(purpose: str) -> None:
+    async def part(run: Any) -> None:
         seen.append(mind_records.current_wake())
-        if purpose == "bad":
+        if run.purpose == "bad":
             raise RuntimeError("the part failed")
 
     bus = get_domain_event_bus()
     bus.attach_loop(asyncio.get_running_loop())
     stop = asyncio.Event()
     scheduler = Scheduler(ws, stop)
-    scheduler.register("test", part)
-    wake_ups.set_wake_up(ws, "test", "good", utc_now() - timedelta(minutes=1))
-    wake_ups.set_wake_up(ws, "test", "bad", utc_now() - timedelta(minutes=1))
+    scheduler.register("test", part, label="Test")
+    wake_ups.set_job(ws, "test", "good", utc_now() - timedelta(minutes=1))
+    wake_ups.set_job(ws, "test", "bad", utc_now() - timedelta(minutes=1))
     running = asyncio.create_task(scheduler.run())
     try:
         for _ in range(250):
@@ -190,5 +191,5 @@ async def test_the_scheduler_keeps_each_wake_up_it_ran_in_its_story(ws: Path) ->
     with sqlite3.connect(str(data_db_path(ws))) as conn:
         runs = dict(conn.execute("SELECT purpose, outcome || '|' || words || '|' || story_id FROM wake_up_runs"))
     assert runs["good"].startswith("done||") and len(runs["good"].split("|")[2]) == 32
-    assert runs["bad"].startswith("failed|Failed: tried again in 1 min|")
+    assert runs["bad"].startswith("failed|Tried again in 1 min|")
     assert {w.purpose for w in seen if w is not None} == {"good", "bad"}

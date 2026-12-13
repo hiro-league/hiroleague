@@ -34,6 +34,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     llm: {
       chat_profile: null,
       vision_profile: null,
+      stt_max_cost_day: 1,
       default_stt: null,
       http_keepalive_s: 300,
       request_timeout_s: 180,
@@ -79,6 +80,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     channels: { ...DEFAULT_CHANNELS },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
+    logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] },
     image_profiles: {},
     // Phase 7a: AI profiles + uses (edited by the Catalog's AI tabs, never by the Preferences page).
@@ -92,7 +94,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
           max_tokens: 2048,
           num_ctx: null,
           instructions: '',
-          max_cost_day: null,
+          max_cost_day: 1,
           max_per_hour: null,
           at_once: 1,
           fallback: null,
@@ -101,7 +103,8 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
       },
       uses: {},
       local_servers: {},
-      folders: {}
+      folders: {},
+      plans: {}
     },
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
@@ -222,7 +225,7 @@ describe('editsForSave', () => {
         style_prefix: '',
         style_suffix: '',
         seed: null,
-        max_cost_day: null
+        max_cost_day: 1
       }
     };
     expect(diffEdits(baseline, draft)).toEqual({});

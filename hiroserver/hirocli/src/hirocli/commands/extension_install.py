@@ -227,7 +227,7 @@ def repair_installed(console: Console, workspace: str | None, key: str) -> None:
     the app in the core's group): its own group, its data shared with the core, its service started again."""
     from ..tools.extension_install import ExtensionInstallsTool
 
-    row = next((r for r in ExtensionInstallsTool().execute(workspace=workspace).installs if r["key"] == key), None)
+    row = next((r for r in run_tool(ExtensionInstallsTool(), workspace=workspace).installs if r["key"] == key), None)
     if row is None:
         raise _Stop(f"No app {key} is installed by this core (see `hiro extension list`).")
     if not row["repair"]:

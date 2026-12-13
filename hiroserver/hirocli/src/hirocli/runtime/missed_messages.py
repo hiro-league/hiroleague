@@ -5,7 +5,8 @@ message held while the core was off, or one that waited past the window for Hiro
 marked failed, and not run (no paid call). So is a message a stop cut off before its answer went out, found by the
 sweep at the next start. Each conversation then gets one notice listing what was missed; the person sends again what
 they still need. A conversation's misses that arrive together (WhatsApp hands its held messages over in a burst) make
-one notice.
+one notice: each miss sets the conversation's notice job (Ground B phase 10) a few seconds later, so a burst ends in one
+notice, and a stop before it goes leaves the job for the next start.
 
 The notice is saved waiting on its channel (Ground B, phase 6: the start's sweep sent it when Hiro was ready, while
 WhatsApp, starting beside it, often wasn't, and it was lost): its channel's send line hands it over when the channel
@@ -15,18 +16,23 @@ is connected, or takes it when the channel signs in, inside the answer window co
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 import uuid
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hiro_channel_sdk.constants import CONTENT_TYPE_TEXT
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
-from hiro_commons import tasks
 from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import human_datetime, parse_iso8601_utc, utc_iso, utc_now
 
+from ..domain import wake_ups
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
+from ..domain.data_store import data_db_path, ensure_data_db
+from ..domain.jobs_view import JobDetails
 from ..domain.message_store import (
     COMPLETED,
     FAILED,
@@ -38,6 +44,7 @@ from ..domain.message_store import (
 from .comm_log import comm_peer_label
 
 if TYPE_CHECKING:
+    from .scheduler import JobRun
     from .server_context import ServerContext
 
 log = Logger.get("AGENT.MISSED")
@@ -46,6 +53,8 @@ EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
 # A conversation's misses that arrive within this of each other make one notice
 NOTICE_QUIET_S = 3.0
+# The job table's part for a conversation's notice; its key is the conversation
+PART = "missed"
 # How far back the start's sweep looks: a turn a stop cut off long ago (before this sweep existed) is history, not
 # something to tell the person about now
 SWEEP_LOOKBACK = timedelta(days=1)
@@ -82,13 +91,49 @@ def notice_words(sent: list[datetime], now: datetime | None = None) -> str:
     )
 
 
-@dataclass
-class _Group:
-    """A conversation's misses waiting for their notice."""
+def _routing_data(msg: UnifiedMessage) -> dict[str, Any]:
+    """The message a notice answers, as its job keeps it: where a reply to it goes."""
+    r = msg.routing
+    return {"id": r.id, "channel": r.channel, "sender_id": r.sender_id, "timestamp": utc_iso(r.timestamp),
+            "metadata": dict(r.metadata or {})}
 
-    last: UnifiedMessage  # the notice answers the latest one (its routing says where a reply goes)
-    sent: list[datetime] = field(default_factory=list)
-    more: asyncio.Event = field(default_factory=asyncio.Event)  # another miss came: wait for quiet again
+
+def _answers(data: dict[str, Any]) -> UnifiedMessage:
+    last = data.get("last") or {}
+    return UnifiedMessage(
+        routing=MessageRouting(id=str(last.get("id") or ""), channel=str(last.get("channel") or ""),
+                               direction="inbound", sender_id=str(last.get("sender_id") or ""),
+                               timestamp=parse_iso8601_utc(str(last.get("timestamp") or utc_iso(utc_now()))),
+                               metadata=dict(last.get("metadata") or {})),
+        content=[ContentItem(content_type=CONTENT_TYPE_TEXT, body="")],
+    )
+
+
+def gather(workspace_path: Path, key: str, msg: UnifiedMessage, now: datetime) -> None:
+    """Add one miss to its conversation's notice job, due :data:`NOTICE_QUIET_S` from now (blocking). A notice already
+    going out (its job running) told the misses before: this one starts the next notice."""
+    sent_at = utc_iso(msg.routing.timestamp)
+    ensure_data_db(workspace_path)
+    with opened(data_db_path(workspace_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT data, running_since FROM wake_ups WHERE part = ? AND purpose = ?",
+                           (PART, key)).fetchone()
+        data = json.loads(row["data"] or "{}") if row is not None and not row["running_since"] else {}
+        if not data:
+            # The notice's own id, kept across its tries: a try after a failure never says it twice
+            data = {"notice_id": f"reply-{uuid.uuid4()}", "sent": [], "last": None}
+        data["sent"] = [*data["sent"], sent_at]
+        if data["last"] is None or sent_at >= str(data["last"].get("timestamp") or ""):
+            data["last"] = _routing_data(msg)
+        wake_ups.set_in(conn, PART, key, now + timedelta(seconds=NOTICE_QUIET_S),
+                        what="Tell a person the messages Hiro missed", data=data)
+        conn.commit()
+    wake_ups.tell(workspace_path)
+
+
+def describe(job: wake_ups.Job) -> JobDetails:
+    """How the Background work page shows a notice's job: how many messages it tells of."""
+    return JobDetails([("Messages missed", str(len(job.data.get("sent") or [])))], "/chats")
 
 
 class MissedMessages:
@@ -97,7 +142,6 @@ class MissedMessages:
     def __init__(self, ctx: "ServerContext", emit_outbound: EmitOutbound) -> None:
         self._ctx = ctx
         self._emit = emit_outbound
-        self._groups: dict[str, _Group] = {}
 
     async def miss(self, msg: UnifiedMessage, inbound_pk: int | None, *, reason: str = MISSED,
                    agent: dict[str, Any] | None = None) -> None:
@@ -112,52 +156,32 @@ class MissedMessages:
             msg_id=msg.routing.id,
             age_s=round(age_s(msg)),
         )
-        self._add(msg)
-
-    def _add(self, msg: UnifiedMessage) -> None:
         key = str((msg.routing.metadata or {}).get(CHAT_CHANNEL_ID_METADATA_KEY) or msg.routing.sender_id)
-        group = self._groups.get(key)
-        if group is None:
-            self._groups[key] = _Group(last=msg, sent=[msg.routing.timestamp])
-            tasks.keep(self._notice_when_quiet(key), name=f"missed-notice-{key}")
+        await asyncio.to_thread(gather, Path(self._ctx.workspace_path), key, msg, utc_now())
+
+    async def run_job(self, run: JobRun) -> None:
+        """The runner's call for a conversation's notice, once its misses have been quiet a moment: the notice goes
+        through the one way to speak, by its own id, so a try after a failure never says it twice."""
+        sent = [parse_iso8601_utc(s) for s in run.data.get("sent") or []]
+        if not sent or not run.data.get("last"):
             return
-        group.sent.append(msg.routing.timestamp)
-        if msg.routing.timestamp >= group.last.routing.timestamp:
-            group.last = msg
-        group.more.set()
+        await self._send_notice(_answers(run.data), sent, str(run.data.get("notice_id") or f"reply-{uuid.uuid4()}"))
 
-    async def _notice_when_quiet(self, key: str) -> None:
-        group = self._groups[key]
-        while True:
-            group.more.clear()
-            try:
-                await asyncio.wait_for(group.more.wait(), timeout=NOTICE_QUIET_S)
-            except TimeoutError:
-                break  # quiet: no more misses for this conversation
-        self._groups.pop(key)
-        try:
-            await self._send_notice(group)
-        except Exception as exc:
-            # The rows are marked failed already: only the notice is lost
-            log.error(
-                f"❌ Missed-messages notice not sent — {comm_peer_label(group.last, self._ctx)}",
-                missed=len(group.sent), error=str(exc), exc_info=True,
-            )
-
-    async def _send_notice(self, group: _Group) -> None:
+    async def _send_notice(self, last: UnifiedMessage, sent: list[datetime], notice_id: str) -> None:
         from .speak import MISSED_NOTICE, Saying, speak
 
         # Through the one way to speak: kept in the conversation, so a device that reloads its history reads it too,
         # waiting on its channel so its send line can send it again; not in Hiro's history (the missed messages never
         # reached Hiro either)
-        await speak(self._ctx, Saying(kind=MISSED_NOTICE.name, words=notice_words(group.sent),
-                                      sending_id=f"reply-{uuid.uuid4()}", answers=group.last, code=MISSED),
-                    self._emit)
+        spoken = await speak(self._ctx, Saying(kind=MISSED_NOTICE.name, words=notice_words(sent), sending_id=notice_id,
+                                               answers=last, code=MISSED), self._emit)
+        if spoken.already:
+            return
         log.info(
-            f"📭 Missed messages reported — {comm_peer_label(group.last, self._ctx)} · {len(group.sent)}",
-            missed=len(group.sent),
-            first_sent=utc_iso(min(group.sent)),
-            last_sent=utc_iso(max(group.sent)),
+            f"📭 Missed messages reported — {comm_peer_label(last, self._ctx)} · {len(sent)}",
+            missed=len(sent),
+            first_sent=utc_iso(min(sent)),
+            last_sent=utc_iso(max(sent)),
         )
 
     async def sweep(self, started_at: datetime) -> None:

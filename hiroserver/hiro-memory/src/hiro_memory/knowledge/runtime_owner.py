@@ -6,6 +6,8 @@ import os
 import socket
 import uuid
 
+from hiro_commons.process import is_running
+
 _BOOT_UUID = uuid.uuid4().hex[:8]
 
 
@@ -26,7 +28,8 @@ def is_owner_token_alive(token: str | None) -> bool:
         # Local workspace files are single-host; treat foreign hosts as not live here.
         return False
     try:
-        os.kill(int(pid_str), 0)
-    except (OSError, ProcessLookupError, ValueError):
+        pid = int(pid_str)
+    except ValueError:
         return False
-    return True
+    # A fix (Ground B): os.kill(pid, 0) is CTRL_C_EVENT on Windows, so checking an owner sent a Ctrl-C to its console
+    return is_running(pid)

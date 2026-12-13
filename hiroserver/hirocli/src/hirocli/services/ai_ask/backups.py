@@ -13,8 +13,11 @@ Its ``ainvoke`` tries them in order:
   it. The share bounds the whole try, the provider's own retries included. The last try has no share of its own: the
   clock itself ends it, so the work ends the way it would with one model (a turn's "took too long").
 - **Moving on.** A try that fails, or runs past its share, moves to the next backup whose model is usable and whose
-  profile is under its AI limit (checked as it comes up, as a turn's start checked the first). A try that fails at
-  once leaves the backups more time. A different model is no repeat of a paid call, as for an app's ask.
+  profile is under its AI limit. A try that fails at once leaves the backups more time. A different model is no repeat
+  of a paid call, as for an app's ask.
+- **Every round is checked.** Each call checks each try's profile as it comes up, the first one's too: a turn whose
+  profile reached its limit in an earlier round moves to a backup under its limit. With every one at its limit,
+  ``GateLimitReached`` names them, and the turn stops with those words.
 
 LangChain's ``with_fallbacks`` has no wait per try, so it can't keep a budget; this is that, with one.
 """
@@ -31,6 +34,8 @@ from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
+
+from .gate import GateLimitReached
 
 log = Logger.get("AI.BACKUPS")
 
@@ -109,7 +114,7 @@ class WithBackups:
         passed: list[str] = []
         last_error: BaseException | None = None
         for index, attempt in enumerate(self.tries):
-            if index and self._limited is not None:
+            if self._limited is not None:
                 why = await asyncio.to_thread(self._limited, attempt)
                 if why:
                     passed.append(f"{attempt.label}: {why}")
@@ -150,7 +155,10 @@ class WithBackups:
                 )
             _mark_answered_by(reply, attempt.model_id)
             return reply
-        # Reached only when every try after one that failed or ran out was passed over at its limit
+        if last_error is None:
+            # Every try was passed over at its limit: a refusal, as the gate's own (module notes)
+            raise GateLimitReached(f"The AI limit is used — {'; '.join(passed)}", "; ".join(passed))
+        # Every try after one that failed or ran out was passed over at its limit
         raise BackupsPassedOver(passed) from last_error
 
 

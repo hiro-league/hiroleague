@@ -10,19 +10,24 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
+from hiro_commons.log import Logger
+from hiro_commons.sqlite import opened
+from hiro_memory.graph.constants import (
+    KNOWLEDGE_GRAPH_EDGE_UPSERTED,
+    KNOWLEDGE_GRAPH_INGEST_COMPLETED,
+    KNOWLEDGE_GRAPH_INGEST_PROGRESS,
+    KNOWLEDGE_GRAPH_NODE_UPSERTED,
+)
+from hiro_memory.graph.group_scope import KNOWLEDGE_GROUP_ID
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
-from hiro_commons.log import Logger
-
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
-from hirocli.admin_svelte.workspace_ctx import _selected_workspace_id
 from hirocli.domain.character import list_characters_detailed
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.events import DomainEvent, get_domain_event_bus
-from hirocli.services.knowledge.graph_events import publish_graph_event
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.services.knowledge import KnowledgeService, create_knowledge_service
 from hirocli.services.knowledge.constants import (
@@ -33,13 +38,7 @@ from hirocli.services.knowledge.constants import (
     KNOWLEDGE_JOB_PROGRESS,
     KNOWLEDGE_JOB_STARTED,
 )
-from hiro_memory.graph.constants import (
-    KNOWLEDGE_GRAPH_EDGE_UPSERTED,
-    KNOWLEDGE_GRAPH_INGEST_COMPLETED,
-    KNOWLEDGE_GRAPH_INGEST_PROGRESS,
-    KNOWLEDGE_GRAPH_NODE_UPSERTED,
-)
-from hiro_memory.graph.group_scope import KNOWLEDGE_GROUP_ID
+from hirocli.services.knowledge.graph_events import publish_graph_event
 from hirocli.services.knowledge.live_registry import maybe_recover_abandoned_work
 
 log = Logger.get("ADMIN.KNOWLEDGE")
@@ -222,7 +221,7 @@ class UpdateMetadataBody(BaseModel):
 
 def _list_users(workspace_path: Path) -> list[dict[str, Any]]:
     ensure_data_db(workspace_path)
-    with sqlite3.connect(str(data_db_path(workspace_path))) as con:
+    with opened(str(data_db_path(workspace_path))) as con:
         con.row_factory = sqlite3.Row
         rows = con.execute("SELECT id, name, created_at FROM users ORDER BY name").fetchall()
         return [dict(row) for row in rows]
@@ -249,7 +248,7 @@ def _pick_folder_dialog(initial_folder: str | None = None) -> str | None:
 @knowledge_router.post("/knowledge/scan-folder")
 async def scan_folder(
     body: ScanFolderBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -266,7 +265,7 @@ async def scan_folder(
 @knowledge_router.post("/knowledge/preview-file")
 async def preview_file(
     body: PreviewFileBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -283,7 +282,7 @@ async def preview_file(
 
 @knowledge_router.get("/knowledge/options")
 async def options(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -319,7 +318,7 @@ async def options(
 
 @knowledge_shared_router.get("/knowledge/rerankers")
 async def list_rerankers(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Local reranker registry rows with per-model download status.
@@ -330,7 +329,7 @@ async def list_rerankers(
     try:
         service, owned = await _resolve_service(request, workspace_id)
         try:
-            return _success({"local": service.reranker_options()})
+            return _success({"local": await run_in_threadpool(service.reranker_options)})
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -341,7 +340,7 @@ async def list_rerankers(
 @knowledge_shared_router.post("/knowledge/rerankers/download")
 async def download_reranker(
     body: DownloadRerankerBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Download a local reranker's weights (no model is fetched silently).
@@ -356,7 +355,7 @@ async def download_reranker(
         try:
             if owned:
                 return _success(await service.download_reranker(body.model_id))
-            return _success(service.start_reranker_download(body.model_id))
+            return _success(await run_in_threadpool(service.start_reranker_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -372,7 +371,7 @@ async def download_reranker(
 @knowledge_shared_router.post("/knowledge/rerankers/cancel")
 async def cancel_reranker_download(
     body: DownloadRerankerBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Cancel an in-flight local-reranker download (terminates the download process)."""
@@ -381,7 +380,7 @@ async def cancel_reranker_download(
         try:
             if owned:
                 return _success({"model_id": body.model_id, "status": "available"})
-            return _success(service.cancel_reranker_download(body.model_id))
+            return _success(await run_in_threadpool(service.cancel_reranker_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -396,7 +395,7 @@ async def cancel_reranker_download(
 
 @knowledge_shared_router.get("/knowledge/embedders")
 async def list_embedders(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Local embedder registry rows with per-model download status.
@@ -407,7 +406,7 @@ async def list_embedders(
     try:
         service, owned = await _resolve_service(request, workspace_id)
         try:
-            return _success({"local": service.embedder_options()})
+            return _success({"local": await run_in_threadpool(service.embedder_options)})
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -418,7 +417,7 @@ async def list_embedders(
 @knowledge_shared_router.post("/knowledge/embedders/download")
 async def download_embedder(
     body: DownloadEmbedderBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Download a local embedder's weights. Background on the live workspace (UI polls
@@ -428,7 +427,7 @@ async def download_embedder(
         try:
             if owned:
                 return _success(await service.download_embedder(body.model_id))
-            return _success(service.start_embedder_download(body.model_id))
+            return _success(await run_in_threadpool(service.start_embedder_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -444,7 +443,7 @@ async def download_embedder(
 @knowledge_shared_router.post("/knowledge/embedders/cancel")
 async def cancel_embedder_download(
     body: DownloadEmbedderBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Cancel an in-flight local-embedder download (terminates the download process)."""
@@ -453,7 +452,7 @@ async def cancel_embedder_download(
         try:
             if owned:
                 return _success({"model_id": body.model_id, "status": "available"})
-            return _success(service.cancel_embedder_download(body.model_id))
+            return _success(await run_in_threadpool(service.cancel_embedder_download, body.model_id))
         finally:
             await _close_if_owned(service, owned)
     except Exception as exc:
@@ -479,7 +478,7 @@ async def pick_folder(body: dict[str, str | None]) -> Any:
 @knowledge_router.post("/knowledge/ingest")
 async def ingest(
     body: IngestBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -511,7 +510,7 @@ async def ingest(
 @knowledge_router.post("/knowledge/categories")
 async def create_category(
     body: CreateCategoryBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -528,7 +527,7 @@ async def create_category(
 @knowledge_router.post("/knowledge/tags")
 async def create_tag(
     body: CreateTagBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -544,7 +543,7 @@ async def create_tag(
 
 @knowledge_router.get("/knowledge/jobs")
 async def list_jobs(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
     limit: int = 20,
 ) -> Any:
@@ -562,7 +561,7 @@ async def list_jobs(
 @knowledge_router.get("/knowledge/jobs/{job_id}")
 async def job_status(
     job_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -579,10 +578,8 @@ async def job_status(
 @knowledge_shared_router.get("/knowledge/events")
 async def stream_knowledge_events(
     request: Request,
-    workspace: str | None = None,
 ) -> StreamingResponse:
-    selected_workspace_id = _selected_workspace_id(workspace)
-    entry, _ = resolve_workspace(selected_workspace_id)
+    entry, _ = resolve_workspace(None)  # the core's own (Ground B, phase 12: no query names another)
     workspace_path = await run_in_threadpool(Path(entry.path).resolve)
     event_types = (
         KNOWLEDGE_JOB_STARTED,
@@ -663,7 +660,7 @@ async def stream_knowledge_events(
 @knowledge_router.post("/knowledge/search")
 async def search(
     body: SearchBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -688,7 +685,7 @@ async def search(
 @knowledge_router.post("/knowledge/answer")
 async def answer(
     body: AnswerBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     # Two response shapes:
@@ -749,7 +746,7 @@ async def answer(
 @knowledge_router.post("/knowledge/graph/ingest_batch")
 async def graph_ingest_batch(
     body: GraphIngestBatchBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """L3 (Phase 5f) — graph-ingest N already-Qdrant-ingested documents.
@@ -815,7 +812,7 @@ class GraphRemoveDocumentBody(BaseModel):
 
 @knowledge_router.post("/knowledge/graph/clear")
 async def graph_clear(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Delete the ENTIRE knowledge graph (all entities + facts) for the workspace.
@@ -846,7 +843,7 @@ async def graph_clear(
 @knowledge_router.post("/knowledge/graph/remove-document")
 async def graph_remove_document(
     body: GraphRemoveDocumentBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     """Delete one document's episodes (+ exclusively-owned entities/facts) from the
@@ -877,7 +874,7 @@ async def graph_remove_document(
 
 @knowledge_router.get("/knowledge/documents")
 async def list_documents(
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
     status: str | None = None,
     owner_kind: str | None = None,
@@ -917,7 +914,7 @@ async def list_documents(
 @knowledge_router.delete("/knowledge/documents/{document_id}")
 async def delete_document(
     document_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -934,7 +931,7 @@ async def delete_document(
 @knowledge_router.post("/knowledge/documents/{document_id}/reingest")
 async def reingest_document(
     document_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -952,7 +949,7 @@ async def reingest_document(
 async def update_document_metadata(
     document_id: str,
     body: UpdateMetadataBody,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
 ) -> Any:
     try:
@@ -978,7 +975,7 @@ async def update_document_metadata(
 @knowledge_router.get("/knowledge/documents/{document_id}")
 async def get_document(
     document_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
     request: Request,
     chunk_limit: int = 100,
     chunk_offset: str | None = None,

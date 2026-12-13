@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:device_apps/core/constants/app_constants.dart';
 import 'package:device_apps/core/logging/app_talker.dart';
 import 'package:device_apps/data/remote/gateway/gateway_auth_handler.dart';
 import 'package:device_apps/data/remote/gateway/gateway_client.dart';
@@ -25,6 +26,9 @@ class _Gateway {
   final framesDuringSignIn = <Map<String, dynamic>>[];
   int signIns = 0;
   bool refuse = false;
+  // auth_failed's code, as the gateway sends it for an app too old (Ground B phase 3)
+  String? refuseCode;
+  Map<String, dynamic>? lastAuthResponse;
   Duration signInDelay = Duration.zero;
 
   String get url => 'ws://127.0.0.1:${_server.port}';
@@ -47,11 +51,13 @@ class _Gateway {
         framesAfterSignIn.add(frame);
       } else if (frame['type'] == 'auth_response') {
         signIns++;
+        lastAuthResponse = frame;
         Future.delayed(signInDelay, () {
           if (refuse) {
             ws.add(jsonEncode({
               'type': 'auth_failed',
-              'reason': 'device no longer paired',
+              'reason': refuseCode == null ? 'device no longer paired' : 'update the app',
+              'code': ?refuseCode,
             }));
             ws.close(4003, 'device no longer paired');
           } else {
@@ -163,9 +169,30 @@ void main() {
 
     final error = updates.whereType<GatewayClientError>().single;
     expect(error.permanent, isTrue);
+    expect(error.updateApp, isFalse);
     expect(error.message, 'device no longer paired');
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(gateway.signIns, 1, reason: 'no retry after a refusal');
+  });
+
+  test('the app says its own version when it signs in', () async {
+    startClient();
+    await _until(connected);
+
+    expect(gateway.lastAuthResponse?['app_version'], AppConstants.appVersion);
+  });
+
+  test('an app too old for the core is told to update, not to pair again', () async {
+    gateway.refuse = true;
+    gateway.refuseCode = 'update_app';
+    startClient(firstWait: const Duration(milliseconds: 50));
+    await _until(() => updates.any((u) => u is GatewayClientError));
+
+    final error = updates.whereType<GatewayClientError>().single;
+    expect(error.permanent, isTrue);
+    expect(error.updateApp, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(gateway.signIns, 1, reason: 'no retry until the app is updated');
   });
 
   test('a dropped line waits its turn, and a kick reconnects at once', () async {

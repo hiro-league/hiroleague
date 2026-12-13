@@ -9,6 +9,7 @@ extension_state against a fake ExtensionManager.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,12 +25,13 @@ from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime.notify import handle_notify
 from hirocli.runtime.request_handler import RequestRefused
 from hirocli.tools.extension_state import ExtensionStateTool
+from hirocli.runtime.tests.send_lines import Channels, Taking, with_send_lines
 
 OWNER = "201001234569"
 SARA = "201112223334"
 
 
-class FakeChannels:
+class FakeChannels(Taking):
     def __init__(self, fail_for: set[str] | None = None) -> None:
         self.calls: list[dict[str, Any]] = []
         self.fail_for = fail_for or set()
@@ -65,6 +67,9 @@ class FakeAgent:
 def _ctx(workspace: Path, channels: FakeChannels | None, agent: FakeAgent | None = None) -> SimpleNamespace:
     server_ctx = SimpleNamespace(workspace_path=workspace, agent_manager=agent, extension_manager=channels,
                                  channel_status={})
+    # No channels: WhatsApp isn't running (its send line finds it away)
+    with_send_lines(server_ctx, channels if channels is not None else Channels(connected=False))
+    server_ctx.extension_manager = channels
     return SimpleNamespace(server_ctx=server_ctx, msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
                            workspace_path=workspace)
 
@@ -144,12 +149,16 @@ def test_whatsapp_not_running_is_said_per_person(workspace: Path) -> None:
                                     "error": "WhatsApp isn't running in HiroLeague"}
 
 
-def test_someone_without_a_number_is_said_per_person(workspace: Path) -> None:
+def test_someone_without_a_number_is_said_per_person(workspace: Path, caplog: pytest.LogCaptureFixture) -> None:
     channels = FakeChannels()
     nour = add_person(workspace, name="Nour", role_id="kid").person_id
+    caplog.set_level(logging.WARNING)
     answer = asyncio.run(handle_notify({"to": [{"person": nour}], "text": "x"}, _ctx(workspace, channels, FakeAgent())))
-    assert answer["results"][0]["sent"] is False and "no WhatsApp number" in answer["results"][0]["error"]
+    assert answer["results"][0] == {"person": nour, "name": "Nour", "sent": False,
+                                    "error": "Nour has no WhatsApp number"}
     assert channels.calls == []
+    [line] = [r for r in caplog.records if "Notify not sent" in r.getMessage()]
+    assert line.levelno == logging.WARNING and "Nour" in line.getMessage()
 
 
 def test_hiro_calls_them_by_their_nickname(workspace: Path) -> None:

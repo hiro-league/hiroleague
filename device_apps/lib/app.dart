@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'application/gateway/gateway_notifier.dart';
 import 'config/router/app_router.dart';
@@ -43,6 +44,11 @@ class _HiroAppState extends ConsumerState<HiroApp> {
       themeMode: ThemeMode.system,
       routerConfig: router,
       debugShowCheckedModeBanner: false,
+      // English and Arabic: a phone set to Arabic lays the app out right to
+      // left, and Flutter's own words (menus, dates) come in Arabic; the app's
+      // own words stay English (Ground B phase 3).
+      supportedLocales: const [Locale('en'), Locale('ar')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
     );
   }
 }

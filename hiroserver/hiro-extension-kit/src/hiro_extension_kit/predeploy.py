@@ -140,7 +140,9 @@ def put_back(copy: Path, live: Path) -> None:
     """Put `copy` in `live`'s place: written beside it, then renamed over it, so writing needs the folder only.
     Fix: an app the core installs on Linux runs as its own account and the core as another; SQLite makes the app's
     database 0644, so the core couldn't write over it and an upgrade couldn't go back (seen on Simone, Nov 26, 2026).
-    The file put back keeps the database's mode and its group may write it (the app's account is in the core's group)."""
+    The file put back keeps the database's mode and its group may write it: an app runs in its own group, and the core
+    reaches its data through a POSIX ACL entry the data folder passes on, which the group bits (the ACL's mask) let
+    through."""
     mode = (live.stat().st_mode & 0o777 if live.exists() else 0o640) | 0o060
     tmp = live.with_name(f".{live.name}.restore")
     try:

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hiro_commons.sqlite import opened
 
 from .db import db_path, ensure_db
 
@@ -69,7 +70,7 @@ _STARTED = "started_by_core = 1"
 
 def load_channel_config(workspace_path: Path, name: str) -> ChannelConfig | None:
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(f"SELECT * FROM {_TABLE} WHERE name = ? AND {_STARTED}", (name,)).fetchone()
         if row is None:
@@ -84,7 +85,7 @@ def load_channel_config(workspace_path: Path, name: str) -> ChannelConfig | None
 def save_channel_config(workspace_path: Path, cfg: ChannelConfig) -> None:
     """Add a channel plugin (a new id, no key: it pairs at its first start), or change its settings."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.execute(
             f"""
             INSERT INTO {_TABLE} (extension_id, name, kind, relays_chat, started_by_core,
@@ -119,7 +120,7 @@ def list_enabled_channels(workspace_path: Path) -> list[ChannelConfig]:
 def delete_channel_config(workspace_path: Path, name: str) -> bool:
     """Remove a channel plugin's row (its key with it). Returns True if a row was removed."""
     ensure_db(workspace_path)
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(f"DELETE FROM {_TABLE} WHERE name = ? AND {_STARTED}", (name,))
         conn.commit()
         return cursor.rowcount > 0
@@ -132,7 +133,7 @@ def delete_channel_config(workspace_path: Path, name: str) -> bool:
 def _list(workspace_path: Path, *, enabled_only: bool) -> list[ChannelConfig]:
     ensure_db(workspace_path)
     where = f"{_STARTED} AND enabled = 1" if enabled_only else _STARTED
-    with sqlite3.connect(str(db_path(workspace_path))) as conn:
+    with opened(str(db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(f"SELECT * FROM {_TABLE} WHERE {where} ORDER BY name").fetchall()
     configs: list[ChannelConfig] = []

@@ -41,9 +41,15 @@ from pathlib import Path
 
 from hiro_commons.log import Logger
 
+from ...domain.preferences.defaults import LISTEN_PROFILE_ID
+from ..ai_ask.gate import Payer
 from .provider import ModelInfo, STTProvider, TranscriptionResult
 
 log = Logger.get("STT.SERVICE")
+
+# Speech to text has one model and no AI profile: its calls are filed, and limited, under its own daily limit
+# (``llm.stt_max_cost_day``), as the gate reads a profile's.
+LISTEN_PAYER = Payer("voice_notes", "listen", LISTEN_PROFILE_ID, "Speech to text")
 
 
 class STTService:
@@ -172,6 +178,12 @@ class STTService:
         )
         audio_bytes = _resolve_audio_bytes(source, allow_url=allow_url)
         log.debug("Audio bytes resolved", byte_count=len(audio_bytes))
+        if self._workspace_path is not None:
+            # Speech to text's daily limit (llm.stt_max_cost_day) is checked before the provider: GateLimitReached.
+            # Off the loop: it reads AI usage.
+            from ..ai_ask.gate import check
+
+            await asyncio.to_thread(check, self._workspace_path, LISTEN_PAYER, "api")
         started = time.monotonic()
         try:
             result = await provider.transcribe(
@@ -199,10 +211,10 @@ class STTService:
         *,
         failed: bool = False,
     ) -> None:
-        """One transcription through the AI gate: counted (no profile: speech-to-text has none, so no limit)."""
+        """One transcription through the AI gate: counted under speech to text's limit (``LISTEN_PAYER``)."""
         if self._workspace_path is None:
             return
-        from ..ai_ask.gate import Payer, record
+        from ..ai_ask.gate import record
 
         catalog_id = f"{self._catalog_providers.get(provider.name, provider.name)}:{model}"
         usage = (result.usage_metadata if result is not None else None) or {}
@@ -217,7 +229,7 @@ class STTService:
             )
             cost = estimate.estimated_total if estimate.pricing_available else None
         record(
-            self._workspace_path, Payer("voice_notes", ""), kind="transcription", model_id=catalog_id,
+            self._workspace_path, LISTEN_PAYER, kind="transcription", model_id=catalog_id,
             tokens_in=audio_tokens, tokens_out=output_tokens, ms=int((time.monotonic() - started) * 1000),
             cost=cost, result="failed" if failed else "ok",
         )

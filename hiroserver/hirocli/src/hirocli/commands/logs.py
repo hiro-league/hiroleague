@@ -40,14 +40,6 @@ def _print_json(result: Any) -> None:
     sys.stdout.flush()
 
 
-def _console_safe() -> None:
-    """A Windows console's code page can't show every character (the core's lines carry emoji): one it can't show
-    prints as "?" rather than ending the command half way."""
-    reconfigure = getattr(sys.stdout, "reconfigure", None)
-    if reconfigure is not None and (sys.stdout.encoding or "").lower().replace("-", "") != "utf8":
-        reconfigure(errors="replace")
-
-
 def _level(lvl: str) -> str:
     style = _LEVEL_STYLES.get(lvl, "")
     return f"[{style}]{lvl}[/{style}]" if style else lvl
@@ -233,8 +225,6 @@ def register(logs_app: typer.Typer, console: Console) -> None:
         """What went wrong in a span of time, across the core and every app."""
         from ..tools.logs import LogProblemsTool
 
-        _console_safe()
-
         try:
             result = LogProblemsTool().execute(since=since, until=until, level=level, source=source, limit=limit,
                                                workspace=workspace)
@@ -275,8 +265,6 @@ def register(logs_app: typer.Typer, console: Console) -> None:
         """The stories of a span, newest first: each with its kind, name, title, parts, time and problems."""
         from ..tools.logs import LogStoriesTool
 
-        _console_safe()
-
         try:
             result = LogStoriesTool().execute(since=since, until=until, kind=kind, name=name, source=source,
                                               problems=problems or None, limit=limit, workspace=workspace)
@@ -308,8 +296,6 @@ def register(logs_app: typer.Typer, console: Console) -> None:
     ) -> None:
         """Everything one story did, across the core and every app, in order."""
         from ..tools.logs import LogStoryTool
-
-        _console_safe()
 
         try:
             result = LogStoryTool().execute(story_id=story_id, limit=limit, workspace=workspace)

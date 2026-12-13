@@ -16,6 +16,9 @@ function Test-Hello([string]$Want) {
     $json
     $rows = @((ConvertFrom-Json $json).installs | Where-Object { $_.key -eq 'example.hello' })
     if ($Want -eq 'gone') { return ($rows.Count -eq 0) }
+    # The service manager's own word, with its exit code (1067: a crash, and a restart due): a check that read
+    # "running": false once kept nothing to say why
+    & sc.exe queryex hiro-example-hello | Out-String
     return ($rows.Count -eq 1 -and $rows[0].version -eq $Want -and $rows[0].running -eq $true)
 }
 # What the checks read: each runs in a PowerShell of its own (steps.ps1)
@@ -54,13 +57,24 @@ function Invoke-Hiro([string]$HiroArgs) {
     Write-Host "exit $code"
     @{ Code = $code; Words = ($out -replace '\s+', ' ') }
 }
+# The running core's sign is the command's own line, matched on "by the running core" (as checks.sh's through_core)
 function Test-Through([string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
-    ($r.Code -eq 0) -and ($r.Words -match 'made by the running core')
+    ($r.Code -eq 0) -and ($r.Words -match 'by the running core')
 }
 function Test-ByItself([string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
     ($r.Code -eq 0) -and -not ($r.Words -match 'running core')
+}
+# The command refused what it was asked, saying $Words, and exited non-zero, run by the running core or in its own
+# process (as checks.sh's refused_through_core and refused_by_itself)
+function Test-ThroughRefused([string]$Words, [string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -ne 0) -and $r.Words.Contains($Words) -and ($r.Words -match 'by the running core')
+}
+function Test-ByItselfRefused([string]$Words, [string]$HiroArgs) {
+    $r = Invoke-Hiro $HiroArgs
+    ($r.Code -ne 0) -and $r.Words.Contains($Words) -and -not ($r.Words -match 'running core')
 }
 function Test-PeopleHas([string]$Who) { (Invoke-Hiro 'people list').Words -match $Who }
 # The service stopped and started by Windows, as a person does
@@ -91,9 +105,11 @@ function Wait-DevicesOne([int]$Not, [int]$Limit) {
     Write-Host "devices processes: $($p -join ', ')"
     return 0
 }
-# Killed six times in a row: each time one new process, after a wait that doubles from 1 s; after the sixth the core
-# gives up and `hiro status` says so
+# Killed six times in a row: each time one new process, after a wait that doubles from 1 s; after the sixth it is down:
+# `hiro status` says so, no devices process runs before its next try, and the owner is told (the core.part_state
+# story). As checks.sh's devices_killed_six: the core never gives a part up, and no longer says "gave up after"
 function Test-DevicesKilledSix {
+    $since = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     for ($i = 1; $i -le 6; $i++) {
         $p = Wait-DevicesOne 0 60
         if (-not $p) { Write-Host "no single devices process before kill $i"; return $false }
@@ -104,18 +120,54 @@ function Test-DevicesKilledSix {
         if (-not $new) { Write-Host "no single new devices process after kill $i"; return $false }
         Write-Host "  started again: $new"
     }
-    $deadline = (Get-Date).AddSeconds(60)
+    $deadline = (Get-Date).AddSeconds(30)
+    $down = $false
     do {
         $r = Invoke-Hiro 'status'
-        if ($r.Words -match 'gave up after') { return (@(Get-DevicesPids).Count -eq 0) }
+        if ($r.Words -match 'devices down') { $down = $true; break }
         Start-Sleep 2
     } while ((Get-Date) -lt $deadline)
-    Write-Host 'hiro status never said it gave up'
+    if (-not $down) { Write-Host 'hiro status never said the devices part is down'; return $false }
+    $left = @(Get-DevicesPids)
+    if ($left.Count -ne 0) { Write-Host "a devices process runs while it is down: $($left -join ', ')"; return $false }
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $r = Invoke-Hiro "logs stories --since $since --name core.part_state --json"
+        if ($r.Words -match '"name": *"core\.part_state"') { return $true }
+        Start-Sleep 2
+    } while ((Get-Date) -lt $deadline)
+    Write-Host "the owner wasn't told: no part-state story"
     return $false
 }
 $script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
 $script:CheckFunctions += 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
-    'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
+    'Test-ThroughRefused', 'Test-ByItselfRefused', 'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
+
+# An install that stops keeps its logs for a look, in results\logs\install-stopped: the service's own log folder
+# (WinSW's, and what the server writes before its log file is open), the front door's (hiro-caddy's WinSW log) and
+# each workspace's logs folder. It always runs, past the skip. A fix: the lab kept no log when an install stopped.
+$script:CheckVars['keptLogs'] = Join-Path $script:Logs 'install-stopped'
+function Save-InstallLogs {
+    $why = $script:SkipWhy
+    $script:SkipWhy = ''
+    Test-Check 'the logs kept for a look' 300 {
+        $from = [ordered]@{ 'service' = $serviceLogs; 'caddy' = 'C:\ProgramData\HiroLeague\caddy\logs' }
+        Get-ChildItem 'C:\ProgramData\HiroLeague\data\workspaces' -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { $from["workspace-$($_.Name)"] = Join-Path $_.FullName 'logs' }
+        $kept = 0
+        foreach ($k in $from.Keys) {
+            if (Test-Path $from[$k]) {
+                New-Item -ItemType Directory -Force (Join-Path $keptLogs $k) | Out-Null
+                Copy-Item (Join-Path $from[$k] '*') (Join-Path $keptLogs $k) -Recurse -Force
+                "kept $($from[$k])"
+                $kept++
+            } else { "none at $($from[$k])" }
+        }
+        "kept $kept"
+        $kept -gt 0  # a fix: a step that kept nothing passed
+    } | Out-Null
+    $script:SkipWhy = $why
+}
 
 # No progress bar: the installer's Expand-Archive draws one in PowerShell 5.1, and with no console under SSH it fails
 # ("Access is denied"); the installer then tries its second address, which hung past the limit once. A person's
@@ -131,8 +183,10 @@ Test-Check "the core says its packages' version" 60 {
     $tools = (& uv tool dir).Trim()
     (& (Join-Path $tools 'hiroleague\Scripts\python.exe') -c 'import hirocli; print(hirocli.__version__)').Trim() -eq $coreVersion
 } | Out-Null
-if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name")) {
+if (-not (Invoke-Step 'service install' ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name") -and
+        -not $script:SkipWhy) {
     Skip-Rest "the service didn't install"
+    Save-InstallLogs
 }
 if (-not $script:SkipWhy) { Start-Sleep -Seconds 60 }  # a service that fails at start restarts every few seconds in this time
 Test-Check 'service still runs after 60 s' 60 {
@@ -175,7 +229,7 @@ Invoke-Step 'devices refused' fails 'comes with the core' 300 'hiro extension in
 # A standard user's terminal on the service's data: told to run as an administrator (a test account of this
 # throwaway machine, its password made here and never kept)
 Set-Group 'A standard user'
-Test-Check 'a standard user is told to be an administrator' 300 {
+Test-Check 'a standard user is told to be an administrator' 600 {
     $release = Get-ChildItem 'C:\ProgramData\HiroLeague\releases' | Sort-Object Name | Select-Object -Last 1
     $plain = [Guid]::NewGuid().ToString('N') + 'Aa1!'
     # New-LocalUser asks nothing: `net user /add` asks yes or no for a password past 14 characters, the answer
@@ -208,14 +262,24 @@ Test-Check 'a standard user is told to be an administrator' 300 {
     $action = New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/d /s /c `"$userLine`"" -WorkingDirectory C:\
     Register-ScheduledTask -TaskName fresh-user -Action $action -User freshperson -Password $plain -RunLevel Limited | Out-Null
     Start-ScheduledTask -TaskName fresh-user
-    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log
-    $deadline = (Get-Date).AddSeconds(120)
+    # 267011: not run yet. The exit code goes in the log too: a run that said nothing left an empty log.
+    # A fix (Dec 10, Windows 11): its two commands took more than the 120 s the wait gave them (30 s on Windows 10),
+    # the task was cut while running (267009) and both outputs were empty. The wait is most of the check's limit, and
+    # when each command ended goes in the log
+    $started = Get-Date
+    $deadline = $started.AddSeconds(540)
     do {
         Start-Sleep 1
         $info = Get-ScheduledTaskInfo -TaskName fresh-user
     } while (($info.LastTaskResult -eq 267011 -or (Get-ScheduledTask -TaskName fresh-user).State -ne 'Ready') -and
         (Get-Date) -lt $deadline)
-    "exit $($info.LastTaskResult)"
+    "exit $($info.LastTaskResult) after $([int]((Get-Date) - $started).TotalSeconds) s"
+    foreach ($out in $userOut, $peopleOut) {
+        $file = Get-Item $out -ErrorAction SilentlyContinue
+        if ($file) { "$out`: $($file.Length) bytes, last written $([int]($file.LastWriteTime - $started).TotalSeconds) s in" }
+        else { "$out`: none" }
+    }
+    if ((Get-ScheduledTask -TaskName fresh-user).State -eq 'Running') { Stop-ScheduledTask -TaskName fresh-user }
     Unregister-ScheduledTask -TaskName fresh-user -Confirm:$false
     $text = Get-Content $userOut -ErrorAction SilentlyContinue | Out-String
     $text
@@ -262,7 +326,9 @@ Test-Check 'people add' 120 { Test-Through 'people add LabRunning --role adult' 
 Test-Check 'the person is there' 60 { Test-PeopleHas 'LabRunning' } | Out-Null
 Test-Check 'people remove' 120 { Test-Through 'people remove LabRunning' } | Out-Null
 Test-Check 'the person is gone' 60 { -not (Test-PeopleHas 'LabRunning') } | Out-Null
-Test-Check 'device revoke' 120 { Test-Through 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'device revoke refused' 120 {
+    Test-ThroughRefused 'Device not found' 'device revoke lab-no-such-device'
+} | Out-Null
 Test-Check 'channel enable' 120 { Test-Through 'channel enable devices' } | Out-Null
 Test-Check 'AI use set' 120 { Test-Through "ai uses set lab:one $(Get-Profile)" } | Out-Null
 Test-Check 'a second AI use set' 120 { Test-Through "ai uses set lab:two $(Get-Profile)" } | Out-Null
@@ -274,16 +340,18 @@ Test-Check 'people add, core stopped' 120 { Test-ByItself 'people add LabStopped
 Test-Check 'the person is there, core stopped' 60 { Test-PeopleHas 'LabStopped' } | Out-Null
 Test-Check 'people remove, core stopped' 120 { Test-ByItself 'people remove LabStopped' } | Out-Null
 Test-Check 'the person is gone, core stopped' 60 { -not (Test-PeopleHas 'LabStopped') } | Out-Null
-Test-Check 'device revoke, core stopped' 120 { Test-ByItself 'device revoke lab-no-such-device' } | Out-Null
+Test-Check 'device revoke refused, core stopped' 120 {
+    Test-ByItselfRefused 'Device not found' 'device revoke lab-no-such-device'
+} | Out-Null
 Test-Check 'channel enable, core stopped' 120 { Test-ByItself 'channel enable devices' } | Out-Null
 Test-Check 'AI use set, core stopped' 120 { Test-ByItself "ai uses set lab:three $(Get-Profile)" } | Out-Null
 Test-Check 'the three AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
 if (-not (Test-Check 'start the core' 300 { Start-Core })) { Skip-Rest "the core didn't start again" }
 Test-Check 'the three AI uses kept after the start' 60 { Test-UsesKept 'lab:one' 'lab:two' 'lab:three' } | Out-Null
-Test-Check 'the three databases in WAL' 60 { Invoke-State wal } | Out-Null
+Test-Check 'the databases in WAL' 60 { Invoke-State wal } | Out-Null
 
 Set-Group 'A part that keeps stopping'
-Test-Check 'devices killed six times: restarted, then given up' 300 { Test-DevicesKilledSix } | Out-Null
+Test-Check 'devices killed six times: restarted, then down and the owner told' 300 { Test-DevicesKilledSix } | Out-Null
 Test-Check 'devices back after a restart of Hiro' 300 {
     (Stop-Core | Select-Object -Last 1) -and (Start-Core) -and ((Wait-DevicesOne 0 60) -ne 0)
 } | Out-Null

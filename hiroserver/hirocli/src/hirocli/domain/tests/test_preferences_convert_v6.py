@@ -38,7 +38,7 @@ def test_an_openai_voice_profile_moves_to_gemini_and_keeps_its_id_name_and_style
 
     prefs = load_preferences(ws)
 
-    assert prefs.version == 6
+    assert prefs.version == 7  # converted on to v7 in the same load
     door = prefs.voice.profiles["door"]
     assert (door.label, door.model, door.voice, door.voice_label, door.style) == (
         "Door alert", "google:gemini-3.8-flash-tts", "kore", "Kore", "Brisk."
@@ -50,7 +50,7 @@ def test_an_openai_voice_profile_moves_to_gemini_and_keeps_its_id_name_and_style
     assert prefs.voice.uses == {"home:speak": "door"} and prefs.voice.hiro_profile == "hiro"
     # Saved as v6, with no OpenAI model and no speed left anywhere.
     saved = json.loads(preferences_file(ws).read_text(encoding="utf-8"))
-    assert saved["version"] == 6
+    assert saved["version"] == 7
     assert all(not p["model"].startswith("openai:") and "speed" not in p for p in saved["voice"]["profiles"].values())
 
 

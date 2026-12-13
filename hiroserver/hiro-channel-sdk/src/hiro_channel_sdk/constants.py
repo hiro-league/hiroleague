@@ -45,6 +45,26 @@ ENV_CORE_URL: str = "HIRO_CORE_URL"
 ENV_CORE_PID: str = "HIRO_CORE_PID"
 
 # ---------------------------------------------------------------------------
+# The phone app and the core: their versions (rules in device_versions.py)
+# ---------------------------------------------------------------------------
+
+# The message format every UnifiedMessage carries in ``version``. Its first number changes only when a reader of the
+# old one can't read the new; a reader takes any second number under its first, so an app reads a core one step
+# ahead and the core reads an app one step behind. It stays "0.1" while phones that read only "0.1" are in use.
+MESSAGE_FORMAT_VERSION: str = "0.1"
+# The oldest phone app the core talks to. The gateway refuses an older one at sign-in (auth_failed with
+# AUTH_FAILED_UPDATE_APP), and the app says "Update the app". An app that says no version is the one before versions,
+# 0.1.0. Raised by hand when a change leaves older apps behind: a new first number of the format, or a request they
+# lack.
+OLDEST_DEVICE_APP: str = "0.1.0"
+# Sign-in frames' fields for the versions (protocol/auth-frames.schema.json): the app's in auth_response, the core's
+# and the oldest app's in auth_ok, and auth_failed's code for an app below OLDEST_DEVICE_APP.
+AUTH_APP_VERSION: str = "app_version"
+AUTH_CORE_VERSION: str = "core_version"
+AUTH_OLDEST_APP: str = "oldest_app"
+AUTH_FAILED_UPDATE_APP: str = "update_app"
+
+# ---------------------------------------------------------------------------
 # WebSocket close codes (Hiro application range 4000–4999)
 # ---------------------------------------------------------------------------
 
@@ -185,6 +205,8 @@ NOTIFY_MAX_RECIPIENTS: int = 10
 #                    has each role that holds an old key, one it no longer declares, given the new keys beside it;
 #                    the old key stays stored, unread, until the role is next saved. Asked again, it changes nothing.
 #   When the list changes the core sends resource.changed {resource: RESOURCE_PEOPLE} (below): read people.list again.
+#   The note names the people it is about (person_ids, and person_id when there is one: Ground B phase 11), so an app
+#   drops the sessions of a person whose sign-in ended (sign_in.held).
 #   A refused change answers error code "invalid_params" with the reason for people.
 METHOD_PEOPLE_LIST: str = "people.list"
 METHOD_PEOPLE_ADD: str = "people.add"
@@ -288,6 +310,7 @@ METHOD_VOICE_PROFILES: str = "voice.profiles"
 VOICE_ERROR_NO_PROFILE: str = "no_profile"  # no profile given and none picked for the use
 VOICE_ERROR_INVALID: str = "invalid"        # the request itself is wrong (no text, too long, unknown person)
 VOICE_ERROR_FAILED: str = "failed"          # the provider failed (the message says why)
+VOICE_ERROR_BUSY: str = "busy"              # the core is stopping: asked again shortly (Ground B, phase 12)
 
 # Phase 8: one sign-in (docs/phase8-one-sign-in-design.md in hiroleague). An extension's site sends a signed-out
 # browser to the core's sign-in page (<admin>/sign-in?for=<extension name>&next=<path>); the core sends it back to
@@ -301,8 +324,14 @@ VOICE_ERROR_FAILED: str = "failed"          # the provider failed (the message s
 #   auth.code also answers {token}: the person's proof for this app alone (Permissions phase 8). The app sends it as
 #                    `_signed_in` with each ask a page makes for that person; it lasts while it is used (90 days).
 #   auth.end         extension → core, {token} → {}: the person signed out of the app; their proof ends.
+#   sign_in.held     extension → core, {hashes: ["<sha256 hex of a proof>", ...]} → {held: [...]}: which of the
+#                    proofs the app keeps the core still holds for it (Ground B phase 11). The others ended (the person
+#                    removed, a new password, a sign-in taken away, the app's grant ended): the app drops their
+#                    sessions. Asking counts as using the ones held, so a session used only on the app's own pages
+#                    doesn't end at 90 days.
 METHOD_AUTH_CODE: str = "auth.code"
 METHOD_AUTH_END: str = "auth.end"
+METHOD_SIGN_IN_HELD: str = "sign_in.held"
 AUTH_ERROR_INVALID_CODE: str = "invalid_code"
 OFFER_KIND_SITE: str = "site"
 AUTH_CODE_SECONDS: int = 60
@@ -322,12 +351,18 @@ CORE_REPO: str = "hiroleague"
 #                   answer as it is. The core passes it on only when `to` is connected and offers `method`; the
 #                   asked extension gets params plus ASKED_BY ("<asker's name>"). Errors: not_connected (to isn't
 #                   connected), not_offered (to doesn't offer method), timeout, and the asked extension's own errors.
+#                   Ground B phase 11: the owner approves each method one app asks another (approvals.py, APPS_ASK
+#                   with the method as its subject; not_approved otherwise). An ask made for a person signed in to the
+#                   asking app carries their proof (`_signed_in`, as every ask for a person does) and needs the asking
+#                   app's people.act; the asked app then gets FOR_PERSON set to that person (sign_in_again when the
+#                   proof ended), and answers by that person's rights in it.
 METHOD_EXTENSIONS_ASK: str = "extensions.ask"
 ASKED_BY: str = "_asked_by"  # added to the params the asked extension gets: who asked
 # The person an ask is for (unified communication, phase 3): when the core asks an app on someone's behalf (Hiro reading
 # the home for the person chatting), it adds FOR_PERSON: "<person_id>" to the params, beside ASKED_BY; the app answers
 # with that person's rights (the kit's asked_for.py), and the core never filters the answer. Only the core sets it: one
-# an app puts in an extensions.ask never reaches the asked app. Left out = the core asks for itself.
+# an app puts in an extensions.ask never reaches the asked app; an ask an app makes for a person who signed in to it
+# carries their proof, and the core sets FOR_PERSON from it. Left out = an ask for nobody.
 FOR_PERSON: str = "_for_person"
 ASK_ERROR_NOT_OFFERED: str = "not_offered"
 ASK_TIMEOUT_MAX_SECONDS: float = 60.0

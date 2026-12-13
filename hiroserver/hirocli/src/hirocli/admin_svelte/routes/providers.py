@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.providers.service import ProvidersPageService
-from hirocli.admin_svelte.deps import SelectedWorkspaceIdDep
+from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data, _api_list
 from hirocli.admin_svelte.schemas import (
     ProviderAddApiKeyRequest,
@@ -47,7 +47,7 @@ def _local_active_provider(workspace_id: str | None) -> dict[str, Any]:
 
 
 @providers_router.get("/providers")
-async def list_active_providers(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_active_providers(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().list_configured,
         workspace_id,
@@ -60,7 +60,7 @@ async def list_active_providers(workspace_id: SelectedWorkspaceIdDep) -> Any:
 
 
 @providers_router.get("/providers/addable")
-async def list_addable_providers(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def list_addable_providers(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().list_addable_providers,
         workspace_id,
@@ -71,7 +71,7 @@ async def list_addable_providers(workspace_id: SelectedWorkspaceIdDep) -> Any:
 @providers_router.post("/providers")
 async def add_provider_api_key(
     body: ProviderAddApiKeyRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().add_api_key,
@@ -86,7 +86,7 @@ async def add_provider_api_key(
 @providers_router.post("/providers/local")
 async def set_provider_local_endpoint(
     body: ProviderSetEndpointRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().set_local_endpoint,
@@ -100,7 +100,7 @@ async def set_provider_local_endpoint(
 @providers_router.post("/providers/check")
 async def check_provider_endpoint(
     body: ProviderCheckRequest,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().check_endpoint,
@@ -112,7 +112,7 @@ async def check_provider_endpoint(
 
 
 @providers_router.post("/providers/scan-env")
-async def scan_provider_environment(workspace_id: SelectedWorkspaceIdDep) -> Any:
+async def scan_provider_environment(workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().scan_environment_for_keys,
         workspace_id,
@@ -123,7 +123,7 @@ async def scan_provider_environment(workspace_id: SelectedWorkspaceIdDep) -> Any
 @providers_router.delete("/providers/{provider_id}")
 async def remove_provider(
     provider_id: str,
-    workspace_id: SelectedWorkspaceIdDep,
+    workspace_id: WorkspaceIdDep,
 ) -> Any:
     result = await run_in_threadpool(
         ProvidersPageService().remove_provider,

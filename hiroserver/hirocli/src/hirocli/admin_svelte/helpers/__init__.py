@@ -10,7 +10,6 @@ from hirocli.admin_svelte.workspace_ctx import (
     _hiro_package_version,
     _hosting_workspace_id,
     _package_version,
-    _selected_workspace_id,
     _workspace_name,
 )
 
@@ -24,7 +23,6 @@ __all__ = [
     "_logs_layout",
     "_metrics_collector",
     "_package_version",
-    "_selected_workspace_id",
     "_shape_log_rows",
     "_status_snapshot",
     "_workspace_log_dir",

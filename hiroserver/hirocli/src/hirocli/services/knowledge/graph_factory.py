@@ -77,6 +77,8 @@ def _spec(resolved: ResolvedModel) -> GraphitiModelSpec:
             thinking=resolved.thinking,
             num_ctx=resolved.num_ctx,
         ),
+        profile_id=resolved.profile_id or "",
+        profile_name=resolved.profile_name or "",
     )
 
 
@@ -106,7 +108,7 @@ def _limited_spec_source(
         if resolved is not None:
             return _spec(resolved)
         if limits.stopped:
-            raise GraphLimitReached(f"The graph's AI limit is used: {limits.words()}")
+            raise GraphLimitReached(f"The graph's AI limit is used: {limits.words()}", limits.words())
         return built[size]
 
     return spec_for
@@ -138,14 +140,11 @@ def _on_graph_usage(usage: GraphitiLLMUsage) -> None:
 def _model_builder(
     workspace_path: Path, workspace_id: str | None, credential_store: "CredentialStore | None"
 ) -> Any:
-    """The graph's chat models, made by the AI gate: each call counted under the AI profile of the graph's chain that
-    runs that model (the same model may sit in two profiles: the first of the chain's)."""
-    from hirocli.domain.preferences.jobs import profile_for_call
-    from hirocli.runtime.preferences_runtime import preferences_runtime_for
+    """The graph's chat models, made by the AI gate: each call counted, and limited, under the AI profile its spec
+    names (the profile the graph's job resolved to, a fallback's included)."""
 
     def build(spec: GraphitiModelSpec) -> Any:
-        found = profile_for_call(preferences_runtime_for(workspace_path).current, "graph", spec.model_id)
-        payer = Payer("graph", "ai", *(found or ("", "")))
+        payer = Payer("graph", "ai", spec.profile_id, spec.profile_name)
         return chat_model(
             workspace_path,
             spec.model_id,
@@ -156,6 +155,22 @@ def _model_builder(
         )
 
     return build
+
+
+# The widths the core cut a catalog model's vectors to before the catalog said each model's size. A graph indexed
+# then has a marker holding no width, and keeps this one; its next ingest writes it in the marker. Every other model's
+# width was already its own (OpenAI's 1536, the local ones').
+_WIDTH_BEFORE_SIZES = {"google:gemini-embedding-001": 768, "ollama:nomic-embed-text": 512}
+
+
+def kept_graph_width(workspace_path: Path, embedder_model_id: str) -> int | None:
+    """The width an indexed graph's vectors are stored with, which it keeps; None for a graph not indexed yet (its
+    embedder's own width)."""
+    from hiro_memory.graph.graph_index_marker import indexed_width, is_graph_indexed
+
+    if not is_graph_indexed(workspace_path):
+        return None
+    return indexed_width(workspace_path) or _WIDTH_BEFORE_SIZES.get(embedder_model_id)
 
 
 def _structured_output(model: Any, schema: Any) -> Any:
@@ -245,7 +260,10 @@ def build_graph_service(
         on_usage=on_usage or _graph_usage_sink(observe),
     )
     embedder = GraphitiEmbedderClient(
-        backend, on_embed=record_episode_embed if observe else None
+        backend,
+        # An indexed graph keeps the width its vectors were stored with (Kuzu casts a query's vector to it)
+        embedding_dim=kept_graph_width(workspace_path, embedder_model_id),
+        on_embed=record_episode_embed if observe else None,
     )
 
     # Cross-encoder reranker for the fact-search leg (only when the recipe asks for

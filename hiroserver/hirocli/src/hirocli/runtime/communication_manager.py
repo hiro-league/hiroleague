@@ -92,22 +92,24 @@ class CommunicationManager:
         data: dict[str, Any],
         *,
         person_id: str | None = None,
-    ) -> None:
-        """The extension manager's chat handler (relayed chat lands here).
+    ) -> bool:
+        """The extension manager's chat handler (relayed chat lands here). Answers whether the frame was taken in
+        (``InboundPipeline.receive``).
 
         A chat ``message`` is saved before this returns, so a synthetic injector's (Admin UI / CLI ``message_send``)
         follow-up HTTP refresh sees the row. ``person_id`` is the writer such an injector hands in (Permissions phase
         3): never read from the message.
         """
-        await self._inbound.receive(data, person_id=person_id)
+        return await self._inbound.receive(data, person_id=person_id)
 
     async def enqueue_outbound(self, msg: UnifiedMessage) -> None:
         """Place a message on the outbound queue."""
         await self._outbound.enqueue(msg)
 
-    def take_waiting(self, channel: str) -> None:
-        """A channel is ready to send: its send line takes the replies that wait for it."""
-        self._outbound.take_waiting(channel)
+    @property
+    def send_lines(self) -> OutboundPipeline:
+        """The send lines: the only way a message reaches a person (Ground B, phase 10)."""
+        return self._outbound
 
     async def serve(self) -> None:
         """Run the send lines' senders, one per channel. Add to ``asyncio.gather`` alongside the ExtensionManager."""

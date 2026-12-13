@@ -89,6 +89,8 @@ class DomainEventBus:
 
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
+        # Whether a server loop was ever attached: a command's process never has one, so its drops are no problem
+        self._attached_once = False
         self._subs: dict[str, list[Handler]] = defaultdict(list)
 
     # -- lifecycle --------------------------------------------------------
@@ -96,6 +98,7 @@ class DomainEventBus:
     def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Bind the bus to the runtime event loop. Called once from server startup."""
         self._loop = loop
+        self._attached_once = True
 
     def detach_loop(self) -> None:
         """Drop the loop reference (server shutdown). Subsequent publishes warn and drop."""
@@ -105,6 +108,7 @@ class DomainEventBus:
         """Clear subscribers and loop binding — for tests."""
         self._subs.clear()
         self._loop = None
+        self._attached_once = False
 
     # -- subscription -----------------------------------------------------
 
@@ -122,12 +126,14 @@ class DomainEventBus:
         """Schedule fan-out of ``event`` onto the runtime loop. Thread-safe.
 
         Safe to call from any thread; handlers always run on the loop.
-        Drops with a warning if the bus has no loop attached (startup race
-        before ``attach_loop`` or after ``detach_loop``).
+        Drops with a warning once the server's loop is gone (after ``detach_loop``); in a process that never had one
+        (a ``hiro`` command, or before ``attach_loop``) nobody listens, so the drop is a debug line.
         """
         loop = self._loop
         if loop is None or loop.is_closed():
-            log.warning(
+            # A fix: every command run with the core stopped warned of a drop nobody could act on
+            say = log.warning if self._attached_once else log.debug
+            say(
                 "Domain event dropped — no loop attached",
                 event_type=event.type,
                 workspace=str(event.workspace_path),

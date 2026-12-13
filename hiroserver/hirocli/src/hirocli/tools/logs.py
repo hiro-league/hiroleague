@@ -93,6 +93,13 @@ def _resolve_log_dir(workspace: str | None) -> Path:
     return resolve_log_dir(ws_path, config)
 
 
+def _workspace_path(workspace: str | None) -> Path:
+    from ..domain.workspace import resolve_workspace
+
+    entry, _ = resolve_workspace(workspace)
+    return Path(entry.path)
+
+
 def _resolve_gateway_instance_path() -> Path | None:
     """Return the default gateway instance path, or None."""
     try:
@@ -1198,6 +1205,7 @@ class LogStoryTool(Tool):
         result = LogStoryResult(story_id=sid, truncated=len(rows) > n)
         if not rows:
             return result
+        message = ""
         for r in rows:
             if r["source"] not in result.sources:
                 result.sources.append(r["source"])
@@ -1205,6 +1213,7 @@ class LogStoryTool(Tool):
             if fields.get("story.kind"):  # its named lines: the start, then its end (which may carry a better title)
                 result.kind, result.name = fields["story.kind"], fields.get("story.name", "")
                 result.label, result.title = fields.get("story.label", ""), fields.get("story.title", result.title)
+                message = fields.get("story.message", message)
             if "step" in fields and "elapsed_ms" in fields:
                 step = {"step": fields["step"], "source": r["source"], "elapsed_ms": _number(fields["elapsed_ms"]),
                         "outcome": fields.get("outcome", ""), "when": _when(float(r["timestamp"])),
@@ -1218,7 +1227,32 @@ class LogStoryTool(Tool):
         result.took_ms = round((last - first) * 1000)
         result.problems = len(_apply_level_filter(rows, _PROBLEM_LEVEL))
         result.rows = [brief(r) for r in rows[:n]]
+        if message:
+            one = {"title": result.title, "message": message}
+            _titles_from_chat([one], workspace)
+            result.title = one["title"]
         return result
+
+
+_TITLE_WORDS = 80  # how much of a message a story's title shows
+
+
+def _titles_from_chat(found: list[dict[str, Any]], workspace: str | None) -> None:
+    """Ground B, phase 4: a chat turn's story names its message (`story.message`) and holds no words when the owner
+    keeps none in the logs; its title shows the message's words, read from the chat now, in one batch for the list
+    (`Michel: "…"`). A message deleted since keeps the stored title (`Michel · text`)."""
+    wanted = [s for s in found if s.get("message")]
+    if not wanted:
+        return
+    from ..domain.chat_words import turn_words
+
+    turns = turn_words(_workspace_path(workspace), [str(s["message"]) for s in wanted], replies=False)
+    for s in wanted:
+        turn = turns.get(str(s["message"]))
+        said = " ".join(turn.said.split()) if turn is not None else ""
+        if said:
+            who = str(s.get("title") or "").rsplit(" · ", 1)[0]  # the stored title is "<who> · <kind>"
+            s["title"] = f'{who}: "{said[:_TITLE_WORDS]}"'
 
 
 _STORY_MARKS = ('"story.kind"',)  # a named story's first line and its end line (the logging plan's phase 6a)
@@ -1283,7 +1317,8 @@ class LogStoriesTool(Tool):
             s = found.setdefault(r["story_id"], {"story_id": r["story_id"], "kind": f.get("story.kind", ""),
                                                  "name": f.get("story.name", ""), "label": f.get("story.label", ""),
                                                  "title": f.get("story.title", ""), "source": r["source"],
-                                                 "timestamp": r["timestamp"], "outcome": ""})
+                                                 "timestamp": r["timestamp"], "outcome": "",
+                                                 "message": f.get("story.message", "")})
             if "step" in f:  # its named step's end: how it ended, and the title it ended with
                 s["outcome"] = f.get("outcome", "")
                 s["title"] = f.get("story.title", s["title"])
@@ -1315,8 +1350,12 @@ class LogStoriesTool(Tool):
         for s in wanted:
             by_kind[s["kind"]] = by_kind.get(s["kind"], 0) + 1
         n = limit if limit is not None else _DEFAULT_STORIES
+        page = wanted[:n]
+        _titles_from_chat(page, workspace)
+        for s in page:
+            s.pop("message", None)  # read for the title only
         return LogStoriesResult(span=f"{_when(start)} to {_when(end)}", total=len(wanted), by_kind=by_kind,
-                                stories=wanted[:n], truncated=len(wanted) > n)
+                                stories=page, truncated=len(wanted) > n)
 
 
 def _number(value: Any) -> float | int | str:

@@ -263,6 +263,11 @@ def test_usage_counts_per_hour_and_day_and_limits_read_them(tmp_path: Path) -> N
     note = why_limited(local, "local", ProfileUsage(2, 0.0, 2))
     assert note is not None and ("AM" in note or "PM" in note)
     assert why_limited(local, "api", ProfileUsage(2, 0.0, 2)) is None  # per hour counts for plan/local only
+    # A plan's calls are free on the bill: its limit reads them at the plan's price (Ground B, phase 5)
+    plan = AiProfile(label="P", model="claude_code:sonnet", max_cost_day=2.0)
+    busy = ProfileUsage(5, 0.0, 5, estimate_today=100.0)
+    assert why_limited(plan, "plan", busy, plan_ratio=0.01) is None  # $1 at the plan's price
+    assert why_limited(plan, "plan", busy, plan_ratio=0.02) is not None  # $2
 
 
 def test_try_it_on_a_draft_profile_answers_and_is_never_counted(tmp_path: Path, chats: dict[str, FakeChat]) -> None:

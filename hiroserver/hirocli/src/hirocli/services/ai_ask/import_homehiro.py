@@ -17,6 +17,9 @@ for the Write text node, ``automationgraph``. Builds:
 
 Plan tools are signed in again in the core (their logins don't move). A dry run returns the same plan and
 writes nothing. Profiles with an id already in preferences are replaced; everything else stays.
+
+The file is read where the person named it (``read_plan``, the ``hiro`` command); the plan is written by the core,
+the one writer of its preferences and credential store (``apply_plan``, the tool run through its control port).
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ...domain.preferences import AI_MAX_FALLBACKS, AiProfile
+from ...domain.preferences.defaults import DAILY_LIMIT_DEFAULT
 from ...domain.preferences.models_ai import AI_PROFILE_ID, check_ai_model_id
 
 PROVIDERS = {"gemini": "google", "openai": "openai", "claude_cli": "claude_code", "codex_cli": "codex"}
@@ -58,6 +62,14 @@ class ImportPlan:
 
 class ImportError_(ValueError):  # noqa: N801 - not the builtin ImportError
     """The file isn't a HomeHiro database the import can read."""
+
+
+def plan_from(data: dict[str, Any]) -> ImportPlan:
+    """A plan handed over the control port, checked for its shape."""
+    try:
+        return ImportPlan(**data)
+    except TypeError as exc:
+        raise ImportError_("This isn't a plan of HomeHiro's AI profiles to import.") from exc
 
 
 def read_plan(db_file: Path) -> ImportPlan:
@@ -125,7 +137,8 @@ def build_plan(
             "model": model,
             "thinking": THINKING.get(str(p.get("thinking") or "").lower()),
             "instructions": str(p.get("instructions") or ""),
-            "max_cost_day": float(p["max_cost_day"]) if p.get("max_cost_day") else None,
+            # Every profile has a daily limit (Ground B, phase 5): HomeHiro's, else the default
+            "max_cost_day": float(p["max_cost_day"]) if p.get("max_cost_day") else DAILY_LIMIT_DEFAULT,
             "max_per_hour": int(p["max_per_hour"]) if p.get("max_per_hour") else None,
             "at_once": max(1, int(p.get("at_once") or 1)),
         }
@@ -225,7 +238,7 @@ def _write_text_use(plan: ImportPlan, graphs: list[dict[str, Any]]) -> None:
         return
     new_id = "hh-write-text"
     plan.profiles[new_id] = {
-        "label": "Write text", "model": mid, "thinking": "low", "instructions": "", "max_cost_day": None,
+        "label": "Write text", "model": mid, "thinking": "low", "instructions": "", "max_cost_day": DAILY_LIMIT_DEFAULT,
         "max_per_hour": None, "at_once": 1, "fallback": None,
     }
     plan.uses["home:write"] = new_id

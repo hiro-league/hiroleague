@@ -34,7 +34,7 @@ from hiro_channel_sdk.log_scope_fields import (
     unified_message_log_scope,
 )
 from hiro_channel_sdk import message_story
-from hiro_commons.logging_foundation import story
+from hiro_commons.logging_foundation import story, words
 from hiro_channel_sdk.models import UnifiedMessage
 from hiro_commons import tasks
 from hiro_commons.one_at_a_time import OneAtATime
@@ -53,6 +53,7 @@ from .agent_graph import (
 )
 from hiro_memory.ledger import RunAccumulator, current_run
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
+from .running_work import CHAT_TURN, CORE
 from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph import chat_history, history_repair
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
@@ -60,7 +61,7 @@ from .agent_graph.after_turn import after_turn
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
 from ..services.ai_ask import backups
-from ..services.ai_ask.gate import begin_spending, end_spending, usage_person
+from ..services.ai_ask.gate import GateLimitReached, usage_person
 from ..tools import rights
 from hiro_memory.tracing import langsmith_run_id
 from . import never_ran, stories
@@ -84,10 +85,6 @@ if TYPE_CHECKING:
 
 log = Logger.get("AGENT")
 
-# Idle memory-flush sweep cadence — how often the backstop runs (NOT how idle a conversation must
-# be; that is the ``memory.extraction.idle_flush_hours`` pref). Internal on purpose: hourly is cheap
-# (one indexed query for stale cursors) and keeps the ~12h idle threshold meaningfully timely.
-_IDLE_SWEEP_INTERVAL_S = 3600.0
 
 # The graph's steps in one turn besides its rounds of tools (two steps each): intake, recall, context, the reply,
 # voice and memory, with room to spare. An explicit backstop under LangGraph's own (about 10,000): the cap on tool
@@ -96,6 +93,7 @@ _TURN_STEPS_BESIDES_TOOLS = 30
 
 # What the person reads when a turn is stopped at its time limit (chat.turn_time_limit_s).
 TIME_LIMIT_WORDS = "This took longer than I'm allowed for one answer, so I stopped. Please try again, or ask for less at once."
+
 # Once the reply is out, the work left in the turn (the voice reply) has this share of the turn's limit; past it the
 # voice is dropped, the turn ends completed, and the conversation's next message no longer waits (Ground B).
 AFTER_REPLY_SHARE = 0.5
@@ -104,6 +102,12 @@ AFTER_REPLY_SHARE = 0.5
 MEMORY_STOP_WAIT_S = 30.0
 # A reply that goes out past this share of the turn's limit was slow: a warning, so it shows in the problems.
 SLOW_REPLY_SHARE = 0.75
+
+
+def limit_words(why: str) -> str:
+    """What the person reads when the AI limits stop a turn (at its start or in a round of its reply)."""
+    return f"I can't answer right now: my AI limit is used ({why})."
+
 
 # Keep the public helpers the old test surface imports.
 __all__ = [
@@ -340,6 +344,10 @@ class AgentManager:
         self._stt = None  # built in serve()
         self._vision = None
         self._memory: "MemoryService | None" = None
+        # A conversation's memory save as a job (Ground B phase 10): the runner calls it, over this manager's memory
+        from ..services.memory.memory_saves import MemorySaves
+
+        self.memory_saves = MemorySaves(ctx.workspace_path, lambda: self._memory, self._current_preferences)
         # Memories a settings change replaced, closing once their saves end (a stop closes them too)
         self._retiring: set[Any] = set()
         # Set once serve has stopped, its memory saves included (the server waits for it before cancelling parts)
@@ -491,63 +499,15 @@ class AgentManager:
             self._ready.set()
             # What the last stop left unanswered is reported once Hiro is ready, as the channels are up by then
             tasks.keep(self.missed.sweep(self._started_at), name="missed-messages-sweep")
-            # Backstop for windowed memory ingestion: an hourly sweep flushes conversations idle
-            # beyond memory.extraction.idle_flush_hours (a user who never returns to trigger a normal
-            # flush). Lives for the server's lifetime alongside the stop-event wait.
-            sweep_task = asyncio.create_task(self._idle_sweep_loop())
             try:
                 await self._ctx.stop_event.wait()
             finally:
                 self._ready.clear()
-                sweep_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await sweep_task
                 bus.unsubscribe(DomainEventType.PROVIDERS_CHANGED, self._handle_providers_changed)
                 self._compiled_cache.clear()
                 self._graph = None
                 self._checkpointer = None
                 await self._close_memories_at_stop()
-
-    async def _idle_sweep_loop(self) -> None:
-        """Hourly idle-flush backstop for windowed memory ingestion. Each tick, flush pending turns
-        for conversations idle beyond ``memory.extraction.idle_flush_hours``. No-op while memory or
-        extraction is off. Sleeps on the stop-event so shutdown is immediate (never a full hour)."""
-        from ..services.memory.windowed_ingest import sweep_idle_conversations
-
-        while not self._ctx.stop_event.is_set():
-            try:
-                # Sleep up to one interval, but wake instantly on shutdown.
-                await asyncio.wait_for(
-                    self._ctx.stop_event.wait(), timeout=_IDLE_SWEEP_INTERVAL_S
-                )
-                return  # stop_event fired → exit the loop
-            except asyncio.TimeoutError:
-                pass  # interval elapsed → run a sweep
-
-            memory = self._memory
-            prefs = self._current_preferences()
-            mem_prefs = getattr(prefs, "memory", None)
-            ext = getattr(mem_prefs, "extraction", None)
-            if (
-                memory is None
-                or not getattr(mem_prefs, "enabled", False)
-                or not getattr(ext, "enabled", True)
-            ):
-                continue
-            try:
-                # Each sweep is a named round (the logging plan's phase 6a)
-                with stories.started(stories.MEMORY_SWEEP, "memory.sweep", area="AGENT", own=True):
-                    await sweep_idle_conversations(
-                        memory,
-                        workspace_path=self._ctx.workspace_path,
-                        idle_flush_hours=int(getattr(ext, "idle_flush_hours", 12)),
-                        window_turns=int(getattr(ext, "window_turns", 4)),
-                        session_gap_minutes=int(getattr(ext, "session_gap_minutes", 120)),
-                        chunk_min_tokens=int(getattr(ext, "chunk_min_tokens", 1000)),
-                        user_name=(getattr(mem_prefs, "user_name", "") or "").strip(),
-                    )
-            except Exception:
-                log.warning("⚠️ memory idle sweep — tick failed (skipped)", exc_info=True)
 
     # ------------------------------------------------------------------
     # Per-message entry point
@@ -577,6 +537,13 @@ class AgentManager:
             await self._handle_in_turn(msg, inbound_pk)
 
     async def _handle_in_turn(self, msg: UnifiedMessage, inbound_pk: int | None) -> None:
+        if self._ctx.running_work.stopping:
+            # Ground B, phase 12: a stop waits for the turns running, and starts none: the message is told missed
+            # (its conversation hears it at the next start), as one the core was down for
+            log.info(f"⏹️ The core is stopping — the message isn't answered · {comm_peer_label(msg, self._ctx)}",
+                     msg_id=msg.routing.id)
+            await self.missed.miss(msg, inbound_pk)
+            return
         if not await self._answerable(msg):
             await self.missed.miss(msg, inbound_pk)
             return
@@ -602,8 +569,17 @@ class AgentManager:
                     # The logging plan's phase 6a: the turn is a named story (a conversation), titled with its person
                     # (Permissions phase 3: the inbound check wrote the writer on the message)
                     who = str(msg.routing.metadata.get(PERSON_NAME_METADATA_KEY) or "") or comm_peer_label(msg, self._ctx)
-                    story.named(stories.CHAT_TURN.name, title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
-                    await self._handle_inner(msg, inbound_pk=inbound_pk)
+                    # Ground B, phase 4: unless the owner keeps the words in the logs, the title holds none; the
+                    # story names its message, and the Stories page reads its words from the chat
+                    if words.kept():
+                        story.named(stories.CHAT_TURN.name,
+                                    title=f'{who}: "{_pv}"' if _pv else f"{who} · {comm_kind(msg)}")
+                    else:
+                        story.named(stories.CHAT_TURN.name, title=f"{who} · {comm_kind(msg)}",
+                                    **{"story.message": msg.routing.id})
+                    # Running now: a stop waits for the answer (Ground B, phase 12)
+                    with self._ctx.running_work.track(CORE, CHAT_TURN, "Hiro's answer", name=who):
+                        await self._handle_inner(msg, inbound_pk=inbound_pk)
             except Exception as exc:
                 log.error(
                     f"❌ graph run failed — {comm_peer_label(msg, self._ctx)} · {comm_kind(msg)}",
@@ -814,9 +790,6 @@ class AgentManager:
         person_token = usage_person.set(str(routing_metadata.get(PERSON_ID_METADATA_KEY) or ""))
         # Permissions phase 4: every tool Hiro runs in this turn is held to that person's rights
         acting_token = rights.begin(acting)
-        # A person's turn: its limits were checked when it started (the resolve above), so the AI gate lets every call
-        # of the turn run and a turn that started finishes; each is still counted (services/ai_ask/gate.py).
-        spend_token = begin_spending(turn=True)
         # Every model call of the turn (Hiro's, the reminder agent's) takes its wait from the turn's clock
         clock_token = backups.clock.set(deadline)
         # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
@@ -894,6 +867,17 @@ class AgentManager:
                     ),
                 )
                 await self._close_turn_at_time_limit(compiled, msg, thread_id, channel_id)
+            elif isinstance(exc, GateLimitReached):
+                # Expected: a round of the reply found its AI profile, and every backup, at its limit (each round is
+                # checked, services/ai_ask/gate.py). The person reads which limit, as at a turn's start.
+                terminal_status = terminal_decision = "failed"
+                terminal_detail = terminal_error = "ai_limit"
+                log.warning(
+                    f"⚠️ Turn stopped at the AI limit — {peer} · {comm_kind(msg)}",
+                    **comm_extras(msg, thread_id=thread_id, why=exc.why,
+                                  elapsed_ms=int((time.perf_counter() - t0) * 1000)),
+                )
+                await self._close_turn_with(compiled, msg, thread_id, channel_id, limit_words(exc.why), "ai_limit")
             else:
                 terminal_status = terminal_decision = "failed"
                 terminal_detail = "reply_generation_failed"
@@ -937,7 +921,6 @@ class AgentManager:
                 current_run.reset(run_token)
             usage_person.reset(person_token)
             rights.end(acting_token)
-            end_spending(spend_token)
             backups.clock.reset(clock_token)
             await self._remove_turn_copy(turn_copy, msg.routing.id)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
@@ -1220,10 +1203,16 @@ class AgentManager:
         )
 
     async def _close_turn_at_time_limit(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int) -> None:
-        """A turn stopped at its time limit ends cleanly: the person reads that it took too long (a reply, kept in the
-        conversation), and the run is marked failed. Its copy is removed with the turn (a tool call it cut off goes to
-        the message's tool record first), and the next turn reads its history from the chat. The memory step never
-        runs before the reply, so a stopped turn leaves its memory window waiting for the next one."""
+        """A turn stopped at its time limit ends cleanly: the person reads that it took too long (``_close_turn_with``)."""
+        await self._close_turn_with(compiled, msg, thread_id, channel_id, TIME_LIMIT_WORDS, "time_limit")
+
+    async def _close_turn_with(self, compiled: Any, msg: UnifiedMessage, thread_id: str, channel_id: int, words: str,
+                               code: str) -> None:
+        """A turn stopped before its reply (its time limit, its AI limit) ends cleanly: the person reads ``words`` (a
+        reply, kept in the conversation), and the run is marked failed with ``code``. Its copy is removed with the turn
+        (a tool call it cut off goes to the message's tool record first), and the next turn reads its history from the
+        chat. The memory step never runs before the reply, so a stopped turn leaves its memory window waiting for the
+        next one."""
         reply_id = f"reply-{uuid.uuid4()}"  # as memory_out names a reply
         await self._comm.graph_subscriber.dispatch(
             msg,
@@ -1233,7 +1222,7 @@ class AgentManager:
                 "chat_channel_id": channel_id,
                 "thread_id": thread_id,
                 "reply_id": reply_id,
-                "reply_text": TIME_LIMIT_WORDS,
+                "reply_text": words,
             },
         )
         await self._comm.graph_subscriber.dispatch(
@@ -1242,8 +1231,8 @@ class AgentManager:
             {
                 "inbound_id": msg.routing.id,
                 "chat_channel_id": channel_id,
-                "code": "time_limit",
-                "message": TIME_LIMIT_WORDS,
+                "code": code,
+                "message": words,
             },
         )
 
@@ -1272,7 +1261,7 @@ class AgentManager:
         # Saved as a waiting row, like any reply (Ground B, phase 6): it went out with no row, and was lost offline
         await never_ran.reply(
             self._ctx, self._comm.enqueue_outbound, msg,
-            f"I can't answer right now: my AI limit is used ({limits.words()}).",
+            limit_words(limits.words()),
             kind="ai_limit_used",
         )
         log.info(
