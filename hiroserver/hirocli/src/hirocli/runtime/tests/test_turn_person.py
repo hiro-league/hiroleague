@@ -5,7 +5,7 @@
   wake's prompt reads.
 - A closed or expired item is never shown.
 - A person's memories are shown only in that person's turns.
-- The clock's line says how long ago the person last wrote; it sits inside the recent events.
+- The clock's line says how long ago the person last wrote; it is the first line under "## Answering".
 - A reply's message comes in the agreed order (Mind B, phase 15): Objective, Answering, Manners, Using what you are
   given, the person's message, what the searches found, About the person, Recent events, Skills.
 - With memory off, a turn shows none of it. Nothing known, nothing shown.
@@ -33,7 +33,7 @@ from hirocli.domain.people import add_person
 from hirocli.domain.person_memory import Edits, Fact, FactEdit, Item, ItemEdit
 from hirocli.runtime.agent_graph import ChatAgentGraph
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import fact_line, item_line, now_line
+from hirocli.runtime.agent_graph.context_assembly import fact_line, item_line, now_line, with_clock
 from hirocli.runtime.agent_graph.nodes import context as context_node
 from hirocli.runtime.agent_graph.nodes.call_model_support import enrich_last_human
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes, last_talked
@@ -119,10 +119,9 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
             "way a friend would, without listing it back.\n\n"
             f"### Work\n\n{head}| Builds his own software projects | {spoken}\n\n"
             f"### Family\n\n{head}| Married to Sara | {spoken}\n| Two kids, Maro and Joe | {spoken}") in shown
-    # The clock's line sits inside the recent events, between the opening and the table
+    # The opening is followed directly by the table: the clock's line is under "## Answering"
     assert ("## Recent events\n\nWhat Michel has going on these days: things that fade once they are over (an exam, a "
             "trip, a worry). The last spoken of comes first.\n\n"
-            "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
             "| Event | Kind | Its day | Note | Michel spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n") in shown
     assert f"| Blood test results | coming | Tuesday, December 8 (in 2 days) | weighs heavily | {spoken}" in shown
     assert f"| Repainting the kids' room | going on |  |  | {spoken}" in shown
@@ -136,11 +135,14 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     (registry.house_dir(house) / "wind_down" / registry.SKILL_FILE).write_text(WIND_DOWN, encoding="utf-8")
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id)
-    marks = ["## Objective", "## Answering", "## Manners", "## Using what you are given", "## Last User Message",
-             "## Knowledge retrieved", "## Memories retrieved", "## About Michel", "## Recent events",
-             "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.", "| Event |", "## Skills"]
+    marks = ["## Objective", "## Answering", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
+             "- **Michel leads:**", "## Manners", "## Using what you are given", "## Last User Message",
+             "## Knowledge retrieved", "## Memories retrieved", "## About Michel", "## Recent events", "| Event |",
+             "## Skills"]
     places = [shown.index(mark) for mark in marks]
     assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
+    assert ("## Answering\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+            "- **Michel leads:** answer what Michel said or asked.") in shown
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
@@ -189,8 +191,8 @@ def test_nothing_known_shows_nothing(house: Path) -> None:
     user_id, conversation_id = _person(house, "Michel")
     shown = _shown(house, user_id, conversation_id)
     assert "## About" not in shown and "## Recent events" not in shown
-    # The clock's line stands alone where the recent events would be, with no silence to tell
-    assert shown.endswith("\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.")
+    # The clock's line is there whether or not the person has recent events, with no silence to tell
+    assert "## Answering\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n- **Michel leads:**" in shown
 
 
 def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
@@ -240,6 +242,26 @@ def test_what_hiro_sent_on_his_own_is_no_talk_and_a_first_message_has_none() -> 
     assert last_talked(rows) == datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
     assert last_talked([]) is None and last_talked(rows[1:]) is None
     assert last_talked([row("user", "not a time")]) is None
+
+
+def test_an_owners_instructions_with_no_answering_section_still_get_the_time() -> None:
+    clock = "Now (the house's time): Sunday."
+    assert with_clock("## Answering\n\n- one\n\n## Manners\n\n- two", clock) == (
+        f"## Answering\n\n{clock}\n\n- one\n\n## Manners\n\n- two")
+    assert with_clock("## Objective\n\nBe kind.\n\n## Answering", clock) == (
+        f"## Objective\n\nBe kind.\n\n## Answering\n\n{clock}")
+    # no such heading: the line closes the owner's text; no text at all: the line alone
+    assert with_clock("Be brief.", clock) == f"Be brief.\n\n{clock}"
+    assert with_clock("", clock) == clock and with_clock("Be brief.", "") == "Be brief."
+
+
+def test_a_reply_on_an_owners_own_instructions_reads_the_time_at_their_end(house: Path) -> None:
+    user_id, conversation_id = _person(house, "Michel")
+    prefs = WorkspacePreferencesRuntime(house)
+    prefs.change(lambda p: setattr(p.chat, "instructions", "Be brief with {name}."))
+    shown = _shown(house, user_id, conversation_id, prefs=prefs)
+    assert shown.startswith("Be brief with Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+                            "## Last User Message")
 
 
 # -- a turn's record: each thing on one line (pure) --------------------------------------------------------------------

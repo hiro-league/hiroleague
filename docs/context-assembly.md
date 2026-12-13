@@ -148,7 +148,9 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 
 ```
 ## Objective                          ← chat.instructions pref (author-controlled markdown),
-## Answering                            with {name} filled with the turn's person
+## Answering                            with {name} filled with the turn's person, and the clock's line
+                                        ("Now (the house's time): …") first under "## Answering" (a text
+                                        with no such heading gets it at its end)
 ## Manners
 ## Using what you are given
 
@@ -176,9 +178,7 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ## About {name}                       ← the wake prompt's section: one table per group
 
 ## Recent events                      ← the wake prompt's section (a Note column says when an event
-                                        weighs heavily and when its outcome isn't known), with the clock's line
-                                        ("Now (the house's time): …") between its opening and its table;
-                                        with no event, the clock's line alone
+                                        weighs heavily and when its outcome isn't known)
 
 ## Skills                             ← the skills list as a table
 ```

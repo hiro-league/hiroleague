@@ -159,17 +159,16 @@ def _note(item: Item) -> str:
     return ", ".join(marks)
 
 
-def recent_events_section(name: str, items: Sequence[Item], today: date, *, now_line: str = "") -> str | None:
+def recent_events_section(name: str, items: Sequence[Item], today: date) -> str | None:
     """The person's short-term memory as a table, in the order handed in (the store's: the last spoken of first),
-    each event with its marks in its Note cell; None with none. ``now_line``: the clock's line a reply reads between
-    the opening and the table (a wake reads the time in its conversation status). Pure."""
+    each event with its marks in its Note cell; None with none. A reply and a wake read the same one. Pure."""
     if not items:
         return None
     name = name or THE_PERSON
     rows = [f"| {cell(i.what)} | {KIND_WORDS.get(i.kind, i.kind)} | {day_words(i.own_date, today) if i.own_date else ''} "
             f"| {_note(i)} | {_days(i, PERSON, today)} | {_days(i, CHARACTER, today)} |" for i in items]
     table = "\n".join([_RECENT_HEAD.format(name=name), *rows])
-    return "\n\n".join(part for part in (_RECENT.format(name=name), now_line, table) if part)
+    return "\n\n".join([_RECENT.format(name=name), table])
 
 
 def skills_section(name: str, rows: Sequence[SkillRow]) -> str | None:

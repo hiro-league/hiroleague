@@ -177,11 +177,11 @@
     "cost_usd": "",
     "pricing_version": "",
     "decision_kind": "composed",
-    "decision_detail": "instructionsknowledgememoryrecent_eventsskills",
+    "decision_detail": "instructionsknowledgememoryskills",
     "error_code": "",
     "row_kind": "node",
     "input_preview": "knowledge: 0 · memories: 0 · skills: 1, loaded: none",
-    "output_preview": "blocks: instructions,knowledge,memory,recent_events,skills · chars=1931",
+    "output_preview": "blocks: instructions,knowledge,memory,skills · chars=1931",
     "story_id": ""
   },
   {

@@ -28,10 +28,10 @@ from hiro_memory.conversation.agent.presentation import RecallRenderOptions, for
 
 from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
 
-# A reply's sections, in their order (lower first; Michel's, Mind B phase 15): the instructions and the offered
-# tools' lines; the person's message (``LAST_MESSAGE_AT``: ``call_model`` puts it there); what this message's
-# searches found, with the lines that tell how to use it; then what Hiro knows about the person, their recent events
-# (the clock's line inside, since the events' days are read against it) and the skills.
+# A reply's sections, in their order (lower first; Michel's, Mind B phases 15 and 16): the instructions, with the
+# clock's line first under their "## Answering", and the offered tools' lines; the person's message
+# (``LAST_MESSAGE_AT``: ``call_model`` puts it there); what this message's searches found, with the lines that tell
+# how to use it; then what Hiro knows about the person, their recent events and the skills.
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
 # Where the person's message sits: the sections before it and those after it are assembled apart (``around_message``)
@@ -68,6 +68,8 @@ _SKILLS_INTRO = (
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 # Where the owner's instructions name the turn's person
 NAME = "{name}"
+# The instructions' section the clock's line opens (Michel's, Mind B phase 16)
+_ANSWERING = "## Answering"
 # The character's own voice, as a turn reads it
 YOU = "you"
 # How a turn names its person when it wasn't given their name
@@ -165,10 +167,24 @@ class ContextAssembler:
 # --- Block builders (pure; each reads one scratch slot → ContextBlock) -------------------------
 
 
-def instructions_block(instructions: str, name: str = "") -> ContextBlock | None:
+def with_clock(instructions: str, clock: str) -> str:
+    """The instructions with the clock's line as the first line under their "## Answering" heading. An owner's text
+    with no such heading gets the line at its end, and no text at all is the line alone: every reply reads the
+    time. Pure."""
+    if not clock:
+        return instructions
+    lines = instructions.splitlines()
+    at = next((index for index, line in enumerate(lines) if line.strip() == _ANSWERING), None)
+    if at is None:
+        return "\n\n".join(part for part in (instructions, clock) if part)
+    rest = "\n".join(lines[at + 1:]).strip("\n")
+    return "\n\n".join(part for part in ("\n".join(lines[:at + 1]), clock, rest) if part)
+
+
+def instructions_block(instructions: str, name: str = "", clock: str = "") -> ContextBlock | None:
     """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
-    person named where the text says ``{name}``."""
-    text = (instructions or "").strip().replace(NAME, name or THE_PERSON)
+    person named where the text says ``{name}`` and the clock's line (:func:`now_line`) under "## Answering"."""
+    text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
     if not text:
         return None
     return ContextBlock(
@@ -315,8 +331,8 @@ def ago(then: datetime, now: datetime) -> str:
 def now_line(now: datetime, last_talked: datetime | None = None) -> str:
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
     a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
-    Mind B) it also says how long ago they last talked. A reply reads it inside the person's recent events, whose
-    days are read against it; alone in their place when there is none."""
+    Mind B) it also says how long ago they last talked. A reply reads it in its instructions
+    (:func:`with_clock`)."""
     talked = f" You last talked {ago(last_talked, now)}." if last_talked is not None else ""
     return f"Now (the house's time): {now_words(now)}.{talked}"
 

@@ -6,8 +6,8 @@ stateless nodes that prepare the chat-history side of the turn:
 - ``trim_history`` — the turn's history from the chat: the latest whole exchanges within ``chat.max_messages``
 - ``context_build`` — append the new user turn to the trimmed history
 - ``compose_context`` — assemble the ephemeral context ``call_model`` puts around the person's message:
-  ``turn_context`` before it (the instructions, the tools' lines) and ``turn_context_after`` after it (knowledge +
-  memory + citation, what Hiro knows about the person, their recent events with the clock, the skills); in a wake, the
+  ``turn_context`` before it (the instructions with the clock, the tools' lines) and ``turn_context_after`` after
+  it (knowledge + memory + citation, what Hiro knows about the person, their recent events, the skills); in a wake, the
   turn's one user message (its way in's sections, then the person and the skills in the wake's own form,
   ``wake_prompt.py``)
 
@@ -228,12 +228,11 @@ class ContextNodes(NodeGroup):
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
         # About the person and their recent events are the wake's sections (Mind B, phase 15: one form for both
-        # turns). The clock's line sits inside the recent events, and alone in their place when there is none.
-        clock = now_line(now, person.last_talked)
+        # turns). The clock's line opens the instructions' "## Answering" (phase 16).
         blocks = [
             block
             for block in (
-                instructions_block(self.prefs.chat_instructions(), name),
+                instructions_block(self.prefs.chat_instructions(), name, now_line(now, person.last_talked)),
                 tools_block(list(state.get("tool_lines") or [])),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
@@ -244,8 +243,7 @@ class ContextNodes(NodeGroup):
                     cite_enabled=self.prefs.cite_sources(),
                 ),
                 shared_block("about_you", wake_prompt.about_section(name, person.groups, now.date())),
-                shared_block("recent_events", wake_prompt.recent_events_section(
-                    name, person.items, now.date(), now_line=clock) or clock),
+                shared_block("recent_events", wake_prompt.recent_events_section(name, person.items, now.date())),
                 skills_block(name, skills.rows),
             )
             if block is not None

@@ -117,13 +117,12 @@ def test_an_events_note_says_that_it_weighs_heavily_and_that_its_outcome_isnt_kn
     surgery = Item(id=3, kind="happened", what="His father's surgery", weight="major", own_date="2026-12-17",
                    state=OUTCOME_NOT_KNOWN)
     cold = Item(id=4, kind="going_on", what="A cold", weight="minor")
-    for section in (recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY),
-                    recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY, now_line="Now: Friday.")):
-        assert section is not None
-        rows = [line.split(" | ") for line in section.splitlines() if line.startswith("| ") and "Event" not in line]
-        assert [(row[0].removeprefix("| "), row[3]) for row in rows] == [
-            ("Blood test results", "weighs heavily"), ("Dinner at Sara's parents", "outcome not known"),
-            ("His father's surgery", "weighs heavily, outcome not known"), ("A cold", "")]
+    section = recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY)
+    assert section is not None
+    rows = [line.split(" | ") for line in section.splitlines() if line.startswith("| ") and "Event" not in line]
+    assert [(row[0].removeprefix("| "), row[3]) for row in rows] == [
+        ("Blood test results", "weighs heavily"), ("Dinner at Sara's parents", "outcome not known"),
+        ("His father's surgery", "weighs heavily, outcome not known"), ("A cold", "")]
 
 
 def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
@@ -197,15 +196,3 @@ def test_each_voices_days_read_as_a_cell() -> None:
     assert spoken_days(fact, PERSON, TODAY) == "2 days, last Dec 17"
     assert spoken_days(fact, CHARACTER, TODAY) == "1 day (Dec 13)"
     assert spoken_days(Fact(id=2, fact="y"), PERSON, TODAY) == ""
-
-
-def test_a_reply_reads_the_wakes_recent_events_with_the_clocks_line_inside() -> None:
-    """One table for both turns (Mind B, phase 15): a reply's has the clock's line between the opening and the
-    table; the wake's own is as it was."""
-    item = Item(id=1, kind="going_on", what="Work", matters_until="2026-12-30")
-    wake = recent_events_section("Sherif", [item], TODAY)
-    reply = recent_events_section("Sherif", [item], TODAY, now_line="Now (the house's time): Friday.")
-    assert wake is not None and "Now (the house's time)" not in wake
-    assert reply == wake.replace("\n\n| Event |", "\n\nNow (the house's time): Friday.\n\n| Event |")
-    assert "| Its day | Note | Sherif spoke of it |" in reply
-    assert recent_events_section("Sherif", [], TODAY, now_line="Now (the house's time): Friday.") is None
