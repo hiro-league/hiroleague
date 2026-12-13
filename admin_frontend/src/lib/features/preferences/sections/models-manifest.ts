@@ -22,6 +22,15 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
     },
+    // mockup (Hiro Row 1 - Body): what draws Hiro's face; kept in this browser until the real build
+    {
+      kind: 'card',
+      id: 'face',
+      title: "Hiro's face",
+      bodyId: PREFERENCES_SECTION_BODY_IDS.face,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'faceRenderer', paths: [] }]
+    },
     {
       kind: 'card',
       id: 'modelsDefault',

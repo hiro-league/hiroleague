@@ -32,6 +32,7 @@
   import SpokenClipsStats from '$lib/features/preferences/sections/SpokenClipsStats.svelte';
   import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
+  import FaceRendererSetting from '$lib/features/preferences/sections/FaceRendererSetting.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
 
@@ -40,7 +41,8 @@
   type ToolGroupKey = 'alwaysTools' | 'agentTools';
   const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, ToolGroupKey>, Component<{ ctrl: PreferencesController }>> = {
     spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
-    featureSwitches: FeatureSwitches // the owner's switches for whole features (features.off)
+    featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
+    faceRenderer: FaceRendererSetting // mockup (Hiro Row 1 - Body): what draws Hiro's face
   };
 
   const HEADING_CLASS =

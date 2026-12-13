@@ -32,9 +32,10 @@
   // Versioning: the core's own version for the menu footer and About, read once someone is signed in
   const coreVersion = new Resource(async () => (who.state === 'ok' ? ((await getAdminConfig()).version ?? null) : null));
   const activePath = $derived(page.url.pathname.split('/').filter(Boolean)[0] ?? 'dashboard');
-  // The pages keep the padding their sticky headers were written for; only chats keeps the fixed-height,
-  // internally-scrolling page.
-  const mainClass = $derived(cn(ADMIN_SHELL_CONTENT_PADDING, activePath === 'chats' ? 'h-[calc(100vh-var(--app-top,4rem))] overflow-hidden' : ''));
+  // The pages keep the padding their sticky headers were written for. The chats page sizes its conversation
+  // itself (fillHeight, from the window's real height): a 100vh height here missed the banners above the page
+  // and let the whole page scroll, taking the tabs with it.
+  const mainClass = ADMIN_SHELL_CONTENT_PADDING;
 
   // The admin's session (its sign-in form, a 401 from any call, Sign out in the apps-only view) and the
   // shell's "who is asking" are kept in step: when one learns someone signed in or out, the shell asks again.

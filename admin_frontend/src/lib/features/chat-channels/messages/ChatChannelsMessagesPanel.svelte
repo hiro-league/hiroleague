@@ -7,6 +7,7 @@
   import ChatComposerOptions from '$lib/features/chat-channels/messages/ChatComposerOptions.svelte';
   import ChatMessageComposer from '$lib/features/chat-channels/messages/ChatMessageComposer.svelte';
   import { who } from '$kit/state/who.svelte';
+  import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
   import ChatMessagesToolbar from '$lib/features/chat-channels/messages/ChatMessagesToolbar.svelte';
   import { agentMetadataByReplyId } from '$lib/features/chat-channels/messages/agent-message-meta';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
@@ -32,6 +33,8 @@
     /** Frameless/thin chrome for the floating overlay (drops the panel's own border, rounding,
      *  shadow and fat padding since the overlay window already provides the frame). */
     dense?: boolean;
+    /** The /chats page draws the toolbar on its header line, beside the tabs, so it never scrolls away. */
+    toolbarInPage?: boolean;
   };
 
   let {
@@ -40,7 +43,8 @@
     onRefresh,
     showHeader = true,
     compactComposer = false,
-    dense = false
+    dense = false,
+    toolbarInPage = false
   }: Props = $props();
 
   // Read-only projections of the controller surface onto the template.
@@ -112,6 +116,21 @@
     }
   });
 
+  // The box's height is set after the messages are drawn (the page fills the window), and it changes with the
+  // window or the face card: a conversation read at its bottom stays at its bottom.
+  $effect(() => {
+    const el = messagesScroller;
+    if (!el) return;
+    const keep = new ResizeObserver(() => {
+      if (isPinnedToBottom) el.scrollTop = el.scrollHeight;
+    });
+    keep.observe(el);
+    return () => keep.disconnect();
+  });
+
+  // mockup (Hiro Row 1 - Body): only Hiro has a body so far; the floating chat window has its own spot, at its top.
+  const showFace = $derived(!dense && showHeader && ctrl.selectedCharacterId === 'hiro');
+
   const inboundAgentMetaByReplyId = $derived.by(() => agentMetadataByReplyId(messages));
 
   /** Compact overlay quick-prompt: fill the draft and refocus the composer's textarea. */
@@ -124,11 +143,13 @@
 <section
   class={cn(
     'flex h-full min-h-0 flex-1 flex-col overflow-hidden',
-    dense ? 'gap-2 p-2' : 'gap-4 rounded-lg border bg-card p-5 shadow-sm'
+    dense ? 'gap-2 p-2' : 'gap-3 rounded-lg border bg-card p-3 shadow-sm sm:gap-4 sm:p-5'
   )}
 >
   {#if showHeader}
-    <ChatMessagesToolbar {ctrl} {dense} {onChannelChange} {onRefresh} />
+    {#if !toolbarInPage}
+      <ChatMessagesToolbar {ctrl} {dense} {onChannelChange} {onRefresh} />
+    {/if}
     {#if compactComposer && ctrl.selectedChannelId}
       <!-- Compact overlay: surface the composer options here (just under the channel
            selector / toolbar) instead of behind an arrow above the input. -->
@@ -156,6 +177,15 @@
     {:else if messagesError}
       <Notice class="shrink-0" title="Could not load messages" message={messagesError} />
     {:else}
+      <!-- mockup (Hiro Row 1 - Body): where Hiro's face docks on this page, a card above the conversation on a phone,
+           at its right on a wide screen -->
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden lg:flex-row-reverse">
+        {#if showFace}
+          <FaceSpot
+            kind="page"
+            class="aspect-[5/4] w-full max-w-[180px] self-center sm:max-w-[240px] lg:w-[300px] lg:max-w-none lg:self-start"
+          />
+        {/if}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
         {#if liveUpdatesPaused}
           <Notice tone="warning" message="Live updates paused - retrying" class="shrink-0" />
@@ -229,6 +259,7 @@
         {#if ctrl.selectedChannelId && channels.length > 0 && !channelsError && who.me?.owner}
           <ChatMessageComposer bind:this={composerRef} {ctrl} {dense} {compactComposer} />
         {/if}
+      </div>
       </div>
     {/if}
   </div>

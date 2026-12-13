@@ -3,6 +3,8 @@
   import { afterNavigate } from '$app/navigation';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
+  import { fillHeight } from '$kit/ui/fill-height';
+  import ChatMessagesToolbar from '$lib/features/chat-channels/messages/ChatMessagesToolbar.svelte';
   import type { PageTab } from '$kit/ui/page-tabs.svelte';
   import ChatChannelsBrowse from '$lib/features/chat-channels/browse/ChatChannelsBrowse.svelte';
   import ChatChannelEditorModal from '$lib/features/chat-channels/edit/ChatChannelEditorModal.svelte';
@@ -59,8 +61,8 @@
   ];
 </script>
 
-<section class="flex h-full min-h-0 max-w-[1420px] flex-col gap-5">
-  <PageHeader sticky={false} title="Chat channels">
+<section class="flex min-h-0 max-w-[1420px] flex-col">
+  <PageHeader title="Chat channels">
     {#snippet tabs()}
     <PageTabs
       label={CHAT_CHANNELS_TABLIST_LABEL}
@@ -69,8 +71,18 @@
       onchange={(id) => void ctrl.setActiveTab(id)}
     />
     {/snippet}
+    {#snippet actions()}
+      {#if ctrl.activeTab === 'messages' && !ctrl.channelsLoading && !ctrl.channelsError}
+        <ChatMessagesToolbar
+          {ctrl}
+          dense={false}
+          inline
+          onChannelChange={ctrl.handleChannelSelect}
+          onRefresh={ctrl.refreshCurrent}
+        />
+      {/if}
+    {/snippet}
   </PageHeader>
-  
 
   <div
     id={CHAT_CHANNELS_PANEL_IDS.channels}
@@ -90,9 +102,12 @@
       onDeleteChannel={(row) => (ctrl.deleteTarget = row)}
     />
   </div>
+  <!-- The conversation fills the window down to its bottom: only the messages scroll, so the tabs,
+       the composer and Hiro's face stay where they are. -->
   <div
     id={CHAT_CHANNELS_PANEL_IDS.messages}
-    class="flex min-h-0 min-w-0 flex-1 flex-col"
+    use:fillHeight={24}
+    class="flex min-h-0 min-w-0 flex-col"
     role="tabpanel"
     aria-labelledby={CHAT_CHANNELS_TAB_IDS.messages}
     hidden={ctrl.activeTab !== 'messages'}
@@ -101,6 +116,7 @@
       {ctrl}
       onChannelChange={ctrl.handleChannelSelect}
       onRefresh={ctrl.refreshCurrent}
+      toolbarInPage
     />
   </div>
 </section>

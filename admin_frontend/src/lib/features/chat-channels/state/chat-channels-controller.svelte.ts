@@ -505,6 +505,10 @@ export function createChatChannelsPageController() {
       return characters;
     },
 
+    /** The selected channel's character: Hiro's face shows for a character with a body. */
+    get selectedCharacterId(): string | null {
+      return selectedChannel?.character_id ?? null;
+    },
     get selectedChannelExists(): boolean {
       return selectedChannel !== null;
     },

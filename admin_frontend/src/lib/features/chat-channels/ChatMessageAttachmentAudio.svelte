@@ -100,6 +100,7 @@
       title="Message audio"
       onplay={onPlay}
       onended={onEnded}
+      onpause={onEnded}
     ></audio>
   {/if}
 </div>

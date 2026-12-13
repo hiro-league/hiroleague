@@ -10,6 +10,8 @@
   import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig, type AdminConfig } from '$lib/api/config';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
+  import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
+  import { faceDock } from '$lib/features/chat-channels/face/face-dock.svelte';
   import { knowledgeEventStream } from '$lib/features/knowledge/shared/knowledge-event-stream.svelte';
   import { liveStatus, type WorkspaceStatusState } from '$lib/live/status.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -65,6 +67,18 @@
 <!-- min-h-16: the admin's pages pin their sticky headers 4rem from the top (`top-16`), the height this bar had
      in AdminShell; it keeps that height here so they still meet it. -->
 <div class="ml-auto flex min-h-16 items-center gap-2">
+  {#if faceDock.mode === 'small' && chatEngine.selectedCharacterId === 'hiro'}
+    <!-- mockup (Hiro Row 1 - Body): Hiro's face made small, still live; a click pops it back up, floating. -->
+    <button
+      type="button"
+      class="relative h-9 w-11 overflow-hidden rounded-md border bg-black"
+      title="Show Hiro's face"
+      aria-label="Show Hiro's face"
+      onclick={() => faceDock.popUp()}
+    >
+      <FaceSpot kind="small" class="absolute inset-0" />
+    </button>
+  {/if}
   {#if showChat}
   <Button
     variant={chatOverlay.open ? 'default' : 'secondary'}

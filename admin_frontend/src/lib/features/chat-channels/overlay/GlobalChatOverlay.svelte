@@ -4,7 +4,9 @@
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import ChatChannelsMessagesPanel from '$lib/features/chat-channels/messages/ChatChannelsMessagesPanel.svelte';
+  import * as Tooltip from '$kit/components/ui/tooltip/index.js';
   import { cn } from '$lib/utils';
+  import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
 
   const engine = getChatEngine();
 
@@ -38,6 +40,9 @@
 </script>
 
 {#if chatOverlay.open}
+  <!-- The window is drawn outside the shell's sidebar, which gives the pages their tooltip provider: the
+       composer options' tooltips (why voice is off, which tools stay on) need their own, or opening Settings fails. -->
+  <Tooltip.Provider>
   <section
     class={cn(
       'fixed z-40 flex flex-col border border-border bg-card text-card-foreground shadow-2xl shadow-black/30',
@@ -117,6 +122,12 @@
       </div>
     </header>
 
+    {#if engine.selectedCharacterId === 'hiro'}
+      <!-- mockup (Hiro Row 1 - Body): where Hiro's face docks in this window, at its top -->
+      <!-- Tall enough for the head below the face's see-through bar. -->
+      <FaceSpot kind="window" class={cn('w-full', chatOverlay.mode === 'full' ? 'h-60' : 'h-40')} />
+    {/if}
+
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <ChatChannelsMessagesPanel
           ctrl={engine}
@@ -128,4 +139,5 @@
         />
       </div>
   </section>
+  </Tooltip.Provider>
 {/if}

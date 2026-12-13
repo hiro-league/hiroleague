@@ -15,38 +15,51 @@
     dense: boolean;
     onChannelChange: () => void | Promise<void>;
     onRefresh: () => void | Promise<void>;
+    /** On the page's header line, beside the tabs: one row, the channel's picture small. */
+    inline?: boolean;
   };
 
-  let { ctrl, dense, onChannelChange, onRefresh }: Props = $props();
+  let { ctrl, dense, onChannelChange, onRefresh, inline = false }: Props = $props();
 
   const audioSpeedLabel = $derived(formatChatAudioSpeedLabel($chatAudioPlaybackRate));
 </script>
 
-<div class="flex shrink-0 min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+<div
+  class={cn(
+    'flex min-w-0 gap-3',
+    inline ? 'flex-wrap items-center' : 'shrink-0 flex-col sm:flex-row sm:items-center sm:justify-between'
+  )}
+>
   {#if !dense}
-    <div class="flex min-w-0 items-center gap-3">
+    <!-- On a phone's header line the picker and Hiro's face already name the channel: its picture and name hide. -->
+    <div class={cn('min-w-0 items-center', inline ? 'hidden gap-2 sm:flex' : 'flex gap-3')}>
       {#if ctrl.messagesHeaderPhotoSrc}
         <img
           src={ctrl.messagesHeaderPhotoSrc}
           alt=""
-          class="size-14 shrink-0 rounded-xl border bg-muted object-cover"
+          class={cn('shrink-0 border bg-muted object-cover', inline ? 'size-8 rounded-lg' : 'size-14 rounded-xl')}
           title={ctrl.messagesHeaderChannelHint}
         />
       {:else}
         <div
-          class="flex size-14 shrink-0 items-center justify-center rounded-xl border border-dashed bg-muted text-muted-foreground"
+          class={cn(
+            'flex shrink-0 items-center justify-center border border-dashed bg-muted text-muted-foreground',
+            inline ? 'size-8 rounded-lg' : 'size-14 rounded-xl'
+          )}
           aria-hidden="true"
           title={ctrl.messagesHeaderChannelHint}
         >
-          <ImageIcon size={24} />
+          <ImageIcon size={inline ? 16 : 24} />
         </div>
       {/if}
       <div class="min-w-0">
-        <h3 class="truncate text-lg font-semibold leading-tight" title={ctrl.messagesHeaderChannelHint}>
-          {ctrl.messagesHeaderChannelName ?? 'Messages'}
-        </h3>
+        {#if !inline}
+          <h3 class="truncate text-lg font-semibold leading-tight" title={ctrl.messagesHeaderChannelHint}>
+            {ctrl.messagesHeaderChannelName ?? 'Messages'}
+          </h3>
+        {/if}
         {#if ctrl.selectedChannelExists && ctrl.messagesHeaderCharacterName}
-          <p class="mt-0.5 truncate font-sans text-sm leading-tight" title={ctrl.messagesHeaderChannelHint}>
+          <p class={cn('truncate font-sans text-sm leading-tight', !inline && 'mt-0.5')} title={ctrl.messagesHeaderChannelHint}>
             <span class="font-semibold text-foreground">{ctrl.messagesHeaderCharacterName}</span>
             {#if ctrl.messagesHeaderDeviceId}
               <span class="text-muted-foreground"> · </span>
@@ -54,15 +67,15 @@
             {/if}
           </p>
         {:else}
-          <span class="mt-0.5 block font-sans text-sm text-muted-foreground">No channel selected</span>
+          <span class={cn('block font-sans text-sm text-muted-foreground', !inline && 'mt-0.5')}>No channel selected</span>
         {/if}
       </div>
     </div>
   {/if}
-  <div class={cn('flex flex-wrap items-center gap-2', dense ? 'w-full' : 'shrink-0')}>
+  <div class={cn('flex flex-wrap items-center gap-2', dense ? 'w-full' : inline ? 'min-w-0' : 'shrink-0')}>
     {#if ctrl.channels.length > 0}
       <PickSelect
-        class={cn('h-8 text-sm', dense ? 'w-full' : 'w-auto min-w-56')}
+        class={cn('h-8 text-sm', dense ? 'w-full' : inline ? 'w-auto min-w-32 sm:min-w-40' : 'w-auto min-w-56')}
         label="Message channel"
         value={ctrl.selectedChannelId ?? ''}
         options={ctrl.channels.map((channel) => ({ value: String(channel.id), label: `${channel.name} (id ${channel.id})` }))}

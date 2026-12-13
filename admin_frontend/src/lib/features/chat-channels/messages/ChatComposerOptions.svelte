@@ -4,6 +4,9 @@
   import { Checkbox } from '$kit/components/ui/checkbox/index.js';
   import { alwaysOnLabels, getHiroTools } from '$lib/api/preferences';
   import { Resource } from '$kit/state/resource.svelte';
+  import HelpTip from '$kit/ui/help-tip.svelte';
+  import * as Tooltip from '$kit/components/ui/tooltip/index.js';
+  import { CircleAlert } from '@lucide/svelte';
 
   type Props = {
     ctrl: ChatChannelsPageController;
@@ -29,17 +32,27 @@
 
 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
   <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-    <label
-      class={cn(
-        'flex items-center gap-2 text-xs text-muted-foreground',
-        ctrl.voiceReplyCheckboxDisabled ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
-      )}
-      title={ctrl.voiceReplyCheckboxHint ||
-        'Ask the agent to reply with synthesized speech (same as mobile routing flag).'}
-    >
-      <Checkbox bind:checked={ctrl.requestVoiceReplyUi} disabled={ctrl.voiceReplyCheckboxDisabled} />
-      Get voice reply
-    </label>
+    <span class="flex items-center gap-1.5">
+      <label
+        class={cn(
+          'flex items-center gap-2 text-xs text-muted-foreground',
+          ctrl.voiceReplyCheckboxDisabled ? 'cursor-not-allowed opacity-80' : 'cursor-pointer'
+        )}
+        title={ctrl.voiceReplyCheckboxDisabled ? undefined : 'Ask the agent to reply with synthesized speech (same as mobile routing flag).'}
+      >
+        <Checkbox bind:checked={ctrl.requestVoiceReplyUi} disabled={ctrl.voiceReplyCheckboxDisabled} />
+        Get voice reply
+      </label>
+      <!-- Why voice is off: a tooltip on a warning mark, not a line of text under the options. -->
+      {#if ctrl.voiceReplyCheckboxDisabled && ctrl.voiceReplyCheckboxHint}
+        <Tooltip.Root>
+          <Tooltip.Trigger class="inline-flex text-warning" aria-label="Why voice reply is off">
+            <CircleAlert class="size-3.5" />
+          </Tooltip.Trigger>
+          <Tooltip.Content class="max-w-xs text-xs leading-relaxed">{ctrl.voiceReplyCheckboxHint}</Tooltip.Content>
+        </Tooltip.Root>
+      {/if}
+    </span>
     <label
       class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
       title="Augment this message's reply with relevant workspace knowledge (sent per-message)."
@@ -47,17 +60,25 @@
       <Checkbox bind:checked={ctrl.useKnowledgeUi} />
       Use knowledge
     </label>
-    <label
-      class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
-      title="Agent tools off for this message only."
-    >
-      <Checkbox bind:checked={ctrl.disableToolsUi} />
-      Tools off for this message{#if stayOn.length}{' '}<span class="text-muted-foreground/80"
-          >({stayOn.join(', ')} {stayOn.length > 1 ? 'stay' : 'stays'} on)</span
-        >{/if}
-    </label>
+    <span class="flex items-center gap-1.5">
+      <label
+        class="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+        title="Agent tools off for this message only."
+      >
+        <Checkbox bind:checked={ctrl.disableToolsUi} />
+        Tools off for this message
+      </label>
+      <!-- The tools that stay on: a tooltip, so the options stay on one line. -->
+      {#if stayOn.length}
+        <HelpTip
+          label="tools off"
+          text={`${stayOn.join(', ')} ${stayOn.length > 1 ? 'stay' : 'stays'} on.`}
+        />
+      {/if}
+    </span>
   </div>
-  <div class="flex shrink-0 items-center gap-1" role="group" aria-label="Fill message box with a sample prompt">
+  <!-- Sample prompts are a desktop test aid: hidden on a phone, where the conversation needs the room. -->
+  <div class="hidden shrink-0 items-center gap-1 sm:flex" role="group" aria-label="Fill message box with a sample prompt">
     {#each QUICK_PROMPT_TEMPLATES as prompt, i (i)}
       <button
         type="button"
@@ -72,8 +93,3 @@
     {/each}
   </div>
 </div>
-{#if ctrl.voiceReplyCheckboxDisabled && ctrl.voiceReplyCheckboxHint}
-  <p class="max-w-prose text-[11px] leading-snug text-muted-foreground">
-    {ctrl.voiceReplyCheckboxHint}
-  </p>
-{/if}

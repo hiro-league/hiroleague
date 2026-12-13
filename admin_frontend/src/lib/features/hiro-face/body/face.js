@@ -1,0 +1,311 @@
+// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): the proof's face.js, with the design's layers added:
+// the feeling (a pose by its strength, held, then faded to rest), what Hiro is doing on top of it, and idle life.
+import * as THREE from 'three';
+import { Spring } from './spring.js';
+import EXPRESSIONS from './expressions.json';
+
+const SHAPE_KEYS = [
+  'eyeX', 'eyeY', 'eyeW', 'eyeH', 'eyeRound', 'lidTop', 'lidTilt', 'squint',
+  'mouthY', 'mouthW', 'mouthCurve', 'mouthThick', 'mouthTaper',
+  'glow', 'headPitch', 'headRoll', 'bounce', 'breathRate',
+];
+
+export const FEELINGS = Object.keys(EXPRESSIONS).filter((k) => !k.startsWith('_'));
+
+// What Hiro is doing changes how the face behaves on top of the feeling: offsets added to the pose.
+const DOING = {
+  idle: {},
+  listening: { eyeH: 0.5, eyeW: 0.25, eyeY: 0.3, headPitch: 1.6, glow: 0.12 },
+  thinking: { lidTop: 0.16, eyeH: -0.4, mouthW: -1.3, mouthCurve: -1.1, headRoll: 3.5, headPitch: -1.2 },
+  speaking: { glow: 0.1, bounce: 0.25 },
+};
+const DOING_KEYS = [...new Set(Object.values(DOING).flatMap((d) => Object.keys(d)))];
+
+// How it takes being carried around (mockup): offsets added on top, for the trip and a moment after.
+const REACT = {
+  surprised: { eyeH: 1.6, eyeW: 0.6, eyeY: 0.4, lidTop: -0.1, mouthW: -2.4, mouthThick: 1.6, mouthCurve: -1.4, headPitch: -2 },
+  dizzy: { lidTop: 0.22, eyeH: -0.5, mouthCurve: -1.8, mouthW: -0.8, mouthTaper: 0.3 },
+};
+const REACT_KEYS = [...new Set(Object.values(REACT).flatMap((d) => Object.keys(d)))];
+
+// A small seeded random: the same seed gives the same blinks and glances (the design's clock rule).
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export class Face {
+  constructor(settings, seed = 1) {
+    this.s = settings;
+    this.rand = seeded(seed);
+    const n = EXPRESSIONS.neutral;
+    this.springs = Object.fromEntries(SHAPE_KEYS.map((k) => [k, new Spring(n[k], settings.transitionHz)]));
+    this.doingSprings = Object.fromEntries(DOING_KEYS.map((k) => [k, new Spring(0, 2.2)]));
+    this.reactSprings = Object.fromEntries(REACT_KEYS.map((k) => [k, new Spring(0, 4, 0.7)]));
+    this.reacting = null;
+    this.reactUntil = Infinity;
+    // Where the mouse is (in the gaze's units), and where it was when the face last took notice of it.
+    this.pointer = null;
+    this.noticed = null;
+    this.carriedUntil = -1;
+    // Looking at the mouse, it turns its head a little too, and its eyes cross for something right between them.
+    this.turnX = new Spring(0, 1.6, 0.9);
+    this.turnY = new Spring(0, 1.6, 0.9);
+    this.cross = new Spring(0, 6, 0.8);
+    this.lookingAtMouse = false;
+    this.nextTrack = 0;
+    const c = new THREE.Color(n.colour);
+    this.colour = [new Spring(c.r), new Spring(c.g), new Spring(c.b)];
+    this.gazeX = new Spring(0, 6, 0.9);
+    this.gazeY = new Spring(0, 6, 0.9);
+    this.mouthOpen = new Spring(0, 9, 0.8);
+    this.nextGaze = 1.5;
+    this.nextSyllable = 0;
+    this.blinkStart = -1;
+    this.nextBlink = 1.2;
+    this.blinkQueue = 0;
+    this.time = 0;
+    this.feeling = 'neutral';
+    this.feelingUntil = Infinity;
+    this.fading = false;
+    this.doing = 'idle';
+    this.params = {};
+    this.out = new THREE.Color();
+    this.pose('neutral', 1);
+  }
+
+  // A feeling moves in, holds for its time, then fades to rest.
+  setExpression(name, strength = 1, holdSeconds = this.s.holdSeconds) {
+    const known = EXPRESSIONS[name] ? name : 'neutral';
+    this.fading = false;
+    this.pose(known, Math.max(0, Math.min(1, strength)));
+    this.feelingUntil = known === 'neutral' ? Infinity : this.time + holdSeconds;
+    if (this.time > 0.5) this.blink(0.05);
+  }
+
+  setDoing(doing) {
+    if (!DOING[doing] || doing === this.doing) return;
+    this.doing = doing;
+    for (const k of DOING_KEYS) this.doingSprings[k].target = DOING[doing][k] ?? 0;
+    this.nextGaze = this.time; // look somewhere that fits at once
+  }
+
+  /** A reaction on top of the face (surprised, dizzy), for some seconds or until the next; null ends it. */
+  react(name, seconds = Infinity) {
+    const r = REACT[name] ? name : null;
+    this.reacting = r;
+    this.reactUntil = r ? this.time + seconds : Infinity;
+    for (const k of REACT_KEYS) this.reactSprings[k].target = r ? (REACT[r][k] ?? 0) : 0;
+  }
+
+  /** The mouse, from the face's centre in face widths (x right, y down); null when it has left. */
+  look(x, y) {
+    this.pointer = x === null || y === null ? null : { x, y };
+    if (!this.pointer) return;
+    // A far move it hasn't seen: it notices after a moment, not at once. (Near, it watches all the time.)
+    const n = this.noticed;
+    const moved = !n || Math.hypot(this.pointer.x - n.x, this.pointer.y - n.y) > 0.4;
+    if (moved && this.nextGaze - this.time > 0.9 && this.doing !== 'thinking') {
+      this.nextGaze = this.time + 0.25 + this.rand() * 0.7;
+    }
+  }
+
+  /** Where its eyes go to look at the mouse (dots), and its head turn (degrees). */
+  aimAt(ptr, reach = 1) {
+    this.gazeX.target = Math.max(-2.6, Math.min(2.6, ptr.x * 3.2)) * reach;
+    this.gazeY.target = Math.max(-1.8, Math.min(1.8, -ptr.y * 3.2)) * reach;
+    this.turnX.target = Math.max(-1, Math.min(1, ptr.x)) * 7;
+    this.turnY.target = Math.max(-1, Math.min(1, ptr.y)) * 3.5;
+  }
+
+  /** How close the mouse is: 'inside' the head, 'near' it, 'far', or null (gone, or not now). */
+  attention() {
+    const ptr = this.pointer;
+    if (!ptr || this.doing === 'thinking' || this.reacting || this.time < this.carriedUntil) return null;
+    if (Math.abs(ptr.x) < 0.42 && Math.abs(ptr.y) < 0.36) return 'inside';
+    return Math.hypot(ptr.x, ptr.y) < 1.1 ? 'near' : 'far';
+  }
+
+  /** While carried: looks where it is going. */
+  lookToward(x, y) {
+    this.gazeX.target = x;
+    this.gazeY.target = y;
+    this.carriedUntil = this.time + 0.3;
+  }
+
+  pose(name, strength) {
+    const n = EXPRESSIONS.neutral;
+    const pose = EXPRESSIONS[name] ?? n;
+    this.feeling = name;
+    for (const k of SHAPE_KEYS) this.springs[k].target = n[k] + (pose[k] - n[k]) * strength;
+    const c = new THREE.Color(n.colour).lerp(new THREE.Color(pose.colour), strength);
+    this.colour[0].target = c.r;
+    this.colour[1].target = c.g;
+    this.colour[2].target = c.b;
+  }
+
+  blink(delay = 0) {
+    this.nextBlink = this.time + delay;
+  }
+
+  blinkOpenness() {
+    const s = this.s;
+    const t = this.time;
+    if (this.blinkStart < 0 && t >= this.nextBlink) this.blinkStart = t;
+    if (this.blinkStart < 0) return 1;
+    const dur = s.blinkMs / 1000;
+    const close = dur * 0.32;
+    const hold = dur * 0.12;
+    const u = t - this.blinkStart;
+    let open;
+    if (u < close) open = 1 - (u / close) ** 2;
+    else if (u < close + hold) open = 0;
+    else if (u < dur) {
+      const k = (u - close - hold) / (dur - close - hold);
+      open = 1 - (1 - k) ** 3;
+    } else {
+      this.blinkStart = -1;
+      if (this.blinkQueue > 0) {
+        this.blinkQueue--;
+        this.nextBlink = t + 0.09;
+      } else {
+        // Thinking blinks less; listening a little more.
+        const rate = this.doing === 'thinking' ? 1.6 : this.doing === 'listening' ? 0.8 : 1;
+        this.nextBlink = t + (s.blinkMin + this.rand() * Math.max(0, s.blinkMax - s.blinkMin)) * rate;
+        if (this.rand() < s.doubleBlink) this.blinkQueue = 1;
+      }
+      open = 1;
+    }
+    return Math.max(0, open);
+  }
+
+  glance() {
+    const s = this.s;
+    const r = this.rand;
+    // Aware of the mouse far away: often looks at it, a quick look with a turn of the head, but doesn't stare.
+    this.lookingAtMouse = false;
+    this.turnX.target = 0;
+    this.turnY.target = 0;
+    const towardMouse = this.doing === 'listening' || this.doing === 'speaking' ? 0.75 : 0.6;
+    if (this.attention() === 'far' && r() < towardMouse) {
+      this.noticed = { ...this.pointer };
+      this.lookingAtMouse = true;
+      this.aimAt(this.pointer);
+      return 1.0 + r() * 1.8;
+    }
+    if (this.doing === 'thinking') {
+      // Looks up and to one side while it thinks, now and then the other side.
+      const side = r() < 0.5 ? -1 : 1;
+      this.gazeX.target = side * (1.2 + r() * 0.6);
+      this.gazeY.target = 1.0 + r() * 0.5;
+      return 1.8 + r() * 2.2;
+    }
+    if (this.doing === 'listening' || this.doing === 'speaking') {
+      // Looks at the person, with small moves.
+      this.gazeX.target = (r() * 2 - 1) * s.gazeDots * 0.3;
+      this.gazeY.target = (r() * 2 - 1) * s.gazeDots * 0.15;
+      return 1.5 + r() * 2.5;
+    }
+    const back = r() < 0.45;
+    this.gazeX.target = back ? 0 : (r() * 2 - 1) * s.gazeDots;
+    this.gazeY.target = back ? 0 : (r() * 2 - 1) * s.gazeDots * 0.5;
+    return 1.2 + r() * 3.0;
+  }
+
+  // Advances everything that moves by dt (handed in: the face never reads the clock).
+  update(dt) {
+    const s = this.s;
+    this.time += dt;
+
+    if (this.time >= this.feelingUntil) {
+      this.feelingUntil = Infinity;
+      this.fading = true;
+      this.pose('neutral', 1);
+    }
+    const hz = this.fading ? s.fadeHz : s.transitionHz;
+    for (const k of SHAPE_KEYS) {
+      this.springs[k].freq = hz;
+      this.springs[k].step(dt);
+    }
+    for (const c of this.colour) {
+      c.freq = hz;
+      c.step(dt);
+    }
+    for (const k of DOING_KEYS) this.doingSprings[k].step(dt);
+    if (this.time >= this.reactUntil) this.react(null);
+    for (const k of REACT_KEYS) this.reactSprings[k].step(dt);
+
+    if (this.reacting === 'dizzy') {
+      // Dizzy: the eyes roll round and round.
+      this.gazeX.target = Math.cos(this.time * 7) * 1.2;
+      this.gazeY.target = Math.sin(this.time * 7) * 0.7;
+      this.nextGaze = this.time + 0.4;
+    } else if (this.time < this.carriedUntil) {
+      this.nextGaze = Math.max(this.nextGaze, this.time + 0.4);
+    } else {
+      const near = this.attention();
+      if (near === 'inside' || near === 'near') {
+        // Close to it: it watches the mouse all the time; the closer, the quicker it follows.
+        this.lookingAtMouse = true;
+        this.noticed = { ...this.pointer };
+        if (near === 'inside' || this.time >= this.nextTrack) {
+          this.aimAt(this.pointer);
+          this.nextTrack = this.time + 0.1 + this.rand() * 0.15;
+        }
+        this.nextGaze = this.time + 0.5 + this.rand() * 0.6;
+      } else if (this.time >= this.nextGaze) this.nextGaze = this.time + this.glance();
+    }
+    // Right between its eyes: they cross toward it, more the nearer the middle.
+    const ptr = this.pointer;
+    const between = this.attention() === 'inside' && Math.abs(ptr.x) < 0.13 && Math.abs(ptr.y + 0.04) < 0.16;
+    this.cross.target = between ? 2.0 * (1 - Math.abs(ptr.x) / 0.13) : 0;
+    // A look at the mouse is quicker than wandering eyes, so the two read apart; closer is quicker still.
+    const watch = this.attention();
+    const quick = !this.lookingAtMouse ? 3.5 : watch === 'inside' ? 14 : watch === 'near' ? 10 : 8;
+    this.gazeX.freq = quick;
+    this.gazeY.freq = quick;
+    this.gazeX.step(dt);
+    this.gazeY.step(dt);
+    this.turnX.step(dt);
+    this.turnY.step(dt);
+    this.cross.step(dt);
+
+    // Speaking: the mouth opens and closes in syllables, with short pauses.
+    if (this.doing === 'speaking') {
+      if (this.time >= this.nextSyllable) {
+        const pause = this.rand() < 0.12;
+        this.mouthOpen.target = pause ? 0 : 0.3 + this.rand() * 0.7;
+        this.nextSyllable = this.time + (pause ? 0.25 + this.rand() * 0.3 : 0.08 + this.rand() * 0.12);
+      }
+    } else {
+      this.mouthOpen.target = 0;
+    }
+    this.mouthOpen.step(dt);
+    const open = Math.max(0, this.mouthOpen.x);
+
+    const p = this.params;
+    for (const k of SHAPE_KEYS) p[k] = this.springs[k].x + (this.doingSprings[k]?.x ?? 0) + (this.reactSprings[k]?.x ?? 0);
+    p.mouthThick += open * 2.6;
+    p.mouthW += open * 0.7;
+    p.mouthY -= open * 0.5;
+    p.mouthCurve *= 1 - 0.5 * open;
+    p.open = this.blinkOpenness();
+    p.gazeX = this.gazeX.x;
+    p.gazeY = this.gazeY.x;
+    p.turnYaw = this.turnX.x;
+    p.turnPitch = this.turnY.x;
+    p.cross = this.cross.x;
+
+    const breathPhase = (this.time / s.breathSeconds) * p.breathRate * Math.PI * 2;
+    p.breath = Math.sin(breathPhase);
+    p.brightness = 1 + 0.06 * p.breath;
+    this.out.setRGB(this.colour[0].x, this.colour[1].x, this.colour[2].x);
+    return p;
+  }
+}
