@@ -129,7 +129,7 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         data_dir=ls.data_dir(ls.home()),
         admins=account.admins(),
         sudo_lines=str(account.SUDOERS_FILE),
-        by_hand=account.lines_by_hand(unit),
+        by_hand=account.lines_by_hand(),
         moved_from=str(old.data) if old is not None else None,
         kept_folder=str(moved.kept) if moved is not None else None,
         apps_not_set=apps_not_set,

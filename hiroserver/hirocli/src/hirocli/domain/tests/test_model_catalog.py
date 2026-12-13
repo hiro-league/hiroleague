@@ -42,13 +42,22 @@ def test_bundled_catalog_loads() -> None:
     assert google is not None and len(google.tts_voices) >= 25
     assert any(v.id == "Kore" for v in google.tts_voices)
     for mid in (
-        "google:gemini-4-argon",
+        "google:gemini-4-carbon",
+        "google:gemini-4-neon",
+        "google:gemini-4-hydrogen",
         "google:gemini-3.8-flash",
         "google:gemini-3.5-flash-lite",
         "google:gemini-3.8-flash-tts",
         "google:gemini-3.8-flash-lite-tts",
     ):
         assert cat.get_model(mid) is not None
+
+    # Argon is retired: Google answers it with "no longer available".
+    assert cat.get_model("google:gemini-4-argon") is None
+    # `minimal` is not supported on any Gemini 4 model; only Neon and Hydrogen take `xhigh`.
+    gemini4 = {m: cat.get_model(f"google:gemini-4-{m}") for m in ("carbon", "neon", "hydrogen")}
+    assert all("minimal" not in spec.reasoning_efforts for spec in gemini4.values())
+    assert {m for m, spec in gemini4.items() if "xhigh" in spec.reasoning_efforts} == {"neon", "hydrogen"}
 
     g38 = cat.get_model("google:gemini-3.8-flash")
     assert g38 is not None

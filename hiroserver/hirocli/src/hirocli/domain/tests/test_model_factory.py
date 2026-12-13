@@ -293,6 +293,26 @@ def test_google_thinking_level_clamps_to_model_levels(
     assert model.temperature is None
 
 
+@pytest.mark.parametrize("model", ["carbon", "neon", "hydrogen"])
+def test_google_thinking_maps_for_the_bundled_gemini_4_models(model: str) -> None:
+    """Each Gemini 4 row's own levels: `minimal` and `off` go up to `low`, the rest pass as they are."""
+    from hirocli.domain.model_catalog import reload_model_catalog
+    from hirocli.domain.model_factory import _google_thinking_kwargs
+
+    spec = reload_model_catalog().get_model(f"google:gemini-4-{model}")
+    assert spec is not None
+    sent = {level: _google_thinking_kwargs(level, spec) for level in ("off", "minimal", "low", "medium", "high")}
+    assert sent == {
+        "off": {"thinking_level": "low"},
+        "minimal": {"thinking_level": "low"},
+        "low": {"thinking_level": "low"},
+        "medium": {"thinking_level": "medium"},
+        "high": {"thinking_level": "high"},
+    }
+    # No level given: nothing is sent, and the model thinks at its own default.
+    assert _google_thinking_kwargs(None, spec) == {}
+
+
 def test_google_off_maps_to_lowest_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wid = _registry(monkeypatch, tmp_path)
     _patch_catalog(tmp_path, monkeypatch)
