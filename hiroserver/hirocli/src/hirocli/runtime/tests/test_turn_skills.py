@@ -10,6 +10,8 @@
   however old until the conversation ends. Other tools keep their short line.
 - Hiro's tools are the same in every turn, and a wake is offered the same ``skill_read``.
 - With memory off, a turn shows no skill.
+- A reply whose conversation has a skill loaded reads, under "## Replying", the rule that names the skill in use; a
+  reply with none loaded doesn't.
 """
 
 from __future__ import annotations
@@ -35,11 +37,13 @@ from hirocli.domain.people import add_person
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import ChatAgentGraph, chat_history
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
+from hirocli.runtime.agent_graph.context_assembly import skill_in_use_rule, with_skill_in_use
 from hirocli.runtime.agent_graph.events import GRAPH_TOOL_COMPLETED
 from hirocli.runtime.agent_graph.graph_kit import tool_args_one_line
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes
 from hirocli.runtime.agent_graph.nodes.llm import LLMNodes
 from hirocli.runtime.agent_manager import tools_offered
+from hirocli.runtime.chat_writer import PERSON_NAME_METADATA_KEY
 from hirocli.runtime.graph_event_subscriber import GraphEventSubscriber
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import FakeMemory, make_agent_services, make_inbound_envelope, run_graph
@@ -139,10 +143,11 @@ def _read(skill: str | None, status: str = "completed") -> dict[str, Any]:
 
 
 def _shown(house: Path, user_id: int, conversation_id: int, current: str,
-           prefs: WorkspacePreferencesRuntime | None = None) -> dict[str, Any]:
+           prefs: WorkspacePreferencesRuntime | None = None, name: str = "") -> dict[str, Any]:
     """What the turn of the message ``current`` is shown (compose_context)."""
     context = ContextNodes(make_agent_services(house, preferences=prefs or WorkspacePreferencesRuntime(house)))
-    state = {"chat_channel_id": conversation_id, "inbound_id": current, "data_user_id": user_id, "character_id": "hiro"}
+    state = {"chat_channel_id": conversation_id, "inbound_id": current, "data_user_id": user_id, "character_id": "hiro",
+             "routing_metadata": {PERSON_NAME_METADATA_KEY: name}}
     return asyncio.run(context.compose_context_node(state, lambda _e: None))
 
 
@@ -249,6 +254,85 @@ def test_a_turns_end_marks_its_message_with_the_skills_it_loaded(house: Path) ->
     [row] = asyncio.run(list_messages(house, conversation_id))
     assert row["metadata"][MARK_KEY] == ["about_you", "wind_down"]
     assert row["metadata"]["agent"]["tools"][0]["name"] == "skill_read"  # beside the turn's tool record
+
+
+# -- the skill in use, named beside the person's new message ------------------------------------------------------------
+
+LEADS = ("- **Michel leads:** when Michel asks something or chooses what to talk about, that is what matters to Michel "
+         "now: reply to it.")
+CARRIES_ON = ("- **A skill in use carries on:** About you is in use in this conversation: you read it earlier, and its "
+              "text is in the conversation. While Michel hasn't taken the conversation elsewhere, keep going with it "
+              "the way its text says.")
+
+
+def test_a_reply_names_the_skill_in_use_under_replying_and_a_reply_with_none_loaded_doesnt(house: Path) -> None:
+    """Michel's words (the real-AI test's phase 3): the rule closes "## Replying", after "Michel leads"."""
+    user_id, conversation_id = _michel(house)
+    _says(house, conversation_id, "m-1")
+    before = _shown(house, user_id, conversation_id, "m-1", name="Michel")["turn_context"]
+    assert f"{LEADS}\n\n## Manners" in before and "A skill in use" not in before
+
+    _says(house, conversation_id, "m-2", _read("About you"), marked=("about_you",))
+    _says(house, conversation_id, "m-3")
+    shown = _shown(house, user_id, conversation_id, "m-3", name="Michel")
+    assert shown["skills_loaded"] == ["about_you"]
+    replying = shown["turn_context"].split("## Replying\n\n")[1].split("\n\n## Manners")[0]
+    clock, rules = replying.split("\n\n")
+    assert clock.startswith("Now (the house's time): ") and rules == f"{LEADS}\n{CARRIES_ON}"
+    assert shown["turn_context"].count("A skill in use") == 1 and "A skill in use" not in shown["turn_context_after"]
+
+
+def test_a_conversation_gone_quiet_has_no_skill_in_use(house: Path) -> None:
+    user_id, conversation_id = _michel(house)
+    _says(house, conversation_id, "m-1", _read("About you"), minutes_ago=600, marked=("about_you",))
+    _says(house, conversation_id, "m-2")
+    assert "A skill in use" not in _shown(house, user_id, conversation_id, "m-2", name="Michel")["turn_context"]
+
+
+def test_several_skills_in_use_are_all_named_in_the_order_loaded() -> None:
+    assert skill_in_use_rule([], "Dina") == ""
+    assert skill_in_use_rule(["About you"], "Michel") == CARRIES_ON
+    assert skill_in_use_rule(["About you", "Trip plan"], "Dina") == (
+        "- **A skill in use carries on:** About you and Trip plan are in use in this conversation: you read them "
+        "earlier, and their texts are in the conversation. While Dina hasn't taken the conversation elsewhere, keep "
+        "going with them the way their texts say.")
+    assert skill_in_use_rule(["About you", "Trip plan", "Recipes"], "").startswith(
+        "- **A skill in use carries on:** About you, Trip plan and Recipes are in use in this conversation: ")
+    assert "While the person hasn't taken" in skill_in_use_rule(["About you"], "")
+
+
+def test_two_skills_loaded_in_a_conversation_are_both_named_in_its_replies(house: Path) -> None:
+    user_id, conversation_id = _michel(house)
+    _says(house, conversation_id, "m-1", minutes_ago=5, marked=("wind_down",))
+    _says(house, conversation_id, "m-2", minutes_ago=3, marked=("about_you",))
+    _says(house, conversation_id, "m-3")
+    shown = _shown(house, user_id, conversation_id, "m-3", name="Michel")["turn_context"]
+    assert "Evening wind-down and About you are in use in this conversation: you read them earlier" in shown
+
+
+def test_the_rule_is_the_last_of_the_replying_section_or_closes_an_owners_text_with_no_such_section() -> None:
+    rule = "- **A skill in use carries on:** x"
+    assert with_skill_in_use("## Replying\n\nNow.\n\n- one\n\n## Manners\n\n- two", rule) == (
+        f"## Replying\n\nNow.\n\n- one\n{rule}\n\n## Manners\n\n- two")
+    # a section with no rule of its own, and one that ends the text
+    assert with_skill_in_use("## Replying\n\nNow.\n\n## Manners", rule) == f"## Replying\n\nNow.\n\n{rule}\n\n## Manners"
+    assert with_skill_in_use("## Objective\n\nBe kind.\n\n## Replying\n\n- one", rule) == (
+        f"## Objective\n\nBe kind.\n\n## Replying\n\n- one\n{rule}")
+    # no such heading (an owner's own text, or one that still says "## Answering"): the rule closes the text
+    assert with_skill_in_use("## Answering\n\n- one\n\n## Manners\n\n- two", rule) == (
+        f"## Answering\n\n- one\n\n## Manners\n\n- two\n\n{rule}")
+    assert with_skill_in_use("", rule) == rule and with_skill_in_use("Be brief.", "") == "Be brief."
+
+
+def test_a_reply_on_an_owners_own_instructions_reads_the_skill_in_use_after_the_time(house: Path) -> None:
+    user_id, conversation_id = _michel(house)
+    _says(house, conversation_id, "m-1", _read("About you"), minutes_ago=5, marked=("about_you",))
+    _says(house, conversation_id, "m-2")
+    prefs = WorkspacePreferencesRuntime(house)
+    prefs.change(lambda p: setattr(p.chat, "instructions", "Be brief with {name}."))
+    shown = _shown(house, user_id, conversation_id, "m-2", prefs, name="Michel")["turn_context"]
+    start, clock, rule = shown.split("\n\n")[:3]
+    assert start == "Be brief with Michel." and clock.startswith("Now (the house's time): ") and rule == CARRIES_ON
 
 
 # -- the history: a loaded skill's text, once, where it was read ---------------------------------------------------------

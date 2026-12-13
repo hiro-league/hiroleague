@@ -202,7 +202,7 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
     # None of the reply's text: no Last User Message, no reply instructions, no clock line, no search blocks
     reply_instructions = load_preferences(ws).chat.instructions
     assert "## Manners" in reply_instructions and "## Using what you are given" in reply_instructions
-    for absent in ("Last User Message", "## Answering", "## Manners", "## Using what you are given",
+    for absent in ("Last User Message", "## Replying", "## Manners", "## Using what you are given",
                    "Now (the house's time)", "## Knowledge", "## Memories"):
         assert absent not in user
     # Its sections in the approved order
