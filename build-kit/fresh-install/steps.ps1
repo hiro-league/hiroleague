@@ -5,7 +5,8 @@
 #     area|step|ok|seconds|detail|log|group        ok: yes, no or skip
 # The area is the one being run (Set-Area install), or 'machine' for the machine's own steps (the probe): fresh.py
 # reads a failed machine step as a machine fault and a failed area step as a product failure, by where it sits,
-# never by its words. A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
+# never by its words (but for a download that timed out, uv's own words in the step's log: fresh.py reads that as the
+# machine's). A step past its time limit is ended (its whole process tree) and fails the same way. Inside an
 # area the steps come in groups, for people (Set-Group 'Hello': the steps after it, until the next group or area).
 # Each step also says its start and its end on the output, one line each, for the lab's live events (fresh.py reads
 # and drops them): ##lab|start|area|group|step and ##lab|end|area|group|step|ok|seconds|detail
@@ -122,10 +123,12 @@ function Test-Check([string]$StepName, [int]$Limit, [scriptblock]$Check) {
 # --- the probe: the machine itself, before the product is tested (each a machine step) -----------------------------
 
 # Any HTTP answer at all (the Pythons' mirror answers 404 at its root). Returns only the answer (its words to the
-# host), so two can be joined with -and
+# host), so two can be joined with -and. Both probes ask as curl asks (Accept: */*): Windows PowerShell sends no
+# Accept, and proxpi answers a package's page 406 without one, so its Date can't be read. Each is written in full:
+# a check runs in a PowerShell of its own, given only these functions' text
 function Test-Answers([string]$Url) {
     try {
-        $r = Invoke-WebRequest $Url -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0
+        $r = Invoke-WebRequest $Url -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0 -Headers @{ Accept = '*/*' }
         Write-Host "${Url}: HTTP $([int]$r.StatusCode)"
         return $true
     } catch [System.Net.WebException] {
@@ -137,7 +140,7 @@ function Test-Answers([string]$Url) {
 
 # Within 2 minutes of a server's own time (its Date header): TLS and `hiro logs problems --since` read the clock
 function Test-Clock([string]$Url) {
-    $r = Invoke-WebRequest $Url -Method Head -UseBasicParsing -TimeoutSec 20
+    $r = Invoke-WebRequest $Url -Method Head -UseBasicParsing -TimeoutSec 20 -Headers @{ Accept = '*/*' }
     $theirs = [DateTime]::Parse($r.Headers['Date']).ToUniversalTime()
     $now = [DateTime]::UtcNow
     $off = [int]($now - $theirs).TotalSeconds
@@ -156,8 +159,11 @@ function Invoke-Probe([string]$Bundle) {
         $index, $pythons = (Get-Content $cacheFile -TotalCount 1).Trim() -split '\s+'
         $script:CheckVars['index'] = $index
         $script:CheckVars['pythons'] = $pythons
-        $ok = (Test-Check 'the package cache answers' 60 { $a = Test-Answers $index; $b = Test-Answers $pythons; $a -and $b }) -and $ok
-        $ok = (Test-Check 'the clock is right' 60 { Test-Clock $index }) -and $ok
+        # One package's page (pip's), which still goes through to PyPI: the index's root lists every PyPI project, which
+        # proxpi rebuilds past the 30 s limit once its copy has expired (as steps.sh's probe)
+        $script:CheckVars['page'] = $index.TrimEnd('/') + '/pip/'
+        $ok = (Test-Check 'the package cache answers' 60 { $a = Test-Answers $page; $b = Test-Answers $pythons; $a -and $b }) -and $ok
+        $ok = (Test-Check 'the clock is right' 60 { Test-Clock $page }) -and $ok
     } else {
         $ok = (Test-Check 'the clock is right' 60 { Test-Clock 'https://pypi.org/simple/' }) -and $ok
     }

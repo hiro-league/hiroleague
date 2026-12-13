@@ -53,7 +53,7 @@ def mac_as_root(monkeypatch, mac, tmp_path):
     monkeypatch.setattr(service_mac.account, "admins", lambda: ["michel"])
     monkeypatch.setattr(service_mac.account, "set_owners", lambda home, core: calls.append(("owners", core.name)))
     monkeypatch.setattr(service_mac.account, "write_sudoers", lambda text: calls.append(("sudoers", text)))
-    monkeypatch.setattr(service_mac.account, "lines_by_hand", lambda label: [])
+    monkeypatch.setattr(service_mac.account, "lines_by_hand", lambda: [])
     monkeypatch.setattr(ms, "check_user_can_run", lambda user, exe: calls.append(("check", user.name, exe)))
     monkeypatch.setattr(ms, "prepare_logs", lambda user, workspace: calls.append(("logs", user.name)))
 

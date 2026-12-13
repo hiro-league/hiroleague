@@ -65,7 +65,7 @@ if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "irm
 }
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
 if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $CoreInstall")) { Skip-Rest "the core didn't install" }
-if (-not (Invoke-Step "service install, named $Name" ok '' 900 "hiro service install --from `"$CoreWheel`" --name $Name")) {
+if (-not (Invoke-Step "service install, named $Name" ok '' $ServiceInstallLimit "hiro service install --from `"$CoreWheel`" --name $Name")) {
     Skip-Rest "the service didn't install"
 }
 $env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the install's words say: the service's data
