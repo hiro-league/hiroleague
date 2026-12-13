@@ -2,6 +2,22 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.29 · build 31 - Sun, Dec 13, 2026, 10:06 PM
+
+### Core
+
+#### Added
+
+- The admin shows Hiro's animated face as a mockup, marked with a Mockup badge: it floats over every page, docks at the top of the chat window or on the chat page, or shrinks to an icon in the top bar. It reacts to the mouse and doesn't follow a real conversation yet.
+- Settings has a choice of renderer for the face, WebGPU or WebGL, kept in the browser.
+
+#### Changed
+
+- Asked what someone else in the house told him, Hiro says that it is theirs to tell: what each person tells him stays with that person.
+- While a conversation is using a skill, each reply is told which one, so Hiro carries on with it until the person takes the conversation elsewhere.
+- The reply instructions' "Answering" section is named "Replying". Reply instructions an owner edited keep their own text: rename its "## Answering" heading to "## Replying" in Settings › Agent to keep the time and the skill in use under it; otherwise both are added at the end of the text.
+- Memory extraction counts Hiro as having spoken of a thing only when he took it up with the person (asked about it, offered something for it, talked it through), no longer for a word in passing. The days under "You spoke of it" then show what Hiro has really taken up.
+
 ## Hiro League 0.3.28 · build 30 - Sun, Dec 13, 2026, 8:33 PM
 
 ### Core
