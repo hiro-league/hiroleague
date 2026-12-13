@@ -169,7 +169,7 @@ class CharacterListTool(Tool):
 class CharacterGetTool(Tool):
     name = "character_get"
     right = ToolRight("assistant.characters", "see")
-    description = "Load full character configuration including prompt and backstory text"
+    description = "Load full character configuration including its prompt, backstory and reaching-out text"
     params = {
         "character_id": ToolParam(str, "Character id (slug, e.g. hiro)"),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
@@ -196,6 +196,7 @@ class CharacterCreateTool(Tool):
             required=False,
         ),
         "backstory": ToolParam(str, "Static backstory markdown", required=False),
+        "reaching_out": ToolParam(str, "How the character starts a conversation by itself, markdown", required=False),
         "ai_profiles_json": ToolParam(
             str,
             'JSON array of AI profile ids in order, e.g. ["hiro-chat"]; empty = Hiro\'s chat profile',
@@ -218,6 +219,7 @@ class CharacterCreateTool(Tool):
         description: str | None = None,
         prompt: str | None = None,
         backstory: str | None = None,
+        reaching_out: str | None = None,
         ai_profiles_json: str | None = None,
         voice_profiles_json: str | None = None,
         emotions_enabled: bool | None = None,
@@ -235,6 +237,7 @@ class CharacterCreateTool(Tool):
             description=description or "",
             prompt=prompt,
             backstory=backstory or "",
+            reaching_out=reaching_out or "",
             ai_profiles=ai_profiles,
             voice_profiles=voice_profiles,
             emotions_enabled=bool(emotions_enabled) if emotions_enabled is not None else False,
@@ -255,6 +258,7 @@ class CharacterUpdateTool(Tool):
         "description": ToolParam(str, "Short profile description", required=False),
         "prompt": ToolParam(str, "System prompt (persona) markdown body", required=False),
         "backstory": ToolParam(str, "Static backstory markdown", required=False),
+        "reaching_out": ToolParam(str, "How the character starts a conversation by itself, markdown", required=False),
         "ai_profiles_json": ToolParam(
             str, "JSON array of AI profile ids in order (replaces the list; [] = Hiro's chat profile)", required=False
         ),
@@ -273,6 +277,7 @@ class CharacterUpdateTool(Tool):
         description: str | None = None,
         prompt: str | None = None,
         backstory: str | None = None,
+        reaching_out: str | None = None,
         ai_profiles_json: str | None = None,
         voice_profiles_json: str | None = None,
         emotions_enabled: bool | None = None,
@@ -290,6 +295,7 @@ class CharacterUpdateTool(Tool):
             description=description,
             prompt=prompt,
             backstory=backstory,
+            reaching_out=reaching_out,
             ai_profiles=ai_profiles,
             voice_profiles=voice_profiles,
             emotions_enabled=emotions_enabled,

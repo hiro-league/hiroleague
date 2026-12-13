@@ -130,6 +130,8 @@ class PersonAddTool(Tool):
         "whatsapp": ToolParam(str, "WhatsApp number with the country code", required=False),
         "whatsapp_reminders": ToolParam(bool, "Hiro's reminders reach them on WhatsApp too (default: yes)",
                                         required=False),
+        "hiro_writes_first": ToolParam(bool, "Hiro may write to them first (default: an Owner yes, anyone else no)",
+                                       required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -140,11 +142,13 @@ class PersonAddTool(Tool):
         calls_them: str | None = None,
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
+        hiro_writes_first: bool | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         person = add_person(
             _resolve_path(workspace), name=name, role_ids=role_ids, calls_them=calls_them or "", whatsapp=whatsapp or "",
             whatsapp_reminders=True if whatsapp_reminders is None else whatsapp_reminders,
+            hiro_writes_first=hiro_writes_first,
         )
         return PersonResult(person=person.public())
 
@@ -152,7 +156,8 @@ class PersonAddTool(Tool):
 class PersonUpdateTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "person_update"
-    description = "Change a person's name, what Hiro calls them, roles, WhatsApp number or what reaches them there"
+    description = ("Change a person's name, what Hiro calls them, roles, WhatsApp number, what reaches them there or "
+                   "whether Hiro may write to them first")
     params = {
         "person": ToolParam(str, "The person: id, name or sign-in name"),
         "name": ToolParam(str, "New name", required=False),
@@ -160,6 +165,7 @@ class PersonUpdateTool(Tool):
         "calls_them": ToolParam(str, "What Hiro calls them ('' = their name)", required=False),
         "whatsapp": ToolParam(str, "WhatsApp number with the country code ('' = none)", required=False),
         "whatsapp_reminders": ToolParam(bool, "Hiro's reminders reach them on WhatsApp too", required=False),
+        "hiro_writes_first": ToolParam(bool, "Hiro may write to them first", required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -171,6 +177,7 @@ class PersonUpdateTool(Tool):
         calls_them: str | None = None,
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
+        hiro_writes_first: bool | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         workspace_path = _resolve_path(workspace)
@@ -182,6 +189,7 @@ class PersonUpdateTool(Tool):
             calls_them=calls_them,
             whatsapp=whatsapp,
             whatsapp_reminders=whatsapp_reminders,
+            hiro_writes_first=hiro_writes_first,
         )
         return PersonResult(person=updated.public())
 

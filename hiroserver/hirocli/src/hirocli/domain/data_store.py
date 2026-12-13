@@ -273,6 +273,152 @@ _DDL = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_look_rounds_at ON look_rounds(at)",
+    # Hiro Row 1 - Mind B, the two memories (``domain/person_memory.py``), each kept per person (their chat user) and
+    # character, as long-term memory is. Memory extraction is their one writer (``services/memory/extraction.py``).
+    # About you: one group of facts about a person, with a free name ("Work", "Family"), unique for the person and
+    # character whatever its case, and its place in their list. Kept while it holds a fact.
+    """
+    CREATE TABLE IF NOT EXISTS about_groups (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        place        INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name ON about_groups(user_id, character_id, name COLLATE NOCASE)",
+    # One lasting fact Hiro knows about a person, in one group. Both voices, each day the house's: the person spoke of
+    # it first on ``said_on``, last on ``last_spoken_of``, on ``person_days`` days; the character first on
+    # ``hiro_first``, last on ``hiro_last``, on ``hiro_days`` days. Kept until it is changed or removed.
+    """
+    CREATE TABLE IF NOT EXISTS about_facts (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id       INTEGER NOT NULL REFERENCES about_groups(id) ON DELETE CASCADE,
+        fact           TEXT NOT NULL,
+        said_on        TEXT NOT NULL DEFAULT '',
+        last_spoken_of TEXT NOT NULL DEFAULT '',
+        person_days    INTEGER NOT NULL DEFAULT 0,
+        hiro_first     TEXT NOT NULL DEFAULT '',
+        hiro_last      TEXT NOT NULL DEFAULT '',
+        hiro_days      INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_about_facts_group ON about_facts(group_id)",
+    # Short-term memory: one thing on a person's mind (it happened, it is coming, it is going on), with its weight,
+    # both voices as a fact has them (the person's first day ``said_on``, last ``last_spoken_of``, ``person_days``;
+    # the character's ``hiro_first``, ``hiro_last``, ``hiro_days``), its own date when it has one and the day it stops
+    # mattering. Every day is the house's (YYYY-MM-DD). Two states are kept, each with its day: ``closed`` (the
+    # person said it is over, ``closed_on``) and ``left_on`` (it left past the size limit); the others follow from the
+    # dates when the item is read. An item that is over stays a while for the owner to see, then the daily sweep
+    # removes it (the owner's ``memory.person.over_kept_days``).
+    """
+    CREATE TABLE IF NOT EXISTS short_term_items (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id        INTEGER NOT NULL REFERENCES users(id),
+        character_id   TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        what           TEXT NOT NULL,
+        weight         TEXT NOT NULL DEFAULT 'normal',
+        said_on        TEXT NOT NULL DEFAULT '',
+        last_spoken_of TEXT NOT NULL DEFAULT '',
+        person_days    INTEGER NOT NULL DEFAULT 0,
+        hiro_first     TEXT NOT NULL DEFAULT '',
+        hiro_last      TEXT NOT NULL DEFAULT '',
+        hiro_days      INTEGER NOT NULL DEFAULT 0,
+        own_date       TEXT NOT NULL DEFAULT '',
+        matters_until  TEXT NOT NULL DEFAULT '',
+        closed         INTEGER NOT NULL DEFAULT 0,
+        closed_on      TEXT NOT NULL DEFAULT '',
+        left_on        TEXT NOT NULL DEFAULT '',
+        created_at     TEXT NOT NULL DEFAULT '',
+        updated_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_short_term_items_person ON short_term_items(user_id, character_id)",
+    # Memory extraction's bookmark, beside the long-term write's (``memory_ingest_cursors``): the last message of a
+    # conversation it has read. A row of its own, so reading from a conversation's start and never having read it are
+    # told apart. Goes with its conversation.
+    """
+    CREATE TABLE IF NOT EXISTS memory_extraction_cursors (
+        channel_id   INTEGER PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE,
+        last_read_id TEXT NOT NULL DEFAULT '',
+        last_read_at TEXT NOT NULL DEFAULT '',
+        updated_at   TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    # One run of memory extraction, for the Events page (``domain/mind_records.py``): the person and character, the
+    # conversation, its AI call, how it ended, its story, the exchanges it read and each edit it made (JSON). Kept 30
+    # days, as the page's other records.
+    """
+    CREATE TABLE IF NOT EXISTS extraction_runs (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        at           TEXT NOT NULL,
+        user_id      INTEGER NOT NULL DEFAULT 0,
+        character_id TEXT NOT NULL DEFAULT '',
+        person       TEXT NOT NULL DEFAULT '',
+        channel_id   INTEGER NOT NULL DEFAULT 0,
+        took_ms      INTEGER NOT NULL DEFAULT 0,
+        ai           TEXT NOT NULL DEFAULT '',
+        outcome      TEXT NOT NULL DEFAULT '',
+        story_id     TEXT NOT NULL DEFAULT '',
+        exchanges    TEXT NOT NULL DEFAULT '[]',
+        edits        TEXT NOT NULL DEFAULT '[]'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_extraction_runs_at ON extraction_runs(at)",
+    # One wake of the time trigger for one person (Hiro Row 1 - Mind B, ``services/initiation``), for the Events page
+    # (``domain/mind_records.py``): the gate's answer before any AI call, what the initiation turn was shown, its
+    # decision with the stamp or the reason for staying quiet, the message and the sending id of the event it became
+    # (JSON where a field holds several things), and the owner's note. ``ended`` is how the wake itself ended: held
+    # (the gate refused it), quiet, spoke (the message went to the hub: what the gate and delivery then did is the
+    # event's own record), failed. Kept 30 days, as the page's other records.
+    """
+    CREATE TABLE IF NOT EXISTS initiation_wakes (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        at           TEXT NOT NULL,
+        user_id      INTEGER NOT NULL DEFAULT 0,
+        character_id TEXT NOT NULL DEFAULT '',
+        person       TEXT NOT NULL DEFAULT '',
+        character    TEXT NOT NULL DEFAULT '',
+        every_s      INTEGER NOT NULL DEFAULT 0,
+        ended        TEXT NOT NULL DEFAULT '',
+        words        TEXT NOT NULL DEFAULT '',
+        gate         TEXT NOT NULL DEFAULT '',
+        shown        TEXT NOT NULL DEFAULT '',
+        decision     TEXT NOT NULL DEFAULT '',
+        message      TEXT NOT NULL DEFAULT '',
+        sending_id   TEXT NOT NULL DEFAULT '',
+        took_ms      INTEGER NOT NULL DEFAULT 0,
+        ai           TEXT NOT NULL DEFAULT '',
+        story_id     TEXT NOT NULL DEFAULT '',
+        note_verdict TEXT NOT NULL DEFAULT '',
+        note_words   TEXT NOT NULL DEFAULT '',
+        noted_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_initiation_wakes_at ON initiation_wakes(at)",
+    # Hiro Row 1 - Mind B, skills (``domain/skill_records.py``): one thing one skill did with one person, and how it
+    # ended (for About you: one question asked; open, answered or refused). Kept per person and character, as memory
+    # is. ``ended`` "" is an open entry: at most one open entry for the same skill and the same thing. Kept as long as
+    # the person's memories (``skill_records.clear``).
+    """
+    CREATE TABLE IF NOT EXISTS skill_record_entries (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        skill        TEXT NOT NULL,
+        what         TEXT NOT NULL,
+        started_at   TEXT NOT NULL,
+        ended        TEXT NOT NULL DEFAULT '',
+        ended_at     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_skill_records_person ON skill_record_entries(user_id, character_id, skill)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
+    "what COLLATE NOCASE) WHERE ended = ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
@@ -355,6 +501,26 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("wake_up_runs", "added_at", "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "step",     "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "error",    "TEXT NOT NULL DEFAULT ''"),
+    # extraction_runs (Hiro Row 1 - Mind B, the Events page): what the run was given beside the exchanges (About you
+    # and short-term memory as they stood, JSON), and the owner's note on it (right or wrong, a few words, when)
+    ("extraction_runs", "given",        "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "note_verdict", "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "note_words",   "TEXT NOT NULL DEFAULT ''"),
+    ("extraction_runs", "noted_at",     "TEXT NOT NULL DEFAULT ''"),
+    # about_facts and short_term_items (Mind B, phase 9): both voices on every remembered thing, each a first day, a
+    # last day and a count of days (``domain/person_memory.py``)
+    ("about_facts", "last_spoken_of", "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "person_days",    "INTEGER NOT NULL DEFAULT 0"),
+    ("about_facts", "hiro_first",     "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "hiro_last",      "TEXT NOT NULL DEFAULT ''"),
+    ("about_facts", "hiro_days",      "INTEGER NOT NULL DEFAULT 0"),
+    ("short_term_items", "person_days", "INTEGER NOT NULL DEFAULT 0"),
+    ("short_term_items", "hiro_first",  "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "hiro_last",   "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "hiro_days",   "INTEGER NOT NULL DEFAULT 0"),
+    # short_term_items (Mind B, phase 10): an item that is over is kept to be seen, with the day it was closed or left
+    ("short_term_items", "closed_on",   "TEXT NOT NULL DEFAULT ''"),
+    ("short_term_items", "left_on",     "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"
@@ -457,6 +623,14 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         saves = saves_for_pending(conn, utc_iso(utc_now().replace(microsecond=0)))
         if saves:
             log.info(f"Memory: {saves} conversation(s) with turns not yet saved get their save job", saves=saves)
+
+        # Mind B, phase 9: the facts and items kept before the person's days were counted get their count, once
+        from .person_memory import count_old_days
+
+        counted = count_old_days(conn)
+        if counted:
+            log.info(f"Memory: {counted} remembered thing(s) kept before days were counted get their count",
+                     counted=counted)
 
         conn.commit()
 
@@ -570,6 +744,18 @@ def chat_user_id(workspace_path: Path, person_id: str, *, owner: bool) -> int:
         if row is None:
             raise RuntimeError(f"The chat user for person {person_id} is missing after it was made")
         return int(row[0])
+
+
+def chat_user_of(workspace_path: Path, person_id: str, *, owner: bool) -> int | None:
+    """The chat user a person has, None when they never talked to Hiro: a read, which makes and claims nothing
+    (:func:`chat_user_id` does). ``owner`` is for the first owner: while the seeded user is nobody's, it is theirs."""
+    ensure_data_db(workspace_path)
+    with opened(str(data_db_path(workspace_path))) as conn:
+        row = conn.execute("SELECT id FROM users WHERE person_id = ?", (person_id,)).fetchone() if person_id else None
+        if row is None and (owner or not person_id):
+            row = conn.execute("SELECT id FROM users WHERE name = ? AND person_id = ''",
+                               (_DEFAULT_USER_NAME,)).fetchone()
+        return int(row[0]) if row else None
 
 
 def person_of_chat_user(workspace_path: Path, user_id: int) -> str:

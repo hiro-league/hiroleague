@@ -102,6 +102,7 @@ class CharacterSaveRequest(BaseModel):
     description: str = ""
     prompt: str | None = None
     backstory: str = ""
+    reaching_out: str = ""
     # Phase 7b step 5: ordered AI / voice profile ids as JSON arrays ("" = unchanged on update,
     # "[]" = none: Hiro's chat profile / Hiro's own voice). Replaced llm_models_json, tuning_profile,
     # voice_models_json, tts_instructions and tts_voice_by_provider_json.

@@ -35,6 +35,7 @@ from .models_ai import (
 )
 from .models_channels import ChannelsPreferences
 from .models_features import FeaturesPreferences
+from .models_initiation import InitiationPreferences
 from .models_chat import DEFAULT_MAX_HISTORY_MESSAGES, ChatPreferences
 from .models_limits import LimitsPreferences
 from .models_logs import LogsPreferences
@@ -160,6 +161,8 @@ __all__ = [
     "ChannelsPreferences",
     # Reminders
     "RemindersPreferences",
+    # Initiation (Hiro Row 1 - Mind B)
+    "InitiationPreferences",
     # Root
     "WorkspacePreferences",
 ]
@@ -173,9 +176,10 @@ __all__ = [
 class WorkspacePreferences(BaseModel):
     """Root preferences object persisted as preferences.json."""
 
-    # 7 = every profile has a daily limit; 6 = voices on Gemini; 5 = embedding and reranker profiles; 4 = AI profiles
-    # for Hiro's jobs. Older files are converted once on load (``convert_v4`` … ``convert_v7``, ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=7)
+    # 8 = the default profile for background jobs; 7 = every profile has a daily limit; 6 = voices on Gemini; 5 =
+    # embedding and reranker profiles; 4 = AI profiles for Hiro's jobs. Older files are converted once on load
+    # (``convert_v4`` … ``convert_v8``, ``io.load_preferences``).
+    version: int = pref_field(read_only=True, default=8)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)
@@ -189,6 +193,8 @@ class WorkspacePreferences(BaseModel):
     channels: ChannelsPreferences = Field(default_factory=ChannelsPreferences)
     # Each person's reminders: the reminder agent's AI profile and prompt, and how a note is compared.
     reminders: RemindersPreferences = Field(default_factory=RemindersPreferences)
+    # Hiro starting a conversation by itself (Hiro Row 1 - Mind B): how often it wakes, the turn's profile and prompt.
+    initiation: InitiationPreferences = Field(default_factory=InitiationPreferences)
     # The features the owner switches on or off as a whole (Hiro Row 1 - Mind A review): reminders first.
     features: FeaturesPreferences = Field(default_factory=FeaturesPreferences)
     # The permission gate's limits on what Hiro starts (Hiro Row 1 - Mind A).

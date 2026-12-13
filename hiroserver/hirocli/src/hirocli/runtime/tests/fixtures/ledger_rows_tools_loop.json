@@ -33,7 +33,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "user: use the echo tool · assistant: final reply",
-    "output_preview": ""
+    "output_preview": "",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -69,7 +70,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "reply_id: reply-<uuid> · reply: final reply",
-    "output_preview": "run: completed"
+    "output_preview": "run: completed",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -105,7 +107,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "",
-    "output_preview": "stored: 0"
+    "output_preview": "stored: 0",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -141,7 +144,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "q: use the echo tool",
-    "output_preview": "results: 0; no retrieval model"
+    "output_preview": "results: 0; no retrieval model",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -173,11 +177,12 @@
     "cost_usd": "",
     "pricing_version": "",
     "decision_kind": "composed",
-    "decision_detail": "nowinstructionsknowledgememory",
+    "decision_detail": "instructionsknowledgememoryskills",
     "error_code": "",
     "row_kind": "node",
-    "input_preview": "knowledge: 0 · memories: 0",
-    "output_preview": "blocks: now,instructions,knowledge,memory · chars=592"
+    "input_preview": "knowledge: 0 · memories: 0 · skills: 1, loaded: none",
+    "output_preview": "blocks: instructions,knowledge,memory,skills · chars=1931",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -213,7 +218,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "text: use the echo tool",
-    "output_preview": "tool_calls: 1; echo_tool"
+    "output_preview": "tool_calls: 1; echo_tool",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -249,7 +255,8 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "echo_tool args: {\"text\": \"ping\"}",
-    "output_preview": "result: echo: ping"
+    "output_preview": "result: echo: ping",
+    "story_id": ""
   },
   {
     "ts": "",
@@ -285,6 +292,7 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "text: use the echo tool",
-    "output_preview": "reply: final reply"
+    "output_preview": "reply: final reply",
+    "story_id": ""
   }
 ]

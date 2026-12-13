@@ -1,5 +1,5 @@
 """What Hiro's parts did, kept for the Events page (Hiro Row 1 - Mind A): written by the parts as they work, read by
-``domain/mind_events.py``. Three tables of data.db:
+``domain/mind_events.py``. Five tables of data.db:
 
 - ``hub_events``: one row per event the event hub received (a person's message, a due reminder, a reminder check-in,
   any kind it routes): its facts, what the gate did each time it judged it (every rule in order and its answer), where
@@ -7,6 +7,10 @@
   by its sending id: a retry, a review and the parts after the gate add to the same row.
 - ``wake_up_runs``: one row per wake-up the scheduler ran (the wake-up list keeps only what still waits).
 - ``look_rounds``: one row per round of next looks, with what came of each reminder the reminder agent read.
+- ``extraction_runs``: one row per run of memory extraction (Hiro Row 1 - Mind B), with the exchanges it read and
+  each edit it made to what Hiro knows about a person.
+- ``initiation_wakes``: one row per wake of the time trigger for a person (Hiro Row 1 - Mind B): the gate's answer,
+  what the initiation turn was shown, its decision, the message. A wake and a run each keep the owner's note.
 
 **Kept 30 days** (:data:`KEEP_DAYS`): each write removes that table's rows older than that.
 
@@ -41,12 +45,14 @@ T = TypeVar("T")
 
 # The parts a step names, as the Events page draws them
 SCHEDULER, REMINDERS, HUB, GATE, TURN, DELIVERY = "scheduler", "reminders", "hub", "gate", "turn", "delivery"
+# Mind B's parts: the time trigger that wakes Hiro for a person, and the initiation turn
+TRIGGER, INITIATION = "trigger", "initiation"
 
 # What the gate did with an event, as the page shows it: passed (at once, or at a review), held now, dropped
 PASSED, HELD, DROPPED = "passed", "held", "dropped"
 
 # Each part that sets wake-ups, as a person names it (the scheduler's "Set by")
-WAKE_UP_PARTS = {"reminders": "Reminder keeper", "gate": "Permission gate"}
+WAKE_UP_PARTS = {"reminders": "Reminder keeper", "gate": "Permission gate", "initiation": "Time trigger"}
 
 
 def stamp(moment: datetime) -> str:
@@ -92,6 +98,14 @@ def ai_of(calls: Sequence[Any]) -> dict[str, Any] | None:
     return {"model": calls[0].model_id, "calls": len(calls),
             "tokens_in": sum(c.tokens_in for c in calls), "tokens_out": sum(c.tokens_out for c in calls),
             "cost": round(sum(c.cost for c in calls), 6)}
+
+
+def with_tuning(ai: dict[str, Any] | None, tuning: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A part's AI calls (:func:`ai_of`) with the model and tuning it ran with (``tuning``: the profile, the model,
+    the temperature, the token limit, the thinking); None when it made no call."""
+    if ai is None:
+        return None
+    return {**ai, "tuning": dict(tuning)} if tuning else ai
 
 
 def judgement(at: datetime, verdict: Any, story_id: str = "") -> dict[str, Any]:
@@ -164,13 +178,14 @@ def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
-_PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at"}
+_PRUNED = {"hub_events": "at", "wake_up_runs": "ran_at", "look_rounds": "at", "extraction_runs": "at",
+           "initiation_wakes": "at"}
 
 
-def _prune(conn: sqlite3.Connection, table: str, now: datetime) -> None:
-    """The table's rows older than :data:`KEEP_DAYS` go."""
+def _prune(conn: sqlite3.Connection, table: str, now: datetime, days: int = KEEP_DAYS) -> None:
+    """The table's rows older than ``days`` (:data:`KEEP_DAYS` unless a setting says otherwise) go."""
     conn.execute(f"DELETE FROM {table} WHERE {_PRUNED[table]} < ?",  # noqa: S608 (fixed names)
-                 (stamp(now - timedelta(days=KEEP_DAYS)),))
+                 (stamp(now - timedelta(days=days)),))
 
 
 # -- hub_events -----------------------------------------------------------------------------------------------------------
@@ -316,3 +331,109 @@ def look_round(workspace_path: Path, *, at: datetime, person: str, took_ms: int,
         )
         _prune(conn, "look_rounds", now)
         conn.commit()
+
+
+# -- extraction_runs ------------------------------------------------------------------------------------------------------
+
+
+def extraction_run(workspace_path: Path, *, at: datetime, user_id: int, character_id: str, person: str,
+                   channel_id: int, took_ms: int, ai: dict[str, Any] | None, outcome: str, story_id: str,
+                   exchanges: list[dict[str, Any]], edits: list[dict[str, Any]],
+                   given: dict[str, Any] | None = None) -> None:
+    """Keep one run of memory extraction: ``exchanges`` are the turns it read (who, when, the words), ``edits`` what
+    became of each edit it returned (``domain/person_memory.py``: its kind, where, what it says now, what it said
+    before, and why when it wasn't applied), ``given`` what it was given beside the exchanges (About you and
+    short-term memory as they stood)."""
+    now = utc_now()
+    with _connect(workspace_path) as conn:
+        conn.execute(
+            "INSERT INTO extraction_runs (at, user_id, character_id, person, channel_id, took_ms, ai, outcome, "
+            "story_id, exchanges, edits, given) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (stamp(at), int(user_id), character_id, person, int(channel_id), took_ms, json.dumps(ai) if ai else "",
+             outcome, story_id, json.dumps(exchanges, ensure_ascii=False), json.dumps(edits, ensure_ascii=False),
+             json.dumps(given, ensure_ascii=False) if given else ""),
+        )
+        _prune(conn, "extraction_runs", now)
+        conn.commit()
+
+
+# -- initiation_wakes -----------------------------------------------------------------------------------------------------
+
+# How a wake itself ended: the gate refused it before any AI call; the turn couldn't run (no model now, an AI limit
+# used, another character's conversation); the turn stayed quiet; it wrote a message, which went to the hub as the
+# event "Hiro wants to talk" (what the gate and delivery then did is that event's own record); its AI call failed
+WAKE_HELD, WAKE_NOT_RUN, WAKE_QUIET, WAKE_SPOKE, WAKE_FAILED = "held", "not_run", "quiet", "spoke", "failed"
+WAKE_ENDINGS = (WAKE_HELD, WAKE_NOT_RUN, WAKE_QUIET, WAKE_SPOKE, WAKE_FAILED)
+
+
+@dataclass
+class WakeRecord:
+    """One wake of the time trigger for one person, as the part that ran it keeps it (``services/initiation``).
+    ``gate`` is the gate's answer to "may Hiro start anything now" (a :func:`judgement`); ``shown`` what the turn was
+    shown and ``decision`` what it answered (None when the wake never reached the turn); ``sending_id`` the event its
+    message became ("" for none)."""
+
+    at: datetime
+    user_id: int
+    character_id: str
+    person: str
+    character: str
+    every_s: int
+    ended: str
+    words: str = ""
+    gate: dict[str, Any] | None = None
+    shown: dict[str, Any] | None = None
+    decision: dict[str, Any] | None = None
+    message: str = ""
+    sending_id: str = ""
+    took_ms: int = 0
+    ai: dict[str, Any] | None = None
+    story_id: str = ""
+
+
+def _json(value: dict[str, Any] | None) -> str:
+    return json.dumps(value, ensure_ascii=False) if value else ""
+
+
+def wake_ended(workspace_path: Path, rec: WakeRecord, *, kept_days: int = KEEP_DAYS) -> None:
+    """Keep one wake, with how it ended. The wakes older than ``kept_days`` (``initiation.wakes_kept_days``) go."""
+    if rec.ended not in WAKE_ENDINGS:
+        raise ValueError(f"A wake ends as one of {WAKE_ENDINGS}, not {rec.ended!r}")
+    now = utc_now()
+    with _connect(workspace_path) as conn:
+        conn.execute(
+            "INSERT INTO initiation_wakes (at, user_id, character_id, person, character, every_s, ended, words, gate, "
+            "shown, decision, message, sending_id, took_ms, ai, story_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (stamp(rec.at), int(rec.user_id), rec.character_id, rec.person, rec.character, int(rec.every_s),
+             rec.ended, rec.words, _json(rec.gate), _json(rec.shown), _json(rec.decision), rec.message,
+             rec.sending_id, rec.took_ms, _json(rec.ai), rec.story_id),
+        )
+        _prune(conn, "initiation_wakes", now, max(1, int(kept_days)))
+        conn.commit()
+
+
+# -- the owner's note on a wake or a run ------------------------------------------------------------------------------------
+
+# The records the owner leaves a note on, each by the table that keeps it
+NOTED = {"wake": "initiation_wakes", "run": "extraction_runs"}
+NOTE_VERDICTS = ("right", "wrong")
+
+
+class NoteError(ValueError):
+    """A note that can't be kept as asked, in words for the owner."""
+
+
+def set_note(workspace_path: Path, kind: str, record_id: int, verdict: str, words: str) -> None:
+    """Keep the owner's note on a wake or a run of memory extraction: right or wrong, and a few words. Kept with its
+    record, and read by nothing but the Events page. NoteError when the record isn't there (it is kept 30 days)."""
+    table = NOTED.get(kind)
+    if table is None:
+        raise NoteError(f"A note is left on one of: {', '.join(NOTED)}.")
+    if verdict not in NOTE_VERDICTS:
+        raise NoteError("A note says right or wrong.")
+    with _connect(workspace_path) as conn:
+        done = conn.execute(f"UPDATE {table} SET note_verdict = ?, note_words = ?, noted_at = ? WHERE id = ?",  # noqa: S608 (fixed names)
+                            (verdict, " ".join(str(words or "").split()), stamp(utc_now()), int(record_id))).rowcount
+        conn.commit()
+    if not done:
+        raise NoteError("This record is no longer kept, so the note wasn't saved.")

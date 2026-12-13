@@ -9,6 +9,7 @@ const person = (person_id: string, role_ids: string[]): Person => ({
   calls_them: '',
   whatsapp: '',
   whatsapp_reminders: true,
+  hiro_writes_first: false,
   role_id: role_ids[0],
   role_ids,
   sign_in: null,

@@ -1,21 +1,26 @@
 <script lang="ts">
-  // Logs → AI usage (Phase 7b): the days shown, picked on a calendar — a first and a last day
-  // (up to today), or one day alone — with ‹ › stepping the same number of days back or forward.
+  // The days a page shows, picked on a calendar — a first and a last day (up to today), or one day alone — with ‹ ›
+  // stepping the same number of days back or forward. Logs → AI usage and the Conversation journeys page.
   // Ported from HomeHiro's LLM usage day-range picker.
   import { CalendarDate, type DateValue } from '@internationalized/date';
   import type { DateRange } from 'bits-ui';
   import { CalendarDays, ChevronLeft, ChevronRight } from '@lucide/svelte';
   import * as Popover from '$kit/components/ui/popover/index.js';
   import { RangeCalendar } from '$kit/components/ui/range-calendar/index.js';
-  import { dayLabel, spanLabel, type Span } from './ai-usage';
+  import { day } from '$kit/format/time';
+  import { spanLabel, type DaySpan } from '$lib/format/day-span';
 
-  let {
-    span,
-    now,
-    canLater,
-    onpick,
-    onshift
-  }: { span: Span; now: number; canLater: boolean; onpick: (s: Span) => void; onshift: (dir: -1 | 1) => void } = $props();
+  interface Props {
+    span: DaySpan;
+    now: number;
+    /** Whether ›, the same number of days later, still starts by today. */
+    canLater: boolean;
+    onpick: (s: DaySpan) => void;
+    onshift: (dir: -1 | 1) => void;
+    /** The calendar's line before the first click: what a pick shows on this page. */
+    hint?: string;
+  }
+  let { span, now, canLater, onpick, onshift, hint = 'Pick the first day, then the last.' }: Props = $props();
 
   const toDate = (t: number) => {
     const d = new Date(t);
@@ -74,10 +79,10 @@
           <button
             type="button"
             class="rounded-md border px-2 py-1 text-foreground hover:bg-accent"
-            onclick={() => value.start && pick(value.start, value.start)}>Only {dayLabel(toTime(value.start), now)}</button
+            onclick={() => value.start && pick(value.start, value.start)}>Only {day(toTime(value.start), now)}</button
           >
         {:else}
-          <span>Pick the first day, then the last. One day shows its hours.</span>
+          <span>{hint}</span>
         {/if}
       </div>
     </Popover.Content>

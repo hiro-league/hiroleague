@@ -2,8 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { HubEventData, LookRoundData } from '$lib/api/mind-events';
 import {
   aiWords,
+  byDay,
+  dayCount,
   dayKey,
   filterEvents,
+  fromSpan,
+  shiftDays,
+  shortcutDays,
+  shortcutOf,
+  toSpan,
   listRule,
   partCounts,
   shiftDay,
@@ -105,6 +112,10 @@ describe('the core’s answers, as the page shows them', () => {
     expect([tookWords(4), tookWords(1400), tookWords(12_000)]).toEqual(['4 ms', '1.4 s', '12 s']);
     expect(aiWords(null)).toBeUndefined();
     expect(aiWords({ model: 'm', tokens_in: 1000, tokens_out: 840, cost: 0.0012, calls: 2 })).toBe('m · 1,840 tokens · $0.0012 · 2 calls');
+    const tuning = { profile: 'Chat', model: 'm', temperature: 0.3, max_tokens: 8192, thinking: 'medium' };
+    expect(aiWords({ model: 'm', tokens_in: 100, tokens_out: 20, cost: 0.0012, calls: 1, tuning })).toBe(
+      'm · 120 tokens · $0.0012 · Chat profile, 8,192 tokens at most, thinking medium'
+    );
     expect(storyLink('abc')).toBe('/logs?tab=stories&story=abc');
     expect(storyLink('')).toBe('/logs?tab=stories');
   });
@@ -151,5 +162,51 @@ describe('partCounts', () => {
   it('counts a part only for the events it worked on', () => {
     expect(touches(events[4], 'gate')).toBe(true);
     expect(touches(events[4], 'delivery')).toBe(false);
+  });
+});
+
+describe('the days shown', () => {
+  const today = '2026-12-10';
+
+  it('makes each shortcut end today, but yesterday alone', () => {
+    expect(shortcutDays('today', today)).toEqual({ first: today, last: today });
+    expect(shortcutDays('yesterday', today)).toEqual({ first: '2026-12-09', last: '2026-12-09' });
+    expect(shortcutDays('7d', today)).toEqual({ first: '2026-12-04', last: today });
+    expect(dayCount(shortcutDays('30d', today))).toBe(30);
+    expect(shortcutOf({ first: '2026-12-04', last: today }, today)).toBe('7d');
+    expect(shortcutOf({ first: '2026-12-04', last: '2026-12-09' }, today)).toBeNull();
+  });
+
+  it('goes to the calendar and back as the same days', () => {
+    const days = { first: '2026-11-28', last: '2026-12-03' };
+    expect(fromSpan(toSpan(days), today)).toEqual(days);
+    expect(fromSpan(toSpan({ first: today, last: today }), today)).toEqual({ first: today, last: today });
+  });
+
+  it('keeps calendar days to what the core reads: up to today, at most 31 ending on the last', () => {
+    expect(fromSpan(toSpan({ first: '2026-12-08', last: '2026-12-14' }), today)).toEqual({ first: '2026-12-08', last: today });
+    expect(fromSpan(toSpan({ first: '2026-09-01', last: '2026-12-01' }), today)).toEqual({ first: '2026-11-01', last: '2026-12-01' });
+  });
+
+  it('steps by its own length, never to start after today', () => {
+    const week = { first: '2026-11-27', last: '2026-12-03' };
+    expect(shiftDays(week, -1, today)).toEqual({ first: '2026-11-20', last: '2026-11-26' });
+    expect(shiftDays(week, 1, today)).toEqual({ first: '2026-12-04', last: today });
+    expect(shiftDays({ first: today, last: today }, 1, today)).toBeNull();
+  });
+
+  it('groups a list by day, the newest day first, each in the list\'s order', () => {
+    const at = (d: number, h: number) => new Date(2026, 11, d, h).getTime();
+    const items = [
+      { id: 'a', at: at(10, 9) },
+      { id: 'b', at: at(10, 1) },
+      { id: 'c', at: at(8, 23) },
+      { id: 'd', at: at(9, 0) }
+    ];
+    const groups = byDay(items);
+    expect(groups.map((g) => g.key)).toEqual(['2026-12-10', '2026-12-09', '2026-12-08']);
+    expect(groups[0].items.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(groups[1].start).toBe(new Date(2026, 11, 9).getTime());
+    expect(byDay([])).toEqual([]);
   });
 });

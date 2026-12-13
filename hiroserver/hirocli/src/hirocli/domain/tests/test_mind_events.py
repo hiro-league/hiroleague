@@ -151,6 +151,11 @@ def test_the_ai_calls_of_a_part_are_added_up() -> None:
     assert mind_records.ai_of(calls) == {"model": "openai:gpt", "calls": 2, "tokens_in": 150, "tokens_out": 30,
                                          "cost": 0.0015}
     assert mind_records.ai_of([]) is None
+    # A wake keeps the model and tuning it ran with beside its calls (Mind B phase 9); no call, nothing to keep
+    tuning = {"profile": "Chat", "model": "openai:gpt", "temperature": 0.3, "max_tokens": 8192, "thinking": "medium"}
+    assert mind_records.with_tuning(mind_records.ai_of(calls), tuning)["tuning"] == tuning
+    assert mind_records.with_tuning(None, tuning) is None
+    assert "tuning" not in mind_records.with_tuning(mind_records.ai_of(calls), {})
 
 
 # -- reads --------------------------------------------------------------------------------------------------------------
@@ -225,6 +230,33 @@ def test_a_days_look_rounds_newest_first(ws: Path) -> None:
     rounds = mind_events.looks_of_day(ws, today)
     assert [r["story_id"] for r in rounds] == ["look-18", "look-9"]
     assert rounds[0]["items"] == [item] and rounds[0]["ai"]["model"] == "m"
+
+
+def test_a_span_reads_from_its_first_days_midnight_to_the_end_of_its_last(ws: Path) -> None:
+    today = mind_events.house_today()
+    for back, sid in ((0, "today"), (2, "two-back"), (3, "three-back")):
+        mind_records.record_event(ws, _event(_noon(today - timedelta(days=back)), sending_id=sid))
+    # Its first day's midnight belongs to it; the moment before it doesn't
+    first = today - timedelta(days=2)
+    mind_records.record_event(ws, _event(datetime.combine(first, time()).astimezone(), sending_id="first-midnight"))
+    mind_records.record_event(ws, _event(datetime.combine(first, time()).astimezone() - timedelta(milliseconds=1),
+                                         sending_id="just-before"))
+    span = mind_events.events_of_day(ws, first, today)
+    assert [e["id"] for e in span] == ["today", "two-back", "first-midnight"]
+
+
+def test_a_span_is_asked_as_its_first_and_last_day() -> None:
+    assert mind_events.parse_span("2026-12-01", "2026-12-05") == (date(2026, 12, 1), date(2026, 12, 5))
+    assert mind_events.parse_span("2026-12-05", None) == (date(2026, 12, 5), date(2026, 12, 5))
+    today = mind_events.house_today()
+    assert mind_events.parse_span(None, None) == (today, today)
+    with pytest.raises(ValueError, match="comes before the first"):
+        mind_events.parse_span("2026-12-05", "2026-12-04")
+    assert mind_events.parse_span("2026-12-01", "2026-12-31") == (date(2026, 12, 1), date(2026, 12, 31))
+    with pytest.raises(ValueError, match="at most 31 days"):
+        mind_events.parse_span("2026-12-01", "2027-01-01")
+    with pytest.raises(ValueError, match="isn't a day"):
+        mind_events.parse_span("2026-12-01", "soon")
 
 
 def test_a_day_is_asked_as_yyyy_mm_dd() -> None:

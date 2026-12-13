@@ -2,7 +2,8 @@
   /**
    * Catalog → Profiles → Uses, Hiro's own group (Phase 7b step 5): each of the core's jobs (from
    * `GET /api/ai/profiles` `jobs`) points at ONE AI profile, like an extension's use does — picking one
-   * PATCHes the job's preference field. Unset, a job borrows the profile of the job it falls back to.
+   * PATCHes the job's preference field. Unset, a background job uses the default profile (its own row, beside
+   * Hiro's chat) whole; chat and reading pictures are off.
    * Then "Speaking": Hiro's own voice → a voice profile (`voice.hiro_profile`). Same table as the
    * extensions' groups. A job can't use a plan tool's model (claude_code:* / codex:*), so those
    * profiles aren't offered.
@@ -10,7 +11,7 @@
   import TableShell from '$kit/ui/table-shell.svelte';
   import { TABLE_GRID_ROW } from '$kit/ui/table-grid';
   import { Badge } from '$kit/components/ui/badge/index.js';
-  import { isPlanModel } from '$lib/catalog/hiro-jobs';
+  import { isPlanModel, jobOffLine, type HiroJobId } from '$lib/catalog/hiro-jobs';
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import { Action } from '$kit/state/action.svelte';
@@ -50,12 +51,11 @@
       // chainLabel starts with "→ "; drop it after "falls back to".
       return { text: chain ? `${words} · falls back to ${chain.slice(2)}` : words, warn: false };
     }
-    const parent = ai.jobLabel(job.fallsBackTo);
-    // Hiro's chat has nothing to fall back to: unset, Hiro only answers with a character's own profiles.
-    if (!parent) return { text: job.id === 'vision' ? "Not set: pictures aren't read." : 'Not set: off.', warn: job.id === 'chat' };
+    // Hiro's chat has nothing when unset: Hiro only answers with a character's own profiles.
+    if (job.whenEmpty === 'off') return { text: jobOffLine(job.id as HiroJobId), warn: job.id === 'chat' };
     return job.model
-      ? { text: `Falls back to ${parent} (${modelWords(job.model)}).`, warn: false }
-      : { text: `Falls back to ${parent}, which can't answer now.`, warn: true };
+      ? { text: `Uses the default profile (${modelWords(job.model)}).`, warn: false }
+      : { text: "Uses the default profile, which can't answer now.", warn: true };
   }
 
   const hiroVoice = $derived(voice.profiles.find((p) => p.id === voice.hiroProfile));
@@ -71,7 +71,7 @@
       Hiro <span class="text-sm font-normal text-muted-foreground">· {ai.jobs.length} jobs</span>
     </h4>
     <p class="text-xs text-muted-foreground">
-      The core's own work. Each job asks with one AI profile; not set, it borrows the profile of the job it falls back to.
+      The core's own work. Each job asks with one AI profile; not set, a background job uses the default profile.
     </p>
   </div>
   <TableShell layout="grid" minWidth={900} gridColumns={GRID}>

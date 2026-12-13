@@ -15,7 +15,7 @@ from hirocli.domain import reminders as store
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.reminders import ReminderFields
-from hirocli.runtime.agent_graph.context_assembly import now_block
+from hirocli.runtime.agent_graph.context_assembly import now_line
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import make_agent_services
@@ -41,9 +41,9 @@ def test_a_quiet_reminder_says_in_its_line_whose_idea_it_is(ws: Path) -> None:
     assert "never asked" not in store.short_line(theirs, today)
 
 
-def test_the_now_blocks_words() -> None:
-    assert now_block(datetime(2026, 12, 6, 4, 5, tzinfo=UTC)).body == "Now (the house's time): Sunday, December 6, 2026, 4:05 AM."
-    assert now_block(datetime(2026, 12, 6, 0, 30, tzinfo=UTC)).body.endswith("12:30 AM.")
+def test_the_now_lines_words() -> None:
+    assert now_line(datetime(2026, 12, 6, 4, 5, tzinfo=UTC)) == "Now (the house's time): Sunday, December 6, 2026, 4:05 AM."
+    assert now_line(datetime(2026, 12, 6, 0, 30, tzinfo=UTC)).endswith("12:30 AM.")
 
 
 @pytest.mark.asyncio
@@ -52,7 +52,8 @@ async def test_every_turn_is_given_the_time_and_never_the_reminders(ws: Path) ->
     state = {"retrieved_memories": [], "knowledge_sources": [], "data_user_id": get_default_user_id(ws),
              "tools_offered": ["reminder_find"]}
     nodes = ContextNodes(make_agent_services(ws, preferences=WorkspacePreferencesRuntime(ws)))
-    context = str((await nodes.compose_context_node(state, lambda _e: None))["turn_context"])
+    composed = await nodes.compose_context_node(state, lambda _e: None)
+    context = f"{composed['turn_context']}\n\n{composed['turn_context_after']}"
     assert "Now (the house's time):" in context
     # Reminders are found when the turn needs them, not given to every turn
     assert "Pill" not in context

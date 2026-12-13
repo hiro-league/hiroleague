@@ -283,6 +283,7 @@ class CharacterService:
         description: str = "",
         prompt: str | None = None,
         backstory: str = "",
+        reaching_out: str = "",
         ai_profiles_json: str = "",
         voice_profiles_json: str = "",
         emotions_enabled: bool = False,
@@ -298,6 +299,7 @@ class CharacterService:
                 description=description or None,
                 prompt=prompt,
                 backstory=backstory or None,
+                reaching_out=reaching_out or None,
                 ai_profiles_json=ai_profiles_json or None,
                 voice_profiles_json=voice_profiles_json or None,
                 emotions_enabled=emotions_enabled,
@@ -325,6 +327,7 @@ class CharacterService:
         description: str | None = None,
         prompt: str | None = None,
         backstory: str | None = None,
+        reaching_out: str | None = None,
         ai_profiles_json: str | None = None,
         voice_profiles_json: str | None = None,
         emotions_enabled: bool | None = None,
@@ -344,6 +347,8 @@ class CharacterService:
             kwargs["prompt"] = prompt
         if backstory is not None:
             kwargs["backstory"] = backstory
+        if reaching_out is not None:
+            kwargs["reaching_out"] = reaching_out
         if ai_profiles_json is not None:
             kwargs["ai_profiles_json"] = ai_profiles_json
         if voice_profiles_json is not None:

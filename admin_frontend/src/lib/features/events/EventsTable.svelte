@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The day's events, newest first: when, its kind, what it carries, who chose the moment, what the gate did
+  // The day's events (or one day's of a span), newest first: when, its kind, what it carries, who chose the moment, what the gate did
   // (and the rule that held or dropped it), where it went, and how it ended. A click opens its journey.
   //
   // Built from: the UI kit's TableShell and EmptyState; shadcn-svelte's Table and Badge.
@@ -21,7 +21,8 @@
 
 {#if events.length}
   <TableShell>
-    <Table.Root>
+    <!-- Fixed columns: over several days each day is a table of its own, and their columns line up -->
+    <Table.Root class="table-fixed">
       <Table.Header>
         <Table.Row>
           <Table.Head class="w-24">Time</Table.Head>

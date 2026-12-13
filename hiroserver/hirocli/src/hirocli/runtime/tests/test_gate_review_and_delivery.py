@@ -368,3 +368,21 @@ async def test_delivery_fails_when_the_core_chat_cant_keep_it_and_nothing_else_t
 async def test_an_event_keeps_its_facts_in_the_waiting_list() -> None:
     event = _check_in(3, pressing="strong", loses_value_at=datetime(2026, 12, 6, 7, 0).astimezone())
     assert Event.from_json(event.to_json()) == event
+
+
+async def test_what_hiro_says_on_his_own_sets_the_conversations_memory_extraction_job(ws: Path) -> None:
+    """Read once the conversation is quiet, so the days Hiro spoke of a thing count even with no answer (Mind B)."""
+    import asyncio
+
+    from hirocli.domain.memory_ingest_cursor import get_read_to, save_purpose
+    from hirocli.services.memory.extraction_jobs import PART
+
+    delivery, _frames, _channels = _delivery(ws, _Agent())
+    assert await delivery.deliver(_due(ws)) == SENT
+    [kept] = _kept(ws)
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        conversation = conn.execute("SELECT channel_id FROM messages WHERE external_id = ?", (kept["id"],)).fetchone()[0]
+    job = await asyncio.to_thread(wake_ups.get, ws, PART, save_purpose(conversation))
+    assert job is not None and job.at > utc_now()  # when the conversation will have been quiet
+    # its first bookmark is just before the reminder: the reminder itself is read
+    assert (await asyncio.to_thread(get_read_to, ws, conversation))["last_read_id"] != kept["id"]

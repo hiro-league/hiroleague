@@ -3,9 +3,13 @@
 
 export type Version = number;
 /**
- * The AI profile Hiro chats with (and the model the other jobs borrow when their own profile isn't set). A character's own AI profiles come first.
+ * The AI profile Hiro chats with. A character's own AI profiles come first.
  */
 export type HiroSChat = string | null;
+/**
+ * Used by every background job that has no profile of its own.
+ */
+export type DefaultProfile = string | null;
 /**
  * The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.
  */
@@ -89,7 +93,7 @@ export type NumResultsMax = number;
  */
 export type HopsMax = number;
 /**
- * The AI profile the chat's memory-retrieval loop uses to plan searches and call the search_memory tool. Empty uses Hiro's chat model.
+ * The AI profile the chat's memory-retrieval loop uses to plan searches and call the search_memory tool. Empty = the default profile.
  */
 export type MemoryRetrieval = string | null;
 export type ShowEventTimeValidDate = boolean;
@@ -111,6 +115,27 @@ export type MaxMessageChars = number;
  * Per-entity summary cap (one sanitized line).
  */
 export type MaxEntitySummaryChars = number;
+/**
+ * The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = the default profile.
+ */
+export type MemoryExtraction = string | null;
+export type MemoryExtractionPrompt = string;
+/**
+ * Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.
+ */
+export type TurnsPerMemoryExtraction = number;
+/**
+ * The most items on a person's mind Hiro holds at once. Past it, the items the person has not spoken of for the longest time leave first.
+ */
+export type ShortTermMemorySize = number;
+/**
+ * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Hiro never reads it.
+ */
+export type DaysToKeepItemsThatAreOver = number;
+/**
+ * The most new items one memory extraction may add; the heaviest are kept.
+ */
+export type NewShortTermItemsPerExtraction = number;
 /**
  * Embeds knowledge documents and questions. Empty = knowledge can't be indexed or searched. Locked once the collection holds documents.
  */
@@ -154,11 +179,11 @@ export type RerankerProfile = string | null;
  */
 export type RerankResultsTopN = number;
 /**
- * The AI profile that answers from the knowledge base. Empty uses Hiro's chat model.
+ * The AI profile that answers from the knowledge base. Empty = the default profile.
  */
 export type KnowledgeAnswering = string | null;
 /**
- * The AI profile that rewrites a question into a search query (needs structured output; keep thinking off). Empty uses the knowledge answering model.
+ * The AI profile that rewrites a question into a search query (needs structured output; keep thinking off). Empty = the default profile.
  */
 export type KnowledgeQueryRewrite = string | null;
 export type AnsweringPrompt = string;
@@ -171,11 +196,11 @@ export type EnableQueryRewriteOnAskTab = boolean;
  */
 export type GraphBackend = "off" | "graphiti";
 /**
- * The AI profile Graphiti uses to read each chunk/turn and pull out entities + facts. Must be structured-output-capable; keep it deterministic. Empty uses Hiro's chat model.
+ * The AI profile Graphiti uses to read each chunk/turn and pull out entities + facts. Must be structured-output-capable; keep it deterministic. Empty = the default profile.
  */
 export type GraphExtraction = string | null;
 /**
- * A cheaper AI profile for Graphiti's sub-steps — node dedupe, entity summaries, timestamps. Empty uses the graph extraction model.
+ * A cheaper AI profile for Graphiti's sub-steps — node dedupe, entity summaries, timestamps. Empty = the default profile.
  */
 export type GraphSmallSteps = string | null;
 /**
@@ -285,7 +310,7 @@ export type HungAfterS = number;
  */
 export type CoreHungAfterMin = number;
 /**
- * The AI profile that writes and looks after reminders. Empty = Hiro's chat profile.
+ * The AI profile that writes and looks after reminders. Empty = the default profile.
  */
 export type ReminderAgent = string | null;
 export type ReminderAgentPromptShared = string;
@@ -303,6 +328,19 @@ export type NightStarts = string;
  * On: the character words each due reminder and check-in, one AI call each. Off: they are sent in plain words. A reminder with "Hiro follows up" off is always plain.
  */
 export type DueRemindersInTheCharacterSWords = boolean;
+/**
+ * How often Hiro wakes for each person to decide whether to start a conversation, in minutes.
+ */
+export type WakeFrequency = number;
+/**
+ * How long each wake stays on the Conversation journeys page, with your note on it.
+ */
+export type KeepWakesForInDays = number;
+/**
+ * The AI profile Hiro decides and writes its first message with. Empty = the default profile.
+ */
+export type InitiationTurn = string | null;
+export type InitiationTurnPrompt = string;
 /**
  * Features switched off as a whole: their pages, Hiro's tools and their background work.
  */
@@ -431,6 +469,7 @@ export interface WorkspacePreferences {
   chat: ChatPreferences;
   channels: ChannelsPreferences;
   reminders: RemindersPreferences;
+  initiation: InitiationPreferences;
   features: FeaturesPreferences;
   limits: LimitsPreferences;
   logs: LogsPreferences;
@@ -442,7 +481,7 @@ export interface WorkspacePreferences {
 }
 /**
  * Which catalog models to use when the workspace has credentials for them, and the AI profiles
- * of Hiro's chat and reading pictures.
+ * of Hiro's chat, of the background jobs that have none of their own (the default profile) and of reading pictures.
  *
  * Phase 7b step 5: ``default_chat`` + ``default_tuning_profile`` became ``chat_profile`` (one AI
  * profile), ``IMAGE_VISION_MODEL`` became ``vision_profile``, and ``default_tts`` moved to voice
@@ -451,6 +490,7 @@ export interface WorkspacePreferences {
  */
 export interface LLMPreferences {
   chat_profile: HiroSChat;
+  background_profile: DefaultProfile;
   vision_profile: ReadingPictures;
   default_stt: DefaultSpeechToTextModel;
   stt_max_cost_day: SpeechToTextDailyLimitUSD;
@@ -484,6 +524,7 @@ export interface MemoryPreferences {
   search: MemorySearchPreferences;
   extraction: MemoryExtractionPreferences;
   retrieval: MemoryRetrievalPreferences;
+  person: PersonMemoryPreferences;
 }
 /**
  * Retrieval-time tuning for ``MemoryService.search``.
@@ -549,6 +590,20 @@ export interface MemoryRetrievalRenderPreferences {
   max_fact_chars: MaxFactChars;
   max_episode_chars: MaxMessageChars;
   max_summary_chars: MaxEntitySummaryChars;
+}
+/**
+ * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
+ * knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+ * conversation, with its own AI profile and prompt; it runs while memory and remembering are on
+ * (``memory.enabled``, ``memory.extraction.enabled``).
+ */
+export interface PersonMemoryPreferences {
+  profile: MemoryExtraction;
+  prompt: MemoryExtractionPrompt;
+  extraction_turns: TurnsPerMemoryExtraction;
+  short_term_size: ShortTermMemorySize;
+  over_kept_days: DaysToKeepItemsThatAreOver;
+  new_items_per_run: NewShortTermItemsPerExtraction;
 }
 export interface KnowledgePreferences {
   embedder_profile: EmbeddingProfile;
@@ -694,6 +749,15 @@ export interface PartsOfDay {
   afternoon: AfternoonStarts;
   evening: EveningStarts;
   night: NightStarts;
+}
+/**
+ * The time trigger's frequency, how long its wakes are kept, and the initiation turn's AI profile and prompt.
+ */
+export interface InitiationPreferences {
+  wake_every_min: WakeFrequency;
+  wakes_kept_days: KeepWakesForInDays;
+  profile: InitiationTurn;
+  prompt: InitiationTurnPrompt;
 }
 /**
  * The owner's switches for whole features.

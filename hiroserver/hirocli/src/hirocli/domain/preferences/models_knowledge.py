@@ -123,7 +123,7 @@ class KnowledgeAnsweringPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Knowledge answering",
-        description="The AI profile that answers from the knowledge base. Empty uses Hiro's chat model.",
+        description="The AI profile that answers from the knowledge base. Empty = the default profile.",
     )
     rewrite_profile: str | None = pref_field(
         ai_profile_ref=True,
@@ -131,7 +131,7 @@ class KnowledgeAnsweringPreferences(BaseModel):
         title="Knowledge query rewrite",
         description=(
             "The AI profile that rewrites a question into a search query (needs structured output; "
-            "keep thinking off). Empty uses the knowledge answering model."
+            "keep thinking off). Empty = the default profile."
         ),
     )
     # Base answer-generation system prompt. Editable; blank falls back to the relaxed default

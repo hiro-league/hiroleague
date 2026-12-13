@@ -39,7 +39,7 @@ export function jobFromRow(row: AiJobRow): AiJob {
     path: row.path,
     profileId: row.profile_id,
     defaultProfileId: row.default_profile_id,
-    fallsBackTo: row.falls_back_to,
+    whenEmpty: row.when_empty,
     model: row.model
   };
 }

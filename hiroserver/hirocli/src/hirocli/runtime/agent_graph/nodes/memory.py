@@ -384,7 +384,38 @@ class MemoryNodes(NodeGroup):
             return []
         return _serialize_knowledge_sources(state.get("knowledge_sources") or [])
 
+    async def _set_extraction_job(self, state: GraphState) -> None:
+        """The conversation's memory extraction job, set for this turn (``services/memory/extraction_jobs.py``). A
+        failure here is logged and never stops the long-term write."""
+        channel_id = int(state.get("chat_channel_id") or 0)
+        if channel_id <= 0:
+            return
+        from ....services.memory import extraction_jobs
+
+        try:
+            await asyncio.to_thread(extraction_jobs.after_turn, self.services.workspace_path, channel_id,
+                                    self.prefs.memory(), message_id=str(state.get("inbound_id") or ""))
+        except Exception:  # the turn's long-term write goes on; the next turn sets the job again
+            log.error("❌ memory extraction — its job couldn't be set · %s", state.get("inbound_id", "?"),
+                      exc_info=True)
+
     async def _store_turn_memory(
+        self,
+        state: GraphState,
+        writer: StreamWriter,
+        reply_text: str,
+        reply_id: str,
+    ) -> None:
+        # Memory extraction (Hiro Row 1 - Mind B) is a job of its own, set beside the long-term write: neither waits
+        # for the other, and it needs no memory graph
+        setting = tasks.keep(self._set_extraction_job(state),
+                             name=f"memory-extraction-job-{state.get('inbound_id', '')}")
+        try:
+            await self._write_long_term(state, writer, reply_text, reply_id)
+        finally:
+            await setting
+
+    async def _write_long_term(
         self,
         state: GraphState,
         writer: StreamWriter,

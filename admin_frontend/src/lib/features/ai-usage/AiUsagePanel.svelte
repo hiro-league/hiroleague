@@ -13,7 +13,7 @@
   import MultiSelectFilter from '$kit/ui/multi-select-filter.svelte';
   import HelpTip from '$kit/ui/help-tip.svelte';
   import AiUsageChart from './AiUsageChart.svelte';
-  import AiUsageRangePicker from './AiUsageRangePicker.svelte';
+  import DayRangePicker from '$lib/components/page/DayRangePicker.svelte';
   import AiUsageTable from './AiUsageTable.svelte';
   import AiUsageTiles from './AiUsageTiles.svelte';
   import { AiUsagePage } from './ai-usage-page.svelte';
@@ -52,7 +52,14 @@
     <div class="grid gap-3">
       <FilterBar class="items-center">
         <!-- The days shown: ‹ › step the picked range itself; the period buttons are shortcuts. -->
-        <AiUsageRangePicker span={pg.span} now={pg.now} canLater={pg.canLater} onpick={pg.setSpan} onshift={pg.shift} />
+        <DayRangePicker
+          span={pg.span}
+          now={pg.now}
+          canLater={pg.canLater}
+          onpick={pg.setSpan}
+          onshift={pg.shift}
+          hint="Pick the first day, then the last. One day shows its hours."
+        />
         <Segmented label="Period" options={PERIODS} value={pg.period} onchange={(p: Period) => pg.setPeriod(p)} />
 
         <FilterSelect

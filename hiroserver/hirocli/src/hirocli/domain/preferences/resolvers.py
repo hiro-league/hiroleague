@@ -6,10 +6,9 @@ model comes from :func:`resolve_job_model`:
 - the job's field names a profile → the first profile in its fallback chain whose model is available
   (a catalog chat model whose provider has credentials, or a model on a configured local server);
   plan-tool models (claude_code:* / codex:*) can't be LangChain chat models and are skipped;
-- the field is null → the job it falls back to (chat-like jobs → chat; graph small → graph extraction;
-  rewrite → knowledge) gives the model, with THIS job's preset tuning
-  (as before, when only the model fell back and each job kept its own tuning);
-- chat and reading pictures fall back to nothing (no model → off).
+- a background job's field is null → the default profile (``llm.background_profile``), the same way and whole:
+  its model, tuning, backups and limits;
+- chat and reading pictures have nothing when null (no model → off).
 
 An AI profile's limits (``max_cost_day`` / ``max_per_hour``) hold for Hiro's jobs as for an app's asks: a resolver
 handed ``limits`` (``services/ai_ask/usage.JobLimits``, from the code that runs the job) passes over a profile at its
@@ -30,7 +29,7 @@ from typing import TYPE_CHECKING, Callable
 from ..credential_store import CredentialStore
 
 from .defaults import ThinkingLevel
-from .jobs import job_preset, job_profile_ref
+from .jobs import job_preset, job_profile_in_use, job_profile_ref
 from .models import WorkspacePreferences
 from .models_ai import AI_PLAN_PROVIDERS, AiProfile, ai_fallback_chain
 
@@ -51,7 +50,7 @@ PROFILE_DEFAULT_MAX_TOKENS = 8192
 
 @dataclass(frozen=True)
 class ResolvedModel:
-    """A resolved chat model + its tuning (from an AI profile, or a job preset when borrowed)."""
+    """A resolved chat model + its tuning (from an AI profile)."""
 
     model_id: str
     temperature: float
@@ -171,30 +170,12 @@ def _resolve_job(
     prefs: WorkspacePreferences,
     job: str,
     store: CredentialStore,
-    seen: tuple[str, ...] = (),
     limits: ProfileLimits | None = None,
 ) -> ResolvedModel | None:
-    preset = job_preset(job)
-    profile_id = job_profile_ref(prefs, job)
-    if profile_id is not None:
-        # A set field that resolves to nothing stays off (no silent borrow from another job).
-        return resolve_profile_model(prefs, profile_id, store, limits)
-    parent = preset.falls_back_to
-    if parent is None or parent in seen:
-        return None
-    borrowed = _resolve_job(prefs, parent, store, (*seen, job), limits)
-    if borrowed is None:
-        return None
-    # The other job's model (and its local context window), with this job's own preset tuning.
-    return ResolvedModel(
-        model_id=borrowed.model_id,
-        temperature=preset.temperature,
-        max_tokens=preset.max_tokens,
-        thinking=preset.thinking,
-        num_ctx=borrowed.num_ctx,
-        profile_id=borrowed.profile_id,
-        profile_name=borrowed.profile_name,
-    )
+    # The profile whole: a job's preset tuning is never mixed with another profile's model. A set field that
+    # resolves to nothing stays off (no silent move to the default profile).
+    profile_id = job_profile_in_use(prefs, job)
+    return resolve_profile_model(prefs, profile_id, store, limits) if profile_id is not None else None
 
 
 def resolve_job_model(
@@ -208,7 +189,7 @@ def resolve_job_model(
 ) -> ResolvedModel | None:
     """The model + tuning one of Hiro's jobs runs with now, or None (module notes)."""
     if job_model_source(prefs, job) is None:  # ValueError for an unknown job
-        return None  # nothing set along the job's chain: no store lookup needed
+        return None  # nothing set for the job: no store lookup needed
     store = _resolve_credential_store(
         workspace_path,
         workspace_id=workspace_id,
@@ -221,15 +202,13 @@ def resolve_job_model(
 
 
 def job_model_source(prefs: WorkspacePreferences, job: str) -> str | None:
-    """The preference path whose AI profile supplies the job's model (the admin's "from" hint):
-    the job's own field, else the field of the job it borrows from; None when nothing is set."""
-    seen: set[str] = set()
-    current: str | None = job
-    while current is not None and current not in seen:
-        seen.add(current)
-        if job_profile_ref(prefs, current) is not None:
-            return job_preset(current).path
-        current = job_preset(current).falls_back_to
+    """The preference path whose AI profile the job runs on (the admin's "from" hint): the job's own field, else the
+    default profile's (``llm.background_profile``) for a background job; None when nothing is set. ValueError for an
+    unknown job."""
+    if job_profile_ref(prefs, job) is not None:
+        return job_preset(job).path
+    if job_profile_in_use(prefs, job) is not None:
+        return job_preset("background").path
     return None
 
 

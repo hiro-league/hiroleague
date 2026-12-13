@@ -1,7 +1,7 @@
 """The reminder agent (Hiro Row 1 - Mind A): the reminder system's own AI. It writes a reminder from Hiro's note,
 tells a new one from one the person already has, and reads a person's reminders again at their next look.
 
-One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, falling back to Hiro's chat profile),
+One AI call each time, the "Reminder agent" job (``reminders.agent_profile``, else the default profile),
 through the AI gate, with structured output. Its prompt is in three editable parts: the shared one
 (``reminders.agent_prompt``), then the case's own (``reminders.note_prompt`` or ``reminders.look_prompt``):
 
@@ -37,6 +37,7 @@ from ...domain.reminders import (
     ReminderRecord,
     utc_to_house,
 )
+from ..ai_ask import structured
 
 log = Logger.get("REMINDERS.AGENT")
 
@@ -156,57 +157,25 @@ def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, lis
     return "\n".join(lines)
 
 
+# Why the reminder agent has no model to run now, in words for a person (``services/ai_ask/structured.py``)
+_NO_MODEL = {
+    structured.NO_AI: "Reminders are off: this workspace has no AI set up.",
+    structured.NO_PROFILE: "Reminders are off: the reminder agent has no AI profile whose provider is set up.",
+    structured.CANT_BUILD: "Reminders are off: the reminder agent's model can't be used.",
+}
+
+
 def _structured_model(workspace_path: Path, schema: type[BaseModel]) -> tuple[Any, str, str]:
     """The job's model, through the AI gate, asked for ``schema`` (blocking: run it off the loop), its id, and the
     words that give the model the answer's form when its mode can't (``""`` otherwise). ReminderAgentError when the
     job has no model to run now."""
-    from ...domain.credential_store import CredentialStore
-    from ...domain.model_factory import structured_output_method, with_structured_output_compat
-    from ...domain.preferences import resolve_job_model
-    from ...domain.workspace import workspace_id_for_path
-    from ...runtime.preferences_runtime import preferences_runtime_for
-    from ..ai_ask import backups
-    from ..ai_ask.usage import JobLimits
-
-    wid = workspace_id_for_path(workspace_path)
-    if wid is None:
-        raise ReminderAgentError("Reminders are off: this workspace has no AI set up.")
-    store = CredentialStore(workspace_path, wid)
-    limits = JobLimits(workspace_path, "reminders")
-    prefs = preferences_runtime_for(workspace_path).current
-    resolved = resolve_job_model(prefs, workspace_path, "reminders", workspace_id=wid, credential_store=store,
-                                 limits=limits)
-    if resolved is None:
-        if limits.stopped:
-            raise ReminderAgentError(f"Reminders wait: the reminder agent's AI limit is used ({limits.words()}).")
-        raise ReminderAgentError("Reminders are off: the reminder agent has no AI profile whose provider is set up.")
     try:
-        # The profile's backups follow its model, each try within its share of the turn's clock (Ground B)
-        tries = backups.job_tries(workspace_path, resolved, "reminders", prefs=prefs, credential_store=store,
-                                  workspace_id=wid)
-    except ValueError as exc:
-        log.warning("⚠️ Reminders: the reminder agent's model can't be built", model=resolved.model_id,
-                    profile=resolved.profile_id, error=str(exc))
-        raise ReminderAgentError("Reminders are off: the reminder agent's model can't be used.") from exc
-    # The answer's form reaches the model with the call, so the prompt doesn't list it; JSON mode (DeepSeek thinking)
-    # never sends it, so it is said in the text there, as the AI ask does (for every try, when one of them needs it)
-    form = ""
-    if any(structured_output_method(t.model) == "json_mode" for t in tries):
-        form = f"\n\nAnswer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
-    model = backups.WithBackups(tries, limited=backups.limits_of(workspace_path, "reminders"),
-                                what="the reminder agent")
-    return model.map(lambda m: with_structured_output_compat(m, schema, include_raw=True)), resolved.model_id, form
-
-
-def _parsed(result: Any, schema: type[Answer]) -> Answer:
-    """The answer out of a structured call's result (``include_raw``: a dict with ``parsed``); ValueError when there
-    is none to read."""
-    parsed = result.get("parsed") if isinstance(result, dict) else result
-    if parsed is None:
-        raise ValueError(f"no structured answer ({type(result.get('parsing_error')).__name__ if isinstance(result, dict) else 'none'})")
-    if isinstance(parsed, schema):
-        return parsed
-    return schema.model_validate(parsed)
+        return structured.job_model(workspace_path, "reminders", schema, what="the reminder agent")
+    except structured.NoJobModel as exc:
+        if exc.why == structured.LIMIT:
+            raise ReminderAgentError(
+                f"Reminders wait: the reminder agent's AI limit is used ({exc.detail}).") from exc
+        raise ReminderAgentError(_NO_MODEL[exc.why]) from exc
 
 
 async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person: str, command: str,
@@ -232,7 +201,7 @@ async def _call(workspace_path: Path, schema: type[Answer], text: str, *, person
         started = time.perf_counter()
         try:
             result = await model.ainvoke([SystemMessage(content=prompt), HumanMessage(content=text + form)])
-            answer = _parsed(result, schema)
+            answer = structured.parsed(result, schema)
         except GateLimitReached as exc:
             # Expected: the agent's profile, and every backup, reached its AI limit (each call is checked)
             log.warning(f"⚠️ Reminders: nothing kept for {person} — the AI limit is used", command=command,

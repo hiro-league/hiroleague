@@ -35,3 +35,6 @@ CHANNEL_PHOTOS_DIR: str = "channel_photos"
 # Character entities (workspace-relative `characters/<id>/`; see Hiro domain/character.py)
 CHARACTERS_DIR: str = "characters"
 DEFAULT_CHARACTER_ID: str = "hiro"
+
+# The skills a house adds (workspace-relative `skills/<id>/skill.md`; see Hiro services/skills/registry.py)
+SKILLS_DIR: str = "skills"

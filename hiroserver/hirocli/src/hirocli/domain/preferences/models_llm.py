@@ -13,7 +13,7 @@ from .defaults import (
 
 class LLMPreferences(BaseModel):
     """Which catalog models to use when the workspace has credentials for them, and the AI profiles
-    of Hiro's chat and reading pictures.
+    of Hiro's chat, of the background jobs that have none of their own (the default profile) and of reading pictures.
 
     Phase 7b step 5: ``default_chat`` + ``default_tuning_profile`` became ``chat_profile`` (one AI
     profile), ``IMAGE_VISION_MODEL`` became ``vision_profile``, and ``default_tts`` moved to voice
@@ -25,10 +25,15 @@ class LLMPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Hiro's chat",
-        description=(
-            "The AI profile Hiro chats with (and the model the other jobs borrow when their own "
-            "profile isn't set). A character's own AI profiles come first."
-        ),
+        description="The AI profile Hiro chats with. A character's own AI profiles come first.",
+    )
+    # The default profile, whole (``jobs.JOB_PRESETS`` "background"): no job borrows chat's profile, whose settings
+    # are higher than most background jobs need.
+    background_profile: str | None = pref_field(
+        ai_profile_ref=True,
+        default=None,
+        title="Default profile",
+        description="Used by every background job that has no profile of its own.",
     )
     vision_profile: str | None = pref_field(
         ai_profile_ref=True,

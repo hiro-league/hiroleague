@@ -1,6 +1,6 @@
 /**
  * Declarative manifest for the General (models) tab (manifest rollout). Replaces `ModelsSection`'s
- * two cards: Default models (Hiro's chat / reading-pictures AI profiles, Hiro's voice profile and the
+ * two cards: Default models (Hiro's chat / default / reading-pictures AI profiles, Hiro's voice profile and the
  * workspace model picks, with inline embedder/reranker downloads) and Modalities (input/output toggle
  * panels). The tab's field order derives from this manifest (`MODELS_FIELD_ORDER`).
  */
@@ -27,7 +27,7 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       id: 'modelsDefault',
       title: 'Default models',
       description:
-        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, and the workspace's other models.",
+        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, what its background jobs use, and the workspace's other models.",
       bodyId: PREFERENCES_SECTION_BODY_IDS.modelsChat,
       collapsible: true,
       // Each picker is its own titled cell so the 2-column grid packs (no half-empty rows).
@@ -38,6 +38,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             // Phase 7b step 5: Hiro's chat, reading pictures and Hiro's voice are profiles (Catalog →
             // Profiles), replacing the default chat / TTS models and the default tuning profile.
             { kind: 'aiProfile', path: 'llm.chat_profile' },
+            // Beside chat: the profile every background job with none of its own runs on.
+            { kind: 'aiProfile', path: 'llm.background_profile' },
             { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
             // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
             { kind: 'number', path: 'llm.stt_max_cost_day' },

@@ -137,18 +137,31 @@ Two slots, by design (revised from an earlier "assembler owns the full system me
   `SystemMessage` unchanged every turn. Stable ⇒ cache-friendly: a volatile system prefix would
   invalidate the whole cached prefix each turn, whereas per-turn context riding in the latest user
   turn keeps `system + history` cacheable.
-- **Per-turn context → merged into the current user turn**, context first / question last, so it sits
+- **Per-turn context → merged into the current user turn**, around the person's message, so it sits
   in the recency zone next to the query. The merge is **ephemeral** (a fresh `HumanMessage` built only
   for the LLM call); the stored turn in `messages` stays clean.
 
 ### Rendered format (what the model sees in the current user turn)
 
+A reply's last message, in this order (`context_assembly.py`, the priorities; the wording is the owner's
+`chat.instructions` and the Mind B design's "Draft prompts"):
+
 ```
-## Instructions                       ← chat.instructions pref (author-controlled markdown)
-- This is a conversation between you (the character) and the user.
-- Use the Knowledge / Memories below as optional background …
+## Objective                          ← chat.instructions pref (author-controlled markdown),
+## Answering                            with {name} filled with the turn's person, and the clock's line
+                                        ("Now (the house's time): …") first under "## Answering" (a text
+                                        with no such heading gets it at its end)
+## Manners
+## Using what you are given
+
+- {one line per offered tool that adds one}
+
+## Last User Message
+
+{the user's actual question}
 
 ## Knowledge retrieved
+
 <source rank="1" doc="Holi's Full Flame Life Story" section="Gap Year" score="0.40">
 **Gap Year**                          ← chunk body, structural markdown NEUTRALIZED
 * **Glow-Ridge Mountains** – …        ← inline bold + bullets kept
@@ -156,9 +169,18 @@ Two slots, by design (revised from an earlier "assembler owns the full system me
 <source rank="2" doc="…" section="…" score="0.30"> … </source>
 
 ## Memories retrieved
-- 2026-05-20 14:03 · score 0.30 · User's name is Andrew
 
-{the user's actual question}          ← appended last (recency)
+### Relevant Facts
+- User's name is Andrew
+
+{the memory search conclusion, the grounding line and the citation line, when a search found something}
+
+## About {name}                       ← the wake prompt's section: one table per group
+
+## Recent events                      ← the wake prompt's section (a Note column says when an event
+                                        weighs heavily and when its outcome isn't known)
+
+## Skills                             ← the skills list as a table
 ```
 
 - **Knowledge** renders from the structured `knowledge_sources` (not the joined string): one
@@ -166,7 +188,8 @@ Two slots, by design (revised from an earlier "assembler owns the full system me
   Each body is passed through **`neutralize_structural_markdown`** — ATX/setext headers → `**bold**`,
   thematic breaks (`---`/`***`/`___`) removed, inline emphasis + lists kept — so a chunk's own headers
   cannot read as new prompt sections, and the tag prevents bodies from bleeding into each other.
-- **Memory** renders `- {date} · score {s} · {text}` (date/score read defensively from the mem0 hit).
+- **Memory** renders through the memory library's `format_recall_context`: facts, entities and messages by kind,
+  with their validity.
 - **Instructions** are always present (general answering guidance, broader than knowledge); Knowledge
   and Memories sections are always present too, showing `(none for this message)` when empty.
 - **`chat` preferences** (top-level): `chat.instructions` (markdown, editable), `chat.cite_sources`

@@ -1,0 +1,198 @@
+"""The wake's own prompt (Hiro Row 1 - Mind B, phase 12): its sections, pure.
+
+- The system message is the character's text, then "## Reaching out" when the character has such a text.
+- The instruction is the owner's setting with the person's name and the answer's form filled in; the form is built
+  from the decision's model, its seven fields in order.
+- About and Recent events are tables, with who spoke of each thing; a voice that never did reads "not yet".
+- The status says now, the last message, the house's limits with today's counts (a limit that is off is left out),
+  and the conversations Hiro started lately.
+- The history is a transcript: each message with its day and time and who wrote it.
+- The sections come in one order: the instruction, Recent events, Skills, the status, the history, then About.
+- The reply still says "In a reply, {name} leads." in its own block, word for word as before.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+from hiro_commons.timestamps import dated_datetime
+
+from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
+from hirocli.domain.said import SAID_KEY, STARTED
+from hirocli.runtime.agent_graph import chat_history
+from hirocli.runtime.agent_graph.context_assembly import SkillRow
+from hirocli.runtime.agent_graph.nodes.initiation import Decision
+from hirocli.runtime.agent_graph.wake_prompt import (
+    HouseLimits,
+    LastMessage,
+    Start,
+    about_section,
+    block,
+    history_section,
+    instruction,
+    recent_events_section,
+    skills_section,
+    status_section,
+    wake_system,
+)
+from hirocli.services.ai_ask.structured import fields_form
+
+TODAY = date(2026, 12, 18)
+NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
+
+
+def test_the_system_message_is_the_characters_text_then_how_it_reaches_out() -> None:
+    assert wake_system("You are Hiro.", "Write first like a friend.") == (
+        "You are Hiro.\n\n## Reaching out\nWrite first like a friend.")
+    assert wake_system("You are Hiro.", "  ") == "You are Hiro."
+
+
+def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
+    form = fields_form(Decision)
+    text = instruction("## Answer\n\nWrite to {name}.\n\n{answer_form}", "Sherif", form)
+    assert text.startswith("## Answer\n\nWrite to Sherif.\n\n{\n")
+    assert "Whether to write to Sherif now" in text and "{name}" not in text
+    # An owner's text with no place for the form still gets it, at its end: without it the answer can't be read
+    assert instruction("Write to {name}.", "", form).startswith("Write to the person.\n\n{\n")
+
+
+def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions() -> None:
+    assert fields_form(Decision).splitlines() == [
+        "{",
+        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, skill, why_now and '
+        'worth_hours. False: fill silence_reason only",',
+        '  "message":        "string: The one message, as you would text it",',
+        '  "intent":         "string: Where you are going with it, in a few words (\\"how the exam went\\", \\"just '
+        'saying hi\\"); you read it again when {name} answers",',
+        '  "skill":          "string: The name of the skill the message comes from, as \\"Skills\\" lists it; empty '
+        'when it comes from no skill",',
+        '  "why_now":        "string: Why this moment, in a few words",',
+        '  "worth_hours":    "number: For how many hours it is still worth sending if it has to wait: a few for a '
+        '\\"good morning\\", a day or two for asking how an exam went",',
+        '  "silence_reason": "string: Why you stay quiet, in a few words"',
+        "}",
+    ]
+
+
+def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:
+    wife = Fact(id=1, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
+                hiro_first="2026-12-13", hiro_last="2026-12-13", hiro_days=1)
+    son = Fact(id=2, fact="Son | Youssef, 13")
+    text = about_section("Sherif", [Group(id=1, name="Work"), Group(id=2, name="Family", facts=[wife, son])], TODAY)
+    assert text == (
+        "## About Sherif\n\n"
+        "What you know about Sherif, from what Sherif told you, grouped by subject. Use it the way a friend would, "
+        "without listing it back.\n\n"
+        "### Family\n\n"
+        "| Fact | Sherif spoke of it | You spoke of it |\n|---|---|---|\n"
+        "| Wife is Dina | 2 days, last Dec 17 | 1 day (Dec 13) |\n"
+        "| Son \\| Youssef, 13 | not yet | not yet |"
+    )
+    assert about_section("Sherif", [Group(id=1, name="Work")], TODAY) is None
+
+
+def test_recent_events_are_a_table_in_the_order_handed_in() -> None:
+    gift = Item(id=1, kind="coming", what="Dina's birthday; no gift yet", own_date="2026-12-20",
+                said_on="2026-12-13", last_spoken_of="2026-12-13", person_days=1, hiro_first="2026-12-13",
+                hiro_last="2026-12-17", hiro_days=4)
+    tired = Item(id=2, kind="going_on", what="Sleeps badly")
+    assert recent_events_section("Sherif", [gift, tired], TODAY) == (
+        "## Recent events\n\n"
+        "What Sherif has going on these days: things that fade once they are over (an exam, a trip, a worry). The "
+        "last spoken of comes first.\n\n"
+        "| Event | Kind | Its day | Note | Sherif spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n"
+        "| Dina's birthday; no gift yet | coming | Sunday, December 20 (in 2 days) |  | 1 day (Dec 13) | 4 days, last "
+        "Dec 17 |\n"
+        "| Sleeps badly | going on |  |  | not yet | not yet |"
+    )
+    assert recent_events_section("Sherif", [], TODAY) is None
+
+
+def test_an_events_note_says_that_it_weighs_heavily_and_that_its_outcome_isnt_known() -> None:
+    """The marks a reply's line had, as a column (Mind B, phase 16): one, the other, both joined by a comma, or an
+    empty cell. A wake's table and a reply's are the same one."""
+    results = Item(id=1, kind="coming", what="Blood test results", weight="major", own_date="2026-12-20")
+    dinner = Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-17",
+                  state=OUTCOME_NOT_KNOWN)
+    surgery = Item(id=3, kind="happened", what="His father's surgery", weight="major", own_date="2026-12-17",
+                   state=OUTCOME_NOT_KNOWN)
+    cold = Item(id=4, kind="going_on", what="A cold", weight="minor")
+    section = recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY)
+    assert section is not None
+    rows = [line.split(" | ") for line in section.splitlines() if line.startswith("| ") and "Event" not in line]
+    assert [(row[0].removeprefix("| "), row[3]) for row in rows] == [
+        ("Blood test results", "weighs heavily"), ("Dinner at Sara's parents", "outcome not known"),
+        ("His father's surgery", "weighs heavily, outcome not known"), ("A cold", "")]
+
+
+def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
+    row = SkillRow(name="About you", when="you want to know the person better", status="Nothing asked is waiting.",
+                   last_used="Dec 4, in a conversation you started")
+    assert skills_section("Sherif", [row]) == (
+        "## Skills\n\n"
+        "This is a list of skills to help you initiate a conversation. Read the one skill you will use with "
+        "`skill_read`, once, before you write a message: its text then stays with you.\n\n"
+        "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n"
+        "| About you | you want to know the person better | Nothing asked is waiting. | Dec 4, in a conversation you "
+        "started |"
+    )
+    assert skills_section("Sherif", []) is None
+
+
+def test_the_sections_come_in_one_order_with_about_last() -> None:
+    sources = ("about", "history", "skills", "instruction", "status", "recent_events")
+    blocks = [block(source, "x") for source in sources]
+    assert [b.source for b in sorted(blocks, key=lambda b: b.priority)] == [  # type: ignore[union-attr]
+        "instruction", "recent_events", "skills", "status", "history", "about"]
+    assert block("about", None) is None and block("about", "") is None
+
+
+def test_the_status_says_now_the_last_message_the_limits_and_the_starts() -> None:
+    sent = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+    text = status_section(
+        "Sherif", now=NOW, last=LastMessage(by_person=True, at=sent),
+        limits=HouseLimits(gap_hours=3, most_per_day=2, most_unanswered=1, started_today=1, unanswered_today=0),
+        starts=[Start(sent, "How did the exam go?", "the exam", answered=True, skill="About you")])
+    assert text.startswith("## Conversation status\n\nWhere the conversation with Sherif stands now.\n\n- **Now:** ")
+    assert f"- **Last message:** written by Sherif, on {dated_datetime(sent)} (6 hours ago)" in text
+    assert ("- **The house's limits on the conversations you start:** 3 hours or more between two of them; 2 a day at "
+            "most (1 so far today); 1 left unanswered in a day at most (0 so far today)") in text
+    assert text.endswith(
+        "Conversations you started lately:\n\n"
+        "| When | Message | Where you were going | Skill | Answered |\n|---|---|---|---|---|\n"
+        f"| {dated_datetime(sent)} | How did the exam go? | the exam | About you | yes |")
+    # A limit that is off says nothing; with none on, no line; no start, no table; no message, no line
+    bare = status_section("Sherif", now=NOW, last=None, limits=HouseLimits(gap_hours=1), starts=[])
+    assert "1 hour or more between two of them\n" not in bare and bare.endswith("1 hour or more between two of them")
+    assert "Last message" not in bare and "Conversations you started" not in bare
+    assert "limits" not in status_section("Sherif", now=NOW, last=None, limits=HouseLimits(), starts=[])
+
+
+def test_the_history_is_a_transcript_with_times_and_who_wrote_each_message() -> None:
+    rows = [
+        {"external_id": "s1", "sender_type": "agent", "body": "How was the dinner?", "created_at": "2026-12-17T18:00:00Z",
+         "metadata": {SAID_KEY: {"kind": STARTED.name, "stamp": {"intent": "the dinner"}}}},
+        {"external_id": "u1", "sender_type": "user", "body": "Lovely", "created_at": "2026-12-17T18:30:00Z",
+         "metadata": {"pictures": ["a cake"]}},
+        {"external_id": "a1", "sender_type": "agent", "body": "Glad!", "created_at": "2026-12-17T18:31:00Z",
+         "metadata": {"in_reply_to": "u1"}},
+    ]
+    lines = chat_history.transcript(rows, "Sherif")
+    at = [dated_datetime(datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))) for r in rows]
+    assert lines == [
+        f"- {at[0]} · you: [I started this — to: the dinner] How was the dinner?",
+        f"- {at[1]} · Sherif: Lovely\n  [A picture: a cake]",
+        f"- {at[2]} · you: Glad!",
+    ]
+    assert history_section("Sherif", lines).startswith(  # type: ignore[union-attr]
+        "## Conversation history\n\nThe last messages between Sherif and you, oldest first, each with its day and "
+        "time. Read them to see how the conversation ended.\n\n- ")
+    assert history_section("Sherif", []) is None
+
+
+def test_each_voices_days_read_as_a_cell() -> None:
+    fact = Fact(id=1, fact="x", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
+                hiro_first="2026-12-13", hiro_last="2026-12-13", hiro_days=1)
+    assert spoken_days(fact, PERSON, TODAY) == "2 days, last Dec 17"
+    assert spoken_days(fact, CHARACTER, TODAY) == "1 day (Dec 13)"
+    assert spoken_days(Fact(id=2, fact="y"), PERSON, TODAY) == ""

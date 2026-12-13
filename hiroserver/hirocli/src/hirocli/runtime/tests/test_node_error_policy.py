@@ -19,6 +19,7 @@ from hiro_memory.knowledge.agent.retrieval_nodes import KnowledgeRetrievalNodes
 from hiro_memory.ledger import ON_ERROR_VALUES, graph_logged, graph_logged_spec
 from hiro_memory.ledger.node_group import LedgerNodeGroup
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes
+from hirocli.runtime.agent_graph.nodes.initiation import InitiationNodes
 from hirocli.runtime.agent_graph.nodes.knowledge import KnowledgeFanoutNodes
 from hirocli.runtime.agent_graph.nodes.llm import LLMNodes
 from hirocli.runtime.agent_graph.nodes.media import MediaNodes
@@ -35,6 +36,7 @@ EXPECTED_POLICY: dict[type[LedgerNodeGroup], dict[str, str]] = {
     KnowledgeFanoutNodes: {"knowledge_retrieve": "degrade"},
     LLMNodes: {"call_model": "raise", "last_answer": "raise", "tools": "degrade"},
     TTSNodes: {"tts": "degrade", "finalize": "raise"},
+    InitiationNodes: {"wake_in": "raise", "decide": "raise"},
     KnowledgeRetrievalNodes: {
         "rewrite_query": "degrade",
         "graph_expand": "degrade",

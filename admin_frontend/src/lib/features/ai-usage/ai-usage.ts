@@ -8,6 +8,8 @@
  * Ported from HomeHiro's `features/logs/usage/usage.ts`; times follow the 12-hour, say-the-day rule.
  */
 
+import { daysIn, midnight, type DaySpan } from '$lib/format/day-span';
+
 export type Billing = 'api' | 'plan' | 'local';
 export type Result = 'ok' | 'fell back' | 'failed';
 
@@ -98,21 +100,12 @@ export const METRICS: { value: Metric; label: string }[] = [
   { value: 'time', label: 'Time' }
 ];
 
-export interface Span {
-  from: number; // a midnight
-  to: number; // the midnight after the last day
-}
+export type Span = DaySpan;
 export interface Range extends Span {
   step: Step;
 }
 
 export const HOUR = 3_600_000;
-const DAY = 86_400_000;
-export const midnight = (t: number, days = 0) => {
-  const d = new Date(t);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
-};
-export const daysIn = (s: Span) => Math.round((s.to - s.from) / DAY);
 
 export function spanOf(period: Period, now: number): Span {
   const today = midnight(now);
@@ -180,10 +173,6 @@ export function dayLabel(t: number, now: number): string {
   if (m === midnight(now)) return 'Today';
   if (m === midnight(now, -1)) return 'Yesterday';
   return `${WEEKDAY[new Date(t).getDay()]}, ${shortDate(t, now)}`;
-}
-export function spanLabel(s: Span, now: number): string {
-  if (daysIn(s) === 1) return dayLabel(s.from, now);
-  return `${shortDate(s.from, now)} – ${shortDate(midnight(s.to, -1), now)}`;
 }
 
 // ── Sums ────────────────────────────────────────────────────────────────────────────────────────

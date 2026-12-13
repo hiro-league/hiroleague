@@ -1,7 +1,8 @@
 """Context assembly — render per-turn context blocks into one ephemeral context string.
 
 The single place that converts *(a list of context blocks)* into the per-turn context text that
-``call_model`` injects into the current user turn (context first, question last). Persona is NOT
+``call_model`` injects into the current user turn, around the person's message (a reply's order is below, at the
+priorities). Persona is NOT
 assembled here — it stays a stable system message (cache-friendly). Sources stay decoupled from
 the prompt: each contributes a :class:`ContextBlock`; the assembler owns ordering, (future) token
 budget, and rendering. The output is ephemeral and never enters the durable ``messages`` history.
@@ -19,23 +20,32 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import date, datetime
 from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
-# Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
-# the citation instruction trails last (it refers back to the knowledge it annotates).
-_PRIORITY_NOW = 15
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
+
+# A reply's sections, in their order (lower first; Michel's, Mind B phases 15 and 16): the instructions, with the
+# clock's line first under their "## Answering", and the offered tools' lines; the person's message
+# (``LAST_MESSAGE_AT``: ``call_model`` puts it there); what this message's searches found, with the lines that tell
+# how to use it; then what Hiro knows about the person, their recent events and the skills.
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
+# Where the person's message sits: the sections before it and those after it are assembled apart (``around_message``)
+LAST_MESSAGE_AT = 15
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
 # before the citation instruction — so the persona reads facts → conclusion → how-to-use.
 _PRIORITY_SEARCH_CONCLUSION = 35
 _PRIORITY_MEMORY_GROUNDING = 40
-_PRIORITY_CITATION = 90
+_PRIORITY_CITATION = 45
+# Mind B: the sections a reply shares with a wake's prompt, by their source (``shared_block``)
+_SHARED_PRIORITIES = {"about_you": 50, "recent_events": 60}
+_PRIORITY_SKILLS = 70
 
 _KNOWLEDGE_HEADING = "## Knowledge retrieved"
 _MEMORY_HEADING = "## Memories retrieved"
@@ -49,6 +59,22 @@ _MEMORY_GROUNDING_INSTRUCTION = (
     "instead of guessing. The conclusion is a hint; keep your own voice."
 )
 _EMPTY_SECTION = "(none for this message)"
+_SKILLS_HEADING = "## Skills"
+# The reply's opening line; a wake's prompt has its own over the same table (``skills_table``)
+_SKILLS_INTRO = (
+    "This is a list of skills to help you in the conversation with {name}. Read a skill with `skill_read` before you "
+    "use it: it stays with you for the rest of the conversation."
+)
+_SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
+# Where the owner's instructions name the turn's person
+NAME = "{name}"
+# The instructions' section the clock's line opens (Michel's, Mind B phase 16)
+_ANSWERING = "## Answering"
+# The character's own voice, as a turn reads it
+YOU = "you"
+# How a turn names its person when it wasn't given their name
+THE_PERSON = "the person"
+KIND_WORDS = {"happened": "happened", "coming": "coming", "going_on": "going on"}
 _CITATION_INSTRUCTION = (
     "When you use the knowledge above, cite the sources inline as [n], matching their rank."
 )
@@ -128,16 +154,37 @@ class ContextAssembler:
             body = (block.body or "").strip()
             if not body:
                 continue
-            parts.append(f"{block.heading}\n{body}" if block.heading else body)
+            parts.append(f"{block.heading}\n\n{body}" if block.heading else body)
         return "\n\n".join(parts)
+
+    def around_message(self, *, blocks: list[ContextBlock]) -> tuple[str, str]:
+        """A reply's context in two texts: the sections before the person's message, and those after it
+        (:data:`LAST_MESSAGE_AT`)."""
+        return (self.assemble(blocks=[b for b in blocks if b.priority < LAST_MESSAGE_AT]),
+                self.assemble(blocks=[b for b in blocks if b.priority > LAST_MESSAGE_AT]))
 
 
 # --- Block builders (pure; each reads one scratch slot → ContextBlock) -------------------------
 
 
-def instructions_block(instructions: str) -> ContextBlock | None:
-    """General answering instructions (author-controlled Markdown, including its own header)."""
-    text = (instructions or "").strip()
+def with_clock(instructions: str, clock: str) -> str:
+    """The instructions with the clock's line as the first line under their "## Answering" heading. An owner's text
+    with no such heading gets the line at its end, and no text at all is the line alone: every reply reads the
+    time. Pure."""
+    if not clock:
+        return instructions
+    lines = instructions.splitlines()
+    at = next((index for index, line in enumerate(lines) if line.strip() == _ANSWERING), None)
+    if at is None:
+        return "\n\n".join(part for part in (instructions, clock) if part)
+    rest = "\n".join(lines[at + 1:]).strip("\n")
+    return "\n\n".join(part for part in ("\n".join(lines[:at + 1]), clock, rest) if part)
+
+
+def instructions_block(instructions: str, name: str = "", clock: str = "") -> ContextBlock | None:
+    """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
+    person named where the text says ``{name}`` and the clock's line (:func:`now_line`) under "## Answering"."""
+    text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
     if not text:
         return None
     return ContextBlock(
@@ -153,6 +200,47 @@ def tools_block(lines: list[str]) -> ContextBlock | None:
     return ContextBlock(
         source="tools", heading="", body="\n".join(f"- {line}" for line in lines), priority=_PRIORITY_TOOLS
     )
+
+
+@dataclass(frozen=True)
+class SkillRow:
+    """One skill as the skills list shows it: its name, when it applies, its status for the person, its last use."""
+
+    name: str
+    when: str
+    status: str
+    last_used: str
+
+
+def cell(text: str) -> str:
+    """A table cell: one line, and no "|" that would end it early."""
+    return " ".join(str(text or "").split()).replace("|", "\\|")
+
+
+def skills_table(rows: Sequence[SkillRow]) -> str:
+    """The skills list as a table, with its column names and no heading or opening line: a reply's turn and a
+    wake's prompt each put their own above it. "" with no skill. Pure."""
+    if not rows:
+        return ""
+    lines = [f"| {cell(r.name)} | {cell(r.when)} | {cell(r.status)} | {cell(r.last_used)} |" for r in rows]
+    return "\n".join([_SKILLS_TABLE_HEAD, *lines])
+
+
+def skills_block(name: str, rows: Sequence[SkillRow]) -> ContextBlock | None:
+    """The skills list a reply's turn shows (Mind B): one row per skill, with its status for this person and its
+    last use with them; None with no skill."""
+    if not rows:
+        return None
+    body = "\n\n".join([_SKILLS_INTRO.format(name=name or THE_PERSON), skills_table(rows)])
+    return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
+
+
+def shared_block(source: str, text: str | None) -> ContextBlock | None:
+    """A section a reply shares with a wake's prompt (``wake_prompt.py``: About the person, their recent events),
+    whole with its heading, placed in the reply's order; None with no text."""
+    if not text:
+        return None
+    return ContextBlock(source=source, heading="", body=text, priority=_SHARED_PRIORITIES[source])
 
 
 def knowledge_block(sources: list[Any]) -> ContextBlock:
@@ -195,12 +283,64 @@ def memory_block(
     )
 
 
-def now_block(now: datetime) -> ContextBlock:
+def fact_line(fact: Fact, name: str, today: date) -> str:
+    """One fact as a turn's record reads it: its words, then who spoke of it, in the short form. Pure."""
+    spoken = spoken_words(fact, person=name or THE_PERSON, character=YOU, today=today, short=True)
+    return f"- {fact.fact}" + (f" ({spoken})" if spoken else "")
+
+
+def day_words(day: str, today: date) -> str:
+    """A stored day (YYYY-MM-DD) as a person reads it, with how far it is from today: "Tuesday, December 8 (in 2
+    days)". Code counts the days, so the model doesn't."""
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        return day
+    words = f"{when.strftime('%A, %B')} {when.day}" + ("" if when.year == today.year else f", {when.year}")
+    apart = (when - today).days
+    near = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(apart)
+    return f"{words} ({near or (f'in {apart} days' if apart > 0 else f'{-apart} days ago')})"
+
+
+def item_line(item: Item, name: str, today: date) -> str:
+    """One item as a turn's record reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
+    its outcome isn't known when its day has passed, then its words; under it, who spoke of it. Pure."""
+    parts = [KIND_WORDS.get(item.kind, item.kind)]
+    if item.own_date:
+        parts.append(day_words(item.own_date, today))
+    if item.weight == "major":
+        parts.append("weighs heavily")
+    if item.state == OUTCOME_NOT_KNOWN:
+        parts.append("outcome not known")
+    spoken = spoken_words(item, person=name or THE_PERSON, character=YOU, today=today)
+    return f"- {' · '.join(parts)}: {item.what}" + (f"\n    {spoken}" if spoken else "")
+
+
+def ago(then: datetime, now: datetime) -> str:
+    """How long ago ``then`` was, in the largest whole unit: minutes, hours, then days."""
+    minutes = max(0, int((now - then).total_seconds() // 60))
+    if minutes < 1:
+        return "less than a minute ago"
+    for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
+        if minutes >= size:
+            count = minutes // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    return ""
+
+
+def now_line(now: datetime, last_talked: datetime | None = None) -> str:
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
-    a reminder asked for "in 3 minutes" at 4 AM."""
+    a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
+    Mind B) it also says how long ago they last talked. A reply reads it in its instructions
+    (:func:`with_clock`)."""
+    talked = f" You last talked {ago(last_talked, now)}." if last_talked is not None else ""
+    return f"Now (the house's time): {now_words(now)}.{talked}"
+
+
+def now_words(now: datetime) -> str:
+    """The house's day and time as a turn reads it: "Thursday, November 19, 2026, 11:30 AM". Pure."""
     hour = now.strftime("%I").lstrip("0") or "12"
-    words = f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
-    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {words}.", priority=_PRIORITY_NOW)
+    return f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
 
 
 def search_conclusion_block(draft: str | None) -> ContextBlock | None:

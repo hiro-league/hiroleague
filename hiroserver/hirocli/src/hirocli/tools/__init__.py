@@ -141,10 +141,20 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderFindTool": ".reminders",
     "ReminderListTool": ".reminders",
     "ReminderEditTool": ".reminders",
+    # skills (Hiro Row 1 - Mind B)
+    "SkillReadTool": ".skills",
     # the Events page's reads (Hiro Row 1 - Mind A)
     "MindEventsTool": ".mind_events",
     "MindHeldTool": ".mind_events",
     "MindLooksTool": ".mind_events",
+    "MindWakesTool": ".mind_events",
+    "MindExtractionRunsTool": ".mind_events",
+    "MindNoteTool": ".mind_events",
+    "PersonMemoryPeopleTool": ".person_memory",
+    "PersonMemoryListTool": ".person_memory",
+    "PersonMemoryCorrectTool": ".person_memory",
+    "PersonMemoryRemoveTool": ".person_memory",
+    "PersonMemorySkillsTool": ".person_memory",
     # the Background work page (Ground B phase 10)
     "JobsTool": ".jobs",
     "JobRunAgainTool": ".jobs",
@@ -354,7 +364,22 @@ def all_tools() -> list[Tool]:
         ReminderFindTool,
         ReminderListTool,
     )
-    from .mind_events import MindEventsTool, MindHeldTool, MindLooksTool
+    from .mind_events import (
+        MindEventsTool,
+        MindExtractionRunsTool,
+        MindHeldTool,
+        MindLooksTool,
+        MindNoteTool,
+        MindWakesTool,
+    )
+    from .person_memory import (
+        PersonMemoryCorrectTool,
+        PersonMemoryListTool,
+        PersonMemoryPeopleTool,
+        PersonMemoryRemoveTool,
+        PersonMemorySkillsTool,
+    )
+    from .skills import SkillReadTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .people import (
@@ -518,9 +543,18 @@ def all_tools() -> list[Tool]:
         ReminderFindTool(),
         ReminderListTool(),
         ReminderEditTool(),
+        SkillReadTool(),
         MindEventsTool(),
         MindHeldTool(),
         MindLooksTool(),
+        MindWakesTool(),
+        MindExtractionRunsTool(),
+        MindNoteTool(),
+        PersonMemoryPeopleTool(),
+        PersonMemoryListTool(),
+        PersonMemoryCorrectTool(),
+        PersonMemoryRemoveTool(),
+        PersonMemorySkillsTool(),
         JobsTool(),
         JobRunAgainTool(),
         JobClearTool(),
@@ -693,6 +727,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .extension_state import ExtensionStateTool  # noqa: F401
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
+    from .skills import SkillReadTool  # noqa: F401
     from .reminders import (  # noqa: F401
         ReminderKeepTool,
         ReminderEditTool,

@@ -71,12 +71,12 @@ describe('preferences search index', () => {
 
   it('orders fields within a card by markup order, not schema order', () => {
     const index = buildPrefSearchIndex(PREFERENCES_FIELD_SCHEMA);
-    // "profile" hits the three profile fields of "Default models": Hiro's voice (`voice.*`, defined
+    // "profile" hits the four profile fields of "Default models": Hiro's voice (`voice.*`, defined
     // in another schema subtree) renders after reading pictures, in manifest order, not schema order.
     const general = filterPrefSearch(index, 'profile')
       .filter((e) => e.section === 'Default models')
       .map((e) => e.path);
-    expect(general).toEqual(['llm.chat_profile', 'llm.vision_profile', 'voice.hiro_profile']);
+    expect(general).toEqual(['llm.chat_profile', 'llm.background_profile', 'llm.vision_profile', 'voice.hiro_profile']);
   });
 
   it('returns nothing for a blank query', () => {

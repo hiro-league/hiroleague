@@ -137,8 +137,8 @@ def test_a_graph_call_is_counted_under_the_profile_its_job_resolved_to(tmp_path,
     # A fallback on the same model as its first profile: the fallback pays once the first is at its limit (a lookup by
     # model name filed it under the first, which the gate then refused)
     prefs = _with_profiles({**PROFILES, "spare": {**PROFILES["spare"], "model": "openai:gpt-test"}},
-                           graph__extraction_profile="main")
-    assert job_profile_chain(prefs, "graph_small") == ["main", "spare"]  # the small steps borrow extraction's chain
+                           graph__extraction_profile="main", llm__background_profile="main")
+    assert job_profile_chain(prefs, "graph_small") == ["main", "spare"]  # the small steps run on the default profile
     monkeypatch.setattr(
         "hirocli.runtime.preferences_runtime.preferences_runtime_for",
         lambda wp: type("R", (), {"current": prefs})(),
@@ -163,7 +163,7 @@ def test_the_graph_checks_its_limit_on_each_call(tmp_path, monkeypatch) -> None:
     from hirocli.services.knowledge.graph_factory import GraphLimitReached, _limited_spec_source, graph_limit_words
 
     _workspace(tmp_path, monkeypatch)
-    current = {"prefs": _with_profiles(PROFILES, graph__extraction_profile="main")}
+    current = {"prefs": _with_profiles(PROFILES, graph__extraction_profile="main", llm__background_profile="main")}
     monkeypatch.setattr(
         "hirocli.runtime.preferences_runtime.preferences_runtime_for",
         lambda wp: type("R", (), {"current": current["prefs"]})(),
@@ -176,7 +176,7 @@ def test_the_graph_checks_its_limit_on_each_call(tmp_path, monkeypatch) -> None:
     assert spec_for(ModelSize.medium).model_id == "openai:gpt-other"  # passed over for its fallback
     _spent(tmp_path, "spare", 5.0)
     with pytest.raises(GraphLimitReached, match=r"Main: its \$1 for today is used"):
-        spec_for(ModelSize.small)  # the small steps borrow the extraction job's chain
+        spec_for(ModelSize.small)  # the small steps run on the default profile, here the same chain
     assert "Spare" in (graph_limit_words(tmp_path) or "")
 
     # Nothing set any more (another reason than a limit): the call runs on the model the service was built with.

@@ -75,7 +75,7 @@ def create_memory_service(
         # Every fresh install is here until its AI key is added (memory is on as shipped): nothing went wrong, so it
         # is said at INFO. Fix: as a warning it was a problem in the logs of every new install (`hiro logs problems`).
         log.info(
-            "Memory is off — no AI model can run it yet: add an AI key, or pick Hiro's chat profile "
+            "Memory is off — no AI model can run it yet: add an AI key, or pick the default profile "
             "(Providers/Models → Profiles → Uses)",
             reason="no_extraction_model",
         )

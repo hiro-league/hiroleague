@@ -48,6 +48,14 @@ class PreferencesView:
     def chat_instructions(self) -> str:
         return str(getattr(getattr(self.current, "chat", None), "instructions", "") or "")
 
+    def quiet_gap(self):
+        """The silence after which a conversation has gone quiet (memory's new-session gap,
+        ``memory.extraction.session_gap_minutes``): the skills a conversation loaded end with it (Mind B)."""
+        from datetime import timedelta
+
+        extraction = getattr(getattr(self.current, "memory", None), "extraction", None)
+        return timedelta(minutes=int(getattr(extraction, "session_gap_minutes", 120) or 120))
+
     def memory(self):
         """The memory prefs sub-object (or None) — replaces getattr(...current..., 'memory')."""
         return getattr(self.current, "memory", None)

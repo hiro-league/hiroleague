@@ -187,7 +187,7 @@ def test_load_preferences_missing_file_persists_defaults(tmp_path: Path) -> None
     assert not preferences_file(ws).exists()
     prefs = load_preferences(ws)
     assert preferences_file(ws).is_file()
-    assert prefs.version == 7
+    assert prefs.version == 8
     assert prefs.media.input.voice is True
     assert prefs.chat.max_messages == 6
 
@@ -431,43 +431,54 @@ def test_resolve_job_model_set_but_unavailable_stays_off(tmp_path: Path, monkeyp
     assert resolve_job_model(prefs, tmp_path, "knowledge") is None
 
 
-def test_resolve_job_model_null_field_borrows_with_its_own_preset(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_empty_job_runs_on_the_default_profile_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Michel: a job takes a whole profile, never another's model with its own tuning from the code. An empty
+    # background job runs on the default profile (llm.background_profile); chat's is never borrowed.
     _fixture_workspace(tmp_path, monkeypatch)
     _patch_catalog(tmp_path, monkeypatch)
     _key(tmp_path)
-    prefs = _with_profiles(
-        {
-            "chat": {"label": "Chat", "model": "openai:gpt-test", "temperature": 0.9},
-            "kb": {"label": "KB", "model": "openai:gpt-other"},
-            "ex": {"label": "Ex", "model": "openai:gpt-other"},
-            "ans": {"label": "Ans", "model": "openai:gpt-other"},
-        },
-        llm__chat_profile="chat",
-    )
-    # knowledge (null) → the chat job's model, with the knowledge preset tuning.
+    profiles = {
+        "chat": {"label": "Chat", "model": "openai:gpt-test", "temperature": 0.9},
+        "bg": {"label": "Default", "model": "openai:gpt-other", "temperature": 0.0, "max_tokens": 4096,
+               "thinking": "off", "fallback": "chat"},
+        "kb": {"label": "KB", "model": "openai:gpt-other", "temperature": 0.2},
+    }
+    prefs = _with_profiles(profiles, llm__chat_profile="chat", llm__background_profile="bg")
+    for job in ("memory", "knowledge", "rewrite", "graph_extraction", "graph_small", "reminders",
+                "memory_extraction", "initiation"):
+        r = resolve_job_model(prefs, tmp_path, job)
+        assert r is not None, job
+        assert (r.model_id, r.temperature, r.max_tokens, r.thinking, r.profile_id) == (
+            "openai:gpt-other", 0.0, 4096, "off", "bg"), job
+        assert job_model_source(prefs, job) == "llm.background_profile"
+    # Its own field wins, whole; the default profile is never mixed in.
+    prefs = _with_profiles(profiles, llm__chat_profile="chat", llm__background_profile="bg",
+                           knowledge__answering__profile="kb")
     r = resolve_job_model(prefs, tmp_path, "knowledge")
-    assert r is not None
-    assert (r.model_id, r.temperature, r.max_tokens, r.profile_id) == ("openai:gpt-test", 0.2, 1600, "chat")
-    assert job_model_source(prefs, "knowledge") == "llm.chat_profile"
-    # rewrite (null) → knowledge (null) → chat, with the rewrite preset (thinking off).
-    r = resolve_job_model(prefs, tmp_path, "rewrite")
-    assert r is not None and (r.model_id, r.thinking, r.max_tokens) == ("openai:gpt-test", "off", 1024)
-    # vision falls back to nothing.
-    assert resolve_job_model(prefs, tmp_path, "vision") is None
-    assert job_model_source(prefs, "vision") is None
+    assert r is not None and (r.profile_id, r.temperature, r.max_tokens) == ("kb", 0.2, 8192)
+    assert job_model_source(prefs, "knowledge") == "knowledge.answering.profile"
+    assert resolve_job_model(prefs, tmp_path, "rewrite").profile_id == "bg"  # no longer knowledge's
 
-    prefs = _with_profiles(
-        prefs.model_dump(mode="json")["ai"]["profiles"],
-        llm__chat_profile="chat",
-        knowledge__answering__profile="kb",
-        graph__extraction_profile="ex",
-    )
-    assert resolve_job_model(prefs, tmp_path, "rewrite").model_id == "openai:gpt-other"
-    assert job_model_source(prefs, "rewrite") == "knowledge.answering.profile"
-    small = resolve_job_model(prefs, tmp_path, "graph_small")
-    assert (small.model_id, small.profile_id, small.max_tokens) == ("openai:gpt-other", "ex", 2048)
+
+def test_reading_pictures_and_chat_stay_off_when_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reading pictures needs a model that reads them: empty is off, not the default profile. Chat has nothing either.
+    _fixture_workspace(tmp_path, monkeypatch)
+    _patch_catalog(tmp_path, monkeypatch)
+    _key(tmp_path)
+    prefs = _with_profiles({"bg": {"label": "Default", "model": "openai:gpt-other"}}, llm__background_profile="bg")
+    for job in ("vision", "chat"):
+        assert resolve_job_model(prefs, tmp_path, job) is None
+        assert job_model_source(prefs, job) is None
+
+
+def test_with_no_default_profile_an_empty_job_is_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Chat's profile is never borrowed: with no default profile picked, an empty background job doesn't run.
+    _fixture_workspace(tmp_path, monkeypatch)
+    _patch_catalog(tmp_path, monkeypatch)
+    _key(tmp_path)
+    prefs = _with_profiles({"chat": {"label": "Chat", "model": "openai:gpt-test"}}, llm__chat_profile="chat")
+    assert resolve_job_model(prefs, tmp_path, "reminders") is None
+    assert job_model_source(prefs, "reminders") is None
 
 
 def test_job_field_refuses_unknown_or_plan_profiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,6 +14,9 @@ export const PREFERENCES_SECTION_BODY_IDS = {
   remindersLimits: 'preferences-section-reminders-limits',
   remindersPartsOfDay: 'preferences-section-reminders-parts-of-day',
   remindersWording: 'preferences-section-reminders-wording',
+  // Hiro Row 1 - Mind B: initiation
+  remindersInitiation: 'preferences-section-reminders-initiation',
+  agentInitiation: 'preferences-section-agent-initiation',
   // "Agent memory" card, now on the Agent tab (was the removed Agent Memory tab).
   memoryRetrieval: 'preferences-section-memory-retrieval',
   knowledgeEmbedding: 'preferences-section-knowledge-embedding',

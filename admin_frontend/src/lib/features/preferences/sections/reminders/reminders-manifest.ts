@@ -32,6 +32,26 @@ export const REMINDERS_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // Initiation (Hiro Row 1 - Mind B): how often Hiro wakes and how long its wakes are kept, dimmed while the owner
+    // has it switched off; whom he may write to first is still a mockup
+    {
+      kind: 'card',
+      id: 'remindersInitiation',
+      title: 'Initiation',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.remindersInitiation,
+      collapsible: true,
+      body: [
+        {
+          kind: 'gated',
+          disabledWhen: switchedOff('initiation'),
+          banner: switchedOffBanner('initiation'),
+          fields: [
+            { kind: 'custom', component: 'initiationSettings', paths: ['initiation.wake_every_min'] },
+            { kind: 'grid', fields: [{ kind: 'number', path: 'initiation.wakes_kept_days' }] }
+          ]
+        }
+      ]
+    },
     {
       kind: 'card',
       id: 'remindersPartsOfDay',

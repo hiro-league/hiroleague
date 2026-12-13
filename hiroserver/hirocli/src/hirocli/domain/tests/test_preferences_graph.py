@@ -39,9 +39,9 @@ def test_graph_job_presets_are_deterministic() -> None:
     for job in ("graph_extraction", "graph_small"):
         assert JOB_PRESETS[job].thinking == "off"
         assert JOB_PRESETS[job].temperature == 0.0
-    # Extraction tier gets the larger budget; small steps borrow its model when unset.
+    # Extraction tier gets the larger budget; unset, both run on the default profile.
     assert JOB_PRESETS["graph_extraction"].max_tokens > JOB_PRESETS["graph_small"].max_tokens
-    assert JOB_PRESETS["graph_small"].falls_back_to == "graph_extraction"
+    assert JOB_PRESETS["graph_small"].when_empty == JOB_PRESETS["graph_extraction"].when_empty == "background"
 
 
 def test_default_prefs_validate() -> None:
