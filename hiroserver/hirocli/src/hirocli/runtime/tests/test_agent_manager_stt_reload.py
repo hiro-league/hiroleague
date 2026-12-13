@@ -327,6 +327,46 @@ async def test_ai_profile_edit_rebuilds_memory_only_for_a_job_profile(
 
 
 @pytest.mark.asyncio
+async def test_a_default_profile_change_rebuilds_what_the_background_jobs_feed(tmp_path: Path) -> None:
+    # The background jobs with no profile of their own run on the default profile: memory and the knowledge subgraph
+    # build their models once, so a new pick (and an edit of the profile it names) rebuilds them, as a chat pick did.
+    mgr = _make_agent_manager(tmp_path)
+    reactor: PreferenceReactor = mgr._ctx.preference_reactor
+    mgr._ctx.preferences.update_many({"ai.profiles.bg": _PROFILE, "ai.profiles.other": _PROFILE})
+    rebuilds: list[Path] = []
+    subgraphs: list[object] = []
+
+    def fake_create_memory_service(workspace_path: Path, prefs, *, credential_store=None):
+        rebuilds.append(workspace_path)
+        return _memory_double("rebuilt")
+
+    def fake_subgraph():
+        subgraphs.append(object())
+        return subgraphs[-1]
+
+    try:
+        reactor.on_change("llm.background_profile", mgr._reload_background_profile_on_change,
+                          key="agent.background-profile", debounce_ms=10)
+        reactor.on_change("ai.profiles", mgr._reload_ai_profiles_on_change, key="agent.ai-profiles", debounce_ms=10)
+        with (
+            patch("hirocli.services.memory.create_memory_service", side_effect=fake_create_memory_service),
+            patch.object(mgr, "_build_knowledge_subgraph", side_effect=fake_subgraph),
+        ):
+            mgr._compiled_cache["cached"] = object()
+            mgr._ctx.preferences.update("llm.background_profile", "bg")
+            await _until(lambda: rebuilds == [tmp_path] and len(subgraphs) == 1)
+            assert mgr._compiled_cache == {}
+            assert mgr._graph.services.knowledge_subgraph is subgraphs[0]
+
+            # The profile it names is one a job uses now: editing it rebuilds them too.
+            mgr._ctx.preferences.update("ai.profiles.bg", {**_PROFILE, "temperature": 0.1})
+            await _until(lambda: len(rebuilds) == 2)
+            assert len(rebuilds) == 2
+    finally:
+        reactor.close()
+
+
+@pytest.mark.asyncio
 async def test_providers_changed_event_ignored_for_other_workspace(
     tmp_path: Path,
 ) -> None:

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { afterNavigate } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { Brain, Share2 } from '@lucide/svelte';
+  import { Brain, Clock, Share2, Sparkles, UserRound } from '@lucide/svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
   import type { PageTab } from '$kit/ui/page-tabs.svelte';
@@ -15,6 +15,20 @@
   import type { MemoriesTabPreference } from '$lib/preferences/keys';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { adminMemorySource } from './state/memory-source';
+  // What Hiro knows about a person (Hiro Row 1 - Mind B): About you, short-term memory and the skills as they stand
+  // for them, from the core
+  import FilterBar from '$kit/ui/filter-bar.svelte';
+  import OptionChips from '$kit/ui/option-chips.svelte';
+  import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
+  import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
+  import ShortTermTab from '$lib/features/hiro-knows/ShortTermTab.svelte';
+  import { PersonSkills } from '$lib/features/hiro-knows/person-skills.svelte';
+  import SkillsTab from '$lib/features/hiro-knows/SkillsTab.svelte';
+
+  const knows = new HiroKnowsTabs();
+  // The Skills tab shows the same person and character as the two tabs before it
+  const skills = new PersonSkills(() => knows.who);
+  const PERSON_TABS: readonly MemoriesTabPreference[] = ['about', 'short-term', 'skills'];
 
   // The memories table and the entity graph are the UI kit's pieces (kit memory/), fed by the admin's
   // data source: its own API calls for the selected workspace, and the knowledge events stream for live
@@ -44,7 +58,10 @@
       htmlId: MEMORIES_A11Y.memoriesTab,
       ariaControls: MEMORIES_A11Y.memoriesPanel
     },
-    { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 }
+    { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
+    { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
+    { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
+    { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
   ];
 </script>
 
@@ -64,6 +81,25 @@
       }}
     />
     {/snippet}
+    {#if PERSON_TABS.includes(tabPrefs.activeTab)}
+      <FilterBar class="items-center">
+        <OptionChips
+          label="Person"
+          value={knows.person}
+          options={(knows.people.data?.people ?? []).map((p) => ({ id: p.person_id, label: p.name }))}
+          onchange={(v) => (knows.picked = v)}
+        />
+        <!-- A person's memories are kept per character: a choice only when the house has more than one -->
+        {#if (knows.characters.data?.length ?? 0) > 1}
+          <OptionChips
+            label="Character"
+            value={knows.character}
+            options={(knows.characters.data ?? []).map((c) => ({ id: c.id, label: c.name }))}
+            onchange={(v) => (knows.pickedCharacter = v)}
+          />
+        {/if}
+      </FilterBar>
+    {/if}
   </PageHeader>
 
   {#if tabPrefs.activeTab === 'graph' && graphError}
@@ -71,12 +107,18 @@
   {/if}
 
   <!-- The table stays mounted while the Graph tab shows, so going back keeps its rows (it owns its controller). -->
-  <MemoriesPanel source={adminMemorySource} hidden={tabPrefs.activeTab === 'graph'} />
+  <MemoriesPanel source={adminMemorySource} hidden={tabPrefs.activeTab !== 'memories'} />
   {#if tabPrefs.activeTab === 'graph'}
     <GraphPanel
       {graph}
       overlayOpen={chatOverlay.open}
       emptyMessage="No graph yet — build it from the Add tab (enable “build entity graph”)."
     />
+  {:else if tabPrefs.activeTab === 'about'}
+    <AboutYouTab c={knows} />
+  {:else if tabPrefs.activeTab === 'short-term'}
+    <ShortTermTab c={knows} />
+  {:else if tabPrefs.activeTab === 'skills'}
+    <SkillsTab c={skills} />
   {/if}
 </section>

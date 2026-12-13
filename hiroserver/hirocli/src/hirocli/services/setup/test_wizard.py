@@ -102,8 +102,8 @@ def test_a_job_no_kept_provider_does_stays_off(ctx: Context) -> None:
     assert picks.chat and picks.memory is None and picks.listen is None
     said = models.save(ctx, picks.chat, None, None)
     prefs = load_preferences(ctx.path)
-    assert prefs.memory.enabled is False and prefs.llm.default_stt is None
-    assert "Memory is off for now." in said and "won't understand voice messages" in said
+    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None and prefs.llm.default_stt is None
+    assert "Long-term memory is off for now." in said and "won't understand voice messages" in said
 
 
 def test_the_picks_are_saved_and_shown_again(ctx: Context) -> None:

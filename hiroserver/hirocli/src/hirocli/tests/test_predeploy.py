@@ -38,6 +38,27 @@ def test_an_older_workspace_passes_and_keeps_its_rows(tmp_path):
     assert (ws / "db" / "data.db").exists()
 
 
+def test_an_older_data_db_gains_the_skill_records_table_and_keeps_its_rows(tmp_path):
+    """Mind B's new table on a data.db an older release made: added by the start-time steps, nothing lost."""
+    ws = _old_workspace(tmp_path)
+    con = sqlite3.connect(ws / "db" / "data.db")
+    con.execute("CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, "
+                "created_at TEXT NOT NULL)")
+    con.executemany("INSERT INTO users (name, created_at) VALUES (?, '')", [("owner",), ("Joe",)])
+    con.commit()
+    con.close()
+
+    _, problems = predeploy.trial(ws)
+
+    assert problems == []
+    con = sqlite3.connect(ws / "db" / "data.db")
+    assert con.execute("SELECT count(*) FROM users").fetchone()[0] == 2
+    assert con.execute("SELECT count(*) FROM skill_record_entries").fetchone()[0] == 0
+    indexes = {r[1] for r in con.execute("PRAGMA index_list(skill_record_entries)")}
+    con.close()
+    assert {"idx_skill_records_person", "idx_skill_records_open"} <= indexes
+
+
 def test_a_step_that_loses_rows_is_refused(tmp_path, monkeypatch):
     ws = _old_workspace(tmp_path)
 

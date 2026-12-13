@@ -48,6 +48,10 @@ if probe "$BUNDLE"; then
   if [ -f "$BUNDLE/CACHE" ]; then
     read -r CACHE_INDEX CACHE_PYTHONS < <(tr -d '\r' <"$BUNDLE/CACHE")  # never a \r into uv's settings
     check "uv set to the package cache" 60 use_cache "$CACHE_INDEX" "$CACHE_PYTHONS" || ready=no
+    # How long uv waits for a download's next bytes (30 s when not set), for every step's process: with several
+    # machines downloading at once the cache's workers are all busy, and a small file waited past 30 s on Windows.
+    # The value the Macs' areas set
+    export UV_HTTP_TIMEOUT=1800
   fi
   if [ -d "$BUNDLE/downloads/linux" ]; then
     check "the pinned downloads in place" 60 preload "$BUNDLE/downloads/linux" || ready=no

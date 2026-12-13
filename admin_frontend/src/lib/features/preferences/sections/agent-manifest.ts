@@ -143,6 +143,33 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         }
       ]
     },
+    // The initiation turn (Hiro Row 1 - Mind B): its AI profile and its prompt, beside Hiro's other jobs. How often
+    // Hiro wakes is the Reminders and limits tab's.
+    {
+      kind: 'card',
+      id: 'agentInitiation',
+      title: 'Initiation',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentInitiation,
+      collapsible: true,
+      body: [
+        // Dimmed while the owner has initiation switched off as a whole (General → Features)
+        {
+          kind: 'gated',
+          disabledWhen: switchedOff('initiation'),
+          banner: switchedOffBanner('initiation'),
+          fields: [
+            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'initiation.profile' }] },
+            {
+              kind: 'prompt',
+              path: 'initiation.prompt',
+              hint: 'Sent when Hiro wakes for a person: how it decides whether to start a conversation, and what it writes. Authored in Markdown.',
+              ariaLabel: 'Initiation turn prompt (markdown)',
+              editorLabel: 'Initiation turn prompt editor'
+            }
+          ]
+        }
+      ]
+    },
     {
       kind: 'card',
       id: 'agentMemory',
@@ -171,6 +198,25 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
+        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, About you and
+        // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
+        {
+          kind: 'grid',
+          fields: [
+            gatedMemoryField({ kind: 'number', path: 'memory.person.extraction_turns' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.short_term_size' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.over_kept_days' }),
+            gatedMemoryField({ kind: 'number', path: 'memory.person.new_items_per_run' }),
+            gatedMemoryField({ kind: 'aiProfile', path: 'memory.person.profile' })
+          ]
+        },
+        gatedMemoryField({
+          kind: 'prompt',
+          path: 'memory.person.prompt',
+          hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
+          ariaLabel: 'Memory extraction prompt (markdown)',
+          editorLabel: 'Memory extraction prompt editor'
+        }),
         // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
         // window) — NOT the answer-time chat instructions, and applied to memory only.
         gatedMemoryField({

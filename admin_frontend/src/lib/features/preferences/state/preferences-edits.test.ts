@@ -33,6 +33,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     version: 1,
     llm: {
       chat_profile: null,
+      background_profile: null,
       vision_profile: null,
       stt_max_cost_day: 1,
       default_stt: null,
@@ -72,7 +73,8 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
           max_episode_chars: 300,
           max_summary_chars: 400
         }
-      }
+      },
+      person: { profile: null, prompt: '', extraction_turns: 3, short_term_size: 30, over_kept_days: 30, new_items_per_run: 5 }
     },
     knowledge: { ...DEFAULT_KNOWLEDGE },
     graph: { ...DEFAULT_GRAPH },
@@ -80,6 +82,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     channels: { ...DEFAULT_CHANNELS },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
+    initiation: { wake_every_min: 60, wakes_kept_days: 30, profile: null, prompt: '' },
     logs: { keep_conversation_text: false, folder_limit_mb: 2048 },
     features: { off: [] },
     image_profiles: {},

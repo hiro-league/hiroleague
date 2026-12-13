@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from hirocli.domain import workspace
 from hirocli.runtime import server_process
 
 # Run in a process of its own: starting the real logging changes the logging of every later test in the same process.
@@ -63,6 +64,11 @@ def test_the_server_starts_logging_before_it_builds_its_context(tmp_path: Path, 
 
     monkeypatch.setattr(server_process, "_start_logging", lambda *_a, **_k: order.append("logging"))
     monkeypatch.setattr(server_process, "_build_context", build)
+    # A fix: _main pins this process to its workspace and starts the loop watcher's thread, and both outlived the
+    # test. A later test on the same worker then logged into this test's workspace (the deploy's check of 0.3.27 failed
+    # so on Simone). The pin is put back after the test, and the watcher isn't started.
+    monkeypatch.setattr(workspace, "_OWN", workspace.serving())
+    monkeypatch.setattr(server_process, "_start_loop_watcher", lambda *_a, **_k: (None, False))
     with pytest.raises(_Stop):
         asyncio.run(server_process._main(workspace_path=tmp_path / "ws", workspace_name="ws"))
     assert order == ["logging", "context"]

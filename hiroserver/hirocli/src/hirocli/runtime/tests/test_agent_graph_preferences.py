@@ -121,7 +121,7 @@ async def test_the_history_window_is_the_runtime_chat_max_messages(tmp_path, mon
     graph = ContextNodes(services)
     asked: list[tuple[int, str, int]] = []
 
-    def history(_path, channel_id, current_id, limit, _live=frozenset()):
+    def history(_path, channel_id, current_id, limit, _live=frozenset(), **_kw):
         asked.append((channel_id, current_id, limit))
         return [HumanMessage(content="m4")]
 
@@ -203,14 +203,15 @@ async def test_memory_recall_and_compose_context_injects_memory(tmp_path, monkey
     assert result["retrieved_memories"][0]["memory"] == "User prefers concise replies"
     assert result["memory_draft"] == "They prefer concise replies."
     assert message_result["messages"][0].content == "what should you remember?"
-    turn_context = ctx_result["turn_context"]
-    # Persona is NOT in the context block (it stays a stable system message). Instructions lead, then
-    # the Memories section renders richly (P3): kind-grouped "### Relevant Facts" with the fact line.
-    assert turn_context.startswith("## Instructions")
-    assert "## Memories retrieved\n### Relevant Facts\n- User prefers concise replies" in turn_context
+    # Persona is NOT in the context block (it stays a stable system message). Instructions lead, before the
+    # person's message; after it the Memories section renders richly (P3): kind-grouped "### Relevant Facts"
+    # with the fact line.
+    assert ctx_result["turn_context"].startswith("## Objective")
+    turn_context = ctx_result["turn_context_after"]
+    assert "## Memories retrieved\n\n### Relevant Facts\n- User prefers concise replies" in turn_context
     # P4: the loop's draft rides as a "search conclusion" block + a light grounding nudge, both in
-    # turn_context (not the persona system prompt).
-    assert "## Memory search conclusion\nThey prefer concise replies." in turn_context
+    # the turn's context (not the persona system prompt).
+    assert "## Memory search conclusion\n\nThey prefer concise replies." in turn_context
     assert "Use the recalled memory" in turn_context
 
 
@@ -336,6 +337,29 @@ async def test_a_turn_sets_its_conversations_save_job(tmp_path, monkeypatch) -> 
     _patch_ingest(monkeypatch, returns=1, sink=calls)
     await graph.memory_ingest_node(dict(_TURN), [].append)
     assert len(calls) == 1  # the failing conversation's save is its job's: no third paid try by the turn
+
+
+@pytest.mark.asyncio
+async def test_a_turn_sets_memory_extractions_job_whatever_the_long_term_write_does(tmp_path, monkeypatch) -> None:
+    """Hiro Row 1 - Mind B: memory extraction is a job of its own, set by each turn. A long-term save that is failing
+    (its job tries it) doesn't hold it back, and neither does a workspace with no memory graph."""
+    from hirocli.domain import wake_ups
+    from hirocli.services.memory import extraction_jobs, memory_saves
+
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    _enable_memory(runtime)
+    graph = MemoryNodes(make_agent_services(tmp_path, memory=_MemoryService(), preferences=runtime))
+    memory_saves.after_turn(tmp_path, 12, 12, failed=True)
+    calls: list[dict] = []
+    _patch_ingest(monkeypatch, returns=1, sink=calls)
+
+    await graph.memory_ingest_node(dict(_TURN), [].append)
+    assert calls == []  # the failing save is its job's
+    assert wake_ups.get(tmp_path, extraction_jobs.PART, "conversation-12") is not None
+
+    no_graph = MemoryNodes(make_agent_services(tmp_path, memory=None, preferences=runtime))
+    await no_graph.memory_ingest_node({**_TURN, "chat_channel_id": 13}, [].append)
+    assert wake_ups.get(tmp_path, extraction_jobs.PART, "conversation-13") is not None
 
 
 @pytest.mark.asyncio

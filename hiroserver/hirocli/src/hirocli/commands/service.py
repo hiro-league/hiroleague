@@ -166,9 +166,20 @@ def _print_installed(console: Console, result: dict[str, Any], core_name: str | 
     if result.get("sudo_lines"):
         console.print(f"  Sudo:    {result['sudo_lines']} [dim](start and stop the service, deploy, and "
                       "`sudo -u hiro hiro ...` with no password)[/dim]")
-    for file in result.get("by_hand") or []:
-        console.print(f"  [yellow]Lines written by hand for the core:[/yellow] {file} [dim](its lines are in "
-                      f"{result.get('sudo_lines')} now: remove them with sudo visudo -f {file})[/dim]")
+    for hand in result.get("by_hand") or []:
+        file = hand["file"]
+        if not hand["kept"]:
+            console.print(f"  [yellow]Lines written by hand for the core:[/yellow] {file} [dim](its lines are in "
+                          f"{result.get('sudo_lines')} now: remove them with sudo visudo -f {file})[/dim]")
+            continue
+        # A fix: a file with lines of its own (aicam-backup's tar) was named for removal whole
+        console.print(f"  [yellow]Lines written by hand for the core:[/yellow] {file} [dim](these are in "
+                      f"{result.get('sudo_lines')} now and can go, with sudo visudo -f {file}; its other lines stay)"
+                      "[/dim]")
+        for line in hand["covered"]:
+            console.print(f"    [dim]can go:[/dim] {line}")
+        for line in hand["kept"]:
+            console.print(f"    [dim]stays: [/dim] {line}")
     if core_name:
         console.print(f"  Name:    {core_name.strip().lower()} [dim](a new workspace's: its admin at "
                       f"{core_name.strip().lower()}.local; a workspace that exists keeps its own)[/dim]")

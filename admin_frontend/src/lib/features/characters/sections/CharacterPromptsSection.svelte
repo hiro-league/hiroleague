@@ -33,5 +33,12 @@
       ariaLabel="Character backstory (markdown)"
       bind:value={form.backstory}
     />
+    <!-- How the character starts a conversation by itself (Hiro Row 1 - Mind B): only the initiation turn is given it -->
+    <MarkdownEditorPreview
+      editorLabel="Reaching out markdown editor"
+      previewLabel="Preview"
+      ariaLabel="How the character reaches out (markdown)"
+      bind:value={form.reaching_out}
+    />
   </div>
 </CharacterSectionCard>

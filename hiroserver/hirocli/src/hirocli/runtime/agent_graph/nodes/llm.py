@@ -4,7 +4,8 @@ Split out of the old monolithic ``ConversationNodes`` (review §1.5).
 
 - ``call_model`` — invoke the bound chat model with persona + turn context
 - ``tools`` — dispatch any tool calls the model emitted
-- ``should_continue`` (router) — loop back to ``call_model`` while the model keeps calling tools
+- ``should_continue`` (router) — to ``tools`` while the model keeps calling them, else the turn is ``ANSWERED``:
+  each graph says where an answered turn goes (the reply's ``memory_out``, the initiation turn's ``decide``)
 - ``after_tools`` (router) — back to ``call_model``, or to ``last_answer`` once the turn has run
   ``chat.max_tool_rounds`` rounds of tools
 - ``last_answer`` — one last call that answers from what the turn has, with no tool run: a turn
@@ -132,6 +133,9 @@ def _tool_result_content(result: Any) -> str:
         return str(result)
 
 
+# The router's word for a turn whose model answered (it asked for no tool): its graph maps it to the step after
+ANSWERED = "answered"
+
 # The models bound to a set of tools kept at once (one per set of rights, tools on or off, apps connected)
 _BOUND_CACHE_MAX = 32
 
@@ -183,14 +187,15 @@ class LLMNodes(NodeGroup):
 
     @staticmethod
     def should_continue(state: GraphState) -> str:
-        """Tools-loop conditional edge: route to ``tools`` when the LLM asked for one."""
+        """Tools-loop conditional edge: route to ``tools`` when the LLM asked for one, else the turn is
+        :data:`ANSWERED`."""
         msgs = state.get("messages", []) or []
         if not msgs:
-            return "memory_out"
+            return ANSWERED
         last = msgs[-1]
         if isinstance(last, AIMessage) and last.tool_calls:
             return "tools"
-        return "memory_out"
+        return ANSWERED
 
     @staticmethod
     def after_tools(state: GraphState) -> str:
@@ -229,13 +234,14 @@ class LLMNodes(NodeGroup):
             return {}
         # Persona stays a stable system message (cache-friendly). The per-turn context block
         # (memory + knowledge + citation), assembled once by compose_context into
-        # ``turn_context``, is injected ephemerally into the current user turn — context first,
-        # question last — so it sits next to the query and never persists in ``messages``.
-        # ``turn_context`` is absent for non-chat variants that skip compose_context.
+        # ``turn_context`` and ``turn_context_after``, is injected ephemerally into the current user turn,
+        # around the person's message, so it sits next to the query and never persists in ``messages``.
+        # Both are absent for non-chat variants that skip compose_context.
         turn_context = (state.get("turn_context") or "").strip()
         # Live tools' earlier results go to the model as "out of date, read again" (not stored).
         inputs = inject_turn_context(
-            retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt
+            retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt,
+            after=state.get("turn_context_after") or "",
         )
         if closing:
             inputs = with_closing_note(inputs, int(state.get("tool_rounds") or 0))

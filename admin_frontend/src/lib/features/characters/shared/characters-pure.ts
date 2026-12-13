@@ -11,6 +11,8 @@ export type CharacterForm = {
   description: string;
   prompt: string;
   backstory: string;
+  /** How the character starts a conversation by itself. */
+  reaching_out: string;
   /** `ai.profiles` ids in order (the first that can answer asks); [] = Hiro's chat profile. */
   ai_profiles: string[];
   /** `voice.profiles` ids in order (the first whose provider has a key speaks); [] = Hiro's voice. */
@@ -26,6 +28,7 @@ export function emptyForm(): CharacterForm {
     description: '',
     prompt: '',
     backstory: '',
+    reaching_out: '',
     ai_profiles: [],
     voice_profiles: [],
     extras_json: '',
@@ -55,6 +58,7 @@ export function formFromCharacter(character: CharacterDetail): CharacterForm {
     description: character.description ?? '',
     prompt: character.prompt ?? '',
     backstory: character.backstory ?? '',
+    reaching_out: character.reaching_out ?? '',
     ai_profiles: idList(character.ai_profiles),
     voice_profiles: idList(character.voice_profiles),
     extras_json: prettyJson(character.extras),
@@ -91,6 +95,7 @@ export function characterSaveBody(
     description: form.description,
     prompt: persistedCharacterId || form.prompt.trim() ? form.prompt : null,
     backstory: form.backstory,
+    reaching_out: form.reaching_out,
     // Always send JSON arrays: '' means "leave unchanged" on update, so clearing a list must send [].
     ai_profiles_json: JSON.stringify(form.ai_profiles),
     voice_profiles_json: JSON.stringify(form.voice_profiles),

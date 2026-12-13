@@ -149,7 +149,7 @@ async def test_compose_context_writes_turn_context_not_messages(tmp_path: Path) 
     )
     assert "turn_context" in result
     assert "messages" not in result
-    assert "Memories retrieved" in result["turn_context"]
+    assert "Memories retrieved" in result["turn_context_after"]
 
 
 @pytest.mark.asyncio

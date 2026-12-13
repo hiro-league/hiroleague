@@ -34,6 +34,7 @@ from hirocli.admin_svelte.routes.logs import logs_router
 from hirocli.admin_svelte.routes.memory import memory_graph_router, memory_router
 from hirocli.admin_svelte.routes.jobs import jobs_router
 from hirocli.admin_svelte.routes.mind_events import mind_events_router
+from hirocli.admin_svelte.routes.person_memory import person_memory_router
 from hirocli.admin_svelte.routes.reminders import reminders_router
 from hirocli.admin_svelte.routes.metrics import metrics_router
 from hirocli.admin_svelte.routes.people import people_router
@@ -71,6 +72,7 @@ if feature_active("knowledge"):
     api_router.include_router(knowledge_router)
 api_router.include_router(memory_graph_router)
 api_router.include_router(memory_router)
+api_router.include_router(person_memory_router)  # About you and short-term memory (Hiro Row 1 - Mind B)
 api_router.include_router(reminders_router)
 api_router.include_router(config_router)
 api_router.include_router(catalog_router)

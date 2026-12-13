@@ -129,14 +129,19 @@ async def _no_frames(frame: UnifiedMessage) -> None:
     return None
 
 
-def test_mind_bs_stamp_reaches_the_turn_that_answers(workspace: Path) -> None:
+def test_mind_bs_stamp_reaches_the_next_wake_and_not_the_turn_that_answers(workspace: Path) -> None:
+    """A fix (Mind B, phase 15): the reply read where Hiro was going with his start, and asked it again."""
     person_id, conversation_id = _child(workspace)
     asyncio.run(speak(_ctx(workspace), Saying(kind=STARTED.name, for_person=person_id, words="How did the test go?",
                                               stamp={"intent": "check in", "why": "the test was today"}),
                       emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("fine", conversation_id, "m-1")))
     history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
-    assert "— the test was today]" in str(history[0].content)
+    started = str(history[0].content)
+    assert started.startswith("[I started this, ") and started.endswith("] How did the test go?")
+    assert "check in" not in started
+    rows = chat_history.read_rows(workspace, conversation_id, "m-1")
+    assert "[I started this — to: check in] How did the test go?" in chat_history.transcript(rows, "Joe")[0]
 
 
 def test_what_the_house_says_is_left_out_and_the_persons_message_stays(workspace: Path) -> None:

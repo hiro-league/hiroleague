@@ -189,7 +189,7 @@ export const GRAPH_ENGINE_MANIFEST: PrefTabManifest = {
         {
           kind: 'grid',
           fields: [
-            // Phase 7b step 5: one AI profile (was a model + a tuning profile); unset borrows Hiro's chat.
+            // Phase 7b step 5: one AI profile (was a model + a tuning profile); unset uses the default profile.
             { kind: 'aiProfile', path: 'memory.retrieval.profile' },
             {
               kind: 'promptLibrary',

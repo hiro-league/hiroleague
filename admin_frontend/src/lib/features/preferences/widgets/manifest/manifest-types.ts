@@ -37,7 +37,14 @@ export type PrefOptionsSource =
   | ((draft: WorkspacePreferences) => PrefSelectOption[]);
 
 /** Bespoke FIELD blocks rendered inside a data-driven card (resolved by the field-renderer registry). */
-export type CustomFieldKey = 'spokenClipsStats' | 'alwaysTools' | 'agentTools' | 'featureSwitches' | 'faceRenderer'; // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group; faceRenderer: what draws Hiro's face (mockup)
+export type CustomFieldKey =
+  | 'spokenClipsStats'
+  | 'alwaysTools'
+  | 'agentTools'
+  | 'featureSwitches'
+  // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
+  | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
+  | 'faceRenderer'; // mockup (Hiro Row 1 - Body): what draws Hiro's face
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }

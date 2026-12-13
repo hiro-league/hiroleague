@@ -4,8 +4,9 @@ First provider in ``provider_ids_ordered`` wins per kind (chat / stt). Embedding
 image_gen recommendations are ignored — no matching preference slots yet.
 
 Phase 7b step 5: the chat slot is Hiro's chat AI profile (``llm.chat_profile``: a ``hiro-chat``
-profile with the chat preset tuning is made for the model). The speech-to-text slot is still the
-model field ``llm.default_stt``.
+profile with the chat preset tuning is made for the model), and with it the background jobs' profiles on the same
+model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``). The speech-to-text
+slot is still the model field ``llm.default_stt``.
 
 A key never picks Hiro's voice (``voice.hiro_profile``): spoken replies wait until the person sets
 them up (Onboarding plan: an optional item). A speech model picked from a key made every voice
@@ -21,7 +22,7 @@ from .available_models import AvailableModelsService
 from .credential_store import CredentialStore
 from .model_catalog import ModelCatalog, get_model_catalog
 from .preferences import WorkspacePreferences
-from .preferences.jobs import preset_profile, unique_profile_id
+from .preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
 
 # The kinds a key picks a model for. A provider's recommended speech model (tts) is left out: module notes.
 PICKED_KINDS = ("chat", "stt")
@@ -97,7 +98,8 @@ def apply_suggested_defaults(
     prefs: WorkspacePreferences,
     suggestions: list[DefaultSuggestion],
 ) -> list[DefaultSuggestion]:
-    """Write suggestions into empty slots (chat → a hiro-chat AI profile, stt → ``llm.default_stt``)."""
+    """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, stt →
+    ``llm.default_stt``)."""
     applied: list[DefaultSuggestion] = []
     for s in suggestions:
         if s.catalog_kind not in PICKED_KINDS or _slot_filled(prefs, s.catalog_kind):
@@ -106,6 +108,7 @@ def apply_suggested_defaults(
             pid = unique_profile_id(prefs.ai.profiles, "hiro-chat")
             prefs.ai.profiles[pid] = preset_profile("chat", s.model_id)
             prefs.llm.chat_profile = pid
+            set_background_profiles(prefs, s.model_id)
         else:
             prefs.llm.default_stt = s.model_id
         applied.append(s)

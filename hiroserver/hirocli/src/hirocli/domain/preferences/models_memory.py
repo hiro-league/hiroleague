@@ -17,6 +17,7 @@ from .defaults import (
     DEFAULT_CHAT_RETRIEVAL_AGENT_PROMPT_ID,
     DEFAULT_MEMORY_CHAT_RETRIEVAL_AGENT_PROMPT,
     DEFAULT_MEMORY_EXTRACTION_INSTRUCTIONS,
+    DEFAULT_PERSON_MEMORY_PROMPT,
     PromptProfile,
     default_chat_retrieval_prompts,
     pref_field,
@@ -187,7 +188,7 @@ class MemoryRetrievalPreferences(BaseModel):
         title="Memory retrieval",
         description=(
             "The AI profile the chat's memory-retrieval loop uses to plan searches and call the "
-            "search_memory tool. Empty uses Hiro's chat model."
+            "search_memory tool. Empty = the default profile."
         ),
     )
     render: MemoryRetrievalRenderPreferences = Field(
@@ -213,6 +214,65 @@ class MemoryRetrievalPreferences(BaseModel):
         return (active, text)
 
 
+class PersonMemoryPreferences(BaseModel):
+    """What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
+    knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+    conversation, with its own AI profile and prompt; it runs while memory and remembering are on
+    (``memory.enabled``, ``memory.extraction.enabled``)."""
+
+    profile: str | None = pref_field(
+        ai_profile_ref=True,
+        default=None,
+        title="Memory extraction",
+        description=(
+            "The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on "
+            "their mind. Empty = the default profile."
+        ),
+    )
+    prompt: str = Field(default=DEFAULT_PERSON_MEMORY_PROMPT, title="Memory extraction prompt")
+    # Its own pace, beside the long-term write's ``memory.extraction.window_turns``: each is tuned apart
+    extraction_turns: int = Field(
+        default=3,
+        ge=1,
+        le=50,
+        title="Turns per memory extraction",
+        description=(
+            "Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every "
+            "turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds."
+        ),
+    )
+    short_term_size: int = Field(
+        default=30,
+        ge=1,
+        le=200,
+        title="Short-term memory size",
+        description=(
+            "The most items on a person's mind Hiro holds at once. Past it, the items the person has not spoken of "
+            "for the longest time leave first."
+        ),
+    )
+    # Mind B, phase 10: an item that is over is kept a while to be seen, never read in a turn
+    over_kept_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        title="Days to keep items that are over",
+        description=(
+            "How long a short-term item that is over (the person said so, its day passed, or it left when short-term "
+            "memory was full) stays on the Memories page before it is removed. Hiro never reads it."
+        ),
+    )
+    new_items_per_run: int = pref_field(
+        # Advanced: a guard against one long conversation filling short-term memory
+        advanced=True,
+        default=5,
+        ge=1,
+        le=50,
+        title="New short-term items per extraction",
+        description="The most new items one memory extraction may add; the heaviest are kept.",
+    )
+
+
 class MemoryPreferences(BaseModel):
     """Agent memory settings — a thin feature layer over the shared Graphiti graph engine.
 
@@ -232,3 +292,5 @@ class MemoryPreferences(BaseModel):
     search: MemorySearchPreferences = Field(default_factory=MemorySearchPreferences)
     extraction: MemoryExtractionPreferences = Field(default_factory=MemoryExtractionPreferences)
     retrieval: MemoryRetrievalPreferences = Field(default_factory=MemoryRetrievalPreferences)
+    # About you and short-term memory, and the memory extraction that writes them (Hiro Row 1 - Mind B)
+    person: PersonMemoryPreferences = Field(default_factory=PersonMemoryPreferences)

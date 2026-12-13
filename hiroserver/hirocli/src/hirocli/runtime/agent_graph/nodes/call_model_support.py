@@ -22,22 +22,22 @@ def prepend_system(messages: list[AnyMessage], system_prompt: str | None) -> lis
     return list(messages)
 
 
-def enrich_last_human(messages: list[AnyMessage], turn_context: str) -> list[AnyMessage]:
+def enrich_last_human(messages: list[AnyMessage], turn_context: str, after: str = "") -> list[AnyMessage]:
     """Splice ephemeral turn context into the most recent human message in-place.
 
-    The context block lives ABOVE the user text under a ``## Last User Message`` header so
-    the model sees it as part of the current turn — never persisted into chat history.
+    The user text sits under a ``## Last User Message`` header, between the context before it (the instructions)
+    and the context ``after`` it (what the searches found, the person, the skills), so the model sees it all as
+    part of the current turn — never persisted into chat history.
     """
-    context = turn_context.strip()
-    if not context:
+    context, after = turn_context.strip(), after.strip()
+    if not (context or after):
         return list(messages)
     out = list(messages)
     for index in range(len(out) - 1, -1, -1):
         if isinstance(out[index], HumanMessage):
             user_text = normalize_reply_content(out[index].content)
-            out[index] = HumanMessage(
-                content=f"{context}\n\n## Last User Message\n{user_text}"
-            )
+            parts = (context, f"## Last User Message\n\n{user_text}", after)
+            out[index] = HumanMessage(content="\n\n".join(part for part in parts if part))
             break
     return out
 
@@ -89,13 +89,14 @@ def inject_turn_context(
     messages: list[AnyMessage],
     turn_context: str,
     system_prompt: str | None,
+    after: str = "",
 ) -> list[AnyMessage]:
     """Chat call_model's full input shape: enrich the last human turn + prepend persona.
 
     Composition over ``enrich_last_human`` + ``prepend_system`` so chat callers keep a
     single-line API; knowledge call_model uses ``prepend_system`` directly.
     """
-    return prepend_system(enrich_last_human(messages, turn_context), system_prompt)
+    return prepend_system(enrich_last_human(messages, turn_context, after), system_prompt)
 
 
 def closing_note(rounds: int) -> str:

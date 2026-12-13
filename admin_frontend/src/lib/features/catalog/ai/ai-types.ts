@@ -4,6 +4,8 @@
  * tools use the API types directly.
  */
 
+import type { JobWhenEmpty } from '$lib/api/ai';
+
 /** Where a model runs: a paid API, a local server in the home, or a plan tool (Claude Code, Codex). */
 export type AiProviderKind = 'api' | 'local' | 'plan';
 
@@ -82,7 +84,8 @@ export type AiJob = {
   path: string;
   profileId: string | null;
   defaultProfileId: string;
-  fallsBackTo: string | null;
+  /** What an unset field means: the default profile, or off. */
+  whenEmpty: JobWhenEmpty;
   /** The model the job runs with now (saved); null = nothing can run it. */
   model: string | null;
 };

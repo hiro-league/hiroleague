@@ -462,6 +462,8 @@ def delete_channel(workspace_path: Path, channel_id: int) -> None:
         # memory_ingest_cursors is NOT enforced here (foreign_keys pragma is off, and we delete rows
         # manually above), so remove it explicitly — otherwise an orphan cursor lingers.
         conn.execute("DELETE FROM memory_ingest_cursors WHERE channel_id = ?", (channel_id,))
+        # Memory extraction's bookmark goes with it, the same way (Hiro Row 1 - Mind B)
+        conn.execute("DELETE FROM memory_extraction_cursors WHERE channel_id = ?", (channel_id,))
         conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
         conn.commit()
     remove_channel_photo_dir(workspace_path, channel_id)

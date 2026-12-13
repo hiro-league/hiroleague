@@ -96,6 +96,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/knowledge/graph/episodes", "memories", action=SEE),
     R("/api/knowledge/graph/chunks-detail", "memories", action=SEE),
     R("/api/knowledge/graph/search-chunks", "memories", action=SEE),
+    # What Hiro knows about a person, read and corrected (Hiro Row 1 - Mind B): the Memories page's
+    R("/api/person-memory", "memories"),
     R("/api/memory/list", "memories"),
     R("/api/memory/delete", "memories"),
     R("/api/memory/clear-group", "memories"),
@@ -140,6 +142,11 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/mind/events", "logs.runs", methods=GET),
     R("/api/mind/held", "logs.runs", methods=GET),
     R("/api/mind/looks", "logs.runs", methods=GET),
+    # Its Initiation view (Hiro Row 1 - Mind B): the time trigger's wakes and memory extraction's runs, read as the
+    # rest of the page; the note on one is the owner's
+    R("/api/mind/wakes", "logs.runs", methods=GET),
+    R("/api/mind/extraction-runs", "logs.runs", methods=GET),
+    Rule("/api/mind/note", "owner"),
     # The Background work page (Ground B phase 10): the jobs, read as the Events page is; running a job again and
     # clearing one are the owner's, as clearing the logs is
     Rule("/api/jobs/run-again", "owner"),

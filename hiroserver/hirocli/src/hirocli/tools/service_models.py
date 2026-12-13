@@ -21,11 +21,12 @@ class ServiceInstallResult:
     logs: str  # where to read what the service prints
     data_dir: str | None = None  # the service's own data folder (HIRO_DATA_DIR), <home>/data unless named
     # Linux and Mac (the design's phase 13): the administrators in the core's group, the installer's sudo lines, the
-    # other sudoers files that name the service (written by hand before), and a move from a person's account: where
+    # other sudoers files with lines the installer's file allows now (written by hand before: core_account.HandLines,
+    # its file, the lines that can go, the lines that stay), and a move from a person's account: where
     # the data came from, the old folder kept, the apps that couldn't be set up again
     admins: list[str] = field(default_factory=list)
     sudo_lines: str | None = None
-    by_hand: list[str] = field(default_factory=list)
+    by_hand: list[Any] = field(default_factory=list)
     moved_from: str | None = None
     kept_folder: str | None = None
     apps_not_set: list[str] = field(default_factory=list)

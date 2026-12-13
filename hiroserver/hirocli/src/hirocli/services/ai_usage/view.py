@@ -39,6 +39,8 @@ HIRO_USE_LABELS = {
     "eval": "Eval",
     "vision": "Reading pictures",
     "reminders": "Reminders",
+    "memory_extraction": "Memory extraction",
+    "initiation": "Initiation turn",
     "voice_replies": "Voice replies",
     "voice_notes": "Voice notes",
     "image_generation": "Image generation",

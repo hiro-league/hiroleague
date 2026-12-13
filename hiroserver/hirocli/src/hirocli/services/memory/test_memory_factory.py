@@ -45,16 +45,18 @@ def test_a_fresh_install_starts_with_memory_off_and_says_why(tmp_path, caplog) -
 
 
 def _with_a_chat_model_and_no_memory_model(tmp_path):
-    """A workspace after its AI key: Hiro's chat profile picked from it, no embedding profile picked."""
+    """A workspace after its AI key: Hiro's chat profile and the background jobs' picked from it, no embedding profile
+    picked."""
     from hirocli.domain.credential_store import CredentialStore
     from hirocli.domain.model_catalog import get_model_catalog
     from hirocli.domain.preferences import WorkspacePreferences
-    from hirocli.domain.preferences.jobs import preset_profile
+    from hirocli.domain.preferences.jobs import preset_profile, set_background_profiles
 
     chat_model = get_model_catalog().suggested_defaults("openai")["chat"]
     prefs = WorkspacePreferences()
     prefs.ai.profiles["hiro-chat"] = preset_profile("chat", chat_model)
     prefs.llm.chat_profile = "hiro-chat"
+    set_background_profiles(prefs, chat_model)
     prefs = WorkspacePreferences.model_validate(prefs.model_dump())
     store = CredentialStore(tmp_path, "wid", _test_secrets={("hiroleague:wid:openai", "api_key"): "k"})
     store.set_api_key("openai", "not-a-real-key")

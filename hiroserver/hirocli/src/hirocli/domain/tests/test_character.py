@@ -58,12 +58,14 @@ def test_load_save_roundtrip(tmp_path) -> None:
     ch = load_character_from_disk(tmp_path, DEFAULT_CHARACTER_ID)
     ch.description = "Updated"
     ch.prompt = "Custom prompt body\n"
+    ch.reaching_out = "Write first the way a friend does.\n"
     ch.ai_profiles = ["hiro-chat", "fast"]
     ch.voice_profiles = ["hiro-voice"]
     save_character_to_disk(tmp_path, ch)
     ch2 = load_character_from_disk(tmp_path, DEFAULT_CHARACTER_ID)
     assert ch2.description == "Updated"
     assert ch2.prompt == "Custom prompt body\n"
+    assert ch2.reaching_out == "Write first the way a friend does.\n"
     assert ch2.ai_profiles == ["hiro-chat", "fast"]
     assert ch2.voice_profiles == ["hiro-voice"]
     assert ch2.has_photo is True
@@ -95,9 +97,14 @@ def test_create_update_delete_roundtrip(tmp_path) -> None:
     assert d["description"] == "Test coach"
     assert "Be brief" in d["prompt"]
 
-    update_character(tmp_path, "coach-1", description="Updated")
+    assert d["reaching_out"] == ""  # a character has no reaching-out text until it is written
+
+    update_character(tmp_path, "coach-1", description="Updated", reaching_out="Never ask twice.")
     d2 = get_character_detail(tmp_path, "coach-1")
     assert d2["description"] == "Updated"
+    assert d2["reaching_out"] == "Never ask twice."
+    update_character(tmp_path, "coach-1", name="Coach B")  # a change of something else keeps it
+    assert get_character_detail(tmp_path, "coach-1")["reaching_out"] == "Never ask twice."
 
     assert delete_character(tmp_path, "coach-1") is True
     assert delete_character(tmp_path, "coach-1") is False

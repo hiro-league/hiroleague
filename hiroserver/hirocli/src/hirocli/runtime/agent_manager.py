@@ -51,17 +51,18 @@ from .agent_graph import (
     ChatAgentGraph,
     ChatGraphConfig,
 )
-from hiro_memory.ledger import RunAccumulator, current_run
+from hiro_memory.ledger import RunAccumulator
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
 from .running_work import CHAT_TURN, CORE
 from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph import chat_history, history_repair
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
 from .agent_graph.after_turn import after_turn
+from .agent_graph.turn_scope import TurnScope
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
 from ..services.ai_ask import backups
-from ..services.ai_ask.gate import GateLimitReached, usage_person
+from ..services.ai_ask.gate import GateLimitReached
 from ..tools import rights
 from hiro_memory.tracing import langsmith_run_id
 from . import never_ran, stories
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
 
     from ..domain.memory import MemoryService
+    from ..services.initiation.turn import Answer, Ask
     from ..tools.registry import ToolRegistry
     from .communication_manager import CommunicationManager
     from .server_context import ServerContext
@@ -256,6 +258,13 @@ def _audio_extension_for_media_type(media_type: str) -> str:
     return audio_extension_for_media_type(media_type)
 
 
+def _skill_by_id(workspace_path: Path, skill_id: str) -> Any:
+    """The skill an id names (blocking: the skills are files); None when it is gone."""
+    from ..services.skills import registry
+
+    return next((s for s in registry.load(workspace_path) if s.id == skill_id), None)
+
+
 # Hiro's per-turn knowledge recall shows the knowledge base: it needs Knowledge: see (Permissions phase 4)
 KNOWLEDGE_SEE = ToolRight("knowledge", "see")
 
@@ -348,6 +357,10 @@ class AgentManager:
         from ..services.memory.memory_saves import MemorySaves
 
         self.memory_saves = MemorySaves(ctx.workspace_path, lambda: self._memory, self._current_preferences)
+        # Memory extraction as a job (Hiro Row 1 - Mind B): it needs the preferences, not the memory graph
+        from ..services.memory.extraction_jobs import MemoryExtractions
+
+        self.memory_extractions = MemoryExtractions(ctx.workspace_path, self._current_preferences)
         # Memories a settings change replaced, closing once their saves end (a stop closes them too)
         self._retiring: set[Any] = set()
         # Set once serve has stopped, its memory saves included (the server waits for it before cancelling parts)
@@ -465,6 +478,13 @@ class AgentManager:
                 "ai.profiles",
                 self._reload_ai_profiles_on_change,
                 key="agent.ai-profiles",
+            )
+            # The default profile: the background jobs with no profile of their own run on it, memory's and the
+            # knowledge subgraph's built once, so they are rebuilt with it.
+            self._ctx.preference_reactor.on_change(
+                "llm.background_profile",
+                self._reload_background_profile_on_change,
+                key="agent.background-profile",
             )
             # Knowledge retrieval (hybrid/rewrite-model/top_k…) is read by the subgraph nodes;
             # rebuild the compiled subgraph and drop chat graphs so the new shape/settings apply.
@@ -768,30 +788,27 @@ class AgentManager:
         # row (→ they vanished from the Graph Runs list) and ``current_run`` was never set (→ a memory
         # ingest couldn't nest under the turn). Read it from services, the same sink the nodes use.
         ledger_sink = getattr(getattr(self._graph, "services", None), "ledger_sink", None)
-        accumulator = (
-            RunAccumulator(
-                sink=ledger_sink,
-                run_id=ledger_run_id,
-                inbound_id=msg.routing.id,
-                chat_channel_id=channel_id,
-                device_id=str(
-                    getattr(msg.routing, "sender_id", "")
-                    or routing_metadata.get("device_id")
-                    or ""
-                ),
-                user_id=str(routing_metadata.get("user_id") or ""),
-                character_id=character_id,
-            )
-            if ledger_sink is not None
-            else None
-        )
-        run_token = current_run.set(accumulator) if accumulator is not None else None
-        # Phase 7b: AI usage files this turn's calls under the person who wrote it (the inbound check's writer).
-        person_token = usage_person.set(str(routing_metadata.get(PERSON_ID_METADATA_KEY) or ""))
-        # Permissions phase 4: every tool Hiro runs in this turn is held to that person's rights
-        acting_token = rights.begin(acting)
-        # Every model call of the turn (Hiro's, the reminder agent's) takes its wait from the turn's clock
-        clock_token = backups.clock.set(deadline)
+        # What every turn runs under (agent_graph/turn_scope.py), the same for a wake's initiation turn: its run in
+        # the ledger; AI usage files its calls under the person who wrote it (Phase 7b: the inbound check's writer);
+        # every tool Hiro runs is held to that person's rights (Permissions phase 4); every model call (Hiro's, the
+        # reminder agent's) takes its wait from the turn's clock
+        scope = TurnScope(
+            sink=ledger_sink,
+            run_id=ledger_run_id,
+            inbound_id=msg.routing.id,
+            chat_channel_id=channel_id,
+            device_id=str(
+                getattr(msg.routing, "sender_id", "")
+                or routing_metadata.get("device_id")
+                or ""
+            ),
+            user_id=str(routing_metadata.get("user_id") or ""),
+            character_id=character_id,
+            person_id=str(routing_metadata.get(PERSON_ID_METADATA_KEY) or ""),
+            acting=acting,
+            deadline=deadline,
+        ).begin()
+        accumulator = scope.accumulator
         # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
@@ -917,12 +934,9 @@ class AgentManager:
                     )
                 else:
                     _close_run(accumulator, ledger_run_id, run_row)
-            if run_token is not None:
-                current_run.reset(run_token)
-            usage_person.reset(person_token)
-            rights.end(acting_token)
-            backups.clock.reset(clock_token)
+            scope.end()
             await self._remove_turn_copy(turn_copy, msg.routing.id)
+            await self._mark_loaded_skills(msg.routing.id, scope.skills.read)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -951,7 +965,7 @@ class AgentManager:
     # Helpers
     # ------------------------------------------------------------------
 
-    def _compile_key(self, llm_entry, system_prompt: str) -> tuple[Any, ...]:
+    def _compile_key(self, llm_entry, system_prompt: str, graph: str = "chat-graph-v1") -> tuple[Any, ...]:
         fp = hashlib.sha256(_with_profile_instructions(system_prompt, llm_entry).encode("utf-8")).hexdigest()
         # Phase 7b step 5: the AI profile (and its context window) is part of the key, so an
         # edited profile takes effect on the next turn without a restart.
@@ -962,7 +976,7 @@ class AgentManager:
             int(llm_entry.max_tokens),
             getattr(llm_entry, "thinking", None),
             getattr(llm_entry, "num_ctx", None),
-            "chat-graph-v1",
+            graph,
             fp,
         )
 
@@ -1024,11 +1038,209 @@ class AgentManager:
             self._compiled_cache.popitem(last=False)
         return compiled
 
+    # ------------------------------------------------------------------
+    # The initiation turn (Hiro Row 1 - Mind B)
+    # ------------------------------------------------------------------
+
+    def _compile_initiation(self, resolved: Any, character_text: str, reaching_out: str) -> "CompiledStateGraph":
+        """The initiation turn's graph for this model and character, kept beside the replies' graphs. Its system
+        message is the wake's own (``wake_prompt.wake_system``): the character's text with the AI profile's extra
+        instructions, then the character's text on how it reaches out."""
+        from ..services.initiation.turn import JOB
+        from .agent_graph.wake_prompt import wake_system
+
+        system_prompt = wake_system(_with_profile_instructions(character_text, resolved), reaching_out)
+        key = self._compile_key(resolved, system_prompt, "initiation-graph-v1")
+        compiled = self._compiled_cache.get(key)
+        if compiled is not None:
+            self._compiled_cache.move_to_end(key)
+            return compiled
+        assert self._graph is not None
+        reg = self._tool_registry
+        compiled = self._graph.build_initiation(
+            ChatGraphConfig(
+                # Through the AI gate as the job's own use, with its profile's backups, as a reply's model is
+                model=self._with_backups(resolved, JOB, what="the initiation turn"),
+                # The one tool a turn with no person may use (reading a skill): no other is in its graph at all.
+                # The reply's own tool, which only reads
+                tools=self._wake_tools(),
+                live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
+                model_id=resolved.model_id,
+                system_prompt=system_prompt,
+                temperature=resolved.temperature,
+                max_tokens=resolved.max_tokens,
+                thinking=getattr(resolved, "thinking", None),
+            )
+        )
+        self._compiled_cache[key] = compiled
+        while len(self._compiled_cache) > self._compiled_cache_max:
+            self._compiled_cache.popitem(last=False)
+        return compiled
+
+    def _wake_tools(self) -> list[Any]:
+        """What the initiation turn may call: reading a skill, the reply's own tool, while ``skill_read`` is one of
+        Hiro's tools."""
+        from ..services.skills.loaded import TOOL_NAME
+        from ..tools.langchain_adapter import to_langchain
+        from ..tools.skills import SkillReadTool
+
+        reg = self._tool_registry
+        if reg is None or all(t.name != TOOL_NAME for t in reg.hiro_tools()):
+            return []
+        return [to_langchain(SkillReadTool())]
+
+    async def initiation_turn(self, ask: "Ask") -> "Answer":
+        """Run the initiation turn for one wake: the reply's own reasoning with the wake's way in
+        (``ChatAgentGraph.build_initiation``), for the person, in their conversation with the character.
+
+        It runs as a reply does (``TurnScope``): under the person's rights, on the turn's time limit, with its run in
+        the ledger. Its AI calls are spent as something Hiro started for the person, so the permission gate's
+        most-spent limit counts them. It sends and writes nothing: the wake does what the decision says.
+
+        InitiationError when there is no decision to use, with words for a person (logged here, once)."""
+        from ..domain.character import effective_character_system_prompt
+        from ..domain.preferences import resolve_job_model
+        from ..domain.said import USE_STARTED
+        from ..services.ai_ask.gate import spending
+        from ..services.initiation.turn import JOB, Answer, Decision, InitiationError, record_of, tuning_of
+        from ..services.skills.loaded import TOOL_NAME
+        from .agent_graph.nodes.initiation import UnreadableDecision
+
+        if self._graph is None:
+            log.info(f"Initiation: no turn for {ask.person} — Hiro is still starting")
+            raise InitiationError("The initiation turn waits: Hiro is still starting.", waits=True)
+        path = self._ctx.workspace_path
+        prefs = self._current_preferences()
+        reg = self._tool_registry
+        ch = await asyncio.to_thread(self._load_character_for_channel, ask.character_id)
+        # The person the turn is for: its one tool is held to their rights, as in a turn they wrote
+        acting = await asyncio.to_thread(acting_for, path, person_id=ask.person_id, name=ask.person,
+                                         user_id=ask.user_id, owner=ask.owner)
+        # Of the tools every turn of this person is offered, the one that only reads Hiro's own skills
+        offered = [name for name in tools_offered(reg, acting, False, prefs.chat.tools_off) if name == TOOL_NAME]
+        limits = JobLimits(path, JOB)
+        # Off the loop: the limits read AI usage
+        resolved = await asyncio.to_thread(resolve_job_model, prefs, path, JOB, credential_store=self._credentials,
+                                           limits=limits)
+        if resolved is None:
+            if limits.stopped:
+                log.info(f"Initiation: no turn for {ask.person} — its AI limit is used", why=limits.words())
+                raise InitiationError(f"The initiation turn waits: its AI limit is used ({limits.words()}).",
+                                      waits=True, limit=True)
+            log.info(f"Initiation: no turn for {ask.person} — no AI profile whose provider is set up")
+            raise InitiationError("The initiation turn is off: it has no AI profile whose provider is set up.",
+                                  waits=True)
+        try:
+            compiled = self._compile_initiation(resolved, effective_character_system_prompt(ch), ch.reaching_out or "")
+        except Exception as exc:
+            log.error(f"❌ Initiation: the turn's graph can't be built — no turn for {ask.person}",
+                      model_id=resolved.model_id, error=str(exc), exc_info=True)
+            raise InitiationError("The initiation turn is off: its model can't be used.", waits=True) from exc
+
+        run_id = f"wake-{ask.wake_id}"
+        state = {
+            "inbound_id": "",  # nobody wrote: the history is the whole conversation so far
+            "chat_channel_id": ask.channel_id,
+            "character_id": ask.character_id,
+            # The character's own text on how it starts a conversation: in the system message, and on the record
+            "reaching_out": ch.reaching_out,
+            "data_user_id": ask.user_id,
+            # Whose counts of what Hiro started the prompt shows: the gate's, for this person
+            "person_id": ask.person_id,
+            "model_id": resolved.model_id,
+            "tools_enabled": bool(offered),
+            "tools_offered": offered,
+            "tool_descriptions": await turn_descriptions(reg, offered, acting),
+            # No tool lines: those are the reply's instructions, and the wake's prompt is its own
+            "live_tools": sorted(reg.hiro_live_tool_names()) if reg is not None else [],
+            "max_tool_rounds": int(prefs.chat.max_tool_rounds),
+            "tool_rounds": 0,
+            "routing_metadata": {PERSON_NAME_METADATA_KEY: ask.person},
+            "errors": [],
+            "messages": [],
+        }
+        config = {
+            "run_id": langsmith_run_id(run_id),
+            "run_name": "initiation",
+            "tags": [f"character:{ask.character_id}", f"chat_channel_id:{ask.channel_id}"],
+            "metadata": {"ledger_run_id": run_id},
+            "configurable": {"run_id": run_id},
+            "recursion_limit": 2 * int(prefs.chat.max_tool_rounds) + _TURN_STEPS_BESIDES_TOOLS,
+        }
+        # The time a turn has (chat.turn_time_limit_s), a wake's as a reply's
+        time_limit_s = float(prefs.chat.turn_time_limit_s)
+        deadline = asyncio.timeout(time_limit_s)
+        scope = TurnScope(sink=self._graph.services.ledger_sink, run_id=run_id, chat_channel_id=ask.channel_id,
+                          user_id=str(ask.user_id), character_id=ask.character_id, person_id=ask.person_id,
+                          acting=acting, deadline=deadline).begin()
+        row = {"status": "failed", "error_code": "", "decision_kind": "failed", "decision_detail": "",
+               "input_preview": "wake", "output_preview": ""}
+        started = time.perf_counter()
+        # The turn's state as its last finished step left it: a turn that fails keeps what it had been shown, for the
+        # wake's record (a fix: a failed wake showed nothing of it)
+        final: dict[str, Any] = dict(state)
+        try:
+            with story.step("initiation.turn", area="INITIATION", line=False, run_id=run_id):
+                try:
+                    async with deadline:
+                        with spending(use=USE_STARTED, person_id=ask.person_id, label="Initiation turn"):
+                            async for values in compiled.astream(state, config=config, stream_mode="values"):
+                                final = values
+                    decision = Decision.model_validate(final.get("decision") or {})
+                except asyncio.CancelledError:
+                    row.update(status="cancelled", error_code="cancelled", decision_kind="cancelled",
+                               decision_detail="cancelled")
+                    raise
+                except GateLimitReached as exc:
+                    # Expected: its profile, and every backup, reached its AI limit (each call is checked)
+                    row.update(error_code="ai_limit", decision_detail="ai_limit")
+                    log.warning(f"⚠️ Initiation: no turn for {ask.person} — the AI limit is used",
+                                model_id=resolved.model_id, why=exc.why)
+                    raise InitiationError(f"The initiation turn waits: its AI limit is used ({exc.why}).",
+                                          waits=True, limit=True) from exc
+                except UnreadableDecision as exc:
+                    row.update(error_code="unreadable_decision", decision_detail="unreadable_decision")
+                    log.warning(f"⚠️ Initiation: the turn's answer can't be read — nothing sent to {ask.person}",
+                                model_id=resolved.model_id, error=str(exc),
+                                elapsed_ms=int((time.perf_counter() - started) * 1000))
+                    raise InitiationError("The initiation turn's answer couldn't be read, so nothing was sent.") from exc
+                except Exception as exc:
+                    if isinstance(exc, TimeoutError) and deadline.expired():
+                        # Expected: the turn is stopped at its time limit, as a reply is
+                        row.update(error_code="time_limit", decision_detail="time_limit")
+                        log.warning(f"⏱️ Initiation: the turn stopped at its time limit — nothing sent to "
+                                    f"{ask.person} · {time_limit_s:g} s", model_id=resolved.model_id,
+                                    limit_s=time_limit_s)
+                        raise InitiationError("The initiation turn took longer than a turn is allowed, so nothing "
+                                              "was sent.") from exc
+                    # The provider failed (a paid call that may have run), or a step of the graph did
+                    row.update(error_code=_error_slug(exc), decision_detail="turn_failed")
+                    log.warning(f"⚠️ Initiation: the turn failed — nothing sent to {ask.person}",
+                                model_id=resolved.model_id, error_type=type(exc).__name__, error=str(exc),
+                                elapsed_ms=int((time.perf_counter() - started) * 1000), exc_info=True)
+                    raise InitiationError("The initiation turn's AI couldn't be reached, so nothing was sent.") from exc
+            speaks = bool(decision.speak and decision.message.strip())
+            row.update(status="completed", decision_kind="completed", decision_detail="speak" if speaks else "quiet",
+                       output_preview=_preview(decision.message if speaks else decision.silence_reason))
+        except InitiationError as exc:
+            exc.shown = record_of(final, person=ask.person, character=ch.name)
+            exc.tuning = tuning_of(resolved)
+            raise
+        finally:
+            scope.close_run(row)
+            scope.end()
+        skill_id = str((final.get("decision") or {}).get("skill") or "")
+        skill = await asyncio.to_thread(_skill_by_id, path, skill_id) if skill_id else None
+        log.info(f"Initiation: the turn for {ask.person} {'speaks' if speaks else 'stays quiet'}",
+                 model_id=resolved.model_id, skill=skill_id, elapsed_ms=int((time.perf_counter() - started) * 1000))
+        return Answer(decision=decision, skill=skill, character=ch.name,
+                      shown=record_of(final, person=ask.person, character=ch.name), tuning=tuning_of(resolved))
+
     def _with_backups(self, llm_entry: Any, use: str, *, what: str) -> backups.WithBackups:
         """The model ``llm_entry`` names and its profile's usable backups, each through the AI gate for ``use``."""
         tries = backups.job_tries(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(),
                                   credential_store=self._credentials)
-        return backups.WithBackups(tries, limited=backups.limits_of(self._ctx.workspace_path, "chat"), what=what)
+        return backups.WithBackups(tries, limited=backups.limits_of(self._ctx.workspace_path, use), what=what)
 
     def _load_character_for_channel(self, character_id: str):
         from ..domain.character import default_character_id, load_character_from_disk
@@ -1071,6 +1283,20 @@ class AgentManager:
         except Exception:
             log.error("❌ Hiro's copy of a turn not removed — the next start removes it", msg_id=message_id,
                       exc_info=True)
+
+    async def _mark_loaded_skills(self, message_id: str, skill_ids: list[str]) -> None:
+        """A turn's end: the skills it read, first in its conversation, marked on its person's message (Mind B,
+        phase 12): its conversation's next turns show their texts there. Never raises: a mark not kept leaves the
+        skill unloaded, and the next read loads it again."""
+        from ..services.skills import loaded
+
+        if not skill_ids:
+            return
+        try:
+            await asyncio.to_thread(loaded.mark, self._ctx.workspace_path, message_id, list(skill_ids))
+        except Exception:
+            log.error("❌ The skills a turn read not marked on its message — the next turns won't have them loaded",
+                      msg_id=message_id, skills=list(skill_ids), exc_info=True)
 
     async def _remove_past_copies(self, checkpointer: Any) -> None:
         """At start, no turn runs: every copy left is a past one (a crash's, or every turn's from before phase 8).
@@ -1549,15 +1775,39 @@ class AgentManager:
         if not touched & _job_profile_ids(self._current_preferences()):
             log.info("AI profiles changed - chat graph cache cleared", profiles=sorted(touched))
             return
-        ok = await self._attach_new_memory_service(context="preferences.ai.profiles")
-        if self._graph is not None:
-            self._graph.services.knowledge_subgraph = self._build_knowledge_subgraph()
+        ok = await self._rebuild_job_models(context="preferences.ai.profiles")
         log.info(
             "AI profiles reloaded - preferences · jobs rebuilt",
             profiles=sorted(touched),
             memory_available=self._memory is not None,
             memory_reloaded=ok,
         )
+
+    async def _reload_background_profile_on_change(
+        self,
+        workspace_path,
+        changes: dict[str, tuple[Any, Any]],
+    ) -> None:
+        """Rebuild what the background jobs feed after the default profile pick (``llm.background_profile``) changes,
+        as an edit of a profile a job uses does."""
+        self._compiled_cache.clear()
+        old_value, new_value = changes.get("llm.background_profile", (None, None))
+        ok = await self._rebuild_job_models(context="preferences.llm.background_profile")
+        log.info(
+            "Default profile changed - preferences · jobs rebuilt",
+            old=old_value,
+            new=new_value,
+            memory_available=self._memory is not None,
+            memory_reloaded=ok,
+        )
+
+    async def _rebuild_job_models(self, *, context: str) -> bool:
+        """The memory service and the knowledge subgraph, rebuilt: both build their jobs' models once. True when the
+        new memory service was attached."""
+        ok = await self._attach_new_memory_service(context=context)
+        if self._graph is not None:
+            self._graph.services.knowledge_subgraph = self._build_knowledge_subgraph()
+        return ok
 
     def _build_knowledge_subgraph(self):
         """Compile the retrieval-only knowledge subgraph from the workspace knowledge service.
@@ -1637,7 +1887,7 @@ def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:
 
 
 def _job_profile_ids(prefs: Any) -> set[str]:
-    """Every AI profile one of Hiro's jobs uses now, its fallbacks included."""
+    """Every AI profile one of Hiro's jobs uses now, its fallbacks included (the default profile's too)."""
     from ..domain.preferences import JOB_PRESETS, ai_fallback_chain
     from ..domain.preferences.jobs import job_profile_ref
 

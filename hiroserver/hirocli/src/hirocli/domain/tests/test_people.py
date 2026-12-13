@@ -17,6 +17,9 @@ from hirocli.domain.admin_sign_in import (
     session_person,
     start_session,
 )
+from hiro_commons.sqlite import opened
+
+from hirocli.domain import db
 from hirocli.domain.db import db_path, ensure_db
 from hirocli.domain.people import (
     DEFAULT_ROLES,
@@ -87,6 +90,36 @@ def test_reminders_reach_a_person_on_whatsapp_until_they_choose_otherwise(tmp_pa
     assert list_people(tmp_path)[-1].whatsapp_reminders is False
     sara = add_person(tmp_path, name="Sara", role_id="adult", whatsapp_reminders=False)
     assert sara.public()["whatsapp_reminders"] is False
+
+
+def test_hiro_writes_first_to_an_owner_and_to_nobody_else_until_the_owner_chooses(tmp_path: Path) -> None:
+    michel = add_person(tmp_path, name="Michel", role_id="owner")
+    maro = add_person(tmp_path, name="Maro", role_id="kid")
+    assert michel.hiro_writes_first is True and maro.hiro_writes_first is False
+    assert {p.name: p.hiro_writes_first for p in list_people(tmp_path)} == {"Michel": True, "Maro": False}
+    # The owner switches, person by person
+    assert update_person(tmp_path, maro.person_id, hiro_writes_first=True).public()["hiro_writes_first"] is True
+    update_person(tmp_path, michel.person_id, hiro_writes_first=False)
+    assert {p.name: p.hiro_writes_first for p in list_people(tmp_path)} == {"Michel": False, "Maro": True}
+    # A switch the owner chose stays through a change of roles and of anything else
+    assert update_person(tmp_path, maro.person_id, role_ids=["adult"], name="Maro").hiro_writes_first is True
+    add_person(tmp_path, name="Second owner", role_id="owner")
+    assert update_person(tmp_path, michel.person_id, role_ids=["adult"]).hiro_writes_first is False
+    # One never chosen follows their roles
+    sara = add_person(tmp_path, name="Sara", role_id="adult")
+    assert update_person(tmp_path, sara.person_id, role_ids=["owner", "adult"]).hiro_writes_first is True
+    assert add_person(tmp_path, name="Nour", role_id="kid", hiro_writes_first=True).hiro_writes_first is True
+
+
+def test_a_family_list_from_before_the_switch_gains_it_unchosen(tmp_path: Path) -> None:
+    michel = add_person(tmp_path, name="Michel", role_id="owner")
+    maro = add_person(tmp_path, name="Maro", role_id="kid")
+    update_person(tmp_path, maro.person_id, hiro_writes_first=True)
+    with opened(db_path(tmp_path)) as conn:
+        conn.execute("ALTER TABLE people DROP COLUMN hiro_writes_first")  # the table as an older release left it
+        db._add_missing_columns(conn)  # what the next start does
+    assert {p.name: p.hiro_writes_first for p in list_people(tmp_path)} == {"Michel": True, "Maro": False}
+    assert michel.person_id in {p.person_id for p in list_people(tmp_path)}  # every row is kept
 
 
 def test_an_unknown_role_is_refused(tmp_path: Path) -> None:

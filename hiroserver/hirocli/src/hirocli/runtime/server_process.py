@@ -64,7 +64,7 @@ from hirocli.domain.workspace_layout import drop_old_copies
 from hirocli.domain.character import seed_default_characters
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.db import db_path, ensure_db, kept_open
-from hirocli.domain.events import get_domain_event_bus
+from hirocli.domain.events import DomainEventType, get_domain_event_bus
 from hirocli.domain.features import feature_active
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
@@ -640,6 +640,28 @@ async def _main(
 
     scheduler.register(memory_saves.PART, agent_manager.memory_saves.run, label="Memory", allowed=memory_saves.ALLOWED,
                        ending=SKIP, describe=memory_saves.describe(workspace_path))
+    # Memory extraction (Hiro Row 1 - Mind B): exchanges whose AI call fails 3 times are passed over, so the
+    # conversation's later ones are read; its daily sweep removes the short-term items that are over
+    from hirocli.services.memory import extraction_jobs
+
+    scheduler.register(extraction_jobs.PART, agent_manager.memory_extractions.run, label="Memory extraction",
+                       allowed=extraction_jobs.ALLOWED, ending=SKIP, describe=extraction_jobs.describe(workspace_path))
+    await asyncio.to_thread(extraction_jobs.plan_sweep, workspace_path)
+    # Initiation (Hiro Row 1 - Mind B): one repeating wake per person, where Hiro decides whether to write first.
+    # Never given up: a wake that keeps failing is still tried at its frequency, and the owner is told once. The
+    # wakes are planned again when the owner switches the feature or changes the frequency
+    from hirocli.services.initiation import wakes as initiation_wakes
+
+    initiation = initiation_wakes.Initiation(workspace_path, comm_manager.hub, comm_manager.hub.gate,
+                                             agent_manager._current_preferences,
+                                             agent_manager.initiation_turn)
+    scheduler.register(initiation_wakes.PART, initiation.run_job, label="Initiation", ending=NEVER, tell_owner=True,
+                       describe=initiation_wakes.describe(workspace_path))
+    ctx.preference_reactor.on_change("features", initiation.changed, key="initiation-switch")
+    ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
+    # The owner switched a person on or off for Hiro's first messages, or the family list changed
+    get_domain_event_bus().subscribe(DomainEventType.PEOPLE_CHANGED, initiation.people_changed)
+    await initiation.prepare()
     # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
     # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again
     from functools import partial

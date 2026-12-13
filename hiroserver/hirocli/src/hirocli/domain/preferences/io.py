@@ -51,9 +51,10 @@ def load_preferences(workspace_path: Path) -> WorkspacePreferences:
     f = preferences_file(workspace_path)
     if f.exists():
         text = f.read_text(encoding="utf-8")
-        # A file older than v7 is converted once: v3 → v4 (AI profiles for Hiro's jobs), v4 → v5 (embedding and
-        # reranker profiles), v5 → v6 (voices on Gemini), then v6 → v7 (a daily limit on every profile).
-        if '"version"' not in text or _raw_version(text) < 7:
+        # A file older than v8 is converted once: v3 → v4 (AI profiles for Hiro's jobs), v4 → v5 (embedding and
+        # reranker profiles), v5 → v6 (voices on Gemini), v6 → v7 (a daily limit on every profile), then v7 → v8 (the
+        # default profile for background jobs).
+        if '"version"' not in text or _raw_version(text) < 8:
             return _load_converting(workspace_path, text)
         try:
             return WorkspacePreferences.model_validate_json(text)
@@ -104,9 +105,9 @@ def _raw_version(text: str) -> int:
     """The raw file's ``version`` (0 when unreadable; validation then reports the real problem)."""
     try:
         data = json.loads(text)
-        return int(data.get("version") or 0) if isinstance(data, dict) else 7
+        return int(data.get("version") or 0) if isinstance(data, dict) else 8
     except (ValueError, TypeError, AttributeError):
-        return 7  # not JSON: let model_validate_json raise its usual error
+        return 8  # not JSON: let model_validate_json raise its usual error
 
 
 def _version_of(data: Any) -> int:
@@ -115,16 +116,17 @@ def _version_of(data: Any) -> int:
 
 def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
     """The one-time conversions, oldest first: v3 → v4 (``convert_v4``) when older than v4, v4 → v5
-    (``convert_v5``) when older than v5, v5 → v6 (``convert_v6``) when older than v6, then v6 → v7
-    (``convert_v7``). Converted and validated in memory, then saved as v7 and logged once per step; on any failure
-    ``preferences.json`` is left as it was."""
+    (``convert_v5``) when older than v5, v5 → v6 (``convert_v6``) when older than v6, v6 → v7 (``convert_v7``) when
+    older than v7, then v7 → v8 (``convert_v8``). Converted and validated in memory, then saved as v8 and logged once
+    per step; on any failure ``preferences.json`` is left as it was."""
     from .convert_v4 import convert_preferences_v3_to_v4, needs_conversion, write_converted_characters
     from .convert_v5 import convert_preferences_v4_to_v5, needs_search_conversion
     from .convert_v6 import convert_preferences_v5_to_v6
     from .convert_v7 import convert_preferences_v6_to_v7
+    from .convert_v8 import convert_preferences_v7_to_v8
 
     data = json.loads(text)
-    summary_v4 = summary_v5 = summary_v6 = None
+    summary_v4 = summary_v5 = summary_v6 = summary_v7 = None
     try:
         if needs_conversion(data):
             data, summary_v4 = convert_preferences_v3_to_v4(workspace_path, data)
@@ -132,11 +134,13 @@ def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
             data, summary_v5 = convert_preferences_v4_to_v5(workspace_path, data)
         if _version_of(data) < 6:
             data, summary_v6 = convert_preferences_v5_to_v6(data)
-        data, summary_v7 = convert_preferences_v6_to_v7(workspace_path, data)
+        if _version_of(data) < 7:
+            data, summary_v7 = convert_preferences_v6_to_v7(workspace_path, data)
+        data, summary_v8 = convert_preferences_v7_to_v8(data)
         prefs = WorkspacePreferences.model_validate(data)
     except Exception as exc:
         logger.error(
-            "❌ Preferences conversion failed — workspace · to v7 (preferences.json left as it was)",
+            "❌ Preferences conversion failed — workspace · to v8 (preferences.json left as it was)",
             extra={"error": str(exc), "workspace_path": str(workspace_path.resolve())},
             exc_info=True,
         )
@@ -166,10 +170,20 @@ def _load_converting(workspace_path: Path, text: str) -> WorkspacePreferences:
             summary_v6.line(),
             extra={"voice_profiles_moved": summary_v6.moved, "workspace_path": str(workspace_path.resolve())},
         )
+    if summary_v7 is not None:
+        logger.info(
+            "✅ Preferences converted — workspace · v6 → v7 (a daily limit on every profile) · %s",
+            summary_v7.line(),
+            extra={"daily_limits": summary_v7.limits, "workspace_path": str(workspace_path.resolve())},
+        )
     logger.info(
-        "✅ Preferences converted — workspace · v6 → v7 (a daily limit on every profile) · %s",
-        summary_v7.line(),
-        extra={"daily_limits": summary_v7.limits, "workspace_path": str(workspace_path.resolve())},
+        "✅ Preferences converted — workspace · v7 → v8 (the default profile for background jobs) · %s",
+        summary_v8.line(),
+        extra={
+            "default_profile": summary_v8.default_profile,
+            "jobs_pinned": summary_v8.pinned,
+            "workspace_path": str(workspace_path.resolve()),
+        },
     )
     return prefs
 

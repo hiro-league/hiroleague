@@ -2,6 +2,74 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.28 · build 30 - Sun, Dec 13, 2026, 8:33 PM
+
+### Core
+
+#### Added
+
+- Hiro can start a conversation by himself: about once an hour he decides, for each person switched on, whether to write one message or stay quiet. The owner is switched on and everyone else off until the owner chooses, in Settings › Reminders and limits › Initiation; the whole feature is the Initiation switch in Settings › General › Features.
+- Hiro remembers what he learned about each person (About you) and what is on their mind (Short-term), written after each conversation by memory extraction; every reply and every first message is shown them.
+- The Memories page has About you, Short-term and Skills tabs: the owner reads what Hiro knows about a person, per character, and corrects or removes a fact or an item.
+- Hiro follows guidance written as skills. The first, About you, has him ask one thing about the person at a good moment and never ask the same question twice.
+- The Character page has the character's text on how it starts a conversation.
+- The Events page is named Conversation journeys: it shows each wake and its decision, each memory extraction run, and a span of days with Today, Yesterday, 7 days and 30 days shortcuts.
+- Settings › Agent has a Default profile: a background job with no profile of its own runs on it.
+- Settings › Agent › Agent memory has Turns per memory extraction, Short-term memory size and how many days an ended item is kept.
+- `hiro people update --hiro-writes-first` switches a person on or off for Hiro's first messages.
+- The model catalog lists Gemini 4 Carbon, Neon and Hydrogen.
+
+#### Changed
+
+- Hiro's replies follow new instructions with a Manners section, know how long since the person last wrote, and try not to bring up the same thing twice in one conversation.
+- Hiro's chat thinks at High by default. An existing "Hiro's chat" profile keeps its own setting: set its Thinking to High to get it.
+- Background jobs that borrowed Hiro's chat model now run on the Default profile, which the upgrade makes from Hiro's chat profile; a job whose settings would change gets a profile of its own, so nothing runs differently.
+- Setup finishes with a chat model alone; without a memory model, long-term memory stays off.
+
+#### Removed
+
+- Gemini 4 Argon leaves the model catalog: Google no longer serves it.
+
+#### Fixed
+
+- Reminders save when the reminder agent runs on Claude, instead of being refused with "Schema is too complex".
+- On a slow Windows PC, the install's "Front door up" step no longer runs out of time while Hiro is still starting.
+- `sudo hiro service install` no longer advises removing a hand-written sudo file whose lines it doesn't cover.
+
+## Hiro League 0.3.27 · build 29 - Sun, Dec 13, 2026, 8:04 PM [FAILED]
+
+### Core
+
+#### Added
+
+- Hiro can start a conversation by himself: about once an hour he decides, for each person switched on, whether to write one message or stay quiet. The owner is switched on and everyone else off until the owner chooses, in Settings › Reminders and limits › Initiation; the whole feature is the Initiation switch in Settings › General › Features.
+- Hiro remembers what he learned about each person (About you) and what is on their mind (Short-term), written after each conversation by memory extraction; every reply and every first message is shown them.
+- The Memories page has About you, Short-term and Skills tabs: the owner reads what Hiro knows about a person, per character, and corrects or removes a fact or an item.
+- Hiro follows guidance written as skills. The first, About you, has him ask one thing about the person at a good moment and never ask the same question twice.
+- The Character page has the character's text on how it starts a conversation.
+- The Events page is named Conversation journeys: it shows each wake and its decision, each memory extraction run, and a span of days with Today, Yesterday, 7 days and 30 days shortcuts.
+- Settings › Agent has a Default profile: a background job with no profile of its own runs on it.
+- Settings › Agent › Agent memory has Turns per memory extraction, Short-term memory size and how many days an ended item is kept.
+- `hiro people update --hiro-writes-first` switches a person on or off for Hiro's first messages.
+- The model catalog lists Gemini 4 Carbon, Neon and Hydrogen.
+
+#### Changed
+
+- Hiro's replies follow new instructions with a Manners section, know how long since the person last wrote, and try not to bring up the same thing twice in one conversation.
+- Hiro's chat thinks at High by default. An existing "Hiro's chat" profile keeps its own setting: set its Thinking to High to get it.
+- Background jobs that borrowed Hiro's chat model now run on the Default profile, which the upgrade makes from Hiro's chat profile; a job whose settings would change gets a profile of its own, so nothing runs differently.
+- Setup finishes with a chat model alone; without a memory model, long-term memory stays off.
+
+#### Removed
+
+- Gemini 4 Argon leaves the model catalog: Google no longer serves it.
+
+#### Fixed
+
+- Reminders save when the reminder agent runs on Claude, instead of being refused with "Schema is too complex".
+- On a slow Windows PC, the install's "Front door up" step no longer runs out of time while Hiro is still starting.
+- `sudo hiro service install` no longer advises removing a hand-written sudo file whose lines it doesn't cover.
+
 ## Hiro League 0.3.26 · build 28 - Fri, Dec 11, 2026, 3:25 AM
 
 ### Core

@@ -32,7 +32,11 @@ const profile = (label: string, model: string, extra: Partial<AiProfile> = {}): 
 
 function prefs(fields: Record<string, string | null> = {}) {
   const p = {
-    llm: { chat_profile: 'chat' as string | null, vision_profile: null as string | null },
+    llm: {
+      chat_profile: 'chat' as string | null,
+      background_profile: 'bg' as string | null,
+      vision_profile: null as string | null
+    },
     memory: { retrieval: { profile: null as string | null } },
     knowledge: { answering: { profile: null as string | null, rewrite_profile: null as string | null } },
     graph: {
@@ -42,6 +46,7 @@ function prefs(fields: Record<string, string | null> = {}) {
     ai: {
       profiles: {
         chat: profile("Hiro's chat", 'google:gemini-flash', { preset: 'chat' }),
+        bg: profile('Default profile', 'google:gemini-lite', { temperature: 0, thinking: 'off', preset: 'background' }),
         extract: profile('Graph extraction', 'openai:gpt-mini', { temperature: 0, thinking: 'off' })
       } as Record<string, AiProfile>
     }
@@ -82,42 +87,33 @@ describe("Hiro's jobs (Phase 7b step 5)", () => {
     expect(specsOf('voiceProfile')).toEqual([HIRO_VOICE_PATH]);
   });
 
-  it('every fallback names another job, and no chain loops', () => {
-    const ids = new Set(HIRO_JOBS.map((j) => j.id));
-    for (const job of HIRO_JOBS) {
-      if (job.fallsBackTo) expect(ids.has(job.fallsBackTo), job.id).toBe(true);
-      const seen = new Set<string>();
-      let cur: string | null = job.id;
-      while (cur) {
-        expect(seen.has(cur), job.id).toBe(false);
-        seen.add(cur);
-        cur = HIRO_JOBS.find((j) => j.id === cur)?.fallsBackTo ?? null;
-      }
-    }
+  it('mirrors what an empty field means on the server: the default profile, or off', () => {
+    const off = HIRO_JOBS.filter((j) => j.whenEmpty === 'off').map((j) => j.id);
+    expect(off).toEqual(['chat', 'background', 'vision']);
   });
 
-  it("resolves a job to its own profile, else the job it falls back to (as the server's job_model_source)", () => {
+  it("resolves a job to its own profile, else the default profile, whole (as the server's job_model_source)", () => {
     const p = prefs();
     expect(resolveJobProfile(p, 'chat')?.profileId).toBe('chat');
-    expect(resolveJobProfile(p, 'graph_small')).toMatchObject({ profileId: 'extract', from: { id: 'graph_extraction' } });
-    // rewrite → knowledge (unset) → chat
-    expect(resolveJobProfile(p, 'rewrite')).toMatchObject({ profileId: 'chat', from: { id: 'chat' } });
-    // vision has nothing to fall back to
+    expect(resolveJobProfile(p, 'graph_extraction')).toMatchObject({ profileId: 'extract', from: { id: 'graph_extraction' } });
+    // an unset background job runs on the default profile, never on chat's or another job's
+    expect(resolveJobProfile(p, 'graph_small')).toMatchObject({ profileId: 'bg', from: { id: 'background' } });
+    expect(resolveJobProfile(p, 'rewrite')).toMatchObject({ profileId: 'bg', from: { id: 'background' } });
+    // reading pictures needs a model that reads them: unset, it's off
     expect(resolveJobProfile(p, 'vision')).toBeNull();
+    expect(resolveJobProfile(prefs({ 'llm.background_profile': null }), 'memory')).toBeNull();
     // a missing profile id still resolves (the profile is absent)
-    expect(resolveJobProfile(prefs({ 'graph.extraction_profile': 'gone' }), 'graph_small')?.profile).toBeUndefined();
+    expect(resolveJobProfile(prefs({ 'llm.background_profile': 'gone' }), 'graph_small')?.profile).toBeUndefined();
   });
 
-  it('says what an unset job falls back to, on the given preferences', () => {
-    expect(jobFallbackLine(prefs(), 'graph_small')).toBe('Not set: falls back to Graph extraction — Graph extraction: gpt-mini.');
-    expect(jobFallbackLine(prefs(), 'rewrite')).toBe(
-      "Not set: falls back to Knowledge answering — Hiro's chat (via Hiro's chat): gemini-flash."
-    );
-    expect(jobFallbackLine(prefs({ 'llm.chat_profile': null }), 'memory')).toBe(
-      "Not set: falls back to Hiro's chat, which isn't set either (off)."
+  it('says what an unset job uses, on the given preferences', () => {
+    expect(jobFallbackLine(prefs(), 'graph_small')).toBe('Not set: uses the default profile — Default profile: gemini-lite.');
+    expect(jobFallbackLine(prefs({ 'llm.background_profile': null }), 'memory')).toBe(
+      "Not set: uses the default profile, which isn't set either (off)."
     );
     expect(jobFallbackLine(prefs(), 'vision')).toBe("Not set: pictures aren't read.");
     expect(jobFallbackLine(prefs(), 'chat')).toBe('Not set: off.');
+    expect(jobFallbackLine(prefs(), 'background')).toBe('Not set: background jobs with no profile of their own are off.');
   });
 
   it('lists the jobs pointing straight at a profile', () => {
