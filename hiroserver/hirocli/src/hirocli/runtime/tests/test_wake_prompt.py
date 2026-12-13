@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime
 
 from hiro_commons.timestamps import dated_datetime
 
-from hirocli.domain.person_memory import CHARACTER, PERSON, Fact, Group, Item, spoken_days
+from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.context_assembly import SkillRow
@@ -100,12 +100,30 @@ def test_recent_events_are_a_table_in_the_order_handed_in() -> None:
         "## Recent events\n\n"
         "What Sherif has going on these days: things that fade once they are over (an exam, a trip, a worry). The "
         "last spoken of comes first.\n\n"
-        "| Event | Kind | Its day | Sherif spoke of it | You spoke of it |\n|---|---|---|---|---|\n"
-        "| Dina's birthday; no gift yet | coming | Sunday, December 20 (in 2 days) | 1 day (Dec 13) | 4 days, last "
+        "| Event | Kind | Its day | Note | Sherif spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n"
+        "| Dina's birthday; no gift yet | coming | Sunday, December 20 (in 2 days) |  | 1 day (Dec 13) | 4 days, last "
         "Dec 17 |\n"
-        "| Sleeps badly | going on |  | not yet | not yet |"
+        "| Sleeps badly | going on |  |  | not yet | not yet |"
     )
     assert recent_events_section("Sherif", [], TODAY) is None
+
+
+def test_an_events_note_says_that_it_weighs_heavily_and_that_its_outcome_isnt_known() -> None:
+    """The marks a reply's line had, as a column (Mind B, phase 16): one, the other, both joined by a comma, or an
+    empty cell. A wake's table and a reply's are the same one."""
+    results = Item(id=1, kind="coming", what="Blood test results", weight="major", own_date="2026-12-20")
+    dinner = Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-17",
+                  state=OUTCOME_NOT_KNOWN)
+    surgery = Item(id=3, kind="happened", what="His father's surgery", weight="major", own_date="2026-12-17",
+                   state=OUTCOME_NOT_KNOWN)
+    cold = Item(id=4, kind="going_on", what="A cold", weight="minor")
+    for section in (recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY),
+                    recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY, now_line="Now: Friday.")):
+        assert section is not None
+        rows = [line.split(" | ") for line in section.splitlines() if line.startswith("| ") and "Event" not in line]
+        assert [(row[0].removeprefix("| "), row[3]) for row in rows] == [
+            ("Blood test results", "weighs heavily"), ("Dinner at Sara's parents", "outcome not known"),
+            ("His father's surgery", "weighs heavily, outcome not known"), ("A cold", "")]
 
 
 def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
@@ -189,4 +207,5 @@ def test_a_reply_reads_the_wakes_recent_events_with_the_clocks_line_inside() -> 
     reply = recent_events_section("Sherif", [item], TODAY, now_line="Now (the house's time): Friday.")
     assert wake is not None and "Now (the house's time)" not in wake
     assert reply == wake.replace("\n\n| Event |", "\n\nNow (the house's time): Friday.\n\n| Event |")
+    assert "| Its day | Note | Sherif spoke of it |" in reply
     assert recent_events_section("Sherif", [], TODAY, now_line="Now (the house's time): Friday.") is None

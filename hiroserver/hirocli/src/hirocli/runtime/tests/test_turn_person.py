@@ -123,9 +123,9 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
     assert ("## Recent events\n\nWhat Michel has going on these days: things that fade once they are over (an exam, a "
             "trip, a worry). The last spoken of comes first.\n\n"
             "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
-            "| Event | Kind | Its day | Michel spoke of it | You spoke of it |\n|---|---|---|---|---|\n") in shown
-    assert f"| Blood test results | coming | Tuesday, December 8 (in 2 days) | {spoken}" in shown
-    assert f"| Repainting the kids' room | going on |  | {spoken}" in shown
+            "| Event | Kind | Its day | Note | Michel spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n") in shown
+    assert f"| Blood test results | coming | Tuesday, December 8 (in 2 days) | weighs heavily | {spoken}" in shown
+    assert f"| Repainting the kids' room | going on |  |  | {spoken}" in shown
     assert shown.count("Now (the house's time)") == 1
 
 

@@ -258,8 +258,8 @@ async def test_the_events_and_the_skills_are_tables_before_the_status_and_about_
     assert _in_order(user, "## Answer", "## Recent events", "## Skills", "## Conversation status", "## About Misho")
     assert ("### Family\n\n| Fact | Misho spoke of it | You spoke of it |\n|---|---|---|\n"
             "| Wife is Dina | 2 days, last Jan 17 | not yet |") in user
-    assert ("| Event | Kind | Its day | Misho spoke of it | You spoke of it |\n|---|---|---|---|---|\n"
-            "| Youssef's math exam | coming | ") in user and "(in 2 days) | 1 day (Jan 15) | not yet |" in user
+    assert ("| Event | Kind | Its day | Note | Misho spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n"
+            "| Youssef's math exam | coming | ") in user and "(in 2 days) |  | 1 day (Jan 15) | not yet |" in user
     assert ("Read a skill with `skill_read` before you write a message.\n\n"
             "| Skill | When it applies | Status | Last used |") in user
     assert "| About you | " in user and "| not yet |" in user

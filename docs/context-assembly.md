@@ -175,7 +175,8 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 
 ## About {name}                       ← the wake prompt's section: one table per group
 
-## Recent events                      ← the wake prompt's section, with the clock's line
+## Recent events                      ← the wake prompt's section (a Note column says when an event
+                                        weighs heavily and when its outcome isn't known), with the clock's line
                                         ("Now (the house's time): …") between its opening and its table;
                                         with no event, the clock's line alone
 
