@@ -13,8 +13,9 @@ history is built from it:
    its own, and the newest exchange is always kept. With the skills on, the exchanges that loaded a skill of the
    conversation going on are kept too, however old, until the conversation ends (Mind B, phase 12).
 4. Each row becomes the person's words or Hiro's. A message of Hiro's that wasn't a reply carries its kind's label and
-   its time ("a reminder, Today 8:00 AM"), and Mind B's stamp its reason; a picture carries its description; a past turn's tools are one line each
-   before its reply, and a tool its turn's end cut off reads :data:`history_repair.CUT_TOOL_RESULT`.
+   its time ("a reminder, Today 8:00 AM"); a wake's transcript adds where Hiro was going with a message he started
+   (Mind B's stamp), a reply's history doesn't; a picture carries its description; a past turn's tools are one line
+   each before its reply, and a tool its turn's end cut off reads :data:`history_repair.CUT_TOOL_RESULT`.
 5. A skill the conversation going on loaded shows its whole text once, inside Hiro's message where it was loaded:
    the reply of the turn that read it, in place of that read's line, or the message of a conversation Hiro started
    with it. A skill read in a conversation that has ended shows nothing there: it is no longer loaded.
@@ -185,10 +186,11 @@ def _skills_marked(row: dict[str, Any], skills: Sequence[Skill]) -> list[Skill]:
 
 
 def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequence[Skill],
-             current: Collection[str], timed_labels: bool) -> list[tuple[dict[str, Any], str]]:
+             current: Collection[str], reply: bool) -> list[tuple[dict[str, Any], str]]:
     """Each row with the words a turn reads for it: the person's words with their pictures; Hiro's with the texts of
-    the skills loaded there, the tools of the turn it answers, and its kind's label (with its time when
-    ``timed_labels``: a transcript gives every message its time on its own line)."""
+    the skills loaded there, the tools of the turn it answers, and its kind's label. For a ``reply``'s history the
+    label carries its time; for a wake's transcript, which gives every message its time on its own line, it carries
+    where Hiro was going with a message he started."""
     out: list[tuple[dict[str, Any], str]] = []
     tools_of: dict[str, list[str]] = {}
     for row in rows:
@@ -205,11 +207,12 @@ def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequen
         texts = [skill_text(skill) for skill in marked] if _id(row) in current else []
         label = label_of(meta)
         if label:
-            when = _when(str(row.get("created_at") or "")) if timed_labels else ""
-            # Mind B's stamp reaches the turn that answers, and the next wake: where Hiro was going with a message
-            # it started (its intent), beside its label. Why it chose that moment is the owner's to read, on the
-            # wake's record: a fix, the turn was shown that instead.
-            stamp = said_of(meta).get("stamp") or {}
+            when = _when(str(row.get("created_at") or "")) if reply else ""
+            # Mind B's stamp reaches the next wake: where Hiro was going with a message it started (its intent),
+            # beside its label. Why it chose that moment is the owner's to read, on the wake's record. A fix (Mind B,
+            # phase 15): a reply read the intent too, and asked the same question again when the person answered
+            # something else; its label is "[I started this, <day and time>]".
+            stamp = {} if reply else said_of(meta).get("stamp") or {}
             intent = str(stamp.get("intent") or "") if isinstance(stamp, dict) else ""
             body = f"[{label}{', ' + when if when else ''}{' — to: ' + intent if intent else ''}] {body}"
         lines = tools_of.pop(str(meta.get("in_reply_to") or ""), [])
@@ -222,7 +225,7 @@ def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), 
     """Each row as the person's words or Hiro's. ``skills``: the skills there are, whose texts show where the
     conversation going on loaded them; ``current``: the ids of that conversation's messages."""
     return [HumanMessage(content=text) if _is_user(row) else AIMessage(content=text)
-            for row, text in _read_as(rows, live, skills=skills, current=current, timed_labels=True)]
+            for row, text in _read_as(rows, live, skills=skills, current=current, reply=True)]
 
 
 def _dated(row: dict[str, Any]) -> str:
@@ -238,7 +241,7 @@ def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = fro
     and time and who wrote it ("you", or ``name``), and the words a reply's history gives it; a message's further
     lines (a loaded skill's text) sit indented under it. Pure."""
     lines: list[str] = []
-    for row, text in _read_as(rows, live, skills=skills, current=current, timed_labels=False):
+    for row, text in _read_as(rows, live, skills=skills, current=current, reply=False):
         at = _dated(row)
         first, *rest = text.split("\n")
         head = f"- {at + ' · ' if at else ''}{name if _is_user(row) else 'you'}: {first}"

@@ -171,7 +171,9 @@ class GraphState(TypedDict, total=False):
     knowledge_enabled: bool
     knowledge_context: str | None
     knowledge_sources: list[KnowledgeSource]
+    # A reply's context, assembled by compose_context: the sections before the person's message, and those after it
     turn_context: str | None
+    turn_context_after: str | None
     # The skills this conversation loaded before this turn, by id, in the order loaded (Mind B, phase 12: the marks
     # on its messages, ``services/skills/loaded.py``)
     skills_loaded: list[str]

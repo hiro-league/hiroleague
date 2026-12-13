@@ -1,11 +1,13 @@
 """What a turn is shown of its person (Hiro Row 1 - Mind B, phase 3, "What Hiro sees").
 
-- Every turn of a person's shows what Hiro knows about them (About you) and what is on their mind (the live
-  short-term items and those whose outcome isn't known), kept for that person and that character.
+- Every turn of a person's shows what Hiro knows about them (About you) and their recent events (the live
+  short-term items and those whose outcome isn't known), kept for that person and that character, as the tables a
+  wake's prompt reads.
 - A closed or expired item is never shown.
 - A person's memories are shown only in that person's turns.
-- The clock's line says how long ago the person last wrote.
-- What changes least comes first: the skills and About you before the clock, what is on the person's mind after it.
+- The clock's line says how long ago the person last wrote; it sits inside the recent events.
+- A reply's message comes in the agreed order (Mind B, phase 15): Objective, Answering, Manners, Using what you are
+  given, the person's message, what the searches found, About the person, Recent events, Skills.
 - With memory off, a turn shows none of it. Nothing known, nothing shown.
 """
 
@@ -21,17 +23,19 @@ from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso
 from hiro_memory.testing import ScriptedChatModel, ai_text
+from langchain_core.messages import HumanMessage
 
 from hirocli.domain import person_memory
 from hirocli.domain.conversation_channel import person_conversation
 from hirocli.domain.data_store import chat_user_id, data_db_path
 from hirocli.domain.message_store import patch_message_metadata, persist_inbound
 from hirocli.domain.people import add_person
-from hirocli.domain.person_memory import Edits, Fact, FactEdit, Group, Item, ItemEdit
+from hirocli.domain.person_memory import Edits, Fact, FactEdit, Item, ItemEdit
 from hirocli.runtime.agent_graph import ChatAgentGraph
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import about_block, now_block, on_mind_block
+from hirocli.runtime.agent_graph.context_assembly import fact_line, item_line, now_line
 from hirocli.runtime.agent_graph.nodes import context as context_node
+from hirocli.runtime.agent_graph.nodes.call_model_support import enrich_last_human
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes, last_talked
 from hirocli.runtime.chat_writer import PERSON_NAME_METADATA_KEY
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
@@ -82,11 +86,15 @@ def _knows(house: Path, user_id: int, character: str = "hiro", *, facts: list[tu
 
 def _shown(house: Path, user_id: int, conversation_id: int, current: str = "m-now", *, name: str = "Michel",
            character: str = "hiro", prefs: WorkspacePreferencesRuntime | None = None) -> str:
-    """What the turn of the message ``current`` is shown (compose_context)."""
+    """What the turn of the message ``current`` is shown: the reply's last message, as the model reads it
+    (compose_context, then call_model's splice around the person's words, "hello")."""
     nodes = ContextNodes(make_agent_services(house, preferences=prefs or WorkspacePreferencesRuntime(house)))
     state = {"chat_channel_id": conversation_id, "inbound_id": current, "data_user_id": user_id,
              "character_id": character, "routing_metadata": {PERSON_NAME_METADATA_KEY: name}}
-    return str(asyncio.run(nodes.compose_context_node(state, lambda _e: None))["turn_context"])
+    composed = asyncio.run(nodes.compose_context_node(state, lambda _e: None))
+    [message] = enrich_last_human([HumanMessage(content="hello")], composed["turn_context"],
+                                  composed["turn_context_after"])
+    return str(message.content)
 
 
 def _michel_known(house: Path) -> tuple[int, int]:
@@ -102,30 +110,49 @@ def _michel_known(house: Path) -> tuple[int, int]:
 # -- what every turn of the person's shows ----------------------------------------------------------------------------
 
 
-def test_a_turn_shows_what_hiro_knows_about_its_person_and_what_is_on_their_mind(house: Path) -> None:
+def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(house: Path) -> None:
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id)
-    spoken = "Michel: 1 day (Dec 6) · you: not yet"
-    assert ("## About Michel\nWhat you know about Michel, from what they told you, each with the days Michel and you "
-            "spoke of it. Use it the way a friend would; never list it back.\n"
-            f"Work:\n- Builds his own software projects ({spoken})\n"
-            f"Family:\n- Married to Sara ({spoken})\n- Two kids, Maro and Joe ({spoken})") in shown
-    assert "## On Michel's mind\n" in shown
-    assert ("- coming · Tuesday, December 8 (in 2 days) · weighs heavily: Blood test results\n"
-            "    Michel spoke of it on 1 day (Dec 6) · you not yet") in shown
-    assert "- going on: Repainting the kids' room" in shown
+    head = "| Fact | Michel spoke of it | You spoke of it |\n|---|---|---|\n"
+    spoken = "1 day (Dec 6) | not yet |"
+    assert ("## About Michel\n\nWhat you know about Michel, from what Michel told you, grouped by subject. Use it the "
+            "way a friend would, without listing it back.\n\n"
+            f"### Work\n\n{head}| Builds his own software projects | {spoken}\n\n"
+            f"### Family\n\n{head}| Married to Sara | {spoken}\n| Two kids, Maro and Joe | {spoken}") in shown
+    # The clock's line sits inside the recent events, between the opening and the table
+    assert ("## Recent events\n\nWhat Michel has going on these days: things that fade once they are over (an exam, a "
+            "trip, a worry). The last spoken of comes first.\n\n"
+            "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+            "| Event | Kind | Its day | Michel spoke of it | You spoke of it |\n|---|---|---|---|---|\n") in shown
+    assert f"| Blood test results | coming | Tuesday, December 8 (in 2 days) | {spoken}" in shown
+    assert f"| Repainting the kids' room | going on |  | {spoken}" in shown
+    assert shown.count("Now (the house's time)") == 1
 
 
-def test_what_changes_least_comes_first(house: Path) -> None:
-    """The skills and About you, then the clock, then what is on the person's mind, then what the searches found."""
+def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path) -> None:
+    """The instructions, the person's message, what the searches found, then the person and the skills (Mind B,
+    phase 15: Michel's order and words)."""
     (registry.house_dir(house) / "wind_down").mkdir(parents=True)
     (registry.house_dir(house) / "wind_down" / registry.SKILL_FILE).write_text(WIND_DOWN, encoding="utf-8")
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id)
-    marks = ["## Skills", "## About Michel", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
-             "## On Michel's mind", "## Knowledge retrieved", "## Memories retrieved"]
+    marks = ["## Objective", "## Answering", "## Manners", "## Using what you are given", "## Last User Message",
+             "## Knowledge retrieved", "## Memories retrieved", "## About Michel", "## Recent events",
+             "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.", "| Event |", "## Skills"]
     places = [shown.index(mark) for mark in marks]
-    assert places == sorted(places)
+    assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
+    assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
+    assert (
+        "## Manners\n\n"
+        "- **A question or an offer Michel didn't answer is dropped:** when Michel's message leaves all or part of "
+        "what you asked or offered unanswered, don't ask or offer that again. Wait until Michel brings it up.\n"
+        "- **A worry comes first:** when Michel is worried or having a hard day, stay with that. Unrelated questions "
+        "and jokes wait.\n\n## Using what you are given\n\n"
+    ) in shown
+    assert "{name}" not in shown
+    assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
+            "`skill_read` before you use it: it stays with you for the rest of the conversation.\n\n"
+            "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| Evening wind-down |") in shown
 
 
 def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_outcome_isnt_known(house: Path) -> None:
@@ -154,15 +181,16 @@ def test_a_persons_memories_are_shown_only_in_their_own_turns_with_their_own_cha
     kid_user, kid_conversation = _person(house, "Joe", role="kid")
     for theirs in (_shown(house, kid_user, kid_conversation, name="Joe"),
                    _shown(house, user_id, conversation_id, character="mira")):  # another character's memories
-        assert "## About" not in theirs and "'s mind" not in theirs
+        assert "## About" not in theirs and "## Recent events" not in theirs
         assert "Sara" not in theirs and "Blood test" not in theirs
 
 
 def test_nothing_known_shows_nothing(house: Path) -> None:
     user_id, conversation_id = _person(house, "Michel")
     shown = _shown(house, user_id, conversation_id)
-    assert "## About" not in shown and "'s mind" not in shown
-    assert "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.\n" in shown + "\n"  # and no silence to tell
+    assert "## About" not in shown and "## Recent events" not in shown
+    # The clock's line stands alone where the recent events would be, with no silence to tell
+    assert shown.endswith("\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.")
 
 
 def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
@@ -171,14 +199,15 @@ def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
     prefs = WorkspacePreferencesRuntime(house)
     prefs.change(lambda p: setattr(p.memory, "enabled", False))
     shown = _shown(house, user_id, conversation_id, prefs=prefs)
-    assert "## About" not in shown and "'s mind" not in shown and "last talked" not in shown
+    assert "## About" not in shown and "## Recent events" not in shown and "last talked" not in shown
     assert "Now (the house's time):" in shown
 
 
 def test_a_turn_with_no_name_for_its_person_still_shows_their_memories(house: Path) -> None:
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id, name="")
-    assert "## About the person\nWhat you know about the person," in shown and "## On the person's mind" in shown
+    assert "## About the person\n\nWhat you know about the person," in shown
+    assert "What the person has going on these days" in shown and "You are the person's companion" in shown
 
 
 # -- how long since they last talked ----------------------------------------------------------------------------------
@@ -199,7 +228,7 @@ def test_the_clocks_line_says_how_long_ago_the_person_last_wrote(house: Path) ->
     (timedelta(days=40), "40 days ago"),
 ])
 def test_how_long_ago_is_said_in_its_largest_whole_unit(ago: timedelta, words: str) -> None:
-    assert now_block(NOW, NOW - ago).body.endswith(f"9:40 PM. You last talked {words}.")
+    assert now_line(NOW, NOW - ago).endswith(f"9:40 PM. You last talked {words}.")
 
 
 def test_what_hiro_sent_on_his_own_is_no_talk_and_a_first_message_has_none() -> None:
@@ -213,10 +242,10 @@ def test_what_hiro_sent_on_his_own_is_no_talk_and_a_first_message_has_none() -> 
     assert last_talked([row("user", "not a time")]) is None
 
 
-# -- the blocks' words (pure) ------------------------------------------------------------------------------------------
+# -- a turn's record: each thing on one line (pure) --------------------------------------------------------------------
 
 
-def test_the_blocks_words() -> None:
+def test_the_records_lines() -> None:
     today = date(2026, 12, 30)
     items = [
         Item(id=1, kind="coming", what="The trip to Paris", own_date="2027-01-02", matters_until="2027-01-10"),
@@ -226,21 +255,13 @@ def test_the_blocks_words() -> None:
              matters_until="2026-12-31"),
         Item(id=4, kind="coming", what="Maro's school play", own_date="2026-12-31", matters_until="2027-01-01"),
     ]
-    block = on_mind_block("Michel", items, today)
-    assert block is not None and block.heading == "## On Michel's mind"
-    assert block.body.splitlines()[1:] == [
+    assert [item_line(item, "Michel", today) for item in items] == [
         "- coming · Saturday, January 2, 2027 (in 3 days): The trip to Paris",
         "- happened · Tuesday, December 29 (yesterday) · outcome not known: Dinner at Sara's parents",
         "- coming · Wednesday, December 30 (today): The dentist",
         "- coming · Thursday, December 31 (tomorrow): Maro's school play",
     ]
-    assert on_mind_block("Michel", [], today) is None
-    # a group with no fact has no line, and nothing known is no block
-    empty = Group(id=1, name="Work")
-    assert about_block("Michel", [empty], today) is None and about_block("Michel", [], today) is None
-    known = about_block("Michel", [empty, Group(id=2, name="Health", facts=[Fact(id=1, fact="Allergic to nuts")])],
-                        today)
-    assert known is not None and known.body.splitlines()[1:] == ["Health:", "- Allergic to nuts"]
+    assert fact_line(Fact(id=1, fact="Allergic to nuts"), "Michel", today) == "- Allergic to nuts"
 
 
 def test_each_remembered_thing_shows_both_voices_on_its_own_line() -> None:
@@ -249,19 +270,17 @@ def test_each_remembered_thing_shows_both_voices_on_its_own_line() -> None:
     gift = Item(id=1, kind="coming", what="Wife Dina's birthday on the 20th; no idea yet what to get her",
                 own_date="2026-12-20", matters_until="2026-12-21", said_on="2026-12-13", last_spoken_of="2026-12-13",
                 person_days=1, hiro_first="2026-12-13", hiro_last="2026-12-17", hiro_days=4)
-    block = on_mind_block("Sherif", [gift], today)
-    assert block is not None and block.body.splitlines()[1:] == [
+    assert item_line(gift, "Sherif", today).splitlines() == [
         "- coming · Sunday, December 20 (in 2 days): Wife Dina's birthday on the 20th; no idea yet what to get her",
         "    Sherif spoke of it on 1 day (Dec 13) · you on 4 days, last Dec 17",
     ]
     wife = Fact(id=2, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
                 hiro_first="2026-12-13", hiro_last="2026-12-17", hiro_days=2)
-    known = about_block("Sherif", [Group(id=1, name="Family", facts=[wife])], today)
-    assert known is not None and known.body.splitlines()[2] == (
+    assert fact_line(wife, "Sherif", today) == (
         "- Wife is Dina (Sherif: 2 days, last Dec 17 · you: 2 days, last Dec 17)")
     # never spoken of on a day counted (a thing kept before days were counted, with no day): no line
-    assert on_mind_block("Sherif", [Item(id=3, kind="going_on", what="Work", matters_until="2026-12-30")],
-                         today).body.splitlines()[1:] == ["- going on: Work"]  # type: ignore[union-attr]
+    assert item_line(Item(id=3, kind="going_on", what="Work", matters_until="2026-12-30"), "Sherif",
+                     today) == "- going on: Work"
 
 
 # -- a whole turn ------------------------------------------------------------------------------------------------------
@@ -291,6 +310,7 @@ async def test_in_a_whole_turn_the_model_reads_the_persons_memories_and_the_hist
              "routing_metadata": {PERSON_NAME_METADATA_KEY: "Michel"}, "messages": []}
     final = (await run_graph(compiled, state)).final
     assert final["reply_text"] == "How are you feeling about Tuesday's results?"
-    assert "Married to Sara" in model.heard[0] and "weighs heavily: Blood test results" in model.heard[0]
+    assert "| Married to Sara |" in model.heard[0] and "| Blood test results | coming |" in model.heard[0]
+    assert "## Last User Message\n\nhello\n\n## Knowledge retrieved" in model.heard[0]
     # what a turn is shown never enters the kept history
     assert not any("Married to Sara" in str(m.content) for m in final["messages"])

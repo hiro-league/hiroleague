@@ -5,13 +5,14 @@ stateless nodes that prepare the chat-history side of the turn:
 
 - ``trim_history`` — the turn's history from the chat: the latest whole exchanges within ``chat.max_messages``
 - ``context_build`` — append the new user turn to the trimmed history
-- ``compose_context`` — assemble the ephemeral ``turn_context`` (the clock, the skills, what Hiro knows about the
-  person and what is on their mind, memory + knowledge + citation) injected at ``call_model`` time; in a wake, the
+- ``compose_context`` — assemble the ephemeral context ``call_model`` puts around the person's message:
+  ``turn_context`` before it (the instructions, the tools' lines) and ``turn_context_after`` after it (knowledge +
+  memory + citation, what Hiro knows about the person, their recent events with the clock, the skills); in a wake, the
   turn's one user message (its way in's sections, then the person and the skills in the wake's own form,
   ``wake_prompt.py``)
 
 Reads ``messages``, ``retrieved_memories``, ``knowledge_sources``, ``user_text`` from state.
-Writes ``messages`` (RemoveAll + the history from the chat) and ``turn_context``.
+Writes ``messages`` (RemoveAll + the history from the chat), ``turn_context`` and ``turn_context_after``.
 """
 
 from __future__ import annotations
@@ -29,10 +30,8 @@ from langgraph.types import StreamWriter
 
 from .. import chat_history, wake_prompt
 from ..context_assembly import (
-    REPLY_LEADS,
     ContextAssembler,
     ContextBlock,
-    about_block,
     fact_line,
     item_line,
     citation_block,
@@ -40,10 +39,10 @@ from ..context_assembly import (
     knowledge_block,
     memory_block,
     memory_grounding_block,
-    now_block,
-    on_mind_block,
+    now_line,
     SkillRow,
     search_conclusion_block,
+    shared_block,
     skills_block,
     tools_block,
 )
@@ -228,15 +227,14 @@ class ContextNodes(NodeGroup):
         # neutralized), not the pre-joined string. The conclusion + grounding ride in turn_context
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
+        # About the person and their recent events are the wake's sections (Mind B, phase 15: one form for both
+        # turns). The clock's line sits inside the recent events, and alone in their place when there is none.
+        clock = now_line(now, person.last_talked)
         blocks = [
             block
             for block in (
-                now_block(now, person.last_talked),
-                instructions_block(self.prefs.chat_instructions()),
+                instructions_block(self.prefs.chat_instructions(), name),
                 tools_block(list(state.get("tool_lines") or [])),
-                skills_block(name, skills.rows),
-                about_block(name, person.groups, now.date()),
-                on_mind_block(name, person.items, now.date(), reply_line=REPLY_LEADS),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
                 search_conclusion_block(draft),
@@ -245,11 +243,15 @@ class ContextNodes(NodeGroup):
                     has_sources=bool(sources),
                     cite_enabled=self.prefs.cite_sources(),
                 ),
+                shared_block("about_you", wake_prompt.about_section(name, person.groups, now.date())),
+                shared_block("recent_events", wake_prompt.recent_events_section(
+                    name, person.items, now.date(), now_line=clock) or clock),
+                skills_block(name, skills.rows),
             )
             if block is not None
         ]
-        turn_context = self._assembler.assemble(blocks=blocks)
-        source_names = ",".join(block.source for block in blocks) or "none"
+        turn_context, after = self._assembler.around_message(blocks=blocks)
+        source_names = ",".join(block.source for block in sorted(blocks, key=lambda b: b.priority)) or "none"
         observe(
             input=(
                 f"knowledge: {len(sources)} · "
@@ -257,9 +259,9 @@ class ContextNodes(NodeGroup):
                 + _shown_counts(person, skills)
             ),
             decision=("composed", source_names),
-            output=f"blocks: {source_names} · chars={len(turn_context)}",
+            output=f"blocks: {source_names} · chars={len(turn_context) + len(after)}",
         )
-        return {"turn_context": turn_context, "skills_loaded": skills.loaded_ids}
+        return {"turn_context": turn_context, "turn_context_after": after, "skills_loaded": skills.loaded_ids}
 
     def _wake_message(self, state: GraphState, person: TurnPerson, skills: TurnSkills, *, name: str,
                       today: date) -> dict[str, Any]:
@@ -280,7 +282,8 @@ class ContextNodes(NodeGroup):
         source_names = ",".join(block.source for block in sorted(blocks, key=lambda b: b.priority)) or "none"
         observe(input=f"wake{_shown_counts(person, skills)}", decision=("composed", source_names),
                 output=f"blocks: {source_names} · chars={len(message)}")
-        return {"messages": [HumanMessage(content=message)], "turn_context": "", "skills_loaded": skills.loaded_ids,
+        return {"messages": [HumanMessage(content=message)], "turn_context": "", "turn_context_after": "",
+                "skills_loaded": skills.loaded_ids,
                 "turn_shown": shown_of(person, skills, name=name, today=today)}
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:

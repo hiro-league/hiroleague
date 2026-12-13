@@ -22,6 +22,7 @@
     "tools_offered",
     "transcripts",
     "turn_context",
+    "turn_context_after",
     "user_text",
     "visions",
     "voice_input_allowed"

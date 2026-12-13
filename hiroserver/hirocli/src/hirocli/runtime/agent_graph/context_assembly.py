@@ -1,7 +1,8 @@
 """Context assembly — render per-turn context blocks into one ephemeral context string.
 
 The single place that converts *(a list of context blocks)* into the per-turn context text that
-``call_model`` injects into the current user turn (context first, question last). Persona is NOT
+``call_model`` injects into the current user turn, around the person's message (a reply's order is below, at the
+priorities). Persona is NOT
 assembled here — it stays a stable system message (cache-friendly). Sources stay decoupled from
 the prompt: each contributes a :class:`ContextBlock`; the assembler owns ordering, (future) token
 budget, and rendering. The output is ephemeral and never enters the durable ``messages`` history.
@@ -25,30 +26,26 @@ from typing import Any
 
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
-from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Group, Item, spoken_words
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
 
-# Section order (lower first). Instructions → knowledge → memory, matching the prompt design;
-# the citation instruction trails last (it refers back to the knowledge it annotates).
-# What changes least comes first, so a provider can cache it: the instructions, the tools' lines, the skills, what
-# Hiro knows about the person; then what follows the day and the hour (the clock, what is on the person's mind);
-# then what this message's searches found.
-_PRIORITY_NOW = 16
-# Mind B: what is on the person's mind, right after the clock its dates are read against
-_PRIORITY_ON_MIND = 17
+# A reply's sections, in their order (lower first; Michel's, Mind B phase 15): the instructions and the offered
+# tools' lines; the person's message (``LAST_MESSAGE_AT``: ``call_model`` puts it there); what this message's
+# searches found, with the lines that tell how to use it; then what Hiro knows about the person, their recent events
+# (the clock's line inside, since the events' days are read against it) and the skills.
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
-# Mind B: the skills list. It changes rarely, so it sits before the clock (a loaded skill's text is in the history,
-# at the message that read it)
-_PRIORITY_SKILLS = 13
-# Mind B: About you, the lasting facts. They change only when memory extraction learns one
-_PRIORITY_ABOUT = 15
+# Where the person's message sits: the sections before it and those after it are assembled apart (``around_message``)
+LAST_MESSAGE_AT = 15
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
 # P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
 # before the citation instruction — so the persona reads facts → conclusion → how-to-use.
 _PRIORITY_SEARCH_CONCLUSION = 35
 _PRIORITY_MEMORY_GROUNDING = 40
-_PRIORITY_CITATION = 90
+_PRIORITY_CITATION = 45
+# Mind B: the sections a reply shares with a wake's prompt, by their source (``shared_block``)
+_SHARED_PRIORITIES = {"about_you": 50, "recent_events": 60}
+_PRIORITY_SKILLS = 70
 
 _KNOWLEDGE_HEADING = "## Knowledge retrieved"
 _MEMORY_HEADING = "## Memories retrieved"
@@ -65,25 +62,12 @@ _EMPTY_SECTION = "(none for this message)"
 _SKILLS_HEADING = "## Skills"
 # The reply's opening line; a wake's prompt has its own over the same table (``skills_table``)
 _SKILLS_INTRO = (
-    "What you do with {name} on purpose, each with when it applies, its status now and its last use. When one "
-    "applies, read it with skill_read before you act on it: its text says how, and it stays with you for the rest "
-    "of the conversation."
+    "This is a list of skills to help you in the conversation with {name}. Read a skill with `skill_read` before you "
+    "use it: it stays with you for the rest of the conversation."
 )
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
-_ABOUT_HEADING = "## About {name}"
-_ABOUT_INTRO = (
-    "What you know about {name}, from what they told you, each with the days {name} and you spoke of it. Use it the "
-    "way a friend would; never list it back."
-)
-_ON_MIND_HEADING = "## On {name}'s mind"
-# The block's opening, around the line a reply adds to it (``on_mind_block``'s ``reply_line``)
-_ON_MIND_INTRO = (
-    "What {name} has going on now, the last spoken of first, each with the days {name} spoke of it and the days you "
-    "did. What {name} keeps coming back to matters to them; what only you keep bringing up may not."
-)
-_ON_MIND_OUTCOME = "One whose outcome isn't known is a reason to ask how it went."
-# The reply's own line in the block (Mind B, phase 12: it left the shared opening, so a wake's prompt never reads it)
-REPLY_LEADS = "In a reply, {name} leads."
+# Where the owner's instructions name the turn's person
+NAME = "{name}"
 # The character's own voice, as a turn reads it
 YOU = "you"
 # How a turn names its person when it wasn't given their name
@@ -168,16 +152,23 @@ class ContextAssembler:
             body = (block.body or "").strip()
             if not body:
                 continue
-            parts.append(f"{block.heading}\n{body}" if block.heading else body)
+            parts.append(f"{block.heading}\n\n{body}" if block.heading else body)
         return "\n\n".join(parts)
+
+    def around_message(self, *, blocks: list[ContextBlock]) -> tuple[str, str]:
+        """A reply's context in two texts: the sections before the person's message, and those after it
+        (:data:`LAST_MESSAGE_AT`)."""
+        return (self.assemble(blocks=[b for b in blocks if b.priority < LAST_MESSAGE_AT]),
+                self.assemble(blocks=[b for b in blocks if b.priority > LAST_MESSAGE_AT]))
 
 
 # --- Block builders (pure; each reads one scratch slot → ContextBlock) -------------------------
 
 
-def instructions_block(instructions: str) -> ContextBlock | None:
-    """General answering instructions (author-controlled Markdown, including its own header)."""
-    text = (instructions or "").strip()
+def instructions_block(instructions: str, name: str = "") -> ContextBlock | None:
+    """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
+    person named where the text says ``{name}``."""
+    text = (instructions or "").strip().replace(NAME, name or THE_PERSON)
     if not text:
         return None
     return ContextBlock(
@@ -224,8 +215,16 @@ def skills_block(name: str, rows: Sequence[SkillRow]) -> ContextBlock | None:
     last use with them; None with no skill."""
     if not rows:
         return None
-    body = "\n".join([_SKILLS_INTRO.format(name=name or THE_PERSON), skills_table(rows)])
+    body = "\n\n".join([_SKILLS_INTRO.format(name=name or THE_PERSON), skills_table(rows)])
     return ContextBlock(source="skills", heading=_SKILLS_HEADING, body=body, priority=_PRIORITY_SKILLS)
+
+
+def shared_block(source: str, text: str | None) -> ContextBlock | None:
+    """A section a reply shares with a wake's prompt (``wake_prompt.py``: About the person, their recent events),
+    whole with its heading, placed in the reply's order; None with no text."""
+    if not text:
+        return None
+    return ContextBlock(source=source, heading="", body=text, priority=_SHARED_PRIORITIES[source])
 
 
 def knowledge_block(sources: list[Any]) -> ContextBlock:
@@ -269,24 +268,9 @@ def memory_block(
 
 
 def fact_line(fact: Fact, name: str, today: date) -> str:
-    """One fact as a turn reads it: its words, then who spoke of it, in the short form. Pure."""
+    """One fact as a turn's record reads it: its words, then who spoke of it, in the short form. Pure."""
     spoken = spoken_words(fact, person=name or THE_PERSON, character=YOU, today=today, short=True)
     return f"- {fact.fact}" + (f" ({spoken})" if spoken else "")
-
-
-def about_block(name: str, groups: Sequence[Group], today: date) -> ContextBlock | None:
-    """What Hiro knows about the turn's person (Mind B's About you): each group's name, then its facts, one line
-    each with who spoke of it. None while nothing is known."""
-    lines: list[str] = []
-    for group in groups:
-        if group.facts:
-            lines.append(f"{group.name}:")
-            lines += [fact_line(fact, name, today) for fact in group.facts]
-    if not lines:
-        return None
-    name = name or THE_PERSON
-    return ContextBlock(source="about_you", heading=_ABOUT_HEADING.format(name=name),
-                        body="\n".join([_ABOUT_INTRO.format(name=name), *lines]), priority=_PRIORITY_ABOUT)
 
 
 def day_words(day: str, today: date) -> str:
@@ -303,7 +287,7 @@ def day_words(day: str, today: date) -> str:
 
 
 def item_line(item: Item, name: str, today: date) -> str:
-    """One item as a turn reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
+    """One item as a turn's record reads it: its kind, its own day when it has one, that it weighs heavily when it does, that
     its outcome isn't known when its day has passed, then its words; under it, who spoke of it. Pure."""
     parts = [KIND_WORDS.get(item.kind, item.kind)]
     if item.own_date:
@@ -314,20 +298,6 @@ def item_line(item: Item, name: str, today: date) -> str:
         parts.append("outcome not known")
     spoken = spoken_words(item, person=name or THE_PERSON, character=YOU, today=today)
     return f"- {' · '.join(parts)}: {item.what}" + (f"\n    {spoken}" if spoken else "")
-
-
-def on_mind_block(name: str, items: Sequence[Item], today: date, *, reply_line: str = "") -> ContextBlock | None:
-    """What is on the turn's person's mind (Mind B's short-term memory): every item handed in, one line each, in the
-    order given. The store hands in only the live ones and those whose outcome isn't known
-    (``person_memory.items``); None with none. ``reply_line``: the line the reply adds to the opening
-    (:data:`REPLY_LEADS`)."""
-    if not items:
-        return None
-    name = name or THE_PERSON
-    intro = " ".join(part.format(name=name) for part in (_ON_MIND_INTRO, reply_line, _ON_MIND_OUTCOME) if part)
-    body = "\n".join([intro, *(item_line(item, name, today) for item in items)])
-    return ContextBlock(source="on_mind", heading=_ON_MIND_HEADING.format(name=name), body=body,
-                        priority=_PRIORITY_ON_MIND)
 
 
 def ago(then: datetime, now: datetime) -> str:
@@ -342,13 +312,13 @@ def ago(then: datetime, now: datetime) -> str:
     return ""
 
 
-def now_block(now: datetime, last_talked: datetime | None = None) -> ContextBlock:
+def now_line(now: datetime, last_talked: datetime | None = None) -> str:
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
     a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
-    Mind B) it also says how long ago they last talked."""
+    Mind B) it also says how long ago they last talked. A reply reads it inside the person's recent events, whose
+    days are read against it; alone in their place when there is none."""
     talked = f" You last talked {ago(last_talked, now)}." if last_talked is not None else ""
-    return ContextBlock(source="now", heading="", body=f"Now (the house's time): {now_words(now)}.{talked}",
-                        priority=_PRIORITY_NOW)
+    return f"Now (the house's time): {now_words(now)}.{talked}"
 
 
 def now_words(now: datetime) -> str:

@@ -203,14 +203,15 @@ async def test_memory_recall_and_compose_context_injects_memory(tmp_path, monkey
     assert result["retrieved_memories"][0]["memory"] == "User prefers concise replies"
     assert result["memory_draft"] == "They prefer concise replies."
     assert message_result["messages"][0].content == "what should you remember?"
-    turn_context = ctx_result["turn_context"]
-    # Persona is NOT in the context block (it stays a stable system message). Instructions lead, then
-    # the Memories section renders richly (P3): kind-grouped "### Relevant Facts" with the fact line.
-    assert turn_context.startswith("## Instructions")
-    assert "## Memories retrieved\n### Relevant Facts\n- User prefers concise replies" in turn_context
+    # Persona is NOT in the context block (it stays a stable system message). Instructions lead, before the
+    # person's message; after it the Memories section renders richly (P3): kind-grouped "### Relevant Facts"
+    # with the fact line.
+    assert ctx_result["turn_context"].startswith("## Objective")
+    turn_context = ctx_result["turn_context_after"]
+    assert "## Memories retrieved\n\n### Relevant Facts\n- User prefers concise replies" in turn_context
     # P4: the loop's draft rides as a "search conclusion" block + a light grounding nudge, both in
-    # turn_context (not the persona system prompt).
-    assert "## Memory search conclusion\nThey prefer concise replies." in turn_context
+    # the turn's context (not the persona system prompt).
+    assert "## Memory search conclusion\n\nThey prefer concise replies." in turn_context
     assert "Use the recalled memory" in turn_context
 
 

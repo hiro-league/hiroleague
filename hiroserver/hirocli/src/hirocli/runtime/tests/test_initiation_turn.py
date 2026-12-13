@@ -200,9 +200,10 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
     assert sent[0].content == f"You are Hiro.\n\n## Reaching out\n{REACHING_OUT}"
     user = sent[1].content
     # None of the reply's text: no Last User Message, no reply instructions, no clock line, no search blocks
-    reply_instructions = load_preferences(ws).chat.instructions.strip().splitlines()[0]
-    for absent in ("## Last User Message", reply_instructions, "## Instructions", "Now (the house's time)",
-                   "## Knowledge", "## Memories", "## On Misho's mind", "In a reply"):
+    reply_instructions = load_preferences(ws).chat.instructions
+    assert "## Manners" in reply_instructions and "## Using what you are given" in reply_instructions
+    for absent in ("Last User Message", "## Answering", "## Manners", "## Using what you are given",
+                   "Now (the house's time)", "## Knowledge", "## Memories"):
         assert absent not in user
     # Its sections in the approved order
     assert _in_order(user, "## Objective", "## Initiation", "## Topic selection", "## The message", "## Answer",

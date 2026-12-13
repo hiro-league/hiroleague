@@ -234,13 +234,14 @@ class LLMNodes(NodeGroup):
             return {}
         # Persona stays a stable system message (cache-friendly). The per-turn context block
         # (memory + knowledge + citation), assembled once by compose_context into
-        # ``turn_context``, is injected ephemerally into the current user turn — context first,
-        # question last — so it sits next to the query and never persists in ``messages``.
-        # ``turn_context`` is absent for non-chat variants that skip compose_context.
+        # ``turn_context`` and ``turn_context_after``, is injected ephemerally into the current user turn,
+        # around the person's message, so it sits next to the query and never persists in ``messages``.
+        # Both are absent for non-chat variants that skip compose_context.
         turn_context = (state.get("turn_context") or "").strip()
         # Live tools' earlier results go to the model as "out of date, read again" (not stored).
         inputs = inject_turn_context(
-            retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt
+            retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt,
+            after=state.get("turn_context_after") or "",
         )
         if closing:
             inputs = with_closing_note(inputs, int(state.get("tool_rounds") or 0))

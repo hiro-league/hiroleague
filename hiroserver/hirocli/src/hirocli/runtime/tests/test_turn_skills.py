@@ -152,11 +152,10 @@ def _shown(house: Path, user_id: int, conversation_id: int, current: str,
 def test_every_turn_shows_the_skills_list_with_each_status_and_last_use(house: Path) -> None:
     user_id, conversation_id = _michel(house)
     _says(house, conversation_id, "m-1")
-    first = _shown(house, user_id, conversation_id, "m-1")["turn_context"]
+    first = _shown(house, user_id, conversation_id, "m-1")["turn_context_after"]
     assert (
-        "## Skills\nWhat you do with the person on purpose, each with when it applies, its status now and its last "
-        "use. When one applies, read it with skill_read before you act on it: its text says how, and it stays with "
-        "you for the rest of the conversation.\n"
+        "## Skills\n\nThis is a list of skills to help you in the conversation with the person. Read a skill with "
+        "`skill_read` before you use it: it stays with you for the rest of the conversation.\n\n"
         "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n"
         "| About you | you want to know the person better | Nothing asked yet. | not yet |\n"
         "| Evening wind-down | it is late and the person is still up |  | not yet |"
@@ -165,7 +164,7 @@ def test_every_turn_shows_the_skills_list_with_each_status_and_last_use(house: P
 
     skill_records.start(house, user_id, "hiro", "about_you", "his age")
     skill_records.start(house, user_id, "mira", "about_you", "his work")  # another character's record: not Hiro's
-    again = _shown(house, user_id, conversation_id, "m-1")["turn_context"]
+    again = _shown(house, user_id, conversation_id, "m-1")["turn_context_after"]
     assert "| About you | you want to know the person better | 1 question(s) open. | not yet |" in again
 
 
@@ -175,7 +174,7 @@ def test_a_skills_last_use_comes_from_the_marks_and_the_starts_beyond_the_conver
     _says(house, conversation_id, "m-1", _read("About you"), minutes_ago=3 * 1440, marked=("about_you",))
     _started(house, conversation_id, "Late again?", "wind_down", minutes_ago=4 * 1440)
     _says(house, conversation_id, "m-2")
-    shown = _shown(house, user_id, conversation_id, "m-2")["turn_context"]
+    shown = _shown(house, user_id, conversation_id, "m-2")["turn_context_after"]
     assert f"| About you | you want to know the person better | Nothing asked yet. | {day.strftime('%b')} {day.day}, " \
            "in a reply |" in shown
     assert "| Evening wind-down | it is late and the person is still up |  | " in shown
@@ -186,7 +185,7 @@ def test_with_no_skill_a_turn_shows_none(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(registry, "BUILT_IN_DIR", tmp_path / "no-built-in")
     user_id, conversation_id = _michel(tmp_path)
     shown = _shown(tmp_path, user_id, conversation_id, "m-1")
-    assert "Skills" not in shown["turn_context"] and shown["skills_loaded"] == []
+    assert "Skills" not in shown["turn_context_after"] and shown["skills_loaded"] == []
 
 
 def test_with_memory_off_a_turn_shows_no_skill(house: Path) -> None:
@@ -196,7 +195,7 @@ def test_with_memory_off_a_turn_shows_no_skill(house: Path) -> None:
     prefs = WorkspacePreferencesRuntime(house)
     prefs.change(lambda p: setattr(p.memory, "enabled", False))
     shown = _shown(house, user_id, conversation_id, "m-2", prefs)
-    assert "Skill" not in shown["turn_context"] and shown["skills_loaded"] == []
+    assert "Skill" not in shown["turn_context_after"] and shown["skills_loaded"] == []
 
 
 # -- the skills a conversation loaded ----------------------------------------------------------------------------------
@@ -212,7 +211,7 @@ def test_a_skill_a_turn_loaded_is_the_conversations_until_it_goes_quiet(house: P
     prefs = WorkspacePreferencesRuntime(house)
     prefs.change(lambda p: setattr(p.memory.extraction, "session_gap_minutes", 720))
     shown = _shown(house, user_id, conversation_id, "m-2", prefs)
-    assert shown["skills_loaded"] == ["about_you"] and "## Skill in use" not in shown["turn_context"]
+    assert shown["skills_loaded"] == ["about_you"] and "## Skill in use" not in shown["turn_context_after"]
 
 
 def test_the_turns_context_hands_the_conversations_set_to_the_running_turn(house: Path) -> None:
@@ -233,7 +232,7 @@ def test_another_persons_conversation_has_no_skill_loaded(house: Path) -> None:
     _says(house, kid_conversation, "k-1")
     shown = _shown(house, kid_user, kid_conversation, "k-1")
     assert shown["skills_loaded"] == [] and "| About you | you want to know the person better | Nothing asked yet. " \
-                                              "| not yet |" in shown["turn_context"]
+                                              "| not yet |" in shown["turn_context_after"]
 
 
 def test_a_turns_end_marks_its_message_with_the_skills_it_loaded(house: Path) -> None:
@@ -370,7 +369,7 @@ async def test_in_a_conversation_hiro_reads_a_skill_once_and_has_it_for_the_rest
     first = await _turn(house, user_id, conversation_id, "m-1",
                         [ai_tool_call("skill_read", {"skill": "About you"}),
                          ai_tool_call("skill_read", {"skill": "about you"}), ai_text("So, what do you do?")])
-    assert "| About you | you want to know the person better |" in first["turn_context"]
+    assert "| About you | you want to know the person better |" in first["turn_context_after"]
     assert first["skills_loaded"] == [] and first["reply_text"] == "So, what do you do?"
     assert _answers(first) == [FIRST_READ, ALREADY_LOADED]
     [mine] = [r for r in await list_messages(house, conversation_id) if r["external_id"] == "m-1"]

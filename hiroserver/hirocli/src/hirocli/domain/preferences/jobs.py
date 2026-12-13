@@ -71,10 +71,12 @@ class JobPreset:
 # Vision used a hard-coded 0.7 / 4096 in services/vision_service.py.
 # Chat's 8192: a model that thinks by default (Gemini Flash) spends nearly all of 2048 on its thinking and cuts the
 # reply short; 8192 is a first guess, watched in AI usage (tokens out per call, grouped by AI profile).
+# Chat thinks at high (Michel's call, Mind B phase 15): at its model's own default, Sonnet 5.5 did no thinking on a
+# reply and asked again a question the person had left unanswered; with the reply's Manners and high it didn't.
 JOB_PRESETS: dict[str, JobPreset] = {
     p.id: p
     for p in (
-        JobPreset("chat", "llm.chat_profile", "hiro-chat", "Hiro's chat", "off", 0.3, 8192, None),
+        JobPreset("chat", "llm.chat_profile", "hiro-chat", "Hiro's chat", "off", 0.3, 8192, "high"),
         # The default profile: the settings most background jobs share, so chat's higher ones aren't used everywhere
         # (Michel's call). Reasoning off, as the jobs that answer with structured JSON.
         JobPreset("background", "llm.background_profile", "hiro-background", "Default profile", "off", 0.0, 4096, "off"),

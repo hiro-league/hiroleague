@@ -148,15 +148,17 @@ def about_section(name: str, groups: Sequence[Group], today: date) -> str | None
     return "\n\n".join(parts) if len(parts) > 1 else None
 
 
-def recent_events_section(name: str, items: Sequence[Item], today: date) -> str | None:
+def recent_events_section(name: str, items: Sequence[Item], today: date, *, now_line: str = "") -> str | None:
     """The person's short-term memory as a table, in the order handed in (the store's: the last spoken of first);
-    None with none. Pure."""
+    None with none. ``now_line``: the clock's line a reply reads between the opening and the table (a wake reads the
+    time in its conversation status). Pure."""
     if not items:
         return None
     name = name or THE_PERSON
     rows = [f"| {cell(i.what)} | {KIND_WORDS.get(i.kind, i.kind)} | {day_words(i.own_date, today) if i.own_date else ''} "
             f"| {_days(i, PERSON, today)} | {_days(i, CHARACTER, today)} |" for i in items]
-    return "\n\n".join([_RECENT.format(name=name), "\n".join([_RECENT_HEAD.format(name=name), *rows])])
+    table = "\n".join([_RECENT_HEAD.format(name=name), *rows])
+    return "\n\n".join(part for part in (_RECENT.format(name=name), now_line, table) if part)
 
 
 def skills_section(name: str, rows: Sequence[SkillRow]) -> str | None:

@@ -20,7 +20,7 @@ from hiro_commons.timestamps import dated_datetime
 from hirocli.domain.person_memory import CHARACTER, PERSON, Fact, Group, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
-from hirocli.runtime.agent_graph.context_assembly import REPLY_LEADS, SkillRow, on_mind_block
+from hirocli.runtime.agent_graph.context_assembly import SkillRow
 from hirocli.runtime.agent_graph.nodes.initiation import Decision
 from hirocli.runtime.agent_graph.wake_prompt import (
     HouseLimits,
@@ -181,12 +181,12 @@ def test_each_voices_days_read_as_a_cell() -> None:
     assert spoken_days(Fact(id=2, fact="y"), PERSON, TODAY) == ""
 
 
-def test_the_reply_still_says_the_person_leads_word_for_word() -> None:
+def test_a_reply_reads_the_wakes_recent_events_with_the_clocks_line_inside() -> None:
+    """One table for both turns (Mind B, phase 15): a reply's has the clock's line between the opening and the
+    table; the wake's own is as it was."""
     item = Item(id=1, kind="going_on", what="Work", matters_until="2026-12-30")
-    block = on_mind_block("Sherif", [item], TODAY, reply_line=REPLY_LEADS)
-    assert block is not None and block.body.splitlines()[0] == (
-        "What Sherif has going on now, the last spoken of first, each with the days Sherif spoke of it and the days "
-        "you did. What Sherif keeps coming back to matters to them; what only you keep bringing up may not. In a "
-        "reply, Sherif leads. One whose outcome isn't known is a reason to ask how it went.")
-    # The shared block says nothing of a reply
-    assert "In a reply" not in on_mind_block("Sherif", [item], TODAY).body  # type: ignore[union-attr]
+    wake = recent_events_section("Sherif", [item], TODAY)
+    reply = recent_events_section("Sherif", [item], TODAY, now_line="Now (the house's time): Friday.")
+    assert wake is not None and "Now (the house's time)" not in wake
+    assert reply == wake.replace("\n\n| Event |", "\n\nNow (the house's time): Friday.\n\n| Event |")
+    assert recent_events_section("Sherif", [], TODAY, now_line="Now (the house's time): Friday.") is None

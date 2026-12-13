@@ -146,7 +146,7 @@ def _shown(house: Path, user_id: int, conversation_id: int, current: str) -> dic
 
 def _line(shown: dict[str, Any]) -> str:
     """The About you skill's status, as its row in the skills list shows it."""
-    [line] = [row for row in shown["turn_context"].splitlines() if row.startswith("| About you |")]
+    [line] = [row for row in shown["turn_context_after"].splitlines() if row.startswith("| About you |")]
     return line.split(" | ")[2]
 
 
@@ -182,7 +182,7 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
     _answers(house, conversation_id, "m-2")
     after = _shown(house, user_id, conversation_id, "m-2")
     assert _line(after).endswith("You know 2 things about them (Work, Basics).")
-    assert "- He is 44" in after["turn_context"]  # under About Michel, where the skill tells Hiro to look
+    assert "| He is 44 |" in after["turn_context_after"]  # under About Michel, where the skill tells Hiro to look
     assert [(e.what, e.ended) for e in skill_records.entries(house, user_id, "hiro", ABOUT_YOU)] == [
         ("his age", "answered")]
 
