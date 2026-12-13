@@ -56,8 +56,8 @@ _WEIGHS = "weighs heavily"
 _OUTCOME = "outcome not known"
 _SKILLS = (
     "## Skills\n\n"
-    "This is a list of skills to help you initiate a conversation. Read a skill with `skill_read` before you write a "
-    "message."
+    "This is a list of skills to help you initiate a conversation. Read the one skill you will use with `skill_read`, "
+    "once, before you write a message: its text then stays with you."
 )
 _STATUS = "## Conversation status\n\nWhere the conversation with {name} stands now."
 _STARTS = "Conversations you started lately:"

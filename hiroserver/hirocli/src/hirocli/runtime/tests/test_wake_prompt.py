@@ -130,8 +130,8 @@ def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
                    last_used="Dec 4, in a conversation you started")
     assert skills_section("Sherif", [row]) == (
         "## Skills\n\n"
-        "This is a list of skills to help you initiate a conversation. Read a skill with `skill_read` before you write "
-        "a message.\n\n"
+        "This is a list of skills to help you initiate a conversation. Read the one skill you will use with "
+        "`skill_read`, once, before you write a message: its text then stays with you.\n\n"
         "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n"
         "| About you | you want to know the person better | Nothing asked is waiting. | Dec 4, in a conversation you "
         "started |"
