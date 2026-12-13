@@ -149,7 +149,10 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
         "- **A question or an offer Michel didn't answer is dropped:** when Michel's message leaves all or part of "
         "what you asked or offered unanswered, don't ask or offer that again. Wait until Michel brings it up.\n"
         "- **A worry comes first:** when Michel is worried or having a hard day, stay with that. Unrelated questions "
-        "and jokes wait.\n\n## Using what you are given\n\n"
+        "and jokes wait.\n"
+        "- **What each person tells you stays with that person:** you talk with the others in Michel's house too, "
+        "each in a conversation of their own. When Michel asks what one of them told you, say that it is theirs to "
+        "tell, the way you keep what Michel tells you.\n\n## Using what you are given\n\n"
     ) in shown
     assert "{name}" not in shown
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
