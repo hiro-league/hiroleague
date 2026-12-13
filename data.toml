@@ -279,6 +279,13 @@ env = "OPENAI_API_KEY"
 why = "AI asks and chats through OpenAI's profiles"
 
 [[secret]]
+name = "anthropic_api_key"
+what = "Anthropic's API key"
+when = "ai"
+env = "ANTHROPIC_API_KEY"
+why = "AI asks and chats through Anthropic's profiles"
+
+[[secret]]
 name = "google_api_key"
 what = "Google's API key (Gemini)"
 when = "ai"
