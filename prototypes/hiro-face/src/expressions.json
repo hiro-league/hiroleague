@@ -1,0 +1,24 @@
+{
+  "_about": "Hiro's expressions as data: a pose for each feeling. Distances are in dots from the screen's centre (y up). The face blends from neutral towards a pose by the feeling's strength.",
+  "neutral": {
+    "eyeX": 10.4, "eyeY": 1.6, "eyeW": 5.4, "eyeH": 5.0, "eyeRound": 2.4,
+    "lidTop": 0.0, "lidTilt": 0.0, "squint": 0.0,
+    "mouthY": -9.2, "mouthW": 4.6, "mouthCurve": 1.4, "mouthThick": 2.2, "mouthTaper": 0.35,
+    "colour": "#FFB01E", "glow": 1.0,
+    "headPitch": 0.0, "headRoll": 0.0, "bounce": 0.0, "breathRate": 1.0
+  },
+  "happy": {
+    "eyeX": 10.6, "eyeY": 2.2, "eyeW": 5.8, "eyeH": 5.2, "eyeRound": 2.8,
+    "lidTop": 0.0, "lidTilt": 0.0, "squint": 0.62,
+    "mouthY": -8.6, "mouthW": 6.4, "mouthCurve": 3.8, "mouthThick": 3.2, "mouthTaper": 0.45,
+    "colour": "#FFC52A", "glow": 1.3,
+    "headPitch": 2.5, "headRoll": -1.5, "bounce": 1.0, "breathRate": 1.25
+  },
+  "concerned": {
+    "eyeX": 9.8, "eyeY": 1.0, "eyeW": 5.0, "eyeH": 4.6, "eyeRound": 2.2,
+    "lidTop": 0.18, "lidTilt": 0.42, "squint": 0.0,
+    "mouthY": -9.8, "mouthW": 3.6, "mouthCurve": -1.6, "mouthThick": 1.9, "mouthTaper": 0.3,
+    "colour": "#FF8A1C", "glow": 0.82,
+    "headPitch": -3.0, "headRoll": 4.0, "bounce": 0.0, "breathRate": 0.8
+  }
+}
