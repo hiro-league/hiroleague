@@ -231,11 +231,13 @@ class ContextNodes(NodeGroup):
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
         # About the person and their recent events are the wake's sections (Mind B, phase 15: one form for both
-        # turns). The clock's line opens the instructions' "## Answering" (phase 16).
+        # turns). The clock's line opens the instructions' "## Replying" (phase 16), and the rule on a skill in use
+        # closes it while the conversation has one loaded before this turn.
         blocks = [
             block
             for block in (
-                instructions_block(self.prefs.chat_instructions(), name, now_line(now, person.last_talked)),
+                instructions_block(self.prefs.chat_instructions(), name, now_line(now, person.last_talked),
+                                   skills.loaded_names),
                 tools_block(list(state.get("tool_lines") or [])),
                 # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
                 output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),

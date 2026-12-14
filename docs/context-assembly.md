@@ -148,9 +148,10 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 
 ```
 ## Objective                          ← chat.instructions pref (author-controlled markdown),
-## Answering                            with {name} filled with the turn's person, and the clock's line
-                                        ("Now (the house's time): …") first under "## Answering" (a text
-                                        with no such heading gets it at its end)
+## Replying                             with {name} filled with the turn's person, the clock's line
+                                        ("Now (the house's time): …") first under "## Replying" and, while
+                                        the conversation has a skill loaded, the rule naming the skill in
+                                        use last there (a text with no such heading gets both at its end)
 ## Manners
 ## Using what you are given
 

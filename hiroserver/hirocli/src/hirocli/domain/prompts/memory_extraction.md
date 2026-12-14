@@ -42,7 +42,7 @@ For each fact and item the notes hold that the new exchanges speak of, say who s
 - The person speaking of it counts even with nothing new to add ("yes, let's do that").
 - A fact or item you add or change already counts as the person speaking of it. When the character spoke of it too, mark it `character_too`.
 - One mention, one home: the thing they talked about, not every fact it touches. Talk of a gift for their wife goes on the gift, not on "Wife is Dina".
-- An offer about a thing (a reminder for it) is the character speaking of that thing.
+- The character speaking of it means the character took it up with the person: asked about it, offered something for it (a reminder, help), or talked it through. A word about it on the way to something else (a joke, a greeting, a detail in another answer) is not: these days tell the character what it has already taken up, so a thing it only touched still reads as not taken up.
 
 ## Never
 

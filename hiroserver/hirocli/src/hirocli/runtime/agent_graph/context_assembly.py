@@ -29,7 +29,7 @@ from hiro_memory.conversation.agent.presentation import RecallRenderOptions, for
 from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
 
 # A reply's sections, in their order (lower first; Michel's, Mind B phases 15 and 16): the instructions, with the
-# clock's line first under their "## Answering", and the offered tools' lines; the person's message
+# clock's line first under their "## Replying" and the skill in use's rule last there, and the offered tools' lines; the person's message
 # (``LAST_MESSAGE_AT``: ``call_model`` puts it there); what this message's searches found, with the lines that tell
 # how to use it; then what Hiro knows about the person, their recent events and the skills.
 _PRIORITY_INSTRUCTIONS = 10
@@ -70,8 +70,21 @@ _SKILLS_INTRO = (
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 # Where the owner's instructions name the turn's person
 NAME = "{name}"
-# The instructions' section the clock's line opens (Michel's, Mind B phase 16)
-_ANSWERING = "## Answering"
+# The instructions' section where Hiro decides what his reply holds: the clock's line opens it (Michel's, Mind B
+# phase 16), and the rule on a skill in use closes it
+_REPLYING = "## Replying"
+# The rule a reply reads while its conversation has a skill loaded (Michel's words): the instructions beside the
+# person's new message name the skill in use, so carrying on with it doesn't rest on a text several messages back
+_SKILL_IN_USE = (
+    "- **A skill in use carries on:** {skills} is in use in this conversation: you read it earlier, and its text is "
+    "in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with it the way its text "
+    "says."
+)
+_SKILLS_IN_USE = (
+    "- **A skill in use carries on:** {skills} are in use in this conversation: you read them earlier, and their "
+    "texts are in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with them the "
+    "way their texts say."
+)
 # The character's own voice, as a turn reads it
 YOU = "you"
 # How a turn names its person when it wasn't given their name
@@ -170,23 +183,52 @@ class ContextAssembler:
 
 
 def with_clock(instructions: str, clock: str) -> str:
-    """The instructions with the clock's line as the first line under their "## Answering" heading. An owner's text
+    """The instructions with the clock's line as the first line under their "## Replying" heading. An owner's text
     with no such heading gets the line at its end, and no text at all is the line alone: every reply reads the
     time. Pure."""
     if not clock:
         return instructions
     lines = instructions.splitlines()
-    at = next((index for index, line in enumerate(lines) if line.strip() == _ANSWERING), None)
+    at = next((index for index, line in enumerate(lines) if line.strip() == _REPLYING), None)
     if at is None:
         return "\n\n".join(part for part in (instructions, clock) if part)
     rest = "\n".join(lines[at + 1:]).strip("\n")
     return "\n\n".join(part for part in ("\n".join(lines[:at + 1]), clock, rest) if part)
 
 
-def instructions_block(instructions: str, name: str = "", clock: str = "") -> ContextBlock | None:
+def skill_in_use_rule(skills: Sequence[str], name: str = "") -> str:
+    """The rule a reply reads while its conversation has skills loaded, naming them in the order loaded ("About
+    you", "About you and Trip plan", "About you, Trip plan and Recipes"); "" with none. Pure."""
+    if not skills:
+        return ""
+    named = skills[0] if len(skills) == 1 else f"{', '.join(skills[:-1])} and {skills[-1]}"
+    return (_SKILL_IN_USE if len(skills) == 1 else _SKILLS_IN_USE).format(skills=named, name=name or THE_PERSON)
+
+
+def with_skill_in_use(instructions: str, rule: str) -> str:
+    """The instructions with the rule on a skill in use as the last rule of their "## Replying" section: the next
+    bullet of its list, before the next section. An owner's text with no such heading gets the rule at its end, and
+    no text at all is the rule alone. Pure."""
+    if not rule:
+        return instructions
+    lines = instructions.splitlines()
+    at = next((index for index, line in enumerate(lines) if line.strip() == _REPLYING), None)
+    if at is None:
+        return "\n\n".join(part for part in (instructions, rule) if part)
+    end = next((index for index in range(at + 1, len(lines)) if lines[index].startswith("## ")), len(lines))
+    section = "\n".join(lines[:end]).rstrip("\n")
+    joint = "\n" if section.splitlines()[-1].startswith("- ") else "\n\n"
+    return "\n\n".join(part for part in (f"{section}{joint}{rule}", "\n".join(lines[end:])) if part)
+
+
+def instructions_block(instructions: str, name: str = "", clock: str = "",
+                       skills_in_use: Sequence[str] = ()) -> ContextBlock | None:
     """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
-    person named where the text says ``{name}`` and the clock's line (:func:`now_line`) under "## Answering"."""
+    person named where the text says ``{name}``, the clock's line (:func:`now_line`) first under "## Replying" and,
+    while the conversation has skills loaded (``skills_in_use``, their names), the rule on a skill in use last
+    there."""
     text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
+    text = with_skill_in_use(text, skill_in_use_rule(skills_in_use, name))
     if not text:
         return None
     return ContextBlock(

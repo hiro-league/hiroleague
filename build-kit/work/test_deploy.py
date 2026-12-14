@@ -518,6 +518,77 @@ def test_a_release_not_newer_than_what_runs_stops_the_deploy(two_repos):
     assert "release 0.3.1 isn't newer than the 0.4.0 that runs" in " ".join(rels.stops["hiroleague"])
 
 
+def _codehiro(tmp_path):
+    return _repo(tmp_path / "env0" / "codehiro", "backend/pyproject.toml",
+                 '[project]\nname = "codehiro"\nversion = "0.2.0"\n')
+
+
+def _commit(d, path, text, message):
+    (d / path).parent.mkdir(parents=True, exist_ok=True)
+    (d / path).write_text(text, encoding="utf-8")
+    _git(d, "add", "-A")
+    _git(d, "commit", "-q", "-m", message)
+    return _git(d, "rev-parse", "HEAD")
+
+
+def test_a_package_is_built_with_the_core_that_runs_however_far_env0s_checkout_has_moved(two_repos, tmp_path):
+    # The fix: env0's core moved past the release that runs (another task's merge, during deploy-20261213-203323),
+    # and CodeHiro's package became a build of the next patch, asking for a core newer than the one live
+    core = tr.hw.repo_dir(0, "hiroleague")
+    _git(core, "tag", "v0.3.1", two_repos["newer"])  # the core runs 0.3.1
+    _commit(core, "hiroserver/hirocli/x.py", "x", "not a kit change")
+    head = _codehiro(tmp_path)
+    written("codehiro", "0.2.0", head)
+    f = tr.Facts(repo="codehiro", head=head, live_lacks=["x"])
+    server = {"hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.1-{two_repos['newer']}"}
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert not rels.stops and rels.releases["codehiro"].built_with == "0.3.1"
+    assert rels.core_commit == two_repos["newer"]
+    # A kit change env0 has and the core that runs lacks waits for the core's own deploy
+    _commit(core, "ui-kit/b.ts", "b", "a kit change")
+    rels = tr.plan_releases([f], tr.make_plan([f]), server)
+    assert "kit changes the core that runs (0.3.1) lacks" in rels.stops["codehiro"][0]
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_a_package_builds_beside_a_checkout_of_the_core_that_runs_not_env0s(two_repos, tmp_path, monkeypatch,
+                                                                            released):
+    monkeypatch.setattr(hw, "LOGS", tmp_path / "logs")
+    core = tr.hw.repo_dir(0, "hiroleague")
+    f = tr.Facts(repo="codehiro", head=_codehiro(tmp_path))
+    pinned = two_repos["newer"] if released else two_repos["live"]
+    rels = tr.Releasing(core_commit=two_repos["live"])
+    facts = [f]
+    if released:  # the core's release goes with it (deployed again here: make_releases makes no commit for it)
+        facts.append(tr.Facts(repo="hiroleague", head=pinned))
+        rels.releases["hiroleague"] = tr.release.Release(
+            repo="hiroleague", piece=tr.version_rule.CORE, name="Hiro League",
+            version=tr.version_rule.Version((0, 3, 1), build=2), previous=(0, 3, 0), again=True)
+    tr.make_releases(tr.Out(None), "deploy-test", facts, rels)
+    assert f.core == pinned
+    moved = _commit(core, "hiroserver/hirocli/y.py", "y", "another task's merge, while the deploy runs")
+    seen = {}
+
+    def stream(out, args, cwd, repo, log, on_line=None, env=None):
+        if args[1].endswith("package.py"):
+            beside = tr.Path(args[2]).parent / "hiroleague"
+            seen.update(script=tr.Path(args[1]).parent.parent, core=_git(beside, "rev-parse", "HEAD"),
+                        path=env["PYTHONPATH"].split(tr.os.pathsep))
+        return 0, ""
+
+    monkeypatch.setattr(tr, "stream", stream)
+    tr.build_package(tr.Out(None), f, hw.LOGS / "deploy" / "t.log")
+    assert seen["core"] == pinned and _git(core, "rev-parse", "HEAD") == moved
+    assert seen["script"] == hw.env_dir(0) / ".deploy-codehiro" / "hiroleague"  # the pinned core's package.py
+    assert seen["path"][0] == str(seen["script"] / "hiroserver" / "hiro-channel-sdk" / "src")  # and its SDK
+    assert seen["script"].as_posix() not in _git(core, "worktree", "list")  # its checkout is gone once built
+
+
+def test_a_package_whose_core_isnt_pinned_is_never_built(two_repos, tmp_path):
+    with pytest.raises(hw.Stop, match="the core its package is built with isn't known"):
+        tr.build_package(tr.Out(None), tr.Facts(repo="codehiro", head=_codehiro(tmp_path)), tmp_path / "t.log")
+
+
 # ---------------------------------------------------------------------------------------- a rebuild on request
 
 

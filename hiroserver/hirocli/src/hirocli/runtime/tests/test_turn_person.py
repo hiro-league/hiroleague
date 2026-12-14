@@ -5,8 +5,8 @@
   wake's prompt reads.
 - A closed or expired item is never shown.
 - A person's memories are shown only in that person's turns.
-- The clock's line says how long ago the person last wrote; it is the first line under "## Answering".
-- A reply's message comes in the agreed order (Mind B, phase 15): Objective, Answering, Manners, Using what you are
+- The clock's line says how long ago the person last wrote; it is the first line under "## Replying".
+- A reply's message comes in the agreed order (Mind B, phase 15): Objective, Replying, Manners, Using what you are
   given, the person's message, what the searches found, About the person, Recent events, Skills.
 - With memory off, a turn shows none of it. Nothing known, nothing shown.
 """
@@ -119,7 +119,7 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
             "way a friend would, without listing it back.\n\n"
             f"### Work\n\n{head}| Builds his own software projects | {spoken}\n\n"
             f"### Family\n\n{head}| Married to Sara | {spoken}\n| Two kids, Maro and Joe | {spoken}") in shown
-    # The opening is followed directly by the table: the clock's line is under "## Answering"
+    # The opening is followed directly by the table: the clock's line is under "## Replying"
     assert ("## Recent events\n\nWhat Michel has going on these days: things that fade once they are over (an exam, a "
             "trip, a worry). The last spoken of comes first.\n\n"
             "| Event | Kind | Its day | Note | Michel spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n") in shown
@@ -135,21 +135,26 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     (registry.house_dir(house) / "wind_down" / registry.SKILL_FILE).write_text(WIND_DOWN, encoding="utf-8")
     user_id, conversation_id = _michel_known(house)
     shown = _shown(house, user_id, conversation_id)
-    marks = ["## Objective", "## Answering", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
+    marks = ["## Objective", "## Replying", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
              "- **Michel leads:**", "## Manners", "## Using what you are given", "## Last User Message",
              "## Knowledge retrieved", "## Memories retrieved", "## About Michel", "## Recent events", "| Event |",
              "## Skills"]
     places = [shown.index(mark) for mark in marks]
     assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
-    assert ("## Answering\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
-            "- **Michel leads:** answer what Michel said or asked.") in shown
+    # no skill is loaded in this conversation: "Michel leads" is the section's one rule
+    assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+            "- **Michel leads:** when Michel asks something or chooses what to talk about, that is what matters to "
+            "Michel now: reply to it.\n\n## Manners\n\n") in shown
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
         "- **A question or an offer Michel didn't answer is dropped:** when Michel's message leaves all or part of "
         "what you asked or offered unanswered, don't ask or offer that again. Wait until Michel brings it up.\n"
         "- **A worry comes first:** when Michel is worried or having a hard day, stay with that. Unrelated questions "
-        "and jokes wait.\n\n## Using what you are given\n\n"
+        "and jokes wait.\n"
+        "- **What each person tells you stays with that person:** you talk with the others in Michel's house too, "
+        "each in a conversation of their own. When Michel asks what one of them told you, say that it is theirs to "
+        "tell, the way you keep what Michel tells you.\n\n## Using what you are given\n\n"
     ) in shown
     assert "{name}" not in shown
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
@@ -192,7 +197,7 @@ def test_nothing_known_shows_nothing(house: Path) -> None:
     shown = _shown(house, user_id, conversation_id)
     assert "## About" not in shown and "## Recent events" not in shown
     # The clock's line is there whether or not the person has recent events, with no silence to tell
-    assert "## Answering\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n- **Michel leads:**" in shown
+    assert "## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n- **Michel leads:**" in shown
 
 
 def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
@@ -244,12 +249,12 @@ def test_what_hiro_sent_on_his_own_is_no_talk_and_a_first_message_has_none() -> 
     assert last_talked([row("user", "not a time")]) is None
 
 
-def test_an_owners_instructions_with_no_answering_section_still_get_the_time() -> None:
+def test_an_owners_instructions_with_no_replying_section_still_get_the_time() -> None:
     clock = "Now (the house's time): Sunday."
-    assert with_clock("## Answering\n\n- one\n\n## Manners\n\n- two", clock) == (
-        f"## Answering\n\n{clock}\n\n- one\n\n## Manners\n\n- two")
-    assert with_clock("## Objective\n\nBe kind.\n\n## Answering", clock) == (
-        f"## Objective\n\nBe kind.\n\n## Answering\n\n{clock}")
+    assert with_clock("## Replying\n\n- one\n\n## Manners\n\n- two", clock) == (
+        f"## Replying\n\n{clock}\n\n- one\n\n## Manners\n\n- two")
+    assert with_clock("## Objective\n\nBe kind.\n\n## Replying", clock) == (
+        f"## Objective\n\nBe kind.\n\n## Replying\n\n{clock}")
     # no such heading: the line closes the owner's text; no text at all: the line alone
     assert with_clock("Be brief.", clock) == f"Be brief.\n\n{clock}"
     assert with_clock("", clock) == clock and with_clock("Be brief.", "") == "Be brief."

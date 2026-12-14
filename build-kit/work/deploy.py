@@ -159,6 +159,8 @@ class Facts:
                                                 # by hand (it moves its data in), never a deploy
     error: str = ""                             # couldn't be read
     tag: str = ""                               # the release tag head carries, pushed with it
+    core: str = ""                              # a packaged app: the core's commit its package is built with, the
+                                                # one that runs once the deploy ends (make_releases pins it)
 
 
 def problems(f: Facts) -> list[str]:
@@ -568,6 +570,7 @@ class Releasing:
     stops: dict[str, list[str]] = field(default_factory=dict)
     core: str | None = None    # None: the core that will run is no release (one deployed before versioning)
     kits: str | None = None
+    core_commit: str = ""      # that core's commit: the one that runs, or the core's release commit once made
     behind: list[tuple[str, str | None]] = field(default_factory=list)  # (app, the release it is built with)
 
     def stop(self, repo: str, why: str) -> None:
@@ -601,15 +604,24 @@ def core_live(facts: list[Facts], server: dict[str, str]) -> str | None:
 def app_built_with(rels: Releasing, repo: str, server: dict[str, str]) -> str | None:
     """The Hiro League release an app released now will be built with (its numbers; a dev build counts as the patch
     it leads to): the core released with it, else what its build takes the kits from: Simone's ~/hiroleague for an
-    image, env0's hiroleague for a package. Stops the deploy when it can't be told."""
+    image, the core that runs for a package. Stops the deploy when it can't be told."""
     core_dir = hw.repo_dir(0, "hiroleague")
-    if DEPLOY[repo] == PACKAGE and hw.dirty(core_dir):
-        rels.stop(repo, "env0's hiroleague has uncommitted edits, and its package takes the kits from there: commit "
-                        "them or set them aside first")
-        return None
     if "hiroleague" in rels.releases:
         return rels.releases["hiroleague"].version.release
-    rev = "HEAD" if DEPLOY[repo] == PACKAGE else server.get("hiroleague-checkout", "none").strip()
+    if DEPLOY[repo] == PACKAGE:
+        # The fix: a package took the kits from env0's checkout as it stood at the build; another task's merge moved
+        # it past the core's release while a deploy ran, and CodeHiro's package asked for a core newer than the one
+        # that went live (deploy-20261213-203323). It is built with the core that runs (build_package checks out
+        # rels.core_commit); kit changes in env0 that core lacks wait for the core's own deploy.
+        if rels.core is None:
+            rels.stop(repo, "the core that will run is no release, so its package can't say which core it needs")
+            return None
+        if version_rule.kits_of(core_dir) != rels.kits:
+            rels.stop(repo, f"env0's hiroleague has kit changes the core that runs ({rels.core}) lacks: deploy the "
+                            "core with it")
+            return None
+        return rels.core
+    rev = server.get("hiroleague-checkout", "none").strip()
     try:
         return version_rule.of(core_dir, version_rule.CORE, rev, edits=False).release
     except version_rule.VersionError:
@@ -660,6 +672,7 @@ def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Rel
                 f.head for f in facts if f.repo == "hiroleague")) or core.version.release
         elif live := core_live(facts, server):
             rels.core, rels.kits = tagged(core_dir, version_rule.CORE, live), version_rule.kits_of(core_dir, live)
+            rels.core_commit = live
     except version_rule.VersionError as e:
         rels.stop("hiroleague", f"where its kits last changed can't be told: {e}")
     for repo, rel in rels.releases.items():
@@ -727,6 +740,11 @@ def make_releases(out: Out, task: str, facts: list[Facts], rels: Releasing) -> N
         f.live_lacks.insert(0, made)
         f.head = commit
         out(f"{repo}  released {rel.said}: {rel.tag} on {commit[:9]}")
+    if "hiroleague" in rels.releases:
+        rels.core_commit = by["hiroleague"].head
+    for f in facts:  # each package is built with that core's commit, whatever env0's checkout does meanwhile
+        if DEPLOY.get(f.repo) == PACKAGE:
+            f.core = rels.core_commit
 
 
 def record_releases(out: Out, task: str, facts: list[Facts], plan: Plan, rels: Releasing,
@@ -858,12 +876,12 @@ class Result:
 
 
 def stream(out: Out, args: list[str], cwd: Path | None, repo: str, log: Path,
-           on_line: Callable[[str], None] | None = None) -> tuple[int, str]:
+           on_line: Callable[[str], None] | None = None, env: dict[str, str] | None = None) -> tuple[int, str]:
     """A command's output, live with the repo's name before each line, and kept in its own log. ``on_line`` reads
-    each line as it comes (a deploy's stages)."""
+    each line as it comes (a deploy's stages); ``env``, the command's environment when not this process's."""
     log.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding="utf-8", errors="replace")
+                            encoding="utf-8", errors="replace", env=env)
     lines = []
     with open(log, "w", encoding="utf-8") as f:
         for line in proc.stdout:
@@ -919,36 +937,54 @@ def core_python() -> Path:
 def build_package(out: Out, f: Facts, log: Path) -> tuple[list[Path], str]:
     """A packaged app's wheels, built on the PC from the commit the deploy ships, its checks run on that same tree
     first (as its image build ran them): the dashboard's check, ruff and the tests. Returns the wheels (the app's
-    first) and its version. The tree is a copy beside env0's repos, so its paths to ../../hiroleague (the kits, the
-    UI kit, the shared ruff rules) find env0's core, the one this deploy ships."""
+    first) and its version. The app's tree is a copy, and beside it a checkout of the core it is built with (f.core:
+    the core that runs once the deploy ends), so its paths to ../../hiroleague (the kits, the UI kit, the shared ruff
+    rules) find that core, never env0's checkout, which another task's merge can move while the deploy runs."""
     import tarfile
 
-    work = hw.env_dir(0) / f".deploy-{f.repo}"
+    if not f.core:
+        raise hw.Stop("the core its package is built with isn't known: nothing was sent to Simone")
+    work, core_dir = hw.env_dir(0) / f".deploy-{f.repo}", hw.repo_dir(0, "hiroleague")
+    app, core = work / f.repo, work / "hiroleague"
+    hw.git(core_dir, "worktree", "remove", "--force", str(core), check=False)  # one a deploy cut off left
     if work.exists():
         shutil.rmtree(work, onexc=_writable_then_again)
     work.mkdir(parents=True)
     d = hw.repo_dir(0, f.repo)
     archive = subprocess.run(["git", "-C", str(d), "archive", "--format=tar", f.head], capture_output=True, check=True)
     with tarfile.open(fileobj=__import__("io").BytesIO(archive.stdout)) as tar:
-        tar.extractall(work, filter="data")
-    pyproject = work / "backend" / "pyproject.toml"
+        tar.extractall(app, filter="data")
+    # A checkout, not a copy: package.py reads the release the kits come from in its git (the tag f.core carries)
+    hw.git(core_dir, "worktree", "add", "--force", "--detach", str(core), f.core)
+    try:
+        return _build_package(out, f, log, app, core, work / "dist")
+    finally:
+        hw.git(core_dir, "worktree", "remove", "--force", str(core), check=False)
+
+
+def _build_package(out: Out, f: Facts, log: Path, app: Path, core: Path, dist: Path) -> tuple[list[Path], str]:
+    """build_package's checks and build, in the app's copy beside the core's checkout."""
+    d = hw.repo_dir(0, f.repo)
+    pyproject = app / "backend" / "pyproject.toml"
     project = pyproject.read_text(encoding="utf-8")
     version = release_of(d, version_rule.APP, f.head)
-    dist = work / "dist"
 
-    def run(what: str, args: list[str], cwd: Path | None) -> None:
+    def run(what: str, args: list[str], cwd: Path | None, env: dict[str, str] | None = None) -> None:
         out(f"  {f.repo:10} | {what}")
-        code, said = stream(out, args, cwd, f.repo, log.with_name(f"{log.stem}-{what.split()[-1]}.log"))
+        code, said = stream(out, args, cwd, f.repo, log.with_name(f"{log.stem}-{what.split()[-1]}.log"), env=env)
         if code != 0:
             raise hw.Stop(f"{what} failed: nothing was sent to Simone ({said[-300:]})")
 
     # The commit as it is: its tests pin the version pyproject.toml says, so they run before the stamp
-    run("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], work / "backend")
-    run("the tests", ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"], work / "backend")
+    run("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], app / "backend")
+    run("the tests", ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"], app / "backend")
     pyproject.write_text(version_rule.stamp(project, version), encoding="utf-8", newline="")
-    run("the package", [str(core_python()), str(hw.repo_dir(0, "hiroleague") / "build-kit" / "package.py"),
-                        str(work), "--out", str(dist)], None)
-    run("the dashboard's check", [shutil.which("npm") or "npm", "run", "check"], work / "frontend")  # after npm ci
+    # env0's Python, with the pinned core's SDK and commons ahead of env0's (the manifest it writes is the one the
+    # core that runs reads)
+    pinned = os.pathsep.join(str(core / "hiroserver" / p / "src") for p in ("hiro-channel-sdk", "hiro-commons"))
+    run("the package", [str(core_python()), str(core / "build-kit" / "package.py"), str(app), "--out", str(dist)],
+        None, {**os.environ, "PYTHONPATH": pinned})
+    run("the dashboard's check", [shutil.which("npm") or "npm", "run", "check"], app / "frontend")  # after npm ci
     wheels = sorted(dist.glob("*.whl"), key=lambda w: not w.name.startswith(f"{f.repo}-"))
     return wheels, version
 
