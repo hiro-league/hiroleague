@@ -26,6 +26,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -744,6 +745,8 @@ class AgentManager:
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
+            # The character's feelings on: the reply's last answer gives one beside its words (Row 1 - Body)
+            "feelings": bool(ch.emotions_enabled),
             "routing_metadata": dict(msg.routing.metadata or {}),
             "inbound_envelope": msg.model_dump(mode="json"),
             "transcripts": [],
@@ -1155,6 +1158,8 @@ class AgentManager:
             "live_tools": sorted(reg.hiro_live_tool_names()) if reg is not None else [],
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
+            # The character's feelings on: the decision gives one with its message (Row 1 - Body)
+            "feelings": bool(ch.emotions_enabled),
             "routing_metadata": {PERSON_NAME_METADATA_KEY: ask.person},
             "errors": [],
             "messages": [],
@@ -1323,14 +1328,20 @@ class AgentManager:
             log.error("❌ Hiro's past copies not removed — they are not read; the next start tries again",
                       exc_info=True)
 
-    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
-        """One message written by a character, outside any chat turn: ``(text, character name)``.
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
+        """One message written by a character, outside any chat turn: its text, the character's name, and the
+        feeling it named beside the text.
 
         Phase 5's notify with style "character": Hiro tells someone something in its
         own voice. The character is the one of ``chat_channel_id``'s conversation (the
         owner's General), or the default character for someone with no conversation.
         Uses the character's own AI profile, like its replies. Raises when
         there's no chat model or the model call fails; the caller reports it.
+
+        ``feels``: the kind of message carries a feeling (a reminder, a check-in). With the character's feelings on
+        too, the call answers in ``WordedForm`` (its message, and the feeling beside it); otherwise in plain words,
+        the instruction closed by ``plain_ending`` (Hiro Row 1 - Body).
         """
         from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -1340,6 +1351,9 @@ class AgentManager:
 
         # Database and file reads: off the loop (Ground B)
         _thread, _character_id, ch = await asyncio.to_thread(self._conversation_character, chat_channel_id)
+        in_form = bool(feels and ch.emotions_enabled)
+        if not in_form and plain_ending:
+            instruction = f"{instruction} {plain_ending}"
         limits = JobLimits(self._ctx.workspace_path, "chat")
         llm_entry = await asyncio.to_thread(
             resolve_character_llm,
@@ -1360,6 +1374,9 @@ class AgentManager:
         t0 = time.perf_counter()
         try:
             model = await asyncio.to_thread(self._with_backups, llm_entry, "notify", what=f"{ch.name} wording a message")
+            if in_form:
+                model, form = _in_worded_form(model)
+                instruction = f"{instruction}{form}"
             async with backups.within(limit_s):
                 reply = await model.ainvoke(
                     [
@@ -1381,7 +1398,11 @@ class AgentManager:
                 elapsed_ms=int((time.perf_counter() - t0) * 1000), exc_info=True,
             )
             raise
-        text = normalize_reply_content(reply.content).strip()
+        expression = None
+        if in_form:
+            text, expression, reply = _worded(reply, ch.name)
+        else:
+            text = normalize_reply_content(reply.content).strip()
         usage = getattr(reply, "usage_metadata", None) or {}
         log.info(
             f"✅ Message written — {ch.name} · notify",
@@ -1390,10 +1411,11 @@ class AgentManager:
             tokens_in=usage.get("input_tokens"),
             tokens_out=usage.get("output_tokens"),
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
+            feeling=(expression or {}).get("feeling", ""),
         )
         if not text:
             raise RuntimeError(f"{ch.name}'s model wrote nothing")
-        return text, ch.name
+        return Written(text, ch.name, expression)
 
     def _conversation_character(self, chat_channel_id: int | None) -> tuple[str, str, Any]:
         """``(thread id, character id, character)`` of a conversation, or the default character's with no
@@ -1878,6 +1900,42 @@ class AgentManager:
 # Deliberate use to silence the unused-import lint while keeping a hook for
 # future contextlib-based scoping in ``handle``.
 _ = contextlib  # pragma: no cover
+
+
+@dataclass(frozen=True)
+class Written:
+    """A message a character wrote outside a turn: its text, the character's name, and the feeling it named beside
+    the text (None for none)."""
+
+    text: str
+    character: str
+    expression: dict[str, Any] | None = None
+
+
+def _in_worded_form(model: Any) -> tuple[Any, str]:
+    """The wording model asked for ``WordedForm`` (structured output, with its profile's backups), and the words that
+    give the form in the text where a model's mode can't carry it (JSON mode; "" otherwise)."""
+    from ..domain.expression import WordedForm
+    from ..domain.model_factory import structured_output_method, with_structured_output_compat
+    from ..services.ai_ask.structured import form_of
+
+    form = f"\n\n{form_of(WordedForm)}" if any(structured_output_method(t.model) == "json_mode"
+                                               for t in model.tries) else ""
+    return model.map(lambda m: with_structured_output_compat(m, WordedForm, include_raw=True)), form
+
+
+def _worded(result: Any, character: str) -> tuple[str, dict[str, Any] | None, Any]:
+    """The message, its feeling and the model's own answer (for its usage), out of a call asked for ``WordedForm``.
+    An answer that can't be read as the form raises: the asker sends its plain words, with no feeling."""
+    from ..domain.expression import WordedForm, expression_of
+    from ..services.ai_ask.structured import parsed
+
+    raw = result.get("raw") if isinstance(result, dict) else result
+    try:
+        answer = parsed(result, WordedForm)
+    except ValueError as exc:
+        raise RuntimeError(f"{character}'s wording couldn't be read as a message with its feeling: {exc}") from exc
+    return answer.message.strip(), expression_of(answer.feeling, answer.strength), raw
 
 
 def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:

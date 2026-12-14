@@ -58,7 +58,8 @@
       "reply_text": "final reply",
       "reply_id": "reply-<uuid>",
       "request_voice_reply": false,
-      "knowledge_sources": []
+      "knowledge_sources": [],
+      "expression": null
     }
   },
   {

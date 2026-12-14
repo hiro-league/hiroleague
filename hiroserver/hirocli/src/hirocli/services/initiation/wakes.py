@@ -50,7 +50,8 @@ from ...domain.jobs_view import JobDetails
 from ...domain.mind_records import WakeRecord
 from ...domain.wake_ups import Job
 from ...runtime import stories
-from ...runtime.delivery import ABOUT, STAMP, TEXT, USER, WHY
+from ...domain.expression import expression_of
+from ...runtime.delivery import ABOUT, EXPRESSION, STAMP, TEXT, USER, WHY
 from ...runtime.event_hub import DROPPED, FAILED, HELD, HIRO_WANTS_TO_TALK, SENT, Event, EventHub
 from ...runtime.permission_gate import PASS, PermissionGate
 from ...runtime.scheduler import JobRun
@@ -179,12 +180,15 @@ def start_event(*, person_id: str, user_id: int, decision: Decision, skill: regi
     stamp, and the moment it loses its value. Hiro chose its moment and nobody asked for it, so it is never
     pressing: the gate always holds it to the limits. Pure."""
     message = decision.message.strip()
+    # The feeling the decision named beside its message (Hiro Row 1 - Body): none while the character's feelings are
+    # off, or for a name the standard doesn't have
+    felt = expression_of(decision.feeling, decision.strength)
     stamp = {"skill": skill.id if skill else "", "skill_name": skill.name if skill else "",
              "intent": " ".join(decision.intent.split()), "why": " ".join(decision.why_now.split())}
     return HIRO_WANTS_TO_TALK.event(
         for_person=person_id, sending_id=sending_id, explicit=False, loses_value_at=now + worth(decision.worth_hours),
         carries={USER: user_id, TEXT: message, ABOUT: stamp["intent"] or mind_records.first_words(message),
-                 WHY: WHY_WORDS, STAMP: stamp},
+                 WHY: WHY_WORDS, STAMP: stamp, **({EXPRESSION: felt} if felt else {})},
     )
 
 

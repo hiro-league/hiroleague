@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from hiro_channel_sdk import ExtensionRequestError
+from hirocli.runtime.agent_manager import Written
 from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.conversation_channel import resolve_default_channel
 from hirocli.domain.message_store import list_messages
@@ -57,11 +58,12 @@ class FakeAgent:
         self.added.append(text)
         return True
 
-    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
         self.asked.append((chat_channel_id, instruction))
         if self.fail:
             raise RuntimeError("no chat model set")
-        return "Hey! Joe's home safe 🙂", "Hiro"
+        return Written("Hey! Joe's home safe 🙂", "Hiro")
 
 
 def _ctx(workspace: Path, channels: FakeChannels | None, agent: FakeAgent | None = None) -> SimpleNamespace:

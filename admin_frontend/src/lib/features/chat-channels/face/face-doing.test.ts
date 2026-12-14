@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, mockFeeling, readingMs, type PageState } from './face-doing';
+import { faceDoing, feelingOf, readingMs, type PageState } from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -33,15 +33,28 @@ describe('readingMs', () => {
   });
 });
 
-describe('mockFeeling', () => {
-  it('gives the same feeling for the same message', () => {
-    expect(mockFeeling('abc')).toEqual(mockFeeling('abc'));
+describe('feelingOf', () => {
+  it('reads the feeling and its strength the message carries', () => {
+    expect(feelingOf({ expression: { feeling: 'happy', strength: 0.7, by: 'mind' } })).toEqual({
+      name: 'happy',
+      strength: 0.7
+    });
+    expect(feelingOf({ expression: { feeling: 'concerned', strength: 0.3 } })).toEqual({
+      name: 'concerned',
+      strength: 0.3
+    });
   });
-  it('keeps strength between 0.6 and 1', () => {
-    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
-      const f = mockFeeling(id);
-      expect(f.strength).toBeGreaterThanOrEqual(0.6);
-      expect(f.strength).toBeLessThanOrEqual(1);
-    }
+  it('is at rest for a message with no feeling', () => {
+    expect(feelingOf(undefined)).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ said: { kind: 'reply' } })).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ expression: 'happy' })).toEqual({ name: 'neutral', strength: 1 });
+  });
+  it('falls back to neutral for a feeling the body has no pose for', () => {
+    expect(feelingOf({ expression: { feeling: 'sad', strength: 0.9 } })).toEqual({ name: 'neutral', strength: 1 });
+  });
+  it('takes full strength when none is given, and keeps it inside 0 to 1', () => {
+    expect(feelingOf({ expression: { feeling: 'happy' } }).strength).toBe(1);
+    expect(feelingOf({ expression: { feeling: 'happy', strength: 4 } }).strength).toBe(1);
+    expect(feelingOf({ expression: { feeling: 'happy', strength: -1 } }).strength).toBe(0);
   });
 });

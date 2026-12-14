@@ -216,7 +216,7 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     mgr._checkpointer = getattr(compiled, "checkpointer", None)  # each turn's copy is removed when it ends
     monkeypatch.setattr(mgr, "_current_preferences", lambda: prefs)
     monkeypatch.setattr(mgr, "_resolve_thread_character", lambda msg: ("t-1", 1, "hiro", get_default_user_id(tmp_path)))
-    monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(ai_profiles=[], name="Hiro"))
+    monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(ai_profiles=[], name="Hiro", emotions_enabled=False))
     monkeypatch.setattr(mgr, "_get_or_compile", lambda entry, prompt: compiled)
     monkeypatch.setattr(am, "acting_for_turn", lambda *a: SimpleNamespace(owner=True, name="Owner", reach=lambda r: "all"))
     monkeypatch.setattr("hirocli.domain.preferences.resolve_character_llm", lambda *a, **k: ResolvedModel(

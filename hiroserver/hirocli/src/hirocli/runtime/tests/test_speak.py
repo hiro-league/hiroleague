@@ -23,8 +23,10 @@ from hirocli.domain.data_store import chat_user_id
 from hirocli.domain.message_store import list_messages, persist_inbound
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences.models_chat import ChatPreferences
+from hirocli.domain.expression import EXPRESSION_KEY
 from hirocli.domain.said import SAID_KEY
 from hirocli.runtime import speak as speak_module
+from hirocli.runtime.agent_manager import Written
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.history_repair import CUT_TOOL_RESULT
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
@@ -57,8 +59,9 @@ class FakeChannels:
 
 
 class FakeAgent:
-    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
-        return "Time to feed the cat 🐱", "Hiro"
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
+        return Written("Time to feed the cat 🐱", "Hiro")
 
 
 @pytest.fixture
@@ -219,9 +222,10 @@ class CountingAgent(FakeAgent):
     def __init__(self) -> None:
         self.asked = 0
 
-    async def write_as_character(self, chat_channel_id: int | None, instruction: str) -> tuple[str, str]:
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
         self.asked += 1
-        return await super().write_as_character(chat_channel_id, instruction)
+        return await super().write_as_character(chat_channel_id, instruction, plain_ending=plain_ending, feels=feels)
 
 
 def test_an_apps_message_to_someone_with_no_number_is_not_kept(workspace: Path) -> None:
@@ -296,3 +300,116 @@ def test_at_start_every_past_copy_is_removed_and_a_cut_call_noted(workspace: Pat
     assert asyncio.run(run()) == (0, 0)
     [row] = [r for r in _rows(workspace, conversation_id) if r["external_id"] == "m-1"]
     assert row["metadata"]["agent"]["tools"] == [{"id": "c1", "name": "lights", "status": chat_history.CUT}]
+
+
+# --- Hiro Row 1 - Body: the feeling kept with what Hiro says, and carried in its frames ---
+
+HAPPY = {"feeling": "happy", "strength": 0.7, "by": "mind"}
+
+
+class FeelingAgent(FakeAgent):
+    """The character words a reminder with its feelings on: the message, and the feeling beside it."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str, bool]] = []
+
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
+        self.asked.append((instruction, plain_ending, feels))
+        return Written("The dentist is at 4 — you've got this!", "Hiro", dict(HAPPY))
+
+
+class BrokenAgent(FakeAgent):
+    async def write_as_character(self, chat_channel_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
+        raise RuntimeError("Hiro's wording couldn't be read as a message with its feeling")
+
+
+def test_a_reply_keeps_the_feeling_the_mind_named_and_its_frame_carries_it(workspace: Path) -> None:
+    _person_id, conversation_id = _child(workspace)
+    first = _message("I passed!", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    frames: list[UnifiedMessage] = []
+
+    async def keep_frame(frame: UnifiedMessage) -> None:
+        frames.append(frame)
+
+    spoken = asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1",
+                                                       conversation_id=conversation_id, answers=first,
+                                                       expression=dict(HAPPY)), emit=keep_frame))
+    assert spoken.expression == HAPPY
+    reply = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"][0]
+    assert reply["body"] == "Well done!" and reply["metadata"][EXPRESSION_KEY] == HAPPY
+    assert frames[0].routing.metadata[EXPRESSION_KEY] == HAPPY
+
+
+def test_a_reply_with_no_feeling_keeps_none(workspace: Path) -> None:
+    _person_id, conversation_id = _child(workspace)
+    first = _message("hi", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words="Hi!", sending_id="reply-1",
+                                              conversation_id=conversation_id, answers=first), emit=_no_frames))
+    reply = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"][0]
+    assert EXPRESSION_KEY not in reply["metadata"]
+
+
+def test_a_worded_reminder_keeps_its_feeling_and_the_apps_frame_carries_it(workspace: Path) -> None:
+    person_id, conversation_id = _child(workspace)
+    channels = FakeChannels()
+    ctx = _ctx(workspace, channels)
+    ctx.agent_manager = agent = FeelingAgent()
+    spoken = asyncio.run(speak(ctx, Saying(kind=REMINDER.name, for_person=person_id, words="Dentist at 4 PM",
+                                           instruction="Remind them of the dentist.", why="Due reminder"),
+                               emit=_no_frames))
+    assert spoken.worded and spoken.expression == HAPPY
+    # The kind carries a feeling, and its plain ending is handed over for when the character answers in plain words
+    assert agent.asked[0][1:] == ("Reply with the message only.", True)
+    assert "Reply with the message only." not in agent.asked[0][0]
+    kept = _rows(workspace, conversation_id)
+    assert kept[0]["metadata"][EXPRESSION_KEY] == HAPPY
+    assert [f["routing"]["metadata"].get(EXPRESSION_KEY) for f in channels.handed] == [HAPPY]
+
+
+def test_a_reminder_the_character_couldnt_word_goes_in_plain_words_with_no_feeling(workspace: Path) -> None:
+    person_id, conversation_id = _child(workspace)
+    ctx = _ctx(workspace)
+    ctx.agent_manager = BrokenAgent()
+    spoken = asyncio.run(speak(ctx, Saying(kind=REMINDER.name, for_person=person_id, words="Dentist at 4 PM",
+                                           instruction="Remind them of the dentist.", why="Due reminder"),
+                               emit=_no_frames))
+    assert not spoken.worded and spoken.words == "Dentist at 4 PM" and spoken.expression is None
+    assert EXPRESSION_KEY not in _rows(workspace, conversation_id)[0]["metadata"]
+
+
+def test_a_conversation_hiro_starts_keeps_the_feeling_of_its_decision(workspace: Path) -> None:
+    person_id, conversation_id = _child(workspace)
+    concerned = {"feeling": "concerned", "strength": 0.4, "by": "mind"}
+    asyncio.run(speak(_ctx(workspace), Saying(kind=STARTED.name, for_person=person_id, words="How are you feeling?",
+                                              expression=concerned), emit=_no_frames))
+    assert _rows(workspace, conversation_id)[0]["metadata"][EXPRESSION_KEY] == concerned
+
+
+def test_an_apps_message_carries_no_feeling_even_when_its_asker_hands_one(workspace: Path) -> None:
+    # A kind the character words takes its feeling from that wording only: an app's message names none
+    person_id, conversation_id = _child(workspace)
+    asyncio.run(speak(_ctx(workspace), Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
+                                              instruction="Feed the cat", expression=dict(HAPPY))))
+    assert EXPRESSION_KEY not in _rows(workspace, conversation_id)[0]["metadata"]
+
+
+
+def test_the_characters_wording_in_its_form_is_its_message_and_its_feeling() -> None:
+    from hirocli.domain.expression import WordedForm
+    from hirocli.runtime.agent_manager import _worded
+
+    raw = AIMessage(content="")
+    answer = WordedForm(message=" The dentist is at 4. ", feeling="concerned", strength=0.3)
+    assert _worded({"parsed": answer, "raw": raw}, "Hiro") == (
+        "The dentist is at 4.", {"feeling": "concerned", "strength": 0.3, "by": "mind"}, raw)
+
+
+def test_a_wording_that_cant_be_read_as_its_form_fails_so_its_plain_words_go() -> None:
+    from hirocli.runtime.agent_manager import _worded
+
+    with pytest.raises(RuntimeError, match="couldn't be read as a message with its feeling"):
+        _worded({"parsed": None, "parsing_error": ValueError("no JSON"), "raw": AIMessage(content="hi")}, "Hiro")

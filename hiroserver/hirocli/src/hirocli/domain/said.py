@@ -45,8 +45,11 @@ _STARTED_WRITE_AS = (
     # done looks like) in a long list. The notes are for understanding; the message says what matters, briefly.
     "Say it the way a friend would, in a sentence or two for each thing. A reminder's notes are there for you to "
     "understand it: never repeat what they say about timing, what done looks like or how important it is. Add no "
-    "fact. Reply with the message only."
+    "fact."
 )
+# Its last sentence when the character answers in plain words; with its feelings on the call carries the answer's
+# form instead (Hiro Row 1 - Body), and the two would contradict
+_STARTED_PLAIN_ENDING = "Reply with the message only."
 # An app's facts, the character's words
 _APP_WRITE_AS = (
     "Write a short WhatsApp message to {name} that tells them the following, in your own "
@@ -63,7 +66,9 @@ class Kind:
     history and memory show it (the house's notices don't); ``started`` whether it counts as something Hiro started
     (the permission gate's limits count those); ``write_as`` the wording asked of the character ("" = never worded);
     ``ways`` its ways out; ``whatsapp_to`` which number; ``waits`` whether a WhatsApp copy that couldn't go now waits
-    for WhatsApp to be back (else it ends not sent)."""
+    for WhatsApp to be back (else it ends not sent); ``feels`` whether its wording names a feeling beside the words
+    while the character's feelings are on (Hiro Row 1 - Body), and ``plain_ending`` the sentence that closes its
+    wording when the character answers in plain words."""
 
     name: str
     label: str
@@ -75,15 +80,19 @@ class Kind:
     use: str = ""
     whatsapp_to: str = TO_ALWAYS
     waits: bool = False
+    feels: bool = False
+    plain_ending: str = ""
 
 
 REPLY = Kind("reply", "", BY_TURN, in_history=True, ways=(WRITTEN_ON,))
 NEVER_RAN = Kind("never_ran", "a reply that never ran", BY_HOUSE, in_history=False, ways=(WRITTEN_ON,))
 MISSED_NOTICE = Kind("missed_notice", "the missed-messages notice", BY_HOUSE, in_history=False, ways=(WRITTEN_ON,))
 REMINDER = Kind("reminder", "a reminder", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
-                write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True)
+                write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True, feels=True,
+                plain_ending=_STARTED_PLAIN_ENDING)
 CHECK_IN = Kind("check_in", "a check-in", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
-                write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True)
+                write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True, feels=True,
+                plain_ending=_STARTED_PLAIN_ENDING)
 # Mind B: it arrives written, with its stamp
 STARTED = Kind("started", "I started this", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
                whatsapp_to=TO_CHOSEN, waits=True)

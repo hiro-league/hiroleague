@@ -34,6 +34,8 @@ from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
 # how to use it; then what Hiro knows about the person, their recent events and the skills.
 _PRIORITY_INSTRUCTIONS = 10
 _PRIORITY_TOOLS = 12  # the offered tools' own lines, right after the instructions they add to
+# The answer's form, while the character's feelings are on (Hiro Row 1 - Body): the instructions' last section
+_PRIORITY_OUTPUT_FORMAT = 13
 # Where the person's message sits: the sections before it and those after it are assembled apart (``around_message``)
 LAST_MESSAGE_AT = 15
 _PRIORITY_KNOWLEDGE = 20
@@ -190,6 +192,16 @@ def instructions_block(instructions: str, name: str = "", clock: str = "") -> Co
     return ContextBlock(
         source="instructions", heading="", body=text, priority=_PRIORITY_INSTRUCTIONS
     )
+
+
+def output_format_block(form: str, name: str = "") -> ContextBlock | None:
+    """The reply's answer form (``ReplyForm``'s fields), asked for while the character's feelings are on: its reply,
+    and the feeling beside it. None with no form (feelings off: the reply answers in its own words). Pure."""
+    if not form:
+        return None
+    body = f"Answer with this form only:\n\n{form}".replace(NAME, name or THE_PERSON)
+    return ContextBlock(source="output_format", heading="## Output format", body=body,
+                        priority=_PRIORITY_OUTPUT_FORMAT)
 
 
 def tools_block(lines: list[str]) -> ContextBlock | None:

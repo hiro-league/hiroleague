@@ -21,6 +21,7 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 from langgraph.types import RetryPolicy, StreamWriter
 
+from ....domain.expression import read_reply
 from ....domain.memory import resolve_memory_user_id, speaker_name
 from ..events import (
     GRAPH_ERROR,
@@ -300,6 +301,11 @@ class MemoryNodes(NodeGroup):
         reply_text = ""
         if msgs:
             reply_text = normalize_reply_content(msgs[-1].content)
+        expression = None
+        if reply_text and state.get("feelings"):
+            # The character's feelings on: the answer is its reply with the feeling beside it (Row 1 - Body). One
+            # that can't be read as the form goes as plain words, with no feeling
+            reply_text, expression = self._reply_and_feeling(reply_text, state)
 
         observe(input=f"user: {state.get('user_text') or ''} · assistant: {reply_text}")
 
@@ -336,6 +342,7 @@ class MemoryNodes(NodeGroup):
                         "thread_id": state.get("thread_id", ""),
                         "reply_text": reply_text,
                         "reply_id": reply_id,
+                        "expression": expression,
                         "request_voice_reply": bool(state.get("request_voice_reply", False)),
                         "knowledge_sources": self._reply_knowledge_sources(state),
                     },
@@ -345,6 +352,19 @@ class MemoryNodes(NodeGroup):
         )
         # NB: no memory ingest here — that runs in the parallel ``memory_ingest`` node.
         return {"reply_text": reply_text, "reply_id": reply_id}
+
+    @staticmethod
+    def _reply_and_feeling(text: str, state: GraphState) -> tuple[str, dict[str, Any] | None]:
+        """The reply's words and its expression, out of an answer asked for in ``ReplyForm``; the whole text with
+        no expression when the answer isn't the form (one warning: the face stays at rest)."""
+        words, expression = read_reply(text)
+        if expression is None:
+            log.warning(
+                "⚠️ Reply: no feeling read from its answer — it goes with no expression",
+                inbound_id=state.get("inbound_id", ""),
+                form_read=words is not text,  # False: plain words; True: the form, with no feeling of the list
+            )
+        return words, expression
 
     @graph_logged(captures={"usage", "decision"}, on_error="degrade")
     async def memory_ingest_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:

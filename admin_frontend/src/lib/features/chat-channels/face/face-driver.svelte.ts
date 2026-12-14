@@ -1,12 +1,12 @@
-// mockup (Hiro Row 1 - Body, phase 2): drives Hiro's face from the chat page's own state. What Hiro is doing comes
-// from the composer, the send, the reply's arrival and the voice player; a new reply hands the face its feeling
-// (mock data until the mind names real ones, phase 3).
+// Drives Hiro's face from the chat page's own state (Hiro Row 1 - Body). What Hiro is doing comes from the composer,
+// the send, the reply's arrival and the voice player (phase 2); a new message of Hiro's hands the face the feeling it
+// carries, or neutral when it carries none (phase 3).
 import { fromStore } from 'svelte/store';
 import { untrack } from 'svelte';
 import { historyMessageText } from '$lib/api/chat-channels';
 import { chatAudioPlaying } from '$lib/features/chat-channels/chat-audio-coordinator';
 import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
-import { faceDoing, mockFeeling, readingMs, type FaceFeeling } from './face-doing';
+import { faceDoing, feelingOf, readingMs, type FaceFeeling } from './face-doing';
 
 export function createFaceDriver(ctrl: ChatChannelsPageController, onFeeling: (f: FaceFeeling) => void) {
   const voice = fromStore(chatAudioPlaying);
@@ -34,7 +34,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, onFeeling: (f
       }
       if (!newest || newest.id === lastReplyId) return;
       lastReplyId = newest.id;
-      onFeeling(mockFeeling(newest.id));
+      onFeeling(feelingOf(newest.metadata));
       reading = true;
       clearTimeout(readingTimer);
       readingTimer = setTimeout(() => (reading = false), readingMs(historyMessageText(newest)));

@@ -156,6 +156,10 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 
 - {one line per offered tool that adds one}
 
+## Output format                      ← only while the character's feelings are on (Hiro Row 1 - Body):
+                                        "Answer with this form only:" and ReplyForm's fields (reply,
+                                        feeling, strength); memory_out reads the reply and its feeling
+
 ## Last User Message
 
 {the user's actual question}

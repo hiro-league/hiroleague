@@ -75,7 +75,7 @@
 
       <label class="flex cursor-pointer items-center gap-2 font-sans text-sm font-semibold text-foreground">
         <Checkbox bind:checked={form.emotions_enabled} />
-        Emotions enabled (reserved)
+        Emotions enabled
       </label>
     </div>
   </div>

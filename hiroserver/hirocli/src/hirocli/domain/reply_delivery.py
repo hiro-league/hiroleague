@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -97,6 +97,8 @@ class DeliveryRow:
     waits: bool
     text: str
     said: dict[str, Any]
+    # The feeling the message carries (Hiro Row 1 - Body), for its frame; {} for none
+    expression: dict[str, Any] = field(default_factory=dict)
 
     @property
     def words(self) -> str:
@@ -117,7 +119,8 @@ _FROM = (
 _SELECT = (
     "SELECT m.id, m.external_id, p.key, p.value, m.body, m.created_at, "
     "coalesce(json_extract(m.metadata, '$.in_reply_to'), ''), m.channel_id, "
-    "coalesce(json_extract(m.metadata, '$.said'), '{}') " + _FROM
+    "coalesce(json_extract(m.metadata, '$.said'), '{}'), "
+    "coalesce(json_extract(m.metadata, '$.expression'), '{}') " + _FROM
 )
 
 
@@ -133,6 +136,7 @@ def _row(values: tuple[Any, ...]) -> DeliveryRow:
     created = _moment(values[5], utc_now())
     earliest = details.get("earliest")
     said = json.loads(values[8]) if isinstance(values[8], str) else {}
+    felt = json.loads(values[9]) if isinstance(values[9], str) else {}
     return DeliveryRow(
         id=int(values[0]), external_id=str(values[1]), channel=str(values[2]), state=str(details.get("state") or ""),
         to=str(details.get("to") or ""), body=str(values[4] or ""), created_at=str(values[5]),
@@ -140,6 +144,7 @@ def _row(values: tuple[Any, ...]) -> DeliveryRow:
         next_try=_moment(details.get("next_try"), created), until=_moment(details.get("until"), created),
         earliest=_moment(earliest, created) if earliest else None, waits=bool(details.get("waits", True)),
         text=str(details.get("text") or ""), said=said if isinstance(said, dict) else {},
+        expression=felt if isinstance(felt, dict) else {},
     )
 
 

@@ -38,6 +38,7 @@ from hirocli.domain.preferences import load_preferences
 from hirocli.domain.preferences.models_limits import LimitsPreferences
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.delivery import STAMP, TEXT, USER
+from hirocli.runtime.delivery import EXPRESSION
 from hirocli.runtime.event_hub import DELIVERY, HIRO_WANTS_TO_TALK, SENT, Event, EventHub
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.scheduler import JobRun
@@ -572,3 +573,20 @@ def test_wakes_are_kept_the_days_the_setting_says(ws: Path) -> None:
     assert count() == 2
     kept(timedelta(0), 1)
     assert count() == 2  # the one from 5 days ago goes; the two from today stay
+
+
+
+# -- Hiro Row 1 - Body: the feeling of a conversation Hiro starts --------------------------------------------------------
+
+
+def test_a_starts_event_carries_the_feeling_its_decision_named() -> None:
+    event = wakes.start_event(person_id="", user_id=1, decision=_speak(feeling="concerned", strength=0.6),
+                              skill=None, sending_id="start:1:x", now=utc_now())
+    assert event.carries[EXPRESSION] == {"feeling": "concerned", "strength": 0.6, "by": "mind"}
+
+
+@pytest.mark.parametrize("feeling", ["", "grumpy"])
+def test_a_decision_with_no_feeling_of_the_list_carries_none(feeling: str) -> None:
+    event = wakes.start_event(person_id="", user_id=1, decision=_speak(feeling=feeling), skill=None,
+                              sending_id="start:1:x", now=utc_now())
+    assert EXPRESSION not in event.carries

@@ -1,0 +1,75 @@
+"""What Hiro expresses (Hiro Row 1 - Body): the standard's names, the one form a feeling is kept in, and a reply's
+answer read as its words and its feeling."""
+
+from __future__ import annotations
+
+import pytest
+
+from hirocli.domain.expression import (
+    EXPRESSION_KEY,
+    FEELING_WORDS,
+    FEELINGS,
+    expression_in,
+    expression_of,
+    read_reply,
+)
+
+
+def test_the_first_feelings_are_neutral_happy_and_concerned_each_with_its_meaning() -> None:
+    assert list(FEELINGS) == ["neutral", "happy", "concerned"]
+    assert FEELING_WORDS == (
+        'How you feel about what you say: "neutral" (nothing in particular), "happy" (glad: good news, a nice moment, '
+        'something to enjoy together) or "concerned" (worried or uneasy: a problem, bad news, something hard for the '
+        'person)')
+
+
+@pytest.mark.parametrize(("feeling", "strength", "expected"), [
+    ("happy", 0.7, {"feeling": "happy", "strength": 0.7, "by": "mind"}),
+    (" Concerned ", "0.25", {"feeling": "concerned", "strength": 0.25, "by": "mind"}),
+    ("neutral", None, {"feeling": "neutral", "strength": 1.0, "by": "mind"}),  # no strength: full strength
+    ("happy", "very", {"feeling": "happy", "strength": 1.0, "by": "mind"}),  # a word where a number belongs
+    ("happy", 3, {"feeling": "happy", "strength": 1.0, "by": "mind"}),  # brought inside 0 to 1
+    ("happy", -1, {"feeling": "happy", "strength": 0.0, "by": "mind"}),
+    ("happy", float("nan"), {"feeling": "happy", "strength": 1.0, "by": "mind"}),
+])
+def test_a_feeling_of_the_standard_is_kept_with_its_strength_inside_0_to_1(feeling, strength, expected) -> None:
+    assert expression_of(feeling, strength) == expected
+
+
+@pytest.mark.parametrize("feeling", ["", None, "sad", "thinking", 3])
+def test_a_name_the_standard_doesnt_have_is_no_expression(feeling) -> None:
+    # The message then has none, and the face stays at rest
+    assert expression_of(feeling, 0.5) is None
+
+
+def test_a_kept_expression_reads_back_from_a_messages_metadata() -> None:
+    kept = {"feeling": "concerned", "strength": 0.4, "by": "mind"}
+    assert expression_in({EXPRESSION_KEY: kept, "said": {}}) == kept
+    assert expression_in({"said": {}}) is None
+    assert expression_in({EXPRESSION_KEY: "happy"}) is None
+    assert expression_in(None) is None
+
+
+def test_a_reply_in_its_form_is_its_words_and_its_feeling() -> None:
+    text = '{"reply": "Well done, Joe!", "feeling": "happy", "strength": 0.8}'
+    assert read_reply(text) == ("Well done, Joe!", {"feeling": "happy", "strength": 0.8, "by": "mind"})
+
+
+def test_a_reply_wrapped_in_a_code_fence_still_reads() -> None:
+    text = '```json\n{"reply": "Line one.\\nLine two.", "feeling": "concerned", "strength": 0.5}\n```'
+    assert read_reply(text) == ("Line one.\nLine two.", {"feeling": "concerned", "strength": 0.5, "by": "mind"})
+
+
+def test_a_reply_with_a_feeling_outside_the_list_keeps_its_words_and_no_feeling() -> None:
+    assert read_reply('{"reply": "Hmm.", "feeling": "sad", "strength": 0.3}') == ("Hmm.", None)
+
+
+@pytest.mark.parametrize("text", [
+    "Just plain words.",
+    "Plain words with {braces} in them.",
+    '{"words": "the wrong field"}',
+    '{"reply": "", "feeling": "happy"}',
+    '["a", "list"]',
+])
+def test_an_answer_that_isnt_the_form_goes_as_plain_words_with_no_feeling(text: str) -> None:
+    assert read_reply(text) == (text, None)

@@ -308,3 +308,56 @@ async def test_tts_node_skips_missing_character(tmp_path: Path) -> None:
     )
     assert result == {}
     assert not any(e.get("event") == GRAPH_TTS_COMPLETED for e in events)
+
+
+# --- Hiro Row 1 - Body: the reply's answer form, while the character's feelings are on ---
+
+
+@pytest.mark.asyncio
+async def test_with_the_characters_feelings_on_the_reply_is_asked_for_its_output_format(tmp_path: Path) -> None:
+    ensure_data_db(tmp_path)
+    context = _context(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    on = await context.compose_context_node({"knowledge_sources": [], "feelings": True}, lambda _e: None)
+    section = on["turn_context"].split("## Output format", 1)[1]
+    assert section.startswith("\n\nAnswer with this form only:\n\n{\n")
+    assert '"reply":    "string: Your reply to the person, exactly as the person reads it"' in section
+    assert '"feeling":' in section and '"strength":' in section
+    # Off: no form, and the reply answers in its own words as before
+    off = await context.compose_context_node({"knowledge_sources": []}, lambda _e: None)
+    assert "## Output format" not in off["turn_context"]
+
+
+@pytest.mark.asyncio
+async def test_memory_out_reads_the_reply_and_its_feeling_from_the_answer(tmp_path: Path) -> None:
+    ensure_data_db(tmp_path)
+    events: list = []
+    memory = _memory(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    answer = AIMessage(content='{"reply": "Well done!", "feeling": "happy", "strength": 0.8}')
+    out = await memory.memory_out_node({"messages": [answer], "inbound_id": "in-1", "feelings": True}, events.append)
+    assert out["reply_text"] == "Well done!"
+    completed = [e for e in events if isinstance(e, dict) and e.get("event") == "reply.completed"]
+    payload = completed[0]["payload"] if completed else events[-1]
+    assert "Well done!" in str(payload) and "'feeling': 'happy'" in str(payload)
+
+
+@pytest.mark.asyncio
+async def test_memory_out_sends_an_answer_that_isnt_the_form_as_plain_words(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    ensure_data_db(tmp_path)
+    memory = _memory(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    caplog.set_level("WARNING")
+    out = await memory.memory_out_node(
+        {"messages": [AIMessage(content="Well done!")], "inbound_id": "in-1", "feelings": True}, lambda _e: None)
+    assert out["reply_text"] == "Well done!"
+    assert any("no feeling read from its answer" in r.getMessage() and r.levelname == "WARNING"
+               for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_memory_out_leaves_the_answer_as_it_is_while_the_feelings_are_off(tmp_path: Path) -> None:
+    ensure_data_db(tmp_path)
+    memory = _memory(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    text = '{"reply": "x", "feeling": "happy"}'
+    out = await memory.memory_out_node({"messages": [AIMessage(content=text)], "inbound_id": "in-1"},
+                                       lambda _e: None)
+    assert out["reply_text"] == text

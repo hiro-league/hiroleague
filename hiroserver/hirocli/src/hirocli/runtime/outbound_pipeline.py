@@ -46,6 +46,7 @@ from hiro_commons.timestamps import utc_now
 from ..domain import reply_delivery
 from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
 from ..domain.reply_delivery import DeliveryRow
+from ..domain.expression import EXPRESSION_KEY
 from ..domain.said import SAID_KEY
 from .comm_log import LOG_OUT, comm_extras, comm_kind, comm_peer_label
 from .outbound_sink import NOT_CONNECTED, REFUSED, TAKEN, UNSURE
@@ -426,9 +427,9 @@ class OutboundPipeline:
                 return Handed(reply_delivery.EXPIRED)
             from .graph_event_subscriber import _build_reply_envelope
 
-            msg = _build_reply_envelope(answered, row.words, row.external_id)
+            msg = _build_reply_envelope(answered, row.words, row.external_id, row.expression)
         else:
-            msg = _app_frame(row.external_id, row.channel_id, row.words, row.said)
+            msg = _app_frame(row.external_id, row.channel_id, row.words, row.said, row.expression)
         return Handed(await self._hand_over(row, msg, await _device_targets(self._ctx, msg)))
 
     async def _hand_copy(self, row: DeliveryRow, media: Mapping[str, Any] | None) -> Handed:
@@ -445,14 +446,15 @@ class OutboundPipeline:
 
     async def send_once(self, channel: str, *, sending_id: str, words: str, to: str = "",
                         conversation_id: int | None = None, said: Mapping[str, Any] | None = None,
-                        media: Mapping[str, Any] | None = None) -> Handed:
+                        media: Mapping[str, Any] | None = None,
+                        expression: Mapping[str, Any] | None = None) -> Handed:
         """A message with no row to keep its state (a number nobody in the family list has, or one whose keep
         failed): handed over once, never again."""
         if to:
             return await self._call_whatsapp(to, words, sending_id, media)
         if conversation_id is None:
             return Handed(reply_delivery.REFUSED, "It names no conversation")
-        msg = _app_frame(sending_id, conversation_id, words, said or {})
+        msg = _app_frame(sending_id, conversation_id, words, said or {}, expression)
         targets = await _device_targets(self._ctx, msg)
         outcomes = []
         for device_id in targets or []:
@@ -529,11 +531,16 @@ class OutboundPipeline:
             log.error(f"❌ {LOG_OUT} Not sent — a frame failed", **comm_extras(msg, error=str(exc)), exc_info=True)
 
 
-def _app_frame(sending_id: str, conversation_id: int, words: str, said: Mapping[str, Any]) -> UnifiedMessage:
-    """A message for the device app's chat: a frame for the conversation's person (the line finds their devices)."""
+def _app_frame(sending_id: str, conversation_id: int, words: str, said: Mapping[str, Any],
+               expression: Mapping[str, Any] | None = None) -> UnifiedMessage:
+    """A message for the device app's chat: a frame for the conversation's person (the line finds their devices),
+    with the feeling it carries when it has one (Hiro Row 1 - Body)."""
+    metadata: dict[str, Any] = {CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id), SAID_KEY: dict(said)}
+    if expression:
+        metadata[EXPRESSION_KEY] = dict(expression)
     return UnifiedMessage(
         message_type=MESSAGE_TYPE_MESSAGE,
         routing=MessageRouting(id=sending_id, channel=MANDATORY_CHANNEL_NAME, direction="outbound", sender_id="server",
-                               metadata={CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id), SAID_KEY: dict(said)}),
+                               metadata=metadata),
         content=[ContentItem(content_type="text", body=words)],
     )

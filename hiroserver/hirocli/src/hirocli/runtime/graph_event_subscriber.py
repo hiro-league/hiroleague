@@ -16,6 +16,7 @@ import base64
 import contextlib
 import time
 from pathlib import Path
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hiro_channel_sdk.constants import (
@@ -60,6 +61,7 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
+from ..domain.expression import EXPRESSION_KEY
 from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
@@ -599,9 +601,11 @@ class GraphEventSubscriber:
         knowledge_sources = payload.get("knowledge_sources")
         if knowledge_sources:
             details["knowledge_sources"] = knowledge_sources
+        # The feeling the mind named beside its reply (Row 1 - Body); none for words it didn't write (a time limit)
+        expression = payload.get("expression") if isinstance(payload.get("expression"), dict) else None
         spoken = await speak(self._ctx, Saying(kind=REPLY.name, words=reply_text, sending_id=reply_id,
                                                conversation_id=chat_channel_id or None, answers=inbound,
-                                               details=details), emit)
+                                               details=details, expression=expression), emit)
         log.info(f"{LOG_OUT} reply — {comm_peer_label(inbound, self._ctx)}",
                  **comm_extras(inbound, in_reply_to=inbound.routing.id))
         if spoken.row_id is None:
@@ -858,8 +862,11 @@ def _build_reply_envelope(
     inbound: UnifiedMessage,
     body: str,
     reply_id: str,
+    expression: Mapping[str, Any] | None = None,
 ) -> UnifiedMessage:
     meta = dict(inbound.routing.metadata or {})
+    if expression:  # the feeling the reply carries (Hiro Row 1 - Body)
+        meta[EXPRESSION_KEY] = dict(expression)
     meta[METADATA_LOG_REPLY_TO_MSG_ID] = inbound.routing.id
     if inbound.routing.sender_id:
         meta[REPLY_TO_PEER_KEY] = inbound.routing.sender_id

@@ -149,6 +149,9 @@ class GraphState(TypedDict, total=False):
     # both at the turn's start (0 rounds), the tools node counts, after_tools sends the turn to its last answer.
     max_tool_rounds: int
     tool_rounds: int
+    # Whether the character's feelings are on (Hiro Row 1 - Body): its last answer then gives a feeling beside its
+    # words (a reply's "Output format", a wake's decision), kept with the message
+    feelings: bool
 
     # --- Fan-out scratch (reducer-merged) ---
     audio_items: list[AudioItem]

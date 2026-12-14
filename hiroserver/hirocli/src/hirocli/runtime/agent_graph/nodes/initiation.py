@@ -33,6 +33,7 @@ from hiro_memory.replies import normalize_reply_content
 from langchain_core.messages import AIMessage, AnyMessage
 from pydantic import BaseModel, Field, ValidationError
 
+from ....domain.expression import FEELING_WORDS, STRENGTH_WORDS
 from ....domain.said import STARTED, said_of
 from ....services.ai_ask.structured import fields_form
 from .. import chat_history, wake_prompt
@@ -52,15 +53,20 @@ log = Logger.get("AGENT.GRAPH")
 STARTS_SHOWN = 5
 # The conversation's last messages kept for the wake's record (the turn itself reads its whole window)
 RECENT_KEPT = 8
+# Where ``speak``'s description names the fields a message fills: they depend on whether the feeling is asked for
+_SPEAK_FILLS = "<the message's fields>"
 
 
 class Decision(BaseModel):
     """What the initiation turn answers: speak or stay quiet, and with what. The descriptions are the prompt's (the
-    answer's form is built from them, ``{name}`` filled in)."""
+    answer's form is built from them by :func:`decision_form`, ``{name}`` filled in). ``feeling`` and ``strength``
+    are asked for only while the character's feelings are on (Hiro Row 1 - Body)."""
 
-    speak: bool = Field(description="Whether to write to {name} now. True: fill message, intent, skill, why_now and "
-                                    "worth_hours. False: fill silence_reason only")
+    speak: bool = Field(description="Whether to write to {name} now. True: fill " + _SPEAK_FILLS + ". False: fill "
+                                    "silence_reason only")
     message: str = Field(default="", description="The one message, as you would text it")
+    feeling: str = Field(default="", description=FEELING_WORDS)
+    strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     intent: str = Field(default="", description='Where you are going with it, in a few words ("how the exam went", '
                                                 '"just saying hi"); you read it again when {name} answers')
     skill: str = Field(default="", description='The name of the skill the message comes from, as "Skills" lists it; '
@@ -70,6 +76,18 @@ class Decision(BaseModel):
                                                       'wait: a few for a "good morning", a day or two for asking how '
                                                       "an exam went")
     silence_reason: str = Field(default="", description="Why you stay quiet, in a few words")
+
+
+_FEELING_FIELDS = ("feeling", "strength")
+
+
+def decision_form(feelings: bool) -> str:
+    """The decision's form as the wake's prompt shows it: with the feeling and its strength while the character's
+    feelings are on, without them (and without their names in ``speak``) while they are off. Pure."""
+    fills = "message, feeling, strength, intent, skill, why_now and worth_hours" if feelings else \
+        "message, intent, skill, why_now and worth_hours"
+    form = fields_form(Decision, () if feelings else _FEELING_FIELDS)
+    return form.replace(_SPEAK_FILLS, fills)
 
 
 class UnreadableDecision(ValueError):
@@ -184,7 +202,7 @@ class InitiationNodes(NodeGroup):
             quiet=self.prefs.quiet_gap() if registry.on(prefs) else None,
             live=frozenset(state.get("live_tools") or []))
         setting = str(getattr(getattr(prefs, "initiation", None), "prompt", "") or "")
-        opening = wake_prompt.instruction(setting, name, fields_form(Decision))
+        opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))))
         blocks = [b for b in (
             wake_prompt.block("instruction", opening),
             wake_prompt.block("status", wake_prompt.status_section(name, now=now, last=read.last, limits=read.limits,
@@ -227,5 +245,7 @@ class InitiationNodes(NodeGroup):
         observe(decision=("speak" if speaks else "quiet", skill.id if skill else "no_skill"),
                 output=f"message: {decision.message.strip()}" if speaks else
                 f"quiet: {decision.silence_reason.strip()}")
-        # The skill as the wake's stamp keeps it: the known skill's id, "" for none
-        return {"decision": {**decision.model_dump(), "skill": skill.id if skill else ""}}
+        # The skill as the wake's stamp keeps it: the known skill's id, "" for none. The feeling is the decision's only
+        # while the character's feelings are on: off, the turn wasn't asked for one
+        kept = decision.model_dump(exclude=None if state.get("feelings") else set(_FEELING_FIELDS))
+        return {"decision": {**kept, "skill": skill.id if skill else ""}}

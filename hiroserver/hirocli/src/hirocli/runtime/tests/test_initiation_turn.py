@@ -431,7 +431,7 @@ def _manager(ws: Path, monkeypatch: pytest.MonkeyPatch, compiled: _Compiled, *, 
     mgr._graph = SimpleNamespace(services=SimpleNamespace(ledger_sink=sink))
     monkeypatch.setattr(mgr, "_current_preferences", lambda: prefs)
     monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(
-        ai_profiles=[], name="Hiro", reaching_out=REACHING_OUT))
+        ai_profiles=[], name="Hiro", reaching_out=REACHING_OUT, emotions_enabled=False))
     monkeypatch.setattr(mgr, "_compile_initiation",
                         lambda resolved, text, reaching_out: compiled.__dict__.update(system=(text, reaching_out))
                         or compiled)

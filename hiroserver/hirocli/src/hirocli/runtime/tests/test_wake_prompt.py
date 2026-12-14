@@ -21,7 +21,7 @@ from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, F
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.context_assembly import SkillRow
-from hirocli.runtime.agent_graph.nodes.initiation import Decision
+from hirocli.runtime.agent_graph.nodes.initiation import decision_form
 from hirocli.runtime.agent_graph.wake_prompt import (
     HouseLimits,
     LastMessage,
@@ -35,7 +35,6 @@ from hirocli.runtime.agent_graph.wake_prompt import (
     status_section,
     wake_system,
 )
-from hirocli.services.ai_ask.structured import fields_form
 
 TODAY = date(2026, 12, 18)
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -48,7 +47,7 @@ def test_the_system_message_is_the_characters_text_then_how_it_reaches_out() -> 
 
 
 def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
-    form = fields_form(Decision)
+    form = decision_form(False)
     text = instruction("## Answer\n\nWrite to {name}.\n\n{answer_form}", "Sherif", form)
     assert text.startswith("## Answer\n\nWrite to Sherif.\n\n{\n")
     assert "Whether to write to Sherif now" in text and "{name}" not in text
@@ -57,7 +56,8 @@ def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
 
 
 def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions() -> None:
-    assert fields_form(Decision).splitlines() == [
+    # The character's feelings off: the wake's own form, with no feeling in it or in speak's line
+    assert decision_form(False).splitlines() == [
         "{",
         '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, skill, why_now and '
         'worth_hours. False: fill silence_reason only",',
@@ -72,6 +72,21 @@ def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions(
         '  "silence_reason": "string: Why you stay quiet, in a few words"',
         "}",
     ]
+
+
+def test_with_the_characters_feelings_on_the_form_asks_the_feeling_and_its_strength_after_the_message() -> None:
+    lines = decision_form(True).splitlines()
+    assert lines[1] == (
+        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, feeling, strength, intent, '
+        'skill, why_now and worth_hours. False: fill silence_reason only",')
+    assert [line.split(":")[0].strip() for line in lines[1:-1]] == [
+        '"speak"', '"message"', '"feeling"', '"strength"', '"intent"', '"skill"', '"why_now"', '"worth_hours"',
+        '"silence_reason"']
+    assert lines[3] == (
+        '  "feeling":        "string: How you feel about what you say: \\"neutral\\" (nothing in particular), '
+        '\\"happy\\" (glad: good news, a nice moment, something to enjoy together) or \\"concerned\\" (worried or '
+        'uneasy: a problem, bad news, something hard for the person)",')
+    assert lines[4] == '  "strength":       "number: How strongly you feel it, from 0 (barely) to 1 (fully)",'
 
 
 def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:

@@ -29,6 +29,7 @@ from hiro_commons.logging_foundation.line import ATTRIBUTES
 from hiro_commons.timestamps import utc_now
 
 from hirocli.domain import held_events, wake_ups
+from hirocli.runtime.agent_manager import Written
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
@@ -229,11 +230,12 @@ class _Agent:
         self.instructions: list[str] = []
         self.thread: list[tuple[int, str]] = []
 
-    async def write_as_character(self, conversation_id: int | None, instruction: str) -> tuple[str, str]:
+    async def write_as_character(self, conversation_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
         self.instructions.append(instruction)
         if self.fail:
             raise RuntimeError("Hiro has no chat model set")
-        return "Hey! The dentist is in an hour.", "Hiro"
+        return Written("Hey! The dentist is in an hour.", "Hiro")
 
     async def add_sent_message(self, conversation_id: int, text: str) -> bool:
         self.thread.append((conversation_id, text))

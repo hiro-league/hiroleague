@@ -44,6 +44,7 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from ..domain import reply_delivery
+from ..domain.expression import EXPRESSION_KEY
 from ..domain.said import (
     APP,
     APP_MESSAGE,
@@ -97,6 +98,10 @@ class Saying:
     whatsapp_from: datetime | None = None  # the WhatsApp copy goes no sooner (the end of quiet hours, for a notice)
     to_number: str = ""  # a number nobody in the family list has (whatsapp.send): sent, never kept
     details: Mapping[str, Any] = field(default_factory=dict)
+    # The feeling the character named beside words it wrote (Hiro Row 1 - Body: a reply's answer, a wake's
+    # decision), as ``domain/expression.py`` keeps it; None for words it didn't write or a character whose feelings
+    # are off. A kind the character words here gets its feeling from that wording instead.
+    expression: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -111,6 +116,7 @@ class Spoken:
     whatsapp: str = ""
     words: str = ""
     worded: bool = False
+    expression: dict[str, Any] | None = None  # the feeling kept with it, and carried in its frames
     already: bool = False
     name: str = ""
     number: str = ""
@@ -217,7 +223,9 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         if kind.ways == (WHATSAPP,) and saying.whatsapp:
             out.error = f"{where.name} has no WhatsApp number"
         return out
-    out.words, out.worded = await _words(ctx, saying, kind, where)
+    out.words, out.worded, worded_feeling = await _words(ctx, saying, kind, where)
+    felt = worded_feeling if out.worded else saying.expression
+    out.expression = dict(felt) if felt else None
     if WRITTEN_ON in kind.ways:
         return await _reply(ctx, saying, kind, out, emit)
     number = _whatsapp_here(number, where.name, saying.sending_id)
@@ -235,7 +243,7 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         places[MANDATORY_CHANNEL_NAME] = reply_delivery.place(until=until, text=text, now=now)
     if where.conversation_id is not None and body:
         out.row_id = await _keep(path, where.conversation_id, body, saying, kind,
-                                 {reply_delivery.PLACES_KEY: places} if places else {})
+                                 {reply_delivery.PLACES_KEY: places} if places else {}, out.expression)
         out.kept = out.row_id is not None
     if number:
         handed = await _hand(ctx, out, _WHATSAPP_CHANNEL, waits=kind.waits, to=number, media=saying.media)
@@ -246,7 +254,7 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         out.error = f"{where.name} has no WhatsApp number"
     if to_app:
         handed = await _hand(ctx, out, MANDATORY_CHANNEL_NAME, conversation_id=where.conversation_id,
-                             said=mark(saying, kind))
+                             said=mark(saying, kind), expression=out.expression)
         if handed.state == reply_delivery.SENT:
             out.sent_to.append(APP)
     if out.row_id is not None:
@@ -266,7 +274,7 @@ def _chat(ctx: ServerContext) -> Any:
 
 async def _hand(ctx: ServerContext, out: Spoken, channel: str, *, waits: bool = True, to: str = "",
                 media: Mapping[str, Any] | None = None, conversation_id: int | None = None,
-                said: Mapping[str, Any] | None = None) -> Any:
+                said: Mapping[str, Any] | None = None, expression: Mapping[str, Any] | None = None) -> Any:
     """One place to its send line, and its first answer. A message with no row (not kept) is handed over once."""
     from .outbound_pipeline import Handed
 
@@ -280,7 +288,7 @@ async def _hand(ctx: ServerContext, out: Spoken, channel: str, *, waits: bool = 
     if out.row_id is not None:
         return await lines.hand_place(out.row_id, channel, media=media)
     return await lines.send_once(channel, sending_id=out.sending_id, words=out.words, to=to,
-                                 conversation_id=conversation_id, said=said, media=media)
+                                 conversation_id=conversation_id, said=said, media=media, expression=expression)
 
 
 async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, emit: EmitOutbound | None) -> Spoken:
@@ -291,7 +299,7 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
     answers = saying.answers
     if answers is None:
         raise ValueError(f"A {kind.name} names the message it answers")
-    frame = _build_reply_envelope(answers, out.words, saying.sending_id)
+    frame = _build_reply_envelope(answers, out.words, saying.sending_id, out.expression)
     conversation_id = saying.conversation_id
     if conversation_id is None:
         from ..domain.conversation_channel import resolve_chat_channel_from_metadata
@@ -306,7 +314,7 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
         until = utc_now() + timedelta(minutes=int(_chat(ctx).answer_window_min))
         states = reply_delivery.waiting(answers.routing.channel, until=until)
         out.row_id = await _keep(Path(ctx.workspace_path), conversation_id, out.words, saying, kind,
-                                 {"in_reply_to": answers.routing.id, **states})
+                                 {"in_reply_to": answers.routing.id, **states}, out.expression)
         out.kept = out.row_id is not None
     if emit is not None:
         await emit(frame)
@@ -314,27 +322,30 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
     return out
 
 
-async def _words(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where) -> tuple[str, bool]:
-    """The words that go out, and whether the character wrote them (the one wording step)."""
+async def _words(ctx: ServerContext, saying: Saying, kind: Kind,
+                 where: _Where) -> tuple[str, bool, dict[str, Any] | None]:
+    """The words that go out, whether the character wrote them, and the feeling it named beside them (None for none:
+    a kind that carries no feeling, or a character whose feelings are off) — the one wording step."""
     plain = saying.words.strip()
     if not kind.write_as or not saying.instruction.strip():
-        return plain, False
+        return plain, False, None
     agent = ctx.agent_manager
     try:
         if agent is None:
             raise RuntimeError("Hiro isn't running, so his character can't write it")
         with spending(use=kind.use, person_id=saying.for_person, label=saying.why):
-            written, _character = await agent.write_as_character(
-                where.conversation_id, kind.write_as.format(name=where.name, instruction=saying.instruction.strip()))
+            written = await agent.write_as_character(
+                where.conversation_id, kind.write_as.format(name=where.name, instruction=saying.instruction.strip()),
+                plain_ending=kind.plain_ending, feels=kind.feels)
     except Exception as exc:  # no model, its limit used, or the call failed
         if plain:
             log.warning(f"⚠️ Speak: the character couldn't word {kind.label or kind.name} — the plain words go",
                         error=str(exc), sending_id=saying.sending_id)
-            return plain, False
+            return plain, False, None
         log.warning(f"⚠️ Speak: the character couldn't word {kind.label or kind.name} — not sent",
                     error=str(exc), sending_id=saying.sending_id)
         raise NotWorded(f"Hiro couldn't write it: {exc}") from exc
-    return written, True
+    return written.text, True, written.expression
 
 
 def _kept_words(words: str, media: Mapping[str, Any]) -> str:
@@ -348,12 +359,14 @@ def _kept_words(words: str, media: Mapping[str, Any]) -> str:
 
 
 async def _keep(workspace_path: Path, conversation_id: int, body: str, saying: Saying, kind: Kind,
-                extra: Mapping[str, Any]) -> int | None:
-    """Kept in the conversation, with its mark; the row's id, or None when it couldn't be (an ERROR: it still
-    goes)."""
+                extra: Mapping[str, Any], expression: Mapping[str, Any] | None = None) -> int | None:
+    """Kept in the conversation, with its mark and the feeling it carries; the row's id, or None when it couldn't be
+    (an ERROR: it still goes)."""
     from ..domain.message_store import save_message
 
     metadata = {**saying.details, SAID_KEY: mark(saying, kind), "sent_to": [], **extra}
+    if expression:
+        metadata[EXPRESSION_KEY] = dict(expression)
     try:
         return await save_message(workspace_path, external_id=saying.sending_id, channel_id=conversation_id,
                                   sender_type="agent", sender_id="server", content_type="text", body=body,

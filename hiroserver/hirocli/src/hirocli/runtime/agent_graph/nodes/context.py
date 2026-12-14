@@ -39,6 +39,7 @@ from ..context_assembly import (
     knowledge_block,
     memory_block,
     memory_grounding_block,
+    output_format_block,
     now_line,
     SkillRow,
     search_conclusion_block,
@@ -49,8 +50,10 @@ from ..context_assembly import (
 from hiro_memory.ledger import graph_logged, observe
 from ..node_group import NodeGroup
 from ..state import GraphState
+from ....domain.expression import ReplyForm
 from ....domain.person_memory import Group, Item
 from ...chat_writer import PERSON_NAME_METADATA_KEY
+from ....services.ai_ask.structured import fields_form
 
 log = Logger.get("AGENT.GRAPH")
 
@@ -234,6 +237,8 @@ class ContextNodes(NodeGroup):
             for block in (
                 instructions_block(self.prefs.chat_instructions(), name, now_line(now, person.last_talked)),
                 tools_block(list(state.get("tool_lines") or [])),
+                # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
+                output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render()),
                 search_conclusion_block(draft),

@@ -8,6 +8,7 @@ backups; :func:`parsed` reads the answer out of a call's result. A job that has 
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -80,10 +81,11 @@ def form_of(schema: type[BaseModel]) -> str:
     return f"Answer with JSON only, matching this JSON schema:\n{json.dumps(schema.model_json_schema())}"
 
 
-def fields_form(schema: type[BaseModel]) -> str:
+def fields_form(schema: type[BaseModel], leave_out: Collection[str] = ()) -> str:
     """The answer's form as a prompt shows it, built from the model: one line per field, its name, then its type and
-    description ("speak": "boolean: Whether to write now"), in the model's order. Pure."""
-    fields = schema.model_json_schema().get("properties", {})
+    description ("speak": "boolean: Whether to write now"), in the model's order. ``leave_out`` names fields the call
+    doesn't ask for (a feeling, while the character's feelings are off). Pure."""
+    fields = {k: v for k, v in schema.model_json_schema().get("properties", {}).items() if k not in leave_out}
     width = max((len(json.dumps(key)) for key in fields), default=0) + 2
     lines = []
     for key, field in fields.items():

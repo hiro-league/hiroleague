@@ -1,5 +1,5 @@
-// mockup (Hiro Row 1 - Body, phase 2): what Hiro is doing, worked out from the chat page's own state, and the mock
-// feeling a reply carries until the mind names real ones (phase 3).
+// What Hiro is doing, worked out from the chat page's own state (Hiro Row 1 - Body, phase 2), and the feeling a
+// message of Hiro's carries, as the mind named it beside its words (phase 3).
 
 export type FaceDoing = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -32,13 +32,19 @@ export function readingMs(text: string): number {
   return Math.min(12_000, Math.max(1_800, words * 330));
 }
 
-const MOCK_FEELINGS: readonly FaceFeeling['name'][] = ['happy', 'neutral', 'concerned', 'happy'];
+/** The feelings Hiro's body has a pose for: a name outside them falls back to neutral. */
+const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned'];
 
-/** Mock data: a feeling for a reply, the same one each time for the same message. */
-export function mockFeeling(messageId: string): FaceFeeling {
-  let h = 0;
-  for (let i = 0; i < messageId.length; i++) h = (Math.imul(h, 31) + messageId.charCodeAt(i)) >>> 0;
-  const name = MOCK_FEELINGS[h % MOCK_FEELINGS.length];
-  const strength = 0.6 + ((h >>> 8) % 5) * 0.1;
-  return { name, strength: name === 'neutral' ? 1 : Math.round(strength * 10) / 10 };
+const AT_REST: FaceFeeling = { name: 'neutral', strength: 1 };
+
+/** The feeling a message carries (its metadata's `expression`, kept by the core); at rest (neutral) for a message
+ *  with none: the character's feelings off, plain words, or a name the body doesn't have. */
+export function feelingOf(metadata: Record<string, unknown> | undefined): FaceFeeling {
+  const expression = metadata?.expression;
+  if (!expression || typeof expression !== 'object') return AT_REST;
+  const { feeling, strength } = expression as { feeling?: unknown; strength?: unknown };
+  const name = BODY_FEELINGS.find((f) => f === feeling);
+  if (!name) return AT_REST;
+  const level = typeof strength === 'number' && Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 1;
+  return { name, strength: level };
 }

@@ -28,6 +28,7 @@ from hirocli.domain import held_events, mind_records, wake_ups
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
+from hirocli.runtime.agent_manager import Written
 from hirocli.runtime.delivery import ABOUT, INSTRUCTION, TEXT, USER, WHY, Delivery
 from hirocli.runtime.event_hub import DELIVERY, DUE_REMINDER, REMINDER_CHECK_IN, SENT, EventHub
 from hirocli.runtime.permission_gate import PermissionGate
@@ -54,10 +55,11 @@ class _Agent:
     def __init__(self, ws: Path) -> None:
         self.ws = ws
 
-    async def write_as_character(self, conversation_id: int | None, instruction: str) -> tuple[str, str]:
+    async def write_as_character(self, conversation_id: int | None, instruction: str, *, plain_ending: str = "",
+                                 feels: bool = False) -> Written:
         ai_gate.record(self.ws, ai_gate.Payer("chat"), kind="question", model_id="openai:gpt-test", tokens_in=480,
                        tokens_out=40, cost=0.0004)
-        return "The dentist is in an hour.", "Hiro"
+        return Written("The dentist is in an hour.", "Hiro")
 
     async def add_sent_message(self, conversation_id: int, text: str) -> bool:
         return True
