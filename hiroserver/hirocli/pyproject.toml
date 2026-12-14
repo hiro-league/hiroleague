@@ -125,6 +125,11 @@ Issues = "https://github.com/hiro-league/hiroleague/issues"
 [project.scripts]
 hiro = "hirocli.commands.app:app"
 
+[project.optional-dependencies]
+face = [
+    "playwright==1.66.0",
+]
+
 [tool.uv.sources]
 hiro-commons = { workspace = true }
 hiro-channel-sdk = { workspace = true }

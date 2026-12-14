@@ -17,6 +17,9 @@ ENV_WORKSPACE: str = "HIRO_WORKSPACE"
 ENV_WORKSPACE_PATH: str = "HIRO_WORKSPACE_PATH"
 # Renamed from HIRO_ADMIN_UI
 ENV_ADMIN_UI: str = "HIRO_ADMIN_UI"
+# Where the admin's pages are served when the core serves only its API (a dev environment's Vite, set by hiro-work):
+# the face recorder opens the face's page there (Hiro Row 1 - Body, phase 8)
+ENV_ADMIN_UI_URL: str = "HIRO_ADMIN_UI_URL"
 ENV_METRICS: str = "HIRO_METRICS"
 ENV_HIRO_ENV: str = "HIRO_ENV"
 # Set by `hiro service install` to the service manager that runs the server: "systemd" (Linux), "winsw" (Windows),

@@ -73,6 +73,10 @@
   {/if}
 {/snippet}
 
+{#if activePath === 'face-bare'}
+  <!-- Hiro Row 1 - Body, phase 8: the face alone for the WhatsApp recorder, with no shell around it -->
+  {@render children?.()}
+{:else}
 <AppShell {mainClass} version={coreVersion.data ?? null}>
   {#snippet signedOut()}<SignInPage />{/snippet}
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
@@ -86,3 +90,4 @@
   {#snippet overlays()}<AdminRuntime />{/snippet}
   {#if activePath !== 'sign-in'}{@render children?.()}{/if}
 </AppShell>
+{/if}

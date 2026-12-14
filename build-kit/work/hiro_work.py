@@ -1999,7 +1999,8 @@ def servers(env: int) -> dict[str, Server]:
     core = here / "hiroleague"
     out = {
         "core": Server("core", core / "hiroserver", f"uv run hiro start -W {workspace_name(env)} --admin -f",
-                       p["core-admin"], {"HIRO_ADMIN_UI_EXTERNAL": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}),
+                       p["core-admin"], {"HIRO_ADMIN_UI_EXTERNAL": "1", "HIRO_ADMIN_UI_URL": f"http://127.0.0.1:{p['core-ui']}",
+                                         "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}),
         "core-ui": Server("core-ui", core / "admin_frontend", f"npm.cmd run dev -- --port {p['core-ui']} --strictPort",
                           p["core-ui"], {"HIRO_ADMIN_ORIGIN": f"http://127.0.0.1:{p['core-admin']}"}),
         # The device web app (device chat's Flutter app), only when named: `up <env> device-web`. It pairs with the

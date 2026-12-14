@@ -1,0 +1,118 @@
+"""Hiro's face after its WhatsApp message: drawn and sent to the same chat when the rule says so; a face that can't be
+drawn leaves the message as it went. The browser and WhatsApp are stood in for (the recorder's drawing is seen on the
+PC, a real send is Michel's to approve)."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from hirocli.domain import reply_delivery
+from hirocli.runtime.face_on_whatsapp import FaceOnWhatsApp, chat_of
+from hirocli.services.face import recorder
+
+JPEG = b"\xff\xd8\xff picture"
+
+
+class _WhatsApp:
+    """WhatsApp's send, standing in: keeps what it was asked to send."""
+
+    def __init__(self, state: str = reply_delivery.SENT) -> None:
+        self.sent: list[tuple[str, str, str, dict[str, Any]]] = []
+        self.state = state
+
+    async def __call__(self, to: str, words: str, sending_id: str, media: Any) -> Any:
+        self.sent.append((to, words, sending_id, dict(media)))
+        return SimpleNamespace(state=self.state)
+
+
+def _faces(whatsapp: _WhatsApp) -> FaceOnWhatsApp:
+    return FaceOnWhatsApp(SimpleNamespace(config=SimpleNamespace(admin_port=7383)), whatsapp)  # type: ignore[arg-type]
+
+
+async def _drained(faces: FaceOnWhatsApp) -> None:
+    await asyncio.gather(*faces._jobs)  # noqa: SLF001 — the test waits for the background faces
+
+
+def test_a_chat_is_the_same_however_it_is_written() -> None:
+    assert chat_of("201001234567@s.whatsapp.net") == "201001234567"
+    assert chat_of("201001234567:86@s.whatsapp.net") == "201001234567"
+    assert chat_of("+20 100 123 4567") == "201001234567"
+
+
+@pytest.mark.asyncio
+async def test_a_strong_feeling_sends_its_face_to_the_same_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn: list[tuple[str, str, float]] = []
+
+    async def picture(page: str, feeling: str, strength: float, **_: Any) -> bytes:
+        drawn.append((page, feeling, strength))
+        return JPEG
+
+    monkeypatch.setattr(recorder, "picture", picture)
+    whatsapp = _WhatsApp()
+    faces = _faces(whatsapp)
+    faces.after_sent("201001234567@s.whatsapp.net", {"feeling": "happy", "strength": 0.95}, "msg-1")
+    await _drained(faces)
+    assert drawn == [("http://127.0.0.1:7383/face-bare", "happy", 0.95)]
+    assert whatsapp.sent == [("201001234567@s.whatsapp.net", "", "msg-1-face",
+                              {"image_b64": base64.b64encode(JPEG).decode("ascii")})]
+
+
+@pytest.mark.asyncio
+async def test_weak_neutral_and_repeated_faces_dont_go(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def picture(*_: Any, **__: Any) -> bytes:
+        return JPEG
+
+    monkeypatch.setattr(recorder, "picture", picture)
+    whatsapp = _WhatsApp()
+    faces = _faces(whatsapp)
+    faces.after_sent("2010", {"feeling": "happy", "strength": 0.5}, "weak")
+    faces.after_sent("2010", {"feeling": "neutral", "strength": 1.0}, "neutral")
+    faces.after_sent("2010", None, "none")
+    faces.after_sent("2010", {"feeling": "concerned", "strength": 0.95}, "first")
+    faces.after_sent("+20 10", {"feeling": "concerned", "strength": 0.8}, "again")  # the same chat, the same face
+    await _drained(faces)
+    assert [sent[2] for sent in whatsapp.sent] == ["first-face"]
+
+
+@pytest.mark.asyncio
+async def test_a_core_without_the_browser_says_so_once_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def picture(*_: Any, **__: Any) -> bytes:
+        raise recorder.FaceUnavailable("Hiro's face needs Playwright, the core's optional extra 'face'")
+
+    monkeypatch.setattr(recorder, "picture", picture)
+    caplog.set_level(logging.WARNING)
+    whatsapp = _WhatsApp()
+    faces = _faces(whatsapp)
+    faces.after_sent("2010", {"feeling": "happy", "strength": 0.9}, "a")
+    await _drained(faces)
+    faces.after_sent("2011", {"feeling": "happy", "strength": 0.9}, "b")
+    await _drained(faces)
+    assert whatsapp.sent == []
+    warned = [r for r in caplog.records if "isn't sent on WhatsApp" in r.getMessage()]
+    assert len(warned) == 1
+    assert warned[0].levelno == logging.WARNING
+
+
+@pytest.mark.asyncio
+async def test_a_face_that_fails_to_draw_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def picture(*_: Any, **__: Any) -> bytes:
+        raise recorder.FaceFailed("The browser drawing Hiro's face stopped before the picture was taken")
+
+    monkeypatch.setattr(recorder, "picture", picture)
+    caplog.set_level(logging.WARNING)
+    whatsapp = _WhatsApp()
+    faces = _faces(whatsapp)
+    faces.after_sent("2010", {"feeling": "concerned", "strength": 0.9}, "c")
+    await _drained(faces)
+    assert whatsapp.sent == []
+    assert any(r.levelno == logging.WARNING and "wasn't drawn" in r.getMessage() for r in caplog.records)

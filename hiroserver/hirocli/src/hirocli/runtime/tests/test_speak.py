@@ -413,3 +413,29 @@ def test_a_wording_that_cant_be_read_as_its_form_fails_so_its_plain_words_go() -
 
     with pytest.raises(RuntimeError, match="couldn't be read as a message with its feeling"):
         _worded({"parsed": None, "parsing_error": ValueError("no JSON"), "raw": AIMessage(content="hi")}, "Hiro")
+
+
+def test_a_message_hiro_starts_with_a_strong_feeling_is_followed_on_whatsapp_by_its_face(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Hiro Row 1 - Body, phase 8: the words go first, then the face, to the same number (the browser stood in for)
+    from hirocli.services.face import recorder
+
+    async def picture(page: str, feeling: str, strength: float, **_: Any) -> bytes:
+        return b"\xff\xd8 the face"
+
+    monkeypatch.setattr(recorder, "picture", picture)
+    person_id, _ = _child(workspace)
+    channels = FakeChannels()
+    ctx = _ctx(workspace, channels)
+    ctx.config = SimpleNamespace(admin_port=7383)
+    concerned = {"feeling": "concerned", "strength": 0.9, "by": "mind"}
+
+    async def started_then_faced() -> None:
+        await speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How are you feeling?",
+                                expression=concerned))
+        await asyncio.gather(*ctx.send_lines._face._jobs)  # noqa: SLF001 — the face is sent in the background
+
+    asyncio.run(started_then_faced())
+    assert [(c["to"], c.get("text"), "image_b64" in c) for c in channels.calls] == [
+        (CHILD, "How are you feeling?", False), (CHILD, "", True)]
