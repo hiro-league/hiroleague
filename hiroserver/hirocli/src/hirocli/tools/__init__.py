@@ -92,6 +92,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "VoiceUsesListTool": ".voice",
     "VoiceUsesSetTool": ".voice",
     "VoiceVoicesTool": ".voice",
+    "VoiceSoundsTool": ".voice",
     "VoiceImportHomeHiroTool": ".voice",
     "AiUsesForgetTool": ".ai",
     # preferences (the running core, their one writer)
@@ -300,6 +301,7 @@ def all_tools() -> list[Tool]:
         VoiceUsesListTool,
         VoiceUsesSetTool,
         VoiceVoicesTool,
+        VoiceSoundsTool,
         VoiceImportHomeHiroTool,
     )
     from .ai_plans import PlanSignInTool, PlanSignOutTool, PlanStatusTool, PlanTestTool, PlanUpdateTool
@@ -524,6 +526,7 @@ def all_tools() -> list[Tool]:
         VoiceUsesListTool(),
         VoiceUsesSetTool(),
         VoiceVoicesTool(),
+        VoiceSoundsTool(),
         VoiceImportHomeHiroTool(),
         AiUsesListTool(),
         PreferencesUpdateTool(),

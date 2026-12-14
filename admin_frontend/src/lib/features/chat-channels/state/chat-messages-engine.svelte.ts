@@ -259,6 +259,11 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     messages = mergeChatHistoryMessages(messages, [message]);
   }
 
+  /** The face test's made-up reply (Hiro Row 1 - Body; the dev admin only) arrives as a polled one would. */
+  function addLocalReply(message: ChatHistoryMessage) {
+    applyIncoming([message]);
+  }
+
   /** After a send: show the typing indicator and (when voice was requested) arm voice-pending. */
   function markAgentReplyPending(sentAt: string, requestVoiceReply: boolean) {
     agentTyping = true;
@@ -303,6 +308,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
 
     nextOptimisticPk,
     addOptimisticMessage,
+    addLocalReply,
     markAgentReplyPending,
 
     get messages(): ChatHistoryMessage[] {

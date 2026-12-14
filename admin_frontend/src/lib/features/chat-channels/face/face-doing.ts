@@ -3,7 +3,12 @@
 
 export type FaceDoing = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-export type FaceFeeling = { name: 'neutral' | 'happy' | 'concerned'; strength: number };
+// surprised, sad and curious are poses kept for the dev admin's face test until the plan's end: the mind names only
+// the first three.
+export type FaceFeeling = {
+  name: 'neutral' | 'happy' | 'concerned' | 'surprised' | 'sad' | 'curious';
+  strength: number;
+};
 
 export type PageState = {
   /** The composer holds words. */
@@ -14,7 +19,7 @@ export type PageState = {
   agentTyping: boolean;
   /** A message's voice is playing. */
   voicePlaying: boolean;
-  /** The newest reply is still being "read out": its reading time when it has no voice. */
+  /** The newest reply is still being "read out": while its subtitles show. */
   reading: boolean;
 };
 
@@ -26,14 +31,15 @@ export function faceDoing(s: PageState): FaceDoing {
   return 'idle';
 }
 
-/** How long a reply with no voice speaks: a reading pace, within bounds. */
-export function readingMs(text: string): number {
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.min(12_000, Math.max(1_800, words * 330));
+/** What the strip on top of the head says: what Hiro is doing while it thinks or speaks, its name otherwise. */
+export function stripText(doing: FaceDoing): string {
+  if (doing === 'thinking') return 'Thinking';
+  if (doing === 'speaking') return 'Talking';
+  return 'I am Hiro';
 }
 
 /** The feelings Hiro's body has a pose for: a name outside them falls back to neutral. */
-const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned'];
+const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned', 'surprised', 'sad', 'curious'];
 
 const AT_REST: FaceFeeling = { name: 'neutral', strength: 1 };
 

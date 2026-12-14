@@ -5,6 +5,7 @@
  * Try a profile (takes play from `/voice/clips/<id>.ogg`) and manage `voice.uses`.
  */
 import { base } from '$app/paths';
+import { api } from '$kit/api/client';
 import { apiRequest } from './client';
 
 export type VoiceSource = 'studio' | 'library' | 'mine';
@@ -103,3 +104,8 @@ export const listVoiceUses = () => apiRequest<VoiceUses>('/voice/uses');
 export const setVoiceUse = (key: string, profileId: string | null) =>
   apiRequest(`/voice/uses/${encodeURIComponent(key)}`, { method: 'PUT', body: { profile_id: profileId } });
 export const getClipCache = () => apiRequest<ClipCacheStats>('/voice/clip-cache');
+
+/** Each word's sounds (IPA), one per word, "" for a word with none: Hiro's mouth moves with them and the word being
+ *  said lights in its subtitles (Hiro Row 1 - Body). Read by eSpeak NG in the core, any language; no AI. */
+export const getWordSounds = (words: string[], signal?: AbortSignal) =>
+  api<{ sounds: string[] }>('voice/sounds', { method: 'POST', body: { words }, signal });

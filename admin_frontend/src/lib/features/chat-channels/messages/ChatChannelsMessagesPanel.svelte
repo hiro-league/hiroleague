@@ -257,6 +257,12 @@
         {/if}
         <!-- Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3) -->
         {#if ctrl.selectedChannelId && channels.length > 0 && !channelsError && who.me?.owner}
+          <!-- The face test (Hiro Row 1 - Body): the dev admin only, never built into the live one. -->
+          {#if import.meta.env.DEV}
+            {#await import('$lib/features/chat-channels/face/FaceTestStrip.svelte') then strip}
+              <strip.default {ctrl} />
+            {/await}
+          {/if}
           <ChatMessageComposer bind:this={composerRef} {ctrl} {dense} {compactComposer} />
         {/if}
       </div>

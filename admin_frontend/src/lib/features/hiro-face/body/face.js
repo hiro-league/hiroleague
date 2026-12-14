@@ -65,6 +65,11 @@ export class Face {
     this.gazeX = new Spring(0, 6, 0.9);
     this.gazeY = new Spring(0, 6, 0.9);
     this.mouthOpen = new Spring(0, 9, 0.8);
+    // The mouth's shape while it speaks: -1 wide ("e", "i"), 1 round ("o", "u").
+    this.mouthRound = new Spring(0, 8, 0.9);
+    // What it says: the beats of the words being shown, and how loud the voice is now when there is one.
+    this.track = null;
+    this.voiceLevel = null;
     this.nextGaze = 1.5;
     this.nextSyllable = 0;
     this.blinkStart = -1;
@@ -73,6 +78,9 @@ export class Face {
     this.time = 0;
     this.feeling = 'neutral';
     this.feelingUntil = Infinity;
+    // What the face rests at once a feeling has faded: neutral, keeping a trace of the last reply's feeling, so a
+    // concerned reply doesn't fade to a smile.
+    this.rest = { name: 'neutral', strength: 1 };
     this.fading = false;
     this.doing = 'idle';
     this.params = {};
@@ -84,9 +92,32 @@ export class Face {
   setExpression(name, strength = 1, holdSeconds = this.s.holdSeconds) {
     const known = EXPRESSIONS[name] ? name : 'neutral';
     this.fading = false;
-    this.pose(known, Math.max(0, Math.min(1, strength)));
+    const level = Math.max(0, Math.min(1, strength));
+    this.pose(known, level);
     this.feelingUntil = known === 'neutral' ? Infinity : this.time + holdSeconds;
+    this.rest = known === 'neutral' ? { name: 'neutral', strength: 1 } : { name: known, strength: level * this.s.restShare };
     if (this.time > 0.5) this.blink(0.05);
+  }
+
+  /** The mouth's beats for the words being said now ({ at, dur, open, round, shut }, seconds from now); null when
+   *  none. */
+  say(beats) {
+    this.track = beats?.length ? { beats, start: this.time, i: 0 } : null;
+  }
+
+  /** How loud the voice is now (a function giving 0 to 1, or null when it can't be heard); null when there is none. */
+  setVoice(level) {
+    this.voiceLevel = level;
+  }
+
+  /** The beat being said now, or null between beats. */
+  beatNow() {
+    const tr = this.track;
+    if (!tr) return null;
+    const t = this.time - tr.start;
+    while (tr.i < tr.beats.length && t >= tr.beats[tr.i].at + tr.beats[tr.i].dur) tr.i++;
+    const b = tr.beats[tr.i];
+    return b && t >= b.at ? { ...b, u: (t - b.at) / b.dur } : null;
   }
 
   setDoing(doing) {
@@ -226,7 +257,9 @@ export class Face {
     if (this.time >= this.feelingUntil) {
       this.feelingUntil = Infinity;
       this.fading = true;
-      this.pose('neutral', 1);
+      this.pose(this.rest.name, this.rest.strength);
+      // At rest it is neutral again, whatever trace it keeps: the next feeling, even the same one, moves it.
+      this.feeling = 'neutral';
     }
     const hz = this.fading ? s.fadeHz : s.transitionHz;
     for (const k of SHAPE_KEYS) {
@@ -276,8 +309,20 @@ export class Face {
     this.turnY.step(dt);
     this.cross.step(dt);
 
-    // Speaking: the mouth opens and closes in syllables, with short pauses.
-    if (this.doing === 'speaking') {
+    // Speaking the words being shown: with a voice, the mouth opens as loud as it is; without, it opens once per
+    // syllable. The syllable gives the mouth its shape either way.
+    const voice = this.doing === 'speaking' ? (this.voiceLevel?.() ?? null) : null;
+    const beat = this.doing === 'speaking' ? this.beatNow() : null;
+    if (beat) this.mouthRound.target = beat.round;
+    else if (voice === null) this.mouthRound.target = 0;
+    if (voice !== null) {
+      this.mouthOpen.target = voice;
+    } else if (this.doing === 'speaking' && this.track) {
+      // A syllable opens from lips a little apart, one after "m", "b" or "p" from shut; between words they close.
+      const base = beat?.shut ? 0 : 0.25;
+      this.mouthOpen.target = beat ? beat.open * (base + (1 - base) * Math.sin(Math.PI * beat.u)) : 0;
+    } else if (this.doing === 'speaking') {
+      // Speaking with no words to follow (an old clip played again): syllables at random, with short pauses.
       if (this.time >= this.nextSyllable) {
         const pause = this.rand() < 0.12;
         this.mouthOpen.target = pause ? 0 : 0.3 + this.rand() * 0.7;
@@ -287,12 +332,15 @@ export class Face {
       this.mouthOpen.target = 0;
     }
     this.mouthOpen.step(dt);
+    this.mouthRound.step(dt);
     const open = Math.max(0, this.mouthOpen.x);
+    const round = this.mouthRound.x;
 
     const p = this.params;
     for (const k of SHAPE_KEYS) p[k] = this.springs[k].x + (this.doingSprings[k]?.x ?? 0) + (this.reactSprings[k]?.x ?? 0);
-    p.mouthThick += open * 2.6;
-    p.mouthW += open * 0.7;
+    // Round is narrower and taller; wide is wider and flatter.
+    p.mouthThick += open * (2.6 + 0.8 * round);
+    p.mouthW += open * (0.7 - 1.6 * round);
     p.mouthY -= open * 0.5;
     p.mouthCurve *= 1 - 0.5 * open;
     p.open = this.blinkOpenness();

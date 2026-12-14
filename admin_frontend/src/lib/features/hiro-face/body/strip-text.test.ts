@@ -32,4 +32,16 @@ describe('drawStripText', () => {
     drawStripText(b, cols, 1);
     expect([...a.values]).not.toEqual([...b.values]);
   });
+
+  it('moves the text down by dy, drops the rows that leave the strip, and can draw over what is there', () => {
+    const s = strip(20);
+    drawStripText(s, textColumns('I'), 0, 4);
+    // four rows lower: the top lit row is 3, and the three rows below the bottom are gone
+    const lit = [...Array(9).keys()].filter((j) => s.values[j * 20 + 9] === 1);
+    expect(lit).toEqual([0, 1, 2, 3]);
+    drawStripText(s, textColumns('I'), 0, -6, false);
+    // six rows higher, over the first: its bottom row (the strip's top) joins the rows already lit
+    expect(s.values[8 * 20 + 9]).toBe(1);
+    expect(s.values[0 * 20 + 9]).toBe(1);
+  });
 });

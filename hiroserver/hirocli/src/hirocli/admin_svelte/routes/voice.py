@@ -2,7 +2,8 @@
 
 Profiles are created, changed and deleted through the preferences API (``voice.profiles.<id>``, like
 ``ai.profiles``); these routes read them, list Gemini's voices, design / add / delete our own, Try a
-profile, manage ``voice.uses`` and read the clip cache. Audio comes back as OGG: a voice's sample, and a
+profile, manage ``voice.uses`` and read the clip cache. ``/voice/sounds`` gives the sounds of words for Hiro's mouth
+on the chat (Hiro Row 1 - Body, phase 3). Audio comes back as OGG: a voice's sample, and a
 Try it take (to play or download); a take can also be sent to a family member as a WhatsApp voice note.
 """
 
@@ -14,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from hiro_commons.log import Logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import WorkspaceIdDep
@@ -24,6 +25,7 @@ from hirocli.domain.people import get_person
 from hirocli.domain.workspace import WorkspaceError
 from hirocli.runtime.preferences_runtime import PreferencePathError
 from hirocli.services.voice import VoiceError, kept, sample
+from hirocli.services.voice.sounds import SoundsError
 from hirocli.tools.voice import (
     VoiceAddTool,
     VoiceCatalogTool,
@@ -31,6 +33,7 @@ from hirocli.tools.voice import (
     VoiceDeleteTool,
     VoiceDesignTool,
     VoiceProfilesListTool,
+    VoiceSoundsTool,
     VoiceTryTool,
     VoiceUsesListTool,
     VoiceUsesSetTool,
@@ -47,6 +50,14 @@ class VoiceDesignBody(BaseModel):
     description: str
     language: str | None = None
     gender: str | None = None
+
+
+class VoiceSoundsBody(BaseModel):
+    words: list[str] = Field(max_length=400)
+
+
+class VoiceSoundsAnswer(BaseModel):
+    sounds: list[str]
 
 
 class VoiceIdBody(BaseModel):
@@ -229,3 +240,15 @@ async def voice_clip_cache(workspace_id: WorkspaceIdDep) -> Any:
         return _ok(asdict(await run_in_threadpool(VoiceClipCacheTool().execute, workspace=workspace_id)))
     except _ERRORS as exc:
         return _failure(exc)
+
+
+@voice_router.post("/voice/sounds", response_model=VoiceSoundsAnswer)
+async def voice_sounds(body: VoiceSoundsBody) -> Any:
+    """Each word's sounds, for Hiro's mouth and the word lit in its subtitles. No AI, no cost."""
+    try:
+        result = await run_in_threadpool(VoiceSoundsTool().execute, words=body.words)
+    except SoundsError as exc:
+        # The face goes on without them, timing the words evenly: said once here, with the reason.
+        log.warning("Voice: the sounds of words couldn't be read; the face times words evenly", error=str(exc.__cause__ or exc))
+        return api_failure(str(exc), 503)
+    return VoiceSoundsAnswer(sounds=result.sounds)

@@ -3,7 +3,7 @@ import { FACE_MIN_W, FACE_RATIO, placeFloat } from './face-float';
 
 describe('placeFloat', () => {
   it('starts at the bottom right, at the default size', () => {
-    expect(placeFloat(null, 1920, 900)).toEqual({ x: 1920 - 240 - 16, y: 900 - 192 - 16, w: 240, h: 192 });
+    expect(placeFloat(null, 1920, 900)).toEqual({ x: 1920 - 240 - 16, y: 900 - 240 - 16, w: 240, h: 240 });
   });
 
   it('is smaller on a phone', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, feelingOf, readingMs, type PageState } from './face-doing';
+import { faceDoing, feelingOf, stripText, type PageState } from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -26,10 +26,12 @@ describe('faceDoing', () => {
   });
 });
 
-describe('readingMs', () => {
-  it('stays within bounds', () => {
-    expect(readingMs('ok')).toBe(1800);
-    expect(readingMs('word '.repeat(500))).toBe(12000);
+describe('stripText', () => {
+  it('says what Hiro is doing while it thinks or speaks, its name otherwise', () => {
+    expect(stripText('thinking')).toBe('Thinking');
+    expect(stripText('speaking')).toBe('Talking');
+    expect(stripText('listening')).toBe('I am Hiro');
+    expect(stripText('idle')).toBe('I am Hiro');
   });
 });
 
@@ -50,7 +52,7 @@ describe('feelingOf', () => {
     expect(feelingOf({ expression: 'happy' })).toEqual({ name: 'neutral', strength: 1 });
   });
   it('falls back to neutral for a feeling the body has no pose for', () => {
-    expect(feelingOf({ expression: { feeling: 'sad', strength: 0.9 } })).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ expression: { feeling: 'angry', strength: 0.9 } })).toEqual({ name: 'neutral', strength: 1 });
   });
   it('takes full strength when none is given, and keeps it inside 0 to 1', () => {
     expect(feelingOf({ expression: { feeling: 'happy' } }).strength).toBe(1);

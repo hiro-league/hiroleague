@@ -20,5 +20,27 @@
     "mouthY": -9.8, "mouthW": 3.6, "mouthCurve": -1.6, "mouthThick": 1.9, "mouthTaper": 0.3,
     "colour": "#FF8A1C", "glow": 0.82,
     "headPitch": -3.0, "headRoll": 4.0, "bounce": 0.0, "breathRate": 0.8
+  },
+  "_test": "surprised, sad and curious are poses kept for the dev admin's face test until the plan's end (Hiro Row 1 - Body); the mind names only neutral, happy and concerned.",
+  "surprised": {
+    "eyeX": 10.4, "eyeY": 2.6, "eyeW": 5.8, "eyeH": 7.0, "eyeRound": 2.9,
+    "lidTop": 0.0, "lidTilt": -0.15, "squint": 0.0,
+    "mouthY": -9.6, "mouthW": 2.4, "mouthCurve": 0.1, "mouthThick": 4.2, "mouthTaper": 0.0,
+    "colour": "#FFE04A", "glow": 1.4,
+    "headPitch": 4.0, "headRoll": 0.0, "bounce": 0.3, "breathRate": 1.5
+  },
+  "sad": {
+    "eyeX": 10.2, "eyeY": 0.2, "eyeW": 5.2, "eyeH": 3.8, "eyeRound": 2.0,
+    "lidTop": 0.34, "lidTilt": 0.75, "squint": 0.0,
+    "mouthY": -10.4, "mouthW": 4.2, "mouthCurve": -2.8, "mouthThick": 1.7, "mouthTaper": 0.4,
+    "colour": "#5AA7FF", "glow": 0.7,
+    "headPitch": -7.0, "headRoll": 2.5, "bounce": 0.0, "breathRate": 0.6
+  },
+  "curious": {
+    "eyeX": 10.0, "eyeY": 2.0, "eyeW": 5.0, "eyeH": 6.0, "eyeRound": 2.6,
+    "lidTop": 0.06, "lidTilt": -0.35, "squint": 0.2,
+    "mouthY": -9.4, "mouthW": 2.8, "mouthCurve": 0.5, "mouthThick": 2.4, "mouthTaper": 0.6,
+    "colour": "#6EF0C4", "glow": 1.15,
+    "headPitch": 1.5, "headRoll": 9.0, "bounce": 0.0, "breathRate": 1.1
   }
 }

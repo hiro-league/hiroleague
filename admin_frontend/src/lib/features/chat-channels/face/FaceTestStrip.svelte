@@ -1,0 +1,93 @@
+<script lang="ts">
+  // The face test (Hiro Row 1 - Body), in the dev admin only: a test of the face with no AI, over the composer. Pick a feeling and a
+  // strength, then Send (your words, or a line that fits the feeling when the box is empty): Hiro thinks a moment and
+  // a made-up reply arrives with that feeling. With voice, it also plays a clip of those words (Windows' speech voice,
+  // not Hiro's). Off, the composer sends for real again. Remove with face-test.svelte.ts and its two hooks (the
+  // composer's send, the engine's addLocalReply).
+  // Two sliders tune how much of the screen's and the top strip's glow and of the ears' light stays while Hiro rests;
+  // the glow is also the dots' own light, so they stop at 20%, where the face still shows.
+  // Built from: the kit's Segmented, Checkbox, SliderField and MockupBadge, shadcn's Button.
+  import { Send } from '@lucide/svelte';
+  import { Button } from '$kit/components/ui/button/index.js';
+  import { Checkbox } from '$kit/components/ui/checkbox/index.js';
+  import MockupBadge from '$kit/ui/mockup-badge.svelte';
+  import Segmented from '$kit/ui/segmented.svelte';
+  import SliderField from '$kit/ui/slider-field.svelte';
+  import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
+  import type { FaceFeeling } from './face-doing';
+  import { faceTest } from './face-test.svelte';
+
+  type Props = { ctrl: ChatChannelsPageController };
+  let { ctrl }: Props = $props();
+
+  const FEELINGS: { value: FaceFeeling['name']; label: string }[] = [
+    { value: 'neutral', label: 'Neutral' },
+    { value: 'happy', label: 'Happy' },
+    { value: 'concerned', label: 'Concerned' },
+    { value: 'surprised', label: 'Surprised' },
+    { value: 'sad', label: 'Sad' },
+    { value: 'curious', label: 'Curious' }
+  ];
+  const STRENGTHS = [
+    { value: 0.25, label: '25%' },
+    { value: 0.5, label: '50%' },
+    { value: 0.75, label: '75%' },
+    { value: 1, label: '100%' }
+  ];
+
+  function send() {
+    if (!ctrl.draftMessage.trim()) ctrl.draftMessage = faceTest.prompt;
+    void ctrl.submitDraftText();
+  }
+</script>
+
+<div class="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs">
+  <MockupBadge />
+  <label class="flex items-center gap-1.5">
+    <Checkbox checked={faceTest.on} onCheckedChange={(v) => (faceTest.on = v === true)} />
+    Test replies (no AI)
+  </label>
+  {#if faceTest.on}
+    <Segmented
+      options={FEELINGS}
+      value={faceTest.feeling}
+      onchange={(v) => (faceTest.feeling = v)}
+      label="Feeling"
+    />
+    <Segmented
+      options={STRENGTHS}
+      value={faceTest.strength}
+      onchange={(v) => (faceTest.strength = v)}
+      label="Strength"
+    />
+    <label class="flex items-center gap-1.5" title="A clip of the reply's words, in Windows' speech voice (not Hiro's)">
+      <Checkbox checked={faceTest.voice} onCheckedChange={(v) => (faceTest.voice = v === true)} />
+      With voice
+    </label>
+    <Button size="sm" variant="secondary" class="h-7" disabled={ctrl.agentTyping} onclick={send}>
+      <Send size={14} /> Send
+    </Button>
+    <div class="flex w-full flex-wrap gap-x-6 gap-y-1 pt-1">
+      <SliderField
+        class="w-56"
+        label="Screen and strip glow at rest"
+        value={faceTest.restScreen}
+        onchange={(v) => (faceTest.restScreen = v)}
+        min={20}
+        step={5}
+        reset={40}
+        format={(v) => `${v}%`}
+      />
+      <SliderField
+        class="w-56"
+        label="Ears' light at rest"
+        value={faceTest.restEars}
+        onchange={(v) => (faceTest.restEars = v)}
+        min={20}
+        step={5}
+        reset={30}
+        format={(v) => `${v}%`}
+      />
+    </div>
+  {/if}
+</div>

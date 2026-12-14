@@ -22,6 +22,8 @@ const FONT = {
 const SPACE = 3;
 const GAP = 1;
 const SCROLL_DOTS_PER_SECOND = 9;
+/** How long one text takes to roll away while the next rolls in (the proof's "Roll up", once per change). */
+export const STRIP_ROLL_SECONDS = 0.6;
 
 /** The text as columns of dots (bit 0 the top row), letters trimmed and one dot apart. Unknown letters are skipped. */
 export function textColumns(text) {
@@ -43,12 +45,14 @@ export function textColumns(text) {
   return cols;
 }
 
-/** Draws the text into the strip's dots at `time` (seconds): centred when it fits, scrolling when it doesn't. */
-export function drawStripText(strip, cols, time) {
+/** Draws the text into the strip's dots at `time` (seconds): centred when it fits, scrolling when it doesn't.
+ *  `dy` moves it down by that many dots (up when negative), what falls outside unseen; `clear` false draws it over
+ *  what is there (two texts while one rolls in). */
+export function drawStripText(strip, cols, time, dy = 0, clear = true) {
   const { cols: width, rows, values } = strip;
-  values.fill(0);
+  if (clear) values.fill(0);
   if (!cols.length) return;
-  const top = Math.floor((rows - 7) / 2); // rows from the top
+  const top = Math.floor((rows - 7) / 2) + dy; // rows from the top
   let start;
   let loop = 0;
   if (cols.length <= width - 2) start = Math.floor((width - cols.length) / 2);
@@ -62,7 +66,7 @@ export function drawStripText(strip, cols, time) {
     const bits = cols[c];
     if (!bits) continue;
     for (let r = 0; r < 7; r++) {
-      if (!(bits & (1 << r))) continue;
+      if (!(bits & (1 << r)) || top + r < 0 || top + r >= rows) continue;
       // The dot image runs bottom-up: row 0 of the image is the strip's bottom.
       const j = rows - 1 - (top + r);
       values[j * width + i] = 1;

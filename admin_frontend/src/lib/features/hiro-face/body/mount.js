@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { loadHead, HeadMotion } from './head.js';
 import { DotScreen, drawFace } from './dots.js';
 import { Face } from './face.js';
-import { textColumns, drawStripText } from './strip-text.js';
+import { textColumns, drawStripText, STRIP_ROLL_SECONDS } from './strip-text.js';
 import { Backdrop, BACKGROUNDS } from './backgrounds.js';
 
 /** The backgrounds behind the head, as the proof named them: Black, then the moving ones. */
@@ -14,7 +14,9 @@ export const FACE_BACKGROUNDS = BACKGROUNDS;
 // The proof's values (its defaults), plus the hold and fade of a feeling.
 const TUNING = {
   transitionHz: 1.6,
-  fadeHz: 0.55,
+  // A feeling fades to rest slowly, over some seconds, and leaves this share of itself on the resting face.
+  fadeHz: 0.2,
+  restShare: 0.35,
   holdSeconds: 8,
   blinkMin: 2.2,
   blinkMax: 6.0,
@@ -37,6 +39,12 @@ const TUNING = {
   edgeSoft: 0.9,
   hotCore: 0.35,
   ringFadeSeconds: 0.9,
+  // At rest (not speaking or thinking), the screen's and the top strip's glow and the ears' light keep this share
+  // (Michel's values from the test strip's sliders); speaking or thinking, they are full. The change fades over
+  // restFadeSeconds.
+  restScreen: 0.4,
+  restEars: 0.3,
+  restFadeSeconds: 1.2,
   ringIntensity: 3.0,
   ringColour: '#19d9ff',
   ringPulse: 0.12,
@@ -121,7 +129,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
   const screenMeta = rig.meta.screen;
   const screen = new DotScreen(s.columns, Math.round((s.columns * screenMeta.h) / screenMeta.w), view.makeDotMaterial);
   rig.materials.screen.material = screen.material;
-  // The top strip: dark, or showing text (mockup: a test line, until its phase gives it a job).
+  // The top strip: dark, or showing text (what Hiro is doing, set by the page).
   const stripMeta = rig.meta.strip;
   const strip = new DotScreen(Math.round((s.stripRows * stripMeta.w) / stripMeta.h), s.stripRows, view.makeDotMaterial);
   rig.materials.strip.material = strip.material;
@@ -168,6 +176,8 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     u.colourOff.value.setScalar(s.unlitLevel);
   }
   strip.u.colourOn.value.set(s.stripColour);
+  // The strip's full glow, lowered with the screen's at rest.
+  const stripGlow = strip.u.glow.value;
 
   const face = new Face(s, seed);
   const motion = new HeadMotion(rig, s);
@@ -197,13 +207,24 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     canvas.style.height = '100%';
     camera.aspect = w / h;
     const half = Math.tan((s.lensFov * Math.PI) / 360);
-    // The head fits the part of the picture below the buttons' bar (insetTop), then is drawn at its zoom.
-    const free = Math.max(16, h - frameInset) / h;
+    // The head fits the part of the picture between the buttons' bar (insetTop) and the subtitles (insetBottom), then
+    // is drawn at its zoom.
+    const free = Math.max(16, h - frameInset - frameBelow) / h;
     const dist = (Math.max(HEAD_H / 2 / half / free, HEAD_W / 2 / (half * camera.aspect)) * 1.08) / frameZoom;
-    // Moving the camera up (looking straight ahead) puts the head in the middle of that lower part.
-    const shift = ((2 * dist * half) / h) * (frameInset / 2);
-    camera.position.set(0, HEAD_CY + shift, dist);
-    camera.lookAt(0, HEAD_CY + shift, 0);
+    // Moving the camera (looking straight ahead) puts the head in the middle of that part. With subtitles under it, the
+    // head sits at the bottom of its part instead, a few pixels over them, and the room it doesn't fill (it fits by
+    // its width) goes above it: no tall gap between the head and the words.
+    const perPx = (2 * dist * half) / h;
+    let aimY = HEAD_CY + perPx * ((frameInset - frameBelow) / 2);
+    if (frameBelow > 0 && drawn) {
+      // Fix: HEAD_H is taller than the head as drawn, so seating it by HEAD_H left a tall gap; the head's own
+      // measured bottom sits a few pixels over the subtitles, as long as its top stays under the bar.
+      const seated = drawn.min.y + perPx * (h / 2 - frameBelow - 4);
+      const highest = drawn.max.y - perPx * (h / 2 - frameInset);
+      if (seated >= highest) aimY = Math.max(aimY, seated);
+    }
+    camera.position.set(0, aimY, dist);
+    camera.lookAt(0, aimY, 0);
     camera.far = dist * 4;
     camera.updateProjectionMatrix();
     fitDots((h * ratio) / (2 * dist * half));
@@ -226,8 +247,14 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
   }
 
   let stripCols = [];
+  // The text it rolls away from (up and out) while the new one rolls in from below, and when that started.
+  let stripLeaving = [];
+  let stripChangedAt = -Infinity;
 
   let frameInset = 0;
+  let frameBelow = 0;
+  // The head's real top and bottom (world units), measured on its first frame at rest: the subtitles go right under it.
+  let drawn = null;
   let frameZoom = 1;
   const observer = new ResizeObserver(onResize);
   observer.observe(host);
@@ -241,6 +268,10 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
 
   let ringLevel = 0;
   let ringPhase = 0;
+  // 1 while speaking or thinking, 0 at rest, moving between the two smoothly: a light fades, never switches.
+  let awake = 0;
+  let restScreen = s.restScreen;
+  let restEars = s.restEars;
   let time = 0;
   let last = -1;
   let running = true;
@@ -255,20 +286,42 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     if (carry) carried(dt);
     const p = face.update(dt);
     motion.update(dt, p);
+    if (!drawn) {
+      drawn = new THREE.Box3().setFromObject(rig.neck);
+      resize();
+    }
     drawFace(screen, p, s.edgeSoft);
     const lit = screen.upload();
     screen.u.time.value = time;
     screen.u.colourOn.value.copy(face.out);
-    screen.u.glow.value = s.glow * p.glow;
+    const busy = face.doing === 'speaking' || face.doing === 'thinking' ? 1 : 0;
+    awake += Math.sign(busy - awake) * Math.min(Math.abs(busy - awake), dt / Math.max(0.05, s.restFadeSeconds));
+    const eased = awake * awake * (3 - 2 * awake);
+    const screenShare = restScreen + (1 - restScreen) * eased;
+    const earShare = restEars + (1 - restEars) * eased;
+    screen.u.glow.value = s.glow * p.glow * screenShare;
+    strip.u.glow.value = stripGlow * screenShare;
     strip.u.time.value = time;
     if (!seeThrough) backdrop.update(time);
-    if (stripCols.length) {
+    const rolled = (time - stripChangedAt) / STRIP_ROLL_SECONDS;
+    if (rolled < 1) {
+      // Rolling: the old text goes up and out, the new one comes up from below and stops in place.
+      const e = rolled * rolled * (3 - 2 * rolled);
+      const away = strip.rows;
+      drawStripText(strip, stripLeaving, time, -Math.round(e * away));
+      drawStripText(strip, stripCols, time, Math.round((1 - e) * away), false);
+      strip.upload();
+    } else if (stripCols.length) {
       drawStripText(strip, stripCols, time);
+      strip.upload();
+    } else if (stripLeaving.length) {
+      stripLeaving = [];
+      strip.values.fill(0);
       strip.upload();
     }
 
     screenLight.color.copy(face.out);
-    screenLight.intensity = s.screenLight * lit * 60 * p.glow;
+    screenLight.intensity = s.screenLight * lit * 60 * p.glow * screenShare;
 
     const ring = RINGS[face.doing] ?? RINGS.idle;
     const fade = Math.max(0.05, s.ringFadeSeconds);
@@ -277,9 +330,9 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     const pulse = 1 + s.ringPulse * Math.sin(ringPhase);
     for (const m of rig.materials.rings) {
       m.emissive.set(s.ringColour);
-      m.emissiveIntensity = s.ringIntensity * ringLevel * pulse;
+      m.emissiveIntensity = s.ringIntensity * ringLevel * pulse * earShare;
     }
-    for (const l of ringLights) l.intensity = 2.2 * ringLevel * pulse * (s.ringIntensity / 4);
+    for (const l of ringLights) l.intensity = 2.2 * ringLevel * pulse * (s.ringIntensity / 4) * earShare;
 
     view.render(dt);
   }
@@ -320,10 +373,28 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
       if (before !== face.feeling) {
         if (name === 'happy') motion.nudge(2.2, -1);
         if (name === 'concerned') motion.nudge(-1.2, 1.6);
+        if (name === 'surprised') motion.nudge(3, 0);
+        if (name === 'sad') motion.nudge(-2.4, 0.8);
+        if (name === 'curious') motion.nudge(0.6, 3.2);
       }
     },
     setDoing(doing) {
       face.setDoing(doing);
+    },
+    /** How much of the screen's and the strip's glow and of the ears' light stays at rest, 0 to 1 (the dev admin's face test
+     *  tunes them). */
+    setRestGlow(screenShare, earShare) {
+      restScreen = clamp(screenShare, 0, 1);
+      restEars = clamp(earShare, 0, 1);
+    },
+    /** The mouth's beats for the words being said now; null when none. */
+    say(beats) {
+      face.say(beats);
+    },
+    /** How loud Hiro's voice is now, as a function giving 0 to 1 (or null when it can't be heard); null when it has
+     *  no voice. */
+    setVoice(level) {
+      face.setVoice(level);
     },
     /** What is behind the head: one of FACE_BACKGROUNDS. */
     setBackground(kind) {
@@ -338,8 +409,15 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     },
     /** Text on the strip at the top of the head; empty leaves it dark. */
     setStripText(text) {
-      stripCols = textColumns(text ?? '');
-      if (!stripCols.length) {
+      const cols = textColumns(text ?? '');
+      if (cols.length === stripCols.length && cols.every((c, i) => c === stripCols[i])) return;
+      // The first text shows at once; a change rolls.
+      if (stripCols.length) {
+        stripLeaving = stripCols;
+        stripChangedAt = time;
+      }
+      stripCols = cols;
+      if (!stripCols.length && !stripLeaving.length) {
         strip.values.fill(0);
         strip.upload();
       }
@@ -348,10 +426,12 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     look(x, y) {
       face.look(x, y);
     },
-    /** How the head sits in its picture: room left free at the top (px, under the buttons' bar), and its zoom. */
-    setFrame(insetTop, zoom) {
-      if (insetTop === frameInset && zoom === frameZoom) return;
+    /** How the head sits in its picture: room left free at the top (px, under the buttons' bar), its zoom, and room
+     *  left free at the bottom (px, for the subtitles). */
+    setFrame(insetTop, zoom, insetBottom = 0) {
+      if (insetTop === frameInset && zoom === frameZoom && insetBottom === frameBelow) return;
       frameInset = insetTop;
+      frameBelow = insetBottom;
       frameZoom = zoom;
       resize();
     },

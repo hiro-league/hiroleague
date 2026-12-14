@@ -1,9 +1,10 @@
 // mockup (Hiro Row 1 - Body, phase 2): the floating face's size and place, kept inside the window.
 
-/** Where the floating face is and how wide (its height follows, 5:4); null until it is first moved. */
+/** Where the floating face is and how wide (its height follows: square, room for the subtitles under the head); null
+ *  until it is first moved. */
 export type FaceFloat = { x: number; y: number; w: number } | null;
 
-export const FACE_RATIO = 4 / 5;
+export const FACE_RATIO = 1;
 export const FACE_MIN_W = 120;
 const EDGE = 16;
 

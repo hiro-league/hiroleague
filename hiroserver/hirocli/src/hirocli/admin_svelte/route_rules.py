@@ -125,6 +125,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/ai/local-servers", "ai.providers"),
     R("/api/ai", "ai.providers", "ai.profiles", methods=GET),
     R("/api/ai", "ai.profiles"),
+    # The sounds of words, for Hiro's mouth as it says its replies: whoever talks to Hiro (Hiro Row 1 - Body)
+    R("/api/voice/sounds", "assistant", action="talk"),
     R("/api/voice/clip-cache", "settings"),
     R("/api/voice", "ai.profiles"),
     R("/api/search/uses", "ai.profiles"),

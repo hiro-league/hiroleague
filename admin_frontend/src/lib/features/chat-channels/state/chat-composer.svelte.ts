@@ -10,6 +10,9 @@ import {
 import type { ChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
 import type { ChatChannelsUiPrefs } from '$lib/features/chat-channels/state/chat-channels-ui-prefs.svelte';
 
+// The face test (Hiro Row 1 - Body): in the dev admin only, never built into the live one. Removed at the plan's end.
+const faceTestModule = import.meta.env.DEV ? import('$lib/features/chat-channels/face/face-test.svelte') : null;
+
 type ChatComposerOptions = {
   getSelectedChannelId: () => string | null;
   engine: ChatMessagesEngine;
@@ -38,6 +41,13 @@ export function createChatComposer(opts: ChatComposerOptions) {
     const id = getSelectedChannelId() ? Number(getSelectedChannelId()) : NaN;
     const text = draftMessage.trim();
     if (!Number.isFinite(id) || !text) return;
+    // While the face test is on (dev only), a send stays in the page, with no AI.
+    const faceTest = faceTestModule ? (await faceTestModule).faceTest : null;
+    if (faceTest?.on) {
+      draftMessage = '';
+      faceTest.send(engine, id, text);
+      return;
+    }
     composingBusy = true;
     try {
       const requestVoiceReply = effectiveRequestVoiceReply();

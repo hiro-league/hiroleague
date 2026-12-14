@@ -107,10 +107,12 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
 
 def test_their_own_things_open_no_admin_route() -> None:
     send = ("POST", "/api/chat-channels/{channel_id}/messages/send")
+    # the sounds of Hiro's words, for its mouth as it answers them: no data of anyone's (Hiro Row 1 - Body)
+    sounds = ("POST", "/api/voice/sounds")
     kid = _access("conversations.see:own", "memories.see:own", "assistant.talk")
     outside = ("/api/apps", "/api/devices/pairing-code")  # the apps card, and pairing their own phone
     assert not any(_allows(kid, m, p) for m, p in EVERY_ROUTE
-                   if not p.startswith("/api/auth/") and p not in outside and (m, p) != send)
+                   if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, sounds))
     everyone = _access("conversations.see")
     assert _allows(everyone, "GET", "/api/chat-channels/{channel_id}/messages")
     # Writing to Hiro is talking to it (Permissions phase 3): the route sends into the writer's own conversation only

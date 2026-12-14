@@ -54,6 +54,9 @@ dependencies = [
     # Phase 7b voices: OGG/Opus clips (voice notes, the camera speakers) are encoded in-process with
     # PyAV, whose wheels bundle ffmpeg and libopus (no ffmpeg binary on the machine).
     "av>=19",
+    # Hiro's mouth: the sounds of the words the face shows, in every language (eSpeak NG, its own copy of the
+    # library and its data, about 19 MB; GPL v3, loaded at run time). services/voice/sounds.py.
+    "espeakng-loader>=0.2.4",
     "langchain>=1.4",
     "langgraph>=1.2",
     "langgraph-checkpoint-sqlite>=2.0",

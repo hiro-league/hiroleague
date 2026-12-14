@@ -5,9 +5,11 @@
   // and put back to its default size and place; the mouse wheel makes the head smaller or bigger inside its frame,
   // within a range. Its buttons sit on a see-through bar, and the head is drawn below it. Docked, it lies over the
   // chat window's top or the chat page's card; made small, it is a live icon in the top bar, which pops it back up.
-  // Full screen and back from any of them.
+  // Full screen and back from any of them. The strip on top of the head says what Hiro is doing, and a reply's words
+  // show under the head as a film's subtitles, one sentence at a time.
   // Built from: a new piece (closest: a picture-in-picture window); the kit's MockupBadge and shadcn's Button.
   import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
   import {
     Maximize2,
     Minimize2,
@@ -25,6 +27,7 @@
   import { mountFace } from '$lib/features/hiro-face/body/mount.js';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import { cn } from '$lib/utils';
+  import { stripText } from './face-doing';
   import { createFaceDriver } from './face-driver.svelte';
   import { faceDock } from './face-dock.svelte';
   import { FACE_RATIO, placeFloat } from './face-float';
@@ -58,7 +61,15 @@
   let spotRect = $state<DOMRect | null>(null);
 
   // svelte-ignore state_referenced_locally -- the driver reads the controller through its getters.
-  const driver = createFaceDriver(ctrl, (f) => face?.setExpression(f.name, f.strength));
+  const driver = createFaceDriver(
+    ctrl,
+    {
+      feeling: (f, holdSeconds) => face?.setExpression(f.name, f.strength, holdSeconds),
+      say: (beats) => face?.say(beats),
+      voice: (level) => face?.setVoice(level)
+    },
+    () => subtitleChars
+  );
 
   // Follows the spot it lies over, every frame while it has one: the chat window opens, slides and resizes.
   $effect(() => {
@@ -120,8 +131,6 @@
       .then((f) => {
         mounted = f;
         if (!alive) return f.dispose();
-        // mockup: a test line on the strip at the top of the head, until its phase gives it a job.
-        f.setStripText('I am Hiro');
         f.setBackground(faceDock.background);
         f.setSeeThrough(faceDock.seeThrough);
         face = f;
@@ -156,8 +165,20 @@
     face?.setDoing(driver.doing);
   });
 
+  // The dev admin's test strip tunes how much glow stays at rest; elsewhere the face keeps its own values.
+  let faceTest = $state<typeof import('./face-test.svelte').faceTest | null>(null);
+  if (import.meta.env.DEV) void import('./face-test.svelte').then((m) => (faceTest = m.faceTest));
   $effect(() => {
-    face?.setFrame(barred ? BAR : 0, where === 'small' ? 1 : faceDock.zoom);
+    if (faceTest) face?.setRestGlow(faceTest.restScreen / 100, faceTest.restEars / 100);
+  });
+
+  // The strip says what Hiro is doing, and rolls to the next words when that changes.
+  $effect(() => {
+    face?.setStripText(stripText(driver.doing));
+  });
+
+  $effect(() => {
+    face?.setFrame(barred ? BAR : 0, where === 'small' ? 1 : faceDock.zoom, subtitleRoom);
   });
 
   $effect(() => {
@@ -168,8 +189,16 @@
     face?.setSeeThrough(faceDock.seeThrough);
   });
 
+  const frameW = $derived(where === 'full' ? winW : (spotRect?.width ?? box.w));
+  const frameH = $derived(where === 'full' ? winH : (spotRect?.height ?? box.h));
   // A narrow face (a phone) gets smaller buttons, so all of them fit on its bar.
-  const narrow = $derived((spotRect?.width ?? box.w) < 220);
+  const narrow = $derived(frameW < 220);
+
+  // The subtitles' room under the head (the head is drawn above it), their size, and how many letters one
+  // holds: two lines at that size.
+  const subtitleRoom = $derived(where === 'small' ? 0 : Math.round(Math.min(120, Math.max(34, frameH * 0.2))));
+  const subtitlePx = $derived(Math.round(Math.min(30, Math.max(11, frameW * 0.05), subtitleRoom / 2.7)));
+  const subtitleChars = $derived(Math.min(90, Math.floor((2 * (frameW - 16)) / (subtitlePx * 0.55))));
 
   // The mouse anywhere on the page, from the face's centre, in face widths: the face decides when it looks.
   function onPointerMove(e: PointerEvent) {
@@ -281,15 +310,43 @@
   {/if}
 
   {#if where !== 'small'}
-    <MockupBadge class="absolute bottom-2 left-2 bg-black/60" />
-    <!-- The buttons, on a see-through bar over the top of the face; the head is drawn below it. Seen through, the
-         face stands on the page alone: the bar shows only while the mouse is over the face (or a key moves to one of
-         its buttons), and hides again the moment the mouse leaves, even after a click. -->
+    <MockupBadge class={cn('absolute left-2 bg-black/60', barred ? 'top-11' : 'top-2')} />
+    <!-- The reply's words, as a film's subtitles: white with a dark edge, so they read over any background and
+         over the page when the face is seen through. -->
+    <div
+      class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center px-2 text-center"
+      style="height:{subtitleRoom}px"
+    >
+      {#key driver.subtitle?.n}
+        {#if driver.subtitle}
+          <!-- Each word lights as it is said (an estimate from its syllables, or the voice's length): the words still to
+               come are dimmer, the one being said is amber. dir="auto" keeps Arabic right to left. -->
+          <p
+            in:fade={{ duration: 160 }}
+            dir="auto"
+            class="line-clamp-2 leading-tight font-semibold text-white [text-shadow:0_0_2px_#000,0_0_4px_#000,0_1px_3px_#000]"
+            style="font-size:{subtitlePx}px"
+          >
+            {#each driver.subtitle.words as w, i (i)}
+              <span
+                class={cn(
+                  'transition-colors duration-100',
+                  i === driver.word ? 'text-amber-300' : i > driver.word && 'text-white/55'
+                )}>{w.text}</span
+              >{' '}
+            {/each}
+          </p>
+        {/if}
+      {/key}
+    </div>
+    <!-- The buttons, on a see-through bar over the top of the face; the head is drawn below it. The bar shows only
+         while the mouse is over the face (or a key moves to one of its buttons), and hides again the moment the mouse
+         leaves, even after a click. -->
     <div
       class={cn(
         'absolute inset-x-0 top-0 flex h-9 items-center gap-0.5 px-1 transition-opacity',
         barred && 'bg-black/45 backdrop-blur-sm',
-        barred && faceDock.seeThrough && 'opacity-0 group-hover:opacity-100 has-[:focus-visible]:opacity-100'
+        barred && 'opacity-0 group-hover:opacity-100 has-[:focus-visible]:opacity-100'
       )}
     >
       {#if where === 'float'}

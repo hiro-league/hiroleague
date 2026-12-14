@@ -9,7 +9,8 @@ Voice profiles themselves are created, changed and deleted through the preferenc
 - ``voice_design`` / ``voice_add`` / ``voice_delete`` — our own Gemini voices;
 - ``voice_try`` — Try it: speak a text with a saved profile or a draft (kept a while for the page);
 - ``voice_uses_list`` / ``voice_uses_set`` — the voice uses extensions declare and their picks;
-- ``voice_clip_cache`` — what the spoken-clip cache holds and saved.
+- ``voice_clip_cache`` — what the spoken-clip cache holds and saved;
+- ``voice_sounds`` — the sounds of words (IPA), for the face's mouth (eSpeak NG, no AI).
 
 Paid speech (Try it, designing, samples) is counted in AI usage under ``hiro``.
 """
@@ -518,3 +519,30 @@ class VoiceImportHomeHiroTool(Tool):
             plan.written = True
             log.info(f"✅ HomeHiro voice profiles imported — {len(plan.profiles)} profiles")
         return VoiceImportResult(**plan.to_dict(), dry_run=bool(dry_run))
+
+
+# More words than a long reply has: one request can't keep eSpeak busy.
+MAX_SOUND_WORDS = 400
+
+
+@dataclass
+class VoiceSoundsResult:
+    sounds: list[str] = field(default_factory=list)
+
+
+class VoiceSoundsTool(Tool):
+    """The sounds of words (Hiro Row 1 - Body, phase 3): Hiro's face moves its mouth with them, a syllable at a time,
+    and lights each word as it is said. One answer per word, in order; "" for a word with none. No AI, no cost."""
+
+    surfaces = frozenset({"http"})
+    name = "voice_sounds"
+    description = "The sounds of words (IPA), one per word, for Hiro's mouth; any language eSpeak NG reads"
+    params = {
+        "words": ToolParam(list, "The words, as the face shows them", required=True),
+    }
+
+    def execute(self, words: list[str] | None = None, **_: Any) -> VoiceSoundsResult:
+        from ..services.voice.sounds import sounds_of
+
+        return VoiceSoundsResult(sounds=sounds_of([str(w) for w in (words or [])][:MAX_SOUND_WORDS]))
+
