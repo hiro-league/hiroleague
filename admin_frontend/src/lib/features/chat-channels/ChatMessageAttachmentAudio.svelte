@@ -75,7 +75,7 @@
   });
 
   function onPlay() {
-    if (audioEl) takeoverChatAudioPlayback(audioEl);
+    if (audioEl) takeoverChatAudioPlayback(audioEl, externalMessageId);
   }
 
   function onEnded() {

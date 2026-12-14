@@ -15,7 +15,7 @@ export type PageState = {
   drafting: boolean;
   /** The microphone is recording. */
   recording: boolean;
-  /** A reply is being made: from the send until the reply's row arrives. */
+  /** A reply is being made: from the send until the reply's row arrives, and while its voice is made. */
   agentTyping: boolean;
   /** A message's voice is playing. */
   voicePlaying: boolean;

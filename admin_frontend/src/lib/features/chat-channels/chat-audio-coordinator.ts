@@ -10,11 +10,14 @@ let activeAudio: HTMLAudioElement | null = null;
 /** A message's voice is playing: Hiro's face speaks while it does (Hiro Row 1 - Body). */
 export const chatAudioPlaying = writable<boolean>(false);
 
-/** The clip playing now, or null: Hiro's face listens to it to move its mouth with the voice. */
-export const chatAudioActive = writable<HTMLAudioElement | null>(null);
+/** A clip playing, and the message it is the voice of (null when not known). */
+export type ActiveChatClip = { el: HTMLAudioElement; messageId: string | null };
 
-/** Pause any other chat clip; call from `play` on each `<audio>`. */
-export function takeoverChatAudioPlayback(el: HTMLAudioElement) {
+/** The clip playing now, or null: Hiro's face says its message (its words, its feeling) and moves its mouth with it. */
+export const chatAudioActive = writable<ActiveChatClip | null>(null);
+
+/** Pause any other chat clip; call from `play` on each `<audio>`, with the message it is the voice of. */
+export function takeoverChatAudioPlayback(el: HTMLAudioElement, messageId: string | null = null) {
   if (activeAudio && activeAudio !== el) {
     try {
       activeAudio.pause();
@@ -24,7 +27,7 @@ export function takeoverChatAudioPlayback(el: HTMLAudioElement) {
   }
   activeAudio = el;
   chatAudioPlaying.set(true);
-  chatAudioActive.set(el);
+  chatAudioActive.set({ el, messageId });
 }
 
 export function releaseChatAudioPlayback(el: HTMLAudioElement) {
