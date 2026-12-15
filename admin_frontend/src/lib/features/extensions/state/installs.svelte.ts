@@ -14,6 +14,7 @@ import {
   type SetupLeft
 } from '$lib/api/extensions';
 import { KeyedAction } from '$kit/state/keyed-action.svelte';
+import { toClipboard } from '$kit/ui/copy';
 import { Resource } from '$kit/state/resource.svelte';
 import type { Notify } from '$kit/ui/toast.svelte';
 import { errorMessage } from '$kit/api/client';
@@ -116,7 +117,7 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
       }
     },
     copy: async (line: string) => {
-      await navigator.clipboard.writeText(line);
+      await toClipboard(line);
       copied = line;
     },
     closeCommand: () => {

@@ -15,6 +15,7 @@ import {
   type WorkspaceRow
 } from '$lib/api/server';
 import { createResource } from '$lib/state/create-resource.svelte';
+import { toClipboard } from '$kit/ui/copy';
 import { Action } from '$kit/state/action.svelte';
 import { errorMessage } from '$kit/api/client';
 import type { Notify } from '$kit/ui/toast.svelte';
@@ -291,7 +292,7 @@ export function createWorkspaceStore(notify: Notify) {
   }
 
   async function copyText(text: string) {
-    await navigator.clipboard.writeText(text);
+    await toClipboard(text);
     copiedText = text;
     if (copiedTimer) {
       window.clearTimeout(copiedTimer);

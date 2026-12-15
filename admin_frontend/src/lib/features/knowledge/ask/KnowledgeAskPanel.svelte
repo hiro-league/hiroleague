@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Input } from '$kit/components/ui/input/index.js';
+  import { toClipboard } from '$kit/ui/copy';
   import { BookText, Code, ExternalLink, LoaderCircle, Search } from '@lucide/svelte';
   import StickyBar from '$kit/ui/sticky-bar.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -211,7 +212,7 @@
           <Button
             class="ml-auto h-8"
             variant="outline"
-            onclick={() => navigator.clipboard?.writeText(ask.answerResult?.answer ?? '')}
+            onclick={() => void toClipboard(ask.answerResult?.answer ?? '').catch(() => undefined)}
           >
             Copy answer
           </Button>

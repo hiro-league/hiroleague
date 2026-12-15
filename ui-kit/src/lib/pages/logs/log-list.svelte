@@ -2,6 +2,7 @@
 	// The lines, newest first. A line opens to its fields, its traceback, where it came from, and, for
 	// repeats, each time it happened.
 	import { Badge } from '$kit/components/ui/badge/index.js';
+	import { toClipboard } from '$kit/ui/copy';
 	import { Button } from '$kit/components/ui/button/index.js';
 	import EmptyState from '$kit/ui/empty-state.svelte';
 	import { agoShort, dateTime, fullDateTime } from '$kit/format/time';
@@ -48,7 +49,7 @@
 							<span>Logger <span class="font-mono text-foreground">{l.logger}</span></span>
 							<span>From {SOURCES.find((s) => s.value === l.source)?.label}</span>
 							{#if g.count > 1}<span>{g.count} times, from {time(g.first)} to {time(g.last)}</span>{/if}
-							<Button size="xs" variant="outline" class="ml-auto" onclick={() => navigator.clipboard?.writeText(copyText(g))}><Copy /> Copy</Button>
+							<Button size="xs" variant="outline" class="ml-auto" onclick={() => void toClipboard(copyText(g)).catch(() => undefined)}><Copy /> Copy</Button>
 						</div>
 						{#if Object.keys(l.fields).length}
 							<dl class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 font-mono">

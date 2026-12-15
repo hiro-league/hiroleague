@@ -1,5 +1,6 @@
 <script lang="ts">
   import { base } from '$app/paths';
+  import { toClipboard } from '$kit/ui/copy';
   import { errorMessage } from '$kit/api/client';
   import { Copy } from '@lucide/svelte';
   import DetailPanel from '$kit/ui/detail-panel.svelte';
@@ -35,7 +36,7 @@
     const row = activeRow;
     if (!row) return;
     try {
-      await navigator.clipboard.writeText(formatLogDetailsClipboardText(row));
+      await toClipboard(formatLogDetailsClipboardText(row));
       onNotify('success', 'Log details copied to clipboard.');
     } catch (err) {
       onNotify(

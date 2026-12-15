@@ -13,6 +13,7 @@
   // Loading, Notice and EmptyState; the Logs tab's level icon and colours. New: the start blocks, the steps' tree and
   // bars (StorySteps), the parts' path.
   import { base } from '$app/paths';
+  import { toClipboard } from '$kit/ui/copy';
   import { ArrowRight, CircleCheck, CircleMinus, CircleX, Copy, List, TriangleAlert, User, Workflow } from '@lucide/svelte';
   import * as Dialog from '$kit/components/ui/dialog/index.js';
   import * as Tabs from '$kit/components/ui/tabs/index.js';
@@ -123,7 +124,7 @@
 
   async function copyId(id: string) {
     try {
-      await navigator.clipboard.writeText(id);
+      await toClipboard(id);
       notify('success', 'Story id copied.');
     } catch {
       notify('error', "The story id couldn't be copied.");

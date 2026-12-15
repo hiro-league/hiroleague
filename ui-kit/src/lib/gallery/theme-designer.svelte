@@ -4,6 +4,7 @@
 	// <html>, for the mode shown), so the rest of the gallery previews the theme. "Copy theme.css" writes only the
 	// tokens that differ from the kit, as the app's own theme.css, to paste into the app and commit.
 	import { mode } from 'mode-watcher';
+	import { toClipboard } from '$kit/ui/copy';
 	import { Button } from '$kit/components/ui/button/index.js';
 	import * as Card from '$kit/components/ui/card/index.js';
 	import { Textarea } from '$kit/components/ui/textarea/index.js';
@@ -77,7 +78,7 @@
 
 	async function copy() {
 		try {
-			await navigator.clipboard.writeText(css);
+			await toClipboard(css);
 			copied = true;
 			setTimeout(() => (copied = false), 2500);
 			toast.success('theme.css copied');
