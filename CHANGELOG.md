@@ -2,6 +2,34 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.30 · build 32 - Tue, Dec 15, 2026, 7:36 PM
+
+### Core
+
+#### Added
+
+- Hiro has feelings. With **Emotions enabled** on for a character (Characters), what Hiro says carries one of three feelings, neutral, happy or concerned, with how strong it is, and the admin's face shows it.
+- The admin's face says Hiro's replies: subtitles under the head with each word lit as it is said, a mouth that follows the words in any language, and the reply's voice when it has one. Its top strip says Thinking and Talking.
+- In WhatsApp, a picture of Hiro's face follows a message of his that carries a strong feeling; the same face isn't sent to a chat twice within an hour. It needs Playwright's browser on the server, downloaded once with `playwright install --only-shell chromium`: without it no face is sent, and the log says so once.
+
+#### Changed
+
+- At rest the face keeps a little of its last feeling and glows dimmer, and its bar hides while the mouse is away.
+
+#### Fixed
+
+- Copy buttons in the admin work when it is opened at its plain http address (`http://hiro.local`), where they failed: pairing messages, install commands, a log's details and a story's id among them.
+
+### UI kit
+
+#### Added
+
+- `toClipboard(text)` in `$kit/ui/copy` copies text on a plain http page too, where the browser gives no `navigator.clipboard`, and rejects when the browser refuses. Use it in place of `navigator.clipboard.writeText`.
+
+#### Fixed
+
+- The Logs pages' Copy buttons (a log line, an AI request's prompt) work on a plain http page.
+
 ## Hiro League 0.3.29 · build 31 - Sun, Dec 13, 2026, 10:06 PM
 
 ### Core
