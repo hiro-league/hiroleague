@@ -682,26 +682,38 @@ def tree_bytes(path: Path) -> int:
     return total
 
 
-def live_bytes(lst: CopyList, names: list[str]) -> dict[str, int]:
-    """Each name's size in a live data folder, in bytes (du on Simone, one call)."""
+# A folder du may not open: one private to the account that writes it (the core's Claude Code sessions, in its plans
+# folder), which Michel's account can't read through the core's group
+UNREADABLE = re.compile(r"^du: cannot (?:read directory|access) '(.+)': Permission denied$")
+
+
+def live_bytes(lst: CopyList, names: list[str]) -> tuple[dict[str, int], list[str]]:
+    """Each name's size in a live data folder, in bytes (du on Simone, one call), and the names du could read only in
+    part: their size is what Michel's account can read. Any other du error fails the call."""
     if not names:
-        return {}
-    # The live folder as live_listing names it (a ~ path of the lists' own, so the remote shell expands it)
-    out = ssh(["cd", lst.live, "&&", "du", "-sb", "--",
-               *[shlex.quote(n) for n in names]], timeout=600)
-    sizes = {}
+        return {}, []
+    # A fix: du exits 1 on a folder it can't open, and the whole comparison said only "not compared". Its errors come
+    # back with the sizes (2>&1) and are read here; the cd still fails the call when the folder is gone. One string:
+    # Windows' ssh drops a lone "{" argument.
+    out = ssh([f"cd {lst.live} && {{ du -sb -- {' '.join(shlex.quote(n) for n in names)} 2>&1 || true; }}"],
+              timeout=600)
+    sizes, partial = {}, set()
     for line in out.splitlines():
         size, _, name = line.partition("	")
         if size.isdigit():
             sizes[name] = int(size)
-    return sizes
+        elif m := UNREADABLE.match(line):
+            partial.update(n for n in names if m.group(1) == n or m.group(1).startswith(f"{n}/"))
+        elif line.strip():
+            raise RuntimeError(f"du on {LIVE_HOST} in {lst.live} failed: {line.strip()[-800:]}")
+    return sizes, sorted(partial)
 
 
 def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> dict:
     """One place's data folders (env0's or live's) against the copy lists: what no list covers (`unlisted`, copied
     nowhere until it is listed: [{group, names}]) and, when measured, each listed item's size there (`sizes`:
-    {group: {path: bytes}}, a pattern's files added up)."""
-    unlisted, sizes = [], {}
+    {group: {path: bytes}}, a pattern's files added up; `partial`: [{group, names}] live's names read only in part)."""
+    unlisted, sizes, partial = [], {}, []
     for group, lst in lists.items():
         folder = env0_group(hw, group)
         names = listing(folder, group) if place == "env0" else live_listing(lst, group)
@@ -710,14 +722,19 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
             unlisted.append({"group": group, "names": left})
         if not measure:
             continue
-        measured = ({n: tree_bytes(folder / n) for n in names} if place == "env0" else live_bytes(lst, names))
+        if place == "env0":
+            measured = {n: tree_bytes(folder / n) for n in names}
+        else:
+            measured, unread = live_bytes(lst, names)
+            if unread:
+                partial.append({"group": group, "names": unread})
         per: dict[str, int] = {}
         for name, size in measured.items():
             item = lst.item(re.sub(r"-(wal|shm|journal)$", "", name)) or lst.item(name)
             if item:
                 per[item.path] = per.get(item.path, 0) + size
         sizes[group] = per
-    return {"unlisted": unlisted, "sizes": sizes}
+    return {"unlisted": unlisted, "sizes": sizes, **({"partial": partial} if partial else {})}
 
 
 def drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> list[dict]:
@@ -725,21 +742,30 @@ def drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> lis
     return [{**u, "place": place} for place in places for u in survey(hw, lists, place, measure=False)["unlisted"]]
 
 
-def report_drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> list[dict]:
+def report_drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES,
+                 partial: list[dict] | None = None) -> list[dict]:
     """Each place surveyed and measured, and a "copy-lists" event per place: CodeHiro's Work › Sweep and Work › Data
     show the latest of each (run by copy-list --check, the PC's helper for env0, the deploy for live). What no
-    list covers, as drift() says it."""
+    list covers, as drift() says it; what live's sizes read only in part is added to `partial`, when given."""
     found = []
     for place in places:
         s = survey(hw, lists, place)
         hw.event(task=None, env=None, step="copy-lists", phase="end", ok=True, place=place, **s)
         found += [{**u, "place": place} for u in s["unlisted"]]
+        if partial is not None:
+            partial += s.get("partial", [])
     return found
 
 
 def said_drift(found: list[dict]) -> list[str]:
     return [f"  {f['group']} in {f['place']}: {', '.join(f['names'])}" for f in found] or [
         "  nothing: every file in the data folders looked at is listed."]
+
+
+def said_partial(partial: list[dict]) -> str:
+    """The line naming what live's sizes count only in part, or "" when they count everything."""
+    return ("Live's sizes count only what Michel's account can read in: " + "; ".join(
+        f"{p['group']}: {', '.join(p['names'])}" for p in partial)) if partial else ""
 
 
 def cmd_copy_list(a, hw: ModuleType) -> None:
@@ -750,8 +776,11 @@ def cmd_copy_list(a, hw: ModuleType) -> None:
     if not a.check:
         return
     hw.say("\nNot in a copy list (copied nowhere until it is listed):")
-    for line in said_drift(report_drift(hw, lists)):
+    partial: list[dict] = []
+    for line in said_drift(report_drift(hw, lists, partial=partial)):
         hw.say(line)
+    if partial:
+        hw.say(said_partial(partial))
 
 
 # ------------------------------------------------------------------------- each environment's data source

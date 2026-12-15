@@ -553,7 +553,7 @@ def test_what_no_list_covers_is_found_in_env0_and_live_and_told_to_codehiro(tmp_
             sent.append(e)
 
     monkeypatch.setattr(data, "live_listing", lambda lst, group: ["new-uploads", "studyhiro.db"] if group == "studyhiro" else [])
-    monkeypatch.setattr(data, "live_bytes", lambda lst, names: {n: 7 for n in names})
+    monkeypatch.setattr(data, "live_bytes", lambda lst, names: ({n: 7 for n in names}, []))
     (tmp_path / "env0" / "homehiro" / "people" / "a.jpg").write_bytes(b"12345")
     found = data.report_drift(Hw, lists)
     assert found == [{"group": "homehiro", "place": "env0", "names": ["tts-cache"]},
@@ -563,6 +563,25 @@ def test_what_no_list_covers_is_found_in_env0_and_live_and_told_to_codehiro(tmp_
         ("copy-lists", "env0", [{"group": "homehiro", "names": ["tts-cache"]}]),
         ("copy-lists", "live", [{"group": "studyhiro", "names": ["new-uploads"]}])]
     assert data.said_drift([]) == ["  nothing: every file in the data folders looked at is listed."]
+
+
+def test_live_sizes_count_what_du_can_read_and_name_what_it_read_only_in_part(lists, monkeypatch):
+    """A fix: du on a folder private to the core's account (its Claude Code sessions) exited 1, and the comparison after
+    each deploy said only "Copy lists not compared with live"."""
+    asked = []
+    said = ("12\tdb/data.db\n"
+            "du: cannot read directory 'plans/claude_code/sessions': Permission denied\n"
+            "du: cannot access 'plans/codex/tmp/x': Permission denied\n"
+            "40\tplans\n")
+    monkeypatch.setattr(data, "ssh", lambda args, **_: asked.append(args) or said)
+    sizes, partial = data.live_bytes(lists["core"], ["db/data.db", "plans", "plansx"])
+    assert sizes == {"db/data.db": 12, "plans": 40} and partial == ["plans"]
+    assert asked[0][0].startswith(f"cd {lists['core'].live} && {{ du")  # a folder that is gone still fails the call
+    assert data.said_partial([{"group": "core", "names": partial}]).endswith("core: plans")
+
+    monkeypatch.setattr(data, "ssh", lambda args, **_: "du: cannot access 'db/data.db-shm': No such file or directory\n")
+    with pytest.raises(RuntimeError, match="No such file"):
+        data.live_bytes(lists["core"], ["db/data.db-shm"])
 
 
 def test_an_apps_setting_the_cores_list_already_covers_is_refused(tmp_path):

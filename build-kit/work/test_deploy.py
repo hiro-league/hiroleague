@@ -683,6 +683,23 @@ def test_the_cores_health_check_reads_the_token_from_its_data_folder_first() -> 
         "~/.local/share/hiro/workspaces/default/run/control.token")
 
 
+def test_the_copy_lists_compare_the_cores_live_workspace_where_its_token_is_read(monkeypatch) -> None:
+    """A fix: the comparison after each deploy listed ~/.local/share/hiro/workspaces/default, gone from Simone since the
+    core's data moved to <home>/data, and said only "Copy lists not compared with live"."""
+    from pathlib import Path
+
+    import copylist
+
+    asked = []
+    monkeypatch.setattr(hw.data, "ssh", lambda args, **_: asked.append(args) or "")
+    core = copylist.parse((Path(__file__).resolve().parents[2] / copylist.FILE).read_text(encoding="utf-8"),
+                          copylist.CORE)
+    hw.data.live_listing(core, copylist.CORE)
+    folder = asked[0][-1]
+    assert asked[0][:2] == ["ls", "-1A"]
+    assert tr.CORE_HEALTH_CURL.index(f"cat {folder}/run/control.token") < tr.CORE_HEALTH_CURL.index("||")
+
+
 OLD_RUN, NEW_RUN = "a" * 32, "b" * 32
 
 

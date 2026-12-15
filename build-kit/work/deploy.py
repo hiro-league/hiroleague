@@ -1190,13 +1190,16 @@ def report(out: Out, task: str, results: list[Result], started: float) -> bool:
 def live_drift(out: Out) -> None:
     """After the deploys: what live's data folders hold that no copy list covers (data.drift), said here and in a
     "copy-lists" event for Work › Sweep and Work › Data. Never a failure of the deploy: only a note."""
+    partial: list[dict] = []
     try:
-        found = hw.data.report_drift(hw, hw.data.load(hw.env_dir(0)), ("live",))
+        found = hw.data.report_drift(hw, hw.data.load(hw.env_dir(0)), ("live",), partial=partial)
     except Exception as e:  # noqa: BLE001 - a note, never the deploy's outcome (a list can't be read, ssh is down)
         out(f"Copy lists not compared with live: {e}")
         return
     out("Copy lists, live's data folders: " + ("every file is listed." if not found else "not listed (copied nowhere "
         "until it is): " + "; ".join(f"{f['group']}: {', '.join(f['names'])}" for f in found)))
+    if partial:
+        out(hw.data.said_partial(partial))
 
 
 # ---------------------------------------------------------------------------------------------- the command
