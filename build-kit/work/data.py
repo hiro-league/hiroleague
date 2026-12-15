@@ -654,10 +654,21 @@ def show(lists: Lists) -> str:
     return "\n".join(out)
 
 
+class Unreadable(RuntimeError):
+    """A live data folder Michel's account may not open: an app the core installs keeps its data to its own account and
+    the core's (CodeHiro's, /opt/hiroleague/apps/code/data)."""
+
+
 def live_listing(lst: CopyList, group: str) -> list[str]:
-    """A group's live data folder's names, as listing() gives env0's."""
+    """A group's live data folder's names, as listing() gives env0's. Unreadable when Michel's account may not open
+    it; any other failure (ssh down, a key refused) raises as it is."""
     folder = lst.live
-    names = ssh(["ls", "-1A", folder], timeout=60).split()
+    try:
+        names = ssh(["ls", "-1A", folder], timeout=60).split()
+    except RuntimeError as e:
+        if "cannot open directory" in str(e) and "Permission denied" in str(e):
+            raise Unreadable(folder) from e
+        raise
     if group == CORE:
         for sub in CORE_NESTED:
             if sub in names:
@@ -712,11 +723,20 @@ def live_bytes(lst: CopyList, names: list[str]) -> tuple[dict[str, int], list[st
 def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> dict:
     """One place's data folders (env0's or live's) against the copy lists: what no list covers (`unlisted`, copied
     nowhere until it is listed: [{group, names}]) and, when measured, each listed item's size there (`sizes`:
-    {group: {path: bytes}}, a pattern's files added up; `partial`: [{group, names}] live's names read only in part)."""
-    unlisted, sizes, partial = [], {}, []
+    {group: {path: bytes}}, a pattern's files added up; `partial`: [{group, names}] live's names read only in part;
+    `unread`: [group] whose live folder Michel's account may not open, compared nowhere)."""
+    unlisted, sizes, partial, unread = [], {}, [], []
     for group, lst in lists.items():
         folder = env0_group(hw, group)
-        names = listing(folder, group) if place == "env0" else live_listing(lst, group)
+        if place == "env0":
+            names = listing(folder, group)
+        else:
+            # A fix: one app's folder closed to Michel's account (CodeHiro's) left every group "not compared"
+            try:
+                names = live_listing(lst, group)
+            except Unreadable:
+                unread.append(group)
+                continue
         left = copylist.unlisted(lst, names)
         if left:
             unlisted.append({"group": group, "names": left})
@@ -725,16 +745,17 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
         if place == "env0":
             measured = {n: tree_bytes(folder / n) for n in names}
         else:
-            measured, unread = live_bytes(lst, names)
-            if unread:
-                partial.append({"group": group, "names": unread})
+            measured, in_part = live_bytes(lst, names)
+            if in_part:
+                partial.append({"group": group, "names": in_part})
         per: dict[str, int] = {}
         for name, size in measured.items():
             item = lst.item(re.sub(r"-(wal|shm|journal)$", "", name)) or lst.item(name)
             if item:
                 per[item.path] = per.get(item.path, 0) + size
         sizes[group] = per
-    return {"unlisted": unlisted, "sizes": sizes, **({"partial": partial} if partial else {})}
+    return {"unlisted": unlisted, "sizes": sizes, **({"partial": partial} if partial else {}),
+            **({"unread": unread} if unread else {})}
 
 
 def drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> list[dict]:
@@ -743,17 +764,19 @@ def drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> lis
 
 
 def report_drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES,
-                 partial: list[dict] | None = None) -> list[dict]:
+                 limits: dict | None = None) -> list[dict]:
     """Each place surveyed and measured, and a "copy-lists" event per place: CodeHiro's Work › Sweep and Work › Data
     show the latest of each (run by copy-list --check, the PC's helper for env0, the deploy for live). What no
-    list covers, as drift() says it; what live's sizes read only in part is added to `partial`, when given."""
+    list covers, as drift() says it; what live's survey could read only in part (`partial`) or not at all (`unread`)
+    is added to `limits`, when given."""
     found = []
     for place in places:
         s = survey(hw, lists, place)
         hw.event(task=None, env=None, step="copy-lists", phase="end", ok=True, place=place, **s)
         found += [{**u, "place": place} for u in s["unlisted"]]
-        if partial is not None:
-            partial += s.get("partial", [])
+        if limits is not None:
+            for key in ("partial", "unread"):
+                limits.setdefault(key, []).extend(s.get(key, []))
     return found
 
 
@@ -762,10 +785,15 @@ def said_drift(found: list[dict]) -> list[str]:
         "  nothing: every file in the data folders looked at is listed."]
 
 
-def said_partial(partial: list[dict]) -> str:
-    """The line naming what live's sizes count only in part, or "" when they count everything."""
-    return ("Live's sizes count only what Michel's account can read in: " + "; ".join(
-        f"{p['group']}: {', '.join(p['names'])}" for p in partial)) if partial else ""
+def said_limits(limits: dict) -> list[str]:
+    """The lines naming what live's survey couldn't read: whole folders, then sizes counted in part."""
+    lines = []
+    if limits.get("unread"):
+        lines.append("Not compared, as Michel's account can't open their live folder: " + ", ".join(limits["unread"]))
+    if limits.get("partial"):
+        lines.append("Live's sizes count only what Michel's account can read in: " + "; ".join(
+            f"{p['group']}: {', '.join(p['names'])}" for p in limits["partial"]))
+    return lines
 
 
 def cmd_copy_list(a, hw: ModuleType) -> None:
@@ -776,11 +804,11 @@ def cmd_copy_list(a, hw: ModuleType) -> None:
     if not a.check:
         return
     hw.say("\nNot in a copy list (copied nowhere until it is listed):")
-    partial: list[dict] = []
-    for line in said_drift(report_drift(hw, lists, partial=partial)):
+    limits: dict = {}
+    for line in said_drift(report_drift(hw, lists, limits=limits)):
         hw.say(line)
-    if partial:
-        hw.say(said_partial(partial))
+    for line in said_limits(limits):
+        hw.say(line)
 
 
 # ------------------------------------------------------------------------- each environment's data source

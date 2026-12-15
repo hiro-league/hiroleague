@@ -577,11 +577,50 @@ def test_live_sizes_count_what_du_can_read_and_name_what_it_read_only_in_part(li
     sizes, partial = data.live_bytes(lists["core"], ["db/data.db", "plans", "plansx"])
     assert sizes == {"db/data.db": 12, "plans": 40} and partial == ["plans"]
     assert asked[0][0].startswith(f"cd {lists['core'].live} && {{ du")  # a folder that is gone still fails the call
-    assert data.said_partial([{"group": "core", "names": partial}]).endswith("core: plans")
+    assert data.said_limits({"partial": [{"group": "core", "names": partial}]})[0].endswith("core: plans")
 
     monkeypatch.setattr(data, "ssh", lambda args, **_: "du: cannot access 'db/data.db-shm': No such file or directory\n")
     with pytest.raises(RuntimeError, match="No such file"):
         data.live_bytes(lists["core"], ["db/data.db-shm"])
+
+
+def test_a_live_folder_michels_account_cant_open_is_skipped_named_and_the_rest_compared(tmp_path, lists, monkeypatch):
+    """A fix: CodeHiro's data is its own account's and the core's, and the deploy's comparison said "not compared" for
+    every group. Now that group alone is skipped, and named."""
+    sent = []
+
+    class Hw:
+        @staticmethod
+        def data_dir(env):
+            return tmp_path / "env0"
+
+        @staticmethod
+        def app_data(env, a):
+            return tmp_path / "env0" / a.repo
+
+        @staticmethod
+        def event(**e):
+            sent.append(e)
+
+    def ssh(args, **_):
+        if args[-1] == lists["studyhiro"].live:
+            raise RuntimeError(f"ssh simone ls -1A {args[-1]} failed: ls: cannot open directory '{args[-1]}': "
+                               "Permission denied")
+        return "new-uploads\n" if args[-1] == lists["homehiro"].live else ""
+
+    monkeypatch.setattr(data, "ssh", ssh)
+    monkeypatch.setattr(data, "live_bytes", lambda lst, names: ({}, []))
+    limits: dict = {}
+    found = data.report_drift(Hw, lists, ("live",), limits=limits)
+    assert found == [{"group": "homehiro", "place": "live", "names": ["new-uploads"]}]
+    assert limits["unread"] == ["studyhiro"] and sent[0]["unread"] == ["studyhiro"]
+    assert data.said_limits(limits) == ["Not compared, as Michel's account can't open their live folder: studyhiro"]
+
+    # ssh itself refused is no folder closed to Michel: the whole comparison still fails
+    monkeypatch.setattr(data, "ssh", lambda args, **_: (_ for _ in ()).throw(
+        RuntimeError("ssh simone ls -1A x failed: michelhabib@simone: Permission denied (publickey).")))
+    with pytest.raises(RuntimeError, match="publickey"):
+        data.report_drift(Hw, lists, ("live",))
 
 
 def test_an_apps_setting_the_cores_list_already_covers_is_refused(tmp_path):
