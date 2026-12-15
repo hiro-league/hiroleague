@@ -1,9 +1,10 @@
 """Hiro's face as a picture, for WhatsApp (Hiro Row 1 - Body, phase 8).
 
 The face is never drawn a second time here: the recorder opens the same face the admin's chat page shows, alone on
-the admin's bare page (``/face-bare``), in Chromium with no screen, through Playwright (the core's optional extra
-``face``). The face runs no clock of its own there: the recorder steps it by hand, so a picture is the same whatever
-the machine's speed, and the same seed gives the same picture (the design's clock rule).
+the admin's bare page (``/face-bare``), in Chromium with no screen, through Playwright, a package every
+install of the core carries (its browser is downloaded once on the server). The face runs no clock of its own there:
+the recorder steps it by hand, so a picture is the same whatever the machine's speed, and the same seed gives the same
+picture (the design's clock rule).
 
 A picture is the feeling at its pose: set at the face's start, stepped until the pose has settled, taken before the
 first blink. The screen glows full, as when Hiro speaks.
@@ -41,7 +42,7 @@ _POSE_JS = """([feeling, strength, steps, dt]) => {
 
 
 class FaceUnavailable(Exception):
-    """The face can't be drawn on this machine: Playwright or its browser isn't installed. Expected: its words say
+    """The face can't be drawn on this machine: Playwright's browser isn't installed. Expected: its words say
     what is missing."""
 
 
@@ -64,11 +65,9 @@ def picture_steps() -> int:
 async def picture(page: str, feeling: str, strength: float, *, seed: int = 1, size: int = PICTURE_PX) -> bytes:
     """A JPEG of Hiro's face showing ``feeling`` at ``strength`` (0 to 1), ``size`` pixels square, from the face's page
     at ``page``. Raises :class:`FaceUnavailable` or :class:`FaceFailed`."""
-    try:
-        from playwright.async_api import Error as PlaywrightError
-        from playwright.async_api import async_playwright
-    except ImportError as exc:
-        raise FaceUnavailable("Hiro's face needs Playwright, the core's optional extra 'face'") from exc
+    # Imported here: only the face needs it, and the core's start shouldn't wait for it.
+    from playwright.async_api import Error as PlaywrightError
+    from playwright.async_api import async_playwright
 
     started = time.monotonic()
     address = f"{page}?{urlencode({'renderer': 'WebGL', 'background': BACKGROUND, 'seed': seed})}"
