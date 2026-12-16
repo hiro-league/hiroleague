@@ -1,0 +1,46 @@
+{
+  "_about": "Hiro's expressions as data: a pose for each feeling. Distances are in dots from the screen's centre (y up). A value a pose leaves out is neutral's (lidArch, the bend of the eye's top edge; mouthGap, how open the mouth is: 0 when neutral has none). The face blends from neutral towards a pose by the feeling's strength.",
+  "neutral": {
+    "eyeX": 10.4, "eyeY": 1.6, "eyeW": 5.4, "eyeH": 5.0, "eyeRound": 2.4,
+    "lidTop": 0.0, "lidTilt": 0.0, "lidArch": 0.0, "squint": 0.0,
+    "mouthY": -9.2, "mouthW": 4.6, "mouthCurve": 1.4, "mouthThick": 2.2, "mouthTaper": 0.35,
+    "colour": "#FFB01E", "glow": 1.0,
+    "headPitch": 0.0, "headRoll": 0.0, "bounce": 0.0, "breathRate": 1.0
+  },
+  "happy": {
+    "eyeX": 10.6, "eyeY": 2.2, "eyeW": 5.8, "eyeH": 5.2, "eyeRound": 2.8,
+    "lidTop": 0.0, "lidTilt": 0.0, "lidArch": 0.0, "squint": 0.62,
+    "mouthY": -8.6, "mouthW": 6.4, "mouthCurve": 3.8, "mouthThick": 3.2, "mouthTaper": 0.45,
+    "colour": "#FFC52A", "glow": 1.3,
+    "headPitch": 2.5, "headRoll": -1.5, "bounce": 1.0, "breathRate": 1.25
+  },
+  "concerned": {
+    "eyeX": 9.8, "eyeY": 1.0, "eyeW": 5.0, "eyeH": 4.6, "eyeRound": 2.2,
+    "lidTop": 0.18, "lidTilt": 0.42, "lidArch": 0.0, "squint": 0.0,
+    "mouthY": -9.8, "mouthW": 3.6, "mouthCurve": -1.6, "mouthThick": 1.9, "mouthTaper": 0.3,
+    "colour": "#FF8A1C", "glow": 0.82,
+    "headPitch": -3.0, "headRoll": 4.0, "bounce": 0.0, "breathRate": 0.8
+  },
+  "_test": "surprised, sad and curious are test poses (Hiro Row 1 - Body); the mind names only neutral, happy and concerned.",
+  "surprised": {
+    "eyeX": 10.4, "eyeY": 2.6, "eyeW": 5.8, "eyeH": 7.0, "eyeRound": 2.9,
+    "lidTop": 0.0, "lidTilt": -0.15, "lidArch": 0.0, "squint": 0.0,
+    "mouthY": -9.6, "mouthW": 2.4, "mouthCurve": 0.1, "mouthThick": 4.2, "mouthTaper": 0.0, "mouthGap": 1.0,
+    "colour": "#FFE04A", "glow": 1.4,
+    "headPitch": 4.0, "headRoll": 0.0, "bounce": 0.3, "breathRate": 1.5
+  },
+  "sad": {
+    "eyeX": 10.2, "eyeY": 0.2, "eyeW": 5.2, "eyeH": 3.8, "eyeRound": 2.0,
+    "lidTop": 0.34, "lidTilt": 0.75, "lidArch": 0.0, "squint": 0.0,
+    "mouthY": -10.4, "mouthW": 4.2, "mouthCurve": -2.8, "mouthThick": 1.7, "mouthTaper": 0.4,
+    "colour": "#5AA7FF", "glow": 0.7,
+    "headPitch": -7.0, "headRoll": 2.5, "bounce": 0.0, "breathRate": 0.6
+  },
+  "curious": {
+    "eyeX": 10.0, "eyeY": 2.0, "eyeW": 5.0, "eyeH": 6.0, "eyeRound": 2.6,
+    "lidTop": 0.06, "lidTilt": -0.35, "lidArch": 0.0, "squint": 0.2,
+    "mouthY": -9.4, "mouthW": 2.8, "mouthCurve": 0.5, "mouthThick": 2.4, "mouthTaper": 0.6,
+    "colour": "#6EF0C4", "glow": 1.15,
+    "headPitch": 1.5, "headRoll": 9.0, "bounce": 0.0, "breathRate": 1.1
+  }
+}
