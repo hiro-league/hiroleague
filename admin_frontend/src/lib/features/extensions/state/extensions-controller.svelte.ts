@@ -13,6 +13,7 @@ import {
   type ExtensionRow
 } from '$lib/api/extensions';
 import { Action } from '$kit/state/action.svelte';
+import { toClipboard } from '$kit/ui/copy';
 import { Draft } from '$kit/state/draft.svelte';
 import { KeyedAction } from '$kit/state/keyed-action.svelte';
 import { Resource } from '$kit/state/resource.svelte';
@@ -148,7 +149,7 @@ export function createExtensionsController(notify: Notify) {
   async function copyPairing() {
     if (!pairing) return;
     try {
-      await navigator.clipboard.writeText(`${pairing.address}\n${pairing.code}`);
+      await toClipboard(`${pairing.address}\n${pairing.code}`);
       if (copiedTimer) window.clearTimeout(copiedTimer);
       copied = true;
       copiedTimer = window.setTimeout(clearCopyFeedback, 1800);

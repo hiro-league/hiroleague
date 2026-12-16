@@ -114,6 +114,9 @@ dependencies = [
     # Announces the names the core serves (home.hiro.local...) on the LAN on Windows and Mac, inside the core (the
     # front door, docs/site-names-design.md). Linux announces with avahi-publish, the system's own way.
     "zeroconf>=0.154.0 ; sys_platform != 'linux'",
+    # Hiro's face in WhatsApp: drives the admin's own face in a browser with no screen (services/face). Every install
+    # carries it; its browser is downloaded once on the server (`playwright install --only-shell chromium`).
+    "playwright==1.66.0",
 ]
 
 [project.urls]

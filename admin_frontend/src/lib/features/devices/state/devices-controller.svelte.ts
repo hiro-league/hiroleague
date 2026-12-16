@@ -1,4 +1,5 @@
 import { errorMessage } from '$kit/api/client';
+import { toClipboard } from '$kit/ui/copy';
 import { Action } from '$kit/state/action.svelte';
 import {
   generateDevicePairingCode,
@@ -66,7 +67,7 @@ export function createDevicesController(notify: Notify) {
   async function copyPairingPayload() {
     if (!pairing) return;
     try {
-      await navigator.clipboard.writeText(pairing.qr_payload);
+      await toClipboard(pairing.qr_payload);
       if (copiedTimer) window.clearTimeout(copiedTimer);
       copied = true;
       copiedTimer = window.setTimeout(clearCopyFeedback, 1800);

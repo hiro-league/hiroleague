@@ -4,6 +4,7 @@
 	// model asked, detail level, time, tokens, cost). Nothing here knows a kind: the asker labels its parts, and
 	// shape.ts reads any schema and reply.
 	import { LOGS } from '$hiro-app/logs';
+	import { toClipboard } from '$kit/ui/copy';
 	import Notice from '$kit/ui/notice.svelte';
 	import { resolve } from '$app/paths';
 	import { Button } from '$kit/components/ui/button/index.js';
@@ -27,7 +28,7 @@
 
 	const copy = async () => {
 		if (!r) return;
-		await navigator.clipboard.writeText(r.prompt);
+		await toClipboard(r.prompt);
 		copied = true;
 		setTimeout(() => (copied = false), 1500);
 	};

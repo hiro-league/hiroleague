@@ -96,8 +96,11 @@ export async function webGpuOffered() {
  * Mounts the face in `host` (it fills it and follows its size).
  * `renderer` is the one asked for, 'WebGPU' or 'WebGL': WebGPU falls back to WebGL where the browser has none.
  * The face's `renderer` says which one it got.
+ * `stepped` (the WhatsApp recorder, phase 8): the face runs no clock of its own; each `step(seconds)` moves it by
+ * exactly that much and draws one frame, so a recording is the same whatever the machine's speed (the design's clock
+ * rule).
  */
-export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
+export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, stepped = false }) {
   const s = TUNING;
   const rendererName = chosen === 'WebGL' || !(await webGpuOffered()) ? 'WebGL' : 'WebGPU';
 
@@ -363,10 +366,17 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     }
   }
 
-  renderer.setAnimationLoop(frame);
+  // Stepped, the face's time is only what step() hands it.
+  let steppedMs = 0;
+  if (!stepped) renderer.setAnimationLoop(frame);
 
   return {
     renderer: rendererName,
+    /** Stepped only: moves the face's clock by `seconds` and draws one frame. */
+    step(seconds) {
+      steppedMs += seconds * 1000;
+      frame(steppedMs);
+    },
     setExpression(name, strength, holdSeconds) {
       const before = face.feeling;
       face.setExpression(name, strength, holdSeconds);
@@ -465,7 +475,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1 }) {
     },
     /** Stops drawing while nobody sees it (a hidden card); its time doesn't run meanwhile. */
     setPaused(paused) {
-      if (!running === paused) return;
+      if (stepped || !running === paused) return;
       running = !paused;
       last = -1;
       renderer.setAnimationLoop(paused ? null : frame);

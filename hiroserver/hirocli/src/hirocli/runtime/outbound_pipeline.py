@@ -49,6 +49,7 @@ from ..domain.reply_delivery import DeliveryRow
 from ..domain.expression import EXPRESSION_KEY
 from ..domain.said import SAID_KEY
 from .comm_log import LOG_OUT, comm_extras, comm_kind, comm_peer_label
+from .face_on_whatsapp import FaceOnWhatsApp
 from .outbound_sink import NOT_CONNECTED, REFUSED, TAKEN, UNSURE
 
 if TYPE_CHECKING:
@@ -141,6 +142,8 @@ class OutboundPipeline:
         self._sink = sink
         self._lines: dict[str, _Line] = {}
         self._new_line = asyncio.Event()
+        # Hiro's face after a WhatsApp message that carries a strong feeling (Hiro Row 1 - Body, phase 8)
+        self._face = FaceOnWhatsApp(ctx, self._call_whatsapp)
 
     def _line(self, channel: str) -> _Line:
         """The channel's send line; its first frame makes it, and ``run`` starts its sender."""
@@ -214,14 +217,17 @@ class OutboundPipeline:
         single sender for every channel let a stuck WhatsApp hold every reply, tick and reminder for up to its send
         limit (Ground B, phase 6)."""
         started: set[str] = set()
-        async with asyncio.TaskGroup() as senders:
-            while True:
-                for line in list(self._lines.values()):
-                    if line.channel not in started:
-                        started.add(line.channel)
-                        senders.create_task(self._send_line(line), name=f"send-line-{line.channel}")
-                await self._new_line.wait()
-                self._new_line.clear()
+        try:
+            async with asyncio.TaskGroup() as senders:
+                while True:
+                    for line in list(self._lines.values()):
+                        if line.channel not in started:
+                            started.add(line.channel)
+                            senders.create_task(self._send_line(line), name=f"send-line-{line.channel}")
+                    await self._new_line.wait()
+                    self._new_line.clear()
+        finally:
+            await self._face.stop()
 
     async def _send_line(self, line: _Line) -> None:
         """Drain one channel's line in order. One message that fails is logged and the next goes on: a failed send
@@ -396,6 +402,13 @@ class OutboundPipeline:
         outcomes = [await self._sink.hand_over(row.channel, frame) for frame in frames]
         state = _what_came_of(outcomes)
         if state == reply_delivery.SENT:
+            from .whatsapp_for_extensions import WHATSAPP_CHANNEL
+
+            if row.channel == WHATSAPP_CHANNEL:
+                # A reply goes to the chat it answers, which its frame names (the plugin's own reply target)
+                chat = msg.routing.recipient_id or str(msg.routing.metadata.get("wa_chat_jid") or "")
+                if chat:
+                    self._face.after_sent(chat, row.expression, row.external_id)
             return await self._went(row)
         if state == reply_delivery.WAITING and not frames:
             log.info(f"{LOG_OUT} Waits — no device of the person is connected", **comm_extras(msg))
@@ -441,6 +454,7 @@ class OutboundPipeline:
             return Handed(state)
         handed = await self._call_whatsapp(row.to, row.words, row.external_id, media)
         if handed.state == reply_delivery.SENT:
+            self._face.after_sent(row.to, row.expression, row.external_id)
             return Handed(await self._went(row))
         return Handed(await self._not_now(row, handed.state), handed.error, handed.reason)
 
