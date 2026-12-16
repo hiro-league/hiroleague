@@ -152,6 +152,7 @@ def profile_payer(prefs: Any, profile_kind: str, profile_id: str | None, use: st
         "voice": prefs.voice.profiles,
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
+        "decision": prefs.decision.profiles,
         "image": prefs.image_profiles,
     }[profile_kind]
     profile = profiles.get(pid)
@@ -191,6 +192,7 @@ def _live_profile(workspace_path: Path, payer: Payer) -> tuple[Any, float]:
         "voice": prefs.voice.profiles,
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
+        "decision": prefs.decision.profiles,
         "image": prefs.image_profiles,
     }.get(payer.profile_kind, {})
     profile = profiles.get(payer.profile_id)

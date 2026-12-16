@@ -455,6 +455,28 @@ export type Device = string | null;
  * USD a day; its calls stop until midnight once it is spent
  */
 export type DailyLimitUSD4 = number;
+export type Name3 = string;
+export type Model5 = string;
+/**
+ * USD a day; its calls stop until midnight once it is spent
+ */
+export type DailyLimitUSD5 = number;
+/**
+ * mind: Hiro names its feeling while it writes. model: a decision model picks it from what Hiro wrote.
+ */
+export type HowTheFeelingIsPicked = "mind" | "model";
+/**
+ * The decision model that picks the feeling when a decision model picks it.
+ */
+export type DecisionProfile1 = string | null;
+/**
+ * Past it, the message goes without a feeling.
+ */
+export type TimeLimitSeconds = number;
+/**
+ * A feeling picked less likely than this is left out, and the face stays at rest.
+ */
+export type LowestProbabilityKept = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -478,6 +500,8 @@ export interface WorkspacePreferences {
   voice: VoicePreferences;
   embedding: EmbeddingPreferences;
   rerank: RerankPreferences;
+  decision: DecisionPreferences;
+  feelings: FeelingsPreferences;
 }
 /**
  * Which catalog models to use when the workspace has credentials for them, and the AI profiles
@@ -935,4 +959,30 @@ export interface RerankProfile {
 }
 export interface Uses3 {
   [k: string]: string | null;
+}
+/**
+ * ``prefs.decision``: the decision profiles.
+ */
+export interface DecisionPreferences {
+  profiles: Profiles4;
+}
+export interface Profiles4 {
+  [k: string]: DecisionProfile;
+}
+/**
+ * One decision profile (module notes).
+ */
+export interface DecisionProfile {
+  label: Name3;
+  model: Model5;
+  max_cost_day: DailyLimitUSD5;
+}
+/**
+ * The way Hiro's feeling is picked, and the decision model's profile and limits.
+ */
+export interface FeelingsPreferences {
+  way: HowTheFeelingIsPicked;
+  profile: DecisionProfile1;
+  time_limit_s: TimeLimitSeconds;
+  min_probability: LowestProbabilityKept;
 }

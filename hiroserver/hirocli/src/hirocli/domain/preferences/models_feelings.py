@@ -1,0 +1,61 @@
+"""How Hiro's feeling is picked (``prefs.feelings``, Hiro Row 1 - Body, phase 5).
+
+Two ways, the owner's choice, so both can be run on real conversations (Michel's call: extra fields can make a reply
+lose focus):
+
+- ``mind``: the mind names the feeling while it writes, in a field beside its words (``domain/expression.py``).
+- ``model``: the mind writes plain words, and a decision model picks the feeling from the finished words
+  (``services/feelings/picker.py``), through a decision profile (``models_decision.py``).
+
+Either way a feeling is attached only to words the character wrote, and only while its feelings are on
+(``Character.emotions_enabled``). A pick that is late, fails or is unsure leaves the message with no feeling; the
+message is never held for it.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .defaults import pref_field
+
+FeelingWay = Literal["mind", "model"]
+WAY_MIND: FeelingWay = "mind"
+WAY_MODEL: FeelingWay = "model"
+
+
+class FeelingsPreferences(BaseModel):
+    """The way Hiro's feeling is picked, and the decision model's profile and limits."""
+
+    way: FeelingWay = Field(
+        default=WAY_MIND,
+        title="How the feeling is picked",
+        description="mind: Hiro names its feeling while it writes. model: a decision model picks it from what Hiro "
+                    "wrote.",
+    )
+    profile: str | None = pref_field(
+        decision_profile_ref=True,
+        default=None,
+        title="Decision profile",
+        description="The decision model that picks the feeling when a decision model picks it.",
+    )
+    # A first guess from the trial (Dec 16, 2026): OpenAI's picks took 0.37 s at the median, 2.4 s at the slowest
+    time_limit_s: float = Field(
+        default=3.0,
+        ge=0.5,
+        le=30.0,
+        title="Time limit (seconds)",
+        description="Past it, the message goes without a feeling.",
+    )
+    # A first guess from the trial: picks against the wrong context were 10% to 16% likely, fitting ones 30% and up
+    min_probability: float = Field(
+        default=0.2,
+        ge=0.0,
+        le=1.0,
+        title="Lowest probability kept",
+        description="A feeling picked less likely than this is left out, and the face stays at rest.",
+    )
+
+
+__all__ = ["FeelingWay", "FeelingsPreferences", "WAY_MIND", "WAY_MODEL"]

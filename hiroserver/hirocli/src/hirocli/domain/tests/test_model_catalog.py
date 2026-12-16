@@ -210,15 +210,18 @@ def test_hidden_provider_excluded_from_listings_but_resolvable(tmp_path: Path) -
 
 
 def test_bundled_hidden_providers_do_not_list() -> None:
-    """jan / cloudflare are hidden in the bundled catalog (lm_studio un-hidden for Phase 7a)."""
+    """jan is hidden in the bundled catalog (lm_studio un-hidden for Phase 7a; cloudflare listed for its decision
+    models, Hiro Row 1 - Body phase 5)."""
     cat = get_model_catalog()
-    hidden_ids = {"jan", "cloudflare"}
+    hidden_ids = {"jan"}
     listed = {p.id for p in cat.list_providers()}
     assert listed.isdisjoint(hidden_ids)
     assert all(m.provider_id not in hidden_ids for m in cat.list_models())
     for pid in hidden_ids:
         assert cat.get_provider(pid) is not None
-    # cloudflare's image model still resolves for existing image profiles / pricing
+    # Cloudflare lists: its decision models are picked for the feeling picker, its image model resolves as before
+    assert "cloudflare" in listed
+    assert cat.get_model("cloudflare:clef-flash") is not None
     assert cat.get_model("cloudflare:flux-1-schnell") is not None
     # Phase 7a: LM Studio lists again, so AI profiles can point at the models it reports.
     assert "lm_studio" in listed

@@ -42,7 +42,9 @@
       "reply_id": "reply-<uuid>",
       "request_voice_reply": false,
       "knowledge_sources": [],
-      "expression": null
+      "expression": null,
+      "written": true,
+      "user_text": "hello from audio"
     }
   },
   {

@@ -394,6 +394,54 @@
         "preferred_answering_language"
       ]
     },
+    "DecisionPreferences": {
+      "description": "``prefs.decision``: the decision profiles.",
+      "properties": {
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionProfile"
+          },
+          "preferencesSaveSkip": true,
+          "title": "Profiles",
+          "type": "object"
+        }
+      },
+      "title": "DecisionPreferences",
+      "type": "object",
+      "required": [
+        "profiles"
+      ]
+    },
+    "DecisionProfile": {
+      "description": "One decision profile (module notes).",
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 3,
+          "title": "Model",
+          "type": "string"
+        },
+        "max_cost_day": {
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "model",
+        "max_cost_day"
+      ],
+      "title": "DecisionProfile",
+      "type": "object"
+    },
     "EmbeddingPreferences": {
       "description": "``prefs.embedding``: the embedding profiles and which profile each extension's embedding use asks with.",
       "properties": {
@@ -475,6 +523,59 @@
       "type": "object",
       "required": [
         "off"
+      ]
+    },
+    "FeelingsPreferences": {
+      "description": "The way Hiro's feeling is picked, and the decision model's profile and limits.",
+      "properties": {
+        "way": {
+          "default": "mind",
+          "description": "mind: Hiro names its feeling while it writes. model: a decision model picks it from what Hiro wrote.",
+          "enum": [
+            "mind",
+            "model"
+          ],
+          "title": "How the feeling is picked",
+          "type": "string"
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "decision_profile_ref": true,
+          "default": null,
+          "description": "The decision model that picks the feeling when a decision model picks it.",
+          "title": "Decision profile"
+        },
+        "time_limit_s": {
+          "default": 3.0,
+          "description": "Past it, the message goes without a feeling.",
+          "maximum": 30.0,
+          "minimum": 0.5,
+          "title": "Time limit (seconds)",
+          "type": "number"
+        },
+        "min_probability": {
+          "default": 0.2,
+          "description": "A feeling picked less likely than this is left out, and the face stays at rest.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Lowest probability kept",
+          "type": "number"
+        }
+      },
+      "title": "FeelingsPreferences",
+      "type": "object",
+      "required": [
+        "way",
+        "profile",
+        "time_limit_s",
+        "min_probability"
       ]
     },
     "GraphPreferences": {
@@ -2165,6 +2266,12 @@
     },
     "rerank": {
       "$ref": "#/$defs/RerankPreferences"
+    },
+    "decision": {
+      "$ref": "#/$defs/DecisionPreferences"
+    },
+    "feelings": {
+      "$ref": "#/$defs/FeelingsPreferences"
     }
   },
   "title": "WorkspacePreferences",
@@ -2187,6 +2294,8 @@
     "ai",
     "voice",
     "embedding",
-    "rerank"
+    "rerank",
+    "decision",
+    "feelings"
   ]
 }

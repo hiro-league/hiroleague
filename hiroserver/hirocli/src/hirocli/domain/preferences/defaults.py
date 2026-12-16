@@ -29,7 +29,7 @@ from ..prompts import load_prompt
 # hand-writing the dict — a new model-id field can't silently forget its ``model_kind``. Any other
 # keyword (default, title, description, ge, le, max_length, default_factory, …) is forwarded straight
 # to ``Field``. Output is identical to the inline dict (schema gen copies keys in a fixed order).
-ModelKind = Literal["chat", "stt", "tts", "rerank", "embedding"]
+ModelKind = Literal["chat", "stt", "tts", "rerank", "embedding", "decision"]
 
 
 def pref_field(
@@ -44,6 +44,7 @@ def pref_field(
     voice_profile_ref: bool = False,
     embedding_profile_ref: bool = False,
     rerank_profile_ref: bool = False,
+    decision_profile_ref: bool = False,
     **field_kwargs: Any,
 ) -> Any:
     """``Field(...)`` for a preference with the admin-UI ``json_schema_extra`` metadata named.
@@ -51,7 +52,8 @@ def pref_field(
     Phase 7b step 5 (tuning profiles → AI profiles): ``ai_profile_ref=True`` marks a field whose value
     is an ``ai.profiles`` id (one of Hiro's jobs, see ``jobs.JOB_PRESETS``) and ``voice_profile_ref=True``
     one whose value is a ``voice.profiles`` id; ``embedding_profile_ref`` / ``rerank_profile_ref`` one whose
-    value is an ``embedding.profiles`` / ``rerank.profiles`` id (Hiro's searching uses). The root validator finds them by the marker
+    value is an ``embedding.profiles`` / ``rerank.profiles`` id (Hiro's searching uses), and ``decision_profile_ref``
+    one whose value is a ``decision.profiles`` id (the feeling picker). The root validator finds them by the marker
     (``iter_profile_refs``) and checks the profile exists, and the markers ARE copied into the admin
     field map (``preferences_schema._META_KEYS``) so the admin renders a profile picker for them.
     """
@@ -76,10 +78,14 @@ def pref_field(
         extra["embedding_profile_ref"] = True
     if rerank_profile_ref:
         extra["rerank_profile_ref"] = True
+    if decision_profile_ref:
+        extra["decision_profile_ref"] = True
     return Field(json_schema_extra=extra, **field_kwargs)
 
 
-ProfileRefMarker = Literal["ai_profile_ref", "voice_profile_ref", "embedding_profile_ref", "rerank_profile_ref"]
+ProfileRefMarker = Literal[
+    "ai_profile_ref", "voice_profile_ref", "embedding_profile_ref", "rerank_profile_ref", "decision_profile_ref"
+]
 
 
 def iter_profile_refs(
@@ -179,6 +185,7 @@ PROFILE_CALL_KINDS: dict[str, tuple[str, ...]] = {
     "voice": ("speech",),
     "embedding": ("embedding",),
     "rerank": ("rerank",),
+    "decision": ("decision",),
     "image": ("image",),
     "listen": ("transcription",),
 }

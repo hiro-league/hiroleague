@@ -605,7 +605,9 @@ class GraphEventSubscriber:
         expression = payload.get("expression") if isinstance(payload.get("expression"), dict) else None
         spoken = await speak(self._ctx, Saying(kind=REPLY.name, words=reply_text, sending_id=reply_id,
                                                conversation_id=chat_channel_id or None, answers=inbound,
-                                               details=details, expression=expression), emit)
+                                               details=details, expression=expression,
+                                               by_character=bool(payload.get("written")),
+                                               answers_text=str(payload.get("user_text") or "")), emit)
         log.info(f"{LOG_OUT} reply — {comm_peer_label(inbound, self._ctx)}",
                  **comm_extras(inbound, in_reply_to=inbound.routing.id))
         if spoken.row_id is None:

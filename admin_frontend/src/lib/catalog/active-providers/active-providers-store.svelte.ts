@@ -78,6 +78,7 @@ export function createActiveProvidersStore(notify: Notify = () => {}) {
     if (provider.has_stt) kinds.push('stt');
     if (provider.has_embedding) kinds.push('embedding');
     if (provider.has_rerank) kinds.push('rerank');
+    if (provider.has_decision) kinds.push('decision');
     if (provider.has_image_gen) kinds.push('image');
     return kinds.length ? kinds.join(', ') : '-';
   }
@@ -251,6 +252,9 @@ export function createActiveProvidersStore(notify: Notify = () => {}) {
     },
     get rerankActiveProviderIds(): Set<string> {
       return activeProviderIdsFor((row) => row.has_rerank);
+    },
+    get decisionActiveProviderIds(): Set<string> {
+      return activeProviderIdsFor((row) => row.has_decision);
     },
     get addableProviders(): AddableProviderRow[] {
       return addableProviders;

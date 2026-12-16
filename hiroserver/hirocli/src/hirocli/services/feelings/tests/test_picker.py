@@ -1,0 +1,116 @@
+"""The feeling picker (Hiro Row 1 - Body, phase 5): a decision model picks Hiro's feeling from words Hiro wrote.
+
+It asks with the mind's own list of feelings; a reply is read with the person's message, a message Hiro starts alone;
+a feeling less likely than the owner's floor is left out; a late, failed or refused pick leaves the message with no
+feeling and says why in one line.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hirocli.domain.expression import FEELINGS
+from hirocli.domain.preferences import WorkspacePreferences
+from hirocli.services.ai_ask.decisions import HIRO, PERSON, Answer, Choice, Decided, DecisionError
+from hirocli.services.ai_ask.gate import GateLimitReached
+from hirocli.services.feelings import picker
+from hirocli.services.feelings.picker import ask_for, expression_from, pick_feeling
+
+
+def _prefs(**feelings: Any) -> WorkspacePreferences:
+    return WorkspacePreferences.model_validate({
+        "decision": {"profiles": {"picker": {"label": "Feeling picker", "model": "openai:gpt-6-luna"}}},
+        "feelings": {"way": "model", "profile": "picker", **feelings},
+    })
+
+
+def _answers(feeling: str = "happy", probability: float = 0.6, score: float | None = 3.0) -> dict[str, Answer]:
+    return {"feeling": Answer("feeling", choice=feeling, probabilities={feeling: probability}),
+            "strength": Answer("strength", score=score)}
+
+
+def test_a_reply_is_read_with_the_persons_message_and_the_minds_own_feelings() -> None:
+    ask = ask_for("Well done!", "I passed!", person="Joe")
+    assert [who for who, _ in ask.turns][1:] == [PERSON, HIRO]
+    assert "the person's message it answers" in ask.turns[0][1]
+    choice = ask.questions[0]
+    assert isinstance(choice, Choice) and dict(choice.options) == FEELINGS  # one list, never a second
+    assert ask.speakers[PERSON] == "Joe"
+
+
+def test_a_message_hiro_starts_is_read_alone() -> None:
+    ask = ask_for("Time for your vitamins!")
+    assert [who for who, _ in ask.turns][1:] == [HIRO]
+    assert "answers" not in ask.turns[0][1] and "context" not in ask.questions[0].instructions
+
+
+def test_the_feeling_and_its_strength_from_the_answers() -> None:
+    expression, why = expression_from(_answers("happy", 0.6, 3.0), 0.2)
+    assert expression == {"feeling": "happy", "strength": 0.75, "by": "model", "probability": 0.6} and why == ""
+
+
+def test_a_feeling_under_the_floor_is_left_out_with_its_reason() -> None:
+    expression, why = expression_from(_answers("annoyed", 0.1), 0.2)
+    assert expression is None and "annoyed was only 10% likely" in why
+
+
+def test_a_refused_feeling_or_a_name_not_in_the_list_gives_none() -> None:
+    assert expression_from({"feeling": Answer("feeling", refused=True)}, 0.2)[0] is None
+    assert expression_from(_answers("giddy", 0.9), 0.2)[0] is None
+
+
+def test_a_strength_the_model_didnt_give_is_full_strength() -> None:
+    expression, _ = expression_from(_answers("sad", 0.5, None), 0.2)
+    assert expression is not None and expression["strength"] == 1.0
+
+
+def _decide(result: Any) -> Any:
+    async def decide(workspace_path: Path, model_id: str, payer: Any, ask: Any, *, timeout_s: float) -> Decided:
+        if isinstance(result, BaseException):
+            raise result
+        if result == "slow":
+            await asyncio.sleep(5)
+        return Decided(_answers(), 900, 370)
+    return decide
+
+
+def test_a_pick_goes_through_the_feelings_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, Any]] = []
+
+    async def decide(workspace_path: Path, model_id: str, payer: Any, ask: Any, *, timeout_s: float) -> Decided:
+        seen.append((model_id, payer))
+        return Decided(_answers(), 900, 370)
+
+    monkeypatch.setattr(picker, "decide", decide)
+    expression = asyncio.run(pick_feeling(tmp_path, _prefs(), "Well done!", answers="I passed!"))
+    assert expression is not None and expression["feeling"] == "happy" and expression["by"] == "model"
+    model_id, payer = seen[0]
+    assert model_id == "openai:gpt-6-luna"
+    assert (payer.use, payer.profile_kind, payer.profile_id) == ("feelings", "decision", "picker")
+
+
+@pytest.mark.parametrize("result, line", [
+    ("slow", "no answer within 0.5 s"),
+    (GateLimitReached("The AI limit is used — Feeling picker: its $1 for today is used"), "limit is used"),
+    (DecisionError("google:gemini-decision-2 gave no answer: 400"), None),
+])
+def test_a_late_failed_or_limited_pick_gives_no_feeling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                        caplog: pytest.LogCaptureFixture, result: Any,
+                                                        line: str | None) -> None:
+    monkeypatch.setattr(picker, "decide", _decide(result))
+    caplog.set_level(logging.INFO, logger="FEELINGS")
+    assert asyncio.run(pick_feeling(tmp_path, _prefs(time_limit_s=0.5), "Well done!")) is None
+    if line:
+        assert any(line in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_no_decision_profile_gives_no_feeling_and_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="FEELINGS")
+    prefs = WorkspacePreferences.model_validate({"feelings": {"way": "model"}})
+    assert asyncio.run(pick_feeling(tmp_path, prefs, "Well done!")) is None
+    assert any("no decision profile is set" in r.getMessage() for r in caplog.records)

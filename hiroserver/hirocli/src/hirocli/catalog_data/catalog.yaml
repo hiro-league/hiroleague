@@ -23,7 +23,8 @@ providers:
       chat: openai:gpt-6.1-sol
       stt: openai:gpt-transcribe
       embedding: openai:text-embedding-3-small
-    metadata_updated_at: "2026-11-06"
+      decision: openai:gpt-6-luna
+    metadata_updated_at: "2026-12-16"
 
   - id: google
     display_name: Google (Gemini)
@@ -35,6 +36,7 @@ providers:
       stt: google:gemini-3.8-flash
       tts: google:gemini-3.8-flash-tts
       embedding: google:gemini-embedding-001
+      decision: google:gemini-decision-2
     # Gemini speech generation — PrebuiltVoiceConfig.voice_name (aistudio.google.com/docs/speech-generation).
     # Same 30 prebuilt voices on the 3.8 TTS models.
     tts_voices:
@@ -187,20 +189,50 @@ providers:
         details_url: https://docs.cohere.com/docs/rate-limits
     metadata_updated_at: "2026-05-30"
 
-  # Image-generation cloud provider (Workers AI REST). Needs TWO credentials: the API token
-  # (secret → keyring) and the account id (non-secret, part of the REST URL → providers.json).
+  # Workers AI REST: decision models (the feeling picker) and image generation. Needs TWO credentials: the API
+  # token (secret → keyring) and the account id (non-secret, part of the REST URL → providers.json).
   - id: cloudflare
     display_name: Cloudflare (Workers AI)
     hosting: cloud
-    hidden: true
     credential_env_keys: [CLOUDFLARE_API_TOKEN]
     requires_account_id: true
     account_env_keys: [CLOUDFLARE_ACCOUNT_ID]
     docs_url: https://developers.cloudflare.com/workers-ai/
     recommended_models:
       image_gen: cloudflare:flux-1-schnell
-    metadata_updated_at: "2026-06-10"
+      decision: cloudflare:clef-flash
+    free_offers:
+      - label: Free daily
+        summary: 10,000 Neurons a day free on every account (about 2.9M Clef-flash input tokens)
+        updated_at: "2026-12-16"
+        details: |
+          Workers AI gives every account, free or paid, 10,000 Neurons a day at no charge, reset at 00:00 UTC.
+          Clef-flash costs 3,455 Neurons per million input tokens, so the free allowance covers about 2.9M input
+          tokens a day; Clef and Clef 2 cost 21,818 Neurons per million.
+        details_url: https://developers.cloudflare.com/workers-ai/platform/pricing/
+    metadata_updated_at: "2026-12-16"
     notes: REST endpoint embeds the account id — both token and account id are required.
+
+  # Decision models from many makers through one key (openrouter.ai/docs/guides/features/decisions).
+  - id: openrouter
+    display_name: OpenRouter
+    hosting: cloud
+    credential_env_keys: [OPENROUTER_API_KEY]
+    docs_url: https://openrouter.ai/docs/guides/features/decisions
+    default_base_url: https://openrouter.ai/api/v1
+    tool_calling: false
+    recommended_models:
+      decision: openrouter:perplexity/pplx-decider-v1.3:free
+    free_offers:
+      - label: Free models
+        summary: "Models marked (free): 20 a minute, 50 a day, 1,000 a day after buying $10 of credits"
+        updated_at: "2026-12-16"
+        details: |
+          OpenRouter serves some decision models at no charge (their ids end in ":free"). Free models are held to
+          20 requests a minute and 50 a day, or 1,000 a day once the account has bought at least $10 of credits.
+        details_url: https://openrouter.ai/docs/api/reference/limits
+    metadata_updated_at: "2026-12-16"
+    notes: Decision models only here. The free models' limits are per account.
 
 models:
   # --- OpenAI cloud (developers.openai.com/api/docs/models; checked 2026-11-06) ---
@@ -270,6 +302,9 @@ models:
     display_name: GPT-6 Luna
     released_at: "2026-09-22"
     model_kind: chat
+    # Also OpenAI's one decision model (POST /v1/decisions; developers.openai.com/api/docs/guides/decisions):
+    # input tokens at the price below, output not charged.
+    extra_kinds: [decision]
     model_class: fast
     context_window: 1050000
     modalities: [text, image_in]
@@ -687,6 +722,27 @@ models:
     tags: [open_weights]
     notes: 27B dense, about 18 GB; 256K context. Verify VRAM before raising num_ctx toward the full window.
 
+  # Decision models on a home server (Ollama v0.35+: POST /v1/systemone; docs.ollama.com/capabilities/decision). Free,
+  # and nothing leaves the house. Pull them first (ollama pull clef-flash).
+  - id: ollama:clef-flash
+    provider_id: ollama
+    display_name: Clef-flash (local)
+    model_kind: decision
+    context_window: 24576
+    modalities: [text]
+    features: []
+    tags: [open_weights]
+    notes: Cloudflare's open 9B Clef-flash on your own Ollama.
+
+  - id: ollama:nimble
+    provider_id: ollama
+    display_name: Nimble (local)
+    model_kind: decision
+    modalities: [text]
+    features: []
+    tags: [open_weights]
+    notes: Ollama's small decision model (the one its docs pull first).
+
   - id: ollama:nomic-embed-text
     provider_id: ollama
     display_name: nomic-embed-text
@@ -810,3 +866,399 @@ models:
       per_step: 0.00011
       pricing_updated_at: "2026-06-10"
       pricing_source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+  # --- Decision models (Hiro Row 1 - Body, phase 5): a choice or a score with a probability for every option, never
+  # text. None charges for output. Checked 2026-12-16 against each maker's docs and OpenRouter's list
+  # (GET /api/v1/models?output_modalities=decisions). OpenRouter's rows are the general-purpose models no key the core
+  # has reaches otherwise (Google's, Cloudflare's and OpenAI's go direct). ---
+  - id: google:gemini-decision-2
+    provider_id: google
+    display_name: Gemini Decision 2
+    released_at: "2026-12-15"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "Google's Decisions API model (v1beta/decisions), successor of Decision 1. Free tier on AI Studio, where prompts are used to improve Google's products; output not charged."
+    pricing:
+      input_per_1m_tokens: 0.10
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://aistudio.google.com/docs/pricing
+
+  - id: google:gemini-decision-1
+    provider_id: google
+    display_name: Gemini Decision 1
+    released_at: "2026-11-11"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "The first Gemini Decisions API model; Google gives 150 to 250 ms end to end. Free tier on AI Studio as Decision 2."
+    pricing:
+      input_per_1m_tokens: 0.10
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://aistudio.google.com/docs/pricing
+
+  - id: cloudflare:clef-flash
+    provider_id: cloudflare
+    display_name: Clef-flash
+    released_at: "2026-11-20"
+    model_kind: decision
+    context_window: 24576
+    modalities: [text]
+    features: []
+    notes: "Fast 9B member of the open Clef family (@cf/cloudflare/clef-flash); 38.8 ms median in Cloudflare's run. Inside the free 10,000 Neurons a day."
+    pricing:
+      input_per_1m_tokens: 0.038
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+  - id: cloudflare:clef
+    provider_id: cloudflare
+    display_name: Clef
+    released_at: "2026-11-20"
+    model_kind: decision
+    context_window: 65536
+    modalities: [text]
+    features: []
+    notes: "Open 27B multimodal decision model (@cf/cloudflare/clef)."
+    pricing:
+      input_per_1m_tokens: 0.24
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+  - id: cloudflare:clef-2
+    provider_id: cloudflare
+    display_name: Clef 2
+    released_at: "2026-12-08"
+    model_kind: decision
+    context_window: 65536
+    modalities: [text]
+    features: []
+    notes: "Cloudflare's strongest Clef (@cf/cloudflare/clef-2); up to 64 questions a request."
+    pricing:
+      input_per_1m_tokens: 0.24
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+  - id: cloudflare:clef-omni
+    provider_id: cloudflare
+    display_name: Clef Omni
+    released_at: "2026-12-08"
+    model_kind: decision
+    context_window: 64000
+    modalities: [text]
+    features: []
+    notes: "Mixture-of-experts Clef (30B, 3B active; @cf/cloudflare/clef-omni)."
+    pricing:
+      input_per_1m_tokens: 0.15
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://developers.cloudflare.com/workers-ai/platform/pricing/
+
+  - id: openrouter:nvidia/nemotron-3.5-decision-8b:free
+    provider_id: openrouter
+    display_name: Nemotron 3.5 Decision 8B (free)
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 131072
+    modalities: [text]
+    features: []
+    notes: "NVIDIA's open 8B decision model. Free on OpenRouter, within its free models' daily limit."
+    pricing:
+      input_per_1m_tokens: 0.0
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:nvidia/nemotron-3.5-decision-8b
+    provider_id: openrouter
+    display_name: Nemotron 3.5 Decision 8B
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 131072
+    modalities: [text]
+    features: []
+    notes: "NVIDIA's open 8B decision model; NVIDIA says it is multilingual."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:perplexity/pplx-decider-v1.3:free
+    provider_id: openrouter
+    display_name: Perplexity Decider V1.3 (free)
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "Perplexity's decision model. Free on OpenRouter, within its free models' daily limit."
+    pricing:
+      input_per_1m_tokens: 0.0
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:perplexity/pplx-decider-flash-v1.3:free
+    provider_id: openrouter
+    display_name: Perplexity Decider Flash V1.3 (free)
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "The smaller Perplexity Decider. Free on OpenRouter, within its free models' daily limit."
+    pricing:
+      input_per_1m_tokens: 0.0
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:liquid/d1.3
+    provider_id: openrouter
+    display_name: Liquid d1.3
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 65536
+    modalities: [text]
+    features: []
+    notes: "Liquid AI's fast, low-cost omnimodal decision model."
+    pricing:
+      input_per_1m_tokens: 0.02
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:liquid/d1.3-ultra
+    provider_id: openrouter
+    display_name: Liquid d1.3-ultra
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 65536
+    modalities: [text]
+    features: []
+    notes: "Liquid AI's most capable decision model."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:typesafe/jev-1.14
+    provider_id: openrouter
+    display_name: TypeSafe Jev 1.14
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "TypeSafe's structured decision model (System One)."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:microsoft/microsoft-decision-1.1
+    provider_id: openrouter
+    display_name: Microsoft Decision 1.1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 32768
+    modalities: [text]
+    features: []
+    notes: "Microsoft's fast decision model, with calibrated probabilities."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:upstage/solar-decide
+    provider_id: openrouter
+    display_name: Upstage Solar Decide
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 524288
+    modalities: [text]
+    features: []
+    notes: "Upstage's decision model on Solar Mini 4."
+    pricing:
+      input_per_1m_tokens: 0.05
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:upstage/solar-decide-flash
+    provider_id: openrouter
+    display_name: Upstage Solar Decide Flash
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 524288
+    modalities: [text]
+    features: []
+    notes: "The low-latency Solar Decide."
+    pricing:
+      input_per_1m_tokens: 0.05
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:heygen/heygen-decision-1
+    provider_id: openrouter
+    display_name: HeyGen Decision 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "HeyGen's multimodal decision model for complex judgments."
+    pricing:
+      input_per_1m_tokens: 0.14
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:heygen/heygen-decision-1-turbo
+    provider_id: openrouter
+    display_name: HeyGen Decision 1 Turbo
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "The faster, cheaper HeyGen Decision 1."
+    pricing:
+      input_per_1m_tokens: 0.09
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:baseten/joey-1
+    provider_id: openrouter
+    display_name: Base Labs Joey 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 16384
+    modalities: [text]
+    features: []
+    notes: "2B decision model (Qwen3.5-2B)."
+    pricing:
+      input_per_1m_tokens: 0.01
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:baseten/elephant-1
+    provider_id: openrouter
+    display_name: Base Labs Elephant 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 16384
+    modalities: [text]
+    features: []
+    notes: "9B decision model (Qwen3.5-9B)."
+    pricing:
+      input_per_1m_tokens: 0.035
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:baseten/groundhog-1
+    provider_id: openrouter
+    display_name: Base Labs Groundhog 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 131072
+    modalities: [text]
+    features: []
+    notes: "Mixture-of-experts decision model (Gemma 4 26B A4B)."
+    pricing:
+      input_per_1m_tokens: 0.035
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:baseten/bison-1
+    provider_id: openrouter
+    display_name: Base Labs Bison 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 135168
+    modalities: [text]
+    features: []
+    notes: "31B decision model (Gemma 4 31B)."
+    pricing:
+      input_per_1m_tokens: 0.10
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:baseten/mammoth-1
+    provider_id: openrouter
+    display_name: Base Labs Mammoth 1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 16384
+    modalities: [text]
+    features: []
+    notes: "27B decision model (Qwen3.5-27B)."
+    pricing:
+      input_per_1m_tokens: 0.10
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:morph/reflex
+    provider_id: openrouter
+    display_name: Morph Reflex
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 65536
+    modalities: [text]
+    features: []
+    notes: "Morph's decision model; the state is cached across requests."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:nace-ai/drex-max-v2
+    provider_id: openrouter
+    display_name: Nace.AI Drex Max v2
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 262144
+    modalities: [text]
+    features: []
+    notes: "27B decision model; up to 16 questions a request."
+    pricing:
+      input_per_1m_tokens: 0.06
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:respan/span-02
+    provider_id: openrouter
+    display_name: Respan Span-02
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 131072
+    modalities: [text]
+    features: []
+    notes: "Open-weight decision model."
+    pricing:
+      input_per_1m_tokens: 0.01
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:scaledown/classify-1
+    provider_id: openrouter
+    display_name: ScaleDown Classify-1
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 1000000
+    modalities: [text]
+    features: []
+    notes: "Scores text against choice, yes/no and scale questions."
+    pricing:
+      input_per_1m_tokens: 0.04
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions
+
+  - id: openrouter:jaredpalmer/kev-4b
+    provider_id: openrouter
+    display_name: Kev 4B
+    released_at: "2026-12-16"
+    model_kind: decision
+    context_window: 8192
+    modalities: [text]
+    features: []
+    notes: "Small open-weight decision model (Qwen3.5-4B)."
+    pricing:
+      input_per_1m_tokens: 0.042
+      pricing_updated_at: "2026-12-16"
+      pricing_source: https://openrouter.ai/models?output_modalities=decisions

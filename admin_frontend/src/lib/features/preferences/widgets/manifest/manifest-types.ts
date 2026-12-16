@@ -79,9 +79,15 @@ export type PrefFieldSpec =
   /** Phase 7b step 5: Hiro's own voice → a voice profile (a `voice_profile_ref` field). */
   | { kind: 'voiceProfile'; path: PreferencePath }
   /** One of Hiro's searches → an embedding or a reranker profile (an `embedding_profile_ref` /
-   *  `rerank_profile_ref` field). An embedder's pick locks once its data is indexed: `lockedPath` is the
-   *  backend-computed `*_locked` flag (embedders are dimension-bound). */
-  | { kind: 'searchProfile'; path: PreferencePath; profileKind: 'embedding' | 'rerank'; lockedPath?: PreferencePath }
+   *  `rerank_profile_ref` field), or the feeling picker → a decision profile (`decision_profile_ref`). An
+   *  embedder's pick locks once its data is indexed: `lockedPath` is the backend-computed `*_locked` flag
+   *  (embedders are dimension-bound). */
+  | {
+      kind: 'searchProfile';
+      path: PreferencePath;
+      profileKind: 'embedding' | 'rerank' | 'decision';
+      lockedPath?: PreferencePath;
+    }
   /** Responsive field grid (the 2-col default; `cols: 3` for dense numeric rows). */
   | { kind: 'grid'; cols?: 2 | 3; fields: PrefFieldSpec[] }
   /** A single stacked column (`grid gap-3`) — one grid cell holding several children. */

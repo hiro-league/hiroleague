@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The editor of an embedding or a reranker profile, shaped like the voice profile editor with fewer fields: Name;
+   * The editor of an embedding, a reranker or a decision profile, shaped like the voice profile editor with fewer fields: Name;
    * the Model (the settings' provider → model picker, over the catalog's embedding or rerank models and the local
    * ones, with a local model's download under it); and for a local reranker where it runs. An embedder whose data is
    * indexed keeps its model (the server refuses the change too). Saved through the preferences API.
@@ -29,8 +29,35 @@
   }: { open?: boolean; kind: RetrievalKind; profile: RetrievalProfile | null; copyOf?: RetrievalProfile | null } = $props();
 
   const uid = $props.id();
+  const WORDS = {
+    embedding: {
+      new: 'New embedding profile',
+      placeholder: 'e.g. Memory embedder',
+      label: 'Embedding model',
+      hint: 'Turns text into vectors. Cloud models need the provider’s key; local models must be downloaded first.',
+      noProviders: 'No embedding providers in catalog.',
+      noModels: 'No embedding models for this provider.'
+    },
+    reranker: {
+      new: 'New reranker profile',
+      placeholder: 'e.g. Memory reranker',
+      label: 'Reranking model',
+      hint: 'Orders search results by relevance. Cloud models need the provider’s key; local models must be downloaded first.',
+      noProviders: 'No reranker providers.',
+      noModels: 'No reranker models for this provider.'
+    },
+    decision: {
+      new: 'New decision profile',
+      placeholder: 'e.g. Feeling picker',
+      label: 'Decision model',
+      hint: 'Answers with a probability for every option. Cloud models need the provider’s key; a home server’s must be pulled there first.',
+      noProviders: 'No decision providers.',
+      noModels: 'No decision models for this provider.'
+    }
+  } as const;
+  const w = $derived(WORDS[kind]);
   const blank = (): RetrievalFields => ({
-    label: kind === 'embedding' ? 'New embedding profile' : 'New reranker profile',
+    label: WORDS[kind].new,
     model: '',
     device: null,
     max_cost_day: DAILY_LIMIT_DEFAULT
@@ -67,7 +94,7 @@
   <Dialog.Content class="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2">
-        {profile ? `Edit ${d.label || 'Untitled'}` : kind === 'embedding' ? 'New embedding profile' : 'New reranker profile'}
+        {profile ? `Edit ${d.label || 'Untitled'}` : w.new}
         {#if !profile}<Badge variant="outline">New</Badge>{:else if dirty}<Badge variant="outline">Unsaved</Badge>{/if}
       </Dialog.Title>
       <Dialog.Description>
@@ -76,33 +103,39 @@
     </Dialog.Header>
 
     <div class="grid content-start gap-4">
-      <Field label="Name" for="{uid}-name"><Input id="{uid}-name" bind:value={d.label} maxlength={80} placeholder={kind === 'embedding' ? 'e.g. Memory embedder' : 'e.g. Memory reranker'} /></Field>
+      <Field label="Name" for="{uid}-name"><Input id="{uid}-name" bind:value={d.label} maxlength={80} placeholder={w.placeholder} /></Field>
 
       <Section title="Model">
         <!-- The same provider → model picker as the other model settings, over the catalog's models of this kind
              and the local ones. -->
         <SingleModelPicker
           embedded
-          label={kind === 'embedding' ? 'Embedding model' : 'Reranking model'}
-          hint={kind === 'embedding'
-            ? 'Turns text into vectors. Cloud models need the provider’s key; local models must be downloaded first.'
-            : 'Orders search results by relevance. Cloud models need the provider’s key; local models must be downloaded first.'}
+          label={w.label}
+          hint={w.hint}
           selectedId={d.model || null}
-          catalogModels={kind === 'embedding' ? ctrl.catalog.embeddingOptions : ctrl.catalog.rerankPickerOptions}
+          catalogModels={kind === 'embedding'
+            ? ctrl.catalog.embeddingOptions
+            : kind === 'reranker'
+              ? ctrl.catalog.rerankPickerOptions
+              : ctrl.catalog.decisionOptions}
           catalogLoaded={ctrl.catalog.loaded}
           catalogAllProviders={ctrl.catalog.catalogAllProviders}
           workspaceActiveProvidersResolved={ctrl.catalog.activeProvidersStore.resolved}
           workspaceActiveProviderIds={kind === 'embedding'
             ? ctrl.catalog.activeProvidersStore.embeddingActiveProviderIds
-            : ctrl.catalog.activeProvidersStore.rerankActiveProviderIds}
+            : kind === 'reranker'
+              ? ctrl.catalog.activeProvidersStore.rerankActiveProviderIds
+              : ctrl.catalog.activeProvidersStore.decisionActiveProviderIds}
           busy={!!lock || saving.busy}
-          emptyProviders={kind === 'embedding' ? 'No embedding providers in catalog.' : 'No reranker providers.'}
-          emptyModelsForProvider={kind === 'embedding' ? 'No embedding models for this provider.' : 'No reranker models for this provider.'}
+          emptyProviders={w.noProviders}
+          emptyModelsForProvider={w.noModels}
           emptyText="No model picked yet."
           clearTitle="Clear the model"
           onSelect={(id) => (d.model = id ?? '')}
         />
-        <PrefModelDownload ctrl={ctrl.downloads} kind={kind === 'embedding' ? 'embedder' : 'reranker'} modelId={d.model} />
+        {#if kind !== 'decision'}
+          <PrefModelDownload ctrl={ctrl.downloads} kind={kind === 'embedding' ? 'embedder' : 'reranker'} modelId={d.model} />
+        {/if}
         {#if lock}
           <p class="flex items-start gap-1.5 text-sm text-muted-foreground"><Lock size={14} class="mt-0.5 shrink-0" /> {lock}</p>
         {/if}

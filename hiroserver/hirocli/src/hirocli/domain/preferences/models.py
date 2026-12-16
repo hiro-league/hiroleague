@@ -62,6 +62,8 @@ from .models_knowledge import (
     KnowledgeRetrievalPreferences,
     KnowledgeRewritePreferences,
 )
+from .models_decision import DecisionPreferences, DecisionProfile
+from .models_feelings import FeelingsPreferences
 from .models_llm import LLMPreferences
 from .models_search import (
     LOCAL_EMBEDDER_PREFIX,
@@ -102,6 +104,10 @@ __all__ = [
     "RERANK_DEVICES",
     "RerankPreferences",
     "RerankProfile",
+    # Decision profiles, and how Hiro's feeling is picked
+    "DecisionPreferences",
+    "DecisionProfile",
+    "FeelingsPreferences",
     "SEARCH_PROFILE_ID",
     # LLM
     "LLMPreferences",
@@ -218,6 +224,9 @@ class WorkspacePreferences(BaseModel):
     # Catalog's Profiles tab edits them). Hiro's own four searching uses are fields in graph and knowledge.
     embedding: EmbeddingPreferences = Field(default_factory=EmbeddingPreferences)
     rerank: RerankPreferences = Field(default_factory=RerankPreferences)
+    # Decision profiles (the Catalog's Profiles tab edits them), and how Hiro's feeling is picked (Hiro Row 1 - Body).
+    decision: DecisionPreferences = Field(default_factory=DecisionPreferences)
+    feelings: FeelingsPreferences = Field(default_factory=FeelingsPreferences)
 
     @model_validator(mode="before")
     @classmethod
@@ -281,6 +290,9 @@ class WorkspacePreferences(BaseModel):
         for path, profile_id in iter_profile_refs(self, "rerank_profile_ref"):
             if profile_id is not None and profile_id not in self.rerank.profiles:
                 raise ValueError(f"{path} points at an unknown reranker profile {profile_id!r}")
+        for path, profile_id in iter_profile_refs(self, "decision_profile_ref"):
+            if profile_id is not None and profile_id not in self.decision.profiles:
+                raise ValueError(f"{path} points at an unknown decision profile {profile_id!r}")
         return self
 
     @model_validator(mode="after")

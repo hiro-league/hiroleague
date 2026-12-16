@@ -1,6 +1,6 @@
 /**
  * Model catalog for the preferences page — split out of the controller (Tier-2.2). Owns the picker
- * option lists (chat / stt / tts / embedding / rerank), the provider list, the active-providers
+ * option lists (chat / stt / tts / embedding / rerank / decision), the provider list, the active-providers
  * store, and catalog reload. The controller composes this and re-exposes it.
  *
  * The embedding/rerank picker options merge cloud catalog models with local-source models; the live
@@ -33,6 +33,8 @@ export function createModelCatalog(notify: Notify) {
   let embeddingLocalOptions = $state<CatalogModelRow[]>([]);
   let rerankCatalogOptions = $state<CatalogModelRow[]>([]);
   let rerankLocalOptions = $state<CatalogModelRow[]>([]);
+  // Decision models (the feeling picker's): the catalog's cloud and home-server rows
+  let decisionOptions = $state<CatalogModelRow[]>([]);
   let catalogAllProviders = $state<CatalogProviderRow[]>([]);
   let reloadBusy = $state(false);
   // Pickers flag a saved id as "no longer available" only once the lists are in — before that an
@@ -58,6 +60,7 @@ export function createModelCatalog(notify: Notify) {
       ttsPayload,
       embeddingPayload,
       rerankPayload,
+      decisionPayload,
       providersPayload,
       embeddingLocal,
       rerankLocal
@@ -67,6 +70,7 @@ export function createModelCatalog(notify: Notify) {
       listCatalogModels({ model_kind: 'tts' }),
       listCatalogModels({ model_kind: 'embedding' }),
       listCatalogModels({ model_kind: 'rerank' }),
+      listCatalogModels({ model_kind: 'decision' }),
       listCatalogProviders(),
       listLocalCatalogModels('embedding'),
       listLocalCatalogModels('rerank')
@@ -78,6 +82,7 @@ export function createModelCatalog(notify: Notify) {
     embeddingLocalOptions = embeddingLocal;
     rerankCatalogOptions = rerankPayload.models;
     rerankLocalOptions = rerankLocal;
+    decisionOptions = decisionPayload.models;
     catalogAllProviders = providersPayload;
     loaded = true;
     await activeProvidersStore.load({ silent: true });
@@ -95,6 +100,7 @@ export function createModelCatalog(notify: Notify) {
       embeddingLocalOptions = await listLocalCatalogModels('embedding');
       rerankCatalogOptions = result.modelsByKind.rerank ?? [];
       rerankLocalOptions = await listLocalCatalogModels('rerank');
+      decisionOptions = result.modelsByKind.decision ?? [];
       catalogAllProviders = result.providers;
       await activeProvidersStore.load({ silent: true });
       notify('success', catalogReloadSuccessMessage(result.reload));
@@ -124,6 +130,9 @@ export function createModelCatalog(notify: Notify) {
     },
     get rerankPickerOptions() {
       return rerankPickerOptions;
+    },
+    get decisionOptions() {
+      return decisionOptions;
     },
     get catalogAllProviders() {
       return catalogAllProviders;

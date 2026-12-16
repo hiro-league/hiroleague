@@ -244,6 +244,9 @@ export function createPreferencesController(notify: Notify) {
     get rerankPickerOptions() {
       return catalog.rerankPickerOptions;
     },
+    get decisionOptions() {
+      return catalog.decisionOptions;
+    },
     get localRerankers() {
       return downloads.localRerankers;
     },

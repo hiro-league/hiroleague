@@ -40,7 +40,7 @@ from ...domain.db import db_path, ensure_db
 log = Logger.get("AI.USAGE")
 
 HIRO_SOURCE = "hiro"
-KINDS = ("question", "speech", "transcription", "image", "embedding", "rerank")
+KINDS = ("question", "speech", "transcription", "image", "embedding", "rerank", "decision")
 BILLINGS = ("api", "plan", "local")
 RESULTS = ("ok", "fell back", "failed")
 

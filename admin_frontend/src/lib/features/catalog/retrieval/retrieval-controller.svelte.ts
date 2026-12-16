@@ -1,12 +1,14 @@
 /**
- * Catalog → Profiles: embedding and reranker profiles, and the uses that point at them (preferences `embedding.*` and
- * `rerank.*`, Eval becomes its own app, step 2).
+ * Catalog → Profiles: embedding, reranker and decision profiles, and the uses that point at them (preferences
+ * `embedding.*`, `rerank.*` and `decision.*`, Eval becomes its own app, step 2; decision models, Hiro Row 1 - Body).
  *
  * - Profiles are kept in preferences (`embedding.profiles`, `rerank.profiles`) and written through the preferences API,
  *   like voice profiles. A reranker profile also holds where a local model runs (`device`).
  * - Hiro's own four searches are preference fields that each pick one profile (`graph.embedder_profile`,
  *   `knowledge.embedder_profile`, `graph.reranker.profile`, `knowledge.retrieval.reranker.profile`); the extensions'
  *   uses are `embedding.uses` / `rerank.uses["<extension>:<use>"]`, declared by each extension (`/api/search/uses`).
+ * - A decision profile is a decision model and its daily limit; Hiro's one decision use is picking its feeling
+ *   (`feelings.profile`), and no extension declares one yet.
  * - An embedder whose data is indexed is locked (`*.embedder_profile_locked`): its pick, and the model of the profile
  *   it picked, can't change (the server refuses it too). The model picker is the settings' own, over the catalog's
  *   embedding or rerank models and the local ones (with their downloads).
@@ -19,7 +21,7 @@ import { createLocalModelDownloads } from '$lib/features/preferences/state/local
 import { createModelCatalog } from '$lib/features/preferences/state/model-catalog.svelte';
 import { voiceProfileId } from '$lib/features/catalog/voice/voice-controller.svelte';
 
-export type RetrievalKind = 'embedding' | 'reranker';
+export type RetrievalKind = 'embedding' | 'reranker' | 'decision';
 
 /** What a profile holds (the preferences shape). */
 // max_cost_day: USD a day; past it its calls are refused until midnight. Every profile has one (null while typed).
@@ -45,7 +47,7 @@ export type RetrievalUse = {
 
 export type RetrievalModel = { id: string; name: string; provider: string; local: boolean; dims?: number };
 
-export const SECTION = { embedding: 'embedding', reranker: 'rerank' } as const;
+export const SECTION = { embedding: 'embedding', reranker: 'rerank', decision: 'decision' } as const;
 export const HIRO = 'Hiro';
 
 export class RetrievalController {
@@ -135,6 +137,18 @@ export class RetrievalController {
         path: 'knowledge.retrieval.reranker.profile',
         profileId: p.knowledge.retrieval.reranker.profile ?? null,
         note: p.knowledge.retrieval.reranker.enabled ? undefined : 'Reranking is off in Settings → Knowledge.'
+      },
+      {
+        key: 'hiro:feelings',
+        source: HIRO,
+        kind: 'decision',
+        label: "Picking Hiro's feeling",
+        path: 'feelings.profile',
+        profileId: p.feelings.profile ?? null,
+        note:
+          p.feelings.way === 'model'
+            ? undefined
+            : "Asked only when a decision model picks the feeling (Settings → General → Hiro's face)."
       }
     ];
     const extensions = this.groups.flatMap((g) => [
@@ -177,7 +191,12 @@ export class RetrievalController {
 
   /** A model's name, provider and where it runs, from the catalog's lists (local embedders also give their size). */
   model(kind: RetrievalKind, modelId: string): RetrievalModel | undefined {
-    const rows = kind === 'embedding' ? this.catalog.embeddingOptions : this.catalog.rerankPickerOptions;
+    const rows =
+      kind === 'embedding'
+        ? this.catalog.embeddingOptions
+        : kind === 'reranker'
+          ? this.catalog.rerankPickerOptions
+          : this.catalog.decisionOptions;
     const row = rows.find((m) => m.id === modelId);
     if (!row) return undefined;
     const provider = this.catalog.catalogAllProviders.find((x) => x.id === row.provider_id);
@@ -193,6 +212,7 @@ export class RetrievalController {
     const pid = id ?? voiceProfileId(fields.label, taken);
     // Every profile has a daily limit (the editor refuses an empty one)
     const max_cost_day = fields.max_cost_day;
+    // A decision profile, as an embedder, has no device: its model runs at the provider or on a home server
     const payload: RetrievalFields =
       kind === 'reranker'
         ? { label: fields.label, model: fields.model, device: fields.device || null, max_cost_day }
@@ -210,13 +230,19 @@ export class RetrievalController {
         .filter((p) => p.id !== id)
         .map(({ id: pid, kind: _k, ...fields }) => [pid, fields])
     );
-    const uses = Object.fromEntries(
-      Object.entries(this.prefs?.[section]?.uses ?? {}).map(([key, pid]) => [key, pid === id ? null : pid])
-    );
     const hiro = Object.fromEntries(
       this.uses.filter((u) => u.path && u.kind === kind && u.profileId === id).map((u) => [u.path as string, null])
     );
-    await patchPreferences({ ...hiro, [`${section}.uses`]: uses, [`${section}.profiles`]: rest });
+    // Decision profiles have no extensions' uses (only Hiro's feeling picker points at one)
+    const extensions =
+      section === 'decision'
+        ? {}
+        : {
+            [`${section}.uses`]: Object.fromEntries(
+              Object.entries(this.prefs?.[section]?.uses ?? {}).map(([key, pid]) => [key, pid === id ? null : pid])
+            )
+          };
+    await patchPreferences({ ...hiro, ...extensions, [`${section}.profiles`]: rest });
     await this.load();
   };
 

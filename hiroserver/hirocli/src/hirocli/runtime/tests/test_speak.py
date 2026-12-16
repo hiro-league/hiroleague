@@ -23,6 +23,7 @@ from hirocli.domain.data_store import chat_user_id
 from hirocli.domain.message_store import list_messages, persist_inbound
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences.models_chat import ChatPreferences
+from hirocli.domain.preferences.models_feelings import FeelingsPreferences
 from hirocli.domain.expression import EXPRESSION_KEY
 from hirocli.domain.said import SAID_KEY
 from hirocli.runtime import speak as speak_module
@@ -80,7 +81,8 @@ def _child(workspace: Path) -> tuple[str, int]:
 def _ctx(workspace: Path, channels: FakeChannels | None = None) -> SimpleNamespace:
     channels = channels or FakeChannels()
     ctx = SimpleNamespace(workspace_path=workspace, running_work=RunningWork(), agent_manager=FakeAgent(), extension_manager=channels,
-                          preferences=SimpleNamespace(current=SimpleNamespace(chat=ChatPreferences())),
+                          preferences=SimpleNamespace(current=SimpleNamespace(chat=ChatPreferences(),
+                                                                         feelings=FeelingsPreferences())),
                           device_targeting=SimpleNamespace(for_conversation=lambda conversation: ["phone-1"]))
     ctx.send_lines = OutboundPipeline(ctx, channels)  # type: ignore[arg-type]
     return ctx
@@ -439,3 +441,78 @@ def test_a_message_hiro_starts_with_a_strong_feeling_is_followed_on_whatsapp_by_
     asyncio.run(started_then_faced())
     assert [(c["to"], c.get("text"), "image_b64" in c) for c in channels.calls] == [
         (CHILD, "How are you feeling?", False), (CHILD, "", True)]
+
+
+# --- Hiro Row 1 - Body, phase 5: the second way, a decision model picks the feeling from what the character wrote ---
+
+PICKED = {"feeling": "happy", "strength": 0.75, "by": "model", "probability": 0.6}
+
+
+class PickerAgent(FakeAgent):
+    """A character whose feelings are on (or off), found for any conversation."""
+
+    def __init__(self, feelings: bool = True) -> None:
+        self.feelings = feelings
+
+    def character_of(self, chat_channel_id: int | None) -> Any:
+        return SimpleNamespace(emotions_enabled=self.feelings, name="Hiro")
+
+
+def _picker_ctx(workspace: Path, monkeypatch: pytest.MonkeyPatch, *, way: str = "model",
+                feelings: bool = True) -> tuple[SimpleNamespace, list[dict[str, Any]]]:
+    from hirocli.services.feelings import picker
+
+    asked: list[dict[str, Any]] = []
+
+    async def pick_feeling(workspace_path: Path, prefs: Any, words: str, **kw: Any) -> dict[str, Any]:
+        asked.append({"words": words, **kw})
+        return dict(PICKED)
+
+    monkeypatch.setattr(picker, "pick_feeling", pick_feeling)
+    ctx = _ctx(workspace)
+    ctx.agent_manager = PickerAgent(feelings)
+    ctx.preferences.current.feelings = FeelingsPreferences(way=way)
+    return ctx, asked
+
+
+def test_with_the_decision_model_a_reply_the_character_wrote_gets_the_feeling_it_picks(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    first = _message("I passed!", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    ctx, asked = _picker_ctx(workspace, monkeypatch)
+    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1",
+                                           conversation_id=conversation_id, answers=first, by_character=True,
+                                           answers_text="I passed!"), emit=_no_frames))
+    assert spoken.expression == PICKED
+    assert asked[0]["words"] == "Well done!" and asked[0]["answers"] == "I passed!"
+    reply = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"][0]
+    assert reply["metadata"][EXPRESSION_KEY] == PICKED
+
+
+def test_a_message_hiro_starts_is_picked_alone_and_words_it_didnt_write_are_not_picked(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    person_id, conversation_id = _child(workspace)
+    first = _message("hi", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    ctx, asked = _picker_ctx(workspace, monkeypatch)
+    asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
+                                  by_character=True), emit=_no_frames))
+    assert asked == [{"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro"}]
+    # A reply the model didn't write (a time limit's words) and an app's message carry none
+    asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="reply-2",
+                                  conversation_id=conversation_id, answers=first), emit=_no_frames))
+    asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
+                                  instruction="Feed the cat")))
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("way, feelings", [("mind", True), ("model", False)])
+def test_nothing_is_picked_when_the_mind_names_feelings_or_the_characters_are_off(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch, way: str, feelings: bool) -> None:
+    person_id, conversation_id = _child(workspace)
+    ctx, asked = _picker_ctx(workspace, monkeypatch, way=way, feelings=feelings)
+    asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
+                                  by_character=True), emit=_no_frames))
+    assert asked == []
+    assert EXPRESSION_KEY not in _rows(workspace, conversation_id)[0]["metadata"]

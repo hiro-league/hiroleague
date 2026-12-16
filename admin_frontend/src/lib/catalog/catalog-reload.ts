@@ -7,7 +7,7 @@ import {
   type CatalogReloadData
 } from '$lib/api/catalog';
 
-export type CatalogModelKind = 'chat' | 'stt' | 'tts' | 'embedding' | 'rerank';
+export type CatalogModelKind = 'chat' | 'stt' | 'tts' | 'embedding' | 'rerank' | 'decision';
 
 export type CatalogRefetchResult = {
   reload: CatalogReloadData;
@@ -20,7 +20,8 @@ const DEFAULT_MODEL_KINDS: readonly CatalogModelKind[] = [
   'stt',
   'tts',
   'embedding',
-  'rerank'
+  'rerank',
+  'decision'
 ];
 
 /** Reload bundled catalog on the server, then parallel-fetch model lists and providers. */

@@ -236,5 +236,14 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
   "rerank": {
     "profiles": {},
     "uses": {}
+  },
+  "decision": {
+    "profiles": {}
+  },
+  "feelings": {
+    "way": "mind",
+    "profile": null,
+    "time_limit_s": 3.0,
+    "min_probability": 0.2
   }
 } as WorkspacePreferences;

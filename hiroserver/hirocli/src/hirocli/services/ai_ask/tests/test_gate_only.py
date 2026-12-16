@@ -27,6 +27,8 @@ DOORS: dict[str, tuple[str, set[str]]] = {
     "Google's speech": (r"\bgemini_speech\.(speak|design)\s*\(", {"services/voice/engine.py", "tools/voice.py"}),
     "a speech-to-text provider": (r"\bprovider\.transcribe\s*\(", {"services/stt/service.py"}),
     "the image service": (r"\bcreate_image_gen_service\s*\(", {"services/image_gen/__init__.py", "tools/image_gen.py"}),
+    # Decision models: one client, which checks and counts each call through the gate itself
+    "a decision model": (r"/v1/decisions|/v1/systemone|v1beta/decisions|/ai/run/@cf/cloudflare/", {"services/ai_ask/decisions.py"}),
 }
 
 # Allowed modules that don't import the gate, and why.

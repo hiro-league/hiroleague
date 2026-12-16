@@ -7,12 +7,13 @@ import {
   MessageSquare,
   Mic,
   Server,
+  Split,
   Volume2
 } from '@lucide/svelte';
 import type { CatalogModelRow } from '$lib/api/catalog';
 import type { DotTone } from '$kit/ui/status-dot.svelte';
 
-export const MODEL_KIND_FILTER_IDS = ['chat', 'tts', 'stt', 'embedding', 'image_gen', 'rerank'] as const;
+export const MODEL_KIND_FILTER_IDS = ['chat', 'tts', 'stt', 'embedding', 'image_gen', 'rerank', 'decision'] as const;
 export type ModelKindFilterId = (typeof MODEL_KIND_FILTER_IDS)[number];
 
 export const HOSTING_FILTER_IDS = ['cloud', 'local'] as const;
@@ -30,7 +31,9 @@ export const MODEL_KIND_FILTER_UI: Record<
   stt: { Icon: Mic, title: 'Speech-to-text (STT)' },
   embedding: { Icon: Layers, title: 'Embedding' },
   image_gen: { Icon: ImageIcon, title: 'Image generation' },
-  rerank: { Icon: ArrowDownWideNarrow, title: 'Reranker' }
+  rerank: { Icon: ArrowDownWideNarrow, title: 'Reranker' },
+  // Hiro Row 1 - Body: a choice or a score with a probability for every option (the feeling picker)
+  decision: { Icon: Split, title: 'Decision' }
 };
 
 export const HOSTING_FILTER_UI: Record<

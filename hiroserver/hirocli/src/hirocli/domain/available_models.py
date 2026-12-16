@@ -24,6 +24,7 @@ class ConfiguredProviderSummary:
     has_stt: bool
     has_embedding: bool
     has_rerank: bool
+    has_decision: bool
     has_image_gen: bool
 
 
@@ -49,6 +50,7 @@ class AvailableModelsService:
             has_stt = any(m.supports_kind("stt") for m in models)
             has_embedding = any(m.supports_kind("embedding") for m in models)
             has_rerank = any(m.supports_kind("rerank") for m in models)
+            has_decision = any(m.supports_kind("decision") for m in models)
             has_image_gen = any(m.supports_kind("image_gen") for m in models)
             summaries.append(
                 ConfiguredProviderSummary(
@@ -62,6 +64,7 @@ class AvailableModelsService:
                     has_stt=has_stt,
                     has_embedding=has_embedding,
                     has_rerank=has_rerank,
+                    has_decision=has_decision,
                     has_image_gen=has_image_gen,
                 )
             )

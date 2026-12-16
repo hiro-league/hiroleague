@@ -1275,6 +1275,54 @@
     "title": "Uses",
     "preferencesSaveSkip": true
   },
+  "decision.profiles": {
+    "path": "decision.profiles",
+    "nullable": false,
+    "type": "object",
+    "title": "Profiles",
+    "preferencesSaveSkip": true
+  },
+  "feelings.way": {
+    "path": "feelings.way",
+    "nullable": false,
+    "type": "string",
+    "default": "mind",
+    "enum": [
+      "mind",
+      "model"
+    ],
+    "title": "How the feeling is picked",
+    "description": "mind: Hiro names its feeling while it writes. model: a decision model picks it from what Hiro wrote."
+  },
+  "feelings.profile": {
+    "path": "feelings.profile",
+    "nullable": true,
+    "type": "string",
+    "default": null,
+    "title": "Decision profile",
+    "description": "The decision model that picks the feeling when a decision model picks it.",
+    "decision_profile_ref": true
+  },
+  "feelings.time_limit_s": {
+    "path": "feelings.time_limit_s",
+    "nullable": false,
+    "type": "number",
+    "default": 3.0,
+    "title": "Time limit (seconds)",
+    "description": "Past it, the message goes without a feeling.",
+    "min": 0.5,
+    "max": 30.0
+  },
+  "feelings.min_probability": {
+    "path": "feelings.min_probability",
+    "nullable": false,
+    "type": "number",
+    "default": 0.2,
+    "title": "Lowest probability kept",
+    "description": "A feeling picked less likely than this is left out, and the face stays at rest.",
+    "min": 0.0,
+    "max": 1.0
+  },
   "knowledge.embedder_profile_locked": {
     "path": "knowledge.embedder_profile_locked",
     "type": "boolean",

@@ -96,6 +96,8 @@ function makeDraft(): WorkspacePreferences {
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
+    decision: { profiles: {} },
+    feelings: { way: 'mind', profile: null, time_limit_s: 3, min_probability: 0.2 },
     reminders: { ...DEFAULT_REMINDERS },
     limits: { ...DEFAULT_LIMITS },
     initiation: { wake_every_min: 60, wakes_kept_days: 30, profile: null, prompt: '' },
