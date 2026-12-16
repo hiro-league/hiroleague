@@ -1,4 +1,6 @@
 // @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): from the proof's head.js; the parts load from the body's folder.
+// Phase 4A: the movement takes the expression's head values (turn, sink, nodding, shaking no, swaying, trembling,
+// how fast it moves).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Spring } from './spring.js';
@@ -94,11 +96,16 @@ export class HeadMotion {
     const idleRoll = a * (Math.sin(t * 0.37) + 0.55 * Math.sin(t * 0.83 + 1.3));
     const idlePitch = a * 0.7 * (Math.sin(t * 0.29 + 0.5) + 0.5 * Math.sin(t * 0.71 + 2.1));
     const idleYaw = a * 0.8 * Math.sin(t * 0.23 + 2.0);
-    const bounce = p.bounce * 1.6 * DEG * Math.max(0, Math.sin(this.t * 4.2)) ** 2;
+    // What the expression keeps doing while it holds (the editor's general expression), at its own speed.
+    this.m = (this.m ?? 0) + dt * p.moveSpeed;
+    const m = this.m;
+    const bounce = p.bounce * 1.6 * DEG * Math.max(0, Math.sin(m * 4.2)) ** 2;
+    const nod = p.nodKeep * 2.5 * DEG * Math.sin(m * 2.4);
+    const swayRoll = p.sway * 3.5 * DEG * Math.sin(m * 1.3);
 
-    this.pitch.target = (p.headPitch + (p.turnPitch ?? 0)) * DEG + idlePitch + bounce;
-    this.roll.target = p.headRoll * DEG + idleRoll;
-    this.yaw.target = idleYaw + (p.turnYaw ?? 0) * DEG;
+    this.pitch.target = (p.headPitch + (p.turnPitch ?? 0)) * DEG + idlePitch + bounce + nod;
+    this.roll.target = p.headRoll * DEG + idleRoll + swayRoll;
+    this.yaw.target = idleYaw + ((p.headYaw ?? 0) + (p.turnYaw ?? 0)) * DEG;
     this.pitch.step(dt);
     this.roll.step(dt);
     this.yaw.step(dt);
@@ -110,13 +117,20 @@ export class HeadMotion {
       this.wobbleLeft = Math.max(0, this.wobbleLeft - dt);
       sway = 5 * DEG * this.wobbleStrength * (this.wobbleLeft / this.wobbleTotal) * Math.sin(this.wobbleLeft * 11);
     }
+    // Shaking no and trembling are quicker than the springs follow: added after them.
+    const shake = p.shake * 6 * DEG * Math.sin(m * 5.5);
+    const tremble = p.tremble * 0.7 * DEG;
+    const shiver = (k) => Math.sin(m * 41 + k) * 0.6 + Math.sin(m * 67 + 2 * k) * 0.4;
 
     this.rig.neck.rotation.set(
-      this.pitch.x + this.leanPitch.x,
-      this.yaw.x + this.leanYaw.x,
-      this.roll.x + this.leanRoll.x + sway
+      this.pitch.x + this.leanPitch.x + tremble * shiver(0),
+      this.yaw.x + this.leanYaw.x + shake,
+      this.roll.x + this.leanRoll.x + sway + tremble * shiver(1.7)
     );
-    this.rig.head.position.y = NECK_DROP + p.breath * s.breathBob;
+    this.drop = this.drop ?? new Spring(0, 1.2, 1);
+    this.drop.target = p.headDrop ?? 0;
+    this.drop.step(dt);
+    this.rig.head.position.y = NECK_DROP + p.breath * s.breathBob - this.drop.x * 0.6;
 
     this.lagPitch.target = this.pitch.x;
     this.lagRoll.target = this.roll.x;

@@ -1,30 +1,27 @@
 // @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): the proof's face.js, with the design's layers added:
-// the feeling (a pose by its strength, held, then faded to rest), what Hiro is doing on top of it, and idle life.
+// the feeling (an expression by its strength, held, then faded to rest), what Hiro is doing on top of it, and idle
+// life. Phase 4A: the expression is the general one (expression.js), each with its versions in expressions.json; the
+// face shows the version Hiro uses.
 import * as THREE from 'three';
 import { Spring } from './spring.js';
 import EXPRESSIONS from './expressions.json';
+import { NUMBER_KEYS, atStrength, bothSides, expressionsOf, valuesOf } from './expression.js';
 
-const SHAPE_KEYS = [
-  'eyeX', 'eyeY', 'eyeW', 'eyeH', 'eyeRound', 'lidTop', 'lidTilt', 'squint',
-  'mouthY', 'mouthW', 'mouthCurve', 'mouthThick', 'mouthTaper',
-  'glow', 'headPitch', 'headRoll', 'bounce', 'breathRate',
-];
+export const FEELINGS = expressionsOf(EXPRESSIONS).map((e) => e.name);
 
-export const FEELINGS = Object.keys(EXPRESSIONS).filter((k) => !k.startsWith('_'));
-
-// What Hiro is doing changes how the face behaves on top of the feeling: offsets added to the pose.
+// What Hiro is doing changes how the face behaves on top of the feeling: offsets added to the expression.
 const DOING = {
   idle: {},
-  listening: { eyeH: 0.5, eyeW: 0.25, eyeY: 0.3, headPitch: 1.6, glow: 0.12 },
-  thinking: { lidTop: 0.16, eyeH: -0.4, mouthW: -1.3, mouthCurve: -1.1, headRoll: 3.5, headPitch: -1.2 },
+  listening: bothSides({ eyeH: 0.5, eyeW: 0.25, eyeY: 0.3, headPitch: 1.6, glow: 0.12 }),
+  thinking: bothSides({ lidTop: 0.16, eyeH: -0.4, cornerOut: -1.3, cornerUp: -1.1, headRoll: 3.5, headPitch: -1.2 }),
   speaking: { glow: 0.1, bounce: 0.25 },
 };
 const DOING_KEYS = [...new Set(Object.values(DOING).flatMap((d) => Object.keys(d)))];
 
 // How it takes being carried around (mockup): offsets added on top, for the trip and a moment after.
 const REACT = {
-  surprised: { eyeH: 1.6, eyeW: 0.6, eyeY: 0.4, lidTop: -0.1, mouthW: -2.4, mouthThick: 1.6, mouthCurve: -1.4, headPitch: -2 },
-  dizzy: { lidTop: 0.22, eyeH: -0.5, mouthCurve: -1.8, mouthW: -0.8, mouthTaper: 0.3 },
+  surprised: bothSides({ eyeH: 1.6, eyeW: 0.6, eyeY: 0.4, lidTop: -0.1, cornerOut: -2.4, cornerUp: -1.4, mouthThick: 1.6, mouthOpen: 1, headPitch: -2 }),
+  dizzy: bothSides({ lidTop: 0.22, eyeH: -0.5, cornerUp: -1.8, cornerOut: -0.8, mouthTaper: 0.3 }),
 };
 const REACT_KEYS = [...new Set(Object.values(REACT).flatMap((d) => Object.keys(d)))];
 
@@ -40,12 +37,26 @@ function seeded(seed) {
   };
 }
 
+function rgbSprings(hex) {
+  const c = new THREE.Color(hex);
+  return [new Spring(c.r), new Spring(c.g), new Spring(c.b)];
+}
+
+function setRgb(springs, hex) {
+  const c = new THREE.Color(hex);
+  springs[0].target = c.r;
+  springs[1].target = c.g;
+  springs[2].target = c.b;
+}
+
 export class Face {
   constructor(settings, seed = 1) {
     this.s = settings;
     this.rand = seeded(seed);
-    const n = EXPRESSIONS.neutral;
-    this.springs = Object.fromEntries(SHAPE_KEYS.map((k) => [k, new Spring(n[k], settings.transitionHz)]));
+    // Neutral: what strength blends from, and where the face starts.
+    this.base = valuesOf(EXPRESSIONS, 'neutral') ?? atStrength({}, 0);
+    const n = this.base;
+    this.springs = Object.fromEntries(NUMBER_KEYS.map((k) => [k, new Spring(n[k], n.arriveHz)]));
     this.doingSprings = Object.fromEntries(DOING_KEYS.map((k) => [k, new Spring(0, 2.2)]));
     this.reactSprings = Object.fromEntries(REACT_KEYS.map((k) => [k, new Spring(0, 4, 0.7)]));
     this.reacting = null;
@@ -60,8 +71,8 @@ export class Face {
     this.cross = new Spring(0, 6, 0.8);
     this.lookingAtMouse = false;
     this.nextTrack = 0;
-    const c = new THREE.Color(n.colour);
-    this.colour = [new Spring(c.r), new Spring(c.g), new Spring(c.b)];
+    this.colour = rgbSprings(n.colour);
+    this.earColour = rgbSprings(n.earColour);
     this.gazeX = new Spring(0, 6, 0.9);
     this.gazeY = new Spring(0, 6, 0.9);
     this.mouthOpen = new Spring(0, 9, 0.8);
@@ -75,28 +86,50 @@ export class Face {
     this.blinkStart = -1;
     this.nextBlink = 1.2;
     this.blinkQueue = 0;
+    this.breathPhase = 0;
     this.time = 0;
     this.feeling = 'neutral';
-    this.feelingUntil = Infinity;
+    this.target = n;
+    this.until = Infinity;
     // What the face rests at once a feeling has faded: neutral, keeping a trace of the last reply's feeling, so a
     // concerned reply doesn't fade to a smile.
-    this.rest = { name: 'neutral', strength: 1 };
+    this.rest = n;
     this.fading = false;
     this.doing = 'idle';
     this.params = {};
     this.out = new THREE.Color();
-    this.pose('neutral', 1);
+    this.ears = new THREE.Color();
+    // Set when a feeling arrives: the head's jolt reads it once.
+    this.arrived = null;
   }
 
-  // A feeling moves in, holds for its time, then fades to rest.
-  setExpression(name, strength = 1, holdSeconds = this.s.holdSeconds) {
-    const known = EXPRESSIONS[name] ? name : 'neutral';
+  // A feeling moves in, holds for its time, then fades to rest. The hold given wins over the expression's own (the
+  // page holds a feeling while its words are said).
+  setExpression(name, strength = 1, holdSeconds) {
+    const values = valuesOf(EXPRESSIONS, name);
+    const known = values ? name : 'neutral';
+    const v = values ?? this.base;
+    const before = this.feeling;
+    this.show(v, Math.max(0, Math.min(1, strength)), { hold: known === 'neutral' ? Infinity : (holdSeconds ?? v.hold), jolt: before !== known });
+    this.feeling = known;
+  }
+
+  /** Shows these values (a full expression) at a strength: what the expression editor shows while it is changed.
+   *  `base` is neutral's values when neutral itself is the one being changed. */
+  show(values, strength, { hold = Infinity, jolt = true, base = null } = {}) {
+    if (base) this.base = base;
+    const v = atStrength(values, strength, this.base);
+    this.target = v;
     this.fading = false;
-    const level = Math.max(0, Math.min(1, strength));
-    this.pose(known, level);
-    this.feelingUntil = known === 'neutral' ? Infinity : this.time + holdSeconds;
-    this.rest = known === 'neutral' ? { name: 'neutral', strength: 1 } : { name: known, strength: level * this.s.restShare };
-    if (this.time > 0.5) this.blink(0.05);
+    this.until = this.time + hold;
+    this.rest = atStrength(values, strength * v.restShare, this.base);
+    for (const k of NUMBER_KEYS) this.springs[k].target = v[k];
+    setRgb(this.colour, v.colour);
+    setRgb(this.earColour, v.earColour);
+    if (jolt) {
+      this.arrived = { pitch: v.joltPitch, roll: v.joltRoll };
+      if (this.time > 0.5) this.blink(0.05);
+    }
   }
 
   /** The mouth's beats for the words being said now ({ at, dur, open, round, shut }, seconds from now); null when
@@ -170,27 +203,17 @@ export class Face {
     this.carriedUntil = this.time + 0.3;
   }
 
-  pose(name, strength) {
-    const n = EXPRESSIONS.neutral;
-    const pose = EXPRESSIONS[name] ?? n;
-    this.feeling = name;
-    for (const k of SHAPE_KEYS) this.springs[k].target = n[k] + (pose[k] - n[k]) * strength;
-    const c = new THREE.Color(n.colour).lerp(new THREE.Color(pose.colour), strength);
-    this.colour[0].target = c.r;
-    this.colour[1].target = c.g;
-    this.colour[2].target = c.b;
-  }
-
   blink(delay = 0) {
     this.nextBlink = this.time + delay;
   }
 
-  blinkOpenness() {
+  blinkOpenness(p) {
     const s = this.s;
     const t = this.time;
     if (this.blinkStart < 0 && t >= this.nextBlink) this.blinkStart = t;
     if (this.blinkStart < 0) return 1;
-    const dur = s.blinkMs / 1000;
+    // The expression's blinks: how fast one is, and how often they come (none at 0).
+    const dur = s.blinkMs / 1000 / Math.max(0.2, p.blinkSpeed);
     const close = dur * 0.32;
     const hold = dur * 0.12;
     const u = t - this.blinkStart;
@@ -207,8 +230,8 @@ export class Face {
         this.nextBlink = t + 0.09;
       } else {
         // Thinking blinks less; listening a little more.
-        const rate = this.doing === 'thinking' ? 1.6 : this.doing === 'listening' ? 0.8 : 1;
-        this.nextBlink = t + (s.blinkMin + this.rand() * Math.max(0, s.blinkMax - s.blinkMin)) * rate;
+        const rate = (this.doing === 'thinking' ? 1 / 1.6 : this.doing === 'listening' ? 1.25 : 1) * p.blinkRate;
+        this.nextBlink = rate <= 0.01 ? Infinity : t + (s.blinkMin + this.rand() * Math.max(0, s.blinkMax - s.blinkMin)) / rate;
         if (this.rand() < s.doubleBlink) this.blinkQueue = 1;
       }
       open = 1;
@@ -216,7 +239,7 @@ export class Face {
     return Math.max(0, open);
   }
 
-  glance() {
+  glance(p) {
     const s = this.s;
     const r = this.rand;
     // Aware of the mouse far away: often looks at it, a quick look with a turn of the head, but doesn't stare.
@@ -230,23 +253,26 @@ export class Face {
       this.aimAt(this.pointer);
       return 1.0 + r() * 1.8;
     }
+    // The expression's own look (where it looks, how much it glances around, how fast).
+    const pace = Math.max(0.3, p.glanceSpeed);
     if (this.doing === 'thinking') {
       // Looks up and to one side while it thinks, now and then the other side.
       const side = r() < 0.5 ? -1 : 1;
-      this.gazeX.target = side * (1.2 + r() * 0.6);
-      this.gazeY.target = 1.0 + r() * 0.5;
-      return 1.8 + r() * 2.2;
+      this.gazeX.target = p.lookX + side * (1.2 + r() * 0.6);
+      this.gazeY.target = p.lookY + 1.0 + r() * 0.5;
+      return (1.8 + r() * 2.2) / pace;
     }
+    const reach = s.gazeDots * p.glances;
     if (this.doing === 'listening' || this.doing === 'speaking') {
       // Looks at the person, with small moves.
-      this.gazeX.target = (r() * 2 - 1) * s.gazeDots * 0.3;
-      this.gazeY.target = (r() * 2 - 1) * s.gazeDots * 0.15;
-      return 1.5 + r() * 2.5;
+      this.gazeX.target = p.lookX + (r() * 2 - 1) * reach * 0.3;
+      this.gazeY.target = p.lookY + (r() * 2 - 1) * reach * 0.15;
+      return (1.5 + r() * 2.5) / pace;
     }
-    const back = r() < 0.45;
-    this.gazeX.target = back ? 0 : (r() * 2 - 1) * s.gazeDots;
-    this.gazeY.target = back ? 0 : (r() * 2 - 1) * s.gazeDots * 0.5;
-    return 1.2 + r() * 3.0;
+    const back = r() < 0.45 || reach < 0.01;
+    this.gazeX.target = p.lookX + (back ? 0 : (r() * 2 - 1) * reach);
+    this.gazeY.target = p.lookY + (back ? 0 : (r() * 2 - 1) * reach * 0.5);
+    return (1.2 + r() * 3.0) / pace / Math.max(0.5, Math.sqrt(p.glances || 0.25));
   }
 
   // Advances everything that moves by dt (handed in: the face never reads the clock).
@@ -254,25 +280,30 @@ export class Face {
     const s = this.s;
     this.time += dt;
 
-    if (this.time >= this.feelingUntil) {
-      this.feelingUntil = Infinity;
+    if (this.time >= this.until) {
+      this.until = Infinity;
       this.fading = true;
-      this.pose(this.rest.name, this.rest.strength);
+      for (const k of NUMBER_KEYS) this.springs[k].target = this.rest[k];
+      setRgb(this.colour, this.rest.colour);
+      setRgb(this.earColour, this.rest.earColour);
       // At rest it is neutral again, whatever trace it keeps: the next feeling, even the same one, moves it.
       this.feeling = 'neutral';
     }
-    const hz = this.fading ? s.fadeHz : s.transitionHz;
-    for (const k of SHAPE_KEYS) {
+    const hz = this.fading ? this.target.fadeHz : this.target.arriveHz;
+    for (const k of NUMBER_KEYS) {
       this.springs[k].freq = hz;
       this.springs[k].step(dt);
     }
-    for (const c of this.colour) {
+    for (const c of [...this.colour, ...this.earColour]) {
       c.freq = hz;
       c.step(dt);
     }
     for (const k of DOING_KEYS) this.doingSprings[k].step(dt);
     if (this.time >= this.reactUntil) this.react(null);
     for (const k of REACT_KEYS) this.reactSprings[k].step(dt);
+
+    const p = this.params;
+    for (const k of NUMBER_KEYS) p[k] = this.springs[k].x + (this.doingSprings[k]?.x ?? 0) + (this.reactSprings[k]?.x ?? 0);
 
     if (this.reacting === 'dizzy') {
       // Dizzy: the eyes roll round and round.
@@ -292,7 +323,7 @@ export class Face {
           this.nextTrack = this.time + 0.1 + this.rand() * 0.15;
         }
         this.nextGaze = this.time + 0.5 + this.rand() * 0.6;
-      } else if (this.time >= this.nextGaze) this.nextGaze = this.time + this.glance();
+      } else if (this.time >= this.nextGaze) this.nextGaze = this.time + this.glance(p);
     }
     // Right between its eyes: they cross toward it, more the nearer the middle.
     const ptr = this.pointer;
@@ -300,7 +331,7 @@ export class Face {
     this.cross.target = between ? 2.0 * (1 - Math.abs(ptr.x) / 0.13) : 0;
     // A look at the mouse is quicker than wandering eyes, so the two read apart; closer is quicker still.
     const watch = this.attention();
-    const quick = !this.lookingAtMouse ? 3.5 : watch === 'inside' ? 14 : watch === 'near' ? 10 : 8;
+    const quick = !this.lookingAtMouse ? 3.5 * Math.max(0.3, p.glanceSpeed) : watch === 'inside' ? 14 : watch === 'near' ? 10 : 8;
     this.gazeX.freq = quick;
     this.gazeY.freq = quick;
     this.gazeX.step(dt);
@@ -336,24 +367,26 @@ export class Face {
     const open = Math.max(0, this.mouthOpen.x);
     const round = this.mouthRound.x;
 
-    const p = this.params;
-    for (const k of SHAPE_KEYS) p[k] = this.springs[k].x + (this.doingSprings[k]?.x ?? 0) + (this.reactSprings[k]?.x ?? 0);
-    // Round is narrower and taller; wide is wider and flatter.
+    // Round is narrower and taller; wide is wider and flatter. An open mouth shows its inside.
     p.mouthThick += open * (2.6 + 0.8 * round);
-    p.mouthW += open * (0.7 - 1.6 * round);
+    p.cornerOut_L += open * (0.7 - 1.6 * round);
+    p.cornerOut_R += open * (0.7 - 1.6 * round);
     p.mouthY -= open * 0.5;
-    p.mouthCurve *= 1 - 0.5 * open;
-    p.open = this.blinkOpenness();
+    p.cornerUp_L *= 1 - 0.5 * open;
+    p.cornerUp_R *= 1 - 0.5 * open;
+    p.mouthOpen = Math.min(1, p.mouthOpen + open);
+    p.open = this.blinkOpenness(p);
     p.gazeX = this.gazeX.x;
     p.gazeY = this.gazeY.x;
     p.turnYaw = this.turnX.x;
     p.turnPitch = this.turnY.x;
     p.cross = this.cross.x;
 
-    const breathPhase = (this.time / s.breathSeconds) * p.breathRate * Math.PI * 2;
-    p.breath = Math.sin(breathPhase);
+    this.breathPhase += (dt / s.breathSeconds) * p.breathRate * Math.PI * 2;
+    p.breath = Math.sin(this.breathPhase) * p.breathDepth;
     p.brightness = 1 + 0.06 * p.breath;
     this.out.setRGB(this.colour[0].x, this.colour[1].x, this.colour[2].x);
+    this.ears.setRGB(this.earColour[0].x, this.earColour[1].x, this.earColour[2].x);
     return p;
   }
 }

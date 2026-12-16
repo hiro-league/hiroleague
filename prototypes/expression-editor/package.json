@@ -1,0 +1,13 @@
+{
+  "name": "hiro-expression-editor",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Phase 4A of Hiro Row 1 - Body: the expression editor, a page of its own beside the proof that shows Hiro's own face and writes its expressions file",
+  "scripts": {
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "vite": "8.4.1"
+  }
+}

@@ -38,7 +38,8 @@ const fragmentShader = /* glsl */ `
     vec2 g = vec2(vUv.x, 1.0 - vUv.y) * grid;
     vec2 cell = floor(g);
     vec2 f = fract(g) - 0.5;
-    float b = texture2D(field, (cell + 0.5) / grid).r;
+    vec4 texel = texture2D(field, (cell + 0.5) / grid);
+    float b = texel.r + texel.g; // green: the part brighter than full (a bright brow band)
 
     // Each dot breathes on its own phase and speed, so the screen feels organic.
     float h = hash(cell);

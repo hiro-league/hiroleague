@@ -3,7 +3,8 @@
 // it imports nothing of Svelte or of the admin.
 import * as THREE from 'three';
 import { loadHead, HeadMotion } from './head.js';
-import { DotScreen, drawFace } from './dots.js';
+import { DotScreen } from './dots.js';
+import { drawFace } from './draw.js';
 import { Face } from './face.js';
 import { textColumns, drawStripText, STRIP_ROLL_SECONDS } from './strip-text.js';
 import { Backdrop, BACKGROUNDS } from './backgrounds.js';
@@ -11,13 +12,9 @@ import { Backdrop, BACKGROUNDS } from './backgrounds.js';
 /** The backgrounds behind the head, as the proof named them: Black, then the moving ones. */
 export const FACE_BACKGROUNDS = BACKGROUNDS;
 
-// The proof's values (its defaults), plus the hold and fade of a feeling.
+// The proof's values (its defaults). How fast a feeling arrives, how long it holds, how it fades and what it leaves at
+// rest are each expression's own (expression.js, Timing).
 const TUNING = {
-  transitionHz: 1.6,
-  // A feeling fades to rest slowly, over some seconds, and leaves this share of itself on the resting face.
-  fadeHz: 0.2,
-  restShare: 0.35,
-  holdSeconds: 8,
   blinkMin: 2.2,
   blinkMax: 6.0,
   blinkMs: 230,
@@ -81,6 +78,11 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+// A repeatable random for the flicker: the same frame time gives the same flicker.
+const hash = (n) => {
+  const x = Math.sin(n * 127.1) * 43758.5453;
+  return x - Math.floor(x);
+};
 const HEAD_H = 7.9;
 const HEAD_CY = 0.2;
 
@@ -271,6 +273,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
 
   let ringLevel = 0;
   let ringPhase = 0;
+  let pulsePhase = 0;
   // 1 while speaking or thinking, 0 at rest, moving between the two smoothly: a light fades, never switches.
   let awake = 0;
   let restScreen = s.restScreen;
@@ -288,13 +291,23 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
 
     if (carry) carried(dt);
     const p = face.update(dt);
+    // A feeling's small jolt of the head as it arrives: the expression's own.
+    if (face.arrived) {
+      motion.nudge(face.arrived.pitch, face.arrived.roll);
+      face.arrived = null;
+    }
     motion.update(dt, p);
     if (!drawn) {
       drawn = new THREE.Box3().setFromObject(rig.neck);
       resize();
     }
-    drawFace(screen, p, s.edgeSoft);
+    drawFace(screen, p, s.edgeSoft, time);
     const lit = screen.upload();
+    // The expression's light: its glow, a slow pulse, a flicker now and then.
+    pulsePhase += dt * p.pulseSpeed * Math.PI * 1.6;
+    const flickerAt = Math.floor(time * 14);
+    const flick = hash(flickerAt) < 0.3 * p.flicker ? 1 - 0.6 * p.flicker * hash(flickerAt + 0.5) : 1;
+    const glow = Math.max(0, p.glow * (1 + p.pulse * 0.45 * Math.sin(pulsePhase)) * flick);
     screen.u.time.value = time;
     screen.u.colourOn.value.copy(face.out);
     const busy = face.doing === 'speaking' || face.doing === 'thinking' ? 1 : 0;
@@ -302,7 +315,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     const eased = awake * awake * (3 - 2 * awake);
     const screenShare = restScreen + (1 - restScreen) * eased;
     const earShare = restEars + (1 - restEars) * eased;
-    screen.u.glow.value = s.glow * p.glow * screenShare;
+    screen.u.glow.value = s.glow * glow * screenShare;
     strip.u.glow.value = stripGlow * screenShare;
     strip.u.time.value = time;
     if (!seeThrough) backdrop.update(time);
@@ -324,18 +337,23 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     }
 
     screenLight.color.copy(face.out);
-    screenLight.intensity = s.screenLight * lit * 60 * p.glow * screenShare;
+    screenLight.intensity = s.screenLight * lit * 60 * glow * screenShare;
 
     const ring = RINGS[face.doing] ?? RINGS.idle;
     const fade = Math.max(0.05, s.ringFadeSeconds);
     ringLevel += Math.sign(ring.level - ringLevel) * Math.min(Math.abs(ring.level - ringLevel), dt / fade);
     ringPhase += dt * ring.pulse;
     const pulse = 1 + s.ringPulse * Math.sin(ringPhase);
+    // The ears: what Hiro is doing sets their pulse, the expression their colour and brightness.
+    const ears = Math.max(0, p.ears) * ringLevel * pulse * earShare;
     for (const m of rig.materials.rings) {
-      m.emissive.set(s.ringColour);
-      m.emissiveIntensity = s.ringIntensity * ringLevel * pulse * earShare;
+      m.emissive.copy(face.ears);
+      m.emissiveIntensity = s.ringIntensity * ears;
     }
-    for (const l of ringLights) l.intensity = 2.2 * ringLevel * pulse * (s.ringIntensity / 4) * earShare;
+    for (const l of ringLights) {
+      l.color.copy(face.ears);
+      l.intensity = 2.2 * ears * (s.ringIntensity / 4);
+    }
 
     view.render(dt);
   }
@@ -377,16 +395,16 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
       steppedMs += seconds * 1000;
       frame(steppedMs);
     },
+    /** A feeling by name, as expressions.json has it (the version Hiro uses), at a strength; it holds for
+     *  holdSeconds (the expression's own hold when not given), then fades to rest. */
     setExpression(name, strength, holdSeconds) {
-      const before = face.feeling;
       face.setExpression(name, strength, holdSeconds);
-      if (before !== face.feeling) {
-        if (name === 'happy') motion.nudge(2.2, -1);
-        if (name === 'concerned') motion.nudge(-1.2, 1.6);
-        if (name === 'surprised') motion.nudge(3, 0);
-        if (name === 'sad') motion.nudge(-2.4, 0.8);
-        if (name === 'curious') motion.nudge(0.6, 3.2);
-      }
+    },
+    /** Shows these values (a full expression) at a strength: the expression editor, while a value changes.
+     *  Options: hold (seconds, then it fades to rest), jolt (the head's jolt and a blink), base (neutral's values when
+     *  neutral itself is the one changed). */
+    show(values, strength, options) {
+      face.show(values, strength, options);
     },
     setDoing(doing) {
       face.setDoing(doing);
