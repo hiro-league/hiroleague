@@ -48,6 +48,10 @@ export function createLook(camera, dom, centreY) {
   controls.target.set(0, centreY, 0);
   let home = 0;
   let moved = false;
+  // How near and how far the wheel goes, from where the view starts: the zoom slider's range too.
+  const NEAREST = 0.1;
+  const FARTHEST = 2.5;
+  const offset = new THREE.Vector3();
   controls.addEventListener('start', () => {
     moved = true;
   });
@@ -88,8 +92,8 @@ export function createLook(camera, dom, centreY) {
     // The page fits the head at this distance; the view goes there until the person moves it.
     fit(dist) {
       home = dist;
-      controls.minDistance = dist * 0.1;
-      controls.maxDistance = dist * 2.5;
+      controls.minDistance = dist * NEAREST;
+      controls.maxDistance = dist * FARTHEST;
       camera.near = Math.max(0.05, dist * 0.004);
       camera.far = dist * 4;
       if (!moved) place();
@@ -97,6 +101,20 @@ export function createLook(camera, dom, centreY) {
     reset() {
       moved = false;
       place();
+    },
+    // The zoom, as the wheel sets it: 1 where the view starts, 2 twice as near.
+    zoomRange: [1 / FARTHEST, 1 / NEAREST],
+    zoom() {
+      return home / camera.position.distanceTo(controls.target);
+    },
+    setZoom(z) {
+      offset.subVectors(camera.position, controls.target).setLength(home / z);
+      camera.position.copy(controls.target).add(offset);
+      moved = true;
+      controls.update();
+    },
+    onChange(run) {
+      controls.addEventListener('change', run);
     },
     update() {
       controls.update();
@@ -224,8 +242,9 @@ export function buildInspector(rig, look) {
     }
   }
 
-  // The bar above the view.
+  // The bar above the view: its first row here, more rows added by the page (`bar` below).
   const bar = el('div', 'inspect-bar');
+  const first = el('div', 'inspect-row-top');
   const label = el('label', '', 'Explode');
   const slider = el('input');
   Object.assign(slider, { type: 'range', min: 0, max: 1, step: 0.01, value: 0 });
@@ -235,15 +254,41 @@ export function buildInspector(rig, look) {
     value.textContent = `${Math.round(a * 100)}%`;
     explode(a);
   });
+  // The zoom: the wheel's, as a slider (on a log scale, so each step zooms by the same share).
+  const zoomLabel = el('label', '', 'Zoom');
+  const zoom = el('input');
+  const [zMin, zMax] = look.zoomRange;
+  Object.assign(zoom, { type: 'range', min: Math.log(zMin), max: Math.log(zMax), step: 0.01, value: 0 });
+  const zoomValue = el('span', 'inspect-value', '100%');
+  let zooming = false;
+  const showZoom = () => {
+    const z = look.zoom();
+    if (!zooming) zoom.value = String(Math.log(z));
+    zoomValue.textContent = `${Math.round(z * 100)}%`;
+  };
+  zoom.addEventListener('pointerdown', () => (zooming = true));
+  zoom.addEventListener('pointerup', () => (zooming = false));
+  zoom.addEventListener('input', () => {
+    look.setZoom(Math.exp(Number(zoom.value)));
+    showZoom();
+  });
+  look.onChange(showZoom);
+  zoomLabel.append(zoom, zoomValue);
   const resetView = el('button', '', 'Reset view');
-  resetView.onclick = () => look.reset();
+  // Back to the view the page starts with: put together again, from the front.
+  resetView.onclick = () => {
+    look.reset();
+    slider.value = '0';
+    slider.dispatchEvent(new Event('input'));
+  };
   label.append(slider, value);
-  bar.append(label, resetView);
+  first.append(label, zoomLabel, resetView);
+  bar.append(first);
   document.body.append(bar);
 
   // The parts list.
   const allMeshes = parts.flatMap((p) => p.meshes.map((m) => m.mesh));
-  const panel = el('div', 'inspect-tree');
+  const panel = el('div', 'inspect-tree closed'); // closed at first: open, it would cover the head's left side
   const head = el('div', 'inspect-title', 'Parts');
   const body = el('div', 'inspect-body');
   head.onclick = () => panel.classList.toggle('closed');
@@ -356,8 +401,9 @@ export function buildInspector(rig, look) {
     state.open = rows.filter((r) => r.inner && !r.inner.classList.contains('closed')).map((r) => r.text);
   });
   refresh();
+  showZoom();
   watchModels();
-  return { explode };
+  return { explode, bar };
 }
 
 function el(tag, cls = '', text = '') {
@@ -371,20 +417,23 @@ function addStyle() {
   const css = `
   .inspect-bar {
     position: fixed; left: 50%; top: 8px; transform: translateX(-50%); z-index: 6;
-    display: flex; align-items: center; gap: 12px; padding: 5px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 5px 10px;
+    max-width: var(--between, calc(100vw - 16px)); box-sizing: border-box;
     font: 12px system-ui, sans-serif; color: #dfe7ef;
     background: rgba(20, 23, 28, 0.88); border: 1px solid #2c333d; border-radius: 8px;
   }
+  .inspect-row-top { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 12px; }
   .inspect-bar label { display: flex; align-items: center; gap: 8px; }
-  .inspect-bar input[type=range] { width: 220px; accent-color: #5c7cfa; }
+  .inspect-bar input[type=range] { width: 100px; accent-color: #5c7cfa; }
   .inspect-value { width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: #9fb3c8; }
-  .inspect-bar button, .inspect-tools button {
+  .inspect-row-top button, .inspect-tools button {
     font: 12px system-ui, sans-serif; color: #dfe7ef; background: #2a313b;
     border: 1px solid #3a4452; border-radius: 5px; padding: 3px 9px; cursor: pointer;
   }
-  .inspect-bar button:hover, .inspect-tools button:hover { background: #36404c; }
+  .inspect-row-top button:hover, .inspect-tools button:hover { background: #36404c; }
   .inspect-tree {
-    position: fixed; left: 8px; top: 56px; z-index: 6; width: 230px; max-height: calc(100% - 120px);
+    position: fixed; left: var(--beside-left, 8px); top: calc(var(--beside-top, 8px) + 132px); z-index: 6;
+    width: 230px; max-height: calc(100% - 170px);
     display: flex; flex-direction: column;
     font: 12px system-ui, sans-serif; color: #dfe7ef;
     background: rgba(20, 23, 28, 0.92); border: 1px solid #2c333d; border-radius: 6px;
@@ -393,6 +442,8 @@ function addStyle() {
   .inspect-title::before { content: '▾ '; }
   .inspect-tree.closed .inspect-title::before { content: '▸ '; }
   .inspect-tree.closed .inspect-body { display: none; }
+  .inspect-tree.closed { width: auto; }
+  .inspect-tree.closed .inspect-title { border-bottom: 0; }
   .inspect-body { overflow-y: auto; padding: 4px 0 6px; }
   .inspect-tools { display: flex; gap: 6px; padding: 2px 8px 6px; }
   .inspect-row { display: flex; align-items: center; gap: 4px; height: 22px; padding-right: 6px; }

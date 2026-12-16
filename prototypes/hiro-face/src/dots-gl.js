@@ -19,6 +19,7 @@ const fragmentShader = /* glsl */ `
   uniform vec3 colourOff;
   uniform float glow;
   uniform float dotSize;
+  uniform float edge;
   uniform float subGrid;
   uniform float breath;
   uniform float phaseSpread;
@@ -37,7 +38,8 @@ const fragmentShader = /* glsl */ `
     vec2 g = vec2(vUv.x, 1.0 - vUv.y) * grid;
     vec2 cell = floor(g);
     vec2 f = fract(g) - 0.5;
-    float b = texture2D(field, (cell + 0.5) / grid).r;
+    vec4 texel = texture2D(field, (cell + 0.5) / grid);
+    float b = texel.r + texel.g; // green: the part brighter than full
 
     // Each dot breathes on its own phase and speed, so the screen feels organic.
     float h = hash(cell);
@@ -46,7 +48,8 @@ const fragmentShader = /* glsl */ `
 
     float r = length(f);
     float rad = dotSize * 0.5 * (1.0 + 0.04 * sin(time * 0.9 + h * 12.0) * b);
-    float body = 1.0 - smoothstep(rad - 0.07, rad, r);
+    float edgeIn = rad - 0.5 * edge - 0.035;
+    float body = 1.0 - smoothstep(edgeIn, edgeIn + edge, r);
 
     // A lit dot is itself a small grid of points, a few of them off.
     vec2 sp = (f + 0.5) * 3.0;
@@ -75,6 +78,9 @@ export function makeDotMaterial() {
       colourOff: { value: new THREE.Color(0.05, 0.05, 0.055) },
       glow: { value: 3 },
       dotSize: { value: 0.72 },
+      // How wide a dot's edge is, in dots. The page widens it to about a pixel when the dots are small, so a dot's
+      // edge never falls between pixels: sharp edges that small show as stripes that jump.
+      edge: { value: 0.07 },
       subGrid: { value: 0.5 },
       breath: { value: 0.07 },
       phaseSpread: { value: 1 },

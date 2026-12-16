@@ -97,6 +97,32 @@ function hash(a, b) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+/** How long one text takes to roll away while the next rolls in, when the words change (as in Hiro's admin). */
+export const STRIP_ROLL_SECONDS = 0.6;
+
+/** One text rolling up and out while the next rolls up from below into its place; `e` goes 0 to 1 through it. */
+export function drawStripRoll(screen, from, to, e) {
+  const { cols, rows, values } = screen;
+  values.fill(0);
+  const at = (bmp, dy) => {
+    const ox = Math.round((cols - bmp.w) / 2);
+    const oy = Math.round((rows - bmp.h) / 2) + dy;
+    for (let y = 0; y < bmp.h; y++) {
+      const sy = oy + y;
+      if (sy < 0 || sy >= rows) continue;
+      for (let x = 0; x < bmp.w; x++) {
+        const v = bmp.data[y * bmp.w + x];
+        const sx = ox + x;
+        if (v <= 0 || sx < 0 || sx >= cols) continue;
+        const i = (rows - 1 - sy) * cols + sx; // the screen's image runs bottom-up
+        if (v > values[i]) values[i] = v;
+      }
+    }
+  };
+  if (from) at(from, -Math.round(e * rows));
+  at(to, Math.round((1 - e) * rows));
+}
+
 // Draw the text on the strip as it stands at `time`, moving the chosen way.
 export function drawStripText(screen, bmp, motion, time, speed) {
   const { cols, rows, values } = screen;

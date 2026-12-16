@@ -5,7 +5,6 @@ export const DEFAULTS = {
   renderer: '',
 
   // The view
-  viewSize: 1.0,
   background: 'Black',
   backgroundLevel: 1.0,
 
@@ -13,8 +12,42 @@ export const DEFAULTS = {
   feeling: 'neutral',
   strength: 1.0,
   transitionHz: 1.6,
+  // A feeling holds, then fades slowly to rest, where it leaves a share of itself. Here it stays until the next
+  // one unless "Fade to rest" is on, so a pose can be looked at.
+  fadeToRest: false,
+  holdSeconds: 8,
+  fadeHz: 0.2,
+  restShare: 0.35,
+  doing: 'idle',
+  watchMouse: true,
   autoDemo: true,
   demoSeconds: 4.0,
+
+  // What a feeling changes besides the shape, and how much of each shows: 1 is the pose's own, 0 none of it.
+  feelColour: 1.0,
+  feelGlow: 1.0,
+  feelHead: 1.0,
+  feelBounce: 1.0,
+  feelBreath: 1.0,
+  // A feeling's colour and glow where the panel changed them: { sad: { colour: '#5aa7ff', glow: 0.7 } }.
+  feelingEdits: {},
+
+  // Detail inside the shapes: brows, the pupil, the open mouth
+  browTop: 0.0,
+  browTilt: 0.0,
+  browArch: 0.0,
+  browBand: 0.0,
+  browThick: 1.2,
+  pupil: true,
+  pupilLevel: 0.35,
+  pupilSize: 1.7,
+  pupilSquare: 0.0,
+  pupilShare: 0.8,
+  pupilReach: 1.6,
+  mouthInside: true,
+  mouthLevel: 0.25,
+  lipThick: 1.0,
+  mouthOpenTry: 0.0,
 
   // Life
   blinkMin: 2.2,
@@ -46,6 +79,10 @@ export const DEFAULTS = {
   ringIntensity: 3.0,
   ringColour: '#19d9ff',
   ringPulse: 0.12,
+  // At rest the screen, the strip and the ears keep this share of their light; thinking or speaking, all of it.
+  restScreen: 0.4,
+  restEars: 0.3,
+  restFadeSeconds: 1.2,
 
   // Top strip
   stripText: 'I am Hiro',
@@ -92,15 +129,20 @@ export function loadSettings() {
       for (const k of Object.keys(saved)) if (saved[k] === before[k]) delete saved[k];
     }
     delete saved._v;
-    return { ...DEFAULTS, ...saved };
+    for (const k of Object.keys(saved)) if (!(k in DEFAULTS)) delete saved[k]; // a setting the page no longer has
+    // The feelings' own colours and glows are a list of their own: never the defaults' list itself.
+    return { ...DEFAULTS, ...saved, feelingEdits: { ...saved.feelingEdits } };
   } catch {
-    return { ...DEFAULTS };
+    return { ...DEFAULTS, feelingEdits: {} };
   }
 }
 
 export function saveSettings(s) {
   const changed = { _v: VERSION };
-  for (const k of Object.keys(s)) if (s[k] !== DEFAULTS[k]) changed[k] = s[k];
+  for (const k of Object.keys(s)) {
+    const differs = k === 'feelingEdits' ? Object.keys(s[k]).length > 0 : s[k] !== DEFAULTS[k];
+    if (differs) changed[k] = s[k];
+  }
   localStorage.setItem(KEY, JSON.stringify(changed));
 }
 

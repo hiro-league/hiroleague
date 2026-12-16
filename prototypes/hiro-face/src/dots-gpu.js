@@ -20,6 +20,9 @@ export function makeDotMaterial() {
     colourOff: uniform(new Color(0.05, 0.05, 0.055)),
     glow: uniform(3),
     dotSize: uniform(0.72),
+    // How wide a dot's edge is, in dots. The page widens it to about a pixel when the dots are small, so a dot's
+    // edge never falls between pixels: sharp edges that small show as stripes that jump.
+    edge: uniform(0.07),
     subGrid: uniform(0.5),
     breath: uniform(0.07),
     phaseSpread: uniform(1),
@@ -32,7 +35,8 @@ export function makeDotMaterial() {
     const g = vec2(uv().x, uv().y.oneMinus()).mul(u.grid);
     const cell = floor(g);
     const f = fract(g).sub(0.5);
-    const b = u.field.sample(cell.add(0.5).div(u.grid)).r;
+    const texel = u.field.sample(cell.add(0.5).div(u.grid));
+    const b = texel.r.add(texel.g); // green: the part brighter than full
 
     // Each dot breathes on its own phase and speed, so the screen feels organic.
     const h = hash(cell);
@@ -41,7 +45,8 @@ export function makeDotMaterial() {
 
     const r = length(f);
     const rad = u.dotSize.mul(0.5).mul(sin(u.time.mul(0.9).add(h.mul(12.0))).mul(b).mul(0.04).add(1.0));
-    const body = smoothstep(rad.sub(0.07), rad, r).oneMinus();
+    const edgeIn = rad.sub(u.edge.mul(0.5)).sub(0.035);
+    const body = smoothstep(edgeIn, edgeIn.add(u.edge), r).oneMinus();
 
     // A lit dot is itself a small grid of points, a few of them off.
     const sp = f.add(0.5).mul(3.0);
