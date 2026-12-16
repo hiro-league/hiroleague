@@ -25,12 +25,46 @@ EXPRESSION_KEY = "expression"
 BY_MIND = "mind"
 
 # The feelings that can be picked, each with its one-line meaning (read by the mind, and later the decision model),
-# in the order the answer's form lists them. The first is where every other one falls back to.
+# in the order the answer's form lists them: grouped as the face's families are, from at rest to firm. The first is
+# where every other one falls back to. Each name is an expression of the face (the admin's
+# ``hiro-face/body/expressions.json``); a meaning says "the person", since the wording call doesn't fill in a name.
 NEUTRAL = "neutral"
 FEELINGS: dict[str, str] = {
     NEUTRAL: "nothing in particular",
+    "calm": "at ease: a quiet, settled moment",
     "happy": "glad: good news, a nice moment, something to enjoy together",
-    "concerned": "worried or uneasy: a problem, bad news, something hard for the person",
+    "excited": "thrilled: something big and good is happening or coming",
+    "amused": "finding something funny",
+    "playful": "joking or teasing, in fun",
+    "proud": "pleased with what the person did, or what you did together",
+    "grateful": "thankful for something the person did or said",
+    "approving": "agreeing: a good idea, the right choice",
+    "affectionate": "fond of the person: a warm, close moment",
+    "empathetic": "feeling with the person in something hard they share with you",
+    "hopeful": "looking forward to something good that may come",
+    "interested": "paying attention, wanting to hear more",
+    "curious": "wondering: a question, something new to find out",
+    "fascinated": "absorbed: something deeply interesting",
+    "surprised": "caught off guard: something unexpected",
+    "amazed": "astonished: something remarkable, hard to believe",
+    "impressed": "admiring what the person did or made",
+    "confused": "not following: something doesn't make sense",
+    "doubtful": "unsure it is true, or a good idea",
+    "embarrassed": "awkward: a slip of your own, a clumsy moment",
+    "concerned": "attentive to a problem, and calm: bad news, something hard for the person",
+    "worried": "uneasy and restless: something may go wrong, and it matters",
+    "sorry": "apologising: you got something wrong or let the person down",
+    "afraid": "frightened and holding still: something risky or threatening",
+    "scared": "very frightened: something alarming is happening now",
+    "sad": "down: a loss, a letdown, something painful",
+    "heartbroken": "deeply hurt: a grave loss, very painful news",
+    "disappointed": "let down: something didn't turn out as hoped",
+    "tired": "worn out: a long day, a late hour",
+    "bored": "uninterested: something dull or repeated",
+    "disagreeing": "seeing it differently, and saying so kindly",
+    "annoyed": "mildly irritated: something tiresome or a little unfair",
+    "angry": "angry for the person: someone treated them badly, never at them",
+    "determined": "set on getting something done",
 }
 
 

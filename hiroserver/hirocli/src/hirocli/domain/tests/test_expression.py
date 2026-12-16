@@ -15,12 +15,21 @@ from hirocli.domain.expression import (
 )
 
 
-def test_the_first_feelings_are_neutral_happy_and_concerned_each_with_its_meaning() -> None:
-    assert list(FEELINGS) == ["neutral", "happy", "concerned"]
-    assert FEELING_WORDS == (
-        'How you feel about what you say: "neutral" (nothing in particular), "happy" (glad: good news, a nice moment, '
-        'something to enjoy together) or "concerned" (worried or uneasy: a problem, bad news, something hard for the '
-        'person)')
+def test_the_feelings_are_the_faces_35_grouped_from_at_rest_to_firm() -> None:
+    assert list(FEELINGS) == [
+        "neutral", "calm", "happy", "excited", "amused", "playful", "proud", "grateful", "approving", "affectionate",
+        "empathetic", "hopeful", "interested", "curious", "fascinated", "surprised", "amazed", "impressed", "confused",
+        "doubtful", "embarrassed", "concerned", "worried", "sorry", "afraid", "scared", "sad", "heartbroken",
+        "disappointed", "tired", "bored", "disagreeing", "annoyed", "angry", "determined"]
+
+
+def test_the_feeling_field_lists_every_name_with_its_meaning() -> None:
+    assert FEELING_WORDS.startswith(
+        'How you feel about what you say: "neutral" (nothing in particular), "calm" (at ease: a quiet, settled moment), ')
+    assert FEELING_WORDS.endswith(
+        '"angry" (angry for the person: someone treated them badly, never at them) or "determined" (set on getting '
+        'something done)')
+    assert all(f'"{name}" ({meaning})' in FEELING_WORDS for name, meaning in FEELINGS.items())
 
 
 @pytest.mark.parametrize(("feeling", "strength", "expected"), [
@@ -36,7 +45,7 @@ def test_a_feeling_of_the_standard_is_kept_with_its_strength_inside_0_to_1(feeli
     assert expression_of(feeling, strength) == expected
 
 
-@pytest.mark.parametrize("feeling", ["", None, "sad", "thinking", 3])
+@pytest.mark.parametrize("feeling", ["", None, "jealous", "thinking", 3])
 def test_a_name_the_standard_doesnt_have_is_no_expression(feeling) -> None:
     # The message then has none, and the face stays at rest
     assert expression_of(feeling, 0.5) is None
@@ -61,7 +70,7 @@ def test_a_reply_wrapped_in_a_code_fence_still_reads() -> None:
 
 
 def test_a_reply_with_a_feeling_outside_the_list_keeps_its_words_and_no_feeling() -> None:
-    assert read_reply('{"reply": "Hmm.", "feeling": "sad", "strength": 0.3}') == ("Hmm.", None)
+    assert read_reply('{"reply": "Hmm.", "feeling": "jealous", "strength": 0.3}') == ("Hmm.", None)
 
 
 @pytest.mark.parametrize("text", [

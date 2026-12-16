@@ -13,10 +13,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 
 from hiro_commons.timestamps import dated_datetime
 
+from hirocli.domain.expression import FEELING_WORDS
 from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
@@ -82,10 +84,8 @@ def test_with_the_characters_feelings_on_the_form_asks_the_feeling_and_its_stren
     assert [line.split(":")[0].strip() for line in lines[1:-1]] == [
         '"speak"', '"message"', '"feeling"', '"strength"', '"intent"', '"skill"', '"why_now"', '"worth_hours"',
         '"silence_reason"']
-    assert lines[3] == (
-        '  "feeling":        "string: How you feel about what you say: \\"neutral\\" (nothing in particular), '
-        '\\"happy\\" (glad: good news, a nice moment, something to enjoy together) or \\"concerned\\" (worried or '
-        'uneasy: a problem, bad news, something hard for the person)",')
+    # The feeling's line is the standard's own words (its names and meanings: domain/tests/test_expression.py)
+    assert lines[3] == f'  "feeling":        {json.dumps("string: " + FEELING_WORDS)},'
     assert lines[4] == '  "strength":       "number: How strongly you feel it, from 0 (barely) to 1 (fully)",'
 
 
