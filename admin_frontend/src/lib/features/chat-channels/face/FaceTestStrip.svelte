@@ -6,6 +6,8 @@
   // composer's send, the engine's addLocalReply).
   // Two sliders tune how much of the screen's and the top strip's glow and of the ears' light stays while Hiro rests;
   // the glow is also the dots' own light, so they stop at 20%, where the face still shows.
+  // A sign for the top strip can ride with the reply too (phase 6's mockup); each sign's look, movement and timing are
+  // the expression editor's Top strip tab.
   // Built from: the kit's Segmented, Checkbox, SliderField and MockupBadge, shadcn's Button.
   import { Send } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -14,7 +16,8 @@
   import Segmented from '$kit/ui/segmented.svelte';
   import SliderField from '$kit/ui/slider-field.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
-  import type { FaceFeeling } from './face-doing';
+  import type { FaceFeeling, StripSign } from './face-doing';
+  import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
   import { faceTest } from './face-test.svelte';
 
   type Props = { ctrl: ChatChannelsPageController };
@@ -27,6 +30,11 @@
     { value: 'surprised', label: 'Surprised' },
     { value: 'sad', label: 'Sad' },
     { value: 'curious', label: 'Curious' }
+  ];
+  // Every sign Hiro's body has, its new ones from the expression editor included.
+  const SIGNS: { value: StripSign | 'none'; label: string }[] = [
+    { value: 'none', label: 'None' },
+    ...STRIP_SIGNS.map((key: string) => ({ value: key, label: key.charAt(0).toUpperCase() + key.slice(1) }))
   ];
   const STRENGTHS = [
     { value: 0.25, label: '25%' },
@@ -60,6 +68,7 @@
       onchange={(v) => (faceTest.strength = v)}
       label="Strength"
     />
+    <Segmented options={SIGNS} value={faceTest.strip} onchange={(v) => (faceTest.strip = v)} label="Strip" />
     <label class="flex items-center gap-1.5" title="A clip of the reply's words, in Windows' speech voice (not Hiro's)">
       <Checkbox checked={faceTest.voice} onCheckedChange={(v) => (faceTest.voice = v === true)} />
       With voice

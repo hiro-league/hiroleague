@@ -65,6 +65,7 @@
     ctrl,
     {
       feeling: (f, holdSeconds) => face?.setExpression(f.name, f.strength, holdSeconds),
+      strip: (sign) => face?.showStripSign(sign),
       say: (beats) => face?.say(beats),
       voice: (level) => face?.setVoice(level)
     },

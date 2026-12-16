@@ -18,7 +18,28 @@
         background: var(--bg);
       }
       html, body { margin: 0; height: 100%; overflow: hidden; }
-      body { display: grid; height: 100vh; }
+      body { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+      /* The tabs at the top: the face's expressions, the top strip's signs */
+      #tabs { display: flex; gap: 2px; padding: 6px 10px 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+      .tab { background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; padding: 6px 16px; cursor: pointer; color: var(--dim); font-size: 14px; font-weight: 600; margin-bottom: -1px; }
+      .tab:hover { color: var(--text); }
+      .tab.on { background: var(--bg); border-color: var(--line); color: var(--text); }
+      #left, #strip-left { grid-column: 1; grid-row: 1; }
+      main { grid-column: 2; grid-row: 1; }
+      #right, #strip-right { grid-column: 3; grid-row: 1; }
+      body.strip-tab #left, body.strip-tab #right, body.strip-tab #bottom { display: none; }
+      body:not(.strip-tab) #strip-left, body:not(.strip-tab) #strip-right, body:not(.strip-tab) #strip-bottom { display: none; }
+      #strip-bottom { position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 2; display: flex; justify-content: center; }
+      #strip-card { background: rgba(28, 34, 48, 0.92); justify-items: center; }
+      #strip-card .card-title { gap: 8px; }
+      .part-head.moved .seg { border-color: #6b4a22; }
+      .part-head .seg { flex-wrap: wrap; }
+      .name-input.wide { width: 100%; box-sizing: border-box; letter-spacing: 0.08em; margin: 6px 0 2px; }
+      .dot-grid { display: grid; gap: 2px; margin: 8px 0; padding: 6px; background: #05070a; border: 1px solid var(--line); border-radius: 6px; user-select: none; touch-action: none; }
+      .dot-cell { aspect-ratio: 1; border-radius: 50%; background: #18222b; cursor: pointer; }
+      .dot-cell:hover { background: #24404d; }
+      .dot-cell.on { background: #2fd8ff; box-shadow: 0 0 4px #2fd8ff; }
       * { scrollbar-color: #3a4452 #151920; scrollbar-width: thin; }
       ::-webkit-scrollbar { width: 10px; height: 10px; background: #151920; }
       ::-webkit-scrollbar-thumb { background: #3a4452; border-radius: 6px; border: 2px solid #151920; }
@@ -135,6 +156,10 @@
     </style>
   </head>
   <body>
+    <nav id="tabs" role="tablist" aria-label="What is changed">
+      <button class="tab" role="tab" data-tab="expressions">Expressions</button>
+      <button class="tab" role="tab" data-tab="strip">Top strip</button>
+    </nav>
     <div id="work">
       <aside id="left" class="side">
         <div class="side-head"><div id="left-filter"></div></div>
@@ -145,11 +170,14 @@
         <div id="bar-top"></div>
         <div id="save-error" role="alert"></div>
         <div id="bottom"><div id="card" class="card"></div><div id="bar-bottom"></div></div>
+        <div id="strip-bottom"><div id="strip-card" class="card"></div></div>
       </main>
       <aside id="right" class="side">
         <div class="side-head"><div id="right-filter"></div></div>
         <div id="right-values"></div>
       </aside>
+      <aside id="strip-left" class="side"><div id="strip-left-values"></div></aside>
+      <aside id="strip-right" class="side"><div id="strip-right-values"></div></aside>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

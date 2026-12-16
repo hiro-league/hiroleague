@@ -7,6 +7,7 @@ import { DotScreen } from './dots.js';
 import { drawFace } from './draw.js';
 import { Face } from './face.js';
 import { textColumns, drawStripText, STRIP_ROLL_SECONDS } from './strip-text.js';
+import { drawStripSign, signValues } from './strip-signs.js';
 import { Backdrop, BACKGROUNDS } from './backgrounds.js';
 
 /** The backgrounds behind the head, as the proof named them: Black, then the moving ones. */
@@ -78,6 +79,7 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const sameCols = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
 // A repeatable random for the flicker: the same frame time gives the same flicker.
 const hash = (n) => {
   const x = Math.sin(n * 127.1) * 43758.5453;
@@ -221,6 +223,10 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     // its width) goes above it: no tall gap between the head and the words.
     const perPx = (2 * dist * half) / h;
     let aimY = HEAD_CY + perPx * ((frameInset - frameBelow) / 2);
+    if (focus) {
+      focusY ??= new THREE.Box3().setFromObject(focus).getCenter(new THREE.Vector3()).y;
+      aimY += (focusY - aimY) * focusShare;
+    }
     if (frameBelow > 0 && drawn) {
       // Fix: HEAD_H is taller than the head as drawn, so seating it by HEAD_H left a tall gap; the head's own
       // measured bottom sits a few pixels over the subtitles, as long as its top stays under the bar.
@@ -251,11 +257,43 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     strip.u.colourOff.value.setScalar(s.unlitLevel * smooth(1.5, 4.5, pxPerStripDot));
   }
 
-  let stripCols = [];
-  // The text it rolls away from (up and out) while the new one rolls in from below, and when that started.
-  let stripLeaving = [];
+  // What the strip shows: its text (what Hiro is doing, set by the page), or a sign that goes with a reply while the
+  // sign holds; each is { cols } or { sign, at }, the sign its values. What it rolls away from (up and out) while the
+  // next rolls in from below, when that started, and how long the roll takes (a sign's own roll, coming or going).
+  let stripText = [];
+  let stripSign = null;
+  let stripShowing = null;
+  let stripLeaving = null;
   let stripChangedAt = -Infinity;
+  let stripRoll = STRIP_ROLL_SECONDS;
+  const stripEmpty = (c) => !c || (!c.sign && !c.cols.length);
+  function drawStrip(c, dy) {
+    if (stripEmpty(c)) return;
+    if (c.sign) drawStripSign(strip, c.sign, time - c.at, dy);
+    else drawStripText(strip, c.cols, time, dy, false);
+  }
+  // Shows the sign while it holds, else the text; a change rolls, except the first text, which shows at once.
+  function showStrip() {
+    const next = stripSign ? { sign: stripSign.values, at: stripSign.at } : { cols: stripText };
+    const now = stripShowing;
+    if (now && (now.sign ? now.sign === next.sign && now.at === next.at : !next.sign && sameCols(now.cols, next.cols)))
+      return;
+    if (!stripEmpty(now)) {
+      stripLeaving = now;
+      stripChangedAt = time;
+      stripRoll = next.sign?.roll ?? now.sign?.roll ?? STRIP_ROLL_SECONDS;
+    }
+    stripShowing = next;
+    if (stripEmpty(stripShowing) && !stripLeaving) {
+      strip.values.fill(0);
+      strip.upload();
+    }
+  }
 
+  // The part looked at instead of the whole head (the editor's Top strip tab), and its height, measured once.
+  let focus = null;
+  let focusY = null;
+  let focusShare = 1;
   let frameInset = 0;
   let frameBelow = 0;
   // The head's real top and bottom (world units), measured on its first frame at rest: the subtitles go right under it.
@@ -319,19 +357,26 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     strip.u.glow.value = stripGlow * screenShare;
     strip.u.time.value = time;
     if (!seeThrough) backdrop.update(time);
-    const rolled = (time - stripChangedAt) / STRIP_ROLL_SECONDS;
+    // A sign that has held its time gives the strip back to its text.
+    if (stripSign && time >= stripSign.until) {
+      stripSign = null;
+      showStrip();
+    }
+    const rolled = (time - stripChangedAt) / stripRoll;
     if (rolled < 1) {
-      // Rolling: the old text goes up and out, the new one comes up from below and stops in place.
+      // Rolling: the old one goes up and out, the new one comes up from below and stops in place.
       const e = rolled * rolled * (3 - 2 * rolled);
       const away = strip.rows;
-      drawStripText(strip, stripLeaving, time, -Math.round(e * away));
-      drawStripText(strip, stripCols, time, Math.round((1 - e) * away), false);
+      strip.values.fill(0);
+      drawStrip(stripLeaving, -Math.round(e * away));
+      drawStrip(stripShowing, Math.round((1 - e) * away));
       strip.upload();
-    } else if (stripCols.length) {
-      drawStripText(strip, stripCols, time);
+    } else if (!stripEmpty(stripShowing)) {
+      strip.values.fill(0);
+      drawStrip(stripShowing, 0);
       strip.upload();
-    } else if (stripLeaving.length) {
-      stripLeaving = [];
+    } else if (stripLeaving) {
+      stripLeaving = null;
       strip.values.fill(0);
       strip.upload();
     }
@@ -437,18 +482,37 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     },
     /** Text on the strip at the top of the head; empty leaves it dark. */
     setStripText(text) {
-      const cols = textColumns(text ?? '');
-      if (cols.length === stripCols.length && cols.every((c, i) => c === stripCols[i])) return;
-      // The first text shows at once; a change rolls.
-      if (stripCols.length) {
-        stripLeaving = stripCols;
-        stripChangedAt = time;
-      }
-      stripCols = cols;
-      if (!stripCols.length && !stripLeaving.length) {
-        strip.values.fill(0);
-        strip.upload();
-      }
+      stripText = textColumns(text ?? '');
+      showStrip();
+    },
+    /** A sign on the strip, by its key (strip-signs.json, the version Hiro uses), for its own hold, then back to its
+     *  text. It rolls in, plays from the moment it is in place, and rolls out; a new sign replaces one still showing.
+     *  A key the body doesn't have shows nothing. */
+    showStripSign(key) {
+      const values = signValues(key);
+      if (values) this.showStripSignValues(values);
+    },
+    /** A sign's values, whole (strip-signs.js): the expression editor, while a value changes. */
+    showStripSignValues(values) {
+      const at = time + Math.max(0.05, values.roll);
+      stripSign = { values, at, until: at + Math.max(0, values.hold) };
+      showStrip();
+    },
+    /** The sign showing takes these values (the expression editor, while a value moves), keeping where it is in its
+     *  play; with none showing, nothing happens. */
+    updateStripSign(values) {
+      if (!stripSign) return;
+      stripSign.values = values;
+      stripSign.until = stripSign.at + Math.max(0, values.hold);
+      if (stripShowing?.sign) stripShowing.sign = values;
+    },
+    /** Looks at the head (null), or moves its aim towards one of its parts ('strip') by `share` (1: the part in the
+     *  middle): the expression editor's Top strip tab. */
+    setFocus(part, share = 1) {
+      focus = part ? (rig.parts[part] ?? null) : null;
+      focusShare = share;
+      focusY = null;
+      resize();
     },
     /** Where the mouse is, from the face's centre in face widths (x right, y down); null when it is gone. */
     look(x, y) {

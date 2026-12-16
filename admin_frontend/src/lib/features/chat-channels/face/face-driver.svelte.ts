@@ -27,7 +27,8 @@ import {
   takeoverChatAudioPlayback
 } from '$lib/features/chat-channels/chat-audio-coordinator';
 import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
-import { faceDoing, feelingOf, type FaceFeeling } from './face-doing';
+import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
+import { faceDoing, feelingOf, stripSignOf, type FaceFeeling, type StripSign } from './face-doing';
 import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
 import { retimed, spokenMs, subtitlesOf, type Subtitle } from './subtitles';
 import { listenTo } from './voice-level';
@@ -82,6 +83,8 @@ function clipMs(el: HTMLAudioElement): Promise<number | null> {
 export type FaceOut = {
   /** A reply's feeling, and how long it holds before it fades to rest. */
   feeling: (f: FaceFeeling, holdSeconds: number) => void;
+  /** The strip's sign that goes with the message being said, as it starts. */
+  strip: (sign: StripSign) => void;
   /** The mouth's beats for the subtitle up now; null when none. */
   say: (beats: MouthBeat[] | null) => void;
   /** How loud the voice is now; null when there is no voice. */
@@ -144,6 +147,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     const timed = voiceMs && subs.length ? retimed(subs, voiceMs) : subs;
     const ms = timed.length ? spokenMs(timed) : (voiceMs ?? NO_WORDS_MS);
     out.feeling(feelingOf(message.metadata), Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS));
+    const sign = stripSignOf(message.metadata, STRIP_SIGNS);
+    if (sign) out.strip(sign);
     if (timed.length) play(timed, sounds, 0);
     else readingTimer = setTimeout(stop, ms);
   }

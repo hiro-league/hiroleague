@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, feelingOf, stripText, type PageState } from './face-doing';
+import { faceDoing, feelingOf, stripSignOf, stripText, type PageState } from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -58,5 +58,20 @@ describe('feelingOf', () => {
     expect(feelingOf({ expression: { feeling: 'happy' } }).strength).toBe(1);
     expect(feelingOf({ expression: { feeling: 'happy', strength: 4 } }).strength).toBe(1);
     expect(feelingOf({ expression: { feeling: 'happy', strength: -1 } }).strength).toBe(0);
+  });
+});
+
+describe('stripSignOf', () => {
+  const KNOWN = ['no', 'yes'];
+
+  it("reads the sign a message's expression carries", () => {
+    expect(stripSignOf({ expression: { feeling: 'happy', strip: 'yes' } }, KNOWN)).toBe('yes');
+  });
+
+  it('has none when the message carries none, or a key the body does not draw', () => {
+    expect(stripSignOf(undefined, KNOWN)).toBeNull();
+    expect(stripSignOf({ expression: { feeling: 'happy' } }, KNOWN)).toBeNull();
+    expect(stripSignOf({ expression: { strip: 'fireworks' } }, KNOWN)).toBeNull();
+    expect(stripSignOf({ expression: 'yes' }, KNOWN)).toBeNull();
   });
 });

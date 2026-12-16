@@ -38,6 +38,18 @@ export function stripText(doing: FaceDoing): string {
   return 'I am Hiro';
 }
 
+/** A key of the strip's signs: a word or a symbol that goes with a reply. Which keys there are is the body's
+ *  (`strip-signs.json`), so the page keeps no list of its own. */
+export type StripSign = string;
+
+/** The strip's sign a message carries (its `expression.strip`), or null: none, or a key the body doesn't draw. */
+export function stripSignOf(metadata: Record<string, unknown> | undefined, known: readonly string[]): StripSign | null {
+  const expression = metadata?.expression;
+  if (!expression || typeof expression !== 'object') return null;
+  const { strip } = expression as { strip?: unknown };
+  return known.find((s) => s === strip) ?? null;
+}
+
 /** The feelings Hiro's body has a pose for: a name outside them falls back to neutral. */
 const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned', 'surprised', 'sad', 'curious'];
 

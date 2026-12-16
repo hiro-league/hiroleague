@@ -324,6 +324,8 @@ export function buildEditor(face, viewControls, store) {
   // The arrow keys step through the expressions (← →) and the families (↑ ↓), unless a value has the keyboard.
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') return closePop();
+    // The arrows step through expressions only on their own tab.
+    if (document.body.classList.contains('strip-tab')) return;
     if (ev.target.closest?.('input, textarea, select') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const keys = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), ArrowUp: () => stepFamily(-1), ArrowDown: () => stepFamily(1) };
     if (!keys[ev.key]) return;

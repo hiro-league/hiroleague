@@ -4,6 +4,8 @@
 import { FACE_BACKGROUNDS, mountFace } from '../../../admin_frontend/src/lib/features/hiro-face/body/mount.js';
 import { Store } from './versions.js';
 import { buildEditor } from './ui.js';
+import { buildStripTab } from './strip-ui.js';
+import { SignStore } from './strip-store.js';
 
 const BODY_URL = '/characters/hiro/body/';
 const host = document.getElementById('face');
@@ -59,4 +61,47 @@ const store = await Store.open((message) => {
   document.getElementById('save-error').textContent = message;
 });
 buildEditor(face, viewControls, store);
+
+// The tabs: the face's expressions, and the top strip's signs (phase 6's prototype). On the strip's tab the face is
+// framed as on the other, a little closer and a little higher so its strip shows well, with the same background and
+// zoom above it; the strip says Hiro's name between two plays of the sign.
+const TAB_KEY = 'hiro-expression-editor-tab';
+const STRIP_ZOOM = 1.25;
+const STRIP_LIFT = 0.35;
+const signs = await SignStore.open((message) => {
+  document.getElementById('save-error').textContent = message;
+});
+const stripTab = buildStripTab(
+  {
+    showSign: (values) => mounted.showStripSignValues(values),
+    updateSign: (values) => mounted.updateStripSign(values),
+  },
+  signs,
+);
+let zoomBefore = 1;
+function openTab(tab) {
+  const strip = tab === 'strip';
+  if (strip === document.body.classList.contains('strip-tab') && document.querySelector('.tab.on')) return;
+  document.body.classList.toggle('strip-tab', strip);
+  for (const b of document.querySelectorAll('.tab')) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  }
+  sessionStorage.setItem(TAB_KEY, tab);
+  if (strip) {
+    zoomBefore = zoom;
+    mounted.setFocus('strip', STRIP_LIFT);
+    mounted.setStripText('I am Hiro');
+    viewControls.setZoom(STRIP_ZOOM);
+    stripTab.open();
+  } else {
+    stripTab.close();
+    mounted.setStripText('');
+    mounted.setFocus(null);
+    viewControls.setZoom(zoomBefore);
+  }
+}
+for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => openTab(b.dataset.tab));
+openTab(sessionStorage.getItem(TAB_KEY) === 'strip' ? 'strip' : 'expressions');
 window.hiro = { mounted, store }; // for looking inside from the console

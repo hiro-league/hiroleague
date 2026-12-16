@@ -7,7 +7,7 @@
 // the clips, the extra poses and the hooks.
 import type { ChatMessageContentItem } from '$lib/api/chat-channels';
 import type { ChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
-import type { FaceFeeling } from './face-doing';
+import type { FaceFeeling, StripSign } from './face-doing';
 
 /** How long Hiro "thinks" before the made-up reply arrives. */
 const THINKING_MS = 2500;
@@ -43,6 +43,8 @@ class FaceTest {
   feeling = $state<FaceFeeling['name']>('happy');
   strength = $state(1);
   voice = $state(false);
+  /** The strip's sign the made-up reply carries, or none. */
+  strip = $state<StripSign | 'none'>('none');
   /** How much of the screen's and the strip's glow and of the ears' light stays at rest (percent), tuned here
    *  (the defaults are Michel's, also the face's own). */
   restScreen = $state(40);
@@ -69,6 +71,7 @@ class FaceTest {
     const feeling = this.feeling;
     const strength = this.strength;
     const voice = this.voice;
+    const strip = this.strip === 'none' ? undefined : this.strip;
     // As a real reply comes: its words first; with voice, the voice lands on the same message a moment later.
     engine.markAgentReplyPending(sentAt, voice);
     const reply = {
@@ -78,7 +81,7 @@ class FaceTest {
       sender_type: 'agent',
       sender_id: 'hiro',
       created_at: new Date(Date.now() + THINKING_MS).toISOString(),
-      metadata: { expression: { feeling, strength, by: 'test' } }
+      metadata: { expression: { feeling, strength, strip, by: 'test' } }
     };
     const words: ChatMessageContentItem = { content_type: 'text', body: REPLIES[feeling] };
     setTimeout(() => {
