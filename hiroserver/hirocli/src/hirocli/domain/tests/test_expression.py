@@ -3,12 +3,18 @@ answer read as its words and its feeling."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from hirocli.domain.expression import (
     EXPRESSION_KEY,
     FEELING_WORDS,
     FEELINGS,
+    STRIP_SIGNS,
+    STRIP_WORDS,
+    ReplyForm,
     expression_in,
     expression_of,
     read_reply,
@@ -82,3 +88,34 @@ def test_a_reply_with_a_feeling_outside_the_list_keeps_its_words_and_no_feeling(
 ])
 def test_an_answer_that_isnt_the_form_goes_as_plain_words_with_no_feeling(text: str) -> None:
     assert read_reply(text) == (text, None)
+
+
+# The face's own signs file, in the admin (hiro-face/body): what each sign looks like is the body's
+_BODY_SIGNS = Path(__file__).resolve().parents[6] / "admin_frontend/src/lib/features/hiro-face/body/strip-signs.json"
+
+
+def test_the_strips_signs_are_the_bodys_signs_marked_in_hiro() -> None:
+    body = json.loads(_BODY_SIGNS.read_text(encoding="utf-8"))
+    in_hiro = [key for key, sign in body.items() if not key.startswith("_") and sign.get("where") == "In Hiro"]
+    assert list(STRIP_SIGNS) == in_hiro == ["no", "yes", "love", "wow", "haha", "hmm"]
+
+
+def test_the_strip_field_lists_every_sign_with_its_meaning_and_none() -> None:
+    assert ReplyForm.model_fields["strip"].description == STRIP_WORDS
+    for key, meaning in STRIP_SIGNS.items():
+        assert f'"{key}" ({meaning})' in STRIP_WORDS
+    assert STRIP_WORDS.endswith('or "" for none')
+
+
+def test_a_sign_of_the_standard_rides_with_the_feeling_and_any_other_is_left_out() -> None:
+    assert expression_of("amused", 0.8, strip=" HAHA ") == {"feeling": "amused", "strength": 0.8, "by": "mind",
+                                                            "strip": "haha"}
+    assert "strip" not in expression_of("amused", 0.8, strip="fireworks")
+    assert "strip" not in expression_of("amused", 0.8, strip="")
+    assert expression_of("nonsense", 0.8, strip="haha") is None  # no feeling, no expression: no sign either
+
+
+def test_a_reply_in_its_form_reads_its_sign_and_a_kept_one_reads_back() -> None:
+    words, expression = read_reply('{"reply": "No way!", "feeling": "amazed", "strength": 0.9, "strip": "wow"}')
+    assert words == "No way!" and expression["strip"] == "wow"
+    assert expression_in({EXPRESSION_KEY: expression}) == expression

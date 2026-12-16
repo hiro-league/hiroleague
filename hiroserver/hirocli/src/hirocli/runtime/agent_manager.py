@@ -1948,7 +1948,7 @@ def _worded(result: Any, character: str) -> tuple[str, dict[str, Any] | None, An
         answer = parsed(result, WordedForm)
     except ValueError as exc:
         raise RuntimeError(f"{character}'s wording couldn't be read as a message with its feeling: {exc}") from exc
-    return answer.message.strip(), expression_of(answer.feeling, answer.strength), raw
+    return answer.message.strip(), expression_of(answer.feeling, answer.strength, strip=answer.strip), raw
 
 
 def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:

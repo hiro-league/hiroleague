@@ -1323,6 +1323,16 @@
     "min": 0.0,
     "max": 1.0
   },
+  "feelings.strip_every": {
+    "path": "feelings.strip_every",
+    "nullable": false,
+    "type": "integer",
+    "default": 4,
+    "title": "Strip sign at most one message in",
+    "description": "A sign Hiro names for the strip above its face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.",
+    "min": 1,
+    "max": 50
+  },
   "knowledge.embedder_profile_locked": {
     "path": "knowledge.embedder_profile_locked",
     "type": "boolean",

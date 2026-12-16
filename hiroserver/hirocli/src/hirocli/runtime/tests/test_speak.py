@@ -516,3 +516,22 @@ def test_nothing_is_picked_when_the_mind_names_feelings_or_the_characters_are_of
                                   by_character=True), emit=_no_frames))
     assert asked == []
     assert EXPRESSION_KEY not in _rows(workspace, conversation_id)[0]["metadata"]
+
+
+def _reply_with_sign(workspace: Path, conversation_id: int, n: int, sign: str = "yes") -> dict[str, Any] | None:
+    asked = _message(f"message {n}", conversation_id, f"m-{n}")
+    asyncio.run(persist_inbound(workspace, asked))
+    spoken = asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words=f"answer {n}", sending_id=f"reply-{n}",
+                                                       conversation_id=conversation_id, answers=asked,
+                                                       expression={**HAPPY, "strip": sign}), emit=_no_frames))
+    return spoken.expression
+
+
+def test_the_strips_sign_shows_at_most_once_in_four_messages_and_never_twice_in_a_row(workspace: Path) -> None:
+    _person_id, conversation_id = _child(workspace)
+    shown = [bool((_reply_with_sign(workspace, conversation_id, n) or {}).get("strip")) for n in range(1, 10)]
+    assert shown == [True, False, False, False, True, False, False, False, True]
+    kept = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"]
+    # the message whose sign was left out keeps its feeling, and only the shown ones carry a sign
+    assert all(r["metadata"][EXPRESSION_KEY]["feeling"] == "happy" for r in kept)
+    assert [bool(r["metadata"][EXPRESSION_KEY].get("strip")) for r in kept] == shown

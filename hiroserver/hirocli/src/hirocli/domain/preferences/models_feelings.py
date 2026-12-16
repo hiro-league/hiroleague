@@ -56,6 +56,15 @@ class FeelingsPreferences(BaseModel):
         title="Lowest probability kept",
         description="A feeling picked less likely than this is left out, and the face stays at rest.",
     )
+    # Michel's pick (Dec 16, 2026): never on every message, never two in a row
+    strip_every: int = Field(
+        default=4,
+        ge=1,
+        le=50,
+        title="Strip sign at most one message in",
+        description="A sign Hiro names for the strip above its face shows only when none of the chat's last messages "
+                    "before it had one: 4 is at most one message in four, never two in a row.",
+    )
 
 
 __all__ = ["FeelingWay", "FeelingsPreferences", "WAY_MIND", "WAY_MODEL"]

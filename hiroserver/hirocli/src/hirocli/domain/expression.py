@@ -78,6 +78,28 @@ def _feeling_words() -> str:
 
 
 FEELING_WORDS = _feeling_words()
+
+# The strip's signs the mind may name with what it says (Hiro Row 1 - Body, phase 6): a word or a symbol on the strip
+# above the head, each with its one-line meaning. They say what Hiro expresses, never how a face shows it. Each is a
+# sign of the face's body marked "In Hiro" (the admin's ``hiro-face/body/strip-signs.json``); a sign Michel makes in
+# the expression editor joins this set only here.
+STRIP_SIGNS: dict[str, str] = {
+    "no": "firmly against something, or refusing",
+    "yes": "all for it",
+    "love": "warm affection for the person",
+    "wow": "amazed, or deeply impressed",
+    "haha": "laughing at something funny",
+    "hmm": "thinking it over, not sure yet",
+}
+
+
+def _strip_words() -> str:
+    """The strip field's description: every sign with its meaning, and none. Pure."""
+    listed = ", ".join(f'"{key}" ({meaning})' for key, meaning in STRIP_SIGNS.items())
+    return f'A sign that goes with this message, only when one fits it strongly: {listed}; or "" for none'
+
+
+STRIP_WORDS = _strip_words()
 STRENGTH_WORDS = "How strongly you feel it, from 0 (barely) to 1 (fully)"
 
 
@@ -88,6 +110,7 @@ class ReplyForm(BaseModel):
     reply: str = Field(description="Your reply to {name}, exactly as {name} reads it")
     feeling: str = Field(default="", description=FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
+    strip: str = Field(default="", description=STRIP_WORDS)
 
 
 class WordedForm(BaseModel):
@@ -97,6 +120,7 @@ class WordedForm(BaseModel):
     message: str = Field(description="The message, exactly as it is sent")
     feeling: str = Field(default="", description=FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
+    strip: str = Field(default="", description=STRIP_WORDS)
 
 
 def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
@@ -115,13 +139,14 @@ def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
     words = found.get("reply")
     if not isinstance(words, str) or not words.strip():
         return text, None
-    return words.strip(), expression_of(found.get("feeling"), found.get("strength"))
+    return words.strip(), expression_of(found.get("feeling"), found.get("strength"), strip=found.get("strip"))
 
 
-def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND) -> dict[str, Any] | None:
+def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, strip: Any = None) -> dict[str, Any] | None:
     """The expression to keep for a feeling and a strength as a model gave them; None when the feeling is no name of
     the standard (the message then has no expression, and the face stays at rest). A strength that isn't a number is
-    full strength; one outside 0 to 1 is brought inside. Pure."""
+    full strength; one outside 0 to 1 is brought inside. A strip's sign of the standard rides with it (``strip``);
+    any other, or none, is left out. Pure."""
     name = str(feeling or "").strip().lower()
     if name not in FEELINGS:
         return None
@@ -131,7 +156,11 @@ def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND) -> d
         level = 1.0
     if level != level:  # NaN
         level = 1.0
-    return {"feeling": name, "strength": round(min(1.0, max(0.0, level)), 2), "by": by}
+    kept: dict[str, Any] = {"feeling": name, "strength": round(min(1.0, max(0.0, level)), 2), "by": by}
+    sign = str(strip or "").strip().lower()
+    if sign in STRIP_SIGNS:
+        kept["strip"] = sign
+    return kept
 
 
 def expression_in(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -139,8 +168,9 @@ def expression_in(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
     value = (metadata or {}).get(EXPRESSION_KEY)
     if not isinstance(value, Mapping):
         return None
-    return expression_of(value.get("feeling"), value.get("strength"), by=str(value.get("by") or BY_MIND))
+    return expression_of(value.get("feeling"), value.get("strength"), by=str(value.get("by") or BY_MIND),
+                         strip=value.get("strip"))
 
 
 __all__ = ["BY_MIND", "BY_MODEL", "EXPRESSION_KEY", "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS",
-           "WordedForm", "expression_in", "expression_of", "read_reply"]
+           "STRIP_SIGNS", "STRIP_WORDS", "WordedForm", "expression_in", "expression_of", "read_reply"]

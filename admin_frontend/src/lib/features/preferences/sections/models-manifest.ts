@@ -37,6 +37,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           path: 'feelings.way',
           options: { mind: 'Hiro names it while writing', model: 'A decision model picks it from the words' }
         },
+        // Phase 6: how rare the strip's sign is (the mind names it; code keeps it to one message in this many)
+        { kind: 'number', path: 'feelings.strip_every' },
         {
           kind: 'gated',
           disabledWhen: (d) => d.feelings.way !== 'model',

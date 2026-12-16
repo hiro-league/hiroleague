@@ -244,6 +244,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "way": "mind",
     "profile": null,
     "time_limit_s": 3.0,
-    "min_probability": 0.2
+    "min_probability": 0.2,
+    "strip_every": 4
   }
 } as WorkspacePreferences;

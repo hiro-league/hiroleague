@@ -32,6 +32,7 @@ export type PreferencePath =
   | 'features.off'
   | 'feelings.min_probability'
   | 'feelings.profile'
+  | 'feelings.strip_every'
   | 'feelings.time_limit_s'
   | 'feelings.way'
   | 'graph.backend'
