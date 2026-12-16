@@ -3,7 +3,9 @@
 # The format is the build kit's (build-kit/work/copylist.py); hiro-docs standards/workflow.md, "Data and real systems".
 # Paths are inside the workspace (C:\hiro\data\envN\core\default; the live folder on Simone).
 
-live = "~/.local/share/hiro/workspaces/default"
+# The core's workspace on Simone: in its data folder, <home>/data, which Michel's account reads through the core's
+# group (the deploy's health check reads the control token there too)
+live = "/opt/hiroleague/data/workspaces/default"
 
 # What every app's setting table holds that is per-place, written by the backend kit: never copied from live, and
 # env0's own rows are kept. A key matching the pattern is per-place too (a token, a password, a login, a key, an
