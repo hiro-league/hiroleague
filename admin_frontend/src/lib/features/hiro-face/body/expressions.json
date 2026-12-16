@@ -108,6 +108,48 @@
       }
     ]
   },
+  "worried": {
+    "family": "Uneasy",
+    "where": "New",
+    "uses": "worried:claude-1",
+    "versions": [
+      {
+        "id": "worried:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "eyeH_L": 4.8,
+          "eyeH_R": 4.8,
+          "lidTop_L": 0.15,
+          "lidTop_R": 0.15,
+          "lidTilt_L": 0.6,
+          "lidTilt_R": 0.6,
+          "cornerOut_L": 3.4,
+          "cornerOut_R": 3.4,
+          "cornerUp_L": -1.2,
+          "cornerUp_R": -1.2,
+          "wave": 0.5,
+          "waves": 3,
+          "mouthThick": 1.7,
+          "headPitch": -2,
+          "headRoll": 3,
+          "sway": 0.35,
+          "tremble": 0.25,
+          "moveSpeed": 1.4,
+          "lookX": 1.0,
+          "lookY": -0.6,
+          "glances": 2,
+          "glanceSpeed": 1.8,
+          "blinkRate": 1.6,
+          "colour": "#FF9A3C",
+          "glow": 0.85,
+          "breathRate": 1.4
+        },
+        "from": null
+      }
+    ]
+  },
   "surprised": {
     "family": "Curious",
     "where": "Test",
@@ -145,6 +187,57 @@
           "colour": "#FFE04A",
           "glow": 1.4,
           "breathRate": 1.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "amazed": {
+    "family": "Curious",
+    "where": "New",
+    "uses": "amazed:claude-1",
+    "versions": [
+      {
+        "id": "amazed:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "eyeY_L": 2.6,
+          "eyeY_R": 2.6,
+          "eyeH_L": 7.4,
+          "eyeH_R": 7.4,
+          "eyeW_L": 6.2,
+          "eyeW_R": 6.2,
+          "roundTop_L": 3.4,
+          "roundTop_R": 3.4,
+          "roundBottom_L": 3.4,
+          "roundBottom_R": 3.4,
+          "lidArch_L": 0.6,
+          "lidArch_R": 0.6,
+          "band_L": 0.5,
+          "band_R": 0.5,
+          "pupilSize_L": 2.4,
+          "pupilSize_R": 2.4,
+          "cornerOut_L": 3.2,
+          "cornerOut_R": 3.2,
+          "cornerUp_L": 0.6,
+          "cornerUp_R": 0.6,
+          "lipTopUp": 1.4,
+          "lipBottomDown": 2.6,
+          "mouthOpen": 1,
+          "mouthTaper": 0,
+          "headPitch": 5,
+          "joltPitch": 1,
+          "blinkRate": 0.3,
+          "glances": 0.1,
+          "colour": "#FFF07A",
+          "glow": 1.7,
+          "pulse": 0.15,
+          "pulseSpeed": 0.6,
+          "ears": 1.6,
+          "arriveHz": 1,
+          "hold": 12
         },
         "from": null
       }
@@ -196,6 +289,59 @@
       }
     ]
   },
+  "heartbroken": {
+    "family": "Low",
+    "where": "New",
+    "uses": "heartbroken:claude-1",
+    "versions": [
+      {
+        "id": "heartbroken:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "eyeY_L": -0.8,
+          "eyeY_R": -0.8,
+          "eyeH_L": 4.2,
+          "eyeH_R": 4.2,
+          "eyeTurn_L": 6,
+          "eyeTurn_R": 6,
+          "lidTop_L": 0.28,
+          "lidTop_R": 0.28,
+          "lidTilt_L": 0.95,
+          "lidTilt_R": 0.95,
+          "pupilY_L": -0.8,
+          "pupilY_R": -0.8,
+          "mouthY": -10.8,
+          "cornerOut_L": 4.4,
+          "cornerOut_R": 4.4,
+          "cornerUp_L": -3.6,
+          "cornerUp_R": -3.6,
+          "mouthThick": 1.4,
+          "wave": 0.4,
+          "tears": 0.8,
+          "headPitch": -10,
+          "headRoll": 3,
+          "headDrop": 0.6,
+          "sway": 0.2,
+          "moveSpeed": 0.3,
+          "lookY": -1.6,
+          "glances": 0.2,
+          "blinkRate": 0.5,
+          "blinkSpeed": 0.5,
+          "colour": "#4A7FD8",
+          "glow": 0.55,
+          "ears": 0.3,
+          "breathRate": 0.5,
+          "breathDepth": 2,
+          "arriveHz": 0.5,
+          "hold": 14,
+          "fadeHz": 0.1
+        },
+        "from": null
+      }
+    ]
+  },
   "curious": {
     "family": "Curious",
     "where": "Test",
@@ -241,6 +387,45 @@
           "colour": "#6EF0C4",
           "glow": 1.15,
           "breathRate": 1.1
+        },
+        "from": null
+      }
+    ]
+  },
+  "fascinated": {
+    "family": "Curious",
+    "where": "New",
+    "uses": "fascinated:claude-1",
+    "versions": [
+      {
+        "id": "fascinated:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "eyeH_L": 5.8,
+          "eyeH_R": 5.8,
+          "lidArch_L": 0.25,
+          "lidArch_R": 0.25,
+          "lowLid_L": 0.08,
+          "lowLid_R": 0.08,
+          "pupilSize_L": 2.6,
+          "pupilSize_R": 2.6,
+          "cornerOut_L": 2.8,
+          "cornerOut_R": 2.8,
+          "cornerUp_L": 0.5,
+          "cornerUp_R": 0.5,
+          "mouthThick": 2,
+          "mouthTaper": 0.5,
+          "headPitch": -3,
+          "headDrop": 0.15,
+          "moveSpeed": 0.4,
+          "glances": 0,
+          "glanceSpeed": 0.5,
+          "blinkRate": 0.35,
+          "colour": "#7FF0D0",
+          "glow": 1.25,
+          "breathRate": 0.8
         },
         "from": null
       }
@@ -1001,6 +1186,57 @@
       }
     ]
   },
+  "angry": {
+    "family": "Firm",
+    "where": "New",
+    "uses": "angry:claude-1",
+    "versions": [
+      {
+        "id": "angry:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "lidTilt_L": -0.85,
+          "lidTilt_R": -0.85,
+          "lidTop_L": 0.32,
+          "lidTop_R": 0.32,
+          "lowLid_L": 0.2,
+          "lowLid_R": 0.2,
+          "eyeH_L": 4.4,
+          "eyeH_R": 4.4,
+          "band_L": 0.9,
+          "band_R": 0.9,
+          "bandThick_L": 1.6,
+          "bandThick_R": 1.6,
+          "pupilSize_L": 1.3,
+          "pupilSize_R": 1.3,
+          "cornerOut_L": 4,
+          "cornerOut_R": 4,
+          "cornerUp_L": -1.8,
+          "cornerUp_R": -1.8,
+          "mouthThick": 2.4,
+          "mouthTaper": 0.05,
+          "headPitch": -3,
+          "tremble": 0.6,
+          "moveSpeed": 1.6,
+          "joltPitch": -3.5,
+          "anger": 0.8,
+          "colour": "#FF3A1E",
+          "glow": 1.35,
+          "pulse": 0.2,
+          "pulseSpeed": 2.4,
+          "flicker": 0.15,
+          "earColour": "#FF5A3A",
+          "ears": 1.4,
+          "breathRate": 1.6,
+          "breathDepth": 1.4,
+          "arriveHz": 4
+        },
+        "from": null
+      }
+    ]
+  },
   "determined": {
     "family": "Firm",
     "where": "New",
@@ -1088,6 +1324,51 @@
           "breathRate": 2.2,
           "breathDepth": 1.4,
           "arriveHz": 4
+        },
+        "from": null
+      }
+    ]
+  },
+  "afraid": {
+    "family": "Uneasy",
+    "where": "New",
+    "uses": "afraid:claude-1",
+    "versions": [
+      {
+        "id": "afraid:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-16T03:00:00",
+        "values": {
+          "eyeH_L": 6.4,
+          "eyeH_R": 6.4,
+          "eyeW_L": 5.6,
+          "eyeW_R": 5.6,
+          "lidTilt_L": 0.45,
+          "lidTilt_R": 0.45,
+          "lidArch_L": 0.2,
+          "lidArch_R": 0.2,
+          "pupilSize_L": 1.1,
+          "pupilSize_R": 1.1,
+          "pupilLevel_L": 0.25,
+          "pupilLevel_R": 0.25,
+          "cornerOut_L": 3.2,
+          "cornerOut_R": 3.2,
+          "cornerUp_L": -0.8,
+          "cornerUp_R": -0.8,
+          "mouthThick": 1.5,
+          "mouthTaper": 0.2,
+          "headPitch": -4,
+          "headDrop": 0.25,
+          "joltPitch": -2,
+          "glances": 0.15,
+          "glanceSpeed": 2,
+          "blinkRate": 0.35,
+          "colour": "#CFE0FF",
+          "glow": 0.85,
+          "breathRate": 1.6,
+          "breathDepth": 0.5,
+          "arriveHz": 3
         },
         "from": null
       }
