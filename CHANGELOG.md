@@ -2,6 +2,15 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.32 · build 34 - Wed, Dec 16, 2026, 3:42 PM
+
+### Core
+
+#### Added
+
+- Hiro's face shows a sign on the strip above its head when one fits what Hiro says: NO, NO, NO, a thumbs up, a beating heart, WOW!, HA HA HA or HMM... It rolls in as the message starts, moves for a few seconds, then rolls back. Signs show only while Hiro names its own feeling (Settings › General › Hiro's face).
+- **Settings › General › Hiro's face › Strip sign at most one message in:** how rare the strip's sign is in a chat; with 4, at most one message in four has one, and never two in a row.
+
 ## Hiro League 0.3.31 · build 33 - Wed, Dec 16, 2026, 1:30 PM
 
 ### Core
