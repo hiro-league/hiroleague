@@ -3,12 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Phase 4A of Hiro Row 1 - Body: the expression editor, a page of its own beside the proof",
+  "description": "Phase 4A of Hiro Row 1 - Body: the expression editor, a page of its own beside the proof that shows Hiro's own face and writes its expressions file",
   "scripts": {
     "dev": "vite"
-  },
-  "dependencies": {
-    "three": "0.187.0"
   },
   "devDependencies": {
     "vite": "8.4.1"

@@ -33,7 +33,8 @@ export function makeDotMaterial() {
     const g = vec2(uv().x, uv().y.oneMinus()).mul(u.grid);
     const cell = floor(g);
     const f = fract(g).sub(0.5);
-    const b = u.field.sample(cell.add(0.5).div(u.grid)).r;
+    const texel = u.field.sample(cell.add(0.5).div(u.grid));
+    const b = texel.r.add(texel.g); // green: the part brighter than full (a bright brow band)
 
     // Each dot breathes on its own phase and speed, so the screen feels organic.
     const h = hash(cell);

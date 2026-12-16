@@ -1,11 +1,14 @@
-// mockup (Hiro Row 1 - Body, phase 4A): the general expression. Every value an expression can set, grouped the way
-// the editor shows them, with neutral's value, its range and the words the editor labels it with.
+// @ts-nocheck -- Hiro Row 1 - Body, phase 4A: typed when the face becomes its package.
+// Hiro's expression: every value an expression can set, grouped the way the expression editor shows them
+// (prototypes/expression-editor), with its starting value, its range and the words the editor labels it with; and
+// how expressions.json is read: each expression's versions, and the one Hiro uses.
 //
-// An expression is a full set of these values. Strength blends from neutral towards it. The eyes and the mouth's
-// corners have a value for each side (left and right as you look at Hiro): the editor links them until they differ.
+// An expression is a full set of these values; a version keeps only those that differ from the starting values.
+// Strength blends from neutral (the neutral expression's version Hiro uses) towards it. The eyes and the mouth's
+// corners have a value for each side (left and right as you look at Hiro).
 //
 // Positions and sizes are in dots from the screen's centre (y up); angles in degrees; "how fast" values are
-// multipliers of neutral's (1 is neutral's).
+// multipliers (1 is the usual).
 
 export const SIDES = ['L', 'R'];
 
@@ -222,11 +225,12 @@ export const COLOUR_KEYS = FIELDS.filter((x) => x.colour).map((x) => x.key);
 // Timing is the expression's own, never blended by strength.
 export const TIMING_KEYS = ['arriveHz', 'hold', 'fadeHz', 'restShare'];
 
-export const NEUTRAL = Object.fromEntries(FIELDS.map((x) => [x.key, x.neutral]));
+// The starting values: the values of a version that sets none.
+export const DEFAULTS = Object.fromEntries(FIELDS.map((x) => [x.key, x.neutral]));
 
-/** A full expression: neutral's values, with these over them. */
+/** A full expression: the starting values, with these over them. */
 export function full(values) {
-  return { ...NEUTRAL, ...values };
+  return { ...DEFAULTS, ...values };
 }
 
 /** Both sides of a sided value at once: { eyeX: 10 } → { eyeX_L: 10, eyeX_R: 10 }; other keys pass through. */
@@ -250,76 +254,52 @@ function mixColour(a, b, t) {
   return `#${((c(16) << 16) | (c(8) << 8) | c(0)).toString(16).padStart(6, '0').toUpperCase()}`;
 }
 
-/** The expression at a strength: neutral moved towards it (0 neutral, 1 all of it). Timing is the expression's. */
-export function atStrength(values, strength) {
+/** The expression at a strength: neutral (`base`, full values) moved towards it (0 neutral, 1 all of it).
+ *  Timing is the expression's own. */
+export function atStrength(values, strength, base = DEFAULTS) {
   const e = full(values);
   const out = {};
-  for (const k of NUMBER_KEYS) out[k] = NEUTRAL[k] + (e[k] - NEUTRAL[k]) * strength;
-  for (const k of COLOUR_KEYS) out[k] = mixColour(NEUTRAL[k], e[k], Math.max(0, Math.min(1, strength)));
+  for (const k of NUMBER_KEYS) out[k] = base[k] + (e[k] - base[k]) * strength;
+  for (const k of COLOUR_KEYS) out[k] = mixColour(base[k], e[k], Math.max(0, Math.min(1, strength)));
   for (const k of TIMING_KEYS) out[k] = e[k];
   return out;
 }
 
-/** The keys whose value differs from neutral's: what this expression changes. */
-export function changedFromNeutral(values) {
+const differs = (key, a, b) => (FIELD[key].colour ? String(a).toUpperCase() !== String(b).toUpperCase() : Math.abs(a - b) > 1e-6);
+
+/** The keys whose value differs from `base`'s (full values): what this expression changes from neutral. */
+export function changedFrom(values, base = DEFAULTS) {
   const e = full(values);
-  return new Set(FIELDS.filter((x) => (x.colour ? e[x.key].toUpperCase() !== x.neutral.toUpperCase() : Math.abs(e[x.key] - x.neutral) > 1e-6)).map((x) => x.key));
+  return new Set(FIELDS.filter((x) => differs(x.key, e[x.key], base[x.key])).map((x) => x.key));
 }
 
-/** The values that differ from neutral's, rounded: what a version keeps and what Copy gives. */
+/** The values that differ from the starting values, rounded: what a version keeps and what Copy gives. */
 export function sparse(values) {
   const e = full(values);
   const out = {};
-  for (const k of changedFromNeutral(e)) out[k] = FIELD[k].colour ? e[k] : Math.round(e[k] * 1000) / 1000;
+  for (const k of changedFrom(e)) out[k] = FIELD[k].colour ? e[k].toUpperCase() : Math.round(e[k] * 1000) / 1000;
   return out;
 }
 
-// --- Today's expressions, in the general form ------------------------------------------------------------------
-// The face Hiro has today has one value for both eyes and both corners, a squint for the bottom edge, and the
-// pupil, brow band and mouth's inside as settings shared by all expressions (phase 4's proof). They become the
-// general values here, so each of today's expressions looks as it does now.
+// --- expressions.json: each expression's versions, and the one Hiro uses ----------------------------------------
+// { "<name>": { "family", "where", "uses": "<version id>", "versions": [{ "id", "label", "by", "from", "at",
+//   "values" }] } }. Keys starting with "_" are notes.
 
-// The head's small jolt as each feeling arrives (phase 4's proof, main.js).
-const JOLTS = {
-  happy: [2.2, -1],
-  concerned: [-1.2, 1.6],
-  surprised: [3, 0],
-  sad: [-2.4, 0.8],
-  curious: [0.6, 3.2],
-};
+/** The expressions in the file, in its order: { name, family, where, uses, versions }. */
+export function expressionsOf(file) {
+  return Object.entries(file)
+    .filter(([name]) => !name.startsWith('_'))
+    .map(([name, e]) => ({ name, ...e }));
+}
 
-export function fromToday(name, pose, neutralPose) {
-  const p = { ...neutralPose, ...pose };
-  const out = {
-    eyeX: p.eyeX,
-    eyeY: p.eyeY,
-    eyeW: p.eyeW,
-    eyeH: p.eyeH,
-    roundTop: p.eyeRound,
-    roundBottom: p.eyeRound,
-    lidTop: p.lidTop,
-    lidTilt: p.lidTilt,
-    lidArch: p.lidArch ?? 0,
-    mouthY: p.mouthY,
-    cornerOut: p.mouthW,
-    cornerUp: p.mouthCurve,
-    mouthThick: p.mouthThick,
-    mouthTaper: p.mouthTaper,
-    mouthOpen: Math.min(1, p.mouthGap ?? 0),
-    colour: p.colour.toUpperCase(),
-    glow: p.glow,
-    headPitch: p.headPitch,
-    headRoll: p.headRoll,
-    bounce: p.bounce,
-    breathRate: p.breathRate,
-  };
-  // Today's happy squint pushes the eye's bottom up into an arc of radius 1.7 x its width: the same arc as a
-  // bottom edge that comes up and bends.
-  if (p.squint > 0) {
-    out.lowLid = (1.75 * p.squint * p.eyeH - 0.325 * p.eyeW) / (2 * p.eyeH);
-    out.lowBend = (0.325 * p.eyeW) / p.eyeH;
-  }
-  const jolt = JOLTS[name];
-  if (jolt) [out.joltPitch, out.joltRoll] = jolt;
-  return sparse(full(bothSides(out)));
+/** The version Hiro uses: the one the file names, else the newest of Claude's, else the newest. */
+export function usedVersion(entry) {
+  const versions = entry?.versions ?? [];
+  return versions.find((v) => v.id === entry.uses) ?? [...versions].reverse().find((v) => v.by === 'Claude') ?? versions.at(-1) ?? null;
+}
+
+/** An expression's full values as Hiro shows it (the version it uses); null for a name the file doesn't have. */
+export function valuesOf(file, name) {
+  const entry = file[name];
+  return entry && !name.startsWith('_') ? full(usedVersion(entry)?.values ?? {}) : null;
 }

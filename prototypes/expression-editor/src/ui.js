@@ -2,9 +2,10 @@
 // orange where the expression changes them from neutral; above the face, the background and the zoom; under it, the
 // expression's card (its name opens the picker of all expressions; arrows step through them and their families; its
 // version opens the list of versions), at the left of how it is shown.
-import { GROUPS, SIDES, FIELD, NEUTRAL, full, sparse, changedFromNeutral } from './model.js';
-import { FAMILIES } from './claude.js';
-import { Store } from './versions.js';
+import { GROUPS, SIDES, FIELD, DEFAULTS, full, sparse, changedFrom, valuesOf } from '../../../admin_frontend/src/lib/features/hiro-face/body/expression.js';
+
+// The families of the requirements' list ("Hiro Row 1 - Body - Requirements"), in its order; Michel's own last.
+const FAMILIES = ['At rest', 'Bright', 'Warm', 'Curious', 'Unsure', 'Uneasy', 'Low', 'Firm'];
 
 const DRAFT = 'draft';
 const UI_KEY = 'hiro-expression-editor-view';
@@ -44,8 +45,7 @@ const same = (a, b) => JSON.stringify(sparse(a)) === JSON.stringify(sparse(b));
 const title = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 const familyOf = (e) => (e.where === 'Yours' ? 'Yours' : e.family);
 
-export function buildEditor(face, viewControls) {
-  const store = new Store();
+export function buildEditor(face, viewControls, store) {
   const view = (() => {
     const start = { strength: 1, doing: 'idle', onlyChanges: false, open: {}, fadeToRest: false, background: 'Black' };
     try {
@@ -58,7 +58,10 @@ export function buildEditor(face, viewControls) {
 
   let name = view.name && store.get(view.name) ? view.name : 'happy';
   let showing = null; // a version's id, or DRAFT
-  let values = { ...NEUTRAL };
+  let values = { ...DEFAULTS };
+  // Neutral as Hiro shows it (the version it uses), or as it is being changed: what strength blends from and what
+  // the orange labels compare with.
+  const neutralNow = () => (name === 'neutral' ? values : (valuesOf(store.data, 'neutral') ?? DEFAULTS));
   let linked = {}; // per sided group or part: both sides move together
   let deleteArmed = false;
 
@@ -69,7 +72,7 @@ export function buildEditor(face, viewControls) {
   const barBottom = document.getElementById('bar-bottom');
 
   // How the chosen expression is shown: at its strength; with "Fade to rest", held for its time, then faded.
-  const show = (jolt) => face.show(values, view.strength, { jolt, hold: view.fadeToRest ? values.hold : Infinity });
+  const show = (jolt) => face.show(values, view.strength, { jolt, hold: view.fadeToRest ? values.hold : Infinity, base: neutralNow() });
 
   // --- Choosing ----------------------------------------------------------------------------------------------
   function select(n, id = null) {
@@ -347,7 +350,7 @@ export function buildEditor(face, viewControls) {
   }
 
   function newExpression() {
-    const made = store.create('new expression', 'Yours', NEUTRAL);
+    const made = store.create('new expression', neutralNow());
     select(made.name, made.version.id);
   }
 
@@ -366,7 +369,7 @@ export function buildEditor(face, viewControls) {
   function duplicate() {
     const e = store.get(name);
     const base = baseVersion();
-    const made = store.create(name, e.family, values, base ? `${title(name)}, ${base.label}` : null);
+    const made = store.create(name, values, base ? `${title(name)}, ${base.label}` : null);
     select(made.name, made.version.id);
   }
 
@@ -390,7 +393,7 @@ export function buildEditor(face, viewControls) {
   function renderGroups() {
     rows.clear();
     for (const f of filters) f.replaceChildren(filterBox());
-    const moved = changedFromNeutral(values);
+    const moved = changedFrom(values, neutralNow());
     for (const [side, box] of Object.entries(sides)) {
       const groups = GROUPS.filter((g) => LEFT.includes(g.id) === (side === 'left'));
       box.replaceChildren(...groups.map((g) => group(g, moved)).filter(Boolean));
@@ -481,7 +484,7 @@ export function buildEditor(face, viewControls) {
         step: f.step,
         value: values[key],
         'aria-label': label,
-        style: `--n:${((f.neutral - f.min) / (f.max - f.min)) * 100}%`,
+        style: `--n:${((neutralNow()[key] - f.min) / (f.max - f.min)) * 100}%`,
         oninput: (ev) => change(targets, Number(ev.target.value)),
       });
       const num = el('input', {
@@ -503,14 +506,15 @@ export function buildEditor(face, viewControls) {
       };
     }
     // Orange: this expression changes it from neutral. Hovering the label says neutral's value.
-    const neutral = f.colour ? f.neutral : f.neutral.toFixed(decimals(f.step));
+    const neutral = f.colour ? neutralNow()[key] : neutralNow()[key].toFixed(decimals(f.step));
     const lab = el('span', { class: 'label', text: label, title: `${f.label}: neutral is ${neutral}` });
     const box = el('div', { class: `row${sub ? ' sub' : ''}` }, lab, ...controls, reset);
     const update = () => {
       refresh();
       const base = full(baseVersion()?.values ?? {});
       const differs = (k) => (f.colour ? values[k] !== base[k] : Math.abs(values[k] - base[k]) > 1e-6);
-      const fromNeutral = (k) => (f.colour ? values[k].toUpperCase() !== NEUTRAL[k].toUpperCase() : Math.abs(values[k] - NEUTRAL[k]) > 1e-6);
+      const n = neutralNow();
+      const fromNeutral = (k) => (f.colour ? values[k].toUpperCase() !== n[k].toUpperCase() : Math.abs(values[k] - n[k]) > 1e-6);
       box.classList.toggle('moved', targets.some(fromNeutral));
       box.classList.toggle('edited', targets.some(differs));
     };
@@ -627,7 +631,7 @@ export function buildEditor(face, viewControls) {
         el('button', { class: 'pill', onclick: play, title: 'From neutral: it arrives, holds, then fades to rest', text: 'Play' }),
         toggle('Looks at the mouse', face.watchMouse, () => {
           face.watchMouse = !face.watchMouse;
-          face.nextGaze = 0;
+          if (!face.watchMouse) face.lookAway();
         }),
       ),
     );
@@ -637,8 +641,8 @@ export function buildEditor(face, viewControls) {
   let playing = null;
   function play() {
     clearTimeout(playing);
-    face.show({}, 1, { jolt: false });
-    playing = setTimeout(() => face.show(values, view.strength, { hold: values.hold }), 1200);
+    face.show(neutralNow(), 1, { jolt: false, base: neutralNow() });
+    playing = setTimeout(() => face.show(values, view.strength, { hold: values.hold, base: neutralNow() }), 1200);
   }
 
   face.setDoing(view.doing);

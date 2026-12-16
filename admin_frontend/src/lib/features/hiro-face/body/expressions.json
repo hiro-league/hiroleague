@@ -1,46 +1,1096 @@
 {
-  "_about": "Hiro's expressions as data: a pose for each feeling. Distances are in dots from the screen's centre (y up). The face blends from neutral towards a pose by the feeling's strength.",
+  "_about": "Hiro's expressions (Hiro Row 1 - Body, phase 4A): each with its versions and the one Hiro uses. A version keeps only the values that differ from the starting values in expression.js. The expression editor (prototypes/expression-editor) writes this file; the face reads it. 'where': In Hiro (the mind names it), Test (the face test's poses), New (drafts not picked yet), Yours (made in the editor).",
   "neutral": {
-    "eyeX": 10.4, "eyeY": 1.6, "eyeW": 5.4, "eyeH": 5.0, "eyeRound": 2.4,
-    "lidTop": 0.0, "lidTilt": 0.0, "squint": 0.0,
-    "mouthY": -9.2, "mouthW": 4.6, "mouthCurve": 1.4, "mouthThick": 2.2, "mouthTaper": 0.35,
-    "colour": "#FFB01E", "glow": 1.0,
-    "headPitch": 0.0, "headRoll": 0.0, "bounce": 0.0, "breathRate": 1.0
+    "family": "At rest",
+    "where": "In Hiro",
+    "uses": "neutral:claude-1",
+    "versions": [
+      {
+        "id": "neutral:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {},
+        "from": null
+      }
+    ]
   },
   "happy": {
-    "eyeX": 10.6, "eyeY": 2.2, "eyeW": 5.8, "eyeH": 5.2, "eyeRound": 2.8,
-    "lidTop": 0.0, "lidTilt": 0.0, "squint": 0.62,
-    "mouthY": -8.6, "mouthW": 6.4, "mouthCurve": 3.8, "mouthThick": 3.2, "mouthTaper": 0.45,
-    "colour": "#FFC52A", "glow": 1.3,
-    "headPitch": 2.5, "headRoll": -1.5, "bounce": 1.0, "breathRate": 1.25
+    "family": "Bright",
+    "where": "In Hiro",
+    "uses": "happy:claude-1",
+    "versions": [
+      {
+        "id": "happy:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeX_L": 10.6,
+          "eyeX_R": 10.6,
+          "eyeY_L": 2.2,
+          "eyeY_R": 2.2,
+          "eyeW_L": 5.8,
+          "eyeW_R": 5.8,
+          "eyeH_L": 5.2,
+          "eyeH_R": 5.2,
+          "roundTop_L": 2.8,
+          "roundTop_R": 2.8,
+          "roundBottom_L": 2.8,
+          "roundBottom_R": 2.8,
+          "lowLid_L": 0.361,
+          "lowLid_R": 0.361,
+          "lowBend_L": 0.363,
+          "lowBend_R": 0.363,
+          "mouthY": -8.6,
+          "cornerOut_L": 6.4,
+          "cornerOut_R": 6.4,
+          "cornerUp_L": 3.8,
+          "cornerUp_R": 3.8,
+          "mouthThick": 3.2,
+          "mouthTaper": 0.45,
+          "headPitch": 2.5,
+          "headRoll": -1.5,
+          "bounce": 1,
+          "joltPitch": 2.2,
+          "joltRoll": -1,
+          "colour": "#FFC52A",
+          "glow": 1.3,
+          "breathRate": 1.25
+        },
+        "from": null
+      }
+    ]
   },
   "concerned": {
-    "eyeX": 9.8, "eyeY": 1.0, "eyeW": 5.0, "eyeH": 4.6, "eyeRound": 2.2,
-    "lidTop": 0.18, "lidTilt": 0.42, "squint": 0.0,
-    "mouthY": -9.8, "mouthW": 3.6, "mouthCurve": -1.6, "mouthThick": 1.9, "mouthTaper": 0.3,
-    "colour": "#FF8A1C", "glow": 0.82,
-    "headPitch": -3.0, "headRoll": 4.0, "bounce": 0.0, "breathRate": 0.8
+    "family": "Uneasy",
+    "where": "In Hiro",
+    "uses": "concerned:claude-1",
+    "versions": [
+      {
+        "id": "concerned:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeX_L": 9.8,
+          "eyeX_R": 9.8,
+          "eyeY_L": 1,
+          "eyeY_R": 1,
+          "eyeW_L": 5,
+          "eyeW_R": 5,
+          "eyeH_L": 4.6,
+          "eyeH_R": 4.6,
+          "roundTop_L": 2.2,
+          "roundTop_R": 2.2,
+          "roundBottom_L": 2.2,
+          "roundBottom_R": 2.2,
+          "lidTop_L": 0.18,
+          "lidTop_R": 0.18,
+          "lidTilt_L": 0.42,
+          "lidTilt_R": 0.42,
+          "mouthY": -9.8,
+          "cornerOut_L": 3.6,
+          "cornerOut_R": 3.6,
+          "cornerUp_L": -1.6,
+          "cornerUp_R": -1.6,
+          "mouthThick": 1.9,
+          "mouthTaper": 0.3,
+          "headPitch": -3,
+          "headRoll": 4,
+          "joltPitch": -1.2,
+          "joltRoll": 1.6,
+          "colour": "#FF8A1C",
+          "glow": 0.82,
+          "breathRate": 0.8
+        },
+        "from": null
+      }
+    ]
   },
-  "_test": "surprised, sad and curious are poses kept for the dev admin's face test until the plan's end (Hiro Row 1 - Body); the mind names only neutral, happy and concerned.",
   "surprised": {
-    "eyeX": 10.4, "eyeY": 2.6, "eyeW": 5.8, "eyeH": 7.0, "eyeRound": 2.9,
-    "lidTop": 0.0, "lidTilt": -0.15, "squint": 0.0,
-    "mouthY": -9.6, "mouthW": 2.4, "mouthCurve": 0.1, "mouthThick": 4.2, "mouthTaper": 0.0,
-    "colour": "#FFE04A", "glow": 1.4,
-    "headPitch": 4.0, "headRoll": 0.0, "bounce": 0.3, "breathRate": 1.5
+    "family": "Curious",
+    "where": "Test",
+    "uses": "surprised:claude-1",
+    "versions": [
+      {
+        "id": "surprised:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeY_L": 2.6,
+          "eyeY_R": 2.6,
+          "eyeW_L": 5.8,
+          "eyeW_R": 5.8,
+          "eyeH_L": 7,
+          "eyeH_R": 7,
+          "roundTop_L": 2.9,
+          "roundTop_R": 2.9,
+          "roundBottom_L": 2.9,
+          "roundBottom_R": 2.9,
+          "lidTilt_L": -0.15,
+          "lidTilt_R": -0.15,
+          "mouthY": -9.6,
+          "cornerOut_L": 2.4,
+          "cornerOut_R": 2.4,
+          "cornerUp_L": 0.1,
+          "cornerUp_R": 0.1,
+          "mouthThick": 4.2,
+          "mouthTaper": 0,
+          "mouthOpen": 1,
+          "headPitch": 4,
+          "bounce": 0.3,
+          "joltPitch": 3,
+          "colour": "#FFE04A",
+          "glow": 1.4,
+          "breathRate": 1.5
+        },
+        "from": null
+      }
+    ]
   },
   "sad": {
-    "eyeX": 10.2, "eyeY": 0.2, "eyeW": 5.2, "eyeH": 3.8, "eyeRound": 2.0,
-    "lidTop": 0.34, "lidTilt": 0.75, "squint": 0.0,
-    "mouthY": -10.4, "mouthW": 4.2, "mouthCurve": -2.8, "mouthThick": 1.7, "mouthTaper": 0.4,
-    "colour": "#5AA7FF", "glow": 0.7,
-    "headPitch": -7.0, "headRoll": 2.5, "bounce": 0.0, "breathRate": 0.6
+    "family": "Low",
+    "where": "Test",
+    "uses": "sad:claude-1",
+    "versions": [
+      {
+        "id": "sad:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeX_L": 10.2,
+          "eyeX_R": 10.2,
+          "eyeY_L": 0.2,
+          "eyeY_R": 0.2,
+          "eyeW_L": 5.2,
+          "eyeW_R": 5.2,
+          "eyeH_L": 3.8,
+          "eyeH_R": 3.8,
+          "roundTop_L": 2,
+          "roundTop_R": 2,
+          "roundBottom_L": 2,
+          "roundBottom_R": 2,
+          "lidTop_L": 0.34,
+          "lidTop_R": 0.34,
+          "lidTilt_L": 0.75,
+          "lidTilt_R": 0.75,
+          "mouthY": -10.4,
+          "cornerOut_L": 4.2,
+          "cornerOut_R": 4.2,
+          "cornerUp_L": -2.8,
+          "cornerUp_R": -2.8,
+          "mouthThick": 1.7,
+          "mouthTaper": 0.4,
+          "headPitch": -7,
+          "headRoll": 2.5,
+          "joltPitch": -2.4,
+          "joltRoll": 0.8,
+          "colour": "#5AA7FF",
+          "glow": 0.7,
+          "breathRate": 0.6
+        },
+        "from": null
+      }
+    ]
   },
   "curious": {
-    "eyeX": 10.0, "eyeY": 2.0, "eyeW": 5.0, "eyeH": 6.0, "eyeRound": 2.6,
-    "lidTop": 0.06, "lidTilt": -0.35, "squint": 0.2,
-    "mouthY": -9.4, "mouthW": 2.8, "mouthCurve": 0.5, "mouthThick": 2.4, "mouthTaper": 0.6,
-    "colour": "#6EF0C4", "glow": 1.15,
-    "headPitch": 1.5, "headRoll": 9.0, "bounce": 0.0, "breathRate": 1.1
+    "family": "Curious",
+    "where": "Test",
+    "uses": "curious:claude-1",
+    "versions": [
+      {
+        "id": "curious:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeX_L": 10,
+          "eyeX_R": 10,
+          "eyeY_L": 2,
+          "eyeY_R": 2,
+          "eyeW_L": 5,
+          "eyeW_R": 5,
+          "eyeH_L": 6,
+          "eyeH_R": 6,
+          "roundTop_L": 2.6,
+          "roundTop_R": 2.6,
+          "roundBottom_L": 2.6,
+          "roundBottom_R": 2.6,
+          "lidTop_L": 0.06,
+          "lidTop_R": 0.06,
+          "lidTilt_L": -0.35,
+          "lidTilt_R": -0.35,
+          "lowLid_L": 0.04,
+          "lowLid_R": 0.04,
+          "lowBend_L": 0.271,
+          "lowBend_R": 0.271,
+          "mouthY": -9.4,
+          "cornerOut_L": 2.8,
+          "cornerOut_R": 2.8,
+          "cornerUp_L": 0.5,
+          "cornerUp_R": 0.5,
+          "mouthThick": 2.4,
+          "mouthTaper": 0.6,
+          "headPitch": 1.5,
+          "headRoll": 9,
+          "joltPitch": 0.6,
+          "joltRoll": 3.2,
+          "colour": "#6EF0C4",
+          "glow": 1.15,
+          "breathRate": 1.1
+        },
+        "from": null
+      }
+    ]
+  },
+  "calm": {
+    "family": "At rest",
+    "where": "New",
+    "uses": "calm:claude-1",
+    "versions": [
+      {
+        "id": "calm:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.22,
+          "lidTop_R": 0.22,
+          "lowLid_L": 0.08,
+          "lowLid_R": 0.08,
+          "eyeH_L": 4.6,
+          "eyeH_R": 4.6,
+          "cornerUp_L": 1,
+          "cornerUp_R": 1,
+          "cornerOut_L": 4.2,
+          "cornerOut_R": 4.2,
+          "glow": 0.9,
+          "colour": "#FFA82A",
+          "headPitch": -1,
+          "breathRate": 0.75,
+          "breathDepth": 1.3,
+          "glances": 0.5,
+          "blinkRate": 0.8,
+          "ears": 0.7
+        },
+        "from": null
+      }
+    ]
+  },
+  "excited": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "excited:claude-1",
+    "versions": [
+      {
+        "id": "excited:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 6.4,
+          "eyeH_R": 6.4,
+          "eyeW_L": 6,
+          "eyeW_R": 6,
+          "eyeY_L": 2.6,
+          "eyeY_R": 2.6,
+          "roundTop_L": 3,
+          "roundTop_R": 3,
+          "roundBottom_L": 3,
+          "roundBottom_R": 3,
+          "pupilSize_L": 2.2,
+          "pupilSize_R": 2.2,
+          "cornerOut_L": 6,
+          "cornerOut_R": 6,
+          "cornerUp_L": 3.2,
+          "cornerUp_R": 3.2,
+          "lipBottomDown": 2.2,
+          "mouthOpen": 1,
+          "mouthThick": 2.6,
+          "colour": "#FFD43A",
+          "glow": 1.45,
+          "pulse": 0.35,
+          "pulseSpeed": 2.2,
+          "bounce": 1.4,
+          "moveSpeed": 1.5,
+          "headPitch": 3,
+          "joltPitch": 3.5,
+          "blinkRate": 1.3,
+          "glanceSpeed": 1.8,
+          "breathRate": 1.5,
+          "ears": 1.6,
+          "arriveHz": 3
+        },
+        "from": null
+      }
+    ]
+  },
+  "amused": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "amused:claude-1",
+    "versions": [
+      {
+        "id": "amused:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.1,
+          "lidTop_R": 0.1,
+          "lowLid_L": 0.35,
+          "lowLid_R": 0.35,
+          "lowBend_L": 0.7,
+          "lowBend_R": 0.7,
+          "mouthX": 0.6,
+          "cornerUp_L": 1.6,
+          "cornerUp_R": 3.4,
+          "cornerOut_R": 5.4,
+          "mouthThick": 2.4,
+          "headRoll": -4,
+          "sway": 0.6,
+          "bounce": 0.5,
+          "moveSpeed": 1.8,
+          "colour": "#FFC233",
+          "glow": 1.2,
+          "joltRoll": -1.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "playful": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "playful:claude-1",
+    "versions": [
+      {
+        "id": "playful:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeW_L": 5.6,
+          "eyeH_L": 5.6,
+          "lidTop_R": 0.25,
+          "lowLid_R": 0.55,
+          "lowBend_R": 0.8,
+          "mouthX": -0.5,
+          "cornerUp_L": 2.6,
+          "cornerUp_R": 2.6,
+          "lipBottomDown": 1,
+          "mouthOpen": 0.6,
+          "headRoll": 7,
+          "sway": 0.8,
+          "moveSpeed": 1.3,
+          "colour": "#FFB84A",
+          "glow": 1.2,
+          "glances": 1.4,
+          "joltRoll": 2
+        },
+        "from": null
+      }
+    ]
+  },
+  "proud": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "proud:claude-1",
+    "versions": [
+      {
+        "id": "proud:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.2,
+          "lidTop_R": 0.2,
+          "lowLid_L": 0.25,
+          "lowLid_R": 0.25,
+          "lowBend_L": 0.5,
+          "lowBend_R": 0.5,
+          "band_L": 0.4,
+          "band_R": 0.4,
+          "cornerUp_L": 2.4,
+          "cornerUp_R": 2.4,
+          "cornerOut_L": 5,
+          "cornerOut_R": 5,
+          "mouthThick": 2,
+          "headPitch": 6,
+          "nodKeep": 0.3,
+          "moveSpeed": 0.6,
+          "glow": 1.25,
+          "colour": "#FFC02A",
+          "joltPitch": 2
+        },
+        "from": null
+      }
+    ]
+  },
+  "grateful": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "grateful:claude-1",
+    "versions": [
+      {
+        "id": "grateful:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lowLid_L": 0.3,
+          "lowLid_R": 0.3,
+          "lowBend_L": 0.6,
+          "lowBend_R": 0.6,
+          "lidTilt_L": 0.25,
+          "lidTilt_R": 0.25,
+          "cornerUp_L": 2.4,
+          "cornerUp_R": 2.4,
+          "headPitch": -3,
+          "nodKeep": 0.6,
+          "moveSpeed": 0.7,
+          "colour": "#FFB347",
+          "glow": 1.15,
+          "joltPitch": -1.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "approving": {
+    "family": "Bright",
+    "where": "New",
+    "uses": "approving:claude-1",
+    "versions": [
+      {
+        "id": "approving:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.12,
+          "lidTop_R": 0.12,
+          "cornerUp_L": 2,
+          "cornerUp_R": 2,
+          "cornerOut_L": 4.8,
+          "cornerOut_R": 4.8,
+          "nodKeep": 1.2,
+          "colour": "#FFC02A",
+          "glow": 1.1,
+          "joltPitch": -1.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "affectionate": {
+    "family": "Warm",
+    "where": "New",
+    "uses": "affectionate:claude-1",
+    "versions": [
+      {
+        "id": "affectionate:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lowLid_L": 0.4,
+          "lowLid_R": 0.4,
+          "lowBend_L": 0.8,
+          "lowBend_R": 0.8,
+          "lidTilt_L": 0.2,
+          "lidTilt_R": 0.2,
+          "pupilSize_L": 2.3,
+          "pupilSize_R": 2.3,
+          "blush": 1,
+          "heart": 0.8,
+          "cornerUp_L": 2.6,
+          "cornerUp_R": 2.6,
+          "cornerOut_L": 4.4,
+          "cornerOut_R": 4.4,
+          "mouthThick": 2,
+          "headRoll": -6,
+          "sway": 0.4,
+          "moveSpeed": 0.6,
+          "colour": "#FF9A4A",
+          "glow": 1.2,
+          "pulse": 0.2,
+          "pulseSpeed": 0.8
+        },
+        "from": null
+      }
+    ]
+  },
+  "empathetic": {
+    "family": "Warm",
+    "where": "New",
+    "uses": "empathetic:claude-1",
+    "versions": [
+      {
+        "id": "empathetic:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": 0.5,
+          "lidTilt_R": 0.5,
+          "lidTop_L": 0.12,
+          "lidTop_R": 0.12,
+          "eyeH_L": 4.8,
+          "eyeH_R": 4.8,
+          "cornerUp_L": 0.6,
+          "cornerUp_R": 0.6,
+          "cornerOut_L": 4,
+          "cornerOut_R": 4,
+          "headRoll": 5,
+          "headPitch": -2,
+          "nodKeep": 0.3,
+          "moveSpeed": 0.6,
+          "colour": "#FFA048",
+          "glow": 0.9,
+          "glances": 0.4,
+          "breathRate": 0.8
+        },
+        "from": null
+      }
+    ]
+  },
+  "hopeful": {
+    "family": "Warm",
+    "where": "New",
+    "uses": "hopeful:claude-1",
+    "versions": [
+      {
+        "id": "hopeful:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": 0.35,
+          "lidTilt_R": 0.35,
+          "eyeY_L": 2.4,
+          "eyeY_R": 2.4,
+          "lookY": 1.2,
+          "pupilY_L": 0.6,
+          "pupilY_R": 0.6,
+          "cornerUp_L": 1.6,
+          "cornerUp_R": 1.6,
+          "cornerOut_L": 4,
+          "cornerOut_R": 4,
+          "headPitch": 4,
+          "colour": "#FFC24A",
+          "glow": 1.1,
+          "glances": 0.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "interested": {
+    "family": "Curious",
+    "where": "New",
+    "uses": "interested:claude-1",
+    "versions": [
+      {
+        "id": "interested:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 5.6,
+          "eyeH_R": 5.6,
+          "pupilSize_L": 2.1,
+          "pupilSize_R": 2.1,
+          "lidArch_L": 0.3,
+          "lidArch_R": 0.3,
+          "cornerOut_L": 3.4,
+          "cornerOut_R": 3.4,
+          "cornerUp_L": 0.9,
+          "cornerUp_R": 0.9,
+          "headPitch": 1,
+          "headYaw": -4,
+          "colour": "#C8E070",
+          "glow": 1.1,
+          "glances": 0.4,
+          "blinkRate": 0.7
+        },
+        "from": null
+      }
+    ]
+  },
+  "impressed": {
+    "family": "Curious",
+    "where": "New",
+    "uses": "impressed:claude-1",
+    "versions": [
+      {
+        "id": "impressed:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 6.3,
+          "eyeH_R": 6.3,
+          "eyeW_L": 5.8,
+          "eyeW_R": 5.8,
+          "lidArch_L": 0.5,
+          "lidArch_R": 0.5,
+          "band_L": 0.3,
+          "band_R": 0.3,
+          "cornerOut_L": 3,
+          "cornerOut_R": 3,
+          "cornerUp_L": -0.2,
+          "cornerUp_R": -0.2,
+          "lipTopUp": 1,
+          "lipBottomDown": 2.2,
+          "mouthOpen": 1,
+          "mouthTaper": 0,
+          "headPitch": 4,
+          "joltPitch": 2.5,
+          "nodKeep": 0.4,
+          "colour": "#FFE45A",
+          "glow": 1.35
+        },
+        "from": null
+      }
+    ]
+  },
+  "confused": {
+    "family": "Unsure",
+    "where": "New",
+    "uses": "confused:claude-1",
+    "versions": [
+      {
+        "id": "confused:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 4.4,
+          "lidTop_L": 0.25,
+          "lidTilt_L": -0.4,
+          "eyeH_R": 6,
+          "lidArch_R": 0.6,
+          "mouthThick": 1.8,
+          "mouthTaper": 0.1,
+          "wave": 0.8,
+          "waves": 2.5,
+          "cornerUp_L": -0.6,
+          "cornerUp_R": 0.8,
+          "headRoll": 9,
+          "headYaw": 4,
+          "lookX": 1.2,
+          "lookY": 1,
+          "question": 1,
+          "colour": "#B9A6FF",
+          "glow": 0.95,
+          "glances": 1.5,
+          "glanceSpeed": 0.7,
+          "joltRoll": 3
+        },
+        "from": null
+      }
+    ]
+  },
+  "doubtful": {
+    "family": "Unsure",
+    "where": "New",
+    "uses": "doubtful:claude-1",
+    "versions": [
+      {
+        "id": "doubtful:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.38,
+          "lidTilt_L": -0.3,
+          "lidTop_R": 0.1,
+          "lidArch_R": 0.4,
+          "lowLid_L": 0.15,
+          "lowLid_R": 0.15,
+          "mouthX": 1.2,
+          "cornerUp_L": -0.8,
+          "cornerUp_R": 0.6,
+          "cornerOut_L": 3,
+          "cornerOut_R": 3.8,
+          "mouthThick": 1.8,
+          "headRoll": -4,
+          "headPitch": -2,
+          "shake": 0.35,
+          "moveSpeed": 0.5,
+          "lookX": -1.5,
+          "colour": "#E0B070",
+          "glow": 0.85
+        },
+        "from": null
+      }
+    ]
+  },
+  "embarrassed": {
+    "family": "Unsure",
+    "where": "New",
+    "uses": "embarrassed:claude-1",
+    "versions": [
+      {
+        "id": "embarrassed:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 4.4,
+          "eyeH_R": 4.4,
+          "lowLid_L": 0.3,
+          "lowLid_R": 0.3,
+          "lowBend_L": 0.5,
+          "lowBend_R": 0.5,
+          "lidTilt_L": 0.3,
+          "lidTilt_R": 0.3,
+          "lookX": -2,
+          "lookY": -1.2,
+          "blush": 1,
+          "sweat": 0.6,
+          "wave": 0.7,
+          "waves": 3,
+          "cornerOut_L": 3.2,
+          "cornerOut_R": 3.2,
+          "cornerUp_L": 0.4,
+          "cornerUp_R": 0.4,
+          "mouthThick": 1.7,
+          "headDrop": 0.5,
+          "headPitch": -5,
+          "headRoll": 5,
+          "colour": "#FF8C6A",
+          "glow": 0.9,
+          "glances": 0.6
+        },
+        "from": null
+      }
+    ]
+  },
+  "sorry": {
+    "family": "Uneasy",
+    "where": "New",
+    "uses": "sorry:claude-1",
+    "versions": [
+      {
+        "id": "sorry:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": 0.8,
+          "lidTilt_R": 0.8,
+          "lidTop_L": 0.25,
+          "lidTop_R": 0.25,
+          "eyeH_L": 4.2,
+          "eyeH_R": 4.2,
+          "eyeY_L": 0.6,
+          "eyeY_R": 0.6,
+          "lookY": -1.2,
+          "pupilY_L": -0.6,
+          "pupilY_R": -0.6,
+          "cornerUp_L": -1.6,
+          "cornerUp_R": -1.6,
+          "cornerOut_L": 3.4,
+          "cornerOut_R": 3.4,
+          "mouthThick": 1.7,
+          "wave": 0.3,
+          "headPitch": -7,
+          "headDrop": 0.3,
+          "headRoll": 3,
+          "colour": "#FF9A5A",
+          "glow": 0.75,
+          "breathRate": 0.7,
+          "blinkRate": 1.4,
+          "joltPitch": -2
+        },
+        "from": null
+      }
+    ]
+  },
+  "disappointed": {
+    "family": "Low",
+    "where": "New",
+    "uses": "disappointed:claude-1",
+    "versions": [
+      {
+        "id": "disappointed:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.4,
+          "lidTop_R": 0.4,
+          "lidTilt_L": 0.2,
+          "lidTilt_R": 0.2,
+          "eyeH_L": 4,
+          "eyeH_R": 4,
+          "eyeY_L": 0.4,
+          "eyeY_R": 0.4,
+          "lookY": -0.8,
+          "cornerUp_L": -2,
+          "cornerUp_R": -2,
+          "cornerOut_L": 4.4,
+          "cornerOut_R": 4.4,
+          "mouthThick": 1.6,
+          "mouthTaper": 0.5,
+          "headPitch": -5,
+          "headRoll": -2,
+          "shake": 0.15,
+          "moveSpeed": 0.6,
+          "colour": "#8AA8D8",
+          "glow": 0.75,
+          "breathRate": 0.7,
+          "breathDepth": 1.6
+        },
+        "from": null
+      }
+    ]
+  },
+  "tired": {
+    "family": "Low",
+    "where": "New",
+    "uses": "tired:claude-1",
+    "versions": [
+      {
+        "id": "tired:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.55,
+          "lidTop_R": 0.55,
+          "lowLid_L": 0.1,
+          "lowLid_R": 0.1,
+          "eyeH_L": 4.4,
+          "eyeH_R": 4.4,
+          "eyeY_L": 0.6,
+          "eyeY_R": 0.6,
+          "blinkRate": 0.6,
+          "blinkSpeed": 0.45,
+          "cornerUp_L": 0,
+          "cornerUp_R": 0,
+          "cornerOut_L": 3.6,
+          "cornerOut_R": 3.6,
+          "mouthThick": 1.6,
+          "headPitch": -6,
+          "headRoll": 4,
+          "headDrop": 0.4,
+          "sway": 0.4,
+          "moveSpeed": 0.4,
+          "zzz": 1,
+          "glow": 0.6,
+          "colour": "#C89A50",
+          "breathRate": 0.55,
+          "breathDepth": 1.8,
+          "glances": 0.3,
+          "arriveHz": 0.6,
+          "ears": 0.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "bored": {
+    "family": "Low",
+    "where": "New",
+    "uses": "bored:claude-1",
+    "versions": [
+      {
+        "id": "bored:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTop_L": 0.45,
+          "lidTop_R": 0.45,
+          "lowLid_L": 0.05,
+          "lowLid_R": 0.05,
+          "lookX": 2,
+          "lookY": 0.5,
+          "cornerOut_L": 4,
+          "cornerOut_R": 4,
+          "cornerUp_L": -0.3,
+          "cornerUp_R": -0.3,
+          "mouthThick": 1.6,
+          "mouthX": 1,
+          "headRoll": -7,
+          "headPitch": -2,
+          "glances": 0.4,
+          "glanceSpeed": 0.4,
+          "blinkRate": 0.7,
+          "glow": 0.7,
+          "colour": "#B8A070",
+          "breathRate": 0.6,
+          "breathDepth": 1.5
+        },
+        "from": null
+      }
+    ]
+  },
+  "disagreeing": {
+    "family": "Firm",
+    "where": "New",
+    "uses": "disagreeing:claude-1",
+    "versions": [
+      {
+        "id": "disagreeing:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": -0.35,
+          "lidTilt_R": -0.35,
+          "lidTop_L": 0.2,
+          "lidTop_R": 0.2,
+          "cornerUp_L": -0.9,
+          "cornerUp_R": -0.9,
+          "mouthThick": 1.9,
+          "cornerOut_L": 3.6,
+          "cornerOut_R": 3.6,
+          "shake": 1,
+          "moveSpeed": 1.2,
+          "headPitch": -1,
+          "colour": "#FF7A3A"
+        },
+        "from": null
+      }
+    ]
+  },
+  "annoyed": {
+    "family": "Firm",
+    "where": "New",
+    "uses": "annoyed:claude-1",
+    "versions": [
+      {
+        "id": "annoyed:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": -0.6,
+          "lidTilt_R": -0.6,
+          "lidTop_L": 0.3,
+          "lidTop_R": 0.3,
+          "lowLid_L": 0.15,
+          "lowLid_R": 0.15,
+          "eyeH_L": 4.4,
+          "eyeH_R": 4.4,
+          "band_L": 0.6,
+          "band_R": 0.6,
+          "cornerUp_L": -1,
+          "cornerUp_R": -1,
+          "cornerOut_L": 3.8,
+          "cornerOut_R": 3.8,
+          "wave": 0.3,
+          "mouthThick": 1.8,
+          "mouthTaper": 0.1,
+          "anger": 1,
+          "headPitch": -2,
+          "headRoll": -2,
+          "colour": "#FF5A2A",
+          "glow": 1.1,
+          "flicker": 0.25,
+          "tremble": 0.15
+        },
+        "from": null
+      }
+    ]
+  },
+  "determined": {
+    "family": "Firm",
+    "where": "New",
+    "uses": "determined:claude-1",
+    "versions": [
+      {
+        "id": "determined:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "lidTilt_L": -0.5,
+          "lidTilt_R": -0.5,
+          "lidTop_L": 0.22,
+          "lidTop_R": 0.22,
+          "lowLid_L": 0.18,
+          "lowLid_R": 0.18,
+          "band_L": 0.5,
+          "band_R": 0.5,
+          "pupilSize_L": 1.4,
+          "pupilSize_R": 1.4,
+          "cornerUp_L": -0.3,
+          "cornerUp_R": -0.3,
+          "cornerOut_L": 4.2,
+          "cornerOut_R": 4.2,
+          "mouthThick": 2.6,
+          "mouthTaper": 0.05,
+          "headPitch": -4,
+          "joltPitch": -2,
+          "nodKeep": 0.2,
+          "colour": "#FF8A1C",
+          "glow": 1.3,
+          "pulse": 0.15,
+          "breathRate": 1.2
+        },
+        "from": null
+      }
+    ]
+  },
+  "scared": {
+    "family": "Uneasy",
+    "where": "New",
+    "uses": "scared:claude-1",
+    "versions": [
+      {
+        "id": "scared:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-15T22:00:00",
+        "values": {
+          "eyeH_L": 6.8,
+          "eyeH_R": 6.8,
+          "eyeW_L": 5.8,
+          "eyeW_R": 5.8,
+          "lidTilt_L": 0.5,
+          "lidTilt_R": 0.5,
+          "lidArch_L": 0.3,
+          "lidArch_R": 0.3,
+          "pupilSize_L": 1,
+          "pupilSize_R": 1,
+          "pupilLevel_L": 0.2,
+          "pupilLevel_R": 0.2,
+          "wave": 1.1,
+          "waves": 4,
+          "cornerUp_L": -1.4,
+          "cornerUp_R": -1.4,
+          "cornerOut_L": 4.6,
+          "cornerOut_R": 4.6,
+          "lipTopUp": 0.4,
+          "lipBottomDown": 1.4,
+          "mouthOpen": 1,
+          "mouthThick": 1.8,
+          "headPitch": -5,
+          "headDrop": 0.3,
+          "tremble": 1,
+          "moveSpeed": 1.4,
+          "joltPitch": -4,
+          "glances": 2.6,
+          "glanceSpeed": 3,
+          "blinkRate": 1.8,
+          "sweat": 1,
+          "colour": "#D8E8FF",
+          "glow": 0.9,
+          "flicker": 0.4,
+          "breathRate": 2.2,
+          "breathDepth": 1.4,
+          "arriveHz": 4
+        },
+        "from": null
+      }
+    ]
   }
 }

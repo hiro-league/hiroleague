@@ -1,4 +1,5 @@
-// mockup (Hiro Row 1 - Body, phase 4A): the general expression drawn into the dot screen. Each eye and each corner of
+// @ts-nocheck -- Hiro Row 1 - Body, phase 4A: typed when the face becomes its package.
+// Hiro's expression (expression.js) drawn into the dot screen. Each eye and each corner of
 // the mouth has its own values; the marks (tears, a question mark...) are small dot drawings that move.
 //
 // Everything is in dots from the screen's centre (y up). Each dot gets a brightness: 1 is full, up to 2 (a bright
