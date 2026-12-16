@@ -745,8 +745,9 @@ class AgentManager:
             # The limits on this turn: rounds of tools before the last answer, counted from 0
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
-            # The character's feelings on: the reply's last answer gives one beside its words (Row 1 - Body)
-            "feelings": bool(ch.emotions_enabled),
+            # The character's feelings on, and the mind names them: the reply's last answer gives one beside its words
+            # (Row 1 - Body). With the decision model's way, the reply is plain words and the picker reads them
+            "feelings": bool(ch.emotions_enabled) and self._mind_names_feelings(),
             "routing_metadata": dict(msg.routing.metadata or {}),
             "inbound_envelope": msg.model_dump(mode="json"),
             "transcripts": [],
@@ -1158,8 +1159,9 @@ class AgentManager:
             "live_tools": sorted(reg.hiro_live_tool_names()) if reg is not None else [],
             "max_tool_rounds": int(prefs.chat.max_tool_rounds),
             "tool_rounds": 0,
-            # The character's feelings on: the decision gives one with its message (Row 1 - Body)
-            "feelings": bool(ch.emotions_enabled),
+            # The character's feelings on, and the mind names them: the decision gives one with its message (Row 1 -
+            # Body). With the decision model's way, the picker reads the message
+            "feelings": bool(ch.emotions_enabled) and self._mind_names_feelings(),
             "routing_metadata": {PERSON_NAME_METADATA_KEY: ask.person},
             "errors": [],
             "messages": [],
@@ -1351,7 +1353,7 @@ class AgentManager:
 
         # Database and file reads: off the loop (Ground B)
         _thread, _character_id, ch = await asyncio.to_thread(self._conversation_character, chat_channel_id)
-        in_form = bool(feels and ch.emotions_enabled)
+        in_form = bool(feels and ch.emotions_enabled) and self._mind_names_feelings()
         if not in_form and plain_ending:
             instruction = f"{instruction} {plain_ending}"
         limits = JobLimits(self._ctx.workspace_path, "chat")
@@ -1416,6 +1418,10 @@ class AgentManager:
         if not text:
             raise RuntimeError(f"{ch.name}'s model wrote nothing")
         return Written(text, ch.name, expression)
+
+    def character_of(self, chat_channel_id: int | None) -> Any:
+        """The character of a conversation, or the default character with none. Blocking: database and file reads."""
+        return self._conversation_character(chat_channel_id)[2]
 
     def _conversation_character(self, chat_channel_id: int | None) -> tuple[str, str, Any]:
         """``(thread id, character id, character)`` of a conversation, or the default character's with no
@@ -1556,6 +1562,13 @@ class AgentManager:
         from ..domain.preferences import load_preferences
 
         return load_preferences(self._ctx.workspace_path)
+
+    def _mind_names_feelings(self) -> bool:
+        """Whether the mind names the feeling beside its words, the first way; else a decision model picks it from
+        the finished words (``prefs.feelings.way``, Hiro Row 1 - Body phase 5)."""
+        from ..domain.preferences.models_feelings import WAY_MIND
+
+        return self._current_preferences().feelings.way == WAY_MIND
 
     async def _handle_providers_changed(self, event: DomainEvent) -> None:
         """Refresh credential metadata from disk, drop compiled graphs, rebuild STT; vision and memory take the

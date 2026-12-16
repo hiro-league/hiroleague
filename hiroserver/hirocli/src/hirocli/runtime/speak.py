@@ -7,7 +7,9 @@ Hiro says"), and names one of the declared :data:`KINDS`. This module then:
 1. **Stops a second copy:** a sending id kept already is not kept or sent again.
 2. **Words it** in the character's voice when the kind can be worded and the asker gave an instruction (one AI call,
    spent under the kind's use for the person). When the character can't write, the plain words go; with none, nothing
-   is kept or sent.
+   is kept or sent. **Its feeling** (Hiro Row 1 - Body) is the one the mind named beside the words, or, when the owner
+   chose the decision model (``prefs.feelings.way``), the one the feeling picker picks from words the character wrote
+   (``services/feelings/picker.py``): within its time limit, never holding or failing the message.
 3. **Keeps it** in the person's conversation before it leaves, with one mark (:data:`SAID_KEY`: its kind, who asked,
    what about, Mind B's stamp) and a place for each way it goes out, each waiting (``domain/reply_delivery.py``,
    Ground B phase 10). A keep that fails is an ERROR: the message still goes, once.
@@ -102,6 +104,10 @@ class Saying:
     # decision), as ``domain/expression.py`` keeps it; None for words it didn't write or a character whose feelings
     # are off. A kind the character words here gets its feeling from that wording instead.
     expression: Mapping[str, Any] | None = None
+    # The character wrote ``words`` (a reply's answer, a wake's message): when a decision model picks feelings, it
+    # picks theirs (phase 5). A kind the character words here is known to be written by it.
+    by_character: bool = False
+    answers_text: str = ""  # a reply: the person's words it answers, which the picker reads with it
 
 
 @dataclass
@@ -225,6 +231,8 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         return out
     out.words, out.worded, worded_feeling = await _words(ctx, saying, kind, where)
     felt = worded_feeling if out.worded else saying.expression
+    if felt is None and out.words and (out.worded or saying.by_character) and _carries_feeling(kind):
+        felt = await _picked(ctx, saying, kind, where, out.words)
     out.expression = dict(felt) if felt else None
     if WRITTEN_ON in kind.ways:
         return await _reply(ctx, saying, kind, out, emit)
@@ -262,14 +270,46 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     return out
 
 
-def _chat(ctx: ServerContext) -> Any:
-    """The chat settings (the answer window, how long a message keeps trying)."""
+def _prefs(ctx: ServerContext) -> Any:
+    """The preferences now."""
     prefs_runtime = getattr(ctx, "preferences", None)
     if prefs_runtime is not None:
-        return prefs_runtime.current.chat
+        return prefs_runtime.current
     from ..domain.preferences import load_preferences
 
-    return load_preferences(ctx.workspace_path).chat
+    return load_preferences(ctx.workspace_path)
+
+
+def _chat(ctx: ServerContext) -> Any:
+    """The chat settings (the answer window, how long a message keeps trying)."""
+    return _prefs(ctx).chat
+
+
+def _carries_feeling(kind: Kind) -> bool:
+    """Whether a message of this kind carries a feeling: a reply, what Hiro starts (Hiro Row 1 - Body)."""
+    return kind.name in (REPLY.name, STARTED.name) or kind.feels
+
+
+async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str) -> dict[str, Any] | None:
+    """The feeling the decision model picks for words the character wrote, when the owner chose that way and the
+    character's feelings are on (phase 5); None otherwise. Never raises: the message goes either way."""
+    from ..domain.preferences.models_feelings import WAY_MODEL
+    from ..services.feelings.picker import pick_feeling
+
+    try:
+        prefs = _prefs(ctx)
+        if prefs.feelings.way != WAY_MODEL or ctx.agent_manager is None:
+            return None
+        character = await asyncio.to_thread(ctx.agent_manager.character_of, where.conversation_id)
+        if not character.emotions_enabled:
+            return None
+        answers = saying.answers_text.strip() if kind.name == REPLY.name else ""
+        return await pick_feeling(Path(ctx.workspace_path), prefs, words, answers=answers, person=where.name,
+                                  hiro=character.name)
+    except Exception:  # a bug in picking a feeling never stops the message: logged, and it goes without one
+        log.error(f"❌ Speak: picking the feeling of {kind.label or kind.name} failed — it goes without one",
+                  sending_id=saying.sending_id, exc_info=True)
+        return None
 
 
 async def _hand(ctx: ServerContext, out: Spoken, channel: str, *, waits: bool = True, to: str = "",

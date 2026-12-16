@@ -2,6 +2,21 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.31 · build 33 - Wed, Dec 16, 2026, 1:30 PM
+
+### Core
+
+#### Added
+
+- Hiro's feeling can be picked by a decision model from the words Hiro wrote, as well as named by Hiro while it writes. **Settings › General › Hiro's face** chooses the way (Hiro names it, by default), the decision profile, the time limit, and the lowest probability kept.
+- Decision models are a new kind in **Providers/Models**: OpenAI's GPT-6 Luna, Google's Gemini Decision 1 and 2, Cloudflare's Clef models, OpenRouter's decision models (four of them free), and Ollama's on a home server. **Profiles › Decision profiles** holds the profiles that use them, and AI usage counts their calls.
+- OpenRouter is a provider, and Cloudflare can be added on the **Providers** page.
+- Hiro can feel 35 feelings, from calm and playful to worried and heartbroken; it named only happy and concerned before.
+
+#### Changed
+
+- Hiro's face draws each feeling with its own eyes, brows, pupil, mouth, head movement, light and timing; the 29 new feelings are first drafts.
+
 ## Hiro League 0.3.30 · build 32 - Tue, Dec 15, 2026, 7:36 PM
 
 ### Core

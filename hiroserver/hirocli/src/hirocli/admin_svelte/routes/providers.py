@@ -42,6 +42,7 @@ def _local_active_provider(workspace_id: str | None) -> dict[str, Any]:
         "has_stt": False,
         "has_embedding": "embedding" in kinds,
         "has_rerank": "rerank" in kinds,
+        "has_decision": False,
         "has_image_gen": False,
     }
 

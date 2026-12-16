@@ -22,14 +22,38 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
     },
-    // mockup (Hiro Row 1 - Body): what draws Hiro's face; kept in this browser until the real build
+    // Hiro Row 1 - Body: what draws Hiro's face (a mockup, kept in this browser until the real build), and how its
+    // feeling is picked: the mind names it while writing, or a decision model picks it from the words (phase 5)
     {
       kind: 'card',
       id: 'face',
       title: "Hiro's face",
       bodyId: PREFERENCES_SECTION_BODY_IDS.face,
       collapsible: true,
-      body: [{ kind: 'custom', component: 'faceRenderer', paths: [] }]
+      body: [
+        { kind: 'custom', component: 'faceRenderer', paths: [] },
+        {
+          kind: 'select',
+          path: 'feelings.way',
+          options: { mind: 'Hiro names it while writing', model: 'A decision model picks it from the words' }
+        },
+        {
+          kind: 'gated',
+          disabledWhen: (d) => d.feelings.way !== 'model',
+          banner: 'Used when a decision model picks the feeling.',
+          fields: [
+            {
+              kind: 'grid',
+              cols: 3,
+              fields: [
+                { kind: 'searchProfile', profileKind: 'decision', path: 'feelings.profile' },
+                { kind: 'number', path: 'feelings.time_limit_s' },
+                { kind: 'number', path: 'feelings.min_probability' }
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       kind: 'card',

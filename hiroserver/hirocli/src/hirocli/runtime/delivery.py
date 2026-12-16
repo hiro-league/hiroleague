@@ -50,6 +50,7 @@ PART = "part"  # a notice of the house: the part it is about ("devices"), so a n
 TURN = "turn"  # a notice of the house: the part's turn, down or back
 STAMP = "stamp"  # a conversation Hiro starts (Mind B): the skill or none, the intent, why now, kept with the message
 EXPRESSION = "expression"  # a conversation Hiro starts: the feeling its decision named (Hiro Row 1 - Body)
+WRITTEN = "written"  # a conversation Hiro starts: the character wrote its words (a decision model may pick its feeling)
 
 EmitOutbound = Callable[[UnifiedMessage], Awaitable[None]]
 
@@ -109,6 +110,7 @@ class Delivery:
             conversation_id=await asyncio.to_thread(_conversation_of, path, carries.get(USER)),
             stamp=carries.get(STAMP) if isinstance(carries.get(STAMP), dict) else None,
             expression=carries.get(EXPRESSION) if isinstance(carries.get(EXPRESSION), dict) else None,
+            by_character=bool(carries.get(WRITTEN)),
         )
         waits = ""
         if house:

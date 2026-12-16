@@ -27,6 +27,7 @@ KIND_LABELS = {
     "image": "Image",
     "embedding": "Embedding",
     "rerank": "Reranking",
+    "decision": "Decision",
 }
 
 # The core's own uses (source ``hiro``), as people name them.
@@ -51,6 +52,7 @@ HIRO_USE_LABELS = {
     "speak": "Speaking",
     "embed": "Search",
     "rerank": "Search ranking",
+    "feelings": "Picking a feeling",
 }
 
 # Where each kind of call's profile is named: a voice profile and an AI profile may share an id.
@@ -59,6 +61,7 @@ _PROFILE_SECTIONS = {
     "speech": lambda prefs: prefs.voice.profiles,
     "embedding": lambda prefs: prefs.embedding.profiles,
     "rerank": lambda prefs: prefs.rerank.profiles,
+    "decision": lambda prefs: prefs.decision.profiles,
     "image": lambda prefs: prefs.image_profiles,
 }
 

@@ -343,6 +343,10 @@ class MemoryNodes(NodeGroup):
                         "reply_text": reply_text,
                         "reply_id": reply_id,
                         "expression": expression,
+                        # The character wrote these words, read with the person's message (a decision model may
+                        # pick their feeling, Row 1 - Body phase 5)
+                        "written": True,
+                        "user_text": str(state.get("user_text") or ""),
                         "request_voice_reply": bool(state.get("request_voice_reply", False)),
                         "knowledge_sources": self._reply_knowledge_sources(state),
                     },

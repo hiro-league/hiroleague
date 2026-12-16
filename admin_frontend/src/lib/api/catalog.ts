@@ -80,6 +80,7 @@ export type ActiveProviderRow = {
   has_stt: boolean;
   has_embedding: boolean;
   has_rerank: boolean;
+  has_decision: boolean;
   has_image_gen: boolean;
 };
 

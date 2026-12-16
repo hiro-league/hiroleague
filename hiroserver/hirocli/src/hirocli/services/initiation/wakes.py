@@ -51,7 +51,7 @@ from ...domain.mind_records import WakeRecord
 from ...domain.wake_ups import Job
 from ...runtime import stories
 from ...domain.expression import expression_of
-from ...runtime.delivery import ABOUT, EXPRESSION, STAMP, TEXT, USER, WHY
+from ...runtime.delivery import ABOUT, EXPRESSION, STAMP, TEXT, USER, WHY, WRITTEN
 from ...runtime.event_hub import DROPPED, FAILED, HELD, HIRO_WANTS_TO_TALK, SENT, Event, EventHub
 from ...runtime.permission_gate import PASS, PermissionGate
 from ...runtime.scheduler import JobRun
@@ -188,7 +188,7 @@ def start_event(*, person_id: str, user_id: int, decision: Decision, skill: regi
     return HIRO_WANTS_TO_TALK.event(
         for_person=person_id, sending_id=sending_id, explicit=False, loses_value_at=now + worth(decision.worth_hours),
         carries={USER: user_id, TEXT: message, ABOUT: stamp["intent"] or mind_records.first_words(message),
-                 WHY: WHY_WORDS, STAMP: stamp, **({EXPRESSION: felt} if felt else {})},
+                 WHY: WHY_WORDS, STAMP: stamp, WRITTEN: True, **({EXPRESSION: felt} if felt else {})},
     )
 
 

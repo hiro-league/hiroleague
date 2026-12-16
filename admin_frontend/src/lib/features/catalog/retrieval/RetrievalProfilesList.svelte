@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Catalog → Profiles → Embedding profiles / Reranker profiles. Laid out like the voice profiles list: name and what
+   * Catalog → Profiles → Embedding profiles / Reranker profiles / Decision profiles. Laid out like the voice profiles list: name and what
    * uses it, model and where it runs, details, actions. The same filter pills (All, Hiro, each extension, Unused).
    * A profile a locked use picked (its data is indexed with the model) can't be deleted.
    */
@@ -33,6 +33,13 @@
       description: 'How search results are put in order of relevance: the reranking model, and where a local one runs. Uses point at a profile.',
       new: 'New reranker profile',
       empty: 'No reranker profiles yet. Make one for each reranking model a search should use.'
+    },
+    decision: {
+      title: 'Decision profiles',
+      description:
+        'Decision models answer a question with a probability for every option, never text: picking Hiro’s feeling first. Uses point at a profile.',
+      new: 'New decision profile',
+      empty: 'No decision profiles yet. Make one for the decision model that picks Hiro’s feeling.'
     }
   } as const;
   const w = $derived(WORDS[kind]);
@@ -127,7 +134,15 @@
                   <span class="flex items-center gap-1 text-xs text-muted-foreground" title={lock}><Lock size={12} /> Data is indexed with it</span>
                 {/if}
               {:else}
-                <span class="text-sm">{m?.local ? `On ${p.device ? p.device.toUpperCase() : 'the best device found'}` : 'At the provider'}</span>
+                <span class="text-sm"
+                  >{kind === 'decision'
+                    ? m?.local
+                      ? 'On your home server'
+                      : 'At the provider'
+                    : m?.local
+                      ? `On ${p.device ? p.device.toUpperCase() : 'the best device found'}`
+                      : 'At the provider'}</span
+                >
               {/if}
             </span>
             <span class="grid justify-items-end gap-1.5">

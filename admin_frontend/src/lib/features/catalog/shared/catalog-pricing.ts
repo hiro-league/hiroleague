@@ -75,6 +75,12 @@ export function modelPricing(model: CatalogModelRow): string {
     const input = num('input_per_1m_tokens');
     if (input !== null) return `$${input.toFixed(2)}/1M tokens`;
   }
+  // A decision is charged for what it reads only; a free model (OpenRouter's ":free") says so
+  if (model.model_kind === 'decision') {
+    const input = num('input_per_1m_tokens');
+    if (input === 0) return 'Free';
+    if (input !== null) return `$${input.toFixed(3)}/1M in`;
+  }
   if (model.model_kind === 'image_gen') {
     const input = num('input_per_1m_tokens');
     const output = num('output_per_1m_tokens');

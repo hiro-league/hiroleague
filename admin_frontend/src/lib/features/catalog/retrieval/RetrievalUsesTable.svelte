@@ -24,7 +24,13 @@
       text: 'The embedding profile each search builds its vectors with. A graph or collection keeps the model it was built with.',
       needs: 'vectors'
     },
-    { kind: 'reranker', title: 'Reranking', text: 'The reranker profile that puts search results in order. Not set: results keep their search order.', needs: 'an order' }
+    { kind: 'reranker', title: 'Reranking', text: 'The reranker profile that puts search results in order. Not set: results keep their search order.', needs: 'an order' },
+    {
+      kind: 'decision',
+      title: 'Decisions',
+      text: 'The decision profile that answers. Not set: nothing is decided, and Hiro’s face stays at rest.',
+      needs: 'a decision'
+    }
   ];
 
   let busy = $state<string | null>(null);
@@ -41,6 +47,7 @@
     const p = use.profileId ? ctrl.profiles(use.kind).find((x) => x.id === use.profileId) : undefined;
     if (!p) {
       if (use.profileId) return { text: `No profile "${use.profileId}": pick another.`, warn: true };
+      if (use.kind === 'decision') return { text: 'No profile: no feeling is picked.', warn: use.note === undefined };
       return use.kind === 'embedding'
         ? { text: "No profile: this search can't index or search.", warn: true }
         : { text: 'No reranker: results keep their search order.', warn: false };

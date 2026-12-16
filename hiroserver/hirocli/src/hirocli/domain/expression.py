@@ -21,10 +21,12 @@ from pydantic import BaseModel, Field
 # The key a message's metadata keeps its expression under
 EXPRESSION_KEY = "expression"
 
-# Who picked it: the mind, while it wrote the words (phase 5 adds the decision model)
+# Who picked it: the mind, while it wrote the words, or a decision model, from the finished words (phase 5,
+# ``services/feelings/picker.py``; the owner's choice is ``prefs.feelings.way``)
 BY_MIND = "mind"
+BY_MODEL = "model"
 
-# The feelings that can be picked, each with its one-line meaning (read by the mind, and later the decision model),
+# The feelings that can be picked, each with its one-line meaning (read by the mind and by the decision model),
 # in the order the answer's form lists them: grouped as the face's families are, from at rest to firm. The first is
 # where every other one falls back to. Each name is an expression of the face (the admin's
 # ``hiro-face/body/expressions.json``); a meaning says "the person", since the wording call doesn't fill in a name.
@@ -140,5 +142,5 @@ def expression_in(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return expression_of(value.get("feeling"), value.get("strength"), by=str(value.get("by") or BY_MIND))
 
 
-__all__ = ["BY_MIND", "EXPRESSION_KEY", "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS",
+__all__ = ["BY_MIND", "BY_MODEL", "EXPRESSION_KEY", "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS",
            "WordedForm", "expression_in", "expression_of", "read_reply"]

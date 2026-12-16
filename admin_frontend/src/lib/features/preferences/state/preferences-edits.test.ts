@@ -111,7 +111,9 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     },
     voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
-    rerank: { profiles: {}, uses: {} }
+    rerank: { profiles: {}, uses: {} },
+    decision: { profiles: {} },
+    feelings: { way: 'mind', profile: null, time_limit_s: 3, min_probability: 0.2 }
   };
   return normalizeWorkspacePreferences({ ...base, ...overrides });
 }

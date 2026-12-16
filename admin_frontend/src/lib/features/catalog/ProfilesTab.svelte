@@ -1,6 +1,9 @@
 <script lang="ts" module>
   import type { CatalogTabPreference } from '$lib/preferences/keys';
-  export type ProfilesSub = Extract<CatalogTabPreference, 'profiles' | 'voices' | 'embedders' | 'rerankers' | 'uses'>;
+  export type ProfilesSub = Extract<
+    CatalogTabPreference,
+    'profiles' | 'voices' | 'embedders' | 'rerankers' | 'decisions' | 'uses'
+  >;
 </script>
 
 <script lang="ts">
@@ -58,6 +61,7 @@
     { id: 'voices' as const, label: 'Voice profiles', count: voice.profiles.length },
     { id: 'embedders' as const, label: 'Embedding profiles', count: retrieval.profiles('embedding').length },
     { id: 'rerankers' as const, label: 'Reranker profiles', count: retrieval.profiles('reranker').length },
+    { id: 'decisions' as const, label: 'Decision profiles', count: retrieval.profiles('decision').length },
     { id: 'uses' as const, label: 'Uses', count: hiroUseCount + ai.uses.length + voiceUseCount + retrievalUseCount }
   ]);
 
@@ -89,7 +93,7 @@
         editVoice(r);
         pendingEdit = null;
       } else if (!voice.loading && voice.profiles.length) pendingEdit = null;
-    } else if (active === 'embedders' || active === 'rerankers') {
+    } else if (active === 'embedders' || active === 'rerankers' || active === 'decisions') {
       // Opened from a settings field's "Edit in Catalog → Profiles" link: the list's own Edit opens it.
       pendingEdit = null;
     } else if (active === 'profiles') {
@@ -112,6 +116,8 @@
     <RetrievalProfilesList kind="embedding" />
   {:else if active === 'rerankers'}
     <RetrievalProfilesList kind="reranker" />
+  {:else if active === 'decisions'}
+    <RetrievalProfilesList kind="decision" />
   {:else}
     <AiUsesTab {ai} {voice} />
   {/if}

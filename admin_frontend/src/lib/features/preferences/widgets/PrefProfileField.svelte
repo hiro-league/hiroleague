@@ -4,7 +4,8 @@
    * tuning, limits and fallback in one recipe, kept in Catalog → Profiles), or Hiro's own voice picks a
    * voice profile (`voice_profile_ref`). Replaces the "model picker + tuning profile" pair. Hiro's four
    * searches pick an embedding or a reranker profile the same way (`embedding_profile_ref` /
-   * `rerank_profile_ref`); an embedder's pick is `locked` once its data is indexed (dimension-bound).
+   * `rerank_profile_ref`), and the feeling picker a decision profile (`decision_profile_ref`); an embedder's pick
+   * is `locked` once its data is indexed (dimension-bound).
    *
    * The select lists the workspace's profiles from the draft (`ai.profiles` / `voice.profiles`); an AI
    * job can't use a plan tool's model (claude_code:* / codex:*), so those profiles are left out. Under
@@ -32,8 +33,9 @@
     ctrl: PreferencesController;
     path: PreferencePath;
     /** `ai`: an `ai.profiles` id (a job); `voice`: a `voice.profiles` id (Hiro's voice); `embedding` /
-     *  `rerank`: an `embedding.profiles` / `rerank.profiles` id (one of Hiro's searches). */
-    kind: 'ai' | 'voice' | 'embedding' | 'rerank';
+     *  `rerank`: an `embedding.profiles` / `rerank.profiles` id (one of Hiro's searches); `decision`: a
+     *  `decision.profiles` id (the feeling picker). */
+    kind: 'ai' | 'voice' | 'embedding' | 'rerank' | 'decision';
     /** The pick can't change (an embedder whose data is indexed). */
     locked?: boolean;
   };
@@ -46,7 +48,13 @@
 
   const namer = $derived<ModelNamer>(
     catalogModelNamer(
-      [...ctrl.chatOptions, ...ctrl.ttsOptions, ...ctrl.embeddingOptions, ...ctrl.rerankPickerOptions],
+      [
+        ...ctrl.chatOptions,
+        ...ctrl.ttsOptions,
+        ...ctrl.embeddingOptions,
+        ...ctrl.rerankPickerOptions,
+        ...ctrl.decisionOptions
+      ],
       ctrl.catalogAllProviders
     )
   );
@@ -54,9 +62,20 @@
   const aiProfiles = $derived(ctrl.draft?.ai?.profiles ?? {});
   const voiceProfiles = $derived(ctrl.draft?.voice?.profiles ?? {});
   const searchProfiles = $derived<Record<string, { label: string; model: string }>>(
-    kind === 'embedding' ? (ctrl.draft?.embedding?.profiles ?? {}) : kind === 'rerank' ? (ctrl.draft?.rerank?.profiles ?? {}) : {}
+    kind === 'embedding'
+      ? (ctrl.draft?.embedding?.profiles ?? {})
+      : kind === 'rerank'
+        ? (ctrl.draft?.rerank?.profiles ?? {})
+        : kind === 'decision'
+          ? (ctrl.draft?.decision?.profiles ?? {})
+          : {}
   );
-  const isSearch = $derived(kind === 'embedding' || kind === 'rerank');
+  const isSearch = $derived(kind === 'embedding' || kind === 'rerank' || kind === 'decision');
+  const SEARCH_WORDS = {
+    embedding: { name: 'embedding', unset: "Not set: this search can't index or search." },
+    rerank: { name: 'reranker', unset: 'Not set: results keep their search order.' },
+    decision: { name: 'decision', unset: 'Not set: no feeling is picked, and the face stays at rest.' }
+  } as const;
 
   /** id → name, sorted by name; AI: plan-tool models left out (the server refuses them for a job). */
   const options = $derived.by(() => {
@@ -87,8 +106,9 @@
         const { provider, model } = namer(profile.model);
         return [provider, model].filter(Boolean).join(' · ');
       }
-      if (picked) return `No ${kind === 'embedding' ? 'embedding' : 'reranker'} profile "${picked}": pick another.`;
-      return kind === 'embedding' ? "Not set: this search can't index or search." : 'Not set: results keep their search order.';
+      const words = SEARCH_WORDS[kind as keyof typeof SEARCH_WORDS];
+      if (picked) return `No ${words.name} profile "${picked}": pick another.`;
+      return words.unset;
     }
     const voice = picked ? voiceProfiles[picked] : undefined;
     if (voice) return voiceProfileLine(voice, namer);
@@ -97,7 +117,7 @@
   });
 
   const editHref = $derived.by(() => {
-    const tab = { ai: 'profiles', voice: 'voices', embedding: 'embedders', rerank: 'rerankers' }[kind];
+    const tab = { ai: 'profiles', voice: 'voices', embedding: 'embedders', rerank: 'rerankers', decision: 'decisions' }[kind];
     const known = picked && !missing ? `&edit=${encodeURIComponent(picked)}` : '';
     return `/catalog?tab=${tab}${known}`;
   });

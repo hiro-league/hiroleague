@@ -38,6 +38,7 @@ _META_KEYS = (
     "voice_profile_ref",
     "embedding_profile_ref",
     "rerank_profile_ref",
+    "decision_profile_ref",
 )
 
 def _resolve_ref(node: dict[str, Any], root: dict[str, Any]) -> dict[str, Any]:
