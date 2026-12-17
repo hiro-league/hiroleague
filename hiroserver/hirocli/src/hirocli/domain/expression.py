@@ -100,6 +100,29 @@ def _strip_words() -> str:
 
 
 STRIP_WORDS = _strip_words()
+
+# The actions the mind may name with what it says (Hiro Row 1 - Body, actions on the face): an event on the face with
+# a beginning and an end, played over the feeling, then gone. Each is an action of the face's body (the admin's
+# ``hiro-face/body/actions.json``); one joins this set only here. Turning off is the body's too, but no reply names it
+# until what ends it (the person's next message) is built.
+ACTIONS: dict[str, str] = {
+    "laughing": "laughing out loud at something really funny",
+}
+# When the action plays: before the words (at what the person said), during them, or after them (at Hiro's own)
+WHEN_BEFORE = "before"
+ACTION_WHEN: tuple[str, ...] = (WHEN_BEFORE, "during", "after")
+
+
+def _action_words() -> str:
+    """The action field's description: every action with its meaning, and none. Pure."""
+    listed = ", ".join(f'"{key}" ({meaning})' for key, meaning in ACTIONS.items())
+    return f'An action on your face that goes with this message, only when the moment truly calls for it: {listed}; ' \
+           'or "" for none'
+
+
+ACTION_WORDS = _action_words()
+ACTION_WHEN_WORDS = 'When the action plays, if there is one: "before" your words (at what the person said), "during" them, ' \
+                    'or "after" them (at your own words)'
 STRENGTH_WORDS = "How strongly you feel it, from 0 (barely) to 1 (fully)"
 
 
@@ -111,6 +134,8 @@ class ReplyForm(BaseModel):
     feeling: str = Field(default="", description=FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     strip: str = Field(default="", description=STRIP_WORDS)
+    action: str = Field(default="", description=ACTION_WORDS)
+    action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
 
 
 class WordedForm(BaseModel):
@@ -121,6 +146,8 @@ class WordedForm(BaseModel):
     feeling: str = Field(default="", description=FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     strip: str = Field(default="", description=STRIP_WORDS)
+    action: str = Field(default="", description=ACTION_WORDS)
+    action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
 
 
 def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
@@ -139,14 +166,17 @@ def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
     words = found.get("reply")
     if not isinstance(words, str) or not words.strip():
         return text, None
-    return words.strip(), expression_of(found.get("feeling"), found.get("strength"), strip=found.get("strip"))
+    return words.strip(), expression_of(found.get("feeling"), found.get("strength"), strip=found.get("strip"),
+                                        action=found.get("action"), action_when=found.get("action_when"))
 
 
-def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, strip: Any = None) -> dict[str, Any] | None:
+def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, strip: Any = None, action: Any = None,
+                  action_when: Any = None) -> dict[str, Any] | None:
     """The expression to keep for a feeling and a strength as a model gave them; None when the feeling is no name of
     the standard (the message then has no expression, and the face stays at rest). A strength that isn't a number is
     full strength; one outside 0 to 1 is brought inside. A strip's sign of the standard rides with it (``strip``);
-    any other, or none, is left out. Pure."""
+    any other, or none, is left out. So does an action of the standard (``action``), kept as ``{"name", "when"}``: a
+    ``when`` outside :data:`ACTION_WHEN` is before the words. Pure."""
     name = str(feeling or "").strip().lower()
     if name not in FEELINGS:
         return None
@@ -160,6 +190,10 @@ def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, stri
     sign = str(strip or "").strip().lower()
     if sign in STRIP_SIGNS:
         kept["strip"] = sign
+    act = str(action or "").strip().lower()
+    if act in ACTIONS:
+        when = str(action_when or "").strip().lower()
+        kept["action"] = {"name": act, "when": when if when in ACTION_WHEN else WHEN_BEFORE}
     return kept
 
 
@@ -168,9 +202,12 @@ def expression_in(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
     value = (metadata or {}).get(EXPRESSION_KEY)
     if not isinstance(value, Mapping):
         return None
+    action = value.get("action")
+    name, when = (action.get("name"), action.get("when")) if isinstance(action, Mapping) else (None, None)
     return expression_of(value.get("feeling"), value.get("strength"), by=str(value.get("by") or BY_MIND),
-                         strip=value.get("strip"))
+                         strip=value.get("strip"), action=name, action_when=when)
 
 
-__all__ = ["BY_MIND", "BY_MODEL", "EXPRESSION_KEY", "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS",
-           "STRIP_SIGNS", "STRIP_WORDS", "WordedForm", "expression_in", "expression_of", "read_reply"]
+__all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "BY_MIND", "BY_MODEL", "EXPRESSION_KEY",
+           "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
+           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply"]

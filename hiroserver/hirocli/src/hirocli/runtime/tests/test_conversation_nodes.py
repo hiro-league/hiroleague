@@ -320,7 +320,7 @@ async def test_with_the_characters_feelings_on_the_reply_is_asked_for_its_output
     on = await context.compose_context_node({"knowledge_sources": [], "feelings": True}, lambda _e: None)
     section = on["turn_context"].split("## Output format", 1)[1]
     assert section.startswith("\n\nAnswer with this form only:\n\n{\n")
-    assert '"reply":    "string: Your reply to the person, exactly as the person reads it"' in section
+    assert '"reply":       "string: Your reply to the person, exactly as the person reads it"' in section
     assert '"feeling":' in section and '"strength":' in section
     # Off: no form, and the reply answers in its own words as before
     off = await context.compose_context_node({"knowledge_sources": []}, lambda _e: None)

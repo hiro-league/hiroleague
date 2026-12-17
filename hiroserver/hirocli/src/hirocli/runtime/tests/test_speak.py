@@ -535,3 +535,23 @@ def test_the_strips_sign_shows_at_most_once_in_four_messages_and_never_twice_in_
     # the message whose sign was left out keeps its feeling, and only the shown ones carry a sign
     assert all(r["metadata"][EXPRESSION_KEY]["feeling"] == "happy" for r in kept)
     assert [bool(r["metadata"][EXPRESSION_KEY].get("strip")) for r in kept] == shown
+
+
+def _reply_laughing(workspace: Path, conversation_id: int, n: int) -> dict[str, Any] | None:
+    asked = _message(f"joke {n}", conversation_id, f"j-{n}")
+    asyncio.run(persist_inbound(workspace, asked))
+    laugh = {**HAPPY, "strip": "haha", "action": {"name": "laughing", "when": "before"}}
+    spoken = asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words=f"ha {n}", sending_id=f"laugh-{n}",
+                                                       conversation_id=conversation_id, answers=asked,
+                                                       expression=laugh), emit=_no_frames))
+    return spoken.expression
+
+
+def test_a_laugh_plays_at_most_once_in_six_messages_and_brings_its_own_sign(workspace: Path) -> None:
+    _person_id, conversation_id = _child(workspace)
+    said = [_reply_laughing(workspace, conversation_id, n) or {} for n in range(1, 9)]
+    assert [bool(e.get("action")) for e in said] == [True, False, False, False, False, False, True, False]
+    # with the laugh, its own sign (HA HA HA) is the strip's: the message's goes; without it, the sign stays when it may
+    assert [e.get("strip") for e in said] == [None, "haha", None, None, None, "haha", None, None]
+    kept = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"]
+    assert kept[0]["metadata"][EXPRESSION_KEY]["action"] == {"name": "laughing", "when": "before"}

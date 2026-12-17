@@ -2,22 +2,26 @@
 // strip-signs.json, read and written through the page's server): Claude's versions, Michel's, the signs he makes,
 // and the version Hiro uses. A version keeps its values whole. Changes not kept yet stay in this browser
 // (localStorage) until they are. The same way as the expressions' store (versions.js).
+// The actions (laughing, turning off...) use the same store on their own file (actions.json).
 
 const DRAFTS = 'hiro-strip-editor-drafts';
 
 export class SignStore {
-  /** Reads the file: `await SignStore.open()`. */
-  static async open(onError) {
-    const res = await fetch('/__strip-signs');
-    if (!res.ok) throw new Error(`The signs file can't be read (${res.status}).`);
-    return new SignStore(await res.json(), onError);
+  /** Reads the file: `await SignStore.open()`; another body file of the same shape with `route` and its own `drafts`
+   *  key. */
+  static async open(onError, { route = '/__strip-signs', drafts = DRAFTS } = {}) {
+    const res = await fetch(route);
+    if (!res.ok) throw new Error(`The file can't be read (${res.status}).`);
+    return new SignStore(await res.json(), onError, { route, drafts });
   }
 
-  constructor(data, onError) {
+  constructor(data, onError, { route = '/__strip-signs', drafts = DRAFTS } = {}) {
     this.data = data;
     this.onError = onError;
+    this.route = route;
+    this.draftsKey = drafts;
     try {
-      this.drafts = JSON.parse(localStorage.getItem(DRAFTS) || '{}');
+      this.drafts = JSON.parse(localStorage.getItem(drafts) || '{}');
     } catch {
       this.drafts = {};
     }
@@ -27,7 +31,7 @@ export class SignStore {
 
   // Writes the whole file; a failure is said on the page.
   save() {
-    fetch('/__strip-signs', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.data) })
+    fetch(this.route, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.data) })
       .then(async (res) => {
         if (!res.ok) throw new Error(await res.text());
       })
@@ -35,7 +39,7 @@ export class SignStore {
   }
 
   saveDrafts() {
-    localStorage.setItem(DRAFTS, JSON.stringify(this.drafts));
+    localStorage.setItem(this.draftsKey, JSON.stringify(this.drafts));
   }
 
   /** Every sign's key, in the file's order. */
@@ -132,3 +136,4 @@ export class SignStore {
     this.save();
   }
 }
+

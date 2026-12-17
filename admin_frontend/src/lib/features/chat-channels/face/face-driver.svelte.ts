@@ -28,7 +28,16 @@ import {
 } from '$lib/features/chat-channels/chat-audio-coordinator';
 import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
 import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
-import { faceDoing, feelingOf, stripSignOf, type FaceFeeling, type StripSign } from './face-doing';
+import { ACTIONS } from '$lib/features/hiro-face/body/actions.js';
+import {
+  faceDoing,
+  feelingOf,
+  actionOf,
+  stripSignOf,
+  type FaceFeeling,
+  type FaceAction,
+  type StripSign
+} from './face-doing';
 import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
 import { retimed, spokenMs, subtitlesOf, type Subtitle } from './subtitles';
 import { listenTo } from './voice-level';
@@ -89,6 +98,8 @@ export type FaceOut = {
   say: (beats: MouthBeat[] | null) => void;
   /** How loud the voice is now; null when there is no voice. */
   voice: (level: (() => number | null) | null) => void;
+  /** An action (a laugh, turning off), played over the face; `during` over words being said. Returns its length (s). */
+  act: (h: FaceAction, during: boolean) => number;
 };
 
 /** @param subtitleChars how many letters one subtitle may hold, for the face's size now. */
@@ -109,6 +120,34 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   let shown = 0;
   // Each saying is numbered: one that a newer one replaced (or a stopped clip ended) stops where it is.
   let saying = 0;
+  // A new reply's action, until it is played: only a reply that just arrived acts, never one played again.
+  let pending: { id: string; h: FaceAction } | null = null;
+  // Played when the words being said end: an action that comes after them.
+  let afterWords: (() => void) | null = null;
+  let actionTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** The new reply's action, taken once, when it plays at this point (`when`). */
+  function takeAction(message: ChatHistoryMessage, when: FaceAction['when']): FaceAction | null {
+    if (!pending || pending.id !== message.id || pending.h.when !== when) return null;
+    const { h } = pending;
+    pending = null;
+    return h;
+  }
+
+  /** An action that comes before the words: the reply's feeling moves in, Hiro acts (laughs), then `go` says the words. */
+  function before(message: ChatHistoryMessage, go: () => void): boolean {
+    const h = takeAction(message, 'before');
+    if (!h) return false;
+    const mine = ++saying;
+    stop();
+    reading = true;
+    const seconds = out.act(h, false);
+    out.feeling(feelingOf(message.metadata), HOLD_SECONDS + seconds);
+    actionTimer = setTimeout(() => {
+      if (mine === saying) go();
+    }, seconds * 1000);
+    return true;
+  }
 
   function clearWords() {
     for (const t of wordTimers) clearTimeout(t);
@@ -128,7 +167,13 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   // one goes.
   function play(subs: Subtitle[], sounds: string[][], i: number) {
     clearWords();
-    if (i >= subs.length) return stop();
+    if (i >= subs.length) {
+      const then = afterWords;
+      afterWords = null;
+      stop();
+      then?.();
+      return;
+    }
     const { beats, words } = speechTiming(subs[i].text, subs[i].ms / 1000, sounds[i]);
     subtitle = { ...subs[i], n: ++shown, words };
     out.say(beats);
@@ -146,15 +191,35 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     if (mine !== saying) return;
     const timed = voiceMs && subs.length ? retimed(subs, voiceMs) : subs;
     const ms = timed.length ? spokenMs(timed) : (voiceMs ?? NO_WORDS_MS);
-    out.feeling(feelingOf(message.metadata), Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS));
+    const during = takeAction(message, 'during');
+    const after = takeAction(message, 'after');
+    // An action after the words holds the feeling a little longer, as it plays over it.
+    const extra = after ? 3 : 0;
+    out.feeling(feelingOf(message.metadata), Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS + extra));
     const sign = stripSignOf(message.metadata, STRIP_SIGNS);
     if (sign) out.strip(sign);
+    if (during) out.act(during, true);
+    // After the words: Hiro is still "speaking" (lit) while it acts, then rests.
+    afterWords = after
+      ? () => {
+          reading = true;
+          const seconds = out.act(after, false);
+          readingTimer = setTimeout(stop, seconds * 1000);
+        }
+      : null;
     if (timed.length) play(timed, sounds, 0);
-    else readingTimer = setTimeout(stop, ms);
+    else
+      readingTimer = setTimeout(() => {
+        const then = afterWords;
+        afterWords = null;
+        stop();
+        then?.();
+      }, ms);
   }
 
   /** Plays a message's voice; the clip, once playing, makes the face say the message. */
   async function playVoiceOf(message: ChatHistoryMessage) {
+    if (before(message, () => void playVoiceOf(message))) return;
     const item = historyMessageFirstAudio(message);
     if (!item) return void sayMessage(message, null);
     const optimistic = item.metadata?.optimistic_audio_url;
@@ -193,6 +258,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   /** A new reply: played with its voice, waited for while its voice is made, or said at a speaking pace. */
   function newReply(message: ChatHistoryMessage) {
     stopWaitingForVoice();
+    const h = actionOf(message.metadata, ACTIONS);
+    pending = h ? { id: message.id, h } : null;
     if (historyMessageFirstAudio(message)) return void playVoiceOf(message);
     if (ctrl.agentVoiceGeneratingMessageId === message.id) {
       saying++;
@@ -201,11 +268,16 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
       voiceTimer = setTimeout(() => {
         console.warn("Hiro's face: the reply's voice didn't come; its words are said without it");
         stopWaitingForVoice();
-        void sayMessage(message, null);
+        sayNew(message);
       }, VOICE_WAIT_MS);
       return;
     }
-    void sayMessage(message, null);
+    sayNew(message);
+  }
+
+  /** A new reply said with no voice: its action first when it comes before the words. */
+  function sayNew(message: ChatHistoryMessage) {
+    if (!before(message, () => void sayMessage(message, null))) void sayMessage(message, null);
   }
 
   let channel: string | null = null;
@@ -260,7 +332,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
         void playVoiceOf(now);
       } else if (making !== waiting.id) {
         stopWaitingForVoice();
-        void sayMessage(now, null);
+        sayNew(now);
       }
     });
   });
@@ -287,6 +359,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   });
 
   $effect(() => () => {
+    clearTimeout(actionTimer);
     clearTimeout(readingTimer);
     clearTimeout(voiceTimer);
     clearWords();

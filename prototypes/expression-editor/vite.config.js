@@ -1,7 +1,7 @@
 // The expression editor's page (Hiro Row 1 - Body, phase 4A), on its environment's port (env4: 7448).
 // It shows Hiro's own face (the admin's hiro-face/body, its models from the admin's static folder: never copied) and
 // reads and writes Hiro's own expressions file through /__expressions, and the top strip's signs file through
-// /__strip-signs, so what is kept here is what the face shows.
+// /__strip-signs (and the actions through /__actions), so what is kept here is what the face shows.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +47,7 @@ export default {
   plugins: [
     bodyFile('/__expressions', 'expressions.json', (d) => d.neutral),
     bodyFile('/__strip-signs', 'strip-signs.json', (d) => typeof d._about === 'string'),
+    bodyFile('/__actions', 'actions.json', (d) => typeof d._about === 'string'),
   ],
   server: {
     host: '127.0.0.1',
@@ -54,6 +55,6 @@ export default {
     strictPort: true,
     fs: { allow: ['.', ADMIN] },
     // The page saves the file itself: its own write is no reason to reload the page.
-    watch: { ignored: ['**/hiro-face/body/expressions.json', '**/hiro-face/body/strip-signs.json'] },
+    watch: { ignored: ['**/hiro-face/body/expressions.json', '**/hiro-face/body/strip-signs.json', '**/hiro-face/body/actions.json'] },
   },
 };

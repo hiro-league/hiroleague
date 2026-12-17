@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Spring } from './spring.js';
 import EXPRESSIONS from './expressions.json';
 import { NUMBER_KEYS, atStrength, bothSides, expressionsOf, valuesOf } from './expression.js';
+import { actionFrame, actionPlan } from './actions.js';
 
 export const FEELINGS = expressionsOf(EXPRESSIONS).map((e) => e.name);
 
@@ -101,6 +102,20 @@ export class Face {
     this.ears = new THREE.Color();
     // Set when a feeling arrives: the head's jolt reads it once.
     this.arrived = null;
+    // An action (a laugh, turning off), played over everything else until it ends: its values, its timeline, when it
+    // started, and the share of its mouth kept (less over words being said).
+    this.action = null;
+  }
+
+  /** An action, played over everything until it ends: its values (actions.js, with its kind) at a strength.
+   *  `mouth`: the share of a laugh's mouth kept (1; less while words are said over it). Returns its length (s). */
+  act(values, strength = 1, { mouth = 1 } = {}) {
+    const plan = actionPlan(values, strength, this.rand);
+    this.action = { values, plan, start: this.time, mouth };
+    // No blink while the eyes are squeezed; one as it ends.
+    this.blinkStart = -1;
+    this.nextBlink = this.time + plan.end + 0.1;
+    return plan.end;
   }
 
   // A feeling moves in, holds for its time, then fades to rest. The hold given wins over the expression's own (the
@@ -304,6 +319,15 @@ export class Face {
 
     const p = this.params;
     for (const k of NUMBER_KEYS) p[k] = this.springs[k].x + (this.doingSprings[k]?.x ?? 0) + (this.reactSprings[k]?.x ?? 0);
+    // An action plays over the rest: what it does this frame (nothing once it ends).
+    const hap = this.action;
+    const h = hap ? actionFrame(hap.values, hap.plan, this.time - hap.start) : null;
+    if (hap && !h) this.action = null;
+    if (h) {
+      for (const [k, x] of Object.entries(h.values ?? {})) p[k] += k.startsWith('corner') || k === 'lipBottomDown' ? x * hap.mouth : x;
+      for (const [k, [x, w]] of Object.entries(h.toward ?? {})) p[k] += (x - p[k]) * w;
+      if (h.drop) p.headDrop += h.drop;
+    }
 
     if (this.reacting === 'dizzy') {
       // Dizzy: the eyes roll round and round.
@@ -352,6 +376,9 @@ export class Face {
       // A syllable opens from lips a little apart, one after "m", "b" or "p" from shut; between words they close.
       const base = beat?.shut ? 0 : 0.25;
       this.mouthOpen.target = beat ? beat.open * (base + (1 - base) * Math.sin(Math.PI * beat.u)) : 0;
+    } else if (this.doing === 'speaking' && h && hap.mouth >= 1) {
+      // An action before its words: the mouth is the action's.
+      this.mouthOpen.target = 0;
     } else if (this.doing === 'speaking') {
       // Speaking with no words to follow (an old clip played again): syllables at random, with short pauses.
       if (this.time >= this.nextSyllable) {
@@ -375,6 +402,21 @@ export class Face {
     p.cornerUp_L *= 1 - 0.5 * open;
     p.cornerUp_R *= 1 - 0.5 * open;
     p.mouthOpen = Math.min(1, p.mouthOpen + open);
+    // The action's own: a laugh's mouth opens on each beat, over whatever the words do; its head moves past the
+    // springs; its light flashes; a power action redraws the whole screen and dims the ears and the strip.
+    p.actionPitch = h?.pitch ?? 0;
+    p.actionRoll = h?.roll ?? 0;
+    p.power = h?.screen ?? null;
+    p.earsShare = h?.earsShare ?? 1;
+    p.stripShare = h?.stripShare ?? 1;
+    if (h) {
+      const laugh = (h.mouth ?? 0) * hap.mouth;
+      p.mouthOpen = Math.min(1, p.mouthOpen + laugh);
+      p.mouthThick += laugh * 2.4;
+      p.mouthY -= laugh * 0.4;
+      p.glow += h.glow ?? 0;
+      p.ears += h.ears ?? 0;
+    }
     p.open = this.blinkOpenness(p);
     p.gazeX = this.gazeX.x;
     p.gazeY = this.gazeY.x;

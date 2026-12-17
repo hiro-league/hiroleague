@@ -9,12 +9,16 @@ from pathlib import Path
 import pytest
 
 from hirocli.domain.expression import (
+    ACTION_WHEN_WORDS,
+    ACTION_WORDS,
+    ACTIONS,
     EXPRESSION_KEY,
     FEELING_WORDS,
     FEELINGS,
     STRIP_SIGNS,
     STRIP_WORDS,
     ReplyForm,
+    WordedForm,
     expression_in,
     expression_of,
     read_reply,
@@ -118,4 +122,43 @@ def test_a_sign_of_the_standard_rides_with_the_feeling_and_any_other_is_left_out
 def test_a_reply_in_its_form_reads_its_sign_and_a_kept_one_reads_back() -> None:
     words, expression = read_reply('{"reply": "No way!", "feeling": "amazed", "strength": 0.9, "strip": "wow"}')
     assert words == "No way!" and expression["strip"] == "wow"
+    assert expression_in({EXPRESSION_KEY: expression}) == expression
+
+
+# The face's own actions file, in the admin (hiro-face/body): how each action moves is the body's
+_BODY_ACTIONS = Path(__file__).resolve().parents[6] / "admin_frontend/src/lib/features/hiro-face/body/actions.json"
+
+
+def test_the_minds_actions_are_actions_of_the_body_and_turning_off_waits() -> None:
+    body = json.loads(_BODY_ACTIONS.read_text(encoding="utf-8"))
+    assert set(ACTIONS) <= {key for key in body if not key.startswith("_")}
+    assert list(ACTIONS) == ["laughing"]
+
+
+def test_the_action_fields_list_each_action_with_its_meaning_and_when_it_plays() -> None:
+    for form in (ReplyForm, WordedForm):
+        assert form.model_fields["action"].description == ACTION_WORDS
+        assert form.model_fields["action_when"].description == ACTION_WHEN_WORDS
+    for key, meaning in ACTIONS.items():
+        assert f'"{key}" ({meaning})' in ACTION_WORDS
+    assert ACTION_WORDS.endswith('or "" for none')
+    assert all(f'"{when}"' in ACTION_WHEN_WORDS for when in ("before", "during", "after"))
+
+
+def test_an_action_of_the_standard_rides_with_the_feeling_with_when_it_plays() -> None:
+    assert expression_of("amused", 0.9, action=" Laughing ", action_when="AFTER")["action"] == \
+        {"name": "laughing", "when": "after"}
+    # a when it doesn't know is before the words
+    assert expression_of("amused", 0.9, action="laughing", action_when="later")["action"] == \
+        {"name": "laughing", "when": "before"}
+    assert "action" not in expression_of("amused", 0.9, action="turns-off")
+    assert "action" not in expression_of("amused", 0.9, action="")
+    assert expression_of("nonsense", 0.9, action="laughing") is None
+
+
+def test_a_reply_in_its_form_reads_its_action_and_a_kept_one_reads_back() -> None:
+    words, expression = read_reply('{"reply": "Ha! Outstanding in his field.", "feeling": "amused", "strength": 1, '
+                                   '"action": "laughing", "action_when": "before"}')
+    assert words == "Ha! Outstanding in his field."
+    assert expression["action"] == {"name": "laughing", "when": "before"}
     assert expression_in({EXPRESSION_KEY: expression}) == expression

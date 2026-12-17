@@ -122,10 +122,13 @@ export class HeadMotion {
     const tremble = p.tremble * 0.7 * DEG;
     const shiver = (k) => Math.sin(m * 41 + k) * 0.6 + Math.sin(m * 67 + 2 * k) * 0.4;
 
+    // An action (a laugh's bounces, nodding down as it turns off) moves past the springs too.
+    const hp = (p.actionPitch ?? 0) * DEG;
+    const hr = (p.actionRoll ?? 0) * DEG;
     this.rig.neck.rotation.set(
-      this.pitch.x + this.leanPitch.x + tremble * shiver(0),
+      this.pitch.x + this.leanPitch.x + tremble * shiver(0) + hp,
       this.yaw.x + this.leanYaw.x + shake,
-      this.roll.x + this.leanRoll.x + sway + tremble * shiver(1.7)
+      this.roll.x + this.leanRoll.x + sway + tremble * shiver(1.7) + hr
     );
     this.drop = this.drop ?? new Spring(0, 1.2, 1);
     this.drop.target = p.headDrop ?? 0;

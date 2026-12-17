@@ -39,6 +39,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         },
         // Phase 6: how rare the strip's sign is (the mind names it; code keeps it to one message in this many)
         { kind: 'number', path: 'feelings.strip_every' },
+        // How rare an action on the face is (laughing): the mind names it; code keeps it to one message in this many
+        { kind: 'number', path: 'feelings.action_every' },
         {
           kind: 'gated',
           disabledWhen: (d) => d.feelings.way !== 'model',

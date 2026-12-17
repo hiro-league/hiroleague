@@ -6,6 +6,7 @@ import { Store } from './versions.js';
 import { buildEditor } from './ui.js';
 import { buildStripTab } from './strip-ui.js';
 import { SignStore } from './strip-store.js';
+import { buildActionsTab } from './actions-ui.js';
 
 const BODY_URL = '/characters/hiro/body/';
 const host = document.getElementById('face');
@@ -62,7 +63,7 @@ const store = await Store.open((message) => {
 });
 buildEditor(face, viewControls, store);
 
-// The tabs: the face's expressions, and the top strip's signs (phase 6's prototype). On the strip's tab the face is
+// The tabs: the face's expressions, the top strip's signs (phase 6's prototype), the actions. On the strip's tab the face is
 // framed as on the other, a little closer and a little higher so its strip shows well, with the same background and
 // zoom above it; the strip says Hiro's name between two plays of the sign.
 const TAB_KEY = 'hiro-expression-editor-tab';
@@ -78,30 +79,60 @@ const stripTab = buildStripTab(
   },
   signs,
 );
+// The actions (laughing, turning off...): its tab plays one over and over, alone or as a reply would on the chat page,
+// and keeps their versions in actions.json as the other tabs keep theirs.
+const actions = await SignStore.open(
+  (message) => {
+    document.getElementById('save-error').textContent = message;
+  },
+  { route: '/__actions', drafts: 'hiro-actions-editor-drafts' },
+);
+const actionTab = buildActionsTab(
+  {
+    act: (values, strength, options) => mounted.actValues(values, strength, options),
+    setExpression: (name, strength, hold) => mounted.setExpression(name, strength, hold),
+    setDoing: (doing) => mounted.setDoing(doing),
+    say: (beats) => mounted.say(beats),
+    setStripText: (text) => mounted.setStripText(text),
+  },
+  actions,
+  document.getElementById('action-words'),
+);
+const TABS = ['expressions', 'strip', 'actions'];
 let zoomBefore = 1;
+let current = null;
 function openTab(tab) {
-  const strip = tab === 'strip';
-  if (strip === document.body.classList.contains('strip-tab') && document.querySelector('.tab.on')) return;
-  document.body.classList.toggle('strip-tab', strip);
+  if (tab === current) return;
+  const was = current;
+  current = tab;
+  document.body.dataset.tab = tab;
   for (const b of document.querySelectorAll('.tab')) {
     const on = b.dataset.tab === tab;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
   }
   sessionStorage.setItem(TAB_KEY, tab);
-  if (strip) {
+  // Leaving a tab.
+  if (was === 'strip') {
+    stripTab.close();
+    mounted.setFocus(null);
+    viewControls.setZoom(zoomBefore);
+  }
+  if (was === 'actions') actionTab.close();
+  if (was && was !== 'expressions') mounted.setStripText('');
+  // Opening one: the expressions' own page shows what it shows; the others play.
+  if (tab === 'strip') {
     zoomBefore = zoom;
     mounted.setFocus('strip', STRIP_LIFT);
     mounted.setStripText('I am Hiro');
     viewControls.setZoom(STRIP_ZOOM);
     stripTab.open();
-  } else {
-    stripTab.close();
-    mounted.setStripText('');
-    mounted.setFocus(null);
-    viewControls.setZoom(zoomBefore);
+  } else if (tab === 'actions') {
+    mounted.setStripText('I am Hiro');
+    actionTab.open();
   }
 }
 for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => openTab(b.dataset.tab));
-openTab(sessionStorage.getItem(TAB_KEY) === 'strip' ? 'strip' : 'expressions');
-window.hiro = { mounted, store }; // for looking inside from the console
+const saved = sessionStorage.getItem(TAB_KEY);
+openTab(TABS.includes(saved) ? saved : 'expressions');
+window.hiro = { mounted, store, signs, actions }; // for looking inside from the console

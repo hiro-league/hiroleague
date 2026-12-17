@@ -7,7 +7,8 @@
   // Two sliders tune how much of the screen's and the top strip's glow and of the ears' light stays while Hiro rests;
   // the glow is also the dots' own light, so they stop at 20%, where the face still shows.
   // A sign for the top strip can ride with the reply too (phase 6's mockup); each sign's look, movement and timing are
-  // the expression editor's Top strip tab.
+  // the expression editor's Top strip tab. So can an action (laughing, turning off), before, during or after the
+  // reply's words; it brings its own strip sign. How each moves is the editor's Actions tab.
   // Built from: the kit's Segmented, Checkbox, SliderField and MockupBadge, shadcn's Button.
   import { Send } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -18,6 +19,8 @@
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import type { FaceFeeling, StripSign } from './face-doing';
   import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
+  import { ACTIONS } from '$lib/features/hiro-face/body/actions.js';
+  import type { FaceAction } from './face-doing';
   import { faceTest } from './face-test.svelte';
 
   type Props = { ctrl: ChatChannelsPageController };
@@ -35,6 +38,16 @@
   const SIGNS: { value: StripSign | 'none'; label: string }[] = [
     { value: 'none', label: 'None' },
     ...STRIP_SIGNS.map((key: string) => ({ value: key, label: key.charAt(0).toUpperCase() + key.slice(1) }))
+  ];
+  // Every action Hiro's body plays.
+  const ACTION_CHIPS: { value: string; label: string }[] = [
+    { value: 'none', label: 'No action' },
+    ...ACTIONS.map((key: string) => ({ value: key, label: (key.charAt(0).toUpperCase() + key.slice(1)).replaceAll('-', ' ') }))
+  ];
+  const WHEN: { value: FaceAction['when']; label: string }[] = [
+    { value: 'before', label: 'Before the words' },
+    { value: 'during', label: 'During' },
+    { value: 'after', label: 'After' }
   ];
   const STRENGTHS = [
     { value: 0.25, label: '25%' },
@@ -68,7 +81,17 @@
       onchange={(v) => (faceTest.strength = v)}
       label="Strength"
     />
-    <Segmented options={SIGNS} value={faceTest.strip} onchange={(v) => (faceTest.strip = v)} label="Strip" />
+    <Segmented
+      options={ACTION_CHIPS}
+      value={faceTest.action}
+      onchange={(v) => (faceTest.action = v)}
+      label="Action"
+    />
+    {#if faceTest.action !== 'none'}
+      <Segmented options={WHEN} value={faceTest.when} onchange={(v) => (faceTest.when = v)} label="When" />
+    {:else}
+      <Segmented options={SIGNS} value={faceTest.strip} onchange={(v) => (faceTest.strip = v)} label="Strip" />
+    {/if}
     <label class="flex items-center gap-1.5" title="A clip of the reply's words, in Windows' speech voice (not Hiro's)">
       <Checkbox checked={faceTest.voice} onCheckedChange={(v) => (faceTest.voice = v === true)} />
       With voice

@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime
 
 from hiro_commons.timestamps import dated_datetime
 
-from hirocli.domain.expression import FEELING_WORDS, STRIP_WORDS
+from hirocli.domain.expression import ACTION_WHEN_WORDS, ACTION_WORDS, FEELING_WORDS, STRIP_WORDS
 from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
@@ -76,18 +76,20 @@ def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions(
     ]
 
 
-def test_with_the_characters_feelings_on_the_form_asks_the_feeling_its_strength_and_the_strips_sign() -> None:
+def test_with_the_characters_feelings_on_the_form_asks_the_feeling_its_strength_the_strips_sign_and_the_action() -> None:
     lines = decision_form(True).splitlines()
     assert lines[1] == (
         '  "speak":          "boolean: Whether to write to {name} now. True: fill message, feeling, strength, strip, '
-        'intent, skill, why_now and worth_hours. False: fill silence_reason only",')
+        'action, action_when, intent, skill, why_now and worth_hours. False: fill silence_reason only",')
     assert [line.split(":")[0].strip() for line in lines[1:-1]] == [
-        '"speak"', '"message"', '"feeling"', '"strength"', '"strip"', '"intent"', '"skill"', '"why_now"',
-        '"worth_hours"', '"silence_reason"']
+        '"speak"', '"message"', '"feeling"', '"strength"', '"strip"', '"action"', '"action_when"', '"intent"',
+        '"skill"', '"why_now"', '"worth_hours"', '"silence_reason"']
     # The feeling's line is the standard's own words (its names and meanings: domain/tests/test_expression.py)
     assert lines[3] == f'  "feeling":        {json.dumps("string: " + FEELING_WORDS)},'
     assert lines[4] == '  "strength":       "number: How strongly you feel it, from 0 (barely) to 1 (fully)",'
     assert lines[5] == f'  "strip":          {json.dumps("string: " + STRIP_WORDS)},'
+    assert lines[6] == f'  "action":         {json.dumps("string: " + ACTION_WORDS)},'
+    assert lines[7] == f'  "action_when":    {json.dumps("string: " + ACTION_WHEN_WORDS)},'
 
 
 def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:

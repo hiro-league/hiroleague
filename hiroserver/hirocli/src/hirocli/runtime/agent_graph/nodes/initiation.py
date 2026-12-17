@@ -33,7 +33,7 @@ from hiro_memory.replies import normalize_reply_content
 from langchain_core.messages import AIMessage, AnyMessage
 from pydantic import BaseModel, Field, ValidationError
 
-from ....domain.expression import FEELING_WORDS, STRENGTH_WORDS, STRIP_WORDS
+from ....domain.expression import ACTION_WHEN_WORDS, ACTION_WORDS, FEELING_WORDS, STRENGTH_WORDS, STRIP_WORDS, WHEN_BEFORE
 from ....domain.said import STARTED, said_of
 from ....services.ai_ask.structured import fields_form
 from .. import chat_history, wake_prompt
@@ -59,8 +59,8 @@ _SPEAK_FILLS = "<the message's fields>"
 
 class Decision(BaseModel):
     """What the initiation turn answers: speak or stay quiet, and with what. The descriptions are the prompt's (the
-    answer's form is built from them by :func:`decision_form`, ``{name}`` filled in). ``feeling``, ``strength`` and
-    the strip's sign are asked for only while the character's feelings are on (Hiro Row 1 - Body)."""
+    answer's form is built from them by :func:`decision_form`, ``{name}`` filled in). ``feeling``, ``strength``, the
+    strip's sign and the action are asked for only while the character's feelings are on (Hiro Row 1 - Body)."""
 
     speak: bool = Field(description="Whether to write to {name} now. True: fill " + _SPEAK_FILLS + ". False: fill "
                                     "silence_reason only")
@@ -68,6 +68,8 @@ class Decision(BaseModel):
     feeling: str = Field(default="", description=FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     strip: str = Field(default="", description=STRIP_WORDS)
+    action: str = Field(default="", description=ACTION_WORDS)
+    action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
     intent: str = Field(default="", description='Where you are going with it, in a few words ("how the exam went", '
                                                 '"just saying hi"); you read it again when {name} answers')
     skill: str = Field(default="", description='The name of the skill the message comes from, as "Skills" lists it; '
@@ -79,13 +81,15 @@ class Decision(BaseModel):
     silence_reason: str = Field(default="", description="Why you stay quiet, in a few words")
 
 
-_FEELING_FIELDS = ("feeling", "strength", "strip")
+_FEELING_FIELDS = ("feeling", "strength", "strip", "action", "action_when")
 
 
 def decision_form(feelings: bool) -> str:
-    """The decision's form as the wake's prompt shows it: with the feeling, its strength and the strip's sign while
-    the character's feelings are on, without them (and without their names in ``speak``) while they are off. Pure."""
-    fills = "message, feeling, strength, strip, intent, skill, why_now and worth_hours" if feelings else \
+    """The decision's form as the wake's prompt shows it: with the feeling, its strength, the strip's sign and the
+    action while the character's feelings are on, without them (and without their names in ``speak``) while they are
+    off. Pure."""
+    fills = "message, feeling, strength, strip, action, action_when, intent, skill, why_now and worth_hours" \
+        if feelings else \
         "message, intent, skill, why_now and worth_hours"
     form = fields_form(Decision, () if feelings else _FEELING_FIELDS)
     return form.replace(_SPEAK_FILLS, fills)

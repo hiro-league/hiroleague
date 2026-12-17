@@ -50,6 +50,30 @@ export function stripSignOf(metadata: Record<string, unknown> | undefined, known
   return known.find((s) => s === strip) ?? null;
 }
 
+/** An action on the face (laughing, turning off...) that a message carries, and when it plays: before its words (at
+ *  what the person said), during them, or after them (at its own words). Which keys there are is the body's
+ *  (`actions.json`). */
+export type FaceAction = { name: string; when: 'before' | 'during' | 'after'; strength: number };
+
+const WHEN: readonly FaceAction['when'][] = ['before', 'during', 'after'];
+
+/** The action a message carries (its `expression.action`), or null: none, or a key the body doesn't play. Its
+ *  strength is the expression's; a `when` it doesn't know is before. */
+export function actionOf(
+  metadata: Record<string, unknown> | undefined,
+  known: readonly string[]
+): FaceAction | null {
+  const expression = metadata?.expression;
+  if (!expression || typeof expression !== 'object') return null;
+  const { action, strength } = expression as { action?: unknown; strength?: unknown };
+  if (!action || typeof action !== 'object') return null;
+  const { name, when } = action as { name?: unknown; when?: unknown };
+  const key = known.find((k) => k === name);
+  if (!key) return null;
+  const level = typeof strength === 'number' && Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 1;
+  return { name: key, when: WHEN.find((w) => w === when) ?? 'before', strength: level };
+}
+
 /** The feelings Hiro's body has a pose for: a name outside them falls back to neutral. */
 const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned', 'surprised', 'sad', 'curious'];
 

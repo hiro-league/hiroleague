@@ -8,6 +8,7 @@ import { drawFace } from './draw.js';
 import { Face } from './face.js';
 import { textColumns, drawStripText, STRIP_ROLL_SECONDS } from './strip-text.js';
 import { drawStripSign, signValues } from './strip-signs.js';
+import { actionValues, powerScreen } from './actions.js';
 import { Backdrop, BACKGROUNDS } from './backgrounds.js';
 
 /** The backgrounds behind the head, as the proof named them: Black, then the moving ones. */
@@ -340,6 +341,8 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
       resize();
     }
     drawFace(screen, p, s.edgeSoft, time);
+    // An action on the whole screen (turning off) redraws what was just drawn.
+    if (p.power) powerScreen(screen, p.power);
     const lit = screen.upload();
     // The expression's light: its glow, a slow pulse, a flicker now and then.
     pulsePhase += dt * p.pulseSpeed * Math.PI * 1.6;
@@ -354,7 +357,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     const screenShare = restScreen + (1 - restScreen) * eased;
     const earShare = restEars + (1 - restEars) * eased;
     screen.u.glow.value = s.glow * glow * screenShare;
-    strip.u.glow.value = stripGlow * screenShare;
+    strip.u.glow.value = stripGlow * screenShare * p.stripShare;
     strip.u.time.value = time;
     if (!seeThrough) backdrop.update(time);
     // A sign that has held its time gives the strip back to its text.
@@ -390,7 +393,7 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
     ringPhase += dt * ring.pulse;
     const pulse = 1 + s.ringPulse * Math.sin(ringPhase);
     // The ears: what Hiro is doing sets their pulse, the expression their colour and brightness.
-    const ears = Math.max(0, p.ears) * ringLevel * pulse * earShare;
+    const ears = Math.max(0, p.ears) * ringLevel * pulse * earShare * p.earsShare;
     for (const m of rig.materials.rings) {
       m.emissive.copy(face.ears);
       m.emissiveIntensity = s.ringIntensity * ears;
@@ -513,6 +516,19 @@ export async function mountFace(host, { bodyUrl, renderer: chosen, seed = 1, ste
       focusShare = share;
       focusY = null;
       resize();
+    },
+    /** An action, by its key (actions.json, the version Hiro uses), at a strength, played over everything until it
+     *  ends; with its strip's sign when it has one. `during`: over words being said (a laugh keeps its own
+     *  `mouthDuring` share of its mouth). Returns how long it lasts (s); 0 for a key the body doesn't have. */
+    act(key, strength = 1, { during = false } = {}) {
+      const values = actionValues(key);
+      return values ? this.actValues(values, strength, { during }) : 0;
+    },
+    /** An action's values, whole, with its kind (actions.js): the expression editor, while a value changes. */
+    actValues(values, strength = 1, { during = false } = {}) {
+      const seconds = face.act(values, strength, { mouth: during ? (values.mouthDuring ?? 1) : 1 });
+      if (values.strip) this.showStripSign(values.strip);
+      return seconds;
     },
     /** Where the mouse is, from the face's centre in face widths (x right, y down); null when it is gone. */
     look(x, y) {

@@ -65,6 +65,15 @@ class FeelingsPreferences(BaseModel):
         description="A sign Hiro names for the strip above its face shows only when none of the chat's last messages "
                     "before it had one: 4 is at most one message in four, never two in a row.",
     )
+    # Laughing on the face is rarer than a sign: a first guess, tuned on real chats (Michel, Dec 17, 2026)
+    action_every: int = Field(
+        default=6,
+        ge=1,
+        le=50,
+        title="Action at most one message in",
+        description="An action Hiro names for its face (laughing) plays only when none of the chat's last messages "
+                    "before it had one: 6 is at most one message in six, never two in a row.",
+    )
 
 
 __all__ = ["FeelingWay", "FeelingsPreferences", "WAY_MIND", "WAY_MODEL"]

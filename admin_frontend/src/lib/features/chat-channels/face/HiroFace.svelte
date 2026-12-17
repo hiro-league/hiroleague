@@ -67,7 +67,8 @@
       feeling: (f, holdSeconds) => face?.setExpression(f.name, f.strength, holdSeconds),
       strip: (sign) => face?.showStripSign(sign),
       say: (beats) => face?.say(beats),
-      voice: (level) => face?.setVoice(level)
+      voice: (level) => face?.setVoice(level),
+      act: (h, during) => face?.act(h.name, h.strength, { during }) ?? 0
     },
     () => subtitleChars
   );

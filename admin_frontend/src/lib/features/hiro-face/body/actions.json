@@ -1,0 +1,67 @@
+{
+  "_about": "The actions on Hiro's face (Hiro Row 1 - Body): each of a kind (beats: laughing; power: turns off), with its versions and the one Hiro uses, as strip-signs.json has them. A version keeps its values whole; which values there are is its kind's (actions.js). The expression editor's Actions tab is where they are changed; the face reads this file. 'where': In Hiro (the mind may name it), Yours (made in the editor).",
+  "laughing": {
+    "kind": "beats",
+    "where": "In Hiro",
+    "uses": "laughing:claude-1",
+    "versions": [
+      {
+        "id": "laughing:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-17T12:00:00",
+        "values": {
+          "beats": 7,
+          "every": 0.17,
+          "slows": 1.9,
+          "fades": 0.35,
+          "vary": 0.3,
+          "build": 0.18,
+          "settle": 0.8,
+          "squeeze": 0.85,
+          "eyeBeat": 0.15,
+          "smile": 1.6,
+          "wide": 1.4,
+          "mouthBeat": 0.9,
+          "lipBeat": 1.6,
+          "mouthDuring": 0.35,
+          "tipBack": 4,
+          "headBeat": 2.6,
+          "rock": 1.2,
+          "glowBeat": 0.35,
+          "earsBeat": 0.6,
+          "strip": "haha"
+        }
+      }
+    ]
+  },
+  "turns-off": {
+    "kind": "power",
+    "where": "In Hiro",
+    "uses": "turns-off:claude-1",
+    "versions": [
+      {
+        "id": "turns-off:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-17T15:00:00",
+        "values": {
+          "squash": 0.16,
+          "shrink": 0.22,
+          "lineFlash": 0.9,
+          "dotLingers": 0.7,
+          "stays": 2.5,
+          "comesOn": "reverse",
+          "onTime": 0.45,
+          "flickers": 3,
+          "sinks": 0.5,
+          "nodsDown": 6,
+          "droop": 0.9,
+          "earsFade": 0.6,
+          "stripFade": 0.3,
+          "strip": ""
+        }
+      }
+    ]
+  }
+}

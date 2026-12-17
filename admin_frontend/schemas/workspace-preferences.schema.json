@@ -575,6 +575,14 @@
           "minimum": 1,
           "title": "Strip sign at most one message in",
           "type": "integer"
+        },
+        "action_every": {
+          "default": 6,
+          "description": "An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Action at most one message in",
+          "type": "integer"
         }
       },
       "title": "FeelingsPreferences",
@@ -584,7 +592,8 @@
         "profile",
         "time_limit_s",
         "min_probability",
-        "strip_every"
+        "strip_every",
+        "action_every"
       ]
     },
     "GraphPreferences": {

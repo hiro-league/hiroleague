@@ -1333,6 +1333,16 @@
     "min": 1,
     "max": 50
   },
+  "feelings.action_every": {
+    "path": "feelings.action_every",
+    "nullable": false,
+    "type": "integer",
+    "default": 6,
+    "title": "Action at most one message in",
+    "description": "An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.",
+    "min": 1,
+    "max": 50
+  },
   "knowledge.embedder_profile_locked": {
     "path": "knowledge.embedder_profile_locked",
     "type": "boolean",

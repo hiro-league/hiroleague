@@ -10,8 +10,9 @@ Hiro says"), and names one of the declared :data:`KINDS`. This module then:
    is kept or sent. **Its feeling** (Hiro Row 1 - Body) is the one the mind named beside the words, or, when the owner
    chose the decision model (``prefs.feelings.way``), the one the feeling picker picks from words the character wrote
    (``services/feelings/picker.py``): within its time limit, never holding or failing the message. A sign the mind
-   named for the strip above the face stays only when the chat's last few messages carried none
-   (``services/face/strip.py``, ``prefs.feelings.strip_every``).
+   named for the strip above the face, and an action on the face (laughing), each stays only when the chat's last few
+   messages carried none of its kind; a kept action brings its own sign (``services/face/rare.py``,
+   ``prefs.feelings.strip_every`` and ``action_every``).
 3. **Keeps it** in the person's conversation before it leaves, with one mark (:data:`SAID_KEY`: its kind, who asked,
    what about, Mind B's stamp) and a place for each way it goes out, each waiting (``domain/reply_delivery.py``,
    Ground B phase 10). A keep that fails is an ERROR: the message still goes, once.
@@ -237,9 +238,8 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     if felt is None and out.words and (out.worded or saying.by_character) and _carries_feeling(kind):
         felt = await _picked(ctx, saying, kind, where, out.words)
     out.expression = dict(felt) if felt else None
-    if out.expression and out.expression.get("strip"):
-        await _strip_kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id,
-                               saying.sending_id)
+    if out.expression and (out.expression.get("strip") or out.expression.get("action")):
+        await _kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id, saying.sending_id)
     if WRITTEN_ON in kind.ways:
         return await _reply(ctx, saying, kind, out, emit)
     number = _whatsapp_here(number, where.name, saying.sending_id)
@@ -313,24 +313,28 @@ def _expressions_before(workspace_path: Path, conversation_id: int, most: int) -
     return found
 
 
-async def _strip_kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
-                           sending_id: str) -> None:
-    """Leaves the strip's sign out of ``expression`` when one went with the chat's last few messages (phase 6).
-    Never raises: the message goes either way, its feeling kept."""
-    from ..services.face.strip import strip_shows
+async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
+                     sending_id: str) -> None:
+    """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
+    few messages, and the sign when the action stays (it brings its own). Never raises: the message goes either way,
+    its feeling kept."""
+    from ..services.face.rare import ACTION_HAS_ONE, RARE, kept_rare
 
-    every = int(_prefs(ctx).feelings.strip_every)
+    feelings = _prefs(ctx).feelings
+    every = {"strip": int(feelings.strip_every), "action": int(feelings.action_every)}
     try:
         before = [] if conversation_id is None else await asyncio.to_thread(
-            _expressions_before, Path(ctx.workspace_path), conversation_id, every - 1)
-    except Exception:  # a failed read keeps the message's sign out, as the rarer choice; logged
-        log.error("❌ Speak: the chat's last signs couldn't be read — the strip's sign is left out",
-                  sending_id=sending_id, exc_info=True)
-        before = [{"strip": "unknown"}]
-    if not strip_shows(before, every):
-        sign = expression.pop("strip")
-        log.info(f"Speak: the strip's sign {sign!r} left out — one went with the chat's last {every - 1} messages",
-                 sending_id=sending_id)
+            _expressions_before, Path(ctx.workspace_path), conversation_id, max(every.values()) - 1)
+    except Exception:  # a failed read leaves both out, as the rarer choice; logged
+        log.error("❌ Speak: the chat's last expressions couldn't be read — the strip's sign and the action are left "
+                  "out", sending_id=sending_id, exc_info=True)
+        before = [dict.fromkeys(RARE, "unknown")]
+    shown = {"strip": expression.get("strip"), "action": (expression.get("action") or {}).get("name")}
+    for key, why in kept_rare(expression, before, every):
+        part = "the strip's sign" if key == "strip" else "the action"
+        reason = "the action brings its own" if why == ACTION_HAS_ONE else \
+            f"one went with the chat's last {every[key] - 1} messages"
+        log.info(f"Speak: {part} {shown[key]!r} left out — {reason}", sending_id=sending_id)
 
 
 def _carries_feeling(kind: Kind) -> bool:

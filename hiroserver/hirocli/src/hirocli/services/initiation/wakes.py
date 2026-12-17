@@ -182,7 +182,8 @@ def start_event(*, person_id: str, user_id: int, decision: Decision, skill: regi
     message = decision.message.strip()
     # The feeling the decision named beside its message (Hiro Row 1 - Body): none while the character's feelings are
     # off, or for a name the standard doesn't have
-    felt = expression_of(decision.feeling, decision.strength, strip=decision.strip)
+    felt = expression_of(decision.feeling, decision.strength, strip=decision.strip, action=decision.action,
+                         action_when=decision.action_when)
     stamp = {"skill": skill.id if skill else "", "skill_name": skill.name if skill else "",
              "intent": " ".join(decision.intent.split()), "why": " ".join(decision.why_now.split())}
     return HIRO_WANTS_TO_TALK.event(

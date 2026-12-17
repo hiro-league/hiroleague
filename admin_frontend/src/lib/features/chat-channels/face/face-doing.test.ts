@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, feelingOf, stripSignOf, stripText, type PageState } from './face-doing';
+import { faceDoing, feelingOf, actionOf, stripSignOf, stripText, type PageState } from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -73,5 +73,28 @@ describe('stripSignOf', () => {
     expect(stripSignOf({ expression: { feeling: 'happy' } }, KNOWN)).toBeNull();
     expect(stripSignOf({ expression: { strip: 'fireworks' } }, KNOWN)).toBeNull();
     expect(stripSignOf({ expression: 'yes' }, KNOWN)).toBeNull();
+  });
+});
+
+describe('actionOf', () => {
+  const known = ['laughing'];
+  it('reads an action the body plays, with when and the expression strength', () => {
+    expect(actionOf({ expression: { feeling: 'happy', strength: 0.5, action: { name: 'laughing', when: 'after' } } }, known)).toEqual({
+      name: 'laughing',
+      when: 'after',
+      strength: 0.5
+    });
+  });
+  it('plays before the words when when is missing or unknown', () => {
+    expect(actionOf({ expression: { action: { name: 'laughing', when: 'sometime' } } }, known)).toEqual({
+      name: 'laughing',
+      when: 'before',
+      strength: 1
+    });
+  });
+  it('is none for no expression, no action, or a key the body does not play', () => {
+    expect(actionOf(undefined, known)).toBeNull();
+    expect(actionOf({ expression: { feeling: 'happy' } }, known)).toBeNull();
+    expect(actionOf({ expression: { action: { name: 'juggling' } } }, known)).toBeNull();
   });
 });

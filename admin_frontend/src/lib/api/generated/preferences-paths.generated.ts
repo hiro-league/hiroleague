@@ -30,6 +30,7 @@ export type PreferencePath =
   | 'embedding.profiles'
   | 'embedding.uses'
   | 'features.off'
+  | 'feelings.action_every'
   | 'feelings.min_probability'
   | 'feelings.profile'
   | 'feelings.strip_every'

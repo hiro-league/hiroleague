@@ -25,11 +25,21 @@
       .tab { background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; padding: 6px 16px; cursor: pointer; color: var(--dim); font-size: 14px; font-weight: 600; margin-bottom: -1px; }
       .tab:hover { color: var(--text); }
       .tab.on { background: var(--bg); border-color: var(--line); color: var(--text); }
-      #left, #strip-left { grid-column: 1; grid-row: 1; }
+      #left, #strip-left, #action-left { grid-column: 1; grid-row: 1; }
       main { grid-column: 2; grid-row: 1; }
-      #right, #strip-right { grid-column: 3; grid-row: 1; }
-      body.strip-tab #left, body.strip-tab #right, body.strip-tab #bottom { display: none; }
-      body:not(.strip-tab) #strip-left, body:not(.strip-tab) #strip-right, body:not(.strip-tab) #strip-bottom { display: none; }
+      #right, #strip-right, #action-right { grid-column: 3; grid-row: 1; }
+      body:not([data-tab='expressions']) :is(#left, #right, #bottom) { display: none; }
+      body:not([data-tab='strip']) :is(#strip-left, #strip-right, #strip-bottom) { display: none; }
+      body:not([data-tab='actions']) :is(#action-left, #action-right, #action-bottom) { display: none; }
+      #action-bottom { position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 2; display: grid; justify-items: center; gap: 10px; }
+      #action-card { background: rgba(28, 34, 48, 0.92); justify-items: center; }
+      #action-card .card-title { gap: 8px; }
+      .play-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+      /* The line Hiro says, under the head as on the chat page: the word being said lit. */
+      #action-words { min-height: 26px; font-size: 18px; color: #8c99a8; text-align: center; max-width: 640px; }
+      #action-words .word.lit { color: #fff; }
+      /* An action not built yet: shown, so the list reads whole, but not picked. */
+      .pill.later { opacity: 0.4; cursor: default; }
       #strip-bottom { position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 2; display: flex; justify-content: center; }
       #strip-card { background: rgba(28, 34, 48, 0.92); justify-items: center; }
       #strip-card .card-title { gap: 8px; }
@@ -159,6 +169,7 @@
     <nav id="tabs" role="tablist" aria-label="What is changed">
       <button class="tab" role="tab" data-tab="expressions">Expressions</button>
       <button class="tab" role="tab" data-tab="strip">Top strip</button>
+      <button class="tab" role="tab" data-tab="actions">Actions</button>
     </nav>
     <div id="work">
       <aside id="left" class="side">
@@ -171,6 +182,7 @@
         <div id="save-error" role="alert"></div>
         <div id="bottom"><div id="card" class="card"></div><div id="bar-bottom"></div></div>
         <div id="strip-bottom"><div id="strip-card" class="card"></div></div>
+        <div id="action-bottom"><div id="action-words" aria-live="off"></div><div id="action-card" class="card"></div></div>
       </main>
       <aside id="right" class="side">
         <div class="side-head"><div id="right-filter"></div></div>
@@ -178,6 +190,8 @@
       </aside>
       <aside id="strip-left" class="side"><div id="strip-left-values"></div></aside>
       <aside id="strip-right" class="side"><div id="strip-right-values"></div></aside>
+      <aside id="action-left" class="side"><div id="action-left-values"></div></aside>
+      <aside id="action-right" class="side"><div id="action-right-values"></div></aside>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

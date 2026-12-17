@@ -245,6 +245,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "profile": null,
     "time_limit_s": 3.0,
     "min_probability": 0.2,
-    "strip_every": 4
+    "strip_every": 4,
+    "action_every": 6
   }
 } as WorkspacePreferences;

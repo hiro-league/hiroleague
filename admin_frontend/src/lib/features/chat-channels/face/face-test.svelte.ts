@@ -7,7 +7,7 @@
 // the clips, the extra poses and the hooks.
 import type { ChatMessageContentItem } from '$lib/api/chat-channels';
 import type { ChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
-import type { FaceFeeling, StripSign } from './face-doing';
+import type { FaceFeeling, FaceAction, StripSign } from './face-doing';
 
 /** How long Hiro "thinks" before the made-up reply arrives. */
 const THINKING_MS = 2500;
@@ -34,9 +34,19 @@ const PROMPTS: Record<FaceFeeling['name'], string> = {
   curious: 'I found a box of old letters in the attic.'
 };
 
+/** What you say and Hiro's answer, for a test reply that carries an action (actions on the face, mockup); an action
+ *  with none here says the feeling's. Each answer's clip is test-voice/<action>.wav. */
+const ACTION_LINES: Record<string, { prompt: string; reply: string }> = {
+  laughing: {
+    prompt: 'Why did the scarecrow win an award? Because he was outstanding in his field!',
+    reply: "Outstanding in his field! That's a good one. I'm keeping it for the next time you need cheering up."
+  },
+  'turns-off': { prompt: "Good night, Hiro. I'm off to bed.", reply: 'Good night! Sleep well, and see you in the morning.' }
+};
+
 /** The clip of each feeling's made-up reply, as the dev server serves the source folder: a path, not an import, so a
  *  live build never takes the clips in. */
-const clipUrl = (feeling: FaceFeeling['name']) => `/src/lib/features/chat-channels/face/test-voice/${feeling}.wav`;
+const clipUrl = (name: string) => `/src/lib/features/chat-channels/face/test-voice/${name}.wav`;
 
 class FaceTest {
   on = $state(true);
@@ -45,6 +55,9 @@ class FaceTest {
   voice = $state(false);
   /** The strip's sign the made-up reply carries, or none. */
   strip = $state<StripSign | 'none'>('none');
+  /** An action the made-up reply carries (laughing, turning off), or none, and when it plays. */
+  action = $state<string>('none');
+  when = $state<FaceAction['when']>('before');
   /** How much of the screen's and the strip's glow and of the ears' light stays at rest (percent), tuned here
    *  (the defaults are Michel's, also the face's own). */
   restScreen = $state(40);
@@ -52,7 +65,7 @@ class FaceTest {
 
   /** What you say when the box is empty. */
   get prompt(): string {
-    return PROMPTS[this.feeling];
+    return ACTION_LINES[this.action]?.prompt ?? PROMPTS[this.feeling];
   }
 
   /** Your message shows, Hiro thinks, then its made-up reply arrives with the picked feeling. */
@@ -71,7 +84,11 @@ class FaceTest {
     const feeling = this.feeling;
     const strength = this.strength;
     const voice = this.voice;
-    const strip = this.strip === 'none' ? undefined : this.strip;
+    // An action brings its own strip sign: a reply that acts carries no other.
+    const acts = this.action !== 'none';
+    const strip = this.strip === 'none' || acts ? undefined : this.strip;
+    const action = acts ? { name: this.action, when: this.when } : undefined;
+    const lines = ACTION_LINES[this.action];
     // As a real reply comes: its words first; with voice, the voice lands on the same message a moment later.
     engine.markAgentReplyPending(sentAt, voice);
     const reply = {
@@ -81,9 +98,9 @@ class FaceTest {
       sender_type: 'agent',
       sender_id: 'hiro',
       created_at: new Date(Date.now() + THINKING_MS).toISOString(),
-      metadata: { expression: { feeling, strength, strip, by: 'test' } }
+      metadata: { expression: { feeling, strength, strip, action, by: 'test' } }
     };
-    const words: ChatMessageContentItem = { content_type: 'text', body: REPLIES[feeling] };
+    const words: ChatMessageContentItem = { content_type: 'text', body: lines?.reply ?? REPLIES[feeling] };
     setTimeout(() => {
       engine.addLocalReply({ ...reply, content: [words] });
       if (!voice) return;
@@ -91,7 +108,7 @@ class FaceTest {
         const clip: ChatMessageContentItem = {
           content_type: 'audio',
           body: '',
-          metadata: { optimistic_audio_url: clipUrl(feeling) }
+          metadata: { optimistic_audio_url: clipUrl(lines ? this.action : feeling) }
         };
         engine.addLocalReply({ ...reply, content: [words, clip] });
       }, VOICE_MAKING_MS);
