@@ -8,6 +8,7 @@ tool its turn's end cut off are; one sending id is kept and sent once; a keep th
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -459,19 +460,20 @@ class PickerAgent(FakeAgent):
 
 
 def _picker_ctx(workspace: Path, monkeypatch: pytest.MonkeyPatch, *, way: str = "model",
-                feelings: bool = True) -> tuple[SimpleNamespace, list[dict[str, Any]]]:
+                feelings: bool = True, **switches: Any) -> tuple[SimpleNamespace, list[dict[str, Any]]]:
     from hirocli.services.feelings import picker
 
     asked: list[dict[str, Any]] = []
+    picked = switches.pop("picked", None)  # what the model names, from what it was asked; a plain feeling without it
 
     async def pick_feeling(workspace_path: Path, prefs: Any, words: str, **kw: Any) -> dict[str, Any]:
         asked.append({"words": words, **kw})
-        return dict(PICKED)
+        return dict(PICKED) if picked is None else picked(**kw)
 
     monkeypatch.setattr(picker, "pick_feeling", pick_feeling)
     ctx = _ctx(workspace)
     ctx.agent_manager = PickerAgent(feelings)
-    ctx.preferences.current.feelings = FeelingsPreferences(way=way)
+    ctx.preferences.current.feelings = FeelingsPreferences(way=way, **switches)
     return ctx, asked
 
 
@@ -500,7 +502,8 @@ def test_a_message_hiro_starts_is_picked_alone_and_words_it_didnt_write_are_not_
                                   by_character=True), emit=_no_frames))
     # Who is who goes with it (phase 10); the picker reads no conversation for a message Hiro starts
     assert [{k: v for k, v in a.items() if k != "context"} for a in asked] == [
-        {"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro"}]
+        {"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro", "feeling": True, "strip": True,
+         "action": True}]
     # A reply the model didn't write (a time limit's words) and an app's message carry none
     asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="reply-2",
                                   conversation_id=conversation_id, answers=first), emit=_no_frames))
@@ -557,3 +560,84 @@ def test_a_laugh_plays_at_most_once_in_six_messages_and_brings_its_own_sign(work
     assert [e.get("strip") for e in said] == [None, "haha", None, None, None, "haha", None, None]
     kept = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"]
     assert kept[0]["metadata"][EXPRESSION_KEY]["action"] == {"name": "laughing", "when": "before"}
+
+
+# --- Hiro Row 1 - Body, phase 11: the decision model picks the sign and the action too, kept rare by the same count ---
+
+
+def _all_of_it(*, feeling: bool, strip: bool, action: bool, **_: Any) -> dict[str, Any] | None:
+    """A model that names a sign and an action each time it is asked for one."""
+    named: dict[str, Any] = {**(PICKED if feeling else {"by": "model"})}
+    if strip:
+        named["strip"] = "yes"
+    if action:
+        named["action"] = {"name": "singing", "when": "during"}
+    return named
+
+
+def _picked_reply(workspace: Path, ctx: SimpleNamespace, conversation_id: int, n: int,
+                  reaction: dict[str, Any] | None = None) -> dict[str, Any]:
+    asked = _message(f"message {n}", conversation_id, f"p-{n}")
+    asyncio.run(persist_inbound(workspace, asked))
+    if reaction:
+        from hirocli.domain.data_store import data_db_path
+        from hirocli.domain.expression import REACTION_KEY
+        from hiro_commons.sqlite import opened
+
+        with opened(str(data_db_path(workspace))) as conn:
+            conn.execute("UPDATE messages SET metadata = json_set(COALESCE(metadata, '{}'), ?, json(?)) "
+                         "WHERE external_id = ?", (f"$.{REACTION_KEY}", json.dumps(reaction), f"p-{n}"))
+    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words=f"answer {n}", sending_id=f"picked-{n}",
+                                           conversation_id=conversation_id, answers=asked, by_character=True,
+                                           answers_text=f"message {n}"), emit=_no_frames))
+    return spoken.expression or {}
+
+
+@pytest.mark.parametrize("reply_feeling, reply_action, asked_for", [
+    (True, True, (True, True, True)),
+    (True, False, (True, True, False)),  # the sign goes with the feeling's switch
+    (False, True, (False, False, True)),
+    (False, False, None),
+])
+def test_the_replys_switches_say_what_the_decision_model_is_asked(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch, reply_feeling: bool, reply_action: bool,
+        asked_for: tuple[bool, bool, bool] | None) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, asked = _picker_ctx(workspace, monkeypatch, reply_feeling=reply_feeling, reply_action=reply_action,
+                             picked=_all_of_it)
+    said = _picked_reply(workspace, ctx, conversation_id, 1)
+    assert [(a["feeling"], a["strip"], a["action"]) for a in asked] == ([asked_for] if asked_for else [])
+    assert bool(said.get("feeling")) is reply_feeling and bool(said.get("action")) is reply_action
+    assert bool(said.get("strip")) is (reply_feeling and not reply_action)  # an action brings its own sign
+
+
+def test_the_decision_model_isnt_asked_for_what_showed_lately(workspace: Path,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, asked = _picker_ctx(workspace, monkeypatch, picked=_all_of_it)
+    said = [_picked_reply(workspace, ctx, conversation_id, n) for n in range(1, 9)]
+    assert [bool(e.get("action")) for e in said] == [True, False, False, False, False, False, True, False]
+    assert [bool(e.get("strip")) for e in said] == [False, True, False, False, False, True, False, False]
+    assert [a["action"] for a in asked] == [True, False, False, False, False, False, True, False]
+    assert [a["strip"] for a in asked] == [True, True, False, False, False, True, False, False]
+    assert all(a["feeling"] for a in asked)  # the feeling is asked each time
+
+
+def test_a_reply_whose_reaction_acted_isnt_asked_for_an_action(workspace: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, asked = _picker_ctx(workspace, monkeypatch, picked=_all_of_it)
+    laughed = {"feeling": "amused", "strength": 1.0, "by": "model", "action": {"name": "laughing"}}
+    said = _picked_reply(workspace, ctx, conversation_id, 1, reaction=laughed)
+    assert asked[0]["action"] is False and "action" not in said
+    assert said["strip"] == "yes"  # the sign is counted on its own
+
+
+def test_with_only_the_actions_switch_on_nothing_is_asked_after_one_went_lately(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, asked = _picker_ctx(workspace, monkeypatch, reply_feeling=False, picked=_all_of_it)
+    first = _picked_reply(workspace, ctx, conversation_id, 1)
+    assert first == {"by": "model", "action": {"name": "singing", "when": "during"}}
+    assert _picked_reply(workspace, ctx, conversation_id, 2) == {}
+    assert len(asked) == 1  # no request at all, so no cost

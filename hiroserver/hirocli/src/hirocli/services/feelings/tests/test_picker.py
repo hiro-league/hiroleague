@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hirocli.domain.expression import ACTIONS, FEELINGS
+from hirocli.domain.expression import ACTIONS, FEELINGS, REPLY_WHEN, STRIP_SIGNS
 from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.services.ai_ask.decisions import HIRO, PERSON, Answer, Choice, Decided, DecisionError
 from hirocli.services.ai_ask.gate import GateLimitReached
@@ -179,3 +179,87 @@ def test_a_reply_is_read_after_the_conversation_and_a_message_hiro_starts_withou
     assert "Joe is the house's kid." in reply.turns[0][1]
     started = ask_for("Time for your vitamins!", context=context)
     assert [who for who, _ in started.turns][1:] == [HIRO]
+
+
+# The sign and the action of Hiro's message (phase 11): the same request asks for them
+
+
+def _picked(name: str, choice: str, probability: float = 0.8) -> dict[str, Answer]:
+    return {name: Answer(name, choice=choice, probabilities={choice: probability})}
+
+
+@pytest.mark.parametrize("answers", ["I passed!", ""])  # a reply, and a message Hiro starts
+def test_one_request_asks_for_the_sign_and_the_action_with_the_minds_own_meanings(answers: str) -> None:
+    ask = ask_for("Well done!", answers)
+    assert [q.name for q in ask.questions] == ["feeling", "strength", "strip", "action", "action_when"]
+    strip, action, when = ask.questions[2:]
+    assert isinstance(strip, Choice) and isinstance(action, Choice) and isinstance(when, Choice)
+    assert {k: v for k, v in strip.options.items() if k != picker.NO_SIGN} == STRIP_SIGNS
+    assert {k: v for k, v in action.options.items() if k != picker.NO_ACTION} == ACTIONS
+    assert next(iter(strip.options)) == picker.NO_SIGN and next(iter(action.options)) == picker.NO_ACTION
+    assert tuple(when.options) == REPLY_WHEN  # before the words is the reaction's
+
+
+@pytest.mark.parametrize("feeling, strip, action, names", [
+    (True, True, False, ["feeling", "strength", "strip"]),
+    (True, False, True, ["feeling", "strength", "action", "action_when"]),
+    (True, False, False, ["feeling", "strength"]),
+    (False, False, True, ["action", "action_when"]),
+])
+def test_only_what_is_asked_for_is_a_question(feeling: bool, strip: bool, action: bool, names: list[str]) -> None:
+    ask = ask_for("Well done!", "I passed!", feeling=feeling, strip=strip, action=action)
+    assert [q.name for q in ask.questions] == names
+
+
+def test_the_sign_and_the_action_are_read_back_beside_the_feeling() -> None:
+    answers = {**_answers("amused", 0.7, 4.0), **_picked("strip", "haha"), **_picked("action", "laughing"),
+               **_picked("action_when", "after")}
+    expression, why = expression_from(answers, 0.2)
+    assert expression == {"feeling": "amused", "strength": 1.0, "by": "model", "probability": 0.7, "strip": "haha",
+                          "action": {"name": "laughing", "when": "after"}} and why == ""
+
+
+@pytest.mark.parametrize("extra", [
+    {**_picked("strip", "none"), **_picked("action", "none"), **_picked("action_when", "during")},
+    {**_picked("strip", "wow", 0.1), **_picked("action", "singing", 0.1)},  # under the floor
+    {"strip": Answer("strip", refused=True), "action": Answer("action", refused=True)},
+    {**_picked("strip", "boo"), **_picked("action", "dancing")},  # not of the standard
+])
+def test_no_sign_and_no_action_leave_the_feeling_alone(extra: dict[str, Answer]) -> None:
+    expression, _ = expression_from({**_answers(), **extra}, 0.2)
+    assert expression == {"feeling": "happy", "strength": 0.75, "by": "model", "probability": 0.6}
+
+
+def test_an_action_with_no_usable_when_plays_during_the_words() -> None:
+    for when in ({}, {"action_when": Answer("action_when", refused=True)}, _picked("action_when", "before")):
+        expression, _ = expression_from({**_answers(), **_picked("action", "crying"), **when}, 0.2)
+        assert expression is not None and expression["action"] == {"name": "crying", "when": "during"}
+
+
+def test_a_sure_action_stays_without_a_feeling_and_a_sign_doesnt() -> None:
+    from hirocli.domain.expression import EXPRESSION_KEY, expression_in
+
+    unsure = {**_answers("amused", 0.1), **_picked("strip", "haha"), **_picked("action", "laughing"),
+              **_picked("action_when", "during")}
+    for answers in (unsure, {**_picked("action", "laughing"), **_picked("action_when", "during")}):
+        expression, why = expression_from(answers, 0.2)
+        assert expression == {"by": "model", "action": {"name": "laughing", "when": "during"}} and why == ""
+        assert expression_in({EXPRESSION_KEY: expression}) == expression  # kept, it reads back the same
+
+
+def test_no_action_when_only_the_action_was_asked_gives_none_and_says_so() -> None:
+    expression, why = expression_from({**_picked("action", "none"), **_picked("action_when", "after")}, 0.2)
+    assert expression is None and "no action" in why
+
+
+def test_the_picks_line_names_the_sign_the_action_and_what_was_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                     caplog: pytest.LogCaptureFixture) -> None:
+    async def decide(*_: Any, **__: Any) -> Decided:
+        return Decided({**_answers(), **_picked("strip", "yes"), **_picked("action", "singing"),
+                        **_picked("action_when", "during")}, 1500, 400)
+
+    monkeypatch.setattr(picker, "decide", decide)
+    caplog.set_level(logging.INFO, logger="FEELINGS")
+    assert asyncio.run(pick_feeling(tmp_path, _prefs(), "Well done!", answers="I passed!")) is not None
+    assert any("happy (60%), strength 0.75, sign 'yes', singing during the words" in r.getMessage()
+               for r in caplog.records)

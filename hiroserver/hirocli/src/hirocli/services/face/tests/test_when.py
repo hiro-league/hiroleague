@@ -62,3 +62,9 @@ def test_the_level_starts_near_strongly() -> None:
 def test_the_owners_level_decides() -> None:
     assert face_for(_feels("proud", 0.72), None, NOW, 0.8) is None
     assert face_for(_feels("proud", 0.72), None, NOW, 0.6) == ("proud", 0.72)
+
+
+def test_an_action_with_no_feeling_sends_no_face() -> None:
+    # The decision model may be sure of a laugh and unsure of the feeling, or the feeling's switch is off
+    laugh = {"by": "model", "action": {"name": "laughing", "when": "during"}}
+    assert face_for(laugh, None, NOW, LEVEL) is None

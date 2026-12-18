@@ -1,5 +1,5 @@
 // What Hiro is doing, worked out from the chat page's own state (Hiro Row 1 - Body, phase 2), and the feeling a
-// message of Hiro's carries, as the mind named it beside its words (phase 3). Phase 10: a person's message carries
+// message of Hiro's carries, as the mind or the decision model named it (phase 3). Phase 10: a person's message carries
 // Hiro's reaction to it under its own key, read the same way.
 
 /** Where a message keeps what Hiro expresses: a message of Hiro's its own (`expression`), a person's message the

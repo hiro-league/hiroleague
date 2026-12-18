@@ -478,11 +478,11 @@ export type TimeLimitSeconds = number;
  */
 export type LowestProbabilityKept = number;
 /**
- * A sign Hiro names for the strip above its face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.
+ * A sign for the strip above Hiro's face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.
  */
 export type StripSignAtMostOneMessageIn = number;
 /**
- * An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.
+ * An action on Hiro's face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.
  */
 export type ActionAtMostOneMessageIn = number;
 /**

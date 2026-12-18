@@ -3,21 +3,26 @@
 The second way to pick a feeling (``prefs.feelings.way == "model"``): the mind writes plain words, and the one way to
 speak (``runtime/speak.py``) asks here for the feeling before it keeps and sends them. The picker reads the same list
 the mind names from (``domain/expression.FEELINGS``, each feeling with its one-line meaning), never a list of its own.
+So it does for the strip's sign (``STRIP_SIGNS``) and the action on the face (``ACTIONS``), which either way may name.
 
 One decision request a message, through the decision profile ``prefs.feelings.profile`` (``services/ai_ask/
-decisions.py``, checked and counted by the AI gate): which feeling fits Hiro's words, and how strongly. A reply is
+decisions.py``, checked and counted by the AI gate): which feeling fits Hiro's words, and how strongly; whether a sign
+goes with them; whether an action does, and whether it plays during or after them. A question whose answer couldn't
+show is left out: its switch is off, or one of its kind went lately (``runtime/speak.py``). A reply is
 read with the person's message it answers; a message Hiro starts (a reminder, a check-in, a conversation it opens)
 alone, since the last thing a person wrote isn't what it answers (the trial: a cheerful reminder read against an older
 complaint came out "annoyed").
 
 The message never waits past ``feelings.time_limit_s`` for it, and never fails for it: no profile, the profile at its
 limit, a late or failed answer, or a feeling less likely than ``feelings.min_probability`` leave the message with no
-feeling (the face stays at rest), with one line that says why.
+feeling (the face stays at rest), with one line that says why. A sign or an action less likely than that is left out
+too; an action may go without a feeling, a sign only with one.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -25,7 +30,7 @@ from typing import Any
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 
-from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, expression_of
+from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, REPLY_WHEN, STRIP_SIGNS, expression_of
 from ..ai_ask.decisions import DEVELOPER, HIRO, PERSON, Ask, Choice, DecisionError, Score, decide
 from ..ai_ask.gate import GateLimitReached, profile_payer
 from .context import FeelingContext
@@ -56,6 +61,24 @@ LEVELS: tuple[tuple[str, str], ...] = (
     ("strongly", "it colours the whole message"),
     ("fully", "the message is all about it"),
 )
+# The sign, the action and when it plays (phase 11), beside the feeling: the meanings are the mind's own. Shown whole
+# to Michel before first use; the action's question is the reaction's (below), asked of Hiro's message
+NO_SIGN = "none"
+NO_SIGN_MEANING = "no sign: the usual case"
+NO_ACTION = "none"
+NO_ACTION_MEANING = "no action: the usual case"
+STRIP_QUESTION = (
+    "Does Hiro's message call for a sign on the strip above Hiro's face? Choose none unless one fits the message "
+    "strongly."
+)
+ACTION_QUESTION = (
+    "Does Hiro's message call for an action on Hiro's face while it says the message? Choose none unless the moment "
+    "truly calls for one."
+)
+# The model's to judge, as it is the mind's: code can't tell (Michel, Dec 17, 2026)
+WHEN_QUESTION = "If an action goes with Hiro's message, when does it play?"
+WHEN_MEANINGS: dict[str, str] = dict(zip(
+    REPLY_WHEN, ("while Hiro says the words", "once Hiro has said them"), strict=True))
 
 
 # The reaction's request (Hiro Row 1 - Body, phase 10): how Hiro feels on reading the person's message, before it
@@ -76,8 +99,6 @@ REACTION_ACTION_QUESTION = (
     "Does {person}'s new message call for an action on {hiro}'s face while it thinks? Choose none unless the moment "
     "truly calls for one."
 )
-NO_ACTION = "none"
-NO_ACTION_MEANING = "no action: the usual case"
 
 
 def _history(context: FeelingContext) -> list[tuple[str, str]]:
@@ -114,14 +135,13 @@ def reaction_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] 
     reaction: dict[str, Any] = {}
     why = ""
     if "feeling" in answers:
-        felt, why = expression_from(answers, min_probability)
+        felt, why = _felt(answers, min_probability)
         if felt is not None:
             reaction.update(felt)
-    acted = answers.get("action")
-    if acted is not None and not acted.refused and acted.choice in ACTIONS:
-        if float(acted.probabilities.get(acted.choice, 0.0)) >= min_probability:
-            reaction["action"] = {"name": acted.choice}
-            reaction["by"] = BY_MODEL
+    act = _chosen(answers, "action", ACTIONS, min_probability)
+    if act:
+        reaction["action"] = {"name": act}
+        reaction["by"] = BY_MODEL
     if not reaction:
         return None, why or "the model named neither a feeling nor an action"
     return reaction, ""
@@ -165,8 +185,11 @@ async def pick_reaction(workspace_path: Path, prefs: Any, words: str, context: F
 
 
 def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hiro",
-            context: FeelingContext | None = None) -> Ask:
-    """The decision request for Hiro's ``words``, read with the person's message ``answers`` when they reply to one.
+            context: FeelingContext | None = None, feeling: bool = True, strip: bool = True,
+            action: bool = True) -> Ask:
+    """The decision request for Hiro's ``words``, read with the person's message ``answers`` when they reply to one:
+    the feeling and its strength (``feeling``), the strip's sign (``strip``), and an action and when it plays
+    (``action``), each only when it is asked for.
     ``context`` adds who Hiro and the person are, and, for a reply, the conversation before the message it answers
     (phase 10). A message Hiro starts is still read without the conversation: the trial read a cheerful reminder
     against an older complaint as annoyed. Pure."""
@@ -178,18 +201,57 @@ def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hir
             turns += _history(context)
         turns.append((PERSON, answers))
     turns.append((HIRO, words))
+    questions: list[Choice | Score] = []
+    if feeling:
+        questions += [Choice("feeling", REPLY_FEELING_QUESTION if answers else FEELING_QUESTION, FEELINGS),
+                      Score("strength", STRENGTH_QUESTION, LEVELS)]
+    if strip:
+        questions.append(Choice("strip", STRIP_QUESTION, {NO_SIGN: NO_SIGN_MEANING, **STRIP_SIGNS}))
+    if action:
+        questions += [Choice("action", ACTION_QUESTION, {NO_ACTION: NO_ACTION_MEANING, **ACTIONS}),
+                      Choice("action_when", WHEN_QUESTION, WHEN_MEANINGS)]
     return Ask(
         turns=tuple(turns),
-        questions=(
-            Choice("feeling", REPLY_FEELING_QUESTION if answers else FEELING_QUESTION, FEELINGS),
-            Score("strength", STRENGTH_QUESTION, LEVELS),
-        ),
+        questions=tuple(questions),
         speakers={PERSON: person or "The person", HIRO: hiro or "Hiro"},
     )
 
 
+def _chosen(answers: Any, name: str, among: Collection[str], min_probability: float) -> str:
+    """The option of ``among`` a question's answer names, when it is likely enough; "" for none of them (the usual
+    case), a refusal, or a question that wasn't asked. Pure."""
+    answer = answers.get(name)
+    if answer is None or answer.refused or answer.choice not in among:
+        return ""
+    return answer.choice if float(answer.probabilities.get(answer.choice, 0.0)) >= min_probability else ""
+
+
 def expression_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
-    """The expression a decision's answers give, and the reason when they give none. Pure."""
+    """The expression a decision's answers give for Hiro's message (the feeling, its strength and the strip's sign,
+    and the action with when it plays), and the reason when they give none. An action stays without a feeling; a sign
+    goes with one only, as the owner's switch has it. Pure."""
+    expression: dict[str, Any] = {}
+    why = ""
+    if "feeling" in answers:
+        felt, why = _felt(answers, min_probability)
+        if felt is not None:
+            expression.update(felt)
+            sign = _chosen(answers, "strip", STRIP_SIGNS, min_probability)
+            if sign:
+                expression["strip"] = sign
+    act = _chosen(answers, "action", ACTIONS, min_probability)
+    if act:
+        # No usable "when" is during the words, as for an answer of the mind's
+        when = _chosen(answers, "action_when", REPLY_WHEN, min_probability) or REPLY_WHEN[0]
+        expression["action"] = {"name": act, "when": when}
+        expression["by"] = BY_MODEL
+    if not expression:
+        return None, why or "the model named no action"
+    return expression, ""
+
+
+def _felt(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
+    """The feeling and strength a decision's answers give, and the reason when they give none. Pure."""
     feeling = answers.get("feeling")
     if feeling is None or feeling.refused or not feeling.choice:
         return None, "the model gave no feeling"
@@ -208,8 +270,10 @@ def expression_from(answers: Any, min_probability: float) -> tuple[dict[str, Any
 
 
 async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers: str = "", person: str = "",
-                       hiro: str = "Hiro", context: FeelingContext | None = None) -> dict[str, Any] | None:
-    """Hiro's feeling for ``words``, picked by the decision model (module notes); None when there is none to show."""
+                       hiro: str = "Hiro", context: FeelingContext | None = None, feeling: bool = True,
+                       strip: bool = True, action: bool = True) -> dict[str, Any] | None:
+    """What Hiro expresses with ``words``, picked by the decision model (module notes): its feeling, a sign and an
+    action, each only when asked for; None when there is none to show."""
     settings = prefs.feelings
     profile_id = settings.profile
     profile = prefs.decision.profiles.get(profile_id) if profile_id else None
@@ -218,7 +282,9 @@ async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers:
         return None
     payer = profile_payer(prefs, "decision", profile_id, USE)
     limit = float(settings.time_limit_s)
-    ask = ask_for(words, answers, person=person, hiro=hiro, context=context)
+    ask = ask_for(words, answers, person=person, hiro=hiro, context=context, feeling=feeling, strip=strip,
+                  action=action)
+    asked = ", ".join(q.name for q in ask.questions)
     step = story.step("feelings.pick", area="FEELINGS", line=False, model=profile.model) if story.current() \
         else nullcontext()
     with step:
@@ -236,13 +302,23 @@ async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers:
             return None  # decide() logged why, once
         expression, why = expression_from(decided.answers, float(settings.min_probability))
     if expression is None:
-        log.info(f"Feeling: none shown — {why}", model=profile.model, elapsed_ms=decided.elapsed_ms)
+        log.info(f"Feeling: none shown — {why}", model=profile.model, elapsed_ms=decided.elapsed_ms, asked=asked)
         return None
-    log.info(f"🙂 Feeling picked — {expression['feeling']} ({expression['probability']:.0%}), strength "
-             f"{expression['strength']:g}", model=profile.model, elapsed_ms=decided.elapsed_ms,
-             tokens_in=decided.tokens_in)
+    log.info(f"🙂 Feeling picked — {_said(expression)}", model=profile.model, elapsed_ms=decided.elapsed_ms,
+             tokens_in=decided.tokens_in, asked=asked)
     return expression
 
 
-__all__ = ["LEVELS", "NO_ACTION", "USE", "ask_for", "expression_from", "pick_feeling", "pick_reaction",
+def _said(expression: dict[str, Any]) -> str:
+    """What was picked, in words, for the log's line. Pure."""
+    parts = [f"{expression['feeling']} ({expression['probability']:.0%}), strength {expression['strength']:g}"
+             if expression.get("feeling") else "no feeling"]
+    if expression.get("strip"):
+        parts.append(f"sign {expression['strip']!r}")
+    if expression.get("action"):
+        parts.append(f"{expression['action']['name']} {expression['action']['when']} the words")
+    return ", ".join(parts)
+
+
+__all__ = ["LEVELS", "NO_ACTION", "NO_SIGN", "USE", "ask_for", "expression_from", "pick_feeling", "pick_reaction",
            "reaction_ask_for", "reaction_from"]

@@ -9,10 +9,10 @@ Hiro says"), and names one of the declared :data:`KINDS`. This module then:
    spent under the kind's use for the person). When the character can't write, the plain words go; with none, nothing
    is kept or sent. **Its feeling** (Hiro Row 1 - Body) is the one the mind named beside the words, or, when the owner
    chose the decision model (``prefs.feelings.way``), the one the feeling picker picks from words the character wrote
-   (``services/feelings/picker.py``): within its time limit, never holding or failing the message. A sign the mind
-   named for the strip above the face, and an action on the face (laughing), each stays only when the chat's last few
-   messages carried none of its kind; a kept action brings its own sign (``services/face/rare.py``,
-   ``prefs.feelings.strip_every`` and ``action_every``).
+   (``services/feelings/picker.py``): within its time limit, never holding or failing the message. Either may name a
+   sign for the strip above the face, and an action on the face (laughing): each stays only when the chat's last few
+   messages carried none of its kind, and the decision model isn't even asked for one that couldn't stay; a kept
+   action brings its own sign (``services/face/rare.py``, ``prefs.feelings.strip_every`` and ``action_every``).
 3. **Keeps it** in the person's conversation before it leaves, with one mark (:data:`SAID_KEY`: its kind, who asked,
    what about, Mind B's stamp) and a place for each way it goes out, each waiting (``domain/reply_delivery.py``,
    Ground B phase 10). A keep that fails is an ERROR: the message still goes, once.
@@ -341,12 +341,11 @@ def acted_before(workspace_path: Path, conversation_id: int, most: int) -> list[
     return found
 
 
-async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
-                     sending_id: str) -> None:
-    """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
-    few messages, and the sign when the action stays (it brings its own). Never raises: the message goes either way,
-    its feeling kept."""
-    from ..services.face.rare import ACTION_HAS_ONE, RARE, action_rows, kept_rare
+async def _lately(ctx: ServerContext, conversation_id: int | None, sending_id: str
+                  ) -> tuple[list[dict[str, Any] | None], list[dict[str, Any] | None], dict[str, int]]:
+    """What the rare parts are counted on: the expressions of Hiro's last messages in the chat, what its last rows of
+    both sides carried (the reactions count with the replies' actions), and the window of each part. Never raises."""
+    from ..services.face.rare import RARE, action_rows
 
     feelings = _prefs(ctx).feelings
     every = {"strip": int(feelings.strip_every), "action": int(feelings.action_every)}
@@ -361,6 +360,17 @@ async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversatio
                   "out", sending_id=sending_id, exc_info=True)
         before = [dict.fromkeys(RARE, "unknown")]
         acted = before
+    return before, acted, every
+
+
+async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
+                     sending_id: str) -> None:
+    """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
+    few messages, and the sign when the action stays (it brings its own). Never raises: the message goes either way,
+    its feeling kept."""
+    from ..services.face.rare import ACTION_HAS_ONE, kept_rare
+
+    before, acted, every = await _lately(ctx, conversation_id, sending_id)
     shown = {"strip": expression.get("strip"), "action": (expression.get("action") or {}).get("name")}
     for key, why in kept_rare(expression, before, every, acted):
         part = "the strip's sign" if key == "strip" else "the action"
@@ -375,18 +385,26 @@ def _carries_feeling(kind: Kind) -> bool:
 
 
 async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str) -> dict[str, Any] | None:
-    """The feeling the decision model picks for words the character wrote, when the owner chose that way and the
-    character's feelings are on (phase 5); None otherwise. Never raises: the message goes either way."""
+    """What the decision model picks for words the character wrote, when the owner chose that way and the character's
+    feelings are on (phase 5): the feeling, and the sign and the action (phase 11), each asked for only when its
+    switch is on and none of its kind went lately. None otherwise. Never raises: the message goes either way."""
     from ..domain.preferences.models_feelings import WAY_MODEL
+    from ..services.face.rare import STRIP, acts, shows
     from ..services.feelings.context import context_of
     from ..services.feelings.picker import pick_feeling
 
     try:
         prefs = _prefs(ctx)
-        if prefs.feelings.way != WAY_MODEL or not prefs.feelings.reply_feeling or ctx.agent_manager is None:
+        feeling, action = bool(prefs.feelings.reply_feeling), bool(prefs.feelings.reply_action)
+        if prefs.feelings.way != WAY_MODEL or not (feeling or action) or ctx.agent_manager is None:
             return None
         character = await asyncio.to_thread(ctx.agent_manager.character_of, where.conversation_id)
         if not character.emotions_enabled:
+            return None
+        before, acted, every = await _lately(ctx, saying.conversation_id or where.conversation_id, saying.sending_id)
+        strip = feeling and shows(before, every["strip"], STRIP)  # the sign goes with the feeling's switch
+        action = action and acts(acted, every["action"])
+        if not (feeling or action):
             return None
         answers = saying.answers_text.strip() if kind.name == REPLY.name else ""
         # Who Hiro and the person are, and the conversation before the message answered (phase 10)
@@ -401,7 +419,8 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
                       sending_id=saying.sending_id, exc_info=True)
             context = None
         return await pick_feeling(Path(ctx.workspace_path), prefs, words, answers=answers, person=where.name,
-                                  hiro=character.name, context=context)
+                                  hiro=character.name, context=context, feeling=feeling, strip=strip,
+                                  action=action)
     except Exception:  # a bug in picking a feeling never stops the message: logged, and it goes without one
         log.error(f"❌ Speak: picking the feeling of {kind.label or kind.name} failed — it goes without one",
                   sending_id=saying.sending_id, exc_info=True)

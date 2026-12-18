@@ -570,7 +570,7 @@
         },
         "strip_every": {
           "default": 4,
-          "description": "A sign Hiro names for the strip above its face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.",
+          "description": "A sign for the strip above Hiro's face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.",
           "maximum": 50,
           "minimum": 1,
           "title": "Strip sign at most one message in",
@@ -578,7 +578,7 @@
         },
         "action_every": {
           "default": 6,
-          "description": "An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.",
+          "description": "An action on Hiro's face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.",
           "maximum": 50,
           "minimum": 1,
           "title": "Action at most one message in",

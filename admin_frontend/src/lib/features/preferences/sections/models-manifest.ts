@@ -37,9 +37,9 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           path: 'feelings.way',
           options: { mind: 'Hiro names it while writing', model: 'A decision model picks it from the words' }
         },
-        // Phase 6: how rare the strip's sign is (the mind names it; code keeps it to one message in this many)
+        // Phase 6: how rare the strip's sign is (code keeps it to one message in this many)
         { kind: 'number', path: 'feelings.strip_every' },
-        // How rare an action on the face is (laughing): the mind names it; code keeps it to one message in this many
+        // How rare an action on the face is (laughing): code keeps it to one message in this many
         { kind: 'number', path: 'feelings.action_every' },
         // How strong a feeling must be for Hiro's face to follow its WhatsApp message (advanced: tuned on real chats)
         { kind: 'number', path: 'feelings.whatsapp_face_strength' },

@@ -3,7 +3,7 @@ at most one message in its ``every``; an action that stays brings its own sign."
 
 from __future__ import annotations
 
-from hirocli.services.face.rare import ACTION_HAS_ONE, LATELY, action_rows, kept_rare, shows
+from hirocli.services.face.rare import ACTION_HAS_ONE, LATELY, action_rows, acts, kept_rare, shows
 
 SIGN = {"feeling": "happy", "strength": 1.0, "by": "mind", "strip": "yes"}
 LAUGH = {"feeling": "amused", "strength": 1.0, "by": "mind", "action": {"name": "laughing", "when": "before"}}
@@ -73,3 +73,9 @@ def test_a_laugh_older_than_the_window_lets_this_one_show() -> None:
     expression = dict(LAUGH)
     assert kept_rare(expression, [], EVERY, acted=[None] * action_rows(6) + [REACTED]) == []
     assert action_rows(6) == 11  # the reply's own reaction, then five exchanges
+
+
+def test_an_action_may_play_when_neither_side_acted_in_the_window() -> None:
+    assert acts([], 6) and acts([None, PLAIN, SIGN], 6)
+    assert not acts([REACTED], 6) and not acts([None, LAUGH], 6)
+    assert acts([None] * action_rows(6) + [LAUGH], 6)

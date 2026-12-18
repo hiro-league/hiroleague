@@ -1,5 +1,5 @@
 {
-  "_about": "The top strip's signs (Hiro Row 1 - Body, phase 6): each with its versions and the one Hiro uses, as expressions.json has them. A version keeps its values whole: its look (a word in the strip's dot font, or a picture of dots, '#' lit), how it comes in, how it moves while it holds, and its timing. The expression editor's Top strip tab is where they are changed; the face reads this file (strip-signs.js). 'where': In Hiro (the mind may name it), Yours (made in the editor).",
+  "_about": "The top strip's signs (Hiro Row 1 - Body, phase 6): each with its versions and the one Hiro uses, as expressions.json has them. A version keeps its values whole: its look (a word in the strip's dot font, or a picture of dots, '#' lit), how it comes in, how it moves while it holds, and its timing. The expression editor's Top strip tab is where they are changed; the face reads this file (strip-signs.js). 'where': In Hiro (a message of Hiro's may carry it), Yours (made in the editor).",
   "no": {
     "where": "In Hiro",
     "uses": "no:claude-1",

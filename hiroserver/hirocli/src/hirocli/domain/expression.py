@@ -3,8 +3,10 @@ kept in.
 
 The mind names a feeling and its strength while it writes Hiro's words: a reply's final answer, the character's
 wording of a reminder or a check-in, a wake's decision. Each of those calls answers in fields, the words in one and
-the feeling beside them, never inside the words. The one way to speak (``runtime/speak.py``) keeps the expression
-under :data:`EXPRESSION_KEY` in the message's metadata, and the admin's chat page hands it to the face.
+the feeling beside them, never inside the words. With them it may name a sign for the strip and an action. When the
+owner chose the decision model (``prefs.feelings.way``), it picks all of these from the finished words instead
+(``services/feelings/picker.py``), out of the same lists. The one way to speak (``runtime/speak.py``) keeps the
+expression under :data:`EXPRESSION_KEY` in the message's metadata, and the admin's chat page hands it to the face.
 
 The standard says what Hiro feels, never how a face shows it: dots, colours and glow are the character's body. A
 feeling is asked for only when the character's feelings are on (``Character.emotions_enabled``).
@@ -61,10 +63,10 @@ FEELING_WORDS = _feeling_words()
 REPLY_FEELING_WORDS = _feeling_words(
     "How you feel as you give this reply, which can differ from how {name}'s message first struck you")
 
-# The strip's signs the mind may name with what it says (Hiro Row 1 - Body, phase 6): a word or a symbol on the strip
-# above the head, each with its one-line meaning. They say what Hiro expresses, never how a face shows it. Each is a
-# sign of the face's body marked "In Hiro" (the admin's ``hiro-face/body/strip-signs.json``); a sign Michel makes in
-# the expression editor joins this set only here.
+# The strip's signs that can go with a message (Hiro Row 1 - Body, phase 6): a word or a symbol on the strip above the
+# head, each with its one-line meaning, read by the mind and by the decision model. They say what Hiro expresses, never
+# how a face shows it. Each is a sign of the face's body marked "In Hiro" (the admin's
+# ``hiro-face/body/strip-signs.json``); a sign Michel makes in the expression editor joins this set only here.
 STRIP_SIGNS: dict[str, str] = {
     "no": "firmly against something, or refusing",
     "yes": "all for it",
@@ -83,10 +85,10 @@ def _strip_words() -> str:
 
 STRIP_WORDS = _strip_words()
 
-# The actions the mind may name with what it says (Hiro Row 1 - Body, actions on the face): an event on the face with
-# a beginning and an end, played over the feeling, then gone. Each is an action of the face's body (the admin's
-# ``hiro-face/body/actions.json``); one joins this set only here. Turning off is the body's too, but no reply names it
-# until what ends it (the person's next message) is built.
+# The actions that can go with a message (Hiro Row 1 - Body, actions on the face), read by the mind and by the decision
+# model: an event on the face with a beginning and an end, played over the feeling, then gone. Each is an
+# action of the face's body (the admin's ``hiro-face/body/actions.json``); one joins this set only here. Turning off is
+# the body's too, but no reply names it until what ends it (the person's next message) is built.
 ACTIONS: dict[str, str] = {
     "laughing": "laughing out loud at something really funny",
     "crying": "crying at something deeply sad or moving",

@@ -32,7 +32,8 @@ def face_for(expression: Mapping[str, Any] | None, last: Sent | None, now: datet
     the chat last got, None for none), when it is at least ``at_least`` strong; None when the message goes as words
     only. Pure."""
     read = expression_in({"expression": expression}) if expression else None
-    if read is None or read["feeling"] == NEUTRAL or read["strength"] < at_least:
+    # An expression may hold an action alone (the feeling unsure, or its switch off): no face to send
+    if read is None or read.get("feeling", NEUTRAL) == NEUTRAL or read["strength"] < at_least:
         return None
     if last is not None and last.feeling == read["feeling"] and now - last.at < SAME_FACE_QUIET:
         return None

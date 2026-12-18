@@ -7,6 +7,8 @@ lose focus):
 - ``model``: the mind writes plain words, and a decision model picks the feeling from the finished words
   (``services/feelings/picker.py``), through a decision profile (``models_decision.py``).
 
+Whichever way names the feeling names the strip's sign and the action with it.
+
 Either way a feeling is attached only to words the character wrote, and only while its feelings are on
 (``Character.emotions_enabled``). A pick that is late, fails or is unsure leaves the message with no feeling; the
 message is never held for it.
@@ -62,7 +64,7 @@ class FeelingsPreferences(BaseModel):
         ge=1,
         le=50,
         title="Strip sign at most one message in",
-        description="A sign Hiro names for the strip above its face shows only when none of the chat's last messages "
+        description="A sign for the strip above Hiro's face shows only when none of the chat's last messages "
                     "before it had one: 4 is at most one message in four, never two in a row.",
     )
     # Laughing on the face is rarer than a sign: a first guess, tuned on real chats (Michel, Dec 17, 2026)
@@ -71,7 +73,7 @@ class FeelingsPreferences(BaseModel):
         ge=1,
         le=50,
         title="Action at most one message in",
-        description="An action Hiro names for its face (laughing) plays only when none of the chat's last messages "
+        description="An action on Hiro's face (laughing) plays only when none of the chat's last messages "
                     "before it had one: 6 is at most one message in six, never two in a row.",
     )
     # The four switches of the reaction and the reply (Michel, Dec 18, 2026): an experiment tried in day-to-day use

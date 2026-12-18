@@ -1,10 +1,11 @@
 """What code keeps rare in what Hiro expresses (Hiro Row 1 - Body): the strip's sign and the action on the face.
 
-The mind names a sign or an action only when one fits what it says strongly (``domain/expression.py``); code keeps
-each rare, so neither is on every message (Michel, Dec 16 and 17, 2026): one shows only when none of the chat's last
-few messages of Hiro's carried one of its kind. With ``every`` at 4, that is at most one message in four, and never
-two in a row (``prefs.feelings.strip_every``, ``prefs.feelings.action_every``). An action brings its own sign to the
-strip (laughing brings HA HA HA), so a message whose action is kept carries no sign of its own.
+The mind, or the decision model when the owner chose it (``services/feelings/picker.py``), names a sign or an action
+only when one fits what Hiro says strongly (``domain/expression.py``); code keeps each rare, so neither is on every
+message (Michel, Dec 16 and 17, 2026): one shows only when none of the chat's last few messages of Hiro's carried one
+of its kind. With ``every`` at 4, that is at most one message in four, and never two in a row
+(``prefs.feelings.strip_every``, ``prefs.feelings.action_every``). An action brings its own sign to the strip (laughing
+brings HA HA HA), so a message whose action is kept carries no sign of its own.
 
 Actions are counted with Hiro's reactions (Hiro Row 1 - Body, phase 10): the reaction to a person's message and the
 reply to it share one count, so an action shows in one of them, rarely, never rare times rare. The reaction, which
@@ -40,6 +41,12 @@ def action_rows(every: int) -> int:
     return 2 * max(0, every - 1) + 1
 
 
+def acts(acted: Sequence[Mapping[str, Any] | None], every: int) -> bool:
+    """Whether an action may play now, after ``acted``: the chat's last rows of both sides, newest first, each a
+    reply's expression or a person's message's reaction (:func:`action_rows` of them). Pure."""
+    return not any(e and e.get(ACTION) for e in acted[: action_rows(every)])
+
+
 def kept_rare(expression: dict[str, Any], before: Sequence[Mapping[str, Any] | None],
               every: Mapping[str, int], acted: Sequence[Mapping[str, Any] | None] | None = None
               ) -> list[tuple[str, str]]:
@@ -51,7 +58,7 @@ def kept_rare(expression: dict[str, Any], before: Sequence[Mapping[str, Any] | N
     out: list[tuple[str, str]] = []
     for key in RARE:
         if key == ACTION and acted is not None:
-            if expression.get(key) and any(e and e.get(key) for e in acted[: action_rows(every.get(key, 1))]):
+            if expression.get(key) and not acts(acted, every.get(key, 1)):
                 expression.pop(key)
                 out.append((key, LATELY))
             continue
@@ -64,4 +71,4 @@ def kept_rare(expression: dict[str, Any], before: Sequence[Mapping[str, Any] | N
     return out
 
 
-__all__ = ["ACTION", "ACTION_HAS_ONE", "LATELY", "RARE", "STRIP", "action_rows", "kept_rare", "shows"]
+__all__ = ["ACTION", "ACTION_HAS_ONE", "LATELY", "RARE", "STRIP", "action_rows", "acts", "kept_rare", "shows"]
