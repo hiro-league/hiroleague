@@ -485,6 +485,22 @@ export type StripSignAtMostOneMessageIn = number;
  * An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.
  */
 export type ActionAtMostOneMessageIn = number;
+/**
+ * Hiro's face reacts to the person's message while it thinks of its answer.
+ */
+export type ReactionFeeling = boolean;
+/**
+ * The reaction may bring an action on the face (laughing) while Hiro thinks.
+ */
+export type ReactionAction = boolean;
+/**
+ * Hiro's reply carries its own feeling, and the strip's sign.
+ */
+export type ReplyFeeling = boolean;
+/**
+ * Hiro's reply may bring an action on the face.
+ */
+export type ReplyAction = boolean;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -995,4 +1011,8 @@ export interface FeelingsPreferences {
   min_probability: LowestProbabilityKept;
   strip_every: StripSignAtMostOneMessageIn;
   action_every: ActionAtMostOneMessageIn;
+  react_feeling: ReactionFeeling;
+  react_action: ReactionAction;
+  reply_feeling: ReplyFeeling;
+  reply_action: ReplyAction;
 }

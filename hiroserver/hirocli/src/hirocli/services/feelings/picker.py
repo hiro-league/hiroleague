@@ -25,7 +25,7 @@ from typing import Any
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 
-from ...domain.expression import BY_MODEL, FEELINGS, expression_of
+from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, expression_of
 from ..ai_ask.decisions import DEVELOPER, HIRO, PERSON, Ask, Choice, DecisionError, Score, decide
 from ..ai_ask.gate import GateLimitReached, profile_payer
 
@@ -51,6 +51,99 @@ LEVELS: tuple[tuple[str, str], ...] = (
     ("strongly", "it colours the whole message"),
     ("fully", "the message is all about it"),
 )
+
+
+# The reaction's request (Hiro Row 1 - Body, phase 10): how Hiro feels on reading the person's message, before it
+# answers. Shown whole to Michel before first use
+REACTION_OBJECTIVE = (
+    "Hiro is a household assistant with an animated face. A person has just sent Hiro a message, and Hiro hasn't "
+    "answered yet. While Hiro reads it and thinks of its answer, its face reacts to what the person said. You are "
+    "given the person's message, and you decide Hiro's first reaction to it."
+)
+REACTION_FEELING_QUESTION = (
+    "Which feeling shows on Hiro's face as it reads the person's message? Judge what the person says and how it "
+    "lands on Hiro: news, a joke, a worry, a request, a kind word."
+)
+REACTION_STRENGTH_QUESTION = "How strongly does the person's message move Hiro?"
+REACTION_ACTION_QUESTION = (
+    "Does the person's message call for an action on Hiro's face while it thinks? Choose none unless the moment truly "
+    "calls for one."
+)
+NO_ACTION = "none"
+NO_ACTION_MEANING = "no action: the usual case"
+
+
+def reaction_ask_for(words: str, *, person: str = "", hiro: str = "Hiro", feeling: bool = True,
+                     action: bool = True) -> Ask:
+    """The decision request for Hiro's reaction to the person's ``words``: the feeling and its strength (``feeling``),
+    and an action (``action``), each only when its switch is on. Pure."""
+    questions: list[Choice | Score] = []
+    if feeling:
+        questions += [Choice("feeling", REACTION_FEELING_QUESTION, FEELINGS),
+                      Score("strength", REACTION_STRENGTH_QUESTION, LEVELS)]
+    if action:
+        questions.append(Choice("action", REACTION_ACTION_QUESTION, {NO_ACTION: NO_ACTION_MEANING, **ACTIONS}))
+    return Ask(
+        turns=((DEVELOPER, REACTION_OBJECTIVE), (PERSON, words)),
+        questions=tuple(questions),
+        speakers={PERSON: person or "The person", HIRO: hiro or "Hiro"},
+    )
+
+
+def reaction_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
+    """The reaction a decision's answers give (its feeling and strength, and its action as ``{"name"}``: it plays
+    while Hiro thinks), and the reason when they give none. Pure."""
+    reaction: dict[str, Any] = {}
+    why = ""
+    if "feeling" in answers:
+        felt, why = expression_from(answers, min_probability)
+        if felt is not None:
+            reaction.update(felt)
+    acted = answers.get("action")
+    if acted is not None and not acted.refused and acted.choice in ACTIONS:
+        if float(acted.probabilities.get(acted.choice, 0.0)) >= min_probability:
+            reaction["action"] = {"name": acted.choice}
+            reaction["by"] = BY_MODEL
+    if not reaction:
+        return None, why or "the model named neither a feeling nor an action"
+    return reaction, ""
+
+
+async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, person: str = "", hiro: str = "Hiro",
+                        feeling: bool = True, action: bool = True) -> dict[str, Any] | None:
+    """Hiro's reaction to the person's ``words``, picked by the decision model with the feeling's profile and
+    limits (module notes); None when there is none to show. Never raises."""
+    settings = prefs.feelings
+    profile_id = settings.profile
+    profile = prefs.decision.profiles.get(profile_id) if profile_id else None
+    if profile is None:
+        log.warning("⚠️ Reaction: not picked — no decision profile is set for feelings")
+        return None
+    payer = profile_payer(prefs, "decision", profile_id, USE)
+    limit = float(settings.time_limit_s)
+    ask = reaction_ask_for(words, person=person, hiro=hiro, feeling=feeling, action=action)
+    step = story.step("feelings.react", area="FEELINGS", line=False, model=profile.model) if story.current() \
+        else nullcontext()
+    with step:
+        try:
+            decided = await asyncio.wait_for(decide(workspace_path, profile.model, payer, ask, timeout_s=limit),
+                                             timeout=limit)
+        except TimeoutError:
+            log.warning(f"⏱️ Reaction: not picked — no answer within {limit:g} s", model=profile.model, limit_s=limit)
+            return None
+        except GateLimitReached as exc:
+            log.warning(f"⚠️ Reaction: not picked — {exc}", model=profile.model)
+            return None
+        except DecisionError:
+            return None  # decide() logged why, once
+        reaction, why = reaction_from(decided.answers, float(settings.min_probability))
+    if reaction is None:
+        log.info(f"Reaction: none shown — {why}", model=profile.model, elapsed_ms=decided.elapsed_ms)
+        return None
+    log.info(f"😮 Reaction picked — {reaction.get('feeling', 'no feeling')}"
+             f"{' with ' + reaction['action']['name'] if reaction.get('action') else ''}",
+             model=profile.model, elapsed_ms=decided.elapsed_ms, tokens_in=decided.tokens_in)
+    return reaction
 
 
 def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hiro") -> Ask:
@@ -127,4 +220,5 @@ async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers:
     return expression
 
 
-__all__ = ["LEVELS", "USE", "ask_for", "expression_from", "pick_feeling"]
+__all__ = ["LEVELS", "NO_ACTION", "USE", "ask_for", "expression_from", "pick_feeling", "pick_reaction",
+           "reaction_ask_for", "reaction_from"]

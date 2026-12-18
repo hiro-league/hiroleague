@@ -10,6 +10,10 @@
 // - A new reply with no voice: the face says it at a speaking pace.
 // - Any clip of Hiro's played (from the chat, or by the face): the face says that clip's message, timed to the clip,
 //   and stops when the clip stops. A clip of a person's own never makes Hiro speak.
+//
+// Phase 10: Hiro first reacts to the person's message. The reaction lands on their message while Hiro thinks: the face
+// moves into it, plays its action, and fades slowly toward the calm rest. The reply's own feeling takes over when the
+// reply's words arrive, not its voice; a reply that carries none leaves the reaction fading.
 import { fromStore, get } from 'svelte/store';
 import { untrack } from 'svelte';
 import {
@@ -29,8 +33,10 @@ import {
 import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
 import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
 import { ACTIONS } from '$lib/features/hiro-face/body/actions.js';
+import { FEELINGS } from '$lib/features/hiro-face/body/feelings.js';
 import {
   faceDoing,
+  feelingIn,
   feelingOf,
   actionOf,
   stripSignOf,
@@ -47,6 +53,8 @@ const NO_WORDS_MS = 1_800;
 /** A feeling holds at least this long, and a moment past the reply's last subtitle. */
 const HOLD_SECONDS = 8;
 const HOLD_PAST_SECONDS = 2;
+/** A reaction holds this long while Hiro thinks, then fades slowly toward the calm rest. */
+const REACTION_HOLD_SECONDS = 3;
 /** The words' sounds come from the core; past this wait, the words are timed evenly instead. */
 const SOUNDS_WAIT_MS = 1_500;
 /** A voice being made that hasn't landed by then isn't coming: the words are said without it. */
@@ -125,6 +133,17 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   // Played when the words being said end: an action that comes after them.
   let afterWords: (() => void) | null = null;
   let actionTimer: ReturnType<typeof setTimeout> | undefined;
+  // The person's message whose reaction the face showed (or that was there when the chat opened), and whether the
+  // reply to it hasn't arrived yet.
+  let reactedId: string | null = null;
+  let reacting = false;
+  // A new reply that followed a reaction and carries no feeling of its own: saying it leaves the reaction fading.
+  let quietReply: string | null = null;
+
+  /** The feeling to show while a message of Hiro's is said: its own; else at rest, unless it follows a reaction. */
+  function feelingToShow(message: ChatHistoryMessage): FaceFeeling | null {
+    return feelingIn(message.metadata, FEELINGS) ?? (message.id === quietReply ? null : feelingOf(undefined, FEELINGS));
+  }
 
   /** The new reply's action, taken once, when it plays at this point (`when`). */
   function takeAction(message: ChatHistoryMessage, when: FaceAction['when']): FaceAction | null {
@@ -142,7 +161,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     stop();
     reading = true;
     const seconds = out.act(h, false);
-    out.feeling(feelingOf(message.metadata), HOLD_SECONDS + seconds);
+    const felt = feelingToShow(message);
+    if (felt) out.feeling(felt, HOLD_SECONDS + seconds);
     actionTimer = setTimeout(() => {
       if (mine === saying) go();
     }, seconds * 1000);
@@ -195,7 +215,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     const after = takeAction(message, 'after');
     // An action after the words holds the feeling a little longer, as it plays over it.
     const extra = after ? 3 : 0;
-    out.feeling(feelingOf(message.metadata), Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS + extra));
+    const felt = feelingToShow(message);
+    if (felt) out.feeling(felt, Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS + extra));
     const sign = stripSignOf(message.metadata, STRIP_SIGNS);
     if (sign) out.strip(sign);
     if (during) out.act(during, true);
@@ -260,6 +281,11 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     stopWaitingForVoice();
     const h = actionOf(message.metadata, ACTIONS);
     pending = h ? { id: message.id, h } : null;
+    // The reply's own feeling rises as its words arrive, even while its voice is still being made (phase 10)
+    const felt = feelingIn(message.metadata, FEELINGS);
+    if (felt) out.feeling(felt, HOLD_SECONDS);
+    quietReply = reacting && !felt ? message.id : null;
+    reacting = false;
     if (historyMessageFirstAudio(message)) return void playVoiceOf(message);
     if (ctrl.agentVoiceGeneratingMessageId === message.id) {
       saying++;
@@ -310,11 +336,29 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
       if (!primed) {
         primed = true;
         lastReplyId = newest?.id ?? null;
+        // A reaction already there when the chat opens isn't shown
+        reactedId = ctrl.messages.at(-1)?.id ?? null;
+        reacting = false;
         return;
       }
       if (!newest || newest.id === lastReplyId) return;
       lastReplyId = newest.id;
       newReply(newest);
+    });
+  });
+
+  // Hiro's reaction to the person's newest message, while it thinks (phase 10): only while no reply has come after it.
+  $effect(() => {
+    const last = ctrl.messages.at(-1);
+    const reaction = last?.sender_type === 'user' ? last.metadata?.reaction : undefined;
+    untrack(() => {
+      if (!primed || !last || !reaction || last.id === reactedId) return;
+      reactedId = last.id;
+      reacting = true;
+      const felt = feelingIn(last.metadata, FEELINGS, 'reaction');
+      if (felt) out.feeling(felt, REACTION_HOLD_SECONDS);
+      const h = actionOf(last.metadata, ACTIONS, 'reaction');
+      if (h) out.act(h, false);
     });
   });
 

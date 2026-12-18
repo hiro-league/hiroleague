@@ -246,6 +246,10 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "time_limit_s": 3.0,
     "min_probability": 0.2,
     "strip_every": 4,
-    "action_every": 6
+    "action_every": 6,
+    "react_feeling": true,
+    "react_action": true,
+    "reply_feeling": true,
+    "reply_action": true
   }
 } as WorkspacePreferences;

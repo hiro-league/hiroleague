@@ -41,10 +41,24 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         { kind: 'number', path: 'feelings.strip_every' },
         // How rare an action on the face is (laughing): the mind names it; code keeps it to one message in this many
         { kind: 'number', path: 'feelings.action_every' },
+        // Phase 10, an experiment: the reaction to the person's message and the reply's own feeling, each with its
+        // action, switched on or off here and from the chat page's face
+        {
+          kind: 'grid',
+          cols: 2,
+          fields: [
+            { kind: 'toggle', path: 'feelings.react_feeling' },
+            { kind: 'toggle', path: 'feelings.react_action' },
+            { kind: 'toggle', path: 'feelings.reply_feeling' },
+            { kind: 'toggle', path: 'feelings.reply_action' }
+          ]
+        },
         {
           kind: 'gated',
-          disabledWhen: (d) => d.feelings.way !== 'model',
-          banner: 'Used when a decision model picks the feeling.',
+          // The reaction always asks the decision model, whichever way picks the reply's feeling
+          disabledWhen: (d) =>
+            d.feelings.way !== 'model' && !d.feelings.react_feeling && !d.feelings.react_action,
+          banner: 'Used when a decision model picks the feeling, and for the reaction.',
           fields: [
             {
               kind: 'grid',

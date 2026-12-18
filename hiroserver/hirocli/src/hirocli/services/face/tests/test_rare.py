@@ -3,7 +3,7 @@ at most one message in its ``every``; an action that stays brings its own sign."
 
 from __future__ import annotations
 
-from hirocli.services.face.rare import ACTION_HAS_ONE, LATELY, kept_rare, shows
+from hirocli.services.face.rare import ACTION_HAS_ONE, LATELY, action_rows, kept_rare, shows
 
 SIGN = {"feeling": "happy", "strength": 1.0, "by": "mind", "strip": "yes"}
 LAUGH = {"feeling": "amused", "strength": 1.0, "by": "mind", "action": {"name": "laughing", "when": "before"}}
@@ -49,3 +49,27 @@ def test_both_too_soon_both_go() -> None:
     expression = {**LAUGH, "strip": "haha"}
     assert kept_rare(expression, [SIGN, LAUGH], EVERY) == [("action", LATELY), ("strip", LATELY)]
     assert set(expression) == {"feeling", "strength", "by"}
+
+
+# Actions counted with the reactions (phase 10): one count for both sides, the reaction first
+
+REACTED = {"feeling": "amused", "strength": 1.0, "by": "model", "action": {"name": "laughing"}}
+
+
+def test_a_reply_whose_reaction_laughed_doesnt_laugh_again() -> None:
+    expression = dict(LAUGH)
+    assert kept_rare(expression, [], EVERY, acted=[REACTED]) == [("action", LATELY)]
+    assert "action" not in expression
+
+
+def test_a_laugh_in_the_last_exchanges_either_side_keeps_this_one_out() -> None:
+    for acted in ([None, None, REACTED], [None, LAUGH]):
+        expression = dict(LAUGH)
+        kept_rare(expression, [], EVERY, acted=acted)
+        assert "action" not in expression
+
+
+def test_a_laugh_older_than_the_window_lets_this_one_show() -> None:
+    expression = dict(LAUGH)
+    assert kept_rare(expression, [], EVERY, acted=[None] * action_rows(6) + [REACTED]) == []
+    assert action_rows(6) == 11  # the reply's own reaction, then five exchanges

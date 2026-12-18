@@ -74,6 +74,28 @@ class FeelingsPreferences(BaseModel):
         description="An action Hiro names for its face (laughing) plays only when none of the chat's last messages "
                     "before it had one: 6 is at most one message in six, never two in a row.",
     )
+    # The four switches of the reaction and the reply (Michel, Dec 18, 2026): an experiment tried in day-to-day use
+    # in every combination, set from the chat page's face card; removed once decided. Off skips the pick and its cost
+    react_feeling: bool = Field(
+        default=True,
+        title="Reaction: feeling",
+        description="Hiro's face reacts to the person's message while it thinks of its answer.",
+    )
+    react_action: bool = Field(
+        default=True,
+        title="Reaction: action",
+        description="The reaction may bring an action on the face (laughing) while Hiro thinks.",
+    )
+    reply_feeling: bool = Field(
+        default=True,
+        title="Reply: feeling",
+        description="Hiro's reply carries its own feeling, and the strip's sign.",
+    )
+    reply_action: bool = Field(
+        default=True,
+        title="Reply: action",
+        description="Hiro's reply may bring an action on the face.",
+    )
 
 
 __all__ = ["FeelingWay", "FeelingsPreferences", "WAY_MIND", "WAY_MODEL"]

@@ -50,7 +50,7 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from ..domain import reply_delivery
-from ..domain.expression import EXPRESSION_KEY
+from ..domain.expression import EXPRESSION_KEY, switched
 from ..domain.said import (
     APP,
     APP_MESSAGE,
@@ -237,6 +237,10 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     felt = worded_feeling if out.worded else saying.expression
     if felt is None and out.words and (out.worded or saying.by_character) and _carries_feeling(kind):
         felt = await _picked(ctx, saying, kind, where, out.words)
+    if felt:
+        # The owner's switches, an experiment (Hiro Row 1 - Body, phase 10): the reply's feeling and its action
+        switches = _prefs(ctx).feelings
+        felt = switched(dict(felt), feeling=bool(switches.reply_feeling), action=bool(switches.reply_action))
     out.expression = dict(felt) if felt else None
     if out.expression and (out.expression.get("strip") or out.expression.get("action")):
         await _kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id, saying.sending_id)
@@ -313,24 +317,52 @@ def _expressions_before(workspace_path: Path, conversation_id: int, most: int) -
     return found
 
 
+def acted_before(workspace_path: Path, conversation_id: int, most: int) -> list[dict[str, Any] | None]:
+    """The chat's last ``most`` rows of both sides, newest first, each as what can carry an action: a message of
+    Hiro's its expression, a person's message the reaction it got (blocking)."""
+    from ..domain.data_store import data_db_path, ensure_data_db
+    from ..domain.expression import REACTION_KEY, expression_in
+
+    if most <= 0:
+        return []
+    ensure_data_db(workspace_path)
+    with opened(str(data_db_path(workspace_path))) as conn:
+        rows = conn.execute(
+            "SELECT sender_type, metadata FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT ?",
+            (conversation_id, most),
+        ).fetchall()
+    found: list[dict[str, Any] | None] = []
+    for sender_type, metadata in rows:
+        try:
+            found.append(expression_in(json.loads(metadata or "{}"),
+                                       *(() if sender_type == "agent" else (REACTION_KEY,))))
+        except ValueError:  # a row whose metadata isn't JSON carries nothing
+            found.append(None)
+    return found
+
+
 async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
                      sending_id: str) -> None:
     """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
     few messages, and the sign when the action stays (it brings its own). Never raises: the message goes either way,
     its feeling kept."""
-    from ..services.face.rare import ACTION_HAS_ONE, RARE, kept_rare
+    from ..services.face.rare import ACTION_HAS_ONE, RARE, action_rows, kept_rare
 
     feelings = _prefs(ctx).feelings
     every = {"strip": int(feelings.strip_every), "action": int(feelings.action_every)}
     try:
         before = [] if conversation_id is None else await asyncio.to_thread(
             _expressions_before, Path(ctx.workspace_path), conversation_id, max(every.values()) - 1)
+        # Actions are counted with the reactions to the person's messages: one count for both (phase 10)
+        acted = [] if conversation_id is None else await asyncio.to_thread(
+            acted_before, Path(ctx.workspace_path), conversation_id, action_rows(every["action"]))
     except Exception:  # a failed read leaves both out, as the rarer choice; logged
         log.error("❌ Speak: the chat's last expressions couldn't be read — the strip's sign and the action are left "
                   "out", sending_id=sending_id, exc_info=True)
         before = [dict.fromkeys(RARE, "unknown")]
+        acted = before
     shown = {"strip": expression.get("strip"), "action": (expression.get("action") or {}).get("name")}
-    for key, why in kept_rare(expression, before, every):
+    for key, why in kept_rare(expression, before, every, acted):
         part = "the strip's sign" if key == "strip" else "the action"
         reason = "the action brings its own" if why == ACTION_HAS_ONE else \
             f"one went with the chat's last {every[key] - 1} messages"
@@ -350,7 +382,7 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
 
     try:
         prefs = _prefs(ctx)
-        if prefs.feelings.way != WAY_MODEL or ctx.agent_manager is None:
+        if prefs.feelings.way != WAY_MODEL or not prefs.feelings.reply_feeling or ctx.agent_manager is None:
             return None
         character = await asyncio.to_thread(ctx.agent_manager.character_of, where.conversation_id)
         if not character.emotions_enabled:

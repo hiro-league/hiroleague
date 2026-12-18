@@ -152,6 +152,9 @@ class GraphState(TypedDict, total=False):
     # Whether the character's feelings are on (Hiro Row 1 - Body): its last answer then gives a feeling beside its
     # words (a reply's "Output format", a wake's decision), kept with the message
     feelings: bool
+    # Whether Hiro reacts to the person's message while it thinks (Hiro Row 1 - Body, phase 10): the character's
+    # feelings on, and one of the reaction's switches (nodes/reaction.py)
+    reacts: bool
 
     # --- Fan-out scratch (reducer-merged) ---
     audio_items: list[AudioItem]

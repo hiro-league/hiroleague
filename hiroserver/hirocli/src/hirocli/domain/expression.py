@@ -20,6 +20,9 @@ from pydantic import BaseModel, Field
 
 # The key a message's metadata keeps its expression under
 EXPRESSION_KEY = "expression"
+# The key a person's message keeps Hiro's reaction to it under: how Hiro feels on reading it, picked while Hiro thinks
+# of its answer (``runtime/agent_graph/nodes/reaction.py``). The reply keeps its own feeling, under EXPRESSION_KEY
+REACTION_KEY = "reaction"
 
 # Who picked it: the mind, while it wrote the words, or a decision model, from the finished words (phase 5,
 # ``services/feelings/picker.py``; the owner's choice is ``prefs.feelings.way``)
@@ -197,17 +200,38 @@ def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, stri
     return kept
 
 
-def expression_in(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """A kept message's expression, read back from its metadata; None for a message with none. Pure."""
-    value = (metadata or {}).get(EXPRESSION_KEY)
+def expression_in(metadata: Mapping[str, Any] | None, key: str = EXPRESSION_KEY) -> dict[str, Any] | None:
+    """A kept message's expression (or, with ``key`` :data:`REACTION_KEY`, the reaction a person's message carries),
+    read back from its metadata; None for a message with none. One whose feeling was switched off keeps its action
+    alone (:func:`switched`). Pure."""
+    value = (metadata or {}).get(key)
     if not isinstance(value, Mapping):
         return None
     action = value.get("action")
     name, when = (action.get("name"), action.get("when")) if isinstance(action, Mapping) else (None, None)
-    return expression_of(value.get("feeling"), value.get("strength"), by=str(value.get("by") or BY_MIND),
-                         strip=value.get("strip"), action=name, action_when=when)
+    by = str(value.get("by") or BY_MIND)
+    if value.get("feeling") is None:
+        acted = expression_of(NEUTRAL, by=by, action=name, action_when=when)
+        return switched(acted, feeling=False, action=True)
+    return expression_of(value.get("feeling"), value.get("strength"), by=by, strip=value.get("strip"), action=name,
+                         action_when=when)
+
+
+def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) -> dict[str, Any] | None:
+    """``expression`` with what the owner's switches leave out (``prefs.feelings``, an experiment): with the feeling
+    off, its feeling, strength and strip's sign go and its action stays alone; with the action off, the action goes.
+    None when nothing is left. Pure."""
+    if expression is None:
+        return None
+    kept = dict(expression)
+    if not feeling:
+        for part in ("feeling", "strength", "strip", "probability"):
+            kept.pop(part, None)
+    if not action:
+        kept.pop("action", None)
+    return kept if kept.get("feeling") or kept.get("action") else None
 
 
 __all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "BY_MIND", "BY_MODEL", "EXPRESSION_KEY",
-           "FEELINGS", "FEELING_WORDS", "NEUTRAL", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
-           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply"]
+           "FEELINGS", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
+           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply", "switched"]

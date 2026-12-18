@@ -28,6 +28,8 @@ GRAPH_TTS_COMPLETED = "graph.tts.completed"
 GRAPH_RUN_COMPLETED = "graph.run.completed"
 GRAPH_RUN_FAILED = "graph.run.failed"
 GRAPH_ERROR = "graph.error"
+# Hiro's reaction to the person's message, picked while it thinks (Hiro Row 1 - Body, phase 10; nodes/reaction.py)
+GRAPH_REACTION_COMPLETED = "graph.reaction.completed"
 
 
 # ---------------------------------------------------------------------------

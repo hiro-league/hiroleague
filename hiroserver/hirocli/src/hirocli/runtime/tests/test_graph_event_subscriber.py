@@ -381,3 +381,34 @@ async def test_graph_run_failed_sets_friendly_error_metadata(tmp_path) -> None:
         "node": "finalize",
     }
     assert isinstance(agent["elapsed_ms"], int)
+
+
+@pytest.mark.asyncio
+async def test_the_reaction_is_written_on_the_persons_message_and_sent_nowhere(tmp_path) -> None:
+    # Hiro Row 1 - Body, phase 10: the chat page reads it from the row at its next poll; no frame carries it
+    from hirocli.domain.expression import REACTION_KEY
+    from hirocli.runtime.agent_graph import GRAPH_REACTION_COMPLETED
+
+    ensure_data_db(tmp_path)
+    channel = create_channel(tmp_path, name="reacting", character_id="hiro", user_id=1)
+    emitted: list[UnifiedMessage] = []
+
+    async def emit(msg: UnifiedMessage) -> None:
+        emitted.append(msg)
+
+    inbound = UnifiedMessage(
+        routing=MessageRouting(id="user-msg-react", channel="devices", direction="inbound", sender_id="admin",
+                               metadata={CHAT_CHANNEL_ID_METADATA_KEY: f"server-{channel.id}"}),
+        content=[ContentItem(content_type="text", body="My cat died this morning.")],
+    )
+    sub = GraphEventSubscriber(ctx=_Ctx(workspace_path=tmp_path, device_names=_DeviceNames()),  # type: ignore[arg-type]
+                               emit_outbound=emit)
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
+    reaction = {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
+    await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED,
+                       {"inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "reaction": reaction})
+
+    history = await list_message_history(tmp_path, channel.id, limit=None)
+    by_id = {str(row["id"]): row for row in history}
+    assert by_id["user-msg-react"]["metadata"][REACTION_KEY] == reaction
+    assert emitted == []

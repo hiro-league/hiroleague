@@ -16,6 +16,7 @@ The reply's flow is:
                        │      → memory_out ─┬─ tts? → finalize → END
                        │                    └─ memory_ingest → END
                        └── media_failed → tts? → finalize → END
+           gather → react → END   (Hiro's reaction to the person's words, beside the turn)
 
 ``memory_out`` finalizes the reply text/id and emits ``reply.completed``; from it two
 independent branches fan out and run in parallel — the reply path (``tts? → finalize``)
@@ -69,6 +70,7 @@ from .nodes.knowledge import KnowledgeFanoutNodes
 from .nodes.llm import ANSWERED, LLMNodes
 from .nodes.media import MediaNodes
 from .nodes.memory import MemoryNodes
+from .nodes.reaction import ReactionNodes
 from .nodes.tts import TTSNodes
 from .services import AgentServices
 from .state import GraphState
@@ -111,9 +113,10 @@ class ChatAgentGraph:
         knowledge = KnowledgeFanoutNodes(self.services)
         llm = LLMNodes(self.services, config)
         tts = TTSNodes(self.services)
+        reaction = ReactionNodes(self.services)
         b = StateGraph(GraphState)
 
-        for group in (media, context, memory, knowledge, llm, tts):
+        for group in (media, context, memory, knowledge, llm, tts, reaction):
             _mount(b, group)
 
         # Feature gates come from the owning node group via ``is_active`` — single source
@@ -125,6 +128,10 @@ class ChatAgentGraph:
         b.add_edge("stt", "gather")
         b.add_edge("vision", "gather")
         b.add_conditional_edges("gather", media.input_gate, ["trim_history", "media_failed"])
+        # Hiro's reaction to the person's words, on a branch of its own beside the turn (Hiro Row 1 - Body): it ends
+        # at END, as memory_ingest does, so the reply never waits for it
+        b.add_edge("gather", "react")
+        b.add_edge("react", END)
         if knowledge_on:
             b.add_conditional_edges(
                 "trim_history",

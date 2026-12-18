@@ -114,3 +114,49 @@ def test_no_decision_profile_gives_no_feeling_and_says_so(tmp_path: Path, caplog
     prefs = WorkspacePreferences.model_validate({"feelings": {"way": "model"}})
     assert asyncio.run(pick_feeling(tmp_path, prefs, "Well done!")) is None
     assert any("no decision profile is set" in r.getMessage() for r in caplog.records)
+
+
+# The reaction (phase 10): how Hiro feels on reading the person's message, before it answers
+
+
+def test_the_reaction_reads_the_persons_message_alone_with_the_feelings_and_the_actions() -> None:
+    ask = picker.reaction_ask_for("My cat died this morning.", person="Joe")
+    assert [who for who, _ in ask.turns][1:] == [PERSON]
+    assert "hasn't answered yet" in ask.turns[0][1]
+    feeling, _strength, action = ask.questions
+    assert isinstance(feeling, Choice) and dict(feeling.options) == FEELINGS
+    assert isinstance(action, Choice) and list(action.options) == [picker.NO_ACTION, "laughing"]
+
+
+def test_a_reaction_switch_off_leaves_its_question_out() -> None:
+    assert [q.name for q in picker.reaction_ask_for("Hi", action=False).questions] == ["feeling", "strength"]
+    assert [q.name for q in picker.reaction_ask_for("Hi", feeling=False).questions] == ["action"]
+
+
+def test_a_reaction_is_its_feeling_and_an_action_that_plays_while_hiro_thinks() -> None:
+    answers = {**_answers("amused", 0.7, 4.0),
+               "action": Answer("action", choice="laughing", probabilities={"laughing": 0.6})}
+    reaction, why = picker.reaction_from(answers, 0.2)
+    assert reaction == {"feeling": "amused", "strength": 1.0, "by": "model", "probability": 0.7,
+                        "action": {"name": "laughing"}} and why == ""
+
+
+def test_no_action_or_an_unsure_one_leaves_the_reaction_its_feeling_only() -> None:
+    for acted in (Answer("action", choice="none", probabilities={"none": 0.9}),
+                  Answer("action", choice="laughing", probabilities={"laughing": 0.1})):
+        reaction, _ = picker.reaction_from({**_answers("surprised", 0.5), "action": acted}, 0.2)
+        assert reaction is not None and "action" not in reaction
+
+
+def test_a_reaction_with_neither_a_feeling_nor_an_action_is_none() -> None:
+    reaction, why = picker.reaction_from({"action": Answer("action", choice="none", probabilities={"none": 1.0})},
+                                         0.2)
+    assert reaction is None and "neither" in why
+
+
+def test_a_late_reaction_gives_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                    caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(picker, "decide", _decide("slow"))
+    caplog.set_level(logging.INFO, logger="FEELINGS")
+    assert asyncio.run(picker.pick_reaction(tmp_path, _prefs(time_limit_s=0.5), "Guess what!")) is None
+    assert any("Reaction: not picked" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)

@@ -14,7 +14,8 @@
     "knowledge_retrieve",
     "call_model",
     "tts",
-    "finalize"
+    "finalize",
+    "react"
   ],
   "retry_policies": {
     "stt": {
@@ -66,6 +67,11 @@
       "source": "gather",
       "target": "media_failed",
       "conditional": true
+    },
+    {
+      "source": "gather",
+      "target": "react",
+      "conditional": false
     },
     {
       "source": "gather",
@@ -125,6 +131,11 @@
     {
       "source": "memory_recall",
       "target": "context_build",
+      "conditional": false
+    },
+    {
+      "source": "react",
+      "target": "__end__",
       "conditional": false
     },
     {

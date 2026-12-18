@@ -13,6 +13,7 @@ from hirocli.domain.expression import (
     ACTION_WORDS,
     ACTIONS,
     EXPRESSION_KEY,
+    REACTION_KEY,
     FEELING_WORDS,
     FEELINGS,
     STRIP_SIGNS,
@@ -22,6 +23,7 @@ from hirocli.domain.expression import (
     expression_in,
     expression_of,
     read_reply,
+    switched,
 )
 
 
@@ -162,3 +164,24 @@ def test_a_reply_in_its_form_reads_its_action_and_a_kept_one_reads_back() -> Non
     assert words == "Ha! Outstanding in his field."
     assert expression["action"] == {"name": "laughing", "when": "before"}
     assert expression_in({EXPRESSION_KEY: expression}) == expression
+
+
+# Phase 10: the reaction on a person's message, and the owner's switches
+
+
+def test_a_reaction_reads_back_from_its_own_key() -> None:
+    reaction = {"feeling": "surprised", "strength": 0.75, "by": "model"}
+    assert expression_in({REACTION_KEY: reaction}, REACTION_KEY) == reaction
+    assert expression_in({REACTION_KEY: reaction}) is None  # the reply's key is another
+
+
+def test_the_switches_leave_out_the_feeling_or_the_action() -> None:
+    laugh = {"feeling": "amused", "strength": 1.0, "by": "mind", "strip": "haha",
+             "action": {"name": "laughing", "when": "during"}}
+    assert switched(laugh, feeling=True, action=False) == {"feeling": "amused", "strength": 1.0, "by": "mind",
+                                                           "strip": "haha"}
+    acted = switched(laugh, feeling=False, action=True)
+    assert acted == {"by": "mind", "action": {"name": "laughing", "when": "during"}}
+    assert expression_in({EXPRESSION_KEY: acted}) == acted  # an action alone reads back
+    assert switched(laugh, feeling=False, action=False) is None
+    assert switched({"feeling": "happy", "strength": 1.0, "by": "mind"}, feeling=False, action=True) is None

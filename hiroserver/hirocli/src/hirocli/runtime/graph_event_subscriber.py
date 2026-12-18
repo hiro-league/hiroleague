@@ -53,6 +53,7 @@ from .agent_graph import (
     GRAPH_LLM_USAGE,
     GRAPH_MEMORY_RETRIEVED,
     GRAPH_MEMORY_STORED,
+    GRAPH_REACTION_COMPLETED,
     GRAPH_REPLY_COMPLETED,
     GRAPH_RUN_COMPLETED,
     GRAPH_RUN_FAILED,
@@ -61,7 +62,7 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
-from ..domain.expression import EXPRESSION_KEY
+from ..domain.expression import EXPRESSION_KEY, REACTION_KEY
 from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
@@ -142,6 +143,7 @@ class GraphEventSubscriber:
             GRAPH_TOOL_COMPLETED: [self._persist_tool_completed],
             GRAPH_VISION_COMPLETED: [self._persist_picture],
             GRAPH_REPLY_COMPLETED: [self._say_reply],
+            GRAPH_REACTION_COMPLETED: [self._keep_reaction],
             GRAPH_TTS_COMPLETED: [self._emit_voiced],
             GRAPH_RUN_COMPLETED: [self._persist_run_completed],
             GRAPH_RUN_FAILED: [self._persist_run_failed],
@@ -574,6 +576,24 @@ class GraphEventSubscriber:
         except Exception:
             log.error("❌ A picture's description not kept on its message — the next turns won't see it",
                       msg_id=inbound_id, exc_info=True)
+
+    async def _keep_reaction(
+        self,
+        inbound: UnifiedMessage,
+        payload: dict[str, Any],
+        emit: EmitOutbound,
+    ) -> None:
+        """Write Hiro's reaction on the person's message, under its own key (Hiro Row 1 - Body, phase 10): the chat
+        page reads it at its next poll, while Hiro still thinks. No frame carries it. A message whose save failed has
+        no row, and its reaction is dropped."""
+        reaction = payload.get("reaction")
+        run = self._run_state.get(str(payload.get("inbound_id") or inbound.routing.id), {})
+        msg_pk = run.get("inbound_msg_pk")
+        if not isinstance(reaction, dict) or not isinstance(msg_pk, int):
+            return
+        from ..domain.message_store import patch_message_metadata
+
+        await patch_message_metadata(self._ctx.workspace_path, msg_pk, {REACTION_KEY: reaction})
 
     async def _say_reply(
         self,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, feelingOf, actionOf, stripSignOf, stripText, type PageState } from './face-doing';
+import { faceDoing, feelingIn, feelingOf, actionOf, stripSignOf, stripText, type PageState } from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -36,28 +36,35 @@ describe('stripText', () => {
 });
 
 describe('feelingOf', () => {
+  const KNOWN = ['neutral', 'happy', 'concerned', 'heartbroken'];
   it('reads the feeling and its strength the message carries', () => {
-    expect(feelingOf({ expression: { feeling: 'happy', strength: 0.7, by: 'mind' } })).toEqual({
+    expect(feelingOf({ expression: { feeling: 'happy', strength: 0.7, by: 'mind' } }, KNOWN)).toEqual({
       name: 'happy',
       strength: 0.7
     });
-    expect(feelingOf({ expression: { feeling: 'concerned', strength: 0.3 } })).toEqual({
+    expect(feelingOf({ expression: { feeling: 'concerned', strength: 0.3 } }, KNOWN)).toEqual({
       name: 'concerned',
       strength: 0.3
     });
   });
   it('is at rest for a message with no feeling', () => {
-    expect(feelingOf(undefined)).toEqual({ name: 'neutral', strength: 1 });
-    expect(feelingOf({ said: { kind: 'reply' } })).toEqual({ name: 'neutral', strength: 1 });
-    expect(feelingOf({ expression: 'happy' })).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf(undefined, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ said: { kind: 'reply' } }, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ expression: 'happy' }, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
+  });
+  it('shows any feeling the body has, beyond the first few', () => {
+    expect(feelingOf({ expression: { feeling: 'heartbroken', strength: 0.6 } }, KNOWN)).toEqual({
+      name: 'heartbroken',
+      strength: 0.6
+    });
   });
   it('falls back to neutral for a feeling the body has no pose for', () => {
-    expect(feelingOf({ expression: { feeling: 'angry', strength: 0.9 } })).toEqual({ name: 'neutral', strength: 1 });
+    expect(feelingOf({ expression: { feeling: 'angry', strength: 0.9 } }, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
   });
   it('takes full strength when none is given, and keeps it inside 0 to 1', () => {
-    expect(feelingOf({ expression: { feeling: 'happy' } }).strength).toBe(1);
-    expect(feelingOf({ expression: { feeling: 'happy', strength: 4 } }).strength).toBe(1);
-    expect(feelingOf({ expression: { feeling: 'happy', strength: -1 } }).strength).toBe(0);
+    expect(feelingOf({ expression: { feeling: 'happy' } }, KNOWN).strength).toBe(1);
+    expect(feelingOf({ expression: { feeling: 'happy', strength: 4 } }, KNOWN).strength).toBe(1);
+    expect(feelingOf({ expression: { feeling: 'happy', strength: -1 } }, KNOWN).strength).toBe(0);
   });
 });
 
@@ -96,5 +103,22 @@ describe('actionOf', () => {
     expect(actionOf(undefined, known)).toBeNull();
     expect(actionOf({ expression: { feeling: 'happy' } }, known)).toBeNull();
     expect(actionOf({ expression: { action: { name: 'juggling' } } }, known)).toBeNull();
+  });
+});
+
+describe("a person's message's reaction (phase 10)", () => {
+  const KNOWN = ['neutral', 'happy', 'surprised'];
+  const reacted = { reaction: { feeling: 'surprised', strength: 0.5, by: 'model', action: { name: 'laughing' } } };
+
+  it('reads the reaction under its own key, its action before the words', () => {
+    expect(feelingIn(reacted, KNOWN, 'reaction')).toEqual({ name: 'surprised', strength: 0.5 });
+    expect(actionOf(reacted, ['laughing'], 'reaction')).toEqual({ name: 'laughing', when: 'before', strength: 0.5 });
+    expect(feelingIn(reacted, KNOWN)).toBeNull(); // the reply's key is another
+  });
+
+  it('a reply whose feeling was switched off carries none, so the face is left as it is', () => {
+    const acted = { expression: { by: 'mind', action: { name: 'laughing', when: 'during' } } };
+    expect(feelingIn(acted, KNOWN)).toBeNull();
+    expect(feelingOf(acted, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
   });
 });

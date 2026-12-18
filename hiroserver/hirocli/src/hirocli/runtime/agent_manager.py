@@ -748,6 +748,8 @@ class AgentManager:
             # The character's feelings on, and the mind names them: the reply's last answer gives one beside its words
             # (Row 1 - Body). With the decision model's way, the reply is plain words and the picker reads them
             "feelings": bool(ch.emotions_enabled) and self._mind_names_feelings(),
+            # The character's feelings on, and a reaction switch: Hiro reacts while it thinks (Row 1 - Body)
+            "reacts": bool(ch.emotions_enabled) and self._reacts(),
             "routing_metadata": dict(msg.routing.metadata or {}),
             "inbound_envelope": msg.model_dump(mode="json"),
             "transcripts": [],
@@ -1565,10 +1567,18 @@ class AgentManager:
 
     def _mind_names_feelings(self) -> bool:
         """Whether the mind names the feeling beside its words, the first way; else a decision model picks it from
-        the finished words (``prefs.feelings.way``, Hiro Row 1 - Body phase 5)."""
+        the finished words (``prefs.feelings.way``, Hiro Row 1 - Body phase 5). Not with both of the reply's switches
+        off (phase 10): its words then go plain, with nothing asked beside them."""
         from ..domain.preferences.models_feelings import WAY_MIND
 
-        return self._current_preferences().feelings.way == WAY_MIND
+        feelings = self._current_preferences().feelings
+        return feelings.way == WAY_MIND and bool(feelings.reply_feeling or feelings.reply_action)
+
+    def _reacts(self) -> bool:
+        """Whether one of the reaction's switches is on (``prefs.feelings.react_feeling``, ``react_action``; Hiro
+        Row 1 - Body phase 10)."""
+        feelings = self._current_preferences().feelings
+        return bool(feelings.react_feeling or feelings.react_action)
 
     async def _handle_providers_changed(self, event: DomainEvent) -> None:
         """Refresh credential metadata from disk, drop compiled graphs, rebuild STT; vision and memory take the

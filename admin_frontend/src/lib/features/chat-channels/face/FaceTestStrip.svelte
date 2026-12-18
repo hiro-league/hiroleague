@@ -9,7 +9,11 @@
   // A sign for the top strip can ride with the reply too (phase 6's mockup); each sign's look, movement and timing are
   // the expression editor's Top strip tab. So can an action (laughing, turning off), before, during or after the
   // reply's words; it brings its own strip sign. How each moves is the editor's Actions tab.
-  // Built from: the kit's Segmented, Checkbox, SliderField and MockupBadge, shadcn's Button.
+  // Every feeling of the body's can be picked (a list with a search box, 35 of them); only the first six have a test
+  // voice clip, so another feeling's reply comes without voice.
+  // Phase 10: a reaction can land on your message first (a feeling, an action, or both), about a second after you send,
+  // as the core writes it there while Hiro thinks; the reply then comes with its own feeling.
+  // Built from: the kit's PickSelect, Segmented, Checkbox, SliderField and MockupBadge, shadcn's Button.
   import { Send } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Checkbox } from '$kit/components/ui/checkbox/index.js';
@@ -17,7 +21,9 @@
   import Segmented from '$kit/ui/segmented.svelte';
   import SliderField from '$kit/ui/slider-field.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
-  import type { FaceFeeling, StripSign } from './face-doing';
+  import type { StripSign } from './face-doing';
+  import PickSelect from '$kit/ui/pick-select.svelte';
+  import { FAMILY, FEELINGS } from '$lib/features/hiro-face/body/feelings.js';
   import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
   import { ACTIONS } from '$lib/features/hiro-face/body/actions.js';
   import type { FaceAction } from './face-doing';
@@ -26,14 +32,11 @@
   type Props = { ctrl: ChatChannelsPageController };
   let { ctrl }: Props = $props();
 
-  const FEELINGS: { value: FaceFeeling['name']; label: string }[] = [
-    { value: 'neutral', label: 'Neutral' },
-    { value: 'happy', label: 'Happy' },
-    { value: 'concerned', label: 'Concerned' },
-    { value: 'surprised', label: 'Surprised' },
-    { value: 'sad', label: 'Sad' },
-    { value: 'curious', label: 'Curious' }
-  ];
+  // Every feeling Hiro's body has, a new one from the expression editor included, with its family.
+  const FEELING_CHOICES = FEELINGS.map((name: string) => ({
+    value: name,
+    label: `${name.charAt(0).toUpperCase() + name.slice(1)}${FAMILY[name] ? ` (${FAMILY[name]})` : ''}`
+  }));
   // Every sign Hiro's body has, its new ones from the expression editor included.
   const SIGNS: { value: StripSign | 'none'; label: string }[] = [
     { value: 'none', label: 'None' },
@@ -49,6 +52,8 @@
     { value: 'during', label: 'During' },
     { value: 'after', label: 'After' }
   ];
+  // Hiro's reaction to your message: none, or any feeling of the body's.
+  const REACTION_CHOICES = [{ value: 'none', label: 'No reaction' }, ...FEELING_CHOICES];
   const STRENGTHS = [
     { value: 0.25, label: '25%' },
     { value: 0.5, label: '50%' },
@@ -69,8 +74,22 @@
     Test replies (no AI)
   </label>
   {#if faceTest.on}
+    <PickSelect
+      class="h-7 w-40 text-xs"
+      options={REACTION_CHOICES}
+      value={faceTest.reaction}
+      onchange={(v) => (faceTest.reaction = v)}
+      label="Reaction"
+    />
     <Segmented
-      options={FEELINGS}
+      options={ACTION_CHIPS}
+      value={faceTest.reactionAction}
+      onchange={(v) => (faceTest.reactionAction = v)}
+      label="Reaction's action"
+    />
+    <PickSelect
+      class="h-7 w-48 text-xs"
+      options={FEELING_CHOICES}
       value={faceTest.feeling}
       onchange={(v) => (faceTest.feeling = v)}
       label="Feeling"

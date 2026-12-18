@@ -1343,6 +1343,38 @@
     "min": 1,
     "max": 50
   },
+  "feelings.react_feeling": {
+    "path": "feelings.react_feeling",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Reaction: feeling",
+    "description": "Hiro's face reacts to the person's message while it thinks of its answer."
+  },
+  "feelings.react_action": {
+    "path": "feelings.react_action",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Reaction: action",
+    "description": "The reaction may bring an action on the face (laughing) while Hiro thinks."
+  },
+  "feelings.reply_feeling": {
+    "path": "feelings.reply_feeling",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Reply: feeling",
+    "description": "Hiro's reply carries its own feeling, and the strip's sign."
+  },
+  "feelings.reply_action": {
+    "path": "feelings.reply_action",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Reply: action",
+    "description": "Hiro's reply may bring an action on the face."
+  },
   "knowledge.embedder_profile_locked": {
     "path": "knowledge.embedder_profile_locked",
     "type": "boolean",

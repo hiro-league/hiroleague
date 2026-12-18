@@ -15,6 +15,7 @@ from hirocli.runtime.agent_graph.nodes.knowledge import KnowledgeFanoutNodes
 from hirocli.runtime.agent_graph.nodes.llm import LLMNodes
 from hirocli.runtime.agent_graph.nodes.media import MediaNodes
 from hirocli.runtime.agent_graph.nodes.memory import MemoryNodes
+from hirocli.runtime.agent_graph.nodes.reaction import ReactionNodes
 from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import make_agent_services
@@ -26,6 +27,7 @@ MEMORY_NODE_LABELS = frozenset({"memory_recall", "memory_out", "memory_ingest"})
 KNOWLEDGE_NODE_LABELS = frozenset({"knowledge_retrieve"})
 LLM_NODE_LABELS = frozenset({"call_model", "last_answer", "tools"})
 TTS_NODE_LABELS = frozenset({"tts", "finalize"})
+REACTION_NODE_LABELS = frozenset({"react"})
 
 CONVERSATION_NODE_LABELS = (
     CONTEXT_NODE_LABELS
@@ -33,11 +35,16 @@ CONVERSATION_NODE_LABELS = (
     | KNOWLEDGE_NODE_LABELS
     | LLM_NODE_LABELS
     | TTS_NODE_LABELS
+    | REACTION_NODE_LABELS
 )
 
 
 def test_media_node_methods_labels() -> None:
     assert set(MediaNodes.node_methods()) == MEDIA_NODE_LABELS
+
+
+def test_reaction_node_methods_labels() -> None:
+    assert set(ReactionNodes.node_methods()) == REACTION_NODE_LABELS
 
 
 def test_context_node_methods_labels() -> None:

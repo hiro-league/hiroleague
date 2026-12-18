@@ -1,12 +1,16 @@
 // What Hiro is doing, worked out from the chat page's own state (Hiro Row 1 - Body, phase 2), and the feeling a
-// message of Hiro's carries, as the mind named it beside its words (phase 3).
+// message of Hiro's carries, as the mind named it beside its words (phase 3). Phase 10: a person's message carries
+// Hiro's reaction to it under its own key, read the same way.
+
+/** Where a message keeps what Hiro expresses: a message of Hiro's its own (`expression`), a person's message the
+ *  reaction it got (`reaction`). */
+export type ExpressionKey = 'expression' | 'reaction';
 
 export type FaceDoing = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-// surprised, sad and curious are poses kept for the dev admin's face test until the plan's end: the mind names only
-// the first three.
+/** A feeling of the body's (`hiro-face/body/feelings.js`: every expression in expressions.json) and its strength. */
 export type FaceFeeling = {
-  name: 'neutral' | 'happy' | 'concerned' | 'surprised' | 'sad' | 'curious';
+  name: string;
   strength: number;
 };
 
@@ -61,32 +65,41 @@ const WHEN: readonly FaceAction['when'][] = ['before', 'during', 'after'];
  *  strength is the expression's; a `when` it doesn't know is before. */
 export function actionOf(
   metadata: Record<string, unknown> | undefined,
-  known: readonly string[]
+  known: readonly string[],
+  key: ExpressionKey = 'expression'
 ): FaceAction | null {
-  const expression = metadata?.expression;
+  const expression = metadata?.[key];
   if (!expression || typeof expression !== 'object') return null;
   const { action, strength } = expression as { action?: unknown; strength?: unknown };
   if (!action || typeof action !== 'object') return null;
   const { name, when } = action as { name?: unknown; when?: unknown };
-  const key = known.find((k) => k === name);
-  if (!key) return null;
+  const found = known.find((k) => k === name);
+  if (!found) return null;
   const level = typeof strength === 'number' && Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 1;
-  return { name: key, when: WHEN.find((w) => w === when) ?? 'before', strength: level };
+  return { name: found, when: WHEN.find((w) => w === when) ?? 'before', strength: level };
 }
-
-/** The feelings Hiro's body has a pose for: a name outside them falls back to neutral. */
-const BODY_FEELINGS: readonly FaceFeeling['name'][] = ['neutral', 'happy', 'concerned', 'surprised', 'sad', 'curious'];
 
 const AT_REST: FaceFeeling = { name: 'neutral', strength: 1 };
 
 /** The feeling a message carries (its metadata's `expression`, kept by the core); at rest (neutral) for a message
- *  with none: the character's feelings off, plain words, or a name the body doesn't have. */
-export function feelingOf(metadata: Record<string, unknown> | undefined): FaceFeeling {
-  const expression = metadata?.expression;
-  if (!expression || typeof expression !== 'object') return AT_REST;
+ *  with none: the character's feelings off, plain words, or a name the body doesn't have. Which feelings there are
+ *  is the body's (`known`: every expression it has), so the page keeps no list of its own. */
+export function feelingOf(metadata: Record<string, unknown> | undefined, known: readonly string[]): FaceFeeling {
+  return feelingIn(metadata, known) ?? AT_REST;
+}
+
+/** The feeling a message carries under `key`, or null when it carries none the body has: a reply whose feeling
+ *  was switched off leaves the face as it is (on the reaction, fading), never at rest at once. */
+export function feelingIn(
+  metadata: Record<string, unknown> | undefined,
+  known: readonly string[],
+  key: ExpressionKey = 'expression'
+): FaceFeeling | null {
+  const expression = metadata?.[key];
+  if (!expression || typeof expression !== 'object') return null;
   const { feeling, strength } = expression as { feeling?: unknown; strength?: unknown };
-  const name = BODY_FEELINGS.find((f) => f === feeling);
-  if (!name) return AT_REST;
+  const name = known.find((f) => f === feeling);
+  if (!name) return null;
   const level = typeof strength === 'number' && Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 1;
   return { name, strength: level };
 }

@@ -29,6 +29,7 @@
   import { cn } from '$lib/utils';
   import { stripText } from './face-doing';
   import { createFaceDriver } from './face-driver.svelte';
+  import FaceSwitches from './FaceSwitches.svelte';
   import { faceDock } from './face-dock.svelte';
   import { FACE_RATIO, placeFloat } from './face-float';
 
@@ -379,6 +380,8 @@
         >
           <SquareDashed size={14} />
         </Button>
+        <!-- Phase 10, an experiment: the reaction's and the reply's switches, the core's settings -->
+        <FaceSwitches class={iconButton} />
       {/if}
       <div class="ml-auto flex gap-0.5">
         {#if where === 'full'}

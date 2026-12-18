@@ -5,10 +5,10 @@
 import * as THREE from 'three';
 import { Spring } from './spring.js';
 import EXPRESSIONS from './expressions.json';
-import { NUMBER_KEYS, atStrength, bothSides, expressionsOf, valuesOf } from './expression.js';
+import { NUMBER_KEYS, atStrength, bothSides, valuesOf } from './expression.js';
 import { actionFrame, actionPlan } from './actions.js';
 
-export const FEELINGS = expressionsOf(EXPRESSIONS).map((e) => e.name);
+export { FEELINGS } from './feelings.js';
 
 // What Hiro is doing changes how the face behaves on top of the feeling: offsets added to the expression.
 const DOING = {

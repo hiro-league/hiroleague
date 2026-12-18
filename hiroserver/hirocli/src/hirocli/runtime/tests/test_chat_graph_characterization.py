@@ -263,3 +263,48 @@ async def test_knowledge_toggle_off_skips_branch(tmp_path: Path) -> None:
     assert result.final["reply_text"] == "answer without knowledge"
     assert "knowledge_retrieve" not in sink.nodes()
     assert "memory_recall" in sink.nodes()
+
+
+# ---------------------------------------------------------------------------
+# The reaction (Hiro Row 1 - Body, phase 10): a branch of the same turn, beside the reply
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_reaction_is_picked_beside_the_turn_and_handed_on(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.runtime.agent_graph.events import GRAPH_REACTION_COMPLETED
+    from hirocli.services.feelings import picker
+
+    asked: list[tuple[str, bool, bool]] = []
+
+    async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, feeling: bool = True,
+                            action: bool = True, **_: Any) -> dict[str, Any]:
+        asked.append((words, feeling, action))
+        return {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
+
+    monkeypatch.setattr(picker, "pick_reaction", pick_reaction)
+    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("I'm so sorry.")], memory=FakeMemory(),
+                                    prefs_overrides={"feelings.react_action": False})
+    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="My cat died."), reacts=True))
+
+    assert asked == [("My cat died.", True, False)]  # the action's switch is off: not asked
+    assert result.event_payload(GRAPH_REACTION_COMPLETED)["reaction"]["feeling"] == "heartbroken"
+    assert result.final["reply_text"] == "I'm so sorry."  # the reply goes as it does without one
+    assert sink.decisions()["react"][0] == "reacted"
+
+
+@pytest.mark.asyncio
+async def test_no_reaction_when_its_switches_or_the_characters_feelings_are_off(tmp_path: Path,
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.runtime.agent_graph.events import GRAPH_REACTION_COMPLETED
+    from hirocli.services.feelings import picker
+
+    async def pick_reaction(*_: Any, **__: Any) -> None:
+        raise AssertionError("asked with the reaction off")
+
+    monkeypatch.setattr(picker, "pick_reaction", pick_reaction)
+    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("Hello!")], memory=FakeMemory())
+    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="hi"), reacts=False))
+    assert GRAPH_REACTION_COMPLETED not in result.event_names()
+    assert sink.decisions()["react"][0] == "skipped"

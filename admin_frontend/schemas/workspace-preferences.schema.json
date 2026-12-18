@@ -583,6 +583,30 @@
           "minimum": 1,
           "title": "Action at most one message in",
           "type": "integer"
+        },
+        "react_feeling": {
+          "default": true,
+          "description": "Hiro's face reacts to the person's message while it thinks of its answer.",
+          "title": "Reaction: feeling",
+          "type": "boolean"
+        },
+        "react_action": {
+          "default": true,
+          "description": "The reaction may bring an action on the face (laughing) while Hiro thinks.",
+          "title": "Reaction: action",
+          "type": "boolean"
+        },
+        "reply_feeling": {
+          "default": true,
+          "description": "Hiro's reply carries its own feeling, and the strip's sign.",
+          "title": "Reply: feeling",
+          "type": "boolean"
+        },
+        "reply_action": {
+          "default": true,
+          "description": "Hiro's reply may bring an action on the face.",
+          "title": "Reply: action",
+          "type": "boolean"
         }
       },
       "title": "FeelingsPreferences",
@@ -593,7 +617,11 @@
         "time_limit_s",
         "min_probability",
         "strip_every",
-        "action_every"
+        "action_every",
+        "react_feeling",
+        "react_action",
+        "reply_feeling",
+        "reply_action"
       ]
     },
     "GraphPreferences": {
