@@ -119,10 +119,18 @@ def test_no_decision_profile_gives_no_feeling_and_says_so(tmp_path: Path, caplog
 # The reaction (phase 10): how Hiro feels on reading the person's message, before it answers
 
 
-def test_the_reaction_reads_the_persons_message_alone_with_the_feelings_and_the_actions() -> None:
-    ask = picker.reaction_ask_for("My cat died this morning.", person="Joe")
-    assert [who for who, _ in ask.turns][1:] == [PERSON]
-    assert "hasn't answered yet" in ask.turns[0][1]
+def test_the_reaction_reads_who_is_who_and_the_conversation_before_the_new_message() -> None:
+    from hirocli.services.feelings.context import FeelingContext
+
+    context = FeelingContext(hiro="Hiro", description="the family's assistant", personality="Warm and playful.",
+                             person="Joe", roles=("Kid",), turns=((False, "Did you finish your homework?"),))
+    ask = picker.reaction_ask_for("yes!", context)
+    assert [who for who, _ in ask.turns][1:] == [HIRO, PERSON]  # Hiro's question, then the new message
+    instructions = ask.turns[0][1]
+    assert "Hiro: the family's assistant" in instructions and "How Hiro is: Warm and playful." in instructions
+    assert "Joe is the house's kid." in instructions and "Joe has just sent Hiro a message" in instructions
+    assert "Joe's new message" in ask.questions[0].instructions
+    assert ask.speakers[PERSON] == "Joe"
     feeling, _strength, action = ask.questions
     assert isinstance(feeling, Choice) and dict(feeling.options) == FEELINGS
     assert isinstance(action, Choice) and list(action.options) == [picker.NO_ACTION, "laughing"]
@@ -160,3 +168,14 @@ def test_a_late_reaction_gives_none(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     caplog.set_level(logging.INFO, logger="FEELINGS")
     assert asyncio.run(picker.pick_reaction(tmp_path, _prefs(time_limit_s=0.5), "Guess what!")) is None
     assert any("Reaction: not picked" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_a_reply_is_read_after_the_conversation_and_a_message_hiro_starts_without_it() -> None:
+    from hirocli.services.feelings.context import FeelingContext
+
+    context = FeelingContext(person="Joe", roles=("Kid",), turns=((True, "Can I go out?"), (False, "Homework first.")))
+    reply = ask_for("Well done!", "Finished it!", person="Joe", context=context)
+    assert [who for who, _ in reply.turns][1:] == [PERSON, HIRO, PERSON, HIRO]
+    assert "Joe is the house's kid." in reply.turns[0][1]
+    started = ask_for("Time for your vitamins!", context=context)
+    assert [who for who, _ in started.turns][1:] == [HIRO]

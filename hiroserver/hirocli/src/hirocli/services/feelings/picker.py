@@ -28,6 +28,7 @@ from hiro_commons.logging_foundation import story
 from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, expression_of
 from ..ai_ask.decisions import DEVELOPER, HIRO, PERSON, Ask, Choice, DecisionError, Score, decide
 from ..ai_ask.gate import GateLimitReached, profile_payer
+from .context import FeelingContext
 
 log = Logger.get("FEELINGS")
 
@@ -55,38 +56,51 @@ LEVELS: tuple[tuple[str, str], ...] = (
 
 # The reaction's request (Hiro Row 1 - Body, phase 10): how Hiro feels on reading the person's message, before it
 # answers. Shown whole to Michel before first use
+# (Michel, Dec 18, 2026: with who Hiro and the person are, and the conversation so far; ``context.py``)
 REACTION_OBJECTIVE = (
-    "Hiro is a household assistant with an animated face. A person has just sent Hiro a message, and Hiro hasn't "
-    "answered yet. While Hiro reads it and thinks of its answer, its face reacts to what the person said. You are "
-    "given the person's message, and you decide Hiro's first reaction to it."
+    "Hiro is a household assistant with an animated face.{about}\n"
+    "{person} has just sent {hiro} a message, and {hiro} hasn't answered yet. While {hiro} reads it and thinks of its "
+    "answer, its face reacts to what {person} said. You are given the conversation so far and {person}'s new message, "
+    "and you decide {hiro}'s first reaction to the new message."
 )
 REACTION_FEELING_QUESTION = (
-    "Which feeling shows on Hiro's face as it reads the person's message? Judge what the person says and how it "
-    "lands on Hiro: news, a joke, a worry, a request, a kind word."
+    "Which feeling shows on {hiro}'s face as it reads {person}'s new message? Judge what {person} says and how it "
+    "lands on {hiro}: news, a joke, a worry, a request, a kind word."
 )
-REACTION_STRENGTH_QUESTION = "How strongly does the person's message move Hiro?"
+REACTION_STRENGTH_QUESTION = "How strongly does {person}'s new message move {hiro}?"
 REACTION_ACTION_QUESTION = (
-    "Does the person's message call for an action on Hiro's face while it thinks? Choose none unless the moment truly "
-    "calls for one."
+    "Does {person}'s new message call for an action on {hiro}'s face while it thinks? Choose none unless the moment "
+    "truly calls for one."
 )
 NO_ACTION = "none"
 NO_ACTION_MEANING = "no action: the usual case"
 
 
-def reaction_ask_for(words: str, *, person: str = "", hiro: str = "Hiro", feeling: bool = True,
+def _history(context: FeelingContext) -> list[tuple[str, str]]:
+    """The conversation before the words being judged, as the request's turns. Pure."""
+    return [(PERSON if mine else HIRO, words) for mine, words in context.turns]
+
+
+def reaction_ask_for(words: str, context: FeelingContext | None = None, *, feeling: bool = True,
                      action: bool = True) -> Ask:
-    """The decision request for Hiro's reaction to the person's ``words``: the feeling and its strength (``feeling``),
-    and an action (``action``), each only when its switch is on. Pure."""
+    """The decision request for Hiro's reaction to the person's new ``words``, read with who Hiro and the person are
+    and the conversation so far (``context``): the feeling and its strength (``feeling``), and an action
+    (``action``), each only when its switch is on. Pure."""
+    context = context or FeelingContext()
+    about = context.about()
+    names = {"hiro": context.hiro or "Hiro", "person": context.person or "The person"}
     questions: list[Choice | Score] = []
     if feeling:
-        questions += [Choice("feeling", REACTION_FEELING_QUESTION, FEELINGS),
-                      Score("strength", REACTION_STRENGTH_QUESTION, LEVELS)]
+        questions += [Choice("feeling", REACTION_FEELING_QUESTION.format(**names), FEELINGS),
+                      Score("strength", REACTION_STRENGTH_QUESTION.format(**names), LEVELS)]
     if action:
-        questions.append(Choice("action", REACTION_ACTION_QUESTION, {NO_ACTION: NO_ACTION_MEANING, **ACTIONS}))
+        questions.append(Choice("action", REACTION_ACTION_QUESTION.format(**names),
+                                {NO_ACTION: NO_ACTION_MEANING, **ACTIONS}))
     return Ask(
-        turns=((DEVELOPER, REACTION_OBJECTIVE), (PERSON, words)),
+        turns=((DEVELOPER, REACTION_OBJECTIVE.format(about=f"\n{about}" if about else "", **names)),
+               *_history(context), (PERSON, words)),
         questions=tuple(questions),
-        speakers={PERSON: person or "The person", HIRO: hiro or "Hiro"},
+        speakers={PERSON: names["person"], HIRO: names["hiro"]},
     )
 
 
@@ -109,7 +123,7 @@ def reaction_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] 
     return reaction, ""
 
 
-async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, person: str = "", hiro: str = "Hiro",
+async def pick_reaction(workspace_path: Path, prefs: Any, words: str, context: FeelingContext | None = None, *,
                         feeling: bool = True, action: bool = True) -> dict[str, Any] | None:
     """Hiro's reaction to the person's ``words``, picked by the decision model with the feeling's profile and
     limits (module notes); None when there is none to show. Never raises."""
@@ -121,7 +135,7 @@ async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, person:
         return None
     payer = profile_payer(prefs, "decision", profile_id, USE)
     limit = float(settings.time_limit_s)
-    ask = reaction_ask_for(words, person=person, hiro=hiro, feeling=feeling, action=action)
+    ask = reaction_ask_for(words, context, feeling=feeling, action=action)
     step = story.step("feelings.react", area="FEELINGS", line=False, model=profile.model) if story.current() \
         else nullcontext()
     with step:
@@ -146,12 +160,18 @@ async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, person:
     return reaction
 
 
-def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hiro") -> Ask:
+def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hiro",
+            context: FeelingContext | None = None) -> Ask:
     """The decision request for Hiro's ``words``, read with the person's message ``answers`` when they reply to one.
-    Pure."""
-    context = CONTEXT_REPLY if answers else ""
-    turns: list[tuple[str, str]] = [(DEVELOPER, OBJECTIVE.format(context=context))]
+    ``context`` adds who Hiro and the person are, and, for a reply, the conversation before the message it answers
+    (phase 10). A message Hiro starts is still read without the conversation: the trial read a cheerful reminder
+    against an older complaint as annoyed. Pure."""
+    about = context.about() if context else ""
+    turns: list[tuple[str, str]] = [(DEVELOPER, OBJECTIVE.format(context=CONTEXT_REPLY if answers else "")
+                                     + (f"\n{about}" if about else ""))]
     if answers:
+        if context:
+            turns += _history(context)
         turns.append((PERSON, answers))
     turns.append((HIRO, words))
     return Ask(
@@ -184,7 +204,7 @@ def expression_from(answers: Any, min_probability: float) -> tuple[dict[str, Any
 
 
 async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers: str = "", person: str = "",
-                       hiro: str = "Hiro") -> dict[str, Any] | None:
+                       hiro: str = "Hiro", context: FeelingContext | None = None) -> dict[str, Any] | None:
     """Hiro's feeling for ``words``, picked by the decision model (module notes); None when there is none to show."""
     settings = prefs.feelings
     profile_id = settings.profile
@@ -194,7 +214,7 @@ async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers:
         return None
     payer = profile_payer(prefs, "decision", profile_id, USE)
     limit = float(settings.time_limit_s)
-    ask = ask_for(words, answers, person=person, hiro=hiro)
+    ask = ask_for(words, answers, person=person, hiro=hiro, context=context)
     step = story.step("feelings.pick", area="FEELINGS", line=False, model=profile.model) if story.current() \
         else nullcontext()
     with step:

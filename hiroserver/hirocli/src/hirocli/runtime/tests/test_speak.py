@@ -498,7 +498,9 @@ def test_a_message_hiro_starts_is_picked_alone_and_words_it_didnt_write_are_not_
     ctx, asked = _picker_ctx(workspace, monkeypatch)
     asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
                                   by_character=True), emit=_no_frames))
-    assert asked == [{"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro"}]
+    # Who is who goes with it (phase 10); the picker reads no conversation for a message Hiro starts
+    assert [{k: v for k, v in a.items() if k != "context"} for a in asked] == [
+        {"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro"}]
     # A reply the model didn't write (a time limit's words) and an app's message carry none
     asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="reply-2",
                                   conversation_id=conversation_id, answers=first), emit=_no_frames))

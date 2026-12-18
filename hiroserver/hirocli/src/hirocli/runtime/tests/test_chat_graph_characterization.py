@@ -278,8 +278,8 @@ async def test_the_reaction_is_picked_beside_the_turn_and_handed_on(tmp_path: Pa
 
     asked: list[tuple[str, bool, bool]] = []
 
-    async def pick_reaction(workspace_path: Path, prefs: Any, words: str, *, feeling: bool = True,
-                            action: bool = True, **_: Any) -> dict[str, Any]:
+    async def pick_reaction(workspace_path: Path, prefs: Any, words: str, context: Any = None, *,
+                            feeling: bool = True, action: bool = True) -> dict[str, Any]:
         asked.append((words, feeling, action))
         return {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
 

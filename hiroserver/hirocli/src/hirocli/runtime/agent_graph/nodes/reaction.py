@@ -38,7 +38,8 @@ class ReactionNodes(NodeGroup):
         """Pick Hiro's reaction to the person's words and hand it on (module notes). Writes nothing to the state."""
         from ...speak import acted_before
         from ....services.face.rare import action_rows
-        from ....services.feelings.picker import pick_reaction
+        from ....services.feelings import picker
+        from ....services.feelings.context import context_of
 
         words = (state.get("user_text") or "").strip()
         prefs = self.prefs.current
@@ -56,8 +57,19 @@ class ReactionNodes(NodeGroup):
         if not feeling and not action:
             observe(decision=("skipped", "action_lately"))
             return {}
-        reaction = await pick_reaction(Path(self.services.workspace_path), prefs, words, feeling=feeling,
-                                       action=action)
+        # Who Hiro and the person are, and the conversation before this message (Michel, Dec 18, 2026)
+        user_id = state.get("data_user_id")
+        try:
+            context = await asyncio.to_thread(
+                context_of, Path(self.services.workspace_path), conversation_id=conversation_id or None,
+                user_id=int(user_id) if user_id is not None else None,
+                character_id=str(state.get("character_id") or ""), leave_out=str(state.get("inbound_id") or ""),
+                user_name=str(prefs.memory.user_name or ""))
+        except Exception:  # the pick goes on from the words alone; logged
+            log.error("❌ Reaction: its context couldn't be read — picked from the words alone", exc_info=True)
+            context = None
+        reaction = await picker.pick_reaction(Path(self.services.workspace_path), prefs, words, context,
+                                              feeling=feeling, action=action)
         if reaction is None:
             observe(decision=("none", "not_picked"))
             return {}

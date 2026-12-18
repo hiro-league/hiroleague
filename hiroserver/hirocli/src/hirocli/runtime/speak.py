@@ -378,6 +378,7 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
     """The feeling the decision model picks for words the character wrote, when the owner chose that way and the
     character's feelings are on (phase 5); None otherwise. Never raises: the message goes either way."""
     from ..domain.preferences.models_feelings import WAY_MODEL
+    from ..services.feelings.context import context_of
     from ..services.feelings.picker import pick_feeling
 
     try:
@@ -388,8 +389,19 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
         if not character.emotions_enabled:
             return None
         answers = saying.answers_text.strip() if kind.name == REPLY.name else ""
+        # Who Hiro and the person are, and the conversation before the message answered (phase 10)
+        try:
+            context = await asyncio.to_thread(
+                context_of, Path(ctx.workspace_path), conversation_id=where.conversation_id, user_id=None,
+                character_id=str(getattr(character, "id", "") or ""),
+                leave_out=saying.answers.routing.id if saying.answers is not None else "",
+                user_name=str(getattr(getattr(prefs, "memory", None), "user_name", "") or ""))
+        except Exception:  # the pick goes on without it, as the rarer loss; logged
+            log.error("❌ Speak: the feeling's context couldn't be read — it is picked from the words alone",
+                      sending_id=saying.sending_id, exc_info=True)
+            context = None
         return await pick_feeling(Path(ctx.workspace_path), prefs, words, answers=answers, person=where.name,
-                                  hiro=character.name)
+                                  hiro=character.name, context=context)
     except Exception:  # a bug in picking a feeling never stops the message: logged, and it goes without one
         log.error(f"❌ Speak: picking the feeling of {kind.label or kind.name} failed — it goes without one",
                   sending_id=saying.sending_id, exc_info=True)
