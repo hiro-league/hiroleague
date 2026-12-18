@@ -2,6 +2,26 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.34 · build 36 - Fri, Dec 18, 2026, 3:38 PM
+
+### Core
+
+#### Added
+
+- On the admin's chat page, Hiro's face reacts to your message while Hiro thinks of its answer, then shows the feeling the reply carries. The reaction needs a decision profile chosen in Settings › General › Hiro's face; without one, the face only thinks.
+- Hiro's face can cry, sing, whistle, fall asleep, wake up and play dead, as it can laugh. Reactions and replies share the setting **Action at most one message in**, so these stay rare.
+- A **Reaction and reply** menu on the chat page's face card turns the feeling and the action on or off, for the reaction and for the reply. The same four switches are in Settings › General › Hiro's face.
+
+#### Changed
+
+- The decision model that picks Hiro's feeling reads who Hiro is, who it talks to and the chat's last ten messages, so a short "yes" or "ok" is read in its conversation.
+- The reply's feeling shows when its words arrive, not when its voice starts, and can differ from how your message first struck Hiro.
+- An action in a reply plays during or after its words; what comes before them is the reaction's.
+
+#### Fixed
+
+- The face on the chat page shows all 35 of Hiro's feelings: all but six showed as a neutral face.
+
 ## Hiro League 0.3.33 · build 35 - Fri, Dec 18, 2026, 3:49 AM
 
 ### Core
