@@ -62,7 +62,7 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
-from ..domain.expression import EXPRESSION_KEY, REACTION_KEY
+from ..domain.expression import EXPRESSION_KEY, NOT_SHOWN_KEY, REACTION_KEY, WHY_LATE, why_not
 from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
 from .envelope_factory import EnvelopeFactory
 
@@ -584,16 +584,27 @@ class GraphEventSubscriber:
         emit: EmitOutbound,
     ) -> None:
         """Write Hiro's reaction on the person's message, under its own key (Hiro Row 1 - Body, phase 10): the chat
-        page reads it at its next poll, while Hiro still thinks. No frame carries it. A message whose save failed has
-        no row, and its reaction is dropped."""
-        reaction = payload.get("reaction")
+        page reads it at its next poll, while Hiro still thinks; and beside it, why each part that doesn't show doesn't
+        (phase 12). One that comes once the reply is out never shows, so it is kept as a reason only: the face and the
+        actions' count don't take it for one that played. No frame carries it. A message whose save failed has no row,
+        and its reaction is dropped."""
+        reaction, reasons = payload.get("reaction"), dict(payload.get("not_shown") or {})
         run = self._run_state.get(str(payload.get("inbound_id") or inbound.routing.id), {})
         msg_pk = run.get("inbound_msg_pk")
-        if not isinstance(reaction, dict) or not isinstance(msg_pk, int):
+        if not isinstance(msg_pk, int):
+            return
+        if isinstance(reaction, dict) and isinstance(run.get("reply_pk"), int):
+            if reaction.get("feeling"):
+                reasons["feeling"] = why_not(WHY_LATE, name=reaction["feeling"])
+            if reaction.get("action"):
+                reasons["action"] = why_not(WHY_LATE, name=reaction["action"]["name"])
+            reaction = None
+        patch = {key: value for key, value in ((REACTION_KEY, reaction), (NOT_SHOWN_KEY, reasons)) if value}
+        if not patch:
             return
         from ..domain.message_store import patch_message_metadata
 
-        await patch_message_metadata(self._ctx.workspace_path, msg_pk, {REACTION_KEY: reaction})
+        await patch_message_metadata(self._ctx.workspace_path, msg_pk, patch)
 
     async def _say_reply(
         self,

@@ -123,7 +123,7 @@
     </header>
 
     {#if engine.selectedCharacterId === 'hiro'}
-      <!-- mockup (Hiro Row 1 - Body): where Hiro's face docks in this window, at its top -->
+      <!-- Hiro Row 1 - Body: where Hiro's face docks in this window, at its top -->
       <!-- Tall enough for the head below the face's see-through bar. -->
       <FaceSpot kind="window" class={cn('w-full', chatOverlay.mode === 'full' ? 'h-60' : 'h-40')} />
     {/if}

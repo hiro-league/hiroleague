@@ -99,7 +99,7 @@ const PROMPTS: Record<string, string> = {
 /** The feelings whose made-up reply has a clip in ./test-voice/; another one's reply comes without voice. */
 const CLIPS: readonly string[] = ['neutral', 'happy', 'concerned', 'surprised', 'sad', 'curious'];
 
-/** What you say and Hiro's answer, for a test reply that carries an action (actions on the face, mockup); an action
+/** What you say and Hiro's answer, for a test reply that carries an action (actions on the face); an action
  *  with none here says the feeling's. Each answer's clip is test-voice/<action>.wav. */
 const ACTION_LINES: Record<string, { prompt: string; reply: string }> = {
   laughing: {

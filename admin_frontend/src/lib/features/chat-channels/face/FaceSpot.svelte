@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup (Hiro Row 1 - Body, phase 2): a place Hiro's face docks into (the chat window's top, the chat page's card).
+  // Hiro Row 1 - Body, phase 2: a place Hiro's face docks into (the chat window's top, the chat page's card).
   // It is always there while its chat is, so the face knows it can dock; it takes room only while the face is in it.
   import { cn } from '$lib/utils';
   import { faceDock, type FaceSpot } from './face-dock.svelte';

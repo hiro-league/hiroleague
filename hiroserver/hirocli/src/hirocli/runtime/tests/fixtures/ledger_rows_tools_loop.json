@@ -177,7 +177,7 @@
     "cost_usd": "",
     "pricing_version": "",
     "decision_kind": "skipped",
-    "decision_detail": "off",
+    "decision_detail": "character_off",
     "error_code": "",
     "row_kind": "node",
     "input_preview": "",

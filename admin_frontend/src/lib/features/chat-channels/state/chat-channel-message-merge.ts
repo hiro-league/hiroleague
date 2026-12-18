@@ -84,7 +84,11 @@ function pickMergedChatRow(
   }
   const agent = existing.metadata?.agent;
   if (te !== null && ti === null && agent !== undefined && typeof agent === 'object') {
-    if (messageCoreAndContentEqual(existing, incoming)) {
+    // Fix: what else changed on the row is kept too. A reaction that landed with a poll that carried no usage was
+    // dropped here, so neither the face nor the words under the message had it.
+    const { agent: _usage, ...rest } = incoming.metadata ?? {};
+    const { agent: _kept, ...before } = existing.metadata ?? {};
+    if (messageCoreAndContentEqual(existing, incoming) && JSON.stringify(rest) === JSON.stringify(before)) {
       return existing;
     }
     return {

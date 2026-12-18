@@ -50,13 +50,22 @@ class FeelingsPreferences(BaseModel):
         title="Time limit (seconds)",
         description="Past it, the message goes without a feeling.",
     )
-    # A first guess from the trial: picks against the wrong context were 10% to 16% likely, fitting ones 30% and up
+    # The choice is spread over 35 near feelings and "neutral" is one of them, so a fitting pick is often under 20%: at
+    # 0.2 ordinary messages got no reaction (live, Dec 18, 2026); no pick of the trial's was under 10%
     min_probability: float = Field(
+        default=0.1,
+        ge=0.0,
+        le=1.0,
+        title="Lowest probability kept: feeling",
+        description="A feeling picked less likely than this is left out, and the face stays at rest.",
+    )
+    # A floor of their own: with 7 signs or 8 actions to choose from (none included), the likeliest is always above 12%
+    min_probability_extras: float = Field(
         default=0.2,
         ge=0.0,
         le=1.0,
-        title="Lowest probability kept",
-        description="A feeling picked less likely than this is left out, and the face stays at rest.",
+        title="Lowest probability kept: sign and action",
+        description="A sign or an action picked less likely than this is left out.",
     )
     # Michel's pick (Dec 16, 2026): never on every message, never two in a row
     strip_every: int = Field(
@@ -77,7 +86,7 @@ class FeelingsPreferences(BaseModel):
                     "before it had one: 6 is at most one message in six, never two in a row.",
     )
     # The four switches of the reaction and the reply (Michel, Dec 18, 2026): an experiment tried in day-to-day use
-    # in every combination, set from the chat page's face card; removed once decided. Off skips the pick and its cost
+    # in every combination, set from the chat page's message options; removed once decided. Off skips the pick and its cost
     react_feeling: bool = Field(
         default=True,
         title="Reaction: feeling",

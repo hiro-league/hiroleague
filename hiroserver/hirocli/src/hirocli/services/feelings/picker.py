@@ -15,8 +15,10 @@ complaint came out "annoyed").
 
 The message never waits past ``feelings.time_limit_s`` for it, and never fails for it: no profile, the profile at its
 limit, a late or failed answer, or a feeling less likely than ``feelings.min_probability`` leave the message with no
-feeling (the face stays at rest), with one line that says why. A sign or an action less likely than that is left out
-too; an action may go without a feeling, a sign only with one.
+feeling (the face stays at rest), with one line that says why. A sign or an action less likely than
+``feelings.min_probability_extras`` is left out too: a floor of its own, since a feeling's share is spread over 35 near
+names and theirs over 8. An action may go without a feeling, a sign only with one. Each part that doesn't show comes
+back with its reason (:class:`Picked`), which its message keeps (``domain/expression.NOT_SHOWN_KEY``).
 """
 
 from __future__ import annotations
@@ -24,18 +26,60 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Collection
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 
-from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, REPLY_WHEN, STRIP_SIGNS, expression_of, when_of
-from ..ai_ask.decisions import DEVELOPER, HIRO, PERSON, Ask, Choice, DecisionError, Score, decide
+from ...domain.expression import (
+    ACTION_PART,
+    ACTIONS,
+    BY_MODEL,
+    FEELING_PART,
+    FEELINGS,
+    REPLY_WHEN,
+    SIGN_PART,
+    STRIP_SIGNS,
+    WHY_FAILED,
+    WHY_LIMIT,
+    WHY_NO_FEELING,
+    WHY_NO_PROFILE,
+    WHY_NONE,
+    WHY_REFUSED,
+    WHY_TIME,
+    WHY_UNSURE,
+    expression_of,
+    when_of,
+    why_not,
+)
+from ..ai_ask.decisions import (
+    DEVELOPER,
+    HIRO,
+    PERSON,
+    Ask,
+    Choice,
+    Decided,
+    DecisionError,
+    DecisionTimedOut,
+    Score,
+    decide,
+)
 from ..ai_ask.gate import GateLimitReached, profile_payer
 from .context import FeelingContext
 
 log = Logger.get("FEELINGS")
+
+
+@dataclass(frozen=True)
+class Picked:
+    """What a decision gave for one message: what shows (None for nothing), and the reason of each part that was asked
+    for and doesn't (``domain/expression.why_not``, by part)."""
+
+    shown: dict[str, Any] | None = None
+    reasons: dict[str, dict[str, Any]] = field(default_factory=dict)
+
 
 USE = "feelings"  # the AI usage page's use: "Picking a feeling"
 
@@ -130,59 +174,78 @@ def reaction_ask_for(words: str, context: FeelingContext | None = None, *, feeli
     )
 
 
-def reaction_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
+def reaction_from(answers: Any, floor: float, extras_floor: float) -> Picked:
     """The reaction a decision's answers give (its feeling and strength, and its action as ``{"name"}``: it plays
-    while Hiro thinks), and the reason when they give none. Pure."""
+    while Hiro thinks), a feeling kept from ``floor`` up and an action from ``extras_floor``. Pure."""
     reaction: dict[str, Any] = {}
-    why = ""
-    if "feeling" in answers:
-        felt, why = _felt(answers, min_probability)
-        if felt is not None:
-            reaction.update(felt)
-    act = _chosen(answers, "action", ACTIONS, min_probability)
-    if act:
-        reaction["action"] = {"name": act}
-        reaction["by"] = BY_MODEL
-    if not reaction:
-        return None, why or "the model named neither a feeling nor an action"
-    return reaction, ""
+    reasons: dict[str, dict[str, Any]] = {}
+    if FEELING_PART in answers:
+        felt, reason = _felt(answers, floor)
+        reaction.update(felt)
+        if reason:
+            reasons[FEELING_PART] = reason
+    if ACTION_PART in answers:
+        act, reason = _chosen(answers, ACTION_PART, ACTIONS, extras_floor)
+        if act:
+            reaction.update(action={"name": act}, by=BY_MODEL)
+        else:
+            reasons[ACTION_PART] = reason
+    return Picked(reaction or None, reasons)
 
 
 async def pick_reaction(workspace_path: Path, prefs: Any, words: str, context: FeelingContext | None = None, *,
-                        feeling: bool = True, action: bool = True) -> dict[str, Any] | None:
+                        feeling: bool = True, action: bool = True) -> Picked:
     """Hiro's reaction to the person's ``words``, picked by the decision model with the feeling's profile and
-    limits (module notes); None when there is none to show. Never raises."""
+    limits (module notes). Never raises."""
+    decided, why = await _decided(workspace_path, prefs, reaction_ask_for(words, context, feeling=feeling,
+                                                                          action=action), "Reaction", "feelings.react")
+    if decided is None:
+        return Picked(None, why)
     settings = prefs.feelings
+    picked = reaction_from(decided.answers, float(settings.min_probability), float(settings.min_probability_extras))
+    model = prefs.decision.profiles[settings.profile].model
+    if picked.shown is None:
+        log.info(f"Reaction: none shown — {_why_said(picked)}", model=model, elapsed_ms=decided.elapsed_ms)
+        return picked
+    log.info(f"😮 Reaction picked — {_said(picked)}", model=model, elapsed_ms=decided.elapsed_ms,
+             tokens_in=decided.tokens_in)
+    return picked
+
+
+async def _decided(workspace_path: Path, prefs: Any, ask: Ask, what: str, step_name: str
+                   ) -> tuple[Decided | None, dict[str, dict[str, Any]]]:
+    """The decision for ``ask`` through the feelings' profile, within their time limit; or None and why, the same
+    reason for every part it asked for. Logged once, here or in ``decide()``. Never raises."""
+    settings = prefs.feelings
+    parts = [q.name for q in ask.questions if q.name in (FEELING_PART, SIGN_PART, ACTION_PART)]
+
+    def none(why: str, **details: Any) -> tuple[None, dict[str, dict[str, Any]]]:
+        return None, {part: why_not(why, **details) for part in parts}
+
     profile_id = settings.profile
     profile = prefs.decision.profiles.get(profile_id) if profile_id else None
     if profile is None:
-        log.warning("⚠️ Reaction: not picked — no decision profile is set for feelings")
-        return None
+        log.warning(f"⚠️ {what}: not picked — no decision profile is set for feelings")
+        return none(WHY_NO_PROFILE)
     payer = profile_payer(prefs, "decision", profile_id, USE)
     limit = float(settings.time_limit_s)
-    ask = reaction_ask_for(words, context, feeling=feeling, action=action)
-    step = story.step("feelings.react", area="FEELINGS", line=False, model=profile.model) if story.current() \
+    step = story.step(step_name, area="FEELINGS", line=False, model=profile.model) if story.current() \
         else nullcontext()
     with step:
         try:
-            decided = await asyncio.wait_for(decide(workspace_path, profile.model, payer, ask, timeout_s=limit),
-                                             timeout=limit)
+            return await asyncio.wait_for(decide(workspace_path, profile.model, payer, ask, timeout_s=limit),
+                                          timeout=limit), {}
         except TimeoutError:
-            log.warning(f"⏱️ Reaction: not picked — no answer within {limit:g} s", model=profile.model, limit_s=limit)
-            return None
+            log.warning(f"⏱️ {what}: not picked — no answer within {limit:g} s; the message goes without one",
+                        model=profile.model, limit_s=limit)
+            return none(WHY_TIME, limit_s=limit)
         except GateLimitReached as exc:
-            log.warning(f"⚠️ Reaction: not picked — {exc}", model=profile.model)
-            return None
+            log.warning(f"⚠️ {what}: not picked — {exc}", model=profile.model)
+            return none(WHY_LIMIT)
+        except DecisionTimedOut:
+            return none(WHY_TIME, limit_s=limit)  # decide() logged it, once
         except DecisionError:
-            return None  # decide() logged why, once
-        reaction, why = reaction_from(decided.answers, float(settings.min_probability))
-    if reaction is None:
-        log.info(f"Reaction: none shown — {why}", model=profile.model, elapsed_ms=decided.elapsed_ms)
-        return None
-    log.info(f"😮 Reaction picked — {reaction.get('feeling', 'no feeling')}"
-             f"{' with ' + reaction['action']['name'] if reaction.get('action') else ''}",
-             model=profile.model, elapsed_ms=decided.elapsed_ms, tokens_in=decided.tokens_in)
-    return reaction
+            return none(WHY_FAILED)  # decide() logged why, once
 
 
 def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hiro",
@@ -218,108 +281,109 @@ def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hir
     )
 
 
-def _chosen(answers: Any, name: str, among: Collection[str], min_probability: float) -> str:
-    """The option of ``among`` a question's answer names, when it is likely enough; "" for none of them (the usual
-    case), a refusal, or a question that wasn't asked. Pure."""
+def _chosen(answers: Any, name: str, among: Collection[str], floor: float) -> tuple[str, dict[str, Any]]:
+    """The option of ``among`` a question's answer names, when it is likely enough; else "" and why: the model chose
+    none of them (the usual case), it is too unlikely, or it gave no answer. Pure."""
     answer = answers.get(name)
-    if answer is None or answer.refused or answer.choice not in among:
-        return ""
-    return answer.choice if float(answer.probabilities.get(answer.choice, 0.0)) >= min_probability else ""
+    if answer is None or answer.refused or not answer.choice:
+        return "", why_not(WHY_REFUSED)
+    if answer.choice not in among:
+        return "", why_not(WHY_NONE)
+    chance = float(answer.probabilities.get(answer.choice, 0.0))
+    if chance < floor:
+        return "", why_not(WHY_UNSURE, name=answer.choice, chance=round(chance, 2))
+    return answer.choice, {}
 
 
-def expression_from(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
+def expression_from(answers: Any, floor: float, extras_floor: float) -> Picked:
     """The expression a decision's answers give for Hiro's message (the feeling, its strength and the strip's sign,
-    and the action with when it plays), and the reason when they give none. An action stays without a feeling; a sign
-    goes with one only, as the owner's switch has it. Pure."""
+    and the action with when it plays), a feeling kept from ``floor`` up, a sign and an action from ``extras_floor``.
+    An action stays without a feeling; a sign goes with one only, as the owner's switch has it. Pure."""
     expression: dict[str, Any] = {}
-    why = ""
-    if "feeling" in answers:
-        felt, why = _felt(answers, min_probability)
-        if felt is not None:
-            expression.update(felt)
-            sign = _chosen(answers, "strip", STRIP_SIGNS, min_probability)
-            if sign:
-                expression["strip"] = sign
-    act = _chosen(answers, "action", ACTIONS, min_probability)
-    if act:
-        # No usable "when" is during the words, as for an answer of the mind's
-        when = _chosen(answers, "action_when", REPLY_WHEN, min_probability) or REPLY_WHEN[0]
-        expression["action"] = {"name": act, "when": when_of(act, when)}
-        expression["by"] = BY_MODEL
-    if not expression:
-        return None, why or "the model named no action"
-    return expression, ""
+    reasons: dict[str, dict[str, Any]] = {}
+    if FEELING_PART in answers:
+        felt, reason = _felt(answers, floor)
+        expression.update(felt)
+        if reason:
+            reasons[FEELING_PART] = reason
+    if SIGN_PART in answers:
+        sign, reason = _chosen(answers, SIGN_PART, STRIP_SIGNS, extras_floor)
+        if sign and expression:
+            expression[SIGN_PART] = sign
+        else:
+            reasons[SIGN_PART] = reason or why_not(WHY_NO_FEELING)
+    if ACTION_PART in answers:
+        act, reason = _chosen(answers, ACTION_PART, ACTIONS, extras_floor)
+        if act:
+            # No usable "when" is during the words, as for an answer of the mind's
+            when = _chosen(answers, "action_when", REPLY_WHEN, extras_floor)[0] or REPLY_WHEN[0]
+            expression.update(action={"name": act, "when": when_of(act, when)}, by=BY_MODEL)
+        else:
+            reasons[ACTION_PART] = reason
+    return Picked(expression or None, reasons)
 
 
-def _felt(answers: Any, min_probability: float) -> tuple[dict[str, Any] | None, str]:
-    """The feeling and strength a decision's answers give, and the reason when they give none. Pure."""
-    feeling = answers.get("feeling")
-    if feeling is None or feeling.refused or not feeling.choice:
-        return None, "the model gave no feeling"
-    probability = float(feeling.probabilities.get(feeling.choice, 0.0))
-    if probability < min_probability:
-        return None, f"{feeling.choice} was only {probability:.0%} likely (under {min_probability:.0%})"
+def _felt(answers: Any, floor: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The feeling and strength a decision's answers give, or an empty one and why. Pure."""
+    name, reason = _chosen(answers, FEELING_PART, FEELINGS, floor)
+    if not name:
+        # "None" is no answer to this question (neutral is one of the feelings): a name outside the list is unusable
+        return {}, why_not(WHY_REFUSED) if reason["why"] == WHY_NONE else reason
     strength = answers.get("strength")
     level = None
     if strength is not None and not strength.refused and strength.score is not None:
         level = strength.score / (len(LEVELS) - 1)
-    expression = expression_of(feeling.choice, level, by=BY_MODEL)
-    if expression is None:
-        return None, f"{feeling.choice!r} isn't one of the feelings"
-    expression["probability"] = round(probability, 2)
-    return expression, ""
+    expression = expression_of(name, level, by=BY_MODEL) or {}
+    expression["probability"] = round(float(answers[FEELING_PART].probabilities.get(name, 0.0)), 2)
+    return expression, {}
 
 
 async def pick_feeling(workspace_path: Path, prefs: Any, words: str, *, answers: str = "", person: str = "",
                        hiro: str = "Hiro", context: FeelingContext | None = None, feeling: bool = True,
-                       strip: bool = True, action: bool = True) -> dict[str, Any] | None:
+                       strip: bool = True, action: bool = True) -> Picked:
     """What Hiro expresses with ``words``, picked by the decision model (module notes): its feeling, a sign and an
-    action, each only when asked for; None when there is none to show."""
-    settings = prefs.feelings
-    profile_id = settings.profile
-    profile = prefs.decision.profiles.get(profile_id) if profile_id else None
-    if profile is None:
-        log.warning("⚠️ Feeling: not picked — a decision model picks feelings, but no decision profile is set")
-        return None
-    payer = profile_payer(prefs, "decision", profile_id, USE)
-    limit = float(settings.time_limit_s)
+    action, each only when asked for. Never raises."""
     ask = ask_for(words, answers, person=person, hiro=hiro, context=context, feeling=feeling, strip=strip,
                   action=action)
     asked = ", ".join(q.name for q in ask.questions)
-    step = story.step("feelings.pick", area="FEELINGS", line=False, model=profile.model) if story.current() \
-        else nullcontext()
-    with step:
-        try:
-            decided = await asyncio.wait_for(decide(workspace_path, profile.model, payer, ask, timeout_s=limit),
-                                             timeout=limit)
-        except TimeoutError:
-            log.warning(f"⏱️ Feeling: not picked — no answer within {limit:g} s; the message goes without one",
-                        model=profile.model, limit_s=limit)
-            return None
-        except GateLimitReached as exc:
-            log.warning(f"⚠️ Feeling: not picked — {exc}", model=profile.model)
-            return None
-        except DecisionError:
-            return None  # decide() logged why, once
-        expression, why = expression_from(decided.answers, float(settings.min_probability))
-    if expression is None:
-        log.info(f"Feeling: none shown — {why}", model=profile.model, elapsed_ms=decided.elapsed_ms, asked=asked)
-        return None
-    log.info(f"🙂 Feeling picked — {_said(expression)}", model=profile.model, elapsed_ms=decided.elapsed_ms,
+    decided, why = await _decided(workspace_path, prefs, ask, "Feeling", "feelings.pick")
+    if decided is None:
+        return Picked(None, why)
+    settings = prefs.feelings
+    picked = expression_from(decided.answers, float(settings.min_probability), float(settings.min_probability_extras))
+    model = prefs.decision.profiles[settings.profile].model
+    if picked.shown is None:
+        log.info(f"Feeling: none shown — {_why_said(picked)}", model=model, elapsed_ms=decided.elapsed_ms, asked=asked)
+        return picked
+    log.info(f"🙂 Feeling picked — {_said(picked)}", model=model, elapsed_ms=decided.elapsed_ms,
              tokens_in=decided.tokens_in, asked=asked)
-    return expression
+    return picked
 
 
-def _said(expression: dict[str, Any]) -> str:
-    """What was picked, in words, for the log's line. Pure."""
-    parts = [f"{expression['feeling']} ({expression['probability']:.0%}), strength {expression['strength']:g}"
-             if expression.get("feeling") else "no feeling"]
-    if expression.get("strip"):
-        parts.append(f"sign {expression['strip']!r}")
-    if expression.get("action"):
-        parts.append(f"{expression['action']['name']} {expression['action']['when']} the words")
+def _why_said(picked: Picked) -> str:
+    """Why nothing shows, in words, for the log's line. Pure."""
+    said = [f"{part}: {reason['name']} was only {reason['chance']:.0%} likely" if reason["why"] == WHY_UNSURE
+            else f"{part}: {'the model named none' if reason['why'] == WHY_NONE else reason['why'].replace('_', ' ')}"
+            for part, reason in picked.reasons.items()]
+    return "; ".join(said) or "nothing was asked"
+
+
+def _said(picked: Picked) -> str:
+    """What was picked, in words, for the log's line; with no feeling, why. Pure."""
+    shown = picked.shown or {}
+    unsure = picked.reasons.get(FEELING_PART) or {}
+    parts = [f"{shown['feeling']} ({shown['probability']:.0%}), strength {shown['strength']:g}"
+             if shown.get("feeling") else
+             f"no feeling ({unsure['name']} was only {unsure['chance']:.0%} likely)" if unsure.get("name") else
+             "no feeling"]
+    if shown.get("strip"):
+        parts.append(f"sign {shown['strip']!r}")
+    if shown.get("action"):
+        when = shown["action"].get("when")
+        parts.append(f"{shown['action']['name']} {when} the words" if when else
+                     f"{shown['action']['name']} before the reply")
     return ", ".join(parts)
 
 
-__all__ = ["LEVELS", "NO_ACTION", "NO_SIGN", "USE", "ask_for", "expression_from", "pick_feeling", "pick_reaction",
+__all__ = ["LEVELS", "NO_ACTION", "NO_SIGN", "USE", "Picked", "ask_for", "expression_from", "pick_feeling", "pick_reaction",
            "reaction_ask_for", "reaction_from"]

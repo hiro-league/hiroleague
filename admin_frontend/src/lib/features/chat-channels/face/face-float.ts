@@ -1,4 +1,4 @@
-// mockup (Hiro Row 1 - Body, phase 2): the floating face's size and place, kept inside the window.
+// Hiro Row 1 - Body, phase 2: the floating face's size and place, kept inside the window.
 
 /** Where the floating face is and how wide (its height follows: square, room for the subtitles under the head); null
  *  until it is first moved. */

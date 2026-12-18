@@ -49,6 +49,19 @@ describe('chat channel message merge', () => {
     expect(merged[0]).toBe(existing);
   });
 
+  it('keeps a reaction that lands with a poll that carries no usage, and the usage it had', () => {
+    const agent = { status: 'processing', usage_total: { output_tokens: 9 } };
+    const reaction = { feeling: 'happy', strength: 0.5 };
+    const [merged] = mergeChatHistoryMessages(
+      [message({ metadata: { agent } })],
+      [message({ metadata: { agent: { status: 'processing' }, reaction } })]
+    );
+    expect(merged.metadata).toEqual({ agent, reaction });
+    // and the next poll like it changes nothing
+    const again = mergeChatHistoryMessages([merged], [message({ metadata: { agent: { status: 'processing' }, reaction } })]);
+    expect(again[0]).toBe(merged);
+  });
+
   it('replaces the existing object when message metadata changes', () => {
     const existing = message({
       metadata: { agent: { status: 'processing', usage_total: { output_tokens: 9 } } }

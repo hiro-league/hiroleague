@@ -17,6 +17,7 @@ import pytest
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
 from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
 from hirocli.runtime.agent_graph.events import (
+    GRAPH_REACTION_COMPLETED,
     GRAPH_ERROR,
     GRAPH_INGEST_COMPLETED,
     GRAPH_LLM_USAGE,
@@ -118,7 +119,8 @@ async def test_text_only_turn_contract(tmp_path: Path) -> None:
     # runs the agentic loop, which needs a chat model; this harness configures none, so
     # recall bails ("no_model") and emits no retrieval event. (Recall behavior:
     # test_retrieval_agent + test_agent_graph_preferences.)
-    events = result.event_names()
+    # The reaction's event (here: why there is none) runs beside the reply too, so it is left out of the order.
+    events = [e for e in result.event_names() if e != GRAPH_REACTION_COMPLETED]
     assert events[:3] == [GRAPH_INGEST_COMPLETED, GRAPH_LLM_USAGE, GRAPH_REPLY_COMPLETED]
     assert set(events[3:]) == {GRAPH_MEMORY_STORED, GRAPH_RUN_COMPLETED}
     # Final state — reply produced; context never leaked into durable history.
@@ -279,9 +281,9 @@ async def test_the_reaction_is_picked_beside_the_turn_and_handed_on(tmp_path: Pa
     asked: list[tuple[str, bool, bool]] = []
 
     async def pick_reaction(workspace_path: Path, prefs: Any, words: str, context: Any = None, *,
-                            feeling: bool = True, action: bool = True) -> dict[str, Any]:
+                            feeling: bool = True, action: bool = True) -> picker.Picked:
         asked.append((words, feeling, action))
-        return {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
+        return picker.Picked({"feeling": "heartbroken", "strength": 1.0, "by": "model"})
 
     monkeypatch.setattr(picker, "pick_reaction", pick_reaction)
     compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("I'm so sorry.")], memory=FakeMemory(),
@@ -289,14 +291,22 @@ async def test_the_reaction_is_picked_beside_the_turn_and_handed_on(tmp_path: Pa
     result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="My cat died."), reacts=True))
 
     assert asked == [("My cat died.", True, False)]  # the action's switch is off: not asked
-    assert result.event_payload(GRAPH_REACTION_COMPLETED)["reaction"]["feeling"] == "heartbroken"
+    handed = result.event_payload(GRAPH_REACTION_COMPLETED)
+    assert handed["reaction"]["feeling"] == "heartbroken"
+    assert handed["not_shown"] == {"action": {"why": "off"}}
     assert result.final["reply_text"] == "I'm so sorry."  # the reply goes as it does without one
     assert sink.decisions()["react"][0] == "reacted"
 
 
 @pytest.mark.asyncio
-async def test_no_reaction_when_its_switches_or_the_characters_feelings_are_off(tmp_path: Path,
-                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("text, reacts, switches, why", [
+    ("hi", False, {"feelings.react_feeling": False, "feelings.react_action": False}, "off"),
+    ("hi", False, {}, "character_off"),  # a switch is on, so it is the character's feelings that are off
+    ("", True, {}, "no_words"),
+])
+async def test_no_reaction_is_asked_for_and_the_message_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 text: str, reacts: bool, switches: dict[str, Any],
+                                                                 why: str) -> None:
     from hirocli.runtime.agent_graph.events import GRAPH_REACTION_COMPLETED
     from hirocli.services.feelings import picker
 
@@ -304,7 +314,10 @@ async def test_no_reaction_when_its_switches_or_the_characters_feelings_are_off(
         raise AssertionError("asked with the reaction off")
 
     monkeypatch.setattr(picker, "pick_reaction", pick_reaction)
-    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("Hello!")], memory=FakeMemory())
-    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="hi"), reacts=False))
-    assert GRAPH_REACTION_COMPLETED not in result.event_names()
+    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("Hello!")], memory=FakeMemory(),
+                                    prefs_overrides=switches)
+    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text=text), reacts=reacts))
+    handed = result.event_payload(GRAPH_REACTION_COMPLETED)
+    assert handed["reaction"] is None
+    assert handed["not_shown"] == {"feeling": {"why": why}, "action": {"why": why}}
     assert sink.decisions()["react"][0] == "skipped"

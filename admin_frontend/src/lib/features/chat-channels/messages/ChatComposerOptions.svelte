@@ -7,6 +7,7 @@
   import HelpTip from '$kit/ui/help-tip.svelte';
   import * as Tooltip from '$kit/components/ui/tooltip/index.js';
   import { CircleAlert } from '@lucide/svelte';
+  import FaceSwitches from '$lib/features/chat-channels/face/FaceSwitches.svelte';
 
   type Props = {
     ctrl: ChatChannelsPageController;
@@ -76,6 +77,7 @@
         />
       {/if}
     </span>
+    <FaceSwitches />
   </div>
   <!-- Sample prompts are a desktop test aid: hidden on a phone, where the conversation needs the room. -->
   <div class="hidden shrink-0 items-center gap-1 sm:flex" role="group" aria-label="Fill message box with a sample prompt">

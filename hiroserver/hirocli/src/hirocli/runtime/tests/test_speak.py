@@ -25,7 +25,7 @@ from hirocli.domain.message_store import list_messages, persist_inbound
 from hirocli.domain.people import add_person
 from hirocli.domain.preferences.models_chat import ChatPreferences
 from hirocli.domain.preferences.models_feelings import FeelingsPreferences
-from hirocli.domain.expression import EXPRESSION_KEY
+from hirocli.domain.expression import EXPRESSION_KEY, NOT_SHOWN_KEY
 from hirocli.domain.said import SAID_KEY
 from hirocli.runtime import speak as speak_module
 from hirocli.runtime.agent_manager import Written
@@ -466,9 +466,10 @@ def _picker_ctx(workspace: Path, monkeypatch: pytest.MonkeyPatch, *, way: str = 
     asked: list[dict[str, Any]] = []
     picked = switches.pop("picked", None)  # what the model names, from what it was asked; a plain feeling without it
 
-    async def pick_feeling(workspace_path: Path, prefs: Any, words: str, **kw: Any) -> dict[str, Any]:
+    async def pick_feeling(workspace_path: Path, prefs: Any, words: str, **kw: Any) -> picker.Picked:
         asked.append({"words": words, **kw})
-        return dict(PICKED) if picked is None else picked(**kw)
+        found = dict(PICKED) if picked is None else picked(**kw)
+        return found if isinstance(found, picker.Picked) else picker.Picked(found)
 
     monkeypatch.setattr(picker, "pick_feeling", pick_feeling)
     ctx = _ctx(workspace)
@@ -520,7 +521,10 @@ def test_nothing_is_picked_when_the_mind_names_feelings_or_the_characters_are_of
     asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
                                   by_character=True), emit=_no_frames))
     assert asked == []
-    assert EXPRESSION_KEY not in _rows(workspace, conversation_id)[0]["metadata"]
+    kept = _rows(workspace, conversation_id)[0]["metadata"]
+    assert EXPRESSION_KEY not in kept
+    why = {"why": "mind_none" if feelings else "character_off"}
+    assert kept[NOT_SHOWN_KEY] == {"feeling": why, "strip": why, "action": why}
 
 
 def _reply_with_sign(workspace: Path, conversation_id: int, n: int, sign: str = "yes") -> dict[str, Any] | None:
@@ -641,3 +645,84 @@ def test_with_only_the_actions_switch_on_nothing_is_asked_after_one_went_lately(
     assert first == {"by": "model", "action": {"name": "singing", "when": "during"}}
     assert _picked_reply(workspace, ctx, conversation_id, 2) == {}
     assert len(asked) == 1  # no request at all, so no cost
+
+
+# --- Hiro Row 1 - Body, phase 12: each part that doesn't show keeps its reason on the message, apart from the expression
+
+
+def _why(workspace: Path, conversation_id: int) -> dict[str, Any]:
+    """What the newest message of Hiro's keeps about the parts that didn't show."""
+    newest = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"][-1]
+    return newest["metadata"].get(NOT_SHOWN_KEY, {})
+
+
+def test_a_switched_off_part_says_so_and_the_shown_ones_say_nothing(workspace: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, _asked = _picker_ctx(workspace, monkeypatch, reply_action=False, picked=_all_of_it)
+    _picked_reply(workspace, ctx, conversation_id, 1)
+    assert _why(workspace, conversation_id) == {"action": {"why": "off"}}
+    ctx, _asked = _picker_ctx(workspace, monkeypatch, reply_feeling=False, reply_action=False)
+    _picked_reply(workspace, ctx, conversation_id, 2)
+    assert _why(workspace, conversation_id) == {part: {"why": "off"} for part in ("feeling", "strip", "action")}
+
+
+def test_one_that_went_lately_and_an_actions_own_sign_say_so(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _person_id, conversation_id = _child(workspace)
+    ctx, _asked = _picker_ctx(workspace, monkeypatch, picked=_all_of_it)
+    _picked_reply(workspace, ctx, conversation_id, 1)
+    assert _why(workspace, conversation_id) == {"strip": {"why": "action_has_one"}}
+    _picked_reply(workspace, ctx, conversation_id, 2)
+    assert _why(workspace, conversation_id) == {"action": {"why": "lately"}}
+    _picked_reply(workspace, ctx, conversation_id, 3)
+    assert _why(workspace, conversation_id) == {"strip": {"why": "lately"}, "action": {"why": "lately"}}
+
+
+def test_a_sign_the_mind_named_and_code_left_out_keeps_its_name(workspace: Path) -> None:
+    _person_id, conversation_id = _child(workspace)
+    _reply_with_sign(workspace, conversation_id, 1)
+    assert _why(workspace, conversation_id) == {"action": {"why": "mind_none"}}
+    _reply_with_sign(workspace, conversation_id, 2)
+    assert _why(workspace, conversation_id) == {"strip": {"why": "lately", "name": "yes"},
+                                                "action": {"why": "mind_none"}}
+
+
+def test_what_the_picker_says_is_kept_as_it_is_and_never_travels(workspace: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.services.feelings.picker import Picked
+
+    unsure = {"feeling": {"why": "unsure", "name": "happy", "chance": 0.08}, "strip": {"why": "no_feeling"},
+              "action": {"why": "none"}}
+    _person_id, conversation_id = _child(workspace)
+    first = _message("hi", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    ctx, _asked = _picker_ctx(workspace, monkeypatch, picked=lambda **_: Picked(None, unsure))
+    frames: list[Any] = []
+
+    async def keep_frame(frame: Any) -> None:
+        frames.append(frame)
+
+    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="Hello.", sending_id="r-1", by_character=True,
+                                           conversation_id=conversation_id, answers=first), emit=keep_frame))
+    assert spoken.expression is None and _why(workspace, conversation_id) == unsure
+    assert len(frames) == 1 and NOT_SHOWN_KEY not in frames[0].model_dump_json()
+
+
+def test_a_bug_in_the_pick_and_words_hiro_didnt_write_say_so_and_an_apps_message_says_nothing(
+        workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    person_id, conversation_id = _child(workspace)
+
+    def broken(**_: Any) -> None:
+        raise RuntimeError("a bug")
+
+    ctx, _asked = _picker_ctx(workspace, monkeypatch, picked=broken)
+    _picked_reply(workspace, ctx, conversation_id, 1)
+    assert {w["why"] for w in _why(workspace, conversation_id).values()} == {"failed"}
+    asked = _message("more", conversation_id, "m-9")
+    asyncio.run(persist_inbound(workspace, asked))
+    asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="r-9",
+                                  conversation_id=conversation_id, answers=asked), emit=_no_frames))
+    assert {w["why"] for w in _why(workspace, conversation_id).values()} == {"plain"}
+    asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
+                                  words="The door is open")))
+    assert _why(workspace, conversation_id) == {}

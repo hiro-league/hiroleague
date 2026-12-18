@@ -13,6 +13,8 @@ Hiro says"), and names one of the declared :data:`KINDS`. This module then:
    sign for the strip above the face, and an action on the face (laughing): each stays only when the chat's last few
    messages carried none of its kind, and the decision model isn't even asked for one that couldn't stay; a kept
    action brings its own sign (``services/face/rare.py``, ``prefs.feelings.strip_every`` and ``action_every``).
+   Each part that doesn't show keeps its reason beside the expression (``NOT_SHOWN_KEY``), which the admin's chat
+   page says in words (phase 12).
 3. **Keeps it** in the person's conversation before it leaves, with one mark (:data:`SAID_KEY`: its kind, who asked,
    what about, Mind B's stamp) and a place for each way it goes out, each waiting (``domain/reply_delivery.py``,
    Ground B phase 10). A keep that fails is an ERROR: the message still goes, once.
@@ -50,7 +52,26 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from ..domain import reply_delivery
-from ..domain.expression import EXPRESSION_KEY, switched
+from ..domain.expression import (
+    ACTION_PART,
+    BY_MODEL,
+    EXPRESSION_KEY,
+    FEELING_PART,
+    NOT_SHOWN_KEY,
+    REPLY_PARTS,
+    SIGN_PART,
+    WHY_ACTION_HAS_ONE,
+    WHY_CHARACTER_OFF,
+    WHY_FAILED,
+    WHY_LATELY,
+    WHY_MIND_NONE,
+    WHY_NONE,
+    WHY_OFF,
+    WHY_PLAIN,
+    not_shown,
+    switched,
+    why_not,
+)
 from ..domain.said import (
     APP,
     APP_MESSAGE,
@@ -127,6 +148,8 @@ class Spoken:
     words: str = ""
     worded: bool = False
     expression: dict[str, Any] | None = None  # the feeling kept with it, and carried in its frames
+    # Why each part of it that doesn't show doesn't (Hiro Row 1 - Body, phase 12), kept with it; carried in no frame
+    not_shown: dict[str, dict[str, Any]] = field(default_factory=dict)
     already: bool = False
     name: str = ""
     number: str = ""
@@ -235,15 +258,24 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         return out
     out.words, out.worded, worded_feeling = await _words(ctx, saying, kind, where)
     felt = worded_feeling if out.worded else saying.expression
-    if felt is None and out.words and (out.worded or saying.by_character) and _carries_feeling(kind):
-        felt = await _picked(ctx, saying, kind, where, out.words)
+    reasons: dict[str, dict[str, Any]] = {}  # why a part doesn't show, for the words under the message (phase 12)
+    if felt is None and out.words and _carries_feeling(kind):
+        if out.worded or saying.by_character:
+            felt, reasons = await _picked(ctx, saying, kind, where, out.words)
+        else:
+            reasons = _every_part(WHY_PLAIN)
+    by_model = bool(felt) and felt.get("by") == BY_MODEL
     if felt:
         # The owner's switches, an experiment (Hiro Row 1 - Body, phase 10): the reply's feeling and its action
         switches = _prefs(ctx).feelings
         felt = switched(dict(felt), feeling=bool(switches.reply_feeling), action=bool(switches.reply_action))
+        reasons = {**_switched_off(switches), **reasons}
     out.expression = dict(felt) if felt else None
     if out.expression and (out.expression.get("strip") or out.expression.get("action")):
-        await _kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id, saying.sending_id)
+        reasons.update(await _kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id,
+                                        saying.sending_id))
+    if reasons or out.expression:
+        out.not_shown = not_shown(out.expression, reasons, REPLY_PARTS, WHY_NONE if by_model else WHY_MIND_NONE)
     if WRITTEN_ON in kind.ways:
         return await _reply(ctx, saying, kind, out, emit)
     number = _whatsapp_here(number, where.name, saying.sending_id)
@@ -261,7 +293,8 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         places[MANDATORY_CHANNEL_NAME] = reply_delivery.place(until=until, text=text, now=now)
     if where.conversation_id is not None and body:
         out.row_id = await _keep(path, where.conversation_id, body, saying, kind,
-                                 {reply_delivery.PLACES_KEY: places} if places else {}, out.expression)
+                                 {reply_delivery.PLACES_KEY: places} if places else {}, out.expression,
+                                 out.not_shown)
         out.kept = out.row_id is not None
     if number:
         handed = await _hand(ctx, out, _WHATSAPP_CHANNEL, waits=kind.waits, to=number, media=saying.media)
@@ -363,20 +396,35 @@ async def _lately(ctx: ServerContext, conversation_id: int | None, sending_id: s
     return before, acted, every
 
 
+def _every_part(why: str) -> dict[str, dict[str, Any]]:
+    """The same reason for every part of a message's expression. Pure."""
+    return {part: why_not(why) for part in REPLY_PARTS}
+
+
+def _switched_off(switches: Any) -> dict[str, dict[str, Any]]:
+    """The parts the owner's reply switches leave out (the sign goes with the feeling's), each with that reason.
+    Pure."""
+    off = (() if switches.reply_feeling else (FEELING_PART, SIGN_PART)) + (() if switches.reply_action else (ACTION_PART,))
+    return {part: why_not(WHY_OFF) for part in off}
+
+
 async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
-                     sending_id: str) -> None:
+                     sending_id: str) -> dict[str, dict[str, Any]]:
     """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
-    few messages, and the sign when the action stays (it brings its own). Never raises: the message goes either way,
-    its feeling kept."""
+    few messages, and the sign when the action stays (it brings its own); returns why, by part. Never raises: the
+    message goes either way, its feeling kept."""
     from ..services.face.rare import ACTION_HAS_ONE, kept_rare
 
     before, acted, every = await _lately(ctx, conversation_id, sending_id)
     shown = {"strip": expression.get("strip"), "action": (expression.get("action") or {}).get("name")}
+    reasons: dict[str, dict[str, Any]] = {}
     for key, why in kept_rare(expression, before, every, acted):
         part = "the strip's sign" if key == "strip" else "the action"
         reason = "the action brings its own" if why == ACTION_HAS_ONE else \
             f"one went with the chat's last {every[key] - 1} messages"
         log.info(f"Speak: {part} {shown[key]!r} left out — {reason}", sending_id=sending_id)
+        reasons[key] = why_not(WHY_ACTION_HAS_ONE) if why == ACTION_HAS_ONE else why_not(WHY_LATELY, name=shown[key])
+    return reasons
 
 
 def _carries_feeling(kind: Kind) -> bool:
@@ -384,10 +432,12 @@ def _carries_feeling(kind: Kind) -> bool:
     return kind.name in (REPLY.name, STARTED.name) or kind.feels
 
 
-async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str) -> dict[str, Any] | None:
+async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str
+                  ) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
     """What the decision model picks for words the character wrote, when the owner chose that way and the character's
     feelings are on (phase 5): the feeling, and the sign and the action (phase 11), each asked for only when its
-    switch is on and none of its kind went lately. None otherwise. Never raises: the message goes either way."""
+    switch is on and none of its kind went lately. None otherwise; and why, for each part that doesn't show (phase
+    12). Never raises: the message goes either way."""
     from ..domain.preferences.models_feelings import WAY_MODEL
     from ..services.face.rare import STRIP, acts, shows
     from ..services.feelings.context import context_of
@@ -396,16 +446,23 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
     try:
         prefs = _prefs(ctx)
         feeling, action = bool(prefs.feelings.reply_feeling), bool(prefs.feelings.reply_action)
-        if prefs.feelings.way != WAY_MODEL or not (feeling or action) or ctx.agent_manager is None:
-            return None
+        reasons = _switched_off(prefs.feelings)
+        if not (feeling or action) or ctx.agent_manager is None:
+            return None, reasons
         character = await asyncio.to_thread(ctx.agent_manager.character_of, where.conversation_id)
         if not character.emotions_enabled:
-            return None
+            return None, _every_part(WHY_CHARACTER_OFF)
+        if prefs.feelings.way != WAY_MODEL:
+            return None, {**_every_part(WHY_MIND_NONE), **reasons}
         before, acted, every = await _lately(ctx, saying.conversation_id or where.conversation_id, saying.sending_id)
         strip = feeling and shows(before, every["strip"], STRIP)  # the sign goes with the feeling's switch
-        action = action and acts(acted, every["action"])
+        if feeling and not strip:
+            reasons[SIGN_PART] = why_not(WHY_LATELY)
+        if action and not acts(acted, every["action"]):
+            action = False
+            reasons[ACTION_PART] = why_not(WHY_LATELY)
         if not (feeling or action):
-            return None
+            return None, reasons
         answers = saying.answers_text.strip() if kind.name == REPLY.name else ""
         # Who Hiro and the person are, and the conversation before the message answered (phase 10)
         try:
@@ -418,13 +475,14 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
             log.error("❌ Speak: the feeling's context couldn't be read — it is picked from the words alone",
                       sending_id=saying.sending_id, exc_info=True)
             context = None
-        return await pick_feeling(Path(ctx.workspace_path), prefs, words, answers=answers, person=where.name,
-                                  hiro=character.name, context=context, feeling=feeling, strip=strip,
-                                  action=action)
+        picked = await pick_feeling(Path(ctx.workspace_path), prefs, words, answers=answers, person=where.name,
+                                    hiro=character.name, context=context, feeling=feeling, strip=strip,
+                                    action=action)
+        return picked.shown, {**reasons, **picked.reasons}
     except Exception:  # a bug in picking a feeling never stops the message: logged, and it goes without one
         log.error(f"❌ Speak: picking the feeling of {kind.label or kind.name} failed — it goes without one",
                   sending_id=saying.sending_id, exc_info=True)
-        return None
+        return None, _every_part(WHY_FAILED)
 
 
 async def _hand(ctx: ServerContext, out: Spoken, channel: str, *, waits: bool = True, to: str = "",
@@ -469,7 +527,7 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
         until = utc_now() + timedelta(minutes=int(_chat(ctx).answer_window_min))
         states = reply_delivery.waiting(answers.routing.channel, until=until)
         out.row_id = await _keep(Path(ctx.workspace_path), conversation_id, out.words, saying, kind,
-                                 {"in_reply_to": answers.routing.id, **states}, out.expression)
+                                 {"in_reply_to": answers.routing.id, **states}, out.expression, out.not_shown)
         out.kept = out.row_id is not None
     if emit is not None:
         await emit(frame)
@@ -514,14 +572,17 @@ def _kept_words(words: str, media: Mapping[str, Any]) -> str:
 
 
 async def _keep(workspace_path: Path, conversation_id: int, body: str, saying: Saying, kind: Kind,
-                extra: Mapping[str, Any], expression: Mapping[str, Any] | None = None) -> int | None:
-    """Kept in the conversation, with its mark and the feeling it carries; the row's id, or None when it couldn't be
-    (an ERROR: it still goes)."""
+                extra: Mapping[str, Any], expression: Mapping[str, Any] | None = None,
+                reasons: Mapping[str, Any] | None = None) -> int | None:
+    """Kept in the conversation, with its mark, the feeling it carries and why a part of it doesn't show
+    (``reasons``); the row's id, or None when it couldn't be (an ERROR: it still goes)."""
     from ..domain.message_store import save_message
 
     metadata = {**saying.details, SAID_KEY: mark(saying, kind), "sent_to": [], **extra}
     if expression:
         metadata[EXPRESSION_KEY] = dict(expression)
+    if reasons:
+        metadata[NOT_SHOWN_KEY] = dict(reasons)
     try:
         return await save_message(workspace_path, external_id=saying.sending_id, channel_id=conversation_id,
                                   sender_type="agent", sender_id="server", content_type="text", body=body,

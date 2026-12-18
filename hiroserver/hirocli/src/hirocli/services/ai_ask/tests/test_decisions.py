@@ -28,6 +28,7 @@ from hirocli.services.ai_ask.decisions import (
     Ask,
     Choice,
     DecisionError,
+    DecisionTimedOut,
     Score,
     _Where,
     decide,
@@ -151,6 +152,17 @@ def test_a_providers_refusal_is_words_for_a_person_and_counted_as_failed(tmp_pat
     with pytest.raises(DecisionError, match="400, The input was blocked"):
         asyncio.run(decide(tmp_path, "google:gemini-decision-2", PAYER, ASK, timeout_s=5))
     assert len(provider.bodies) == 1  # a paid call is never sent twice
+    assert [c["result"] for c in _calls(tmp_path)] == ["failed"]
+
+
+def test_no_answer_in_time_is_told_from_another_failure(tmp_path: Path, provider: _Provider,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(*_: Any, **__: Any) -> None:
+        raise decisions.httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(decisions.httpx.AsyncClient, "post", slow)
+    with pytest.raises(DecisionTimedOut, match="no answer within 5 s"):
+        asyncio.run(decide(tmp_path, "openai:gpt-6-luna", PAYER, ASK, timeout_s=5))
     assert [c["result"] for c in _calls(tmp_path)] == ["failed"]
 
 

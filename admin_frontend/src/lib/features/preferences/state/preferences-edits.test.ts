@@ -113,7 +113,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     decision: { profiles: {} },
-    feelings: { way: 'mind', profile: null, time_limit_s: 3, min_probability: 0.2, strip_every: 4, action_every: 6,
+    feelings: { way: 'mind', profile: null, time_limit_s: 3, min_probability: 0.1, min_probability_extras: 0.2, strip_every: 4, action_every: 6,
       react_feeling: true, react_action: true, reply_feeling: true, reply_action: true,
       whatsapp_face_strength: 0.7 }
   };

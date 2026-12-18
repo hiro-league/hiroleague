@@ -27,6 +27,31 @@ EXPRESSION_KEY = "expression"
 # of its answer (``runtime/agent_graph/nodes/reaction.py``). The reply keeps its own feeling, under EXPRESSION_KEY
 REACTION_KEY = "reaction"
 
+# The key a message keeps beside either of them: each part that didn't show and why (phase 12), for the words under the
+# message on the admin's chat page. Apart from what the face reads, so a part left out is never drawn
+NOT_SHOWN_KEY = "not_shown"
+# The parts of an expression, as its own keys name them; a reaction has no sign
+FEELING_PART, SIGN_PART, ACTION_PART = "feeling", "strip", "action"
+REPLY_PARTS = (FEELING_PART, SIGN_PART, ACTION_PART)
+REACTION_PARTS = (FEELING_PART, ACTION_PART)
+# Why a part didn't show: the page puts each in words (the admin's ``messages/felt-lines.ts``)
+WHY_OFF = "off"  # the owner's switch is off
+WHY_CHARACTER_OFF = "character_off"  # the character's feelings are off
+WHY_UNSURE = "unsure"  # picked, but less likely than the owner's floor (with its name and chance)
+WHY_LATELY = "lately"  # kept rare: one went with the chat's last few messages
+WHY_ACTION_HAS_ONE = "action_has_one"  # a sign: the action brings its own
+WHY_NO_FEELING = "no_feeling"  # a sign: it goes with a feeling only
+WHY_NONE = "none"  # the decision model chose none
+WHY_MIND_NONE = "mind_none"  # the mind named none
+WHY_REFUSED = "refused"  # the decision model gave no answer to this question
+WHY_TIME = "time"  # no answer in time (with the limit)
+WHY_LIMIT = "limit"  # the decision profile is at its limit
+WHY_NO_PROFILE = "no_profile"  # no decision profile is set
+WHY_FAILED = "failed"  # the decision couldn't be had, or a bug kept it away
+WHY_NO_WORDS = "no_words"  # the person's message has no words to react to
+WHY_PLAIN = "plain"  # words the character didn't write carry no feeling
+WHY_LATE = "late"  # a reaction that came once the reply was out (with its name)
+
 # Who picked it: the mind, while it wrote the words, or a decision model, from the finished words (phase 5,
 # ``services/feelings/picker.py``; the owner's choice is ``prefs.feelings.way``)
 BY_MIND = "mind"
@@ -222,6 +247,19 @@ def expression_in(metadata: Mapping[str, Any] | None, key: str = EXPRESSION_KEY)
                          action_when=when)
 
 
+def why_not(why: str, **details: Any) -> dict[str, Any]:
+    """One part's reason, as :data:`NOT_SHOWN_KEY` keeps it: ``{"why": ...}`` with what the words need (a name, a
+    chance, a time limit), left out when empty. Pure."""
+    return {"why": why, **{key: value for key, value in details.items() if value not in (None, "")}}
+
+
+def not_shown(shown: Mapping[str, Any] | None, reasons: Mapping[str, Mapping[str, Any]], parts: tuple[str, ...],
+              otherwise: str) -> dict[str, dict[str, Any]]:
+    """Every one of ``parts`` that ``shown`` (an expression or a reaction, None for none) doesn't carry, with its
+    reason: the one in ``reasons``, else ``otherwise``. Pure."""
+    return {part: dict(reasons.get(part) or why_not(otherwise)) for part in parts if not (shown or {}).get(part)}
+
+
 def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) -> dict[str, Any] | None:
     """``expression`` with what the owner's switches leave out (``prefs.feelings``, an experiment): with the feeling
     off, its feeling, strength and strip's sign go and its action stays alone; with the action off, the action goes.
@@ -237,7 +275,11 @@ def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) 
     return kept if kept.get("feeling") or kept.get("action") else None
 
 
-__all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "AFTER_WORDS", "BY_MIND", "BY_MODEL",
-           "EXPRESSION_KEY", "FEELINGS", "FEELINGS_FILE", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "REPLY_FEELING_WORDS",
-           "REPLY_WHEN", "REPLY_WHEN_WORDS", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
-           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply", "switched", "when_of"]
+__all__ = ["ACTIONS", "ACTION_PART", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "AFTER_WORDS", "BY_MIND", "BY_MODEL",
+           "EXPRESSION_KEY", "FEELINGS", "FEELINGS_FILE", "FEELING_PART", "FEELING_WORDS", "NEUTRAL", "NOT_SHOWN_KEY",
+           "REACTION_KEY", "REACTION_PARTS", "REPLY_FEELING_WORDS", "REPLY_PARTS", "REPLY_WHEN", "REPLY_WHEN_WORDS",
+           "ReplyForm", "SIGN_PART", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS", "WHEN_BEFORE",
+           "WHY_ACTION_HAS_ONE", "WHY_CHARACTER_OFF", "WHY_FAILED", "WHY_LATE", "WHY_LATELY", "WHY_LIMIT",
+           "WHY_MIND_NONE", "WHY_NONE", "WHY_NO_FEELING", "WHY_NO_PROFILE", "WHY_NO_WORDS", "WHY_OFF", "WHY_PLAIN",
+           "WHY_REFUSED", "WHY_TIME", "WHY_UNSURE", "WordedForm", "expression_in", "expression_of", "not_shown",
+           "read_reply", "switched", "when_of", "why_not"]

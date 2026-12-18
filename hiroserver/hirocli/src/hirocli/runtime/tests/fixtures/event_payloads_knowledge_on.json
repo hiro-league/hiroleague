@@ -12,6 +12,22 @@
     }
   },
   {
+    "event": "graph.reaction.completed",
+    "payload": {
+      "inbound_id": "in-1",
+      "chat_channel_id": 1,
+      "reaction": null,
+      "not_shown": {
+        "feeling": {
+          "why": "character_off"
+        },
+        "action": {
+          "why": "character_off"
+        }
+      }
+    }
+  },
+  {
     "event": "graph.llm.usage",
     "payload": {
       "inbound_id": "in-1",
@@ -31,11 +47,11 @@
       "thread_id": "t-1",
       "reply_text": "answer with knowledge",
       "reply_id": "reply-<uuid>",
-      "request_voice_reply": false,
-      "knowledge_sources": [],
       "expression": null,
       "written": true,
-      "user_text": "what is hiro?"
+      "user_text": "what is hiro?",
+      "request_voice_reply": false,
+      "knowledge_sources": []
     }
   },
   {

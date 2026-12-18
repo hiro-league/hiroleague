@@ -1317,9 +1317,19 @@
     "path": "feelings.min_probability",
     "nullable": false,
     "type": "number",
-    "default": 0.2,
-    "title": "Lowest probability kept",
+    "default": 0.1,
+    "title": "Lowest probability kept: feeling",
     "description": "A feeling picked less likely than this is left out, and the face stays at rest.",
+    "min": 0.0,
+    "max": 1.0
+  },
+  "feelings.min_probability_extras": {
+    "path": "feelings.min_probability_extras",
+    "nullable": false,
+    "type": "number",
+    "default": 0.2,
+    "title": "Lowest probability kept: sign and action",
+    "description": "A sign or an action picked less likely than this is left out.",
     "min": 0.0,
     "max": 1.0
   },

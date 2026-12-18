@@ -476,7 +476,11 @@ export type TimeLimitSeconds = number;
 /**
  * A feeling picked less likely than this is left out, and the face stays at rest.
  */
-export type LowestProbabilityKept = number;
+export type LowestProbabilityKeptFeeling = number;
+/**
+ * A sign or an action picked less likely than this is left out.
+ */
+export type LowestProbabilityKeptSignAndAction = number;
 /**
  * A sign for the strip above Hiro's face shows only when none of the chat's last messages before it had one: 4 is at most one message in four, never two in a row.
  */
@@ -1012,7 +1016,8 @@ export interface FeelingsPreferences {
   way: HowTheFeelingIsPicked;
   profile: DecisionProfile1;
   time_limit_s: TimeLimitSeconds;
-  min_probability: LowestProbabilityKept;
+  min_probability: LowestProbabilityKeptFeeling;
+  min_probability_extras: LowestProbabilityKeptSignAndAction;
   strip_every: StripSignAtMostOneMessageIn;
   action_every: ActionAtMostOneMessageIn;
   react_feeling: ReactionFeeling;

@@ -105,7 +105,7 @@
       class={cn(!ctrl.showAgentTokensUi && 'opacity-50')}
       aria-label={ctrl.showAgentTokensUi ? 'Hide message stats' : 'Show message stats'}
       aria-pressed={ctrl.showAgentTokensUi}
-      title={ctrl.showAgentTokensUi ? 'Hide token & cost stats' : 'Show token & cost stats'}
+      title={ctrl.showAgentTokensUi ? 'Hide stats: feelings, tokens & cost' : 'Show stats: feelings, tokens & cost'}
       onclick={() => {
         ctrl.showAgentTokensUi = !ctrl.showAgentTokensUi;
       }}

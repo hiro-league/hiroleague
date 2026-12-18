@@ -11,6 +11,8 @@
   import { formatChatTimestamp } from '$lib/features/chat-channels/chat-datetime';
   import AgentTokenCounter from '$lib/features/chat-channels/messages/AgentTokenCounter.svelte';
   import AgentToolStack from '$lib/features/chat-channels/messages/AgentToolStack.svelte';
+  import FeltLines from '$lib/features/chat-channels/messages/FeltLines.svelte';
+  import { feltLines } from '$lib/features/chat-channels/messages/felt-lines';
   import {
     agentCostLabel,
     agentElapsedLabel,
@@ -67,12 +69,14 @@
   const showTokensUi = $derived(
     showAgentTokensUi && (outputTokens > 0 || inputTokensIncl > 0 || Boolean(costLabel) || Boolean(elapsedLabel))
   );
+  // What Hiro felt and did with it, or why nothing showed: part of the stats, on the same button
+  const felt = $derived(showAgentTokensUi ? feltLines(message) : []);
 </script>
 
 <div class={cn('flex w-full', isUser ? 'justify-end' : 'justify-start')} in:fly={{ y: 8, duration: 160 }}>
   <div
     class={cn(
-      'grid max-w-[85%] gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
+      'grid max-w-full gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
       isUser
         ? 'bg-primary text-primary-foreground'
         : 'border border-border bg-secondary text-secondary-foreground dark:border-border dark:bg-secondary/40 dark:text-foreground dark:ring-1 dark:ring-border/80'
@@ -113,10 +117,15 @@
         audioItem={audioItem}
       />
     {/if}
-    {#if showTokensUi || message.created_at}
-      <!-- Stack telemetry + timestamp on their own lines so the stats
-           never wrap awkwardly inside narrow bubbles (e.g. the overlay). -->
-      <div class={cn('flex min-w-0 flex-col gap-0.5 pt-0.5', isUser ? 'items-end' : 'items-start')}>
+    {#if showTokensUi || felt.length || message.created_at}
+      <!-- What Hiro felt on one line, the tokens on the next, then the time. A bubble too narrow for what Hiro felt (the
+           floating window) breaks between its parts. -->
+      <div class={cn('flex min-w-0 flex-col gap-1 pt-0.5', isUser ? 'items-end' : 'items-start')}>
+        {#if felt.length}
+          <div class={cn('flex min-w-0 flex-wrap items-center gap-1.5', isUser && 'justify-end')}>
+            <FeltLines lines={felt} />
+          </div>
+        {/if}
         {#if showTokensUi}
           <AgentTokenCounter
             inputValue={inputTokensIncl}

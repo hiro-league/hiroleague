@@ -3,7 +3,7 @@
   import { fly } from 'svelte/transition';
   import { ArrowDown, MessageCircle, MessagesSquare } from '@lucide/svelte';
   import ChatMessageBubble from '$lib/features/chat-channels/messages/ChatMessageBubble.svelte';
-  // mockup (Hiro Row 1 - Mind A): how a message Hiro started is marked.
+  // Hiro Row 1 - Mind A: how a message Hiro started is marked.
   import ChatComposerOptions from '$lib/features/chat-channels/messages/ChatComposerOptions.svelte';
   import ChatMessageComposer from '$lib/features/chat-channels/messages/ChatMessageComposer.svelte';
   import { who } from '$kit/state/who.svelte';
@@ -128,7 +128,7 @@
     return () => keep.disconnect();
   });
 
-  // mockup (Hiro Row 1 - Body): only Hiro has a body so far; the floating chat window has its own spot, at its top.
+  // Hiro Row 1 - Body: only Hiro has a body so far; the floating chat window has its own spot, at its top.
   const showFace = $derived(!dense && showHeader && ctrl.selectedCharacterId === 'hiro');
 
   const inboundAgentMetaByReplyId = $derived.by(() => agentMetadataByReplyId(messages));
@@ -177,7 +177,7 @@
     {:else if messagesError}
       <Notice class="shrink-0" title="Could not load messages" message={messagesError} />
     {:else}
-      <!-- mockup (Hiro Row 1 - Body): where Hiro's face docks on this page, a card above the conversation on a phone,
+      <!-- Hiro Row 1 - Body: where Hiro's face docks on this page, a card above the conversation on a phone,
            at its right on a wide screen -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden lg:flex-row-reverse">
         {#if showFace}
@@ -210,7 +210,7 @@
               )}
               onscroll={handleMessagesScroll}
             >
-              <div class="grid max-w-3xl gap-3">
+              <div class="grid gap-3">
                 {#each messages as message (message.id)}
                   <ChatMessageBubble
                     {message}
@@ -255,18 +255,19 @@
             {/if}
           </div>
         {/if}
-        <!-- Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3) -->
-        {#if ctrl.selectedChannelId && channels.length > 0 && !channelsError && who.me?.owner}
-          <!-- The face test (Hiro Row 1 - Body): the dev admin only, never built into the live one. -->
-          {#if import.meta.env.DEV}
-            {#await import('$lib/features/chat-channels/face/FaceTestStrip.svelte') then strip}
-              <strip.default {ctrl} />
-            {/await}
-          {/if}
-          <ChatMessageComposer bind:this={composerRef} {ctrl} {dense} {compactComposer} />
+      </div>
+      </div>
+      <!-- Under the messages and the face both, so what you send with has the card's whole width -->
+      <!-- Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3) -->
+      {#if ctrl.selectedChannelId && channels.length > 0 && !channelsError && who.me?.owner}
+        <!-- The face test (Hiro Row 1 - Body): the dev admin only, never built into the live one. -->
+        {#if import.meta.env.DEV}
+          {#await import('$lib/features/chat-channels/face/FaceTestStrip.svelte') then strip}
+            <strip.default {ctrl} folded={dense && !showHeader} />
+          {/await}
         {/if}
-      </div>
-      </div>
+        <ChatMessageComposer bind:this={composerRef} {ctrl} {dense} {compactComposer} />
+      {/if}
     {/if}
   </div>
 </section>

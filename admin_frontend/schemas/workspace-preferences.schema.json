@@ -561,11 +561,19 @@
           "type": "number"
         },
         "min_probability": {
-          "default": 0.2,
+          "default": 0.1,
           "description": "A feeling picked less likely than this is left out, and the face stays at rest.",
           "maximum": 1.0,
           "minimum": 0.0,
-          "title": "Lowest probability kept",
+          "title": "Lowest probability kept: feeling",
+          "type": "number"
+        },
+        "min_probability_extras": {
+          "default": 0.2,
+          "description": "A sign or an action picked less likely than this is left out.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Lowest probability kept: sign and action",
           "type": "number"
         },
         "strip_every": {
@@ -625,6 +633,7 @@
         "profile",
         "time_limit_s",
         "min_probability",
+        "min_probability_extras",
         "strip_every",
         "action_every",
         "react_feeling",

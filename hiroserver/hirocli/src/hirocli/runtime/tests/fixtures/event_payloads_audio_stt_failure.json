@@ -31,6 +31,22 @@
     }
   },
   {
+    "event": "graph.reaction.completed",
+    "payload": {
+      "inbound_id": "in-1",
+      "chat_channel_id": 1,
+      "reaction": null,
+      "not_shown": {
+        "feeling": {
+          "why": "character_off"
+        },
+        "action": {
+          "why": "character_off"
+        }
+      }
+    }
+  },
+  {
     "event": "graph.run.completed",
     "payload": {
       "inbound_id": "in-1",

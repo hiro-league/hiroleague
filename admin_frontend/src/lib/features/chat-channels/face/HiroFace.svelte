@@ -1,5 +1,5 @@
 <script lang="ts">
-  // mockup (Hiro Row 1 - Body, phase 2): Hiro's one face, drawn once by the app's shell over every page. It follows
+  // Hiro Row 1 - Body, phase 2: Hiro's one face, drawn once by the app's shell over every page. It follows
   // the conversation by itself, and notices the mouse: it looks at it now and then, watches it closely when it comes
   // near, blinks at a click, and swings as it is carried. Floating, it is dragged by its face, resized from its corner,
   // and put back to its default size and place; the mouse wheel makes the head smaller or bigger inside its frame,
@@ -7,7 +7,7 @@
   // chat window's top or the chat page's card; made small, it is a live icon in the top bar, which pops it back up.
   // Full screen and back from any of them. The strip on top of the head says what Hiro is doing, and a reply's words
   // show under the head as a film's subtitles, one sentence at a time.
-  // Built from: a new piece (closest: a picture-in-picture window); the kit's MockupBadge and shadcn's Button.
+  // Built from: a new piece (closest: a picture-in-picture window); shadcn's Button.
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import {
@@ -23,13 +23,11 @@
   } from '@lucide/svelte';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
   import { mountFace } from '$lib/features/hiro-face/body/mount.js';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import { cn } from '$lib/utils';
   import { stripText } from './face-doing';
   import { createFaceDriver } from './face-driver.svelte';
-  import FaceSwitches from './FaceSwitches.svelte';
   import { faceDock } from './face-dock.svelte';
   import { FACE_RATIO, placeFloat } from './face-float';
 
@@ -313,7 +311,6 @@
   {/if}
 
   {#if where !== 'small'}
-    <MockupBadge class={cn('absolute left-2 bg-black/60', barred ? 'top-11' : 'top-2')} />
     <!-- The reply's words, as a film's subtitles: white with a dark edge, so they read over any background and
          over the page when the face is seen through. -->
     <div
@@ -380,8 +377,6 @@
         >
           <SquareDashed size={14} />
         </Button>
-        <!-- Phase 10, an experiment: the reaction's and the reply's switches, the core's settings -->
-        <FaceSwitches class={iconButton} />
       {/if}
       <div class="ml-auto flex gap-0.5">
         {#if where === 'full'}

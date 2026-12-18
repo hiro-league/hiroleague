@@ -21,6 +21,22 @@
     }
   },
   {
+    "event": "graph.reaction.completed",
+    "payload": {
+      "inbound_id": "in-1",
+      "chat_channel_id": 1,
+      "reaction": null,
+      "not_shown": {
+        "feeling": {
+          "why": "character_off"
+        },
+        "action": {
+          "why": "character_off"
+        }
+      }
+    }
+  },
+  {
     "event": "graph.llm.usage",
     "payload": {
       "inbound_id": "in-1",
@@ -40,11 +56,11 @@
       "thread_id": "t-1",
       "reply_text": "got your voice note",
       "reply_id": "reply-<uuid>",
-      "request_voice_reply": false,
-      "knowledge_sources": [],
       "expression": null,
       "written": true,
-      "user_text": "hello from audio"
+      "user_text": "hello from audio",
+      "request_voice_reply": false,
+      "knowledge_sources": []
     }
   },
   {

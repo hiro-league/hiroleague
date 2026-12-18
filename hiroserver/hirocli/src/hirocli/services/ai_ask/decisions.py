@@ -100,6 +100,10 @@ class DecisionError(RuntimeError):
     """A decision that couldn't be had: the message is words for a person."""
 
 
+class DecisionTimedOut(DecisionError):
+    """No answer within the caller's time limit."""
+
+
 @dataclass(frozen=True)
 class _Where:
     url: str
@@ -286,17 +290,17 @@ async def decide(workspace_path: Path, model_id: str, payer: Payer, ask: Ask, *,
     body = shape.body(ask, where.api_model)
     started = time.monotonic()
 
-    def failed(words: str, **fields: Any) -> DecisionError:
+    def failed(words: str, error: type[DecisionError] = DecisionError, **fields: Any) -> DecisionError:
         ms = int((time.monotonic() - started) * 1000)
         record(workspace_path, payer, kind=KIND, model_id=model_id, billing=billing, ms=ms, result="failed")
         log.warning(f"⚠️ Decision: {model_id} gave no answer — {words}", model=model_id, elapsed_ms=ms, **fields)
-        return DecisionError(f"{model_id} gave no answer: {words}")
+        return error(f"{model_id} gave no answer: {words}")
 
     try:
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             response = await client.post(where.url, json=body, headers=dict(where.headers))
     except httpx.TimeoutException as exc:
-        raise failed(f"no answer within {timeout_s:g} s") from exc
+        raise failed(f"no answer within {timeout_s:g} s", DecisionTimedOut) from exc
     except httpx.HTTPError as exc:  # not reached, or the connection dropped: never sent again (it may have run)
         raise failed(f"the call failed ({type(exc).__name__})") from exc
     if response.status_code >= 400:
@@ -314,5 +318,5 @@ async def decide(workspace_path: Path, model_id: str, payer: Payer, ask: Ask, *,
     return Decided(answers, tokens_in, ms)
 
 
-__all__ = ["DEVELOPER", "HIRO", "KIND", "PERSON", "Answer", "Ask", "Choice", "Decided", "DecisionError", "Question",
-           "Score", "decide", "providers"]
+__all__ = ["DEVELOPER", "HIRO", "KIND", "PERSON", "Answer", "Ask", "Choice", "Decided", "DecisionError", "DecisionTimedOut",
+           "Question", "Score", "decide", "providers"]

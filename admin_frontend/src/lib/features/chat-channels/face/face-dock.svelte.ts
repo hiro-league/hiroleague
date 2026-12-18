@@ -1,4 +1,4 @@
-// mockup (Hiro Row 1 - Body, phase 2): where Hiro's one face is. It floats where it was dragged, at the size it was
+// Hiro Row 1 - Body, phase 2: where Hiro's one face is. It floats where it was dragged, at the size it was
 // given; docked, it sits at the top of the chat window when that is open, else in the chat page's card; made small,
 // it is a live icon in the top bar. The places it docks into are spots that report their element here, and the face
 // lies over the spot it is in: one face, drawn once, moved between them.
@@ -49,7 +49,7 @@ export const faceDock = {
   get zoom() {
     return zoom;
   },
-  /** mockup: kept in this browser; the real build keeps it in the workspace's settings. */
+  /** Kept in this browser. */
   get renderer() {
     return renderer;
   },

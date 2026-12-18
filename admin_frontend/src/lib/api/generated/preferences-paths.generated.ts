@@ -32,6 +32,7 @@ export type PreferencePath =
   | 'features.off'
   | 'feelings.action_every'
   | 'feelings.min_probability'
+  | 'feelings.min_probability_extras'
   | 'feelings.profile'
   | 'feelings.react_action'
   | 'feelings.react_feeling'

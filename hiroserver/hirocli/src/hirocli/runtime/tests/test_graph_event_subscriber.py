@@ -386,7 +386,7 @@ async def test_graph_run_failed_sets_friendly_error_metadata(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_the_reaction_is_written_on_the_persons_message_and_sent_nowhere(tmp_path) -> None:
     # Hiro Row 1 - Body, phase 10: the chat page reads it from the row at its next poll; no frame carries it
-    from hirocli.domain.expression import REACTION_KEY
+    from hirocli.domain.expression import NOT_SHOWN_KEY, REACTION_KEY
     from hirocli.runtime.agent_graph import GRAPH_REACTION_COMPLETED
 
     ensure_data_db(tmp_path)
@@ -406,9 +406,42 @@ async def test_the_reaction_is_written_on_the_persons_message_and_sent_nowhere(t
     sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
     reaction = {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
     await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED,
-                       {"inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "reaction": reaction})
+                       {"inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "reaction": reaction,
+                        "not_shown": {"action": {"why": "none"}}})
 
     history = await list_message_history(tmp_path, channel.id, limit=None)
     by_id = {str(row["id"]): row for row in history}
     assert by_id["user-msg-react"]["metadata"][REACTION_KEY] == reaction
+    assert by_id["user-msg-react"]["metadata"][NOT_SHOWN_KEY] == {"action": {"why": "none"}}
     assert emitted == []
+
+
+@pytest.mark.asyncio
+async def test_a_reaction_that_comes_once_the_reply_is_out_is_kept_as_a_reason_only(tmp_path) -> None:
+    # The face shows a reaction only while no reply has come: kept as one, it would count as an action that played
+    from hirocli.domain.expression import NOT_SHOWN_KEY, REACTION_KEY
+    from hirocli.runtime.agent_graph import GRAPH_REACTION_COMPLETED
+
+    ensure_data_db(tmp_path)
+    channel = create_channel(tmp_path, name="late", character_id="hiro", user_id=1)
+
+    async def emit(msg: UnifiedMessage) -> None:
+        raise AssertionError("no frame carries a reaction")
+
+    inbound = UnifiedMessage(
+        routing=MessageRouting(id="user-msg-late", channel="devices", direction="inbound", sender_id="admin",
+                               metadata={CHAT_CHANNEL_ID_METADATA_KEY: f"server-{channel.id}"}),
+        content=[ContentItem(content_type="text", body="Ha!")],
+    )
+    sub = GraphEventSubscriber(ctx=_Ctx(workspace_path=tmp_path, device_names=_DeviceNames()),  # type: ignore[arg-type]
+                               emit_outbound=emit)
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
+    sub._run_state[inbound.routing.id]["reply_pk"] = 99  # the reply is out
+    await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED, {
+        "inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "not_shown": {},
+        "reaction": {"feeling": "amused", "strength": 1.0, "by": "model", "action": {"name": "laughing"}}})
+
+    [row] = await list_message_history(tmp_path, channel.id, limit=None)
+    assert REACTION_KEY not in row["metadata"]
+    assert row["metadata"][NOT_SHOWN_KEY] == {"feeling": {"why": "late", "name": "amused"},
+                                              "action": {"why": "late", "name": "laughing"}}

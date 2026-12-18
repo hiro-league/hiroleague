@@ -44,7 +44,7 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         // How strong a feeling must be for Hiro's face to follow its WhatsApp message (advanced: tuned on real chats)
         { kind: 'number', path: 'feelings.whatsapp_face_strength' },
         // Phase 10, an experiment: the reaction to the person's message and the reply's own feeling, each with its
-        // action, switched on or off here and from the chat page's face
+        // action, switched on or off here and from the chat page's message options
         {
           kind: 'grid',
           cols: 2,
@@ -64,11 +64,12 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           fields: [
             {
               kind: 'grid',
-              cols: 3,
+              cols: 2,
               fields: [
                 { kind: 'searchProfile', profileKind: 'decision', path: 'feelings.profile' },
                 { kind: 'number', path: 'feelings.time_limit_s' },
-                { kind: 'number', path: 'feelings.min_probability' }
+                { kind: 'number', path: 'feelings.min_probability' },
+                { kind: 'number', path: 'feelings.min_probability_extras' }
               ]
             }
           ]
