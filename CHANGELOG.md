@@ -2,6 +2,18 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.35 · build 37 - Fri, Dec 18, 2026, 4:30 PM
+
+### Core
+
+#### Added
+
+- When a decision model picks Hiro's feeling, it also picks the sign on the strip above the face and the action that goes with the reply (laughing, crying, singing and the others); until now only Hiro naming its own feeling brought them. Both stay as rare as Settings › General › Hiro's face says.
+
+#### Changed
+
+- Falling asleep and playing dead always come after Hiro's words, never while it talks.
+
 ## Hiro League 0.3.34 · build 36 - Fri, Dec 18, 2026, 3:38 PM
 
 ### Core
