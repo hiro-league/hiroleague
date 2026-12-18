@@ -501,6 +501,10 @@ export type ReplyFeeling = boolean;
  * Hiro's reply may bring an action on the face.
  */
 export type ReplyAction = boolean;
+/**
+ * A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.
+ */
+export type WhatsAppFaceFromStrength = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -1015,4 +1019,5 @@ export interface FeelingsPreferences {
   react_action: ReactionAction;
   reply_feeling: ReplyFeeling;
   reply_action: ReplyAction;
+  whatsapp_face_strength: WhatsAppFaceFromStrength;
 }

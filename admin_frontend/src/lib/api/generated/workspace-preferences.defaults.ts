@@ -250,6 +250,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "react_feeling": true,
     "react_action": true,
     "reply_feeling": true,
-    "reply_action": true
+    "reply_action": true,
+    "whatsapp_face_strength": 0.7
   }
 } as WorkspacePreferences;

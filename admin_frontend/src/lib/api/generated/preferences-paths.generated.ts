@@ -40,6 +40,7 @@ export type PreferencePath =
   | 'feelings.strip_every'
   | 'feelings.time_limit_s'
   | 'feelings.way'
+  | 'feelings.whatsapp_face_strength'
   | 'graph.backend'
   | 'graph.custom_extraction_instructions'
   | 'graph.embedder_profile'

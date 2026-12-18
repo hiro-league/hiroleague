@@ -1,8 +1,8 @@
 """When a WhatsApp message carries Hiro's face (Hiro Row 1 - Body, phase 8).
 
 Like a person's smiley: only when Hiro really feels something. Code decides, never a field the mind fills (Michel,
-Dec 15, 2026): a feeling other than neutral, strong enough, and not the face that chat just got. The level and the
-quiet time are values, tuned on real chats.
+Dec 15, 2026): a feeling other than neutral, strong enough (the owner's level, ``prefs.feelings.whatsapp_face_strength``),
+and not the face that chat just got.
 """
 
 from __future__ import annotations
@@ -14,8 +14,6 @@ from typing import Any
 
 from ...domain.expression import NEUTRAL, expression_in
 
-# The feeling's strength from which its face goes
-STRENGTH_AT_LEAST = 0.8
 # After a face, the same face isn't sent to that chat again for this long; another feeling's face goes
 SAME_FACE_QUIET = timedelta(hours=1)
 
@@ -28,15 +26,17 @@ class Sent:
     at: datetime
 
 
-def face_for(expression: Mapping[str, Any] | None, last: Sent | None, now: datetime) -> tuple[str, float] | None:
+def face_for(expression: Mapping[str, Any] | None, last: Sent | None, now: datetime,
+             at_least: float) -> tuple[str, float] | None:
     """The feeling and strength whose face goes with a message that carries ``expression``, after ``last`` (the face
-    the chat last got, None for none); None when the message goes as words only. Pure."""
+    the chat last got, None for none), when it is at least ``at_least`` strong; None when the message goes as words
+    only. Pure."""
     read = expression_in({"expression": expression}) if expression else None
-    if read is None or read["feeling"] == NEUTRAL or read["strength"] < STRENGTH_AT_LEAST:
+    if read is None or read["feeling"] == NEUTRAL or read["strength"] < at_least:
         return None
     if last is not None and last.feeling == read["feeling"] and now - last.at < SAME_FACE_QUIET:
         return None
     return read["feeling"], read["strength"]
 
 
-__all__ = ["SAME_FACE_QUIET", "STRENGTH_AT_LEAST", "Sent", "face_for"]
+__all__ = ["SAME_FACE_QUIET", "Sent", "face_for"]

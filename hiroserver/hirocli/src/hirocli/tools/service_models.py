@@ -37,6 +37,7 @@ class ServiceInstallResult:
     firewall: list[str] = field(default_factory=list)
     front_door_names: str | None = None  # what announces the names on the LAN, or what to do for it (Linux)
     cpp_runtime: str | None = None  # Windows: Microsoft's C++ runtime, present, installed now, or what to do for it
+    face_libraries: str | None = None  # Linux: the system libraries of the browser that draws Hiro's face, or what to do
     # The admin's port on this machine: from the service's own workspace once its first start made it (None: not
     # readable or not made in time); and whether this install put the service there for the first time.
     admin_port: int | None = None

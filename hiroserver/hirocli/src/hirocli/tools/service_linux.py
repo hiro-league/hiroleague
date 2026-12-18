@@ -33,6 +33,7 @@ from .. import linux_service as ls
 from .. import release_install as rel
 from ..constants import ENV_CORE_NAME, ENV_DATA_DIR
 from ..domain.front_door import ENV_FRONT_DOOR
+from ..services.face import browser as face_browser
 from .service_models import ServiceControlResult, ServiceInstallResult, ServiceStatusResult, ServiceUninstallResult
 
 log = Logger.get("TOOLS.SERVICE")
@@ -96,6 +97,8 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         # The machine's front door, set up by the default service only (one per machine), before the core starts: the
         # core's account joins Caddy's group here, which a process started after it has.
         front = door.install_linux(core) if not workspace else None
+        # The face's browser is the core's own download (services/face/browser.py); its system libraries need root
+        face = face_browser.install_libraries()
         if front is not None:
             spec = dataclasses.replace(spec, environment={**spec.environment, ENV_FRONT_DOOR: front.admin})
         account.write_sudoers(account.sudoers_text("linux", account.admins(), ls.home(), unit))
@@ -136,6 +139,7 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         front_door=front.service if front else None,
         front_door_account=front.account if front else None,
         front_door_names=front.names if front else None,
+        face_libraries=face,
     )
 
 
