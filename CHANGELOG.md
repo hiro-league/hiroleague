@@ -2,6 +2,25 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.33 · build 35 - Fri, Dec 18, 2026, 3:49 AM
+
+### Core
+
+#### Added
+
+- Hiro's face laughs when Hiro says something funny: its eyes turn to arcs, its mouth opens on each "ha", its head bounces and the strip shows HA HA HA, before, during or after the words. Laughing shows only while Hiro names its own feeling (Settings › General › Hiro's face).
+- **Settings › General › Hiro's face › Action at most one message in:** how rare a laugh is in a chat; with 6, at most one message in six has one, and never two in a row.
+- **Settings › General › Hiro's face › WhatsApp face from strength** (an advanced setting): how strong Hiro's feeling must be for a picture of its face to follow a WhatsApp message; 0.7 by default.
+
+#### Changed
+
+- The server downloads the browser that draws Hiro's face for WhatsApp by itself, once, at its start where WhatsApp is on (about 140 MB). On Linux, `sudo hiro service install` also installs the system libraries that browser needs.
+
+#### Fixed
+
+- Hiro's face now follows WhatsApp messages with a strong feeling: none had gone, since the level was above what feelings reach and the browser that draws the face was never installed.
+- When Hiro's face can't go on WhatsApp, the server's log says why: the browser not downloaded yet, or system libraries missing.
+
 ## Hiro League 0.3.32 · build 34 - Wed, Dec 16, 2026, 3:42 PM
 
 ### Core
