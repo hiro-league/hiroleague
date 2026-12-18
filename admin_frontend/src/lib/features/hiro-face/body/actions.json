@@ -1,5 +1,5 @@
 {
-  "_about": "The actions on Hiro's face (Hiro Row 1 - Body): each of a kind (beats: laughing; power: turns off), with its versions and the one Hiro uses, as strip-signs.json has them. A version keeps its values whole; which values there are is its kind's (actions.js). The expression editor's Actions tab is where they are changed; the face reads this file. 'where': In Hiro (the mind may name it), Yours (made in the editor).",
+  "_about": "The actions on Hiro's face (Hiro Row 1 - Body): each of a kind (beats: laughing; sobs: crying; power: turns off), with its versions and the one Hiro uses, as strip-signs.json has them. A version keeps its values whole; which values there are is its kind's (actions.js). The expression editor's Actions tab is where they are changed; the face reads this file. 'where': In Hiro (the mind may name it), Yours (made in the editor).",
   "laughing": {
     "kind": "beats",
     "where": "In Hiro",
@@ -59,6 +59,39 @@
           "droop": 0.9,
           "earsFade": 0.6,
           "stripFade": 0.3,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "crying": {
+    "kind": "sobs",
+    "where": "Yours",
+    "uses": "crying:claude-1",
+    "versions": [
+      {
+        "id": "crying:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T12:00:00",
+        "values": {
+          "sobs": 5,
+          "every": 0.62,
+          "vary": 0.25,
+          "build": 0.5,
+          "settle": 1.6,
+          "squint": 0.8,
+          "tears": 1,
+          "frown": 2.6,
+          "wobble": 0.9,
+          "gasp": 0.45,
+          "lipBeat": 1.4,
+          "mouthDuring": 0.3,
+          "hangs": 7,
+          "shudder": 2.4,
+          "shake": 0.8,
+          "dims": 0.3,
+          "earsDim": 0.5,
           "strip": ""
         }
       }

@@ -68,6 +68,18 @@ const NUMBERS = {
   rock: { label: 'Rocks side to side', min: 0, max: 5, step: 0.1, unit: '°' },
   glowBeat: { label: 'Screen flashes', min: 0, max: 1, step: 0.05, unit: '' },
   earsBeat: { label: 'Ears flash', min: 0, max: 1.5, step: 0.05, unit: '' },
+  // sobs
+  sobs: { label: 'How many', min: 1, max: 12, step: 1, unit: '' },
+  squint: { label: 'Pulled into the crying shape', min: 0, max: 1, step: 0.05, unit: '' },
+  tears: { label: 'Tears', min: 0, max: 1, step: 0.05, unit: '' },
+  frown: { label: 'Turns down (corners)', min: 0, max: 5, step: 0.1, unit: 'dots' },
+  wobble: { label: 'Trembles', min: 0, max: 2, step: 0.05, unit: '' },
+  gasp: { label: 'Opens on each sob', min: 0, max: 1, step: 0.05, unit: '' },
+  hangs: { label: 'Hangs down', min: 0, max: 15, step: 0.5, unit: '°' },
+  shudder: { label: 'Jerks up on each sob', min: 0, max: 8, step: 0.1, unit: '°' },
+  shake: { label: 'Tips side to side', min: 0, max: 4, step: 0.1, unit: '°' },
+  dims: { label: 'Screen dims', min: 0, max: 0.8, step: 0.05, unit: '' },
+  earsDim: { label: 'Ears dim', min: 0, max: 1, step: 0.05, unit: '' },
   // power
   squash: { label: 'Squashes to a line', min: 0.04, max: 1, step: 0.01, unit: 's' },
   shrink: { label: 'Line shrinks to a dot', min: 0.04, max: 1, step: 0.01, unit: 's' },
@@ -95,6 +107,19 @@ const KIND_GROUPS = {
       ['Mouth', ['smile', 'wide', 'mouthBeat', 'lipBeat', 'mouthDuring']],
       ['Head', ['tipBack', 'headBeat', 'rock']],
       ['Light', ['glowBeat', 'earsBeat']],
+      ['Top strip', ['strip']],
+    ],
+  },
+  sobs: {
+    left: [
+      ['Sobs', ['sobs', 'every', 'vary']],
+      ['Builds and settles', ['build', 'settle']],
+      ['Eyes', ['squint', 'tears']],
+    ],
+    right: [
+      ['Mouth', ['frown', 'wobble', 'gasp', 'lipBeat', 'mouthDuring']],
+      ['Head', ['hangs', 'shudder', 'shake']],
+      ['Light', ['dims', 'earsDim']],
       ['Top strip', ['strip']],
     ],
   },

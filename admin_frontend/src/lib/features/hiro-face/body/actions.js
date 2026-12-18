@@ -11,6 +11,11 @@
 // - power (turns off): stages in time, on the whole screen rather than the face's parts, like an old TV: the picture
 //   squashes to a bright line, the line shrinks to a dot, the dot lingers and fades; the ears and the strip go dark
 //   and the head sinks. It stays off, then comes back on, by the same way reversed or flickering on.
+// - sobs (crying, phase 10): a run of sobs, slower than a laugh's beats. While it lasts the eyes are pulled into a
+//   crying shape (lids down and leaning, inner side up), tears stream, the mouth turns down and trembles, the head
+//   hangs and the light dims; on each sob the breath catches: the head jerks up a little, the mouth opens and the lip
+//   drops. It builds up, the sobs come, then it settles. Strength is the same crying further: fewer, smaller sobs at
+//   low strength (welling up). Each cry varies a little, from the face's seeded random.
 import ACTIONS_FILE from './actions.json';
 
 /** Each kind's values: what a version doesn't say is this. Sizes are at full strength. */
@@ -42,6 +47,32 @@ export const KIND_DEFAULTS = {
     earsBeat: 0.6, // the ears flash on each beat
     // The top strip
     strip: 'haha', // the strip's sign that comes with it ('' for none)
+  },
+  sobs: {
+    // The sobs
+    sobs: 5, // how many at full strength
+    every: 0.62, // seconds between them
+    vary: 0.25, // how much each cry differs (0: always the same)
+    build: 0.5, // seconds it takes to build up
+    settle: 1.6, // seconds it takes to settle after the last sob
+    // The eyes, while it lasts
+    squint: 0.8, // pulled into the crying shape (0 their own, 1 fully)
+    tears: 1, // tears streaming (0 none, 1 full)
+    // The mouth
+    frown: 2.6, // corners down, while it lasts (dots)
+    wobble: 0.9, // trembles, while it lasts (0 still, 2 shaking)
+    gasp: 0.45, // opens on each sob (0 to 1)
+    lipBeat: 1.4, // the bottom lip drops on each sob (dots)
+    mouthDuring: 0.3, // over the words: the share of the mouth's crying kept, so the words keep their shape
+    // The head
+    hangs: 7, // hangs down while it lasts (degrees)
+    shudder: 2.4, // jerks up on each sob (degrees)
+    shake: 0.8, // tips side to side, a sob each way (degrees)
+    // The light
+    dims: 0.3, // the screen dims while it lasts
+    earsDim: 0.5, // the ears dim while it lasts
+    // The top strip
+    strip: '', // the strip's sign that comes with it ('' for none)
   },
   power: {
     // Turning off
@@ -92,12 +123,14 @@ const smooth = (x) => {
 
 /** An action's timeline, worked out once as it starts (`end`: when it is over, seconds). `rand` gives 0 to 1. */
 export function actionPlan(v, strength, rand = () => 0.5) {
-  return v.kind === 'power' ? powerPlan(v, strength) : laughPlan(v, strength, rand);
+  if (v.kind === 'power') return powerPlan(v, strength);
+  return v.kind === 'sobs' ? sobPlan(v, strength, rand) : laughPlan(v, strength, rand);
 }
 
 /** What the action adds to the face at `t` seconds from its start; null once it is over. */
 export function actionFrame(v, plan, t) {
-  return v.kind === 'power' ? powerFrame(v, plan, t) : laughFrame(v, plan, t);
+  if (v.kind === 'power') return powerFrame(v, plan, t);
+  return v.kind === 'sobs' ? sobFrame(v, plan, t) : laughFrame(v, plan, t);
 }
 
 // --- beats: laughing ----------------------------------------------------------------------------------------------
@@ -167,6 +200,73 @@ export function laughFrame(v, plan, t) {
     roll: v.rock * beat * side,
     glow: v.glowBeat * beat,
     ears: v.earsBeat * beat,
+  };
+}
+
+// --- sobs: crying ------------------------------------------------------------------------------------------------
+
+// The eyes in a cry: lids down and leaning, inner side up, and squeezed a little from below. Values of the eye's shape
+// (expression.js), at full squint; taken from the heartbroken pose, a little further.
+const CRY = { lidTop: 0.45, lidTilt: 1.0, lowLid: 0.3, eyeTurn: 8, pupilY: -0.8 };
+
+/** The cry's sobs: each { at, dur, size } (seconds from its start, size 0 to 1), and when it is over. */
+export function sobPlan(v, strength, rand = () => 0.5) {
+  const s = clamp01(strength);
+  const n = Math.max(1, Math.round(v.sobs * (0.3 + 0.7 * s)));
+  const wobble = () => (rand() - 0.5) * v.vary;
+  const sobs = [];
+  let at = v.build * 0.7;
+  for (let i = 0; i < n; i++) {
+    const gap = v.every * (1 + 0.8 * wobble());
+    sobs.push({ at, dur: gap * 0.8, size: clamp01((1 + wobble()) * (0.4 + 0.6 * s)) });
+    at += gap;
+  }
+  const last = sobs[n - 1];
+  return { beats: sobs, strength: s, lastBeat: last.at + last.dur, end: last.at + last.dur + v.settle };
+}
+
+/**
+ * The cry at `t`, in the same shape as a laugh's frame: offsets for the expression's values, values pulled towards
+ * the crying shape, the head's extra turn (degrees), how far the mouth opens, and the light (dimmed: negative).
+ */
+export function sobFrame(v, plan, t) {
+  if (t < 0 || t >= plan.end) return null;
+  const s = plan.strength;
+  const size = 0.4 + 0.6 * s;
+  const held = smooth(t / Math.max(0.01, v.build)) * (1 - smooth((t - plan.lastBeat) / Math.max(0.01, v.settle)));
+  // The sob now: the breath catches quickly, then lets go slowly.
+  let sob = 0;
+  let side = 1;
+  plan.beats.forEach((b, i) => {
+    const u = (t - b.at) / b.dur;
+    if (u < 0 || u > 1) return;
+    const bump = (u < 0.25 ? smooth(u / 0.25) : 1 - smooth((u - 0.25) / 0.75)) * b.size;
+    if (bump > sob) {
+      sob = bump;
+      side = i % 2 ? -1 : 1;
+    }
+  });
+  const squint = clamp01(v.squint * held * size);
+  const toward = {};
+  for (const [k, x] of Object.entries(CRY)) {
+    toward[`${k}_L`] = [x, squint];
+    toward[`${k}_R`] = [x, squint];
+  }
+  // The trembling: a quick shiver of the mouth's line, as long as the cry lasts.
+  const shiver = Math.sin(t * 31) * 0.5 + Math.sin(t * 19) * 0.5;
+  const out = {};
+  for (const sd of ['L', 'R']) out[`cornerUp_${sd}`] = -v.frown * held * size;
+  out.lipBottomDown = v.lipBeat * sob;
+  out.wave = v.wobble * held * shiver * 0.6;
+  out.tears = v.tears * held * size;
+  return {
+    values: out,
+    toward,
+    mouth: clamp01(v.gasp * sob),
+    pitch: -v.hangs * held * size + v.shudder * sob,
+    roll: v.shake * sob * side,
+    glow: -v.dims * held,
+    ears: -v.earsDim * held,
   };
 }
 

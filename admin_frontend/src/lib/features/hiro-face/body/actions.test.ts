@@ -89,3 +89,25 @@ describe('turning off', () => {
     expect(d.values[2 * 9 + 4]).toBe(2);
   });
 });
+
+describe('crying (sobs)', () => {
+  const v: any = actionValues('crying');
+
+  it('is a run of sobs that builds, sobs and settles, fewer at low strength', () => {
+    expect(v?.kind).toBe('sobs');
+    const full = plan(v, 1);
+    const low = plan(v, 0.2);
+    expect(full.beats.length).toBe(5);
+    expect(low.beats.length).toBeLessThan(full.beats.length);
+    expect(frame(v, full, full.end + 0.01)).toBeNull();
+  });
+
+  it('streams tears, turns the mouth down, hangs the head and dims the light while it lasts', () => {
+    const p = plan(v, 1);
+    const f = frame(v, p, p.beats[1].at + 0.1);
+    expect(f.values.tears).toBeGreaterThan(0.5);
+    expect(f.values.cornerUp_L).toBeLessThan(0);
+    expect(f.toward.lidTilt_L[1]).toBeGreaterThan(0.5);
+    expect(f.glow).toBeLessThan(0);
+  });
+});
