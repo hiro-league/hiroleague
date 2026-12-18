@@ -101,6 +101,9 @@ ACTIONS: dict[str, str] = {
 # When the action plays: before the words (at what the person said), during them, or after them (at Hiro's own)
 WHEN_BEFORE = "before"
 ACTION_WHEN: tuple[str, ...] = (WHEN_BEFORE, "during", "after")
+# These come after the words whatever was picked (Michel, Dec 18, 2026): Hiro can't talk while it sleeps or plays dead,
+# and the decision model said "during" for a good night each time
+AFTER_WORDS: frozenset[str] = frozenset({"falls-asleep", "play-dead"})
 
 
 def _action_words() -> str:
@@ -166,13 +169,23 @@ def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
                                         action_when=when if when in REPLY_WHEN else REPLY_WHEN[0])
 
 
+def when_of(action: str, when: Any) -> str:
+    """When ``action`` plays beside a message's words, from what was picked: after them for one of
+    :data:`AFTER_WORDS`; a ``when`` outside :data:`ACTION_WHEN` is before them. An action picked with no ``when`` is a
+    reaction's, which plays while Hiro thinks: before. Pure."""
+    picked = str(when or "").strip().lower()
+    if picked and action in AFTER_WORDS:
+        return "after"
+    return picked if picked in ACTION_WHEN else WHEN_BEFORE
+
+
 def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, strip: Any = None, action: Any = None,
                   action_when: Any = None) -> dict[str, Any] | None:
     """The expression to keep for a feeling and a strength as a model gave them; None when the feeling is no name of
     the standard (the message then has no expression, and the face stays at rest). A strength that isn't a number is
     full strength; one outside 0 to 1 is brought inside. A strip's sign of the standard rides with it (``strip``);
-    any other, or none, is left out. So does an action of the standard (``action``), kept as ``{"name", "when"}``: a
-    ``when`` outside :data:`ACTION_WHEN` is before the words. Pure."""
+    any other, or none, is left out. So does an action of the standard (``action``), kept as ``{"name", "when"}``
+    (:func:`when_of`). Pure."""
     name = str(feeling or "").strip().lower()
     if name not in FEELINGS:
         return None
@@ -188,8 +201,7 @@ def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, stri
         kept["strip"] = sign
     act = str(action or "").strip().lower()
     if act in ACTIONS:
-        when = str(action_when or "").strip().lower()
-        kept["action"] = {"name": act, "when": when if when in ACTION_WHEN else WHEN_BEFORE}
+        kept["action"] = {"name": act, "when": when_of(act, action_when)}
     return kept
 
 
@@ -225,7 +237,7 @@ def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) 
     return kept if kept.get("feeling") or kept.get("action") else None
 
 
-__all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "BY_MIND", "BY_MODEL", "EXPRESSION_KEY",
-           "FEELINGS", "FEELINGS_FILE", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "REPLY_FEELING_WORDS",
+__all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "AFTER_WORDS", "BY_MIND", "BY_MODEL",
+           "EXPRESSION_KEY", "FEELINGS", "FEELINGS_FILE", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "REPLY_FEELING_WORDS",
            "REPLY_WHEN", "REPLY_WHEN_WORDS", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
-           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply", "switched"]
+           "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply", "switched", "when_of"]

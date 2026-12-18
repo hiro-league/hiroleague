@@ -205,3 +205,14 @@ def test_the_switches_leave_out_the_feeling_or_the_action() -> None:
     assert expression_in({EXPRESSION_KEY: acted}) == acted  # an action alone reads back
     assert switched(laugh, feeling=False, action=False) is None
     assert switched({"feeling": "happy", "strength": 1.0, "by": "mind"}, feeling=False, action=True) is None
+
+
+def test_sleeping_and_playing_dead_come_after_the_words_and_a_reactions_while_hiro_thinks() -> None:
+    for name in ("falls-asleep", "play-dead"):
+        for when in ("before", "during", "after"):
+            kept = expression_of("calm", 1.0, action=name, action_when=when)
+            assert kept is not None and kept["action"] == {"name": name, "when": "after"}
+        reaction = expression_of("calm", 1.0, action=name)
+        assert reaction is not None and reaction["action"]["when"] == "before"
+    sung = expression_of("happy", 1.0, action="singing", action_when="during")
+    assert sung is not None and sung["action"]["when"] == "during"

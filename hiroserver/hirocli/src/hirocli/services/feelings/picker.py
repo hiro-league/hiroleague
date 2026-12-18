@@ -30,7 +30,7 @@ from typing import Any
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 
-from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, REPLY_WHEN, STRIP_SIGNS, expression_of
+from ...domain.expression import ACTIONS, BY_MODEL, FEELINGS, REPLY_WHEN, STRIP_SIGNS, expression_of, when_of
 from ..ai_ask.decisions import DEVELOPER, HIRO, PERSON, Ask, Choice, DecisionError, Score, decide
 from ..ai_ask.gate import GateLimitReached, profile_payer
 from .context import FeelingContext
@@ -75,7 +75,8 @@ ACTION_QUESTION = (
     "Does Hiro's message call for an action on Hiro's face while it says the message? Choose none unless the moment "
     "truly calls for one."
 )
-# The model's to judge, as it is the mind's: code can't tell (Michel, Dec 17, 2026)
+# The model's to judge, as it is the mind's: code can't tell (Michel, Dec 17, 2026), but for the actions that always
+# come after the words (``expression.AFTER_WORDS``)
 WHEN_QUESTION = "If an action goes with Hiro's message, when does it play?"
 WHEN_MEANINGS: dict[str, str] = dict(zip(
     REPLY_WHEN, ("while Hiro says the words", "once Hiro has said them"), strict=True))
@@ -243,7 +244,7 @@ def expression_from(answers: Any, min_probability: float) -> tuple[dict[str, Any
     if act:
         # No usable "when" is during the words, as for an answer of the mind's
         when = _chosen(answers, "action_when", REPLY_WHEN, min_probability) or REPLY_WHEN[0]
-        expression["action"] = {"name": act, "when": when}
+        expression["action"] = {"name": act, "when": when_of(act, when)}
         expression["by"] = BY_MODEL
     if not expression:
         return None, why or "the model named no action"

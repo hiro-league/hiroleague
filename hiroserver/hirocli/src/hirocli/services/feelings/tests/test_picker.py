@@ -263,3 +263,11 @@ def test_the_picks_line_names_the_sign_the_action_and_what_was_asked(tmp_path: P
     assert asyncio.run(pick_feeling(tmp_path, _prefs(), "Well done!", answers="I passed!")) is not None
     assert any("happy (60%), strength 0.75, sign 'yes', singing during the words" in r.getMessage()
                for r in caplog.records)
+
+
+@pytest.mark.parametrize("action", ["falls-asleep", "play-dead"])
+def test_an_action_hiro_cant_talk_through_comes_after_the_words(action: str) -> None:
+    # The real picks (Dec 18, 2026) said "during" for a good night: Hiro slept while it said it
+    for when in (_picked("action_when", "during"), {}):
+        expression, _ = expression_from({**_answers(), **_picked("action", action), **when}, 0.2)
+        assert expression is not None and expression["action"] == {"name": action, "when": "after"}
