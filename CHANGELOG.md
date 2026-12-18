@@ -2,6 +2,25 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.36 · build 38 - Fri, Dec 18, 2026, 5:51 PM
+
+### Core
+
+#### Added
+
+- The admin's Chat channels page says under each message what Hiro felt and did: its reaction under the person's message, and the feeling, sign and action of its reply, with when the action plays. When nothing showed, it says why, for example that Hiro was too unsure or that the action is switched off. The message stats button shows and hides it with the tokens and cost.
+- Settings › General › Hiro's face has a separate "Lowest probability kept" for signs and actions, at 20%.
+
+#### Changed
+
+- Hiro shows a feeling it is at least 10% sure of, instead of 20%, so its face reacts to more ordinary messages. A core that already has this setting saved keeps its value: lower "Lowest probability kept: feeling" in Settings › General › Hiro's face to get it.
+- The switches for Hiro's feelings and actions are beside the voice reply and knowledge options of the message box, no longer on the face.
+- Messages on the Chat channels page use the full width of the page.
+
+#### Fixed
+
+- Hiro's reaction to a message no longer gets lost when it reaches the Chat channels page before the reply's token counts.
+
 ## Hiro League 0.3.35 · build 37 - Fri, Dec 18, 2026, 4:30 PM
 
 ### Core
