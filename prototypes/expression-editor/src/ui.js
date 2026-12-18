@@ -1,7 +1,8 @@
 // mockup (Hiro Row 1 - Body, phase 4A): the editor's page around the face. The values on both sides of the face,
 // orange where the expression changes them from neutral; above the face, the background and the zoom; under it, the
 // expression's card (its name opens the picker of all expressions; arrows step through them and their families; its
-// version opens the list of versions), at the left of how it is shown.
+// version opens the list of versions), at the left of how it is shown. Under its name, the feeling's meaning (phase
+// 10): the core's words for what counts as it, which Hiro's mind and the decision model read; changed in place.
 import { GROUPS, SIDES, FIELD, DEFAULTS, full, sparse, changedFrom, valuesOf } from '../../../admin_frontend/src/lib/features/hiro-face/body/expression.js';
 
 // The families of the requirements' list ("Hiro Row 1 - Body - Requirements"), in its order; Michel's own last.
@@ -45,7 +46,7 @@ const same = (a, b) => JSON.stringify(sparse(a)) === JSON.stringify(sparse(b));
 const title = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 const familyOf = (e) => (e.where === 'Yours' ? 'Yours' : e.family);
 
-export function buildEditor(face, viewControls, store) {
+export function buildEditor(face, viewControls, store, meanings) {
   const view = (() => {
     const start = { strength: 1, doing: 'idle', onlyChanges: false, open: {}, fadeToRest: false, background: 'Black' };
     try {
@@ -185,8 +186,33 @@ export function buildEditor(face, viewControls, store) {
           el('span', { class: 'caret', text: '▾' }),
         ),
       ),
+      meaningBox(),
       draftActions,
     );
+  }
+
+  /** The feeling's meaning, changed in place and kept when it is left (Enter, or a click away); none for an
+   *  expression that isn't one of the core's feelings. */
+  function meaningBox() {
+    const words = meanings.get(name);
+    if (words === null) return null;
+    const box = el('textarea', { class: 'meaning', rows: '2', 'aria-label': `The meaning of ${name}`, title: 'Meaning' });
+    box.value = words;
+    const keep = async () => {
+      if (!box.value.trim()) box.value = meanings.get(name);
+      else if (await meanings.set(name, box.value)) box.classList.add('kept');
+    };
+    box.addEventListener('change', keep);
+    box.addEventListener('input', () => box.classList.remove('kept'));
+    box.addEventListener('keydown', (ev) => {
+      // Enter keeps it; the arrow keys move inside the words, never to another expression
+      ev.stopPropagation();
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        box.blur();
+      }
+    });
+    return box;
   }
 
   // One small card at a time opens above the expression card: the picker, or the versions.

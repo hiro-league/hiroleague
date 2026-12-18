@@ -1,20 +1,24 @@
 // The expression editor's page (Hiro Row 1 - Body, phase 4A), on its environment's port (env4: 7448).
 // It shows Hiro's own face (the admin's hiro-face/body, its models from the admin's static folder: never copied) and
 // reads and writes Hiro's own expressions file through /__expressions, and the top strip's signs file through
-// /__strip-signs (and the actions through /__actions), so what is kept here is what the face shows.
+// /__strip-signs (and the actions through /__actions), so what is kept here is what the face shows. Each feeling's
+// meaning is the core's own (Hiro Row 1 - Body, phase 10): read and written in the core's feelings.json through
+// /__meanings, beside its pose.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ADMIN = fileURLToPath(new URL('../../admin_frontend/', import.meta.url));
 const BODY = `${ADMIN}src/lib/features/hiro-face/body/`;
+const MEANINGS = fileURLToPath(new URL('../../hiroserver/hirocli/src/hirocli/domain/feelings.json', import.meta.url));
 
-// One of the body's files, read and written whole; `sound` says whether what is sent is that file.
+// One of the body's files (or the core's feelings file: a full path), read and written whole; `sound` says whether
+// what is sent is that file.
 function bodyFile(route, file, sound) {
   return {
     name: `body-file${route.replace('/__', '-')}`,
     configureServer(server) {
       server.middlewares.use(route, (req, res) => {
-        const FILE = `${BODY}${file}`;
+        const FILE = file.includes(':') || file.startsWith('/') ? file : `${BODY}${file}`;
         if (req.method === 'GET') {
           res.setHeader('Content-Type', 'application/json');
           return res.end(readFileSync(FILE, 'utf8'));
@@ -48,6 +52,11 @@ export default {
     bodyFile('/__expressions', 'expressions.json', (d) => d.neutral),
     bodyFile('/__strip-signs', 'strip-signs.json', (d) => typeof d._about === 'string'),
     bodyFile('/__actions', 'actions.json', (d) => typeof d._about === 'string'),
+    // Every meaning is words, and none is left empty: the core's list reads each one
+    bodyFile('/__meanings', MEANINGS, (d) => {
+      const all = d.feelings && typeof d.feelings === 'object' ? Object.values(d.feelings) : [];
+      return all.length > 0 && all.every((m) => typeof m === 'string' && m.trim());
+    }),
   ],
   server: {
     host: '127.0.0.1',
@@ -55,6 +64,6 @@ export default {
     strictPort: true,
     fs: { allow: ['.', ADMIN] },
     // The page saves the file itself: its own write is no reason to reload the page.
-    watch: { ignored: ['**/hiro-face/body/expressions.json', '**/hiro-face/body/strip-signs.json', '**/hiro-face/body/actions.json'] },
+    watch: { ignored: ['**/hiro-face/body/expressions.json', '**/hiro-face/body/strip-signs.json', '**/hiro-face/body/actions.json', '**/domain/feelings.json'] },
   },
 };

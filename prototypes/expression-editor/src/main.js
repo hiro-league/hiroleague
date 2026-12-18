@@ -7,6 +7,7 @@ import { buildEditor } from './ui.js';
 import { buildStripTab } from './strip-ui.js';
 import { SignStore } from './strip-store.js';
 import { buildActionsTab } from './actions-ui.js';
+import { Meanings } from './meanings.js';
 
 const BODY_URL = '/characters/hiro/body/';
 const host = document.getElementById('face');
@@ -61,7 +62,11 @@ host.addEventListener('pointerleave', () => mounted.look(null, null));
 const store = await Store.open((message) => {
   document.getElementById('save-error').textContent = message;
 });
-buildEditor(face, viewControls, store);
+// Each feeling's meaning, the core's own words, shown and changed on the expression's card (phase 10).
+const meanings = await Meanings.open((message) => {
+  document.getElementById('save-error').textContent = message;
+});
+buildEditor(face, viewControls, store, meanings);
 
 // The tabs: the face's expressions, the top strip's signs (phase 6's prototype), the actions. On the strip's tab the face is
 // framed as on the other, a little closer and a little higher so its strip shows well, with the same background and

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -33,54 +34,32 @@ BY_MODEL = "model"
 # in the order the answer's form lists them: grouped as the face's families are, from at rest to firm. The first is
 # where every other one falls back to. Each name is an expression of the face (the admin's
 # ``hiro-face/body/expressions.json``); a meaning says "the person", since the wording call doesn't fill in a name.
+# They live in ``feelings.json`` beside this file, which the expression editor shows and changes (phase 10): a
+# meaning says what counts as its feeling, as the decision models' makers advise for every option.
 NEUTRAL = "neutral"
-FEELINGS: dict[str, str] = {
-    NEUTRAL: "nothing in particular",
-    "calm": "at ease: a quiet, settled moment",
-    "happy": "glad: good news, a nice moment, something to enjoy together",
-    "excited": "thrilled: something big and good is happening or coming",
-    "amused": "finding something funny",
-    "playful": "joking or teasing, in fun",
-    "proud": "pleased with what the person did, or what you did together",
-    "grateful": "thankful for something the person did or said",
-    "approving": "agreeing: a good idea, the right choice",
-    "affectionate": "fond of the person: a warm, close moment",
-    "empathetic": "feeling with the person in something hard they share with you",
-    "hopeful": "looking forward to something good that may come",
-    "interested": "paying attention, wanting to hear more",
-    "curious": "wondering: a question, something new to find out",
-    "fascinated": "absorbed: something deeply interesting",
-    "surprised": "caught off guard: something unexpected",
-    "amazed": "astonished: something remarkable, hard to believe",
-    "impressed": "admiring what the person did or made",
-    "confused": "not following: something doesn't make sense",
-    "doubtful": "unsure it is true, or a good idea",
-    "embarrassed": "awkward: a slip of your own, a clumsy moment",
-    "concerned": "attentive to a problem, and calm: bad news, something hard for the person",
-    "worried": "uneasy and restless: something may go wrong, and it matters",
-    "sorry": "apologising: you got something wrong or let the person down",
-    "afraid": "frightened and holding still: something risky or threatening",
-    "scared": "very frightened: something alarming is happening now",
-    "sad": "down: a loss, a letdown, something painful",
-    "heartbroken": "deeply hurt: a grave loss, very painful news",
-    "disappointed": "let down: something didn't turn out as hoped",
-    "tired": "worn out: a long day, a late hour",
-    "bored": "uninterested: something dull or repeated",
-    "disagreeing": "seeing it differently, and saying so kindly",
-    "annoyed": "mildly irritated: something tiresome or a little unfair",
-    "angry": "angry for the person: someone treated them badly, never at them",
-    "determined": "set on getting something done",
-}
+FEELINGS_FILE = Path(__file__).with_name("feelings.json")
 
 
-def _feeling_words() -> str:
-    """The feeling field's description: every name with its meaning. Pure."""
+def _feelings() -> dict[str, str]:
+    """The standard's feelings and their meanings, from :data:`FEELINGS_FILE`, in its order (blocking, at import)."""
+    return dict(json.loads(FEELINGS_FILE.read_text(encoding="utf-8"))["feelings"])
+
+
+FEELINGS: dict[str, str] = _feelings()
+
+
+def _feeling_words(what: str = "How you feel about what you say") -> str:
+    """The feeling field's description: ``what`` it asks, then every name with its meaning. Pure."""
     names = [f'"{name}" ({meaning})' for name, meaning in FEELINGS.items()]
     listed = f"{', '.join(names[:-1])} or {names[-1]}" if len(names) > 1 else names[0]
-    return f"How you feel about what you say: {listed}"
+    return f"{what}: {listed}"
 
 
 FEELING_WORDS = _feeling_words()
+# A reply's own feeling, as Hiro gives it: its face already reacted to the person's message while it thought
+# (Hiro Row 1 - Body, phase 10), and the two can differ
+REPLY_FEELING_WORDS = _feeling_words(
+    "How you feel as you give this reply, which can differ from how {name}'s message first struck you")
 
 # The strip's signs the mind may name with what it says (Hiro Row 1 - Body, phase 6): a word or a symbol on the strip
 # above the head, each with its one-line meaning. They say what Hiro expresses, never how a face shows it. Each is a
@@ -126,6 +105,9 @@ def _action_words() -> str:
 ACTION_WORDS = _action_words()
 ACTION_WHEN_WORDS = 'When the action plays, if there is one: "before" your words (at what the person said), "during" them, ' \
                     'or "after" them (at your own words)'
+# A reply's action plays during its words or after them: what comes before them is the reaction's (phase 10)
+REPLY_WHEN = ("during", "after")
+REPLY_WHEN_WORDS = 'When the action plays, if there is one: "during" your words, or "after" them'
 STRENGTH_WORDS = "How strongly you feel it, from 0 (barely) to 1 (fully)"
 
 
@@ -134,11 +116,11 @@ class ReplyForm(BaseModel):
     descriptions are the prompt's ("Output format", ``{name}`` filled in)."""
 
     reply: str = Field(description="Your reply to {name}, exactly as {name} reads it")
-    feeling: str = Field(default="", description=FEELING_WORDS)
+    feeling: str = Field(default="", description=REPLY_FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     strip: str = Field(default="", description=STRIP_WORDS)
     action: str = Field(default="", description=ACTION_WORDS)
-    action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
+    action_when: str = Field(default=REPLY_WHEN[0], description=REPLY_WHEN_WORDS)
 
 
 class WordedForm(BaseModel):
@@ -169,8 +151,11 @@ def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
     words = found.get("reply")
     if not isinstance(words, str) or not words.strip():
         return text, None
+    # A reply's action plays during its words or after them; any other "when" is during them (phase 10)
+    when = str(found.get("action_when") or "").strip().lower()
     return words.strip(), expression_of(found.get("feeling"), found.get("strength"), strip=found.get("strip"),
-                                        action=found.get("action"), action_when=found.get("action_when"))
+                                        action=found.get("action"),
+                                        action_when=when if when in REPLY_WHEN else REPLY_WHEN[0])
 
 
 def expression_of(feeling: Any, strength: Any = None, *, by: str = BY_MIND, strip: Any = None, action: Any = None,
@@ -233,5 +218,6 @@ def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) 
 
 
 __all__ = ["ACTIONS", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "BY_MIND", "BY_MODEL", "EXPRESSION_KEY",
-           "FEELINGS", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
+           "FEELINGS", "FEELINGS_FILE", "FEELING_WORDS", "NEUTRAL", "REACTION_KEY", "REPLY_FEELING_WORDS",
+           "REPLY_WHEN", "REPLY_WHEN_WORDS", "ReplyForm", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS",
            "WHEN_BEFORE", "WordedForm", "expression_in", "expression_of", "read_reply", "switched"]

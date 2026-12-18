@@ -41,9 +41,13 @@ OBJECTIVE = (
 )
 CONTEXT_REPLY = ", with the person's message it answers"
 FEELING_QUESTION = (
-    "Which feeling fits Hiro's message as a whole? Judge what the words say and how they say it{context}."
+    "Which feeling fits Hiro's message as a whole? Judge what the words say and how they say it."
 )
-FEELING_CONTEXT_REPLY = ", with the person's message as context"
+# A reply's own feeling (phase 10): its face already reacted to the person's message while it thought
+REPLY_FEELING_QUESTION = (
+    "Which feeling does Hiro show as it says this message? Judge how Hiro feels in its own words as it answers, "
+    "which can differ from how the person's message first struck it."
+)
 STRENGTH_QUESTION = "How strongly does Hiro's message carry that feeling?"
 LEVELS: tuple[tuple[str, str], ...] = (
     ("barely", "a faint touch of it"),
@@ -177,7 +181,7 @@ def ask_for(words: str, answers: str = "", *, person: str = "", hiro: str = "Hir
     return Ask(
         turns=tuple(turns),
         questions=(
-            Choice("feeling", FEELING_QUESTION.format(context=FEELING_CONTEXT_REPLY if answers else ""), FEELINGS),
+            Choice("feeling", REPLY_FEELING_QUESTION if answers else FEELING_QUESTION, FEELINGS),
             Score("strength", STRENGTH_QUESTION, LEVELS),
         ),
         speakers={PERSON: person or "The person", HIRO: hiro or "Hiro"},

@@ -14,6 +14,10 @@ from hirocli.domain.expression import (
     ACTIONS,
     EXPRESSION_KEY,
     REACTION_KEY,
+    REPLY_FEELING_WORDS,
+    REPLY_WHEN,
+    REPLY_WHEN_WORDS,
+    FEELINGS_FILE,
     FEELING_WORDS,
     FEELINGS,
     STRIP_SIGNS,
@@ -140,7 +144,10 @@ def test_the_minds_actions_are_actions_of_the_body_and_turning_off_waits() -> No
 def test_the_action_fields_list_each_action_with_its_meaning_and_when_it_plays() -> None:
     for form in (ReplyForm, WordedForm):
         assert form.model_fields["action"].description == ACTION_WORDS
-        assert form.model_fields["action_when"].description == ACTION_WHEN_WORDS
+    assert WordedForm.model_fields["action_when"].description == ACTION_WHEN_WORDS
+    # A reply's action plays during its words or after them: before them is the reaction's (phase 10)
+    assert ReplyForm.model_fields["action_when"].description == REPLY_WHEN_WORDS
+    assert '"before"' not in REPLY_WHEN_WORDS and all(f'"{w}"' in REPLY_WHEN_WORDS for w in REPLY_WHEN)
     for key, meaning in ACTIONS.items():
         assert f'"{key}" ({meaning})' in ACTION_WORDS
     assert ACTION_WORDS.endswith('or "" for none')
@@ -160,10 +167,22 @@ def test_an_action_of_the_standard_rides_with_the_feeling_with_when_it_plays() -
 
 def test_a_reply_in_its_form_reads_its_action_and_a_kept_one_reads_back() -> None:
     words, expression = read_reply('{"reply": "Ha! Outstanding in his field.", "feeling": "amused", "strength": 1, '
-                                   '"action": "laughing", "action_when": "before"}')
+                                   '"action": "laughing", "action_when": "after"}')
     assert words == "Ha! Outstanding in his field."
-    assert expression["action"] == {"name": "laughing", "when": "before"}
+    assert expression["action"] == {"name": "laughing", "when": "after"}
     assert expression_in({EXPRESSION_KEY: expression}) == expression
+
+
+def test_a_replys_action_named_before_its_words_plays_during_them() -> None:
+    _, expression = read_reply('{"reply": "Ha!", "feeling": "amused", "action": "laughing", "action_when": "before"}')
+    assert expression["action"]["when"] == "during"
+
+
+def test_a_replys_feeling_is_how_hiro_feels_as_it_answers_and_the_meanings_come_from_the_file() -> None:
+    assert ReplyForm.model_fields["feeling"].description == REPLY_FEELING_WORDS
+    assert REPLY_FEELING_WORDS.startswith("How you feel as you give this reply")
+    on_file = json.loads(FEELINGS_FILE.read_text(encoding="utf-8"))["feelings"]
+    assert list(on_file.items()) == list(FEELINGS.items())
 
 
 # Phase 10: the reaction on a person's message, and the owner's switches
