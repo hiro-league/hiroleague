@@ -1,5 +1,5 @@
 {
-  "_about": "The actions on Hiro's face (Hiro Row 1 - Body): each of a kind (beats: laughing; sobs: crying; power: turns off), with its versions and the one Hiro uses, as strip-signs.json has them. A version keeps its values whole; which values there are is its kind's (actions.js). The expression editor's Actions tab is where they are changed; the face reads this file. 'where': In Hiro (the mind may name it), Yours (made in the editor).",
+  "_about": "The actions on Hiro's face (Hiro Row 1 - Body): each of a kind (beats: laughing; sobs: crying; song: singing, whistling; rest: falls asleep, wakes up, plays dead; power: turns off), with its versions and the one Hiro uses, as strip-signs.json has them. A version keeps its values whole; which values there are is its kind's (actions.js). The expression editor's Actions tab is where they are changed; the face reads this file. 'where': In Hiro (the mind may name it), Yours (made in the editor).",
   "laughing": {
     "kind": "beats",
     "where": "In Hiro",
@@ -66,7 +66,7 @@
   },
   "crying": {
     "kind": "sobs",
-    "where": "Yours",
+    "where": "In Hiro",
     "uses": "crying:claude-1",
     "versions": [
       {
@@ -92,6 +92,167 @@
           "shake": 0.8,
           "dims": 0.3,
           "earsDim": 0.5,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "singing": {
+    "kind": "song",
+    "where": "In Hiro",
+    "uses": "singing:claude-1",
+    "versions": [
+      {
+        "id": "singing:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T14:00:00",
+        "values": {
+          "notes": 6,
+          "every": 0.5,
+          "hold": 0.75,
+          "vary": 0.2,
+          "build": 0.3,
+          "settle": 0.6,
+          "open": 0.6,
+          "narrow": 1.2,
+          "pucker": 0,
+          "lipBeat": 0.8,
+          "mouthDuring": 0.25,
+          "eyes": 0.45,
+          "look": 0,
+          "sway": 4,
+          "bob": 1.2,
+          "glowBeat": 0.15,
+          "earsBeat": 0.3,
+          "musicNotes": 1,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "whistling": {
+    "kind": "song",
+    "where": "In Hiro",
+    "uses": "whistling:claude-1",
+    "versions": [
+      {
+        "id": "whistling:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T14:00:00",
+        "values": {
+          "notes": 8,
+          "every": 0.32,
+          "hold": 0.85,
+          "vary": 0.2,
+          "build": 0.3,
+          "settle": 0.6,
+          "open": 0.12,
+          "narrow": 2.4,
+          "pucker": 1.2,
+          "lipBeat": 0,
+          "mouthDuring": 0.15,
+          "eyes": 0,
+          "look": 1.2,
+          "sway": 2.5,
+          "bob": 0.4,
+          "glowBeat": 0.1,
+          "earsBeat": 0.2,
+          "musicNotes": 0.8,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "falls-asleep": {
+    "kind": "rest",
+    "where": "In Hiro",
+    "uses": "falls-asleep:claude-1",
+    "versions": [
+      {
+        "id": "falls-asleep:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T14:00:00",
+        "values": {
+          "fall": 1.6,
+          "stays": 3,
+          "wake": 0.9,
+          "lids": 1,
+          "nods": 9,
+          "rolls": 3,
+          "sinks": 0.4,
+          "slack": 0,
+          "breathes": 1,
+          "zzz": 1,
+          "dims": 0.45,
+          "earsDim": 0.6,
+          "blinks": 0,
+          "stretch": 0,
+          "jolt": 0,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "wakes-up": {
+    "kind": "rest",
+    "where": "In Hiro",
+    "uses": "wakes-up:claude-1",
+    "versions": [
+      {
+        "id": "wakes-up:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T14:00:00",
+        "values": {
+          "fall": 0,
+          "stays": 1.0,
+          "wake": 1.6,
+          "lids": 1,
+          "nods": 9,
+          "rolls": 0,
+          "sinks": 0.35,
+          "slack": 0,
+          "breathes": 0.8,
+          "zzz": 0.8,
+          "dims": 0.4,
+          "earsDim": 0.5,
+          "blinks": 2,
+          "stretch": 3,
+          "jolt": 2,
+          "strip": ""
+        }
+      }
+    ]
+  },
+  "play-dead": {
+    "kind": "rest",
+    "where": "In Hiro",
+    "uses": "play-dead:claude-1",
+    "versions": [
+      {
+        "id": "play-dead:claude-1",
+        "label": "Claude 1",
+        "by": "Claude",
+        "at": "2026-12-18T14:00:00",
+        "values": {
+          "fall": 0.35,
+          "stays": 2.6,
+          "wake": 0.45,
+          "lids": 1,
+          "nods": 4,
+          "rolls": 14,
+          "sinks": 0.6,
+          "slack": 0.5,
+          "breathes": 0,
+          "zzz": 0,
+          "dims": 0.6,
+          "earsDim": 0.9,
+          "blinks": 1,
+          "stretch": 0,
+          "jolt": 3,
           "strip": ""
         }
       }

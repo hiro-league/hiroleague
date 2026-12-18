@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hirocli.domain.expression import FEELINGS
+from hirocli.domain.expression import ACTIONS, FEELINGS
 from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.services.ai_ask.decisions import HIRO, PERSON, Answer, Choice, Decided, DecisionError
 from hirocli.services.ai_ask.gate import GateLimitReached
@@ -133,7 +133,7 @@ def test_the_reaction_reads_who_is_who_and_the_conversation_before_the_new_messa
     assert ask.speakers[PERSON] == "Joe"
     feeling, _strength, action = ask.questions
     assert isinstance(feeling, Choice) and dict(feeling.options) == FEELINGS
-    assert isinstance(action, Choice) and list(action.options) == [picker.NO_ACTION, "laughing"]
+    assert isinstance(action, Choice) and list(action.options) == [picker.NO_ACTION, *ACTIONS]
 
 
 def test_a_reaction_switch_off_leaves_its_question_out() -> None:

@@ -185,6 +185,7 @@ export const GROUPS = [
           f('question', 'Question mark', 0, 0, 1),
           f('exclaim', 'Exclamation mark', 0, 0, 1),
           f('zzz', 'Sleepy Zs', 0, 0, 1),
+          f('notes', 'Music notes', 0, 0, 1),
           f('heart', 'Heart', 0, 0, 1),
           f('anger', 'Cross mark', 0, 0, 1),
         ],

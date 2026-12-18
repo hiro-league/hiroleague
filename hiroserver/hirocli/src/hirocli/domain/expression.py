@@ -89,6 +89,12 @@ STRIP_WORDS = _strip_words()
 # until what ends it (the person's next message) is built.
 ACTIONS: dict[str, str] = {
     "laughing": "laughing out loud at something really funny",
+    "crying": "crying at something deeply sad or moving",
+    "singing": "singing along: a happy moment, a song, a celebration",
+    "whistling": "whistling a tune: carefree, impressed, or passing the time",
+    "falls-asleep": "falling asleep: very late, something very dull, or saying good night",
+    "wakes-up": "waking up: good morning, or coming back after a long quiet",
+    "play-dead": "playing dead, in fun: a terrible joke, or a pretend defeat",
 }
 # When the action plays: before the words (at what the person said), during them, or after them (at Hiro's own)
 WHEN_BEFORE = "before"

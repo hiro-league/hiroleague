@@ -111,3 +111,39 @@ describe('crying (sobs)', () => {
     expect(f.glow).toBeLessThan(0);
   });
 });
+
+describe('singing and whistling (song)', () => {
+  it('opens the mouth on each note, sways, and sends music notes up; whistling puckers and looks up', () => {
+    const sing: any = actionValues('singing');
+    const p = plan(sing, 1);
+    const f = frame(sing, p, p.beats[1].at + p.beats[1].dur * 0.5);
+    expect(sing.kind).toBe('song');
+    expect(f.mouth).toBeGreaterThan(0.3);
+    expect(f.values.notes).toBeGreaterThan(0.5);
+    const whistle: any = actionValues('whistling');
+    const w = plan(whistle, 1);
+    const g = frame(whistle, w, w.beats[2].at + w.beats[2].dur * 0.5);
+    expect(g.values.mouthThick).toBeGreaterThan(0.5);
+    expect(g.values.pupilY_L).toBeGreaterThan(0.5);
+    expect(frame(sing, p, p.end + 0.01)).toBeNull();
+  });
+});
+
+describe('falling asleep, waking up, playing dead (rest)', () => {
+  it('goes down, stays, and comes back; waking up starts down; playing dead tips and hangs slack', () => {
+    const sleep: any = actionValues('falls-asleep');
+    const s = plan(sleep, 1);
+    expect(frame(sleep, s, 0).toward.roundTop_L[1]).toBeLessThan(0.05);
+    const down = frame(sleep, s, s.downAt + 1);
+    expect(down.toward.roundTop_L[1]).toBeGreaterThan(0.9);
+    expect(down.values.zzz).toBeGreaterThan(0.5);
+    const wake: any = actionValues('wakes-up');
+    expect(frame(wake, plan(wake, 1), 0).toward.roundTop_L[1]).toBeGreaterThan(0.9);
+    const dead: any = actionValues('play-dead');
+    const d = plan(dead, 1);
+    const f = frame(dead, d, d.downAt + 0.5);
+    expect(f.roll).toBeGreaterThan(10);
+    expect(f.mouth).toBeGreaterThan(0.3);
+    expect(f.values.zzz).toBe(0);
+  });
+});

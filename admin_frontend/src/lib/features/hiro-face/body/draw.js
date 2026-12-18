@@ -174,6 +174,7 @@ const STAMPS = {
   question: ['.###.', '#...#', '....#', '...#.', '..#..', '.....', '..#..'],
   exclaim: ['##', '##', '##', '##', '##', '..', '##'],
   z: ['####', '..#.', '.#..', '####'],
+  note: ['.###', '.#.#', '.#.#', '##.#', '##..'],
   heart: ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'],
   heartSmall: ['##.##', '#####', '.###.', '..#..'],
   anger: ['##.##', '#...#', '.....', '#...#', '##.##'],
@@ -271,6 +272,15 @@ function drawMarks(screen, p, time, soft) {
       const u = (time * 0.35 + n / 3) % 1;
       const level = p.zzz * Math.sin(Math.PI * u) * b;
       stamp(values, cols, rows, STAMPS.z, sx - 4 + u * 7, sy - 6 + u * 6, level);
+    }
+  }
+  if (p.notes > 0.01) {
+    // Music notes rise from beside the mouth, one after another, swaying, fading in and out.
+    for (let n = 0; n < 3; n++) {
+      const u = (time * 0.4 + n / 3) % 1;
+      const level = p.notes * Math.sin(Math.PI * u) * b;
+      const x = p.eyeX_R * 0.6 + 2 + Math.sin((u + n) * Math.PI * 2) * 1.5;
+      stamp(values, cols, rows, STAMPS.note, x, p.mouthY + 2 + u * 9, level);
     }
   }
   if (p.heart > 0.01) {

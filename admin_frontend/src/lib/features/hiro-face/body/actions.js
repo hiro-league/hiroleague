@@ -16,6 +16,12 @@
 //   hangs and the light dims; on each sob the breath catches: the head jerks up a little, the mouth opens and the lip
 //   drops. It builds up, the sobs come, then it settles. Strength is the same crying further: fewer, smaller sobs at
 //   low strength (welling up). Each cry varies a little, from the face's seeded random.
+// - song (singing, whistling): a run of notes. On each note the mouth opens and narrows into an "o", held, and the
+//   head nods with it; while it lasts the head sways side to side, the eyes half close (singing) or look up
+//   (whistling), and music notes rise beside the mouth. Whistling is the same kind with a small puckered mouth.
+// - rest (falls asleep, wakes up, plays dead): the face goes down, stays down, and comes back. Down, the eyes close,
+//   the head nods, tips and sinks, the light dims; it may breathe slowly with sleepy Zs, or hang slack (playing
+//   dead). Coming back it may blink, stretch and jolt up. Waking up starts already down.
 import ACTIONS_FILE from './actions.json';
 
 /** Each kind's values: what a version doesn't say is this. Sizes are at full strength. */
@@ -74,6 +80,55 @@ export const KIND_DEFAULTS = {
     // The top strip
     strip: '', // the strip's sign that comes with it ('' for none)
   },
+  song: {
+    // The notes
+    notes: 6, // how many at full strength
+    every: 0.5, // seconds from one note to the next
+    hold: 0.75, // the share of each note the mouth stays open
+    vary: 0.2, // how much each song differs (0: always the same)
+    build: 0.3, // seconds it takes to start
+    settle: 0.6, // seconds it takes to end after the last note
+    // The mouth
+    open: 0.6, // how far it opens on each note (0 to 1)
+    narrow: 1.2, // corners in on each note, into an "o" (dots)
+    pucker: 0, // thicker, puckered lips while it lasts (whistling)
+    lipBeat: 0.8, // the bottom lip drops on each note (dots)
+    mouthDuring: 0.25, // over the words: the share of the mouth's song kept
+    // The eyes
+    eyes: 0.45, // half closed, happy (0 open, 1 arcs)
+    look: 0, // look up while it lasts (whistling)
+    // The head
+    sway: 4, // sways side to side, a note each way (degrees)
+    bob: 1.2, // nods up with each note (degrees)
+    // The light and the marks
+    glowBeat: 0.15, // the screen brightens on each note
+    earsBeat: 0.3, // the ears brighten on each note
+    musicNotes: 1, // music notes rise beside the mouth (0 none, 1 full)
+    // The top strip
+    strip: '', // the strip's sign that comes with it ('' for none)
+  },
+  rest: {
+    // Its stages
+    fall: 1.6, // seconds to go down (0: it starts down, as waking up does)
+    stays: 3, // seconds it stays down
+    wake: 0.9, // seconds to come back
+    // Down
+    lids: 1, // the eyes close (0 open, 1 shut)
+    nods: 9, // the head nods down (degrees)
+    rolls: 0, // the head tips to the side (degrees)
+    sinks: 0.4, // the head sinks (0 to 1)
+    slack: 0, // the mouth hangs open (0 to 1)
+    breathes: 1, // the head rises and falls with slow breaths (degrees)
+    zzz: 1, // sleepy Zs (0 none, 1 full)
+    dims: 0.45, // the screen dims
+    earsDim: 0.6, // the ears dim
+    // Coming back
+    blinks: 0, // how many times it blinks
+    stretch: 0, // stretches: tips side to side (degrees)
+    jolt: 0, // jerks up (degrees)
+    // The top strip
+    strip: '', // the strip's sign that comes with it ('' for none)
+  },
   power: {
     // Turning off
     squash: 0.16, // seconds for the picture to squash to a line
@@ -122,15 +177,18 @@ const smooth = (x) => {
 };
 
 /** An action's timeline, worked out once as it starts (`end`: when it is over, seconds). `rand` gives 0 to 1. */
+const PLANS = { power: (v, s) => powerPlan(v, s), sobs: (v, s, r) => sobPlan(v, s, r), song: (v, s, r) => songPlan(v, s, r),
+  rest: (v, s) => restPlan(v, s) };
+const FRAMES = { power: (v, p, t) => powerFrame(v, p, t), sobs: (v, p, t) => sobFrame(v, p, t),
+  song: (v, p, t) => songFrame(v, p, t), rest: (v, p, t) => restFrame(v, p, t) };
+
 export function actionPlan(v, strength, rand = () => 0.5) {
-  if (v.kind === 'power') return powerPlan(v, strength);
-  return v.kind === 'sobs' ? sobPlan(v, strength, rand) : laughPlan(v, strength, rand);
+  return (PLANS[v.kind] ?? laughPlan)(v, strength, rand);
 }
 
 /** What the action adds to the face at `t` seconds from its start; null once it is over. */
 export function actionFrame(v, plan, t) {
-  if (v.kind === 'power') return powerFrame(v, plan, t);
-  return v.kind === 'sobs' ? sobFrame(v, plan, t) : laughFrame(v, plan, t);
+  return (FRAMES[v.kind] ?? laughFrame)(v, plan, t);
 }
 
 // --- beats: laughing ----------------------------------------------------------------------------------------------
@@ -267,6 +325,106 @@ export function sobFrame(v, plan, t) {
     roll: v.shake * sob * side,
     glow: -v.dims * held,
     ears: -v.earsDim * held,
+  };
+}
+
+// --- song: singing, whistling ---------------------------------------------------------------------------------------
+
+/** The song's notes: each { at, dur, size }, and when it is over. */
+export function songPlan(v, strength, rand = () => 0.5) {
+  const s = clamp01(strength);
+  const n = Math.max(2, Math.round(v.notes * (0.4 + 0.6 * s)));
+  const wobble = () => (rand() - 0.5) * v.vary;
+  const notes = [];
+  let at = v.build * 0.6;
+  for (let i = 0; i < n; i++) {
+    const gap = v.every * (1 + 0.6 * wobble());
+    notes.push({ at, dur: gap * v.hold, size: clamp01((1 + wobble()) * (0.5 + 0.5 * s)) });
+    at += gap;
+  }
+  const last = notes[n - 1];
+  return { beats: notes, strength: s, lastBeat: last.at + last.dur, end: last.at + last.dur + v.settle };
+}
+
+/** The song at `t`, in the shape of a laugh's frame. */
+export function songFrame(v, plan, t) {
+  if (t < 0 || t >= plan.end) return null;
+  const size = 0.5 + 0.5 * plan.strength;
+  const held = smooth(t / Math.max(0.01, v.build)) * (1 - smooth((t - plan.lastBeat) / Math.max(0.01, v.settle)));
+  // The note now: opens quickly, is held, closes at its end.
+  let note = 0;
+  for (const b of plan.beats) {
+    const u = (t - b.at) / b.dur;
+    if (u < 0 || u > 1) continue;
+    note = Math.max(note, smooth(u / 0.2) * (1 - smooth((u - 0.8) / 0.2)) * b.size);
+  }
+  const eyes = clamp01(v.eyes * held * size);
+  const toward = {};
+  if (eyes > 0) for (const [k, x] of Object.entries(ARC)) {
+    toward[`${k}_L`] = [x, eyes];
+    toward[`${k}_R`] = [x, eyes];
+  }
+  // Puckered lips are round: the feeling's raised or lowered corners flatten while they last.
+  const flat = clamp01(v.pucker * held * 0.8);
+  if (flat > 0) for (const sd of ['L', 'R']) toward[`cornerUp_${sd}`] = [0, flat];
+  const out = {};
+  for (const sd of ['L', 'R']) {
+    out[`cornerOut_${sd}`] = -v.narrow * note - v.pucker * 1.6 * held;
+    out[`pupilY_${sd}`] = v.look * held;
+  }
+  out.lipBottomDown = v.lipBeat * note;
+  out.mouthThick = v.pucker * held;
+  out.notes = v.musicNotes * held;
+  // The sway: side to side, one way per note, smoothly.
+  const swing = Math.sin((Math.PI * t) / Math.max(0.05, v.every));
+  return {
+    values: out,
+    toward,
+    mouth: clamp01(v.open * note + 0.15 * v.pucker * held),
+    pitch: v.bob * note,
+    roll: v.sway * swing * held * size,
+    glow: v.glowBeat * note,
+    ears: v.earsBeat * note,
+  };
+}
+
+// --- rest: falls asleep, wakes up, plays dead ------------------------------------------------------------------------
+
+/** Its stages' times: down by `downAt`, coming back from `upAt`, over at `end`. Strength doesn't change it. */
+export function restPlan(v) {
+  const downAt = Math.max(0, v.fall);
+  const upAt = downAt + v.stays;
+  return { downAt, upAt, end: upAt + Math.max(0.05, v.wake) };
+}
+
+/** The rest at `t`: how far down it is (`d`, 0 to 1) moves the eyes, the head and the light. */
+export function restFrame(v, plan, t) {
+  if (t < 0 || t >= plan.end) return null;
+  const falling = plan.downAt > 0 ? smooth(t / plan.downAt) : 1;
+  const back = t < plan.upAt ? 0 : clamp01((t - plan.upAt) / Math.max(0.05, v.wake));
+  const d = t < plan.upAt ? falling : 1 - smooth(back);
+  // Coming back: the eyes open in `blinks` short closes, the head stretches side to side and jerks up once.
+  const blink = back > 0 && v.blinks > 0 ? Math.abs(Math.sin(Math.PI * back * v.blinks)) ** 3 * (1 - back) : 0;
+  const lids = clamp01(v.lids * Math.max(d, blink));
+  // Closed, an eye is a thin arc of light (as in a laugh), never gone.
+  const toward = {};
+  for (const [k, x] of Object.entries(ARC)) {
+    toward[`${k}_L`] = [x, lids];
+    toward[`${k}_R`] = [x, lids];
+  }
+  const asleep = t >= plan.downAt && t < plan.upAt ? smooth((t - plan.downAt) / 0.6) : 0;
+  const breath = Math.sin(t * 1.7) * asleep;
+  const stretch = back > 0 ? Math.sin(Math.PI * 2 * back) * (1 - back) : 0;
+  const jolt = back > 0 ? Math.sin(Math.PI * clamp01(back * 2.5)) : 0;
+  return {
+    values: { zzz: v.zzz * asleep },
+    toward,
+    mouth: clamp01(v.slack * d),
+    pitch: -v.nods * d + v.breathes * breath + v.jolt * jolt,
+    roll: v.rolls * d + v.stretch * stretch,
+    drop: v.sinks * d,
+    glow: -v.dims * d,
+    ears: -v.earsDim * d,
   };
 }
 

@@ -138,7 +138,8 @@ _BODY_ACTIONS = Path(__file__).resolve().parents[6] / "admin_frontend/src/lib/fe
 def test_the_minds_actions_are_actions_of_the_body_and_turning_off_waits() -> None:
     body = json.loads(_BODY_ACTIONS.read_text(encoding="utf-8"))
     assert set(ACTIONS) <= {key for key in body if not key.startswith("_")}
-    assert list(ACTIONS) == ["laughing"]
+    assert all(body[key]["where"] == "In Hiro" for key in ACTIONS)
+    assert list(ACTIONS) == ["laughing", "crying", "singing", "whistling", "falls-asleep", "wakes-up", "play-dead"]
 
 
 def test_the_action_fields_list_each_action_with_its_meaning_and_when_it_plays() -> None:
