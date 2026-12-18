@@ -41,6 +41,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         { kind: 'number', path: 'feelings.strip_every' },
         // How rare an action on the face is (laughing): the mind names it; code keeps it to one message in this many
         { kind: 'number', path: 'feelings.action_every' },
+        // How strong a feeling must be for Hiro's face to follow its WhatsApp message (advanced: tuned on real chats)
+        { kind: 'number', path: 'feelings.whatsapp_face_strength' },
         {
           kind: 'gated',
           disabledWhen: (d) => d.feelings.way !== 'model',

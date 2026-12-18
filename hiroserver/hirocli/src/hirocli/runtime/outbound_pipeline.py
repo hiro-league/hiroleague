@@ -217,6 +217,7 @@ class OutboundPipeline:
         single sender for every channel let a stuck WhatsApp hold every reply, tick and reminder for up to its send
         limit (Ground B, phase 6)."""
         started: set[str] = set()
+        self._face.start()
         try:
             async with asyncio.TaskGroup() as senders:
                 while True:

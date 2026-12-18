@@ -42,8 +42,8 @@ _POSE_JS = """([feeling, strength, steps, dt]) => {
 
 
 class FaceUnavailable(Exception):
-    """The face can't be drawn on this machine: Playwright's browser isn't installed. Expected: its words say
-    what is missing."""
+    """The face can't be drawn on this machine: its browser isn't downloaded, or the system lacks libraries the browser
+    needs. Expected: its words say what is missing and what to do."""
 
 
 class FaceFailed(Exception):
@@ -55,6 +55,17 @@ def page_address(admin_port: int, admin_ui: str = "") -> str:
     """The face's bare page: on the core's own admin, or where the admin's pages are served when that is elsewhere (a
     dev environment's Vite). Pure."""
     return f"{(admin_ui or f'http://127.0.0.1:{admin_port}').rstrip('/')}/face-bare"
+
+
+def unavailable_words(error: str) -> str:
+    """What a browser that won't start lacks, in words, from Playwright's launch error. Pure."""
+    if "missing dependencies" in error:  # Linux: Playwright checks the browser's libraries before it starts it
+        return ("the browser that draws Hiro's face can't start: this system lacks libraries it needs. Run "
+                "`sudo hiro service install` again: it installs them")
+    if "Executable doesn't exist" in error:
+        return ("the browser that draws Hiro's face isn't downloaded: the core downloads it at its start where "
+                "WhatsApp is on")
+    return "the browser that draws Hiro's face can't start"
 
 
 def picture_steps() -> int:
@@ -75,9 +86,7 @@ async def picture(page: str, feeling: str, strength: float, *, seed: int = 1, si
         try:
             browser = await pw.chromium.launch(args=list(CHROMIUM_ARGS))
         except PlaywrightError as exc:
-            raise FaceUnavailable(
-                "Hiro's face needs Playwright's browser: run `playwright install --only-shell chromium`"
-            ) from exc
+            raise FaceUnavailable(unavailable_words(str(exc))) from exc
         try:
             tab = await browser.new_page(viewport={"width": size, "height": size})
             await tab.goto(address, timeout=OPEN_TIMEOUT_S * 1000)
@@ -97,4 +106,19 @@ async def picture(page: str, feeling: str, strength: float, *, seed: int = 1, si
     return shot
 
 
-__all__ = ["FaceFailed", "FaceUnavailable", "PICTURE_PX", "page_address", "picture", "picture_steps"]
+async def starts() -> None:
+    """Starts the face's browser and closes it again, so a browser that can't start is said at the core's start
+    rather than at the first face. Raises :class:`FaceUnavailable`."""
+    from playwright.async_api import Error as PlaywrightError
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        try:
+            browser = await pw.chromium.launch(args=list(CHROMIUM_ARGS))
+        except PlaywrightError as exc:
+            raise FaceUnavailable(unavailable_words(str(exc))) from exc
+        await browser.close()
+
+
+__all__ = ["FaceFailed", "FaceUnavailable", "PICTURE_PX", "page_address", "picture", "picture_steps", "starts",
+           "unavailable_words"]

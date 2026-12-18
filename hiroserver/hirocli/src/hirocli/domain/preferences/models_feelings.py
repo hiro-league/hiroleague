@@ -74,6 +74,17 @@ class FeelingsPreferences(BaseModel):
         description="An action Hiro names for its face (laughing) plays only when none of the chat's last messages "
                     "before it had one: 6 is at most one message in six, never two in a row.",
     )
+    # Michel's pick (Dec 18, 2026): 0.7, near "strongly" on the decision model's scale; at 0.8 no face had gone on live
+    # in three days. Tuned on real chats, so advanced.
+    whatsapp_face_strength: float = pref_field(
+        advanced=True,
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        title="WhatsApp face from strength",
+        description="A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by "
+                    "a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.",
+    )
 
 
 __all__ = ["FeelingWay", "FeelingsPreferences", "WAY_MIND", "WAY_MODEL"]

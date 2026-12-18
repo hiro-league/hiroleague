@@ -246,6 +246,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "time_limit_s": 3.0,
     "min_probability": 0.2,
     "strip_every": 4,
-    "action_every": 6
+    "action_every": 6,
+    "whatsapp_face_strength": 0.7
   }
 } as WorkspacePreferences;

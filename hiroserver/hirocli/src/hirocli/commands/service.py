@@ -194,6 +194,8 @@ def _print_installed(console: Console, result: dict[str, Any], core_name: str | 
         console.print(f"  C++ runtime: {result['cpp_runtime']}")
     if result.get("front_door_names"):
         console.print(f"  Names:      {result['front_door_names']}")
+    if result.get("face_libraries"):
+        console.print(f"  Face:       {result['face_libraries']}")
     for rule in result.get("firewall") or []:
         console.print(f"  Firewall:   {rule}")
     console.print(f"  Logs: [cyan]{result['logs']}[/cyan]")

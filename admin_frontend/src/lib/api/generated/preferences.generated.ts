@@ -485,6 +485,10 @@ export type StripSignAtMostOneMessageIn = number;
  * An action Hiro names for its face (laughing) plays only when none of the chat's last messages before it had one: 6 is at most one message in six, never two in a row.
  */
 export type ActionAtMostOneMessageIn = number;
+/**
+ * A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.
+ */
+export type WhatsAppFaceFromStrength = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -995,4 +999,5 @@ export interface FeelingsPreferences {
   min_probability: LowestProbabilityKept;
   strip_every: StripSignAtMostOneMessageIn;
   action_every: ActionAtMostOneMessageIn;
+  whatsapp_face_strength: WhatsAppFaceFromStrength;
 }

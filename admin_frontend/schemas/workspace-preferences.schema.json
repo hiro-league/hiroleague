@@ -583,6 +583,15 @@
           "minimum": 1,
           "title": "Action at most one message in",
           "type": "integer"
+        },
+        "whatsapp_face_strength": {
+          "advanced": true,
+          "default": 0.7,
+          "description": "A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "WhatsApp face from strength",
+          "type": "number"
         }
       },
       "title": "FeelingsPreferences",
@@ -593,7 +602,8 @@
         "time_limit_s",
         "min_probability",
         "strip_every",
-        "action_every"
+        "action_every",
+        "whatsapp_face_strength"
       ]
     },
     "GraphPreferences": {
