@@ -107,3 +107,19 @@ def test_the_uninstall_says_the_devices_still_trust_it(monkeypatch) -> None:
                                       service_workspace=None, purge=False, leaves_list=False)
     teardown.carry_out_workspace(plan)
     assert teardown.HTTPS_ON_DEVICES in plan.done and plan.problem is None
+
+
+def test_the_command_shows_the_certificate_s_last_day_as_the_page_does(monkeypatch) -> None:
+    """Fixed: it gave the day in UTC, one before the page's when the certificate was made late in the evening."""
+    from datetime import datetime
+
+    from hirocli.commands.app import app
+    from hirocli.domain import workspace_server_client
+    from hirocli.tools.https import HttpsResult
+
+    for expires in ("2036-12-18T00:30:00+00:00", "2036-12-18T23:30:00+00:00"):  # one of them is another day here
+        now = HttpsResult(on=True, address="https://hiro.local", expires=expires, fingerprint="AB", problem="")
+        monkeypatch.setattr(workspace_server_client, "run_tool", lambda tool, now=now, **asked: now)
+        here = datetime.fromisoformat(expires).astimezone()
+        said = CliRunner().invoke(app, ["https", "status"]).output
+        assert f"expires {here:%b} {here.day}, {here.year}" in said

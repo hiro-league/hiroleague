@@ -39,7 +39,7 @@ def _show(console: Console, result: Any) -> None:
     else:
         console.print("Https is [yellow]off[/yellow]. There is no certificate.")
     if result.expires:
-        ends = datetime.fromisoformat(result.expires)
+        ends = datetime.fromisoformat(result.expires).astimezone()  # the day here, as the page shows it
         console.print(f"Certificate: expires {ends:%b} {ends.day}, {ends.year}")
         console.print(f"Fingerprint: {result.fingerprint}")
 
