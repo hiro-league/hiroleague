@@ -51,6 +51,15 @@ def test_saving_the_address_keeps_it_in_the_database():
     assert client.put("/api/hiroleague", json={"url": "http://nope"}).status_code == 400
 
 
+def test_the_pages_links_to_the_core_follow_the_way_it_was_opened(monkeypatch):
+    """Settings → HiroLeague links to the core's admin (what waits for approval, the theme)."""
+    monkeypatch.setattr(link, "admin_url_set", "http://hiro.local")
+    https = TestClient(_app, client=("127.0.0.1", 50000), headers={"x-forwarded-proto": "https"})
+    assert client.get("/api/hiroleague").json()["admin_url"] == "http://hiro.local"
+    answer = https.get("/api/hiroleague").json()
+    assert (answer["admin_url"], answer["admin_url_set"]) == ("https://hiro.local", "http://hiro.local")
+
+
 def test_pairing_needs_an_address_and_a_code():
     assert client.post("/api/hiroleague/pair", json={"code": "123456"}).status_code == 400  # no address yet
     client.put("/api/hiroleague", json={"url": "ws://127.0.0.1:18082"})

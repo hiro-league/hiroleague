@@ -2,9 +2,10 @@
 names change), pairing, the test call (hiroleague.py keeps the connection), and what waits for the owner's approval in
 HiroLeague (Permissions phase 8)."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
+from hiro_channel_sdk.addresses import same_way
 from pydantic import BaseModel
 
 from .auth.api import caller
@@ -99,41 +100,47 @@ async def apps(request: Request) -> AppsOut:
     """The app switcher (the grid in the menu's head, UI kit): the apps the person using this app may open. The core
     answers the same at its own /api/apps. Anyone with a role may ask (the kit's own rule, auth/guard.py)."""
     c = await caller(request)
-    return AppsOut.model_validate({"apps": await link.apps_for(c.user_id)})
+    return AppsOut.model_validate({"apps": await link.apps_for(c.user_id, request)})
+
+
+def _status(status: dict[str, Any], request: Request) -> HiroLeagueStatus:
+    """The link's status for this page: its links to the core's admin follow the way the page was opened."""
+    return HiroLeagueStatus.model_validate({**status, "admin_url": same_way(status["admin_url"], request)})
 
 
 @router.get("/api/hiroleague")
-async def hiroleague_status() -> HiroLeagueStatus:
-    return HiroLeagueStatus.model_validate(link.status())
+async def hiroleague_status(request: Request) -> HiroLeagueStatus:
+    return _status(link.status(), request)
 
 
 @router.put("/api/hiroleague")
-async def hiroleague_set_url(body: UrlIn) -> HiroLeagueStatus:
-    return HiroLeagueStatus.model_validate(await link.set_url(body.url))
+async def hiroleague_set_url(request: Request, body: UrlIn) -> HiroLeagueStatus:
+    return _status(await link.set_url(body.url), request)
 
 
 @router.put("/api/hiroleague/admin-url")
-async def hiroleague_set_admin_url(body: AdminUrlIn) -> HiroLeagueStatus:
+async def hiroleague_set_admin_url(request: Request, body: AdminUrlIn) -> HiroLeagueStatus:
     """Phase 7b: the address people open the core's admin at (the Edit links), e.g. http://hiro.local."""
-    return HiroLeagueStatus.model_validate(await link.set_admin_url(body.url))
+    return _status(await link.set_admin_url(body.url), request)
 
 
 @router.put("/api/hiroleague/site-name")
-async def hiroleague_set_site_name(body: SiteNameIn) -> SiteNameOut:
+async def hiroleague_set_site_name(request: Request, body: SiteNameIn) -> SiteNameOut:
     """The app's own address (Phase 8), declared to the core: its Apps card opens it, and the core sends people back
     only there after signing them in. A name the core sets up on the LAN (sites.claim), no longer a typed URL
     (/api/hiroleague/site-url): a taken or wrong name is refused (400) and nothing changes."""
-    return SiteNameOut.model_validate(await link.claim_site_name(body.label, body.kind))
+    claimed = await link.claim_site_name(body.label, body.kind)
+    return SiteNameOut.model_validate({**claimed, "status": _status(claimed["status"], request)})
 
 
 @router.post("/api/hiroleague/pair")
-async def hiroleague_pair(body: PairIn) -> HiroLeagueStatus:
-    return HiroLeagueStatus.model_validate(link.pair(body.code))
+async def hiroleague_pair(request: Request, body: PairIn) -> HiroLeagueStatus:
+    return _status(link.pair(body.code), request)
 
 
 @router.post("/api/hiroleague/forget")
-async def hiroleague_forget() -> HiroLeagueStatus:
-    return HiroLeagueStatus.model_validate(link.forget())
+async def hiroleague_forget(request: Request) -> HiroLeagueStatus:
+    return _status(link.forget(), request)
 
 
 @router.post("/api/hiroleague/test")

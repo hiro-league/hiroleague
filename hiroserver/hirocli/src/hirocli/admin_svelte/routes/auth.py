@@ -14,9 +14,10 @@ sends the browser to Home Assistant's login page, ``/api/auth/with/callback`` as
 takes part in a sign-in.
 
 The session cookie is HttpOnly, SameSite=Lax (Phase 8, was Strict: an extension's site sends the
-browser here, and a Strict cookie isn't sent on that arrival), Secure when the request came over
-https (Caddy says so in X-Forwarded-Proto), and named after the admin port so two workspaces'
-admins on one machine don't share it.
+browser here, and a Strict cookie isn't sent on that arrival), and named after the admin port so two
+workspaces' admins on one machine don't share it. A page opened at https has its own, Secure one
+(``session_cookie``): each way signs in for itself, and every address given out follows the way the page
+it is for was opened (hiro_channel_sdk.addresses).
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from hiro_commons.log import Logger
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from hiro_channel_sdk.addresses import over_https
 from hirocli.domain.admin_sign_in import (
     SESSION_DAYS,
     check_password,
@@ -48,6 +50,7 @@ from hirocli.domain.admin_sign_in import (
 from hirocli.domain import callers
 from hirocli.domain import home_assistant_sign_in as ha_sign_in
 from hirocli.domain.access import admin_access
+from hirocli.domain.https_certificates import HttpsCertificateError, HttpsCertificates
 from hirocli.domain.people import anyone_signs_in, get_person, get_role, list_roles
 from hirocli.domain.found_keys import FoundKey
 from hirocli.domain.found_keys import hold as hold_found
@@ -59,6 +62,7 @@ from hirocli.tools.setup_items import SetupFillTool
 from hirocli.runtime.preferences_runtime import features_off
 from hirocli.runtime.sign_in_for_extensions import (
     CODES,
+    Site,
     app_entry,
     back_url,
     find_site,
@@ -74,6 +78,8 @@ log = Logger.get("ADMIN.AUTH")
 auth_router = APIRouter()
 
 AUTH_PREFIX = "/api/auth/"
+DEVICE_SETUP = "/api/set-up-device"  # Set up this device (routes/https.py): a new phone has nobody signed in on it
+NEXT_APP = "/api/auth/sign-out/next"  # between two apps, when signing out of them all
 
 HOME_ASSISTANT = "home_assistant"  # the one other way to sign in, the id its routes take
 
@@ -96,13 +102,17 @@ def _workspace_path(request: Request) -> Path:
     return Path(ctx.workspace_path)
 
 
+def session_cookie(admin_port: int, https: bool) -> str:
+    """The sign-in's cookie, one name at http and another at https: a browser never lets an http page replace a secure
+    cookie, so with one name signing in at http would fail silently once someone had signed in at https. ``__Host-``
+    is the browser's own promise that only an https page of this very host set it."""
+    name = f"hiro_admin_{admin_port}"
+    return f"__Host-{name}" if https else name
+
+
 def cookie_name(request: Request) -> str:
-    return f"hiro_admin_{request.app.state.ctx.config.admin_port}"
-
-
-def _over_https(request: Request) -> bool:
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
-    return forwarded == "https" or request.url.scheme == "https"
+    """The cookie this request signs in with: the https one at https, the http one at http, never the other's."""
+    return session_cookie(request.app.state.ctx.config.admin_port, over_https(request))
 
 
 def client_address(request: Request) -> str:
@@ -154,10 +164,12 @@ def _manager(request: Request) -> Any:
 
 
 def _origin(request: Request) -> str:
-    """This admin's address as the browser sees it (http://hiro.local behind Caddy)."""
-    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip() or request.url.scheme
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}"
+    """This admin's address as the browser sees it (http://hiro.local behind Caddy; https there at https)."""
+    return f"{'https' if over_https(request) else 'http'}://{_host(request)}"
+
+
+def _host(request: Request) -> str:
+    return request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
 
 
 def _set_session_cookie(request: Request, response: Any, token: str) -> None:
@@ -167,9 +179,14 @@ def _set_session_cookie(request: Request, response: Any, token: str) -> None:
         max_age=SESSION_DAYS * 24 * 3600,
         httponly=True,
         samesite="lax",
-        secure=_over_https(request),
+        secure=over_https(request),
         path="/",
     )
+
+
+def _drop_session_cookie(request: Request, response: Any) -> None:
+    # secure said again: a browser ignores a __Host- cookie set without it, so it would stay
+    response.delete_cookie(cookie_name(request), path="/", secure=over_https(request), httponly=True, samesite="lax")
 
 
 def _to_sign_in_page(for_extension: str, next_path: str, error: str | None = None) -> RedirectResponse:
@@ -186,7 +203,7 @@ async def signed_in_person(request: Request) -> Any:
 
 
 class RequireSignIn:
-    """ASGI middleware: every /api route but /api/auth/* needs a signed-in session. The person is kept on the
+    """ASGI middleware: every /api route but /api/auth/* and Set up this device's needs a signed-in session. The person is kept on the
     request's state for the route's rule (route_rules.require_rule, a dependency of every /api route).
 
     Plain ASGI rather than Starlette's BaseHTTPMiddleware, which wraps streaming
@@ -196,12 +213,14 @@ class RequireSignIn:
     def __init__(self, app: Any, ctx: Any) -> None:
         self.app = app
         self.workspace_path = Path(ctx.workspace_path)
-        self.cookie = f"hiro_admin_{ctx.config.admin_port}"
+        self.admin_port = ctx.config.admin_port
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         path = scope.get("path", "") if scope.get("type") == "http" else ""
-        if path.startswith("/api/") and not path.startswith(AUTH_PREFIX):
-            token = Request(scope).cookies.get(self.cookie)
+        device_setup = path == DEVICE_SETUP or path.startswith(f"{DEVICE_SETUP}/")
+        if path.startswith("/api/") and not path.startswith(AUTH_PREFIX) and not device_setup:
+            request = Request(scope)
+            token = request.cookies.get(session_cookie(self.admin_port, over_https(request)))
             person = await run_in_threadpool(session_person, self.workspace_path, token)
             if person is None:
                 denied = api_failure("Sign in to the admin first.", 401)
@@ -386,24 +405,42 @@ async def _end_this_session(request: Request) -> None:
         log.info(f"Admin signed out — {person.name}", sign_in=person.sign_in)
 
 
-async def _through_the_apps(request: Request, end_url: str, skip: str = "") -> str | None:
-    """Phase 8, signing out of both: a browser address that passes through each connected app's site (ending this
-    browser's session there, ``<site>/api/auth/signout?next=…``) and lands on ``end_url``; None when there is none.
-    ``skip`` is the app that asked, already signed out."""
-    sites = await run_in_threadpool(list_sites, _manager(request), _workspace_path(request))
-    url = None
-    for site in reversed([s for s in sites if s.online and skip not in (s.extension, s.extension_id)]):
-        url = f"{site.url}/api/auth/signout?{urlencode({'next': url or end_url})}"
-    return url
+def _next_app(host: str, sites: list[Site], https: bool, back_to: str) -> str:
+    """Phase 8, signing out of both: the first of these apps' sign-out, which ends this browser's session there and
+    comes back here for the rest (NEXT_APP), or the sign-in page once there are none. Pure.
+
+    The core walks the apps itself: an app sends the browser on only to the core's own address, so a chain from app to
+    app stopped at the first. An app whose kit can't follow to https is passed through at http, coming back here at
+    http, which then goes on at https (``https`` says the browser started there)."""
+    if not sites:
+        origin = f"{'https' if https else 'http'}://{host}"
+        return f"{origin}/sign-in" + (f"?{urlencode({'for': back_to})}" if back_to else "")
+    first, rest = sites[0], sites[1:]
+    here = "https" if https and first.follows_https else "http"
+    query = {"left": ",".join(s.extension_id for s in rest), "for": back_to, "https": "1" if https else ""}
+    back = f"{here}://{host}{NEXT_APP}?{urlencode({k: v for k, v in query.items() if v})}"
+    return f"{first.at(https)}/api/auth/signout?{urlencode({'next': back})}"
+
+
+def _https_is_on(workspace_path: Path) -> bool:
+    try:
+        return HttpsCertificates(workspace_path).state.on
+    except HttpsCertificateError as exc:  # the names service says it on the Https setting; http always works
+        log.warning("⚠️ Https's state can't be read: the sign-out ends at http", error=str(exc))
+        return False
+
+
+async def _online_sites(request: Request) -> list[Site]:
+    return [s for s in await run_in_threadpool(list_sites, _manager(request), _workspace_path(request)) if s.online]
 
 
 @auth_router.post("/auth/sign-out")
 async def sign_out(request: Request) -> JSONResponse:
     await _end_this_session(request)
     # Phase 8: signing out of HiroLeague signs this browser out of the apps' sites too; the page goes there next.
-    then = await _through_the_apps(request, f"{_origin(request)}/sign-in")
-    response = JSONResponse({"then": then})
-    response.delete_cookie(cookie_name(request), path="/")
+    sites = await _online_sites(request)
+    response = JSONResponse({"then": _next_app(_host(request), sites, over_https(request), "") if sites else None})
+    _drop_session_cookie(request, response)
     return response
 
 
@@ -413,10 +450,24 @@ async def sign_out_from_an_app(request: Request) -> RedirectResponse:
     any other app's, then shows the sign-in page, which goes back to that app after the next sign-in."""
     for_extension = request.query_params.get("for", "")
     await _end_this_session(request)
-    end = f"{_origin(request)}/sign-in" + (f"?{urlencode({'for': for_extension})}" if for_extension else "")
-    response = RedirectResponse(await _through_the_apps(request, end, skip=for_extension) or end, status_code=303)
-    response.delete_cookie(cookie_name(request), path="/")
+    others = [s for s in await _online_sites(request) if for_extension not in (s.extension, s.extension_id)]
+    response = RedirectResponse(_next_app(_host(request), others, over_https(request), for_extension), status_code=303)
+    _drop_session_cookie(request, response)
     return response
+
+
+@auth_router.get("/auth/sign-out/next")
+async def sign_out_of_the_next_app(request: Request, left: str = "") -> RedirectResponse:
+    """An app ended this browser's session and sent it back: on to the next one ``left`` names, by its id, else to the
+    sign-in page. It names apps, never addresses, so it leads only to the sites the core knows."""
+    asked = [i for i in left.split(",") if i]
+    sites = {s.extension_id: s for s in await _online_sites(request)}
+    https = over_https(request)
+    if not https and request.query_params.get("https") == "1":  # back from an app that only knows http
+        https = await run_in_threadpool(_https_is_on, _workspace_path(request))
+    back_to = request.query_params.get("for", "")
+    return RedirectResponse(_next_app(_host(request), [sites[i] for i in asked if i in sites], https, back_to),
+                            status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -440,7 +491,7 @@ async def sign_in_for(extension: str, request: Request, next: str = "/") -> Redi
         return _to_sign_in_page("", "", f"Your roles don't open {site.title}: ask the owner.")
     code = CODES.make_code(site.extension_id, person.person_id)
     log.info(f"⬆️ Signed-in browser sent back — {person.name} · {site.title}", url=site.url)
-    return RedirectResponse(back_url(site, code, next), status_code=303)
+    return RedirectResponse(back_url(site, code, next, over_https(request)), status_code=303)
 
 
 @auth_router.get("/auth/with/callback")
@@ -513,4 +564,4 @@ async def apps(request: Request) -> Any:
     shown = sites_for_roles(sites, person.role_ids)
     core = {"extension": "hiroleague", "title": "HiroLeague", "icon": "hiroleague", "url": _origin(request),
             "online": True, "here": True}
-    return {"apps": [core, *({**app_entry(s), "here": False} for s in shown)]}
+    return {"apps": [core, *({**app_entry(s, over_https(request)), "here": False} for s in shown)]}

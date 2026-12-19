@@ -165,20 +165,114 @@ def _run(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-def test_signing_out_here_passes_through_the_apps(family: dict[str, Any]) -> None:
-    client = family["client"]
-    _sign_in(client, "michel", "correct horse")
-    then = client.post("/api/auth/sign-out").json()["then"]
-    assert then == "http://homehiro.local/api/auth/signout?next=http%3A%2F%2Ftestserver%2Fsign-in"
-    assert client.get("/api/auth/me").json()["signed_in"] is False
+HTTPS = {"x-forwarded-proto": "https", "host": "hiro.local"}
+HTTP = {"host": "hiro.local"}
+NEW_KIT, OLD_KIT = "0.3.38+b40", "0.3.37+b39"
 
 
-def test_an_apps_sign_out_ends_the_session_here_and_comes_back_to_sign_in(family: dict[str, Any]) -> None:
-    client = family["client"]
-    _sign_in(client, "michel", "correct horse")
-    r = client.get("/api/auth/sign-out", params={"for": "home"})
-    assert r.status_code == 303 and r.headers["location"] == "http://testserver/sign-in?for=home"  # home skipped
-    assert client.get("/api/auth/me").json()["signed_in"] is False
+def _app_info(name: str, built_with: str, url: str = "") -> dict[str, Any]:
+    site = {"kind": "site", "title": name.title(), "icon": "house", "url": url or f"http://{name}.hiro.local", "roles": []}
+    return {"name": name, "built_with": built_with, "offers": {"shows": [site]}}
+
+
+def _with_apps(family: dict[str, Any], monkeypatch, *infos: dict[str, Any]) -> TestClient:
+    """The front door's own side of the core, with these apps connected, and Michel signed in at http and at https."""
+    live = {f"ext-{i['name']}": {"name": i["name"], "info": i} for i in infos}
+    monkeypatch.setattr(family["ext"], "snapshot", lambda: live)
+    client = TestClient(family["client"].app, follow_redirects=False, client=("127.0.0.1", 50000),
+                        base_url="http://hiro.local")
+    jar = []
+    for headers in (HTTP, HTTPS):
+        r = client.post("/api/auth/sign-in", json={"sign_in": "michel", "password": "correct horse"}, headers=headers)
+        jar.append(r.headers["set-cookie"].split(";")[0])
+    client.cookies.clear()
+    client.headers["cookie"] = "; ".join(jar)
+    return client
+
+
+def _browse(client: TestClient, url: str) -> list[str]:
+    """Follow a sign-out as a browser does, each app ending its session and sending it back to the core's own address,
+    as the kit does: one whose kit is old knows the core at http alone. The places it passed through."""
+    seen = []
+    for _ in range(10):
+        parts = urlsplit(url)
+        seen.append(f"{parts.scheme}://{parts.netloc}{parts.path}")
+        if parts.path == "/sign-in":
+            return [*seen, parts.query]
+        if parts.netloc == "hiro.local":
+            url = client.get(f"{parts.path}?{parts.query}",
+                             headers=HTTPS if parts.scheme == "https" else HTTP).headers["location"]
+            continue
+        back = urlsplit(parse_qs(parts.query)["next"][0])
+        assert back.netloc == "hiro.local"
+        if parts.netloc.startswith("old"):
+            assert (parts.scheme, back.scheme) == ("http", "http")
+        url = back.geturl()
+    raise AssertionError(f"the sign-out never ended: {seen}")
+
+
+def test_signing_out_here_passes_through_every_app(family: dict[str, Any], monkeypatch) -> None:
+    """Two apps and more: the core sends the browser to each in turn, since an app sends it on to the core alone."""
+    client = _with_apps(family, monkeypatch, _app_info("home", NEW_KIT), _app_info("old", OLD_KIT),
+                        _app_info("net", NEW_KIT))
+    then = client.post("/api/auth/sign-out", headers=HTTP).json()["then"]
+    hop = "http://hiro.local/api/auth/sign-out/next"
+    assert _browse(client, then) == [
+        "http://home.hiro.local/api/auth/signout", hop, "http://old.hiro.local/api/auth/signout", hop,
+        "http://net.hiro.local/api/auth/signout", hop, "http://hiro.local/sign-in", ""]
+    assert client.get("/api/auth/me", headers=HTTP).json()["signed_in"] is False
+
+
+def test_signing_out_at_https_ends_at_https_an_old_kit_by_http(family: dict[str, Any], monkeypatch) -> None:
+    client = _with_apps(family, monkeypatch, _app_info("home", NEW_KIT), _app_info("old", OLD_KIT),
+                        _app_info("net", NEW_KIT))
+    monkeypatch.setattr(auth_routes, "_https_is_on", lambda _path: True)
+    then = client.post("/api/auth/sign-out", headers=HTTPS).json()["then"]
+    assert _browse(client, then) == [
+        "https://home.hiro.local/api/auth/signout", "https://hiro.local/api/auth/sign-out/next",
+        "http://old.hiro.local/api/auth/signout", "http://hiro.local/api/auth/sign-out/next",
+        "https://net.hiro.local/api/auth/signout", "https://hiro.local/api/auth/sign-out/next",
+        "https://hiro.local/sign-in", ""]
+    # An address somebody made up never sends a browser to https while it is off
+    monkeypatch.setattr(auth_routes, "_https_is_on", lambda _path: False)
+    made_up = client.get("/api/auth/sign-out/next", params={"https": "1", "left": "nobody"}, headers=HTTP)
+    assert made_up.headers["location"] == "http://hiro.local/sign-in"
+
+
+def test_an_apps_sign_out_ends_the_others_and_comes_back_to_sign_in(family: dict[str, Any], monkeypatch) -> None:
+    client = _with_apps(family, monkeypatch, _app_info("home", NEW_KIT), _app_info("net", NEW_KIT))
+    for headers, way in ((HTTP, "http"), (HTTPS, "https")):
+        r = client.get("/api/auth/sign-out", params={"for": "home"}, headers=headers)
+        assert r.status_code == 303
+        assert _browse(client, r.headers["location"]) == [  # home skipped: it asked, signed out already
+            f"{way}://net.hiro.local/api/auth/signout", f"{way}://hiro.local/api/auth/sign-out/next",
+            f"{way}://hiro.local/sign-in", "for=home"]
+        assert client.get("/api/auth/me", headers=headers).json()["signed_in"] is False
+
+
+def test_with_no_app_connected_signing_out_goes_nowhere_else(family: dict[str, Any], monkeypatch) -> None:
+    client = _with_apps(family, monkeypatch)
+    assert client.post("/api/auth/sign-out", headers=HTTP).json() == {"then": None}
+
+
+def test_every_address_follows_the_page_it_is_on(family: dict[str, Any], monkeypatch) -> None:
+    """The Apps card, an app's app switcher and the way back after signing in: at https from a page at https, but for an
+    app whose kit can't follow and one whose address has a number or a port."""
+    client = _with_apps(family, monkeypatch, _app_info("home", NEW_KIT), _app_info("old", OLD_KIT),
+                        _app_info("net", NEW_KIT, "http://192.168.1.20:8100"), _app_info("unsaid", ""))
+    at_http = ["http://home.hiro.local", "http://old.hiro.local", "http://192.168.1.20:8100", "http://unsaid.hiro.local"]
+    at_https = ["https://home.hiro.local", *at_http[1:]]
+    for headers, way, sites in ((HTTP, "http", at_http), (HTTPS, "https", at_https)):
+        apps = client.get("/api/apps", headers=headers).json()["apps"]
+        assert [a["url"] for a in apps] == [f"{way}://hiro.local", *sites]
+        back = [client.get(f"/api/auth/for/{a}", headers=headers).headers["location"] for a in ("home", "old", "net")]
+        assert [b.split("/api/")[0] for b in back] == sites[:3]
+
+    ctx = SimpleNamespace(msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
+                          server_ctx=SimpleNamespace(workspace_path=family["path"], extension_manager=family["ext"]))
+    who = {"person_id": family["michel"].person_id}
+    assert [a["url"] for a in _run(sign_in.handle_sites_list(who, ctx))["apps"]] == at_http
+    assert [a["url"] for a in _run(sign_in.handle_sites_list({**who, "https": True}, ctx))["apps"]] == at_https
 
 
 def test_a_code_only_for_an_app_the_persons_roles_open(family: dict[str, Any], monkeypatch) -> None:

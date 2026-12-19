@@ -185,6 +185,21 @@ def test_signing_in_with_home_assistant_is_run_by_the_core(family: dict[str, Any
     assert "signin_error" in again.headers["location"]  # a state works once
 
 
+def test_signing_in_with_home_assistant_from_an_https_page_comes_back_to_it(family: dict[str, Any], ha: FakeHa) -> None:
+    """Home Assistant's own address stays as the owner set it; the way back, and the cookie, are https."""
+    _connected(family, ha, link="http://homeassistant.local")
+    https = {"x-forwarded-proto": "https", "host": "hiro.local"}
+    client = TestClient(family["client"].app, follow_redirects=False, client=("127.0.0.1", 50000))
+    where = urlsplit(client.get("/api/auth/with/home_assistant", headers=https).headers["location"])
+    asked = {k: v[0] for k, v in parse_qs(where.query).items()}
+    assert (where.scheme, where.netloc) == ("http", "homeassistant.local")
+    assert (asked["client_id"], asked["redirect_uri"]) == (
+        "https://hiro.local/", "https://hiro.local/api/auth/with/callback")
+    ha.codes["code-1"] = "u-mark"
+    done = client.get("/api/auth/with/callback", params={"code": "code-1", "state": asked["state"]}, headers=https)
+    assert done.status_code == 303 and done.headers["set-cookie"].startswith("__Host-hiro_admin_18083=")
+
+
 @pytest.mark.parametrize(("user", "name"), [("u-guest", "Guest"), ("u-michel", "Michel")])
 def test_a_login_the_owner_didnt_link_signs_nobody_in_even_when_suggested(
         family: dict[str, Any], ha: FakeHa, user: str, name: str) -> None:

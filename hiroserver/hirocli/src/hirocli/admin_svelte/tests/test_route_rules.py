@@ -42,6 +42,8 @@ def _every_admin_route() -> list[tuple[str, str]]:
 
 
 EVERY_ROUTE = _every_admin_route()
+# Set up this device: the steps and the certificate file, for a phone nobody signed in on (routes/https.py)
+DEVICE_SETUP = {("GET", "/api/set-up-device"), ("GET", "/api/set-up-device/certificate")}
 
 
 def test_the_real_router_checks_every_route() -> None:
@@ -96,7 +98,7 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
     assert ("GET", "/api/logs/stories") in reached and ("POST", "/api/logs/tail") in reached
     shell = {("GET", "/api/config"), ("GET", "/api/runtime/status"), ("GET", "/api/events/status")}
     signing_in = {(m, p) for m, p in reached if p.startswith("/api/auth/") or p == "/api/apps"}
-    elsewhere = reached - shell - signing_in - {(m, p) for m, p in reached if p.startswith("/api/logs/")}
+    elsewhere = reached - shell - signing_in - DEVICE_SETUP - {(m, p) for m, p in reached if p.startswith("/api/logs/")}
     # the devices' names the Logs filters show, and a pairing code for their own phone (every signed-in person's)
     assert elsewhere == {("GET", "/api/devices"), ("POST", "/api/devices/pairing-code")}
     assert not _allows(adult, "POST", "/api/workspaces/open-folder")  # any folder on the server's screen: the owner's
@@ -112,7 +114,7 @@ def test_their_own_things_open_no_admin_route() -> None:
     kid = _access("conversations.see:own", "memories.see:own", "assistant.talk")
     outside = ("/api/apps", "/api/devices/pairing-code")  # the apps card, and pairing their own phone
     assert not any(_allows(kid, m, p) for m, p in EVERY_ROUTE
-                   if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, sounds))
+                   if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, sounds, *DEVICE_SETUP))
     everyone = _access("conversations.see")
     assert _allows(everyone, "GET", "/api/chat-channels/{channel_id}/messages")
     # Writing to Hiro is talking to it (Permissions phase 3): the route sends into the writer's own conversation only

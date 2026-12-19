@@ -380,9 +380,11 @@ SITES_ERROR_TAKEN: str = "taken"
 # The default core's domain (a core named hiro). A core the house named otherwise sends its own in welcome's domain.
 SITES_DOMAIN: str = "hiro.local"  # an app's name is <label>.<domain>, or a one-word <label>.local
 # The app switcher (the grid of apps in every app's menu head) lists the apps one person may open.
-#   sites.list    extension -> core, {person_id} -> {"apps": [{extension, title, icon, url, online}],
+#   sites.list    extension -> core, {person_id, https?} -> {"apps": [{extension, title, icon, url, online}],
 #                 "opens_settings": bool}: every paired extension's site this person's role sees (the core's Apps card),
 #                 and whether their role opens HiroLeague's settings. An unknown person gets no apps. Extensions only.
+#                 https: true, asked for a page opened at https, gives the addresses at https of the apps whose kit can
+#                 follow a person there (addresses.py); the others', and a core that doesn't know it, stay at http.
 METHOD_SITES_LIST: str = "sites.list"
 
 EXTENSION_AUTH_TIMEOUT_SECONDS: float = 10.0
