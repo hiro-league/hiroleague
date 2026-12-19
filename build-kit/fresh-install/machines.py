@@ -134,11 +134,13 @@ SIMONE_HOST = Host("Simone", SIMONE_LEASES, reserve_mb=4096, ssh=SIMONE)
 # step contract of steps.sh and steps.ps1. A machine's row names the areas it can run
 AREAS = {
     "install": "Install, upgrade and removal: the core, Hello and WhatsApp along a person's whole path; then what a "
-               "real install shows: app rights, the control port, changes through the core, a part restarting",
+               "real install shows: app rights, the control port, changes through the core, a part restarting, "
+               "https on and off",
     "tests": "The core's own test suites, as the PC's check runs them, in a test environment of their own",
     "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
     "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
-    "e2e": "Onboarding's household walked in a headless browser: the admin, the owner's sign-in, an app's page",
+    "e2e": "Onboarding's household walked in a headless browser: the admin, the owner's sign-in, an app's page, "
+           "then the same at https with a recording and a copy",
 }
 # An area that walks what another area set up runs only beside it, in the same run (its script reads that area's core)
 NEEDS = {"e2e": "onboarding"}

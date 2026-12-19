@@ -25,7 +25,18 @@ chromium_install() {  # the headless Chromium alone
 walk() {  # one step of the walk (browser.py)
   "$E2E_HOME/venv/bin/python" "$E2E/browser.py" "$NAME" "$@"
 }
-export -f browser_install chromium_install walk
+walk_https() {  # the same at https, with a session of its own (the cookie is https's)
+  E2E_ADMIN="https://$NAME.local" E2E_STATE="$E2E_HOME/session-https.json" walk "$@"
+}
+
+hiro_certificate() { a_python "$BUNDLE/areas/install/https.py" "$NAME" file "$E2E_HOME/hiro.crt"; }
+
+trust_hiro() {
+  # Over SSH macOS has nobody to ask: this throwaway Mac lets an administrator change what it trusts without the question
+  hiro_certificate && sudo security authorizationdb write com.apple.trust-settings.admin allow &&
+    sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$E2E_HOME/hiro.crt"
+}
+export -f browser_install chromium_install walk walk_https hiro_certificate trust_hiro
 gate_first() { [ -n "$SKIP_WHY" ] || gate "$1"; }  # a skipped step keeps the reason the first gate gave
 
 SINCE_E2E="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -48,6 +59,20 @@ if [ -z "$GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
 fi
 step "the Apps tile opens CodeHiro, signed in" ok "signed in" 300 walk app CodeHiro
 gate "$GATED"
+
+# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the same walk at
+# https, with the two things a browser keeps for it
+group "Https, in the browser"
+step "https on" ok "Https is on" 120 hiro https on
+step "the machine trusts Hiro's certificate" ok "" 300 trust_hiro || gate_first "the machine didn't take the certificate"
+step "https opens with no warning; a recording, a copy" ok "recorded" 120 walk secure
+step "the owner signs in at https" ok "the dashboard shows" 120 walk_https sign-in "$OWNER" || gate_first "the owner couldn't sign in at https"
+HTTPS_GATED="$SKIP_WHY"
+if [ -z "$HTTPS_GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
+  gate "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
+fi
+step "the Apps tile opens CodeHiro from https, signed in" ok "signed in" 300 walk_https app CodeHiro
+gate "$HTTPS_GATED"
 
 check "problems in the logs" 300 sh -c "hiro logs problems --since $SINCE_E2E --json | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo cat '$CORE_HOME/logs/hiro.log' | uv run --no-project --python 3.12 python '$BUNDLE/read_logs.py' service"

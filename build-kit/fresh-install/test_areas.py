@@ -1,7 +1,8 @@
 """The areas' helpers, which run inside a throwaway machine: typing a password at a terminal (typed.py), the admin
 asked as its page asks it (admin.py), the household read before and after an upgrade (household.py), the browser's
 walk called step by step (browser.py: its calls and what it prints; the walk itself runs only in a machine, where
-Playwright is), what the install area reads of an install (install/state.py). On this computer only: the admin and the
+Playwright is), what the install area reads of an install (install/state.py) and https asked as a device asks it
+(install/https.py, against the core's own certificates). On this computer only: the admin and the
 core's control port are fakes on 127.0.0.1, the questions a small Python program."""
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ def _load(path: Path):
 admin = _load(AREAS / "onboarding" / "admin.py")
 household = _load(AREAS / "upgrade" / "household.py")
 browser = _load(AREAS / "e2e" / "browser.py")  # Playwright is imported only by a walk: none here
+https = _load(AREAS / "install" / "https.py")
 state = _load(AREAS / "install" / "state.py")  # the core is imported only to find its workspace: none here
 
 # Asks for a password twice, hidden, as `hiro people owner` does (getpass: a terminal only)
@@ -369,3 +371,101 @@ def test_an_acl_gives_the_core_rwx_only_with_a_mask_that_lets_it() -> None:
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, core), group, (mask, 5, 0xFFFFFFFF), other), core)
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 5, core), group, (mask, 7, 0xFFFFFFFF), other), core)
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, 1001), group, (mask, 7, 0xFFFFFFFF), other), core)
+
+
+# --- https, as a device set up for it asks (install/https.py) --------------------------------------------------------
+
+
+class _FakeSite(BaseHTTPRequestHandler):
+    """A house name by http, with the file a device downloads, and by https."""
+
+    certificate: ClassVar[bytes | None] = None
+    https_off: ClassVar[bool] = False
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server's name)
+        status, body, headers = 200, b"the page", {}
+        if self.path == https.DEVICE_FILE:
+            status, body = (200, self.certificate) if self.certificate else (404, b"{}")
+        elif self.server.server_address[1] == https.HTTPS_PORT and self.https_off:
+            status, body, headers = 307, b"", {"Location": f"http://{self.headers['Host']}{self.path}"}
+        self.send_response(status)
+        for name, value in {"Content-Length": str(len(body)), **headers}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args) -> None:
+        return
+
+
+@pytest.fixture
+def house(monkeypatch, tmp_path):
+    """lab-core.local at http and https on this computer, with a certificate the core's own maker signed."""
+    import ssl
+
+    from hirocli.domain.https_certificates import HttpsCertificates
+
+    made = HttpsCertificates(tmp_path / "ws")
+    made.make("lab-core.local")
+    pair = made.for_names(["lab-core.local"])[0]
+    shown = tmp_path / "shown.pem"
+    shown.write_text(pair.certificate + pair.key, encoding="ascii")
+    monkeypatch.setattr(_FakeSite, "certificate", made.device_file())
+    monkeypatch.setattr(_FakeSite, "https_off", False)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(shown)
+    plain, secure = (ThreadingHTTPServer(("127.0.0.1", 0), _FakeSite) for _ in range(2))
+    secure.socket = context.wrap_socket(secure.socket, server_side=True)
+    for server in (plain, secure):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(https, "HTTP_PORT", plain.server_address[1])
+    monkeypatch.setattr(https, "HTTPS_PORT", secure.server_address[1])
+    yield _FakeSite
+    for server in (plain, secure):
+        server.shutdown()
+        server.server_close()
+
+
+def test_https_is_checked_with_hiro_s_certificate_alone(house, tmp_path, monkeypatch, capsys) -> None:
+    from hirocli.domain.https_certificates import HttpsCertificates
+
+    assert https.main(["lab-core", "serves"]) == 0
+    assert https.main(["lab-core", "closed"]) == 1  # it still answers
+    assert https.main(["other-core", "serves"]) == 1  # its certificate is for another name
+    other = HttpsCertificates(tmp_path / "other")
+    other.make("lab-core.local")
+    monkeypatch.setattr(house, "certificate", other.device_file())
+    assert https.main(["lab-core", "serves"]) == 1  # another Hiro's certificate: not trusted
+    assert "CERTIFICATE_VERIFY_FAILED" in capsys.readouterr().out
+
+
+def test_an_https_link_goes_on_to_http_only_while_it_is_off(house, tmp_path, monkeypatch) -> None:
+    kept = str(tmp_path / "kept.crt")
+    assert https.main(["lab-core", "file", kept]) == 0
+    assert https.main(["lab-core", "goes-on", kept]) == 1
+    monkeypatch.setattr(house, "https_off", True)
+    assert https.main(["lab-core", "serves"]) == 1
+    monkeypatch.setattr(house, "certificate", None)  # off, the core gives no file
+    assert https.main(["lab-core", "goes-on", kept]) == 0
+
+
+def test_the_certificate_a_device_took_is_compared_with_todays(house, tmp_path, monkeypatch) -> None:
+    kept = tmp_path / "kept.crt"
+    assert https.main(["lab-core", "file", str(kept)]) == 0
+    assert https.main(["lab-core", "same", str(kept)]) == 0
+    monkeypatch.setattr(house, "certificate", b"another")
+    assert https.main(["lab-core", "same", str(kept)]) == 1
+
+
+def test_https_removed_is_a_closed_port_and_no_file(house, monkeypatch) -> None:
+    import socket
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    monkeypatch.setattr(https, "HTTPS_PORT", port)
+    assert https.main(["lab-core", "closed"]) == 1  # there is still a file to download
+    monkeypatch.setattr(house, "certificate", None)
+    assert https.main(["lab-core", "closed"]) == 0
+    assert https.main(["lab-core", "serves"]) == 1
+    assert https.main(["lab-core", "what"]) == 2

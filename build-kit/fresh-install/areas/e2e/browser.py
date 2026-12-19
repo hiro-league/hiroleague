@@ -6,12 +6,15 @@ is a step of the lab's own (steps.sh, steps.ps1), with its name, its time limit 
     python browser.py <core name> providers         Providers: Scan environment pressed, the AI key's provider online
     python browser.py <core name> app <title>       the dashboard's Apps tile opens the app's page in a new tab,
                                                     signed in through HiroLeague's one sign-in
+    python browser.py <core name> secure            at https: no warning, a recording and a copy; by http, neither
 
 - **The session** is kept between calls in the file E2E_STATE, outside the run's results (it holds the sign-in):
   ``sign-in`` writes it, the steps after it read it.
 - **The password** is read from LAB_PASSWORD, never a command's argument, and never printed.
 - **Names:** every ``*.local`` is this machine (Chromium's host rules), where the core's front door answers on port
-  80, as a person's network answers for it (the onboarding area asks it the same way: curl's ``--resolve``).
+  80 and, with https on, 443, as a person's network answers for it (the onboarding area asks it the same way: curl's
+  ``--resolve``). The browser trusts Hiro's certificate only because the area put it in the machine's own store, as a
+  person does on Set up this device: no error is ever ignored here.
   E2E_ADMIN, when set, is the admin's address instead (a walk tried on the PC against an environment's own servers).
 - **What it prints:** each page's addresses (without their query: a sign-in's one-time code rides there), its
   uncaught errors and its failed requests. A step fails on an uncaught error or a server error (5xx) too, not only
@@ -35,8 +38,26 @@ APP_MS = 90_000  # an app's page: its own start, then the round trip through Hir
 SHOWN_CHARS = 3000  # of a page's text, on a failure
 SAID_LINES = 6  # of a failure's own words (Playwright's go on with the whole page's outline)
 HOST_RULES = "--host-resolver-rules=MAP *.local 127.0.0.1"  # every <name>.local is this machine's front door
-STEPS = ("opens", "sign-in", "providers", "app")
+STEPS = ("opens", "sign-in", "providers", "app", "secure")
+# A microphone that beeps, and its question answered yes: a machine has none
+MICROPHONE = ("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream")
+# Half a second recorded, then a line copied and read back, with the calls the chat page uses
+RECORD_AND_COPY = """async () => {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const recorder = new MediaRecorder(stream);
+  const parts = [];
+  recorder.ondataavailable = (e) => parts.push(e.data);
+  const stopped = new Promise((done) => { recorder.onstop = done; });
+  recorder.start();
+  await new Promise((done) => setTimeout(done, 500));
+  recorder.stop();
+  await stopped;
+  stream.getTracks().forEach((t) => t.stop());
+  await navigator.clipboard.writeText('copied at https');
+  return { bytes: new Blob(parts).size, copied: await navigator.clipboard.readText() };
+}"""
 NEEDS_ARG = ("sign-in", "app")
+NO_SESSION = ("opens", "sign-in", "secure")  # the steps that come before the sign-in, or need none
 
 
 def plain(url: str) -> str:
@@ -155,7 +176,25 @@ def app(page, core: str, title: str) -> None:
     print(f"{shown.title()!r} at {plain(shown.url)}: signed in")
 
 
-WALK = {"opens": opens, "sign-in": sign_in, "providers": providers, "app": app}
+def secure(page, core: str, _: str) -> None:
+    http, https = f"http://{core}.local", f"https://{core}.local"
+    can = "() => ({ secure: isSecureContext, records: !!navigator.mediaDevices, copies: !!navigator.clipboard })"
+    page.goto(http)
+    by_http = page.evaluate(can)
+    print(f"by http: {by_http}")
+    if any(by_http.values()):  # this browser takes every name as secure: it proves nothing about https
+        raise AssertionError("the browser records or copies by http: the test can't tell https apart")
+    page.context.grant_permissions(["microphone", "clipboard-read", "clipboard-write"], origin=https)
+    page.goto(https)  # a certificate it doesn't trust ends here, as a person's warning page does
+    print(f"at https: {page.evaluate(can)}")
+    page.bring_to_front()  # a copy needs the page in front
+    done = page.evaluate(RECORD_AND_COPY)
+    print(f"recorded {done['bytes']} bytes, copied {done['copied']!r}")
+    if done["bytes"] <= 0 or done["copied"] != "copied at https":
+        raise AssertionError("the recording or the copy is empty")
+
+
+WALK = {"opens": opens, "sign-in": sign_in, "providers": providers, "app": app, "secure": secure}
 
 
 def show_failure(context) -> None:  # a Playwright context
@@ -183,12 +222,12 @@ def walk(core: str, step: str, arg: str, state: Path) -> bool:
     ok = False
     with sync_playwright() as pw:
         try:
-            browser = pw.chromium.launch(args=[HOST_RULES])
+            browser = pw.chromium.launch(args=[HOST_RULES, *(MICROPHONE if step == "secure" else ())])
         except Error as e:  # the machine's browser, not the page: said as such
             print(f"FAILED: the headless browser didn't start: {str(e).strip()}")
             return False
         try:
-            kept = str(state) if step not in ("opens", "sign-in") and state.is_file() else None
+            kept = str(state) if step not in NO_SESSION and state.is_file() else None
             context = browser.new_context(storage_state=kept)
             context.set_default_timeout(STEP_MS)
             context.on("page", seen.watch)
@@ -214,7 +253,7 @@ def walk(core: str, step: str, arg: str, state: Path) -> bool:
 def main(argv: list[str]) -> int:
     core, step, arg = parse(argv)
     state = Path(os.environ.get("E2E_STATE", "") or Path.home() / "hiro-e2e" / "session.json")
-    if step not in ("opens", "sign-in") and not state.is_file():
+    if step not in NO_SESSION and not state.is_file():
         print(f"no session in {state}: the sign-in step comes first")
         return 1
     return 0 if walk(core, step, arg, state) else 1

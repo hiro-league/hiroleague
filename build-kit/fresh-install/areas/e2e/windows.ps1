@@ -17,6 +17,17 @@ function Invoke-Walk([string]$StepName, [string]$Pattern, [int]$Limit, [string]$
     Invoke-Step $StepName ok $Pattern $Limit "`"$e2ePy`" `"$e2e\browser.py`" $Name $Walk"
 }
 
+# The same walk at https, with a session of its own (the cookie is https's)
+function Invoke-WalkHttps([string]$StepName, [string]$Pattern, [int]$Limit, [string]$Walk) {
+    $state = $env:E2E_STATE
+    $env:E2E_ADMIN = "https://$Name.local"
+    $env:E2E_STATE = Join-Path $e2eHome 'session-https.json'
+    try { Invoke-Walk $StepName $Pattern $Limit $Walk } finally {
+        $env:E2E_STATE = $state
+        Remove-Item Env:E2E_ADMIN
+    }
+}
+
 # A skipped step keeps the reason the first Skip-Rest gave
 function Skip-First([string]$Why) { if (-not $script:SkipWhy) { Skip-Rest $Why } }
 
@@ -45,6 +56,31 @@ if (-not $gated -and -not [bool](Test-CodeHiro | Select-Object -Last 1)) {
     Skip-Rest "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
 }
 Invoke-Walk 'the Apps tile opens CodeHiro, signed in' 'signed in' 300 'app CodeHiro' | Out-Null
+Skip-Rest $gated
+
+# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the same walk at
+# https, with the two things a browser keeps for it
+Set-Group 'Https, in the browser'
+Invoke-Step 'https on' ok 'Https is on' 120 'hiro https on' | Out-Null
+$script:CheckVars['e2ePy'] = $e2ePy
+$script:CheckVars['e2eCert'] = Join-Path $e2eHome 'hiro.crt'
+$script:CheckVars['httpsPy'] = Join-Path $Bundle 'areas\install\https.py'
+$script:CheckVars['Name'] = $Name
+if (-not (Test-Check "the machine trusts Hiro's certificate" 300 {
+        & $e2ePy $httpsPy $Name file $e2eCert | Out-String
+        $kept = Import-Certificate -FilePath $e2eCert -CertStoreLocation Cert:\LocalMachine\Root
+        $kept | Out-String
+        [bool]$kept
+    })) { Skip-First "the machine didn't take the certificate" }
+Invoke-Walk 'https opens with no warning; a recording, a copy' 'recorded' 120 'secure' | Out-Null
+if (-not (Invoke-WalkHttps 'the owner signs in at https' 'the dashboard shows' 120 "sign-in $owner")) {
+    Skip-First "the owner couldn't sign in at https"
+}
+$gated = $script:SkipWhy
+if (-not $gated -and -not [bool](Test-CodeHiro | Select-Object -Last 1)) {
+    Skip-Rest "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
+}
+Invoke-WalkHttps 'the Apps tile opens CodeHiro from https, signed in' 'signed in' 300 'app CodeHiro' | Out-Null
 Skip-Rest $gated
 
 Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since $e2eSince --json | $e2eLogs problems" | Out-Null

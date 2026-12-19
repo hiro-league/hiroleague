@@ -147,6 +147,7 @@ else
   group "After the restart"
   check "core back after the restart" 120 core_is_back
   lan_name_checks " after the restart"
+  check "https answers after the restart" 60 https serves  # the area left it on
   # From the boot exactly (an ISO time): the first part's problems stay its own step's. kern.boottime reads
   # "{ sec = 1796594169, usec = 812345 } ...": its seconds, never the usec a greedy match finds (1970 read everything)
   BOOT=$(date -u -r "$(sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+),.*/\1/')" '+%Y-%m-%dT%H:%M:%SZ')

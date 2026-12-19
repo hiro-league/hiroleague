@@ -26,7 +26,20 @@ chromium_install() {  # the headless Chromium alone, and the libraries it needs 
 walk() {  # one step of the walk (browser.py)
   "$E2E_HOME/venv/bin/python" "$E2E/browser.py" "$NAME" "$@"
 }
-export -f browser_install chromium_install walk
+walk_https() {  # the same at https, with a session of its own (the cookie is https's)
+  E2E_ADMIN="https://$NAME.local" E2E_STATE="$E2E_HOME/session-https.json" walk "$@"
+}
+
+hiro_certificate() { a_python "$BUNDLE/areas/install/https.py" "$NAME" file "$E2E_HOME/hiro.crt"; }
+
+trust_hiro() {
+  # Chromium on Linux reads the person's own NSS store
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libnss3-tools || return 1
+  hiro_certificate && mkdir -p "$HOME/.pki/nssdb" || return 1
+  [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password || return 1
+  certutil -A -d "sql:$HOME/.pki/nssdb" -n "Hiro League" -t "C,," -i "$E2E_HOME/hiro.crt"
+}
+export -f browser_install chromium_install walk walk_https hiro_certificate trust_hiro
 gate_first() { [ -n "$SKIP_WHY" ] || gate "$1"; }  # a skipped step keeps the reason the first gate gave
 
 SINCE_E2E="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -50,6 +63,20 @@ if [ -z "$GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
 fi
 step "the Apps tile opens CodeHiro, signed in" ok "signed in" 300 walk app CodeHiro
 gate "$GATED"
+
+# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the same walk at
+# https, with the two things a browser keeps for it
+group "Https, in the browser"
+step "https on" ok "Https is on" 120 hiro https on
+step "the machine trusts Hiro's certificate" ok "" 300 trust_hiro || gate_first "the machine didn't take the certificate"
+step "https opens with no warning; a recording, a copy" ok "recorded" 120 walk secure
+step "the owner signs in at https" ok "the dashboard shows" 120 walk_https sign-in "$OWNER" || gate_first "the owner couldn't sign in at https"
+HTTPS_GATED="$SKIP_WHY"
+if [ -z "$HTTPS_GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
+  gate "CodeHiro doesn't run here: onboarding's CodeHiro steps say why"
+fi
+step "the Apps tile opens CodeHiro from https, signed in" ok "signed in" 300 walk_https app CodeHiro
+gate "$HTTPS_GATED"
 
 check "problems in the logs" 300 sh -c "hiro logs problems --since $SINCE_E2E --json | python3 '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo journalctl -u hiro --since '$SINCE_E2E_LOCAL' --no-pager | python3 '$BUNDLE/read_logs.py' service"
