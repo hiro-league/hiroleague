@@ -37,7 +37,7 @@ from .. import linux_service as ls
 from .. import release_install as rel
 from .. import windows_service as ws
 from ..constants import ENV_CORE_NAME, ENV_DATA_DIR, ENV_SECRETS_FILE
-from ..domain.front_door import ENV_FRONT_DOOR
+from ..domain.front_door import ENV_FRONT_DOOR, ENV_FRONT_DOOR_HTTPS
 from ..domain.hiro_home import channels_folder
 from .service_models import ServiceControlResult, ServiceInstallResult, ServiceStatusResult, ServiceUninstallResult
 
@@ -127,7 +127,9 @@ def install(
     # follows this release's Python.
     front = door.install_windows(lay.home, door.which_python(exe.parent.parent)) if not workspace else None
     if front is not None:
-        spec = dataclasses.replace(spec, environment={**spec.environment, ENV_FRONT_DOOR: front.admin})
+        spec = dataclasses.replace(spec, environment={
+            **spec.environment, ENV_FRONT_DOOR: front.admin,
+            ENV_FRONT_DOOR_HTTPS: "1"})  # its firewall rule is there: https can be turned on
     install_service(spec, lay.service_dir, downloads=shared_downloads(lay.home))
     # The account exists from here on: it may read the program, and its data folder and secrets file are locked to it.
     grant_read(lay.home, service_id=name)
@@ -173,9 +175,10 @@ def uninstall(*, workspace: str | None = None) -> ServiceUninstallResult:
     if not is_admin():
         raise NeedsAdminError("Removing the HiroLeague service", command_line("uninstall", *_options(workspace)))
     state = service_state(name)
-    front_removed = door.uninstall_windows() if not workspace else False
+    front = door.uninstall_windows() if not workspace else door.FrontDoorRemoved(False)
     if not state.installed:
-        return ServiceUninstallResult(service=name, removed=False, secrets_file=None, front_door_removed=front_removed)
+        return ServiceUninstallResult(service=name, removed=False, secrets_file=None,
+                                      front_door_removed=front.removed, https_on_devices=front.https)
     _, env, _ = _config(name, state.binary_path)
     remove_service(name)
     wrapper = ws.exe_from_config(state.binary_path)
@@ -187,7 +190,8 @@ def uninstall(*, workspace: str | None = None) -> ServiceUninstallResult:
     return ServiceUninstallResult(
         service=name, removed=True, secrets_file=secrets if left else None, kept=kept,
         delete_secrets=f'Remove-Item "{secrets}"   (in an administrator PowerShell)' if left else None,
-        front_door_removed=front_removed,
+        front_door_removed=front.removed,
+        https_on_devices=front.https,
     )
 
 

@@ -85,6 +85,7 @@ def test_removing_the_front_door_removes_its_group_too(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(door, "LINUX_UNIT", unit)
     monkeypatch.setattr(door, "_run", run)
-    assert door.uninstall_linux() is True
+    monkeypatch.setattr(door, "LINUX_HOME", tmp_path)
+    assert door.uninstall_linux() == door.FrontDoorRemoved(True)
     assert not unit.exists()
     assert ran[-2:] == [(["userdel", door.SERVICE], (0, 6)), (["groupdel", door.SERVICE], (0, 6))]

@@ -472,6 +472,10 @@ def register(service_app: typer.Typer, console: Console) -> None:
             console.print(f"[yellow]{result['service']} is not installed; nothing to remove.[/yellow]")
         if result.get("front_door_removed"):
             console.print("The front door (Caddy) was removed too: nothing on this machine answers on port 80 now.")
+        if result.get("https_on_devices"):
+            from ..tools.teardown import HTTPS_ON_DEVICES
+
+            console.print(f"{HTTPS_ON_DEVICES[0].upper()}{HTTPS_ON_DEVICES[1:]}.")
         console.print("[dim]Your workspace (data, settings) was not touched.[/dim]")
         for folder in result.get("kept") or []:
             console.print(f"Kept: {folder}")

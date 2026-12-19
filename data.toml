@@ -136,6 +136,14 @@ optional = true
 why = "the AI keys the install found in its terminal, held for the welcome wizard to pick (Onboarding): a place's own secrets, deleted once the wizard has kept its picks"
 
 [[item]]
+path = "https"
+kind = "folder"
+live = "own"
+envs = "none"
+optional = true
+why = "the certificate of this place's own https names and the key that signs them: the devices at home trust it, so the key never leaves the machine it was made on (a place that turns https on makes its own)"
+
+[[item]]
 path = "credentials/master_key.pem"
 kind = "file"
 live = "own"

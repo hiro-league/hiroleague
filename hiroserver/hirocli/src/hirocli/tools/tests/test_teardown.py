@@ -38,7 +38,7 @@ class _Services:
         if not self.admin:
             raise NeedsAdminError("Removing the HiroLeague service", f"hiro service uninstall --workspace {workspace}")
         self.removed.append(self.name(workspace))
-        return SimpleNamespace(removed=True)
+        return SimpleNamespace(removed=True, https_on_devices=False)
 
 
 @pytest.fixture

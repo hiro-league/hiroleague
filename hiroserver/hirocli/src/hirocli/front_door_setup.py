@@ -2,20 +2,22 @@
 
 The core never holds admin rights (design: "the core never holds admin rights"), so everything the front door needs
 from the system is made here, once: Caddy's program (fetched, its checksum checked: hirocli/caddy_release.py), its
-account and service, its right to port 80 and the firewall rules. The core's service is then given where Caddy's
+account and service, its right to ports 80 and 443 and the firewall rules. The core's service is then given where Caddy's
 admin API listens (``HIRO_FRONT_DOOR``) and loads every name through it (runtime/site_names.py).
 
 Caddy starts with the admin API only (``initial.json``) and binds port 80 once the core loads what to serve; after
-that it brings back its last configuration by itself (``--resume``, its autosave), with or without the core.
+that it brings back its last configuration by itself (``--resume``, its autosave), with or without the core. Port 443
+opens only while https has a certificate (Settings → General → Https); its right and its rule are made here, so turning
+it on later needs no administrator. The autosave then holds each name's key, so an uninstall deletes it.
 
 - **Linux:** account ``hiro-caddy``; admin API on ``/run/hiro-caddy/admin.sock``, which the core's account opens
-  through the ``hiro-caddy`` group the setup adds it to; port 80 through ``CAP_NET_BIND_SERVICE`` in Caddy's unit
+  through the ``hiro-caddy`` group the setup adds it to; ports 80 and 443 through ``CAP_NET_BIND_SERVICE`` in Caddy's unit
   alone; no firewall rule. avahi, which announces the names on the LAN, installed with apt when it's missing.
 - **Windows:** account ``NT SERVICE\\hiro-caddy`` under WinSW; admin API on a unix socket in the Hiro home
   (``caddy\\run\\admin.sock``), whose folder only Caddy's account, the core's (``NT SERVICE\\hiro``), SYSTEM and the
-  administrators may open; port 80 needs no right; firewall rules for TCP 80 (caddy.exe) and UDP 5353 (the core's
+  administrators may open; the ports need no right; firewall rules for TCP 80 and 443 (caddy.exe) and UDP 5353 (the core's
   Python).
-- **Mac (untried):** the core's account; admin API on an owner-only socket in the Hiro home; port 80 needs no root
+- **Mac (untried):** the core's account; admin API on an owner-only socket in the Hiro home; the ports need no root
   since Mojave; no firewall rule.
 """
 
@@ -55,6 +57,34 @@ class FrontDoorSetup:
     account: str
     firewall: list[str] = dataclasses.field(default_factory=list)  # the rules added (Windows)
     names: str = ""  # what announces the names on the LAN, or what the person must do for it (Linux)
+
+
+@dataclass(frozen=True)
+class FrontDoorRemoved:
+    """What an uninstall found."""
+
+    removed: bool  # False: it was not installed
+    https: bool = False  # it had Hiro's certificate: the devices set up for it still trust it
+
+
+def _clear_autosave(caddy_home: Path) -> bool:
+    """Delete the configuration Caddy saved (its service is stopped): with https it holds each name's key. True when
+    it held a certificate. Never stops the uninstall: what stays is said in the log."""
+    autosave = caddy_home / "config" / "caddy" / "autosave.json"
+    try:
+        saved = autosave.read_text(encoding="utf-8")
+        autosave.unlink()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        log.warning("⚠️ Front door — the configuration Caddy saved couldn't be deleted: delete it by hand",
+                    path=str(autosave), error=str(exc))
+        return False
+    try:
+        config = json.loads(saved)
+        return bool(config["apps"]["tls"]["certificates"])
+    except (ValueError, KeyError, TypeError):  # no https in it, or not Caddy's JSON: it is gone either way
+        return False
 
 
 def _run(cmd: list[str], what: str, *, ok_codes: tuple[int, ...] = (0,)) -> subprocess.CompletedProcess[str]:
@@ -119,7 +149,7 @@ def render_linux_unit(program: PurePosixPath, home: PurePosixPath = LINUX_HOME) 
         # The admin socket's folder, made at each start: Caddy's account and the hiro-caddy group (the core) only.
         f"RuntimeDirectory={SERVICE}",
         "RuntimeDirectoryMode=0750",
-        # Port 80 without root: this unit alone has the right, never the core.
+        # Ports 80 and 443 without root: this unit alone has the right, never the core.
         "AmbientCapabilities=CAP_NET_BIND_SERVICE",
         "CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
         "NoNewPrivileges=true",
@@ -225,11 +255,11 @@ def ensure_avahi() -> str:
     return "avahi (installed now; announces each name on the LAN)"
 
 
-def uninstall_linux() -> bool:
-    """Stop and remove Caddy's service and account; its folder (program, autosave) stays. False: not installed."""
+def uninstall_linux() -> FrontDoorRemoved:
+    """Stop and remove Caddy's service and account, and the configuration it saved; its folder (the program) stays."""
     unit = Path(str(LINUX_UNIT))
     if not unit.exists():
-        return False
+        return FrontDoorRemoved(False)
     _run(["systemctl", "disable", "--now", f"{SERVICE}.service"], f"Stopping {SERVICE}")
     unit.unlink()
     _run(["systemctl", "daemon-reload"], "Reloading systemd")
@@ -237,14 +267,15 @@ def uninstall_linux() -> bool:
     # Fix: userdel keeps the account's group while the core's account is in it, and the group then stopped the next
     # install (Ubuntu, Nov 30).
     _run(["groupdel", SERVICE], f"Removing the group {SERVICE}", ok_codes=(0, 6))  # 6: no such group
-    return True
+    return FrontDoorRemoved(True, _clear_autosave(Path(str(LINUX_HOME))))
 
 
 # ---------------------------------------------------------------------------
-# Windows: under WinSW like the core, its own virtual account, two firewall rules
+# Windows: under WinSW like the core, its own virtual account, three firewall rules
 # ---------------------------------------------------------------------------
 
 RULE_CADDY = "Hiro League front door (Caddy, TCP 80)"
+RULE_HTTPS = "Hiro League front door (Caddy, TCP 443)"
 RULE_NAMES = "Hiro League names (the core, UDP 5353)"
 
 
@@ -258,7 +289,7 @@ def _netsh_rule(name: str, program: Path, protocol: str, port: int) -> None:
 
 
 def install_windows(home: Path, core_python: Path) -> FrontDoorSetup:
-    """Caddy under WinSW as ``NT SERVICE\\hiro-caddy``; the firewall lets the LAN reach Caddy on TCP 80 and the
+    """Caddy under WinSW as ``NT SERVICE\\hiro-caddy``; the firewall lets the LAN reach Caddy on TCP 80 and 443 and the
     core's Python answer name queries on UDP 5353 (Windows' own mDNS rule admits only its DNS Client)."""
     from hiro_commons.winsw_service import WinswSpec, grant_read, install_service, lock_folder, start_service
 
@@ -288,12 +319,13 @@ def install_windows(home: Path, core_python: Path) -> FrontDoorSetup:
         lock_folder(folder, service_id=SERVICE, service_rights="M")
     _forget_other_admin(caddy_home / "config", admin)
     _netsh_rule(RULE_CADDY, program, "TCP", 80)
+    _netsh_rule(RULE_HTTPS, program, "TCP", 443)
     _netsh_rule(RULE_NAMES, core_python, "UDP", 5353)
     start_service(SERVICE)
     log.info("✅ Front door installed — HiroServer · service", service=SERVICE, version=CADDY_VERSION,
              python=str(core_python))
     return FrontDoorSetup(admin=admin, program=str(program), service=SERVICE,
-                          account=spec.account, firewall=[RULE_CADDY, RULE_NAMES])
+                          account=spec.account, firewall=[RULE_CADDY, RULE_HTTPS, RULE_NAMES])
 
 
 def allow_core_windows(home: Path, core_service_id: str) -> None:
@@ -323,15 +355,19 @@ def _forget_other_admin(config_home: Path, admin: str) -> None:
                  had=str(listen), now=admin)
 
 
-def uninstall_windows() -> bool:
-    """Remove Caddy's service and both firewall rules; its folder stays. False: not installed."""
-    from hiro_commons.winsw_service import remove_service
+def uninstall_windows() -> FrontDoorRemoved:
+    """Remove Caddy's service, its firewall rules and the configuration it saved; its folder (the program) stays."""
+    from hiro_commons.winsw_service import remove_service, service_state
 
+    from .windows_service import exe_from_config
+
+    wrapper = exe_from_config(service_state(SERVICE).binary_path)  # <home>\service\hiro-caddy.exe
     removed = remove_service(SERVICE)
-    for rule in (RULE_CADDY, RULE_NAMES):
+    for rule in (RULE_CADDY, RULE_HTTPS, RULE_NAMES):
         _run(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule}"], f"Removing the rule {rule}",
              ok_codes=(0, 1))
-    return removed
+    https = _clear_autosave(wrapper.parent.parent / "caddy") if removed and wrapper is not None else False
+    return FrontDoorRemoved(removed, https)
 
 
 # ---------------------------------------------------------------------------
@@ -384,10 +420,11 @@ def install_mac(core_user: ServiceUser, home: Path) -> FrontDoorSetup:
     return FrontDoorSetup(admin=admin, program=str(program), service=MAC_LABEL, account=core_user.name)
 
 
-def uninstall_mac() -> bool:
+def uninstall_mac(home: Path) -> FrontDoorRemoved:
     from hiro_commons.launchd_service import uninstall_service
 
-    return uninstall_service(MAC_LABEL)
+    removed = uninstall_service(MAC_LABEL)
+    return FrontDoorRemoved(removed, _clear_autosave(home / "caddy"))
 
 
 def which_python(release: Path) -> Path:

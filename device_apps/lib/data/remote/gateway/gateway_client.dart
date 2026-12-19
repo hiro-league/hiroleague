@@ -4,7 +4,9 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/app_exception.dart';
+import '../../../core/utils/gateway_address.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/platform_utils.dart';
 import '../../../domain/models/identity/device_identity.dart';
 import 'gateway_auth_handler.dart';
 import 'gateway_inbound_frame.dart';
@@ -188,7 +190,9 @@ class GatewayClient {
     DeviceIdentity identity,
     Completer<void> stopSignal,
   ) async {
-    final channel = WebSocketChannel.connect(Uri.parse(url));
+    final channel = WebSocketChannel.connect(
+      gatewayAddress(url, isWeb: PlatformUtils.isWeb, page: Uri.base),
+    );
     _opening = channel;
 
     // In web_socket_channel 3.x, channel.ready must be awaited. Without it,

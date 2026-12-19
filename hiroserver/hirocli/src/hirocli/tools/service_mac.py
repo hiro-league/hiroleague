@@ -153,14 +153,15 @@ def uninstall(*, workspace: str | None = None) -> ServiceUninstallResult:
         raise _needs_root("uninstall", "Removing", workspace=workspace)
     label = ms.label(workspace)
     removed = uninstall_service(label)
-    front_removed = door.uninstall_mac() if not workspace else False
+    front = door.uninstall_mac(ms.HOME) if not workspace else door.FrontDoorRemoved(False)
     account_kept = account.remove_account("darwin") if not workspace else ""
     secrets = ms.secrets_file(workspace)
     left = secrets.exists()
     return ServiceUninstallResult(
         service=label, removed=removed, secrets_file=secrets.as_posix() if left else None,
         kept=[ms.data_dir().as_posix(), ms.HOME.as_posix()] + ([account_kept] if account_kept else []),
-        delete_secrets=f"sudo rm '{secrets.as_posix()}'" if left else None, front_door_removed=front_removed,
+        delete_secrets=f"sudo rm '{secrets.as_posix()}'" if left else None, front_door_removed=front.removed,
+        https_on_devices=front.https,
     )
 
 
