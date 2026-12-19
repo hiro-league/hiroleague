@@ -2,6 +2,19 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.37 · build 39 - Sat, Dec 19, 2026, 10:46 PM
+
+### Core
+
+#### Changed
+
+- The admin's Chat channels page plays by itself only the reply to a message sent from that open page. A reply to a message sent from WhatsApp, the phone or another browser, and a message Hiro sends by itself, show in the list in silence, with a play button.
+
+#### Fixed
+
+- Opening the Chat channels page no longer plays a voice reply that arrived earlier.
+- A reply to a message sent from the Chat channels page keeps its voice when a WhatsApp reply arrives just before it.
+
 ## Hiro League 0.3.36 · build 38 - Fri, Dec 18, 2026, 5:51 PM
 
 ### Core
