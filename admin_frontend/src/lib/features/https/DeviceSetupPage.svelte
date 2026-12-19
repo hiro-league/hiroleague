@@ -82,7 +82,7 @@
         {#snippet actions()}<!-- mockup: opens this admin, https://hiro.local in the real build --><Button size="sm" href={resolve('/')}>Open https://hiro.local</Button>{/snippet}
       </Notice>
     {:else}
-      {#if checks > 0}<Notice tone="warning" message="This device doesn't trust the certificate yet. Go through the steps again." />{/if}
+      {#if checks > 0}<Notice tone="warning" message="This device can't open https://hiro.local yet. Go through the steps again." />{/if}
       <Button size="lg" variant="outline" disabled={checking.busy} onclick={check}>
         <ShieldCheck size={16} /> {checking.busy ? 'Checking…' : 'Check this device'}
       </Button>

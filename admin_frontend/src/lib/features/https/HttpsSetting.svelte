@@ -70,6 +70,9 @@
           <Trash2 size={14} /> Remove certificate
         </Button>
       </dd>
+
+      <dt class="self-start text-muted-foreground">Fingerprint</dt>
+      <dd class="font-mono text-xs break-words">{https.fingerprint}</dd>
     </dl>
   {/if}
 </div>

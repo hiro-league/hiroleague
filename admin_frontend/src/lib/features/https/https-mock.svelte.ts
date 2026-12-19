@@ -12,6 +12,9 @@ class HttpsMock {
   busy = $state(false);
   readonly https = 'https://hiro.local';
   readonly http = 'http://hiro.local';
+  /** What a device shows for the same certificate, so a person can compare the two (SHA-256). */
+  readonly fingerprint =
+    '4B 1E 90 C7 2D 63 A8 F5 0C 77 E2 19 BB 84 3F D6 58 A1 0E 9C 61 F3 27 4D 8A C0 15 EE 72 B9 36 5F';
 
   #work = async (then: () => void) => {
     this.busy = true;
