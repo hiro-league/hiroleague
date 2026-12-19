@@ -171,7 +171,7 @@ class FaceTest {
     const strip = this.strip === 'none' || acts ? undefined : this.strip;
     const action = acts ? { name: this.action, when: this.when } : undefined;
     // As a real reply comes: its words first; with voice, the voice lands on the same message a moment later.
-    engine.markAgentReplyPending(sentAt, voice);
+    engine.markAgentReplyPending(yours.id, voice);
     const reply = {
       id: `face-test-hiro-${stamp}`,
       message_pk: engine.nextOptimisticPk(),
@@ -179,7 +179,7 @@ class FaceTest {
       sender_type: 'agent',
       sender_id: 'hiro',
       created_at: new Date(Date.now() + thinkingMs).toISOString(),
-      metadata: { expression: { feeling, strength, strip, action, by: 'test' } }
+      metadata: { in_reply_to: yours.id, expression: { feeling, strength, strip, action, by: 'test' } }
     };
     const words: ChatMessageContentItem = { content_type: 'text', body: lines?.reply ?? REPLIES[feeling] ?? REPLIES.neutral };
     setTimeout(() => {

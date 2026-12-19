@@ -3,12 +3,13 @@ import type { ChatHistoryMessage } from '$lib/api/chat-channels';
 import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
 import {
   agentVoiceGeneratingId,
-  incomingHasAgentReply,
-  incomingResolvesVoicePending,
+  answeredBy,
+  answersOneOf,
   messageHasAudio,
   messageHasText,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  voicesStillPending,
   watchBroke
 } from './chat-messages-live';
 
@@ -73,78 +74,48 @@ describe('message content predicates', () => {
   });
 });
 
-describe('incomingHasAgentReply', () => {
-  it('is true only when a non-user row is present', () => {
-    expect(incomingHasAgentReply([message({ sender_type: 'user' })])).toBe(false);
-    expect(
-      incomingHasAgentReply([message({ sender_type: 'user' }), message({ sender_type: 'assistant' })])
-    ).toBe(true);
+function reply(id: string, to: string | undefined, content: ChatHistoryMessage['content']): ChatHistoryMessage {
+  return message({ id, sender_type: 'agent', content, metadata: to ? { in_reply_to: to } : {} });
+}
+
+describe('answeredBy', () => {
+  it('names the message a reply answers', () => {
+    expect(answeredBy(reply('r', 'ask', [textContent]))).toBe('ask');
+    expect(answersOneOf(reply('r', 'ask', [textContent]), new Set(['ask']))).toBe(true);
+    expect(answersOneOf(reply('r', 'from-whatsapp', [textContent]), new Set(['ask']))).toBe(false);
+  });
+
+  it("is null for a person's message and for one Hiro sent by itself", () => {
+    expect(answeredBy(message({ metadata: { in_reply_to: 'ask' } }))).toBeNull();
+    expect(answeredBy(reply('r', undefined, [textContent]))).toBeNull();
   });
 });
 
-describe('incomingResolvesVoicePending', () => {
-  const since = '2026-05-11T00:00:00.000Z';
+describe('voicesStillPending', () => {
+  const pending = new Set(['ask']);
 
-  it('is false when nothing is pending', () => {
-    expect(incomingResolvesVoicePending([message({ content: [audioContent] })], null)).toBe(false);
+  it('ends when the reply to the message has its voice', () => {
+    expect([...voicesStillPending(pending, [reply('r', 'ask', [textContent, audioContent])])]).toEqual([]);
   });
 
-  it('requires an agent audio message at or after the pending timestamp', () => {
-    const agentAudio = message({
-      sender_type: 'assistant',
-      created_at: '2026-05-11T00:00:01.000Z',
-      content: [audioContent]
-    });
-    expect(incomingResolvesVoicePending([agentAudio], since)).toBe(true);
-  });
-
-  it('ignores agent audio that predates the pending timestamp', () => {
-    const stale = message({
-      sender_type: 'assistant',
-      created_at: '2026-05-10T23:59:59.000Z',
-      content: [audioContent]
-    });
-    expect(incomingResolvesVoicePending([stale], since)).toBe(false);
-  });
-
-  it('ignores user audio and text-only agent replies', () => {
-    const userAudio = message({ sender_type: 'user', content: [audioContent] });
-    const agentText = message({ sender_type: 'assistant', content: [textContent] });
-    expect(incomingResolvesVoicePending([userAudio, agentText], since)).toBe(false);
+  it("goes on through its words alone, and another message's voice", () => {
+    const others = [reply('r', 'ask', [textContent]), reply('w', 'from-whatsapp', [textContent, audioContent])];
+    expect(voicesStillPending(pending, others)).toBe(pending);
   });
 });
 
 describe('agentVoiceGeneratingId', () => {
-  const since = '2026-05-11T00:00:00.000Z';
-
   it('returns null when nothing is pending', () => {
-    expect(agentVoiceGeneratingId([message({ content: [textContent] })], null)).toBeNull();
+    expect(agentVoiceGeneratingId([reply('r', 'ask', [textContent])], new Set())).toBeNull();
   });
 
-  it('returns the latest text-only agent message awaiting audio', () => {
-    const older = message({
-      id: 'a',
-      sender_type: 'assistant',
-      created_at: '2026-05-11T00:00:01.000Z',
-      content: [textContent]
-    });
-    const newer = message({
-      id: 'b',
-      sender_type: 'assistant',
-      created_at: '2026-05-11T00:00:02.000Z',
-      content: [textContent]
-    });
-    expect(agentVoiceGeneratingId([older, newer], since)).toBe('b');
+  it('returns the newest reply waiting for its voice, never one to another message', () => {
+    const rows = [reply('a', 'ask-1', [textContent]), reply('b', 'ask-2', [textContent]), reply('w', 'from-whatsapp', [textContent])];
+    expect(agentVoiceGeneratingId(rows, new Set(['ask-1', 'ask-2']))).toBe('b');
   });
 
-  it('skips agent messages that already have audio', () => {
-    const withAudio = message({
-      id: 'done',
-      sender_type: 'assistant',
-      created_at: '2026-05-11T00:00:02.000Z',
-      content: [textContent, audioContent]
-    });
-    expect(agentVoiceGeneratingId([withAudio], since)).toBeNull();
+  it('skips a reply that has its voice', () => {
+    expect(agentVoiceGeneratingId([reply('r', 'ask', [textContent, audioContent])], new Set(['ask']))).toBeNull();
   });
 });
 

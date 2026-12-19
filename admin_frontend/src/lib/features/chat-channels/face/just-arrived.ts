@@ -1,17 +1,20 @@
-// What just arrived in the chat, for Hiro's face to speak, act or react to: only what came while the chat was being
-// watched without a break. Everything else (a history that loaded, and what came while the chat was closed, the browser
-// tab hidden or the server out of reach) was there already, and stays quiet.
+// What Hiro's face speaks, acts or reacts to by itself in the chat. Michel's rule: only the reply to a message sent from
+// this open page. A reply to a message sent elsewhere (WhatsApp, the phone, another browser) and a message Hiro sends by
+// itself land in the list without a word, even with the page open; their play button plays them. And only while the chat
+// is watched without a break: a history that loads, or a reply that came while the chat was closed, the browser tab
+// hidden or the server out of reach, was there already.
 //
 // Fix: the face took any reply newer than the last one it had seen as new. A voice reply received on WhatsApp played out
 // loud by itself when the chat page was opened later.
 import type { ChatHistoryMessage } from '$lib/api/chat-channels';
+import { answersOneOf } from '$lib/features/chat-channels/state/chat-messages-live';
 
 /** What the face has already seen. */
 export type Seen = {
   channel: string | null;
   /** The stretch of watching it was seen in (the chat engine's `watch`); null when the chat wasn't watched. */
   watch: number | null;
-  /** Hiro's newest message then. */
+  /** The newest reply to a message of this page then. */
   replyId: string | null;
   /** The person's message whose reaction was shown, or was there already. */
   reactedId: string | null;
@@ -20,6 +23,8 @@ export type Seen = {
 export type ChatNow = {
   channel: string | null;
   watch: number | null;
+  /** The messages this open page sent itself. */
+  sentHere: ReadonlySet<string>;
   messages: ChatHistoryMessage[];
 };
 
@@ -27,19 +32,20 @@ export type JustArrived = {
   seen: Seen;
   /** Not the same stretch of watching: everything there now counts as seen. */
   startOver: boolean;
-  /** Hiro's message that just arrived. */
+  /** Hiro's reply to a message of this page, just arrived. */
   reply: ChatHistoryMessage | null;
-  /** The person's newest message, whose reaction just landed while no reply has come after it. */
+  /** This page's newest message, whose reaction just landed while its reply hasn't come. */
   reaction: ChatHistoryMessage | null;
 };
 
 export const NOTHING_SEEN: Seen = { channel: null, watch: null, replyId: null, reactedId: null };
 
 export function justArrived(seen: Seen, now: ChatNow): JustArrived {
-  const { channel, watch, messages } = now;
-  const newest = messages.findLast((m) => m.sender_type !== 'user');
-  const last = messages.at(-1);
-  const reacted = last?.sender_type === 'user' && last.metadata?.reaction ? last : null;
+  const { channel, watch, sentHere, messages } = now;
+  const newest = messages.findLast((m) => answersOneOf(m, sentHere));
+  const ask = messages.findLast((m) => m.sender_type === 'user' && sentHere.has(m.id));
+  const waiting = ask && !messages.some((m) => answersOneOf(m, new Set([ask.id])));
+  const reacted = waiting && ask.metadata?.reaction ? ask : null;
 
   if (watch === null || watch !== seen.watch || channel !== seen.channel) {
     return {

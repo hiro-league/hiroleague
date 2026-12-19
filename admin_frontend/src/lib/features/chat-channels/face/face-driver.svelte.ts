@@ -4,8 +4,9 @@
 // each word lit as it is said), and the mouth following the words' sounds (read by the core, any language) and, with a
 // voice, the voice's loudness.
 //
-// - Only a reply that arrives while the chat is being watched is new (just-arrived.ts): never one that came while it was
-//   closed, the browser tab hidden or the server out of reach.
+// - Only the reply to a message sent from this open page is new (just-arrived.ts), and only while the chat is being
+//   watched. Every other message (a reply on WhatsApp or the phone, one Hiro sends by itself, one that came while the
+//   chat was closed) lands in the list without a word; its play button plays it.
 // - A new reply that has its voice: the face plays the voice, and says the reply with it.
 // - A new reply whose voice is still being made: Hiro still thinks; when the voice lands the face plays it, and if it
 //   never comes, the face says the words at a speaking pace.
@@ -309,10 +310,15 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
 
   let seen = NOTHING_SEEN;
 
-  // What arrives while the chat is watched speaks, and Hiro's reaction to the person's message shows while it thinks
-  // (phase 10); what was there already, or came while nobody watched, doesn't (just-arrived.ts).
+  // The reply to a message sent from this page speaks, and Hiro's reaction to that message shows while it thinks
+  // (phase 10); nothing else does (just-arrived.ts).
   $effect(() => {
-    const now = { channel: ctrl.selectedChannelId, watch: ctrl.messagesWatch, messages: ctrl.messages };
+    const now = {
+      channel: ctrl.selectedChannelId,
+      watch: ctrl.messagesWatch,
+      sentHere: ctrl.messagesSentHere,
+      messages: ctrl.messages
+    };
     untrack(() => {
       const otherChannel = now.channel !== seen.channel;
       const { seen: next, startOver, reply, reaction } = justArrived(seen, now);

@@ -68,7 +68,7 @@ export function createChatComposer(opts: ChatComposerOptions) {
         created_at: sentAt,
         content: [{ content_type: 'text', body: text }]
       });
-      engine.markAgentReplyPending(sentAt, requestVoiceReply);
+      engine.markAgentReplyPending(sent.message_id, requestVoiceReply);
       notify('success', 'Message sent.');
     } catch (err) {
       notify('error', errorMessage(err));
@@ -154,7 +154,7 @@ export function createChatComposer(opts: ChatComposerOptions) {
           }
         ]
       });
-      engine.markAgentReplyPending(sentAt, requestVoiceReply);
+      engine.markAgentReplyPending(sent.message_id, requestVoiceReply);
       notify('success', 'Voice message sent.');
     } catch (err) {
       notify('error', errorMessage(err));

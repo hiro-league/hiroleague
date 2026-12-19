@@ -435,6 +435,10 @@ export function createChatChannelsPageController() {
     get messagesWatch(): number | null {
       return engine.watch;
     },
+    /** The messages this open page sent itself: only their replies are spoken. */
+    get messagesSentHere(): ReadonlySet<string> {
+      return engine.sentHere;
+    },
     get messagesError(): string | null {
       return engine.messagesError;
     },

@@ -37,49 +37,38 @@ export function messageHasText(message: ChatHistoryMessage): boolean {
   return message.content.some((item) => item.content_type === 'text' && item.body.trim() !== '');
 }
 
-/** True once any non-user (agent) row arrives — used to drop the "agent is typing" indicator. */
-export function incomingHasAgentReply(incoming: ChatHistoryMessage[]): boolean {
-  return incoming.some((message) => message.sender_type !== 'user');
+/** The message a reply of Hiro's answers, as the core names it on the reply's row; null for anything else (a person's
+ *  message, or one Hiro sent by itself). */
+export function answeredBy(message: ChatHistoryMessage): string | null {
+  const to = message.sender_type === 'user' ? null : message.metadata?.in_reply_to;
+  return typeof to === 'string' && to ? to : null;
+}
+
+/** True when this is Hiro's reply to one of these messages. */
+export function answersOneOf(message: ChatHistoryMessage, ids: ReadonlySet<string>): boolean {
+  const to = answeredBy(message);
+  return to !== null && ids.has(to);
+}
+
+/** The sent messages (`pending`) whose reply's voice hasn't come yet, once these arrived; the same set when none did. */
+export function voicesStillPending(
+  pending: ReadonlySet<string>,
+  incoming: ChatHistoryMessage[]
+): ReadonlySet<string> {
+  const landed = incoming.filter((m) => messageHasAudio(m) && answersOneOf(m, pending)).map(answeredBy);
+  return landed.length ? new Set([...pending].filter((id) => !landed.includes(id))) : pending;
 }
 
 /**
- * True when an incoming batch satisfies a pending voice reply: an agent message at
- * or after `since` that actually carries audio. `since` null ⇒ nothing pending.
- */
-export function incomingResolvesVoicePending(
-  incoming: ChatHistoryMessage[],
-  since: string | null
-): boolean {
-  if (!since) return false;
-  return incoming.some(
-    (message) =>
-      message.sender_type !== 'user' && message.created_at >= since && messageHasAudio(message)
-  );
-}
-
-/**
- * Id of the agent message currently generating a voice reply: the most recent agent
- * message at/after `since` that has text but no audio yet (so the UI can show a
- * "synthesizing voice" affordance on it). Null when nothing is pending/matches.
+ * Id of the reply whose voice is being made: the newest reply to a message still waiting for one that has text but no
+ * audio yet (so the UI can show a "synthesizing voice" affordance on it). Null when nothing is pending/matches.
  */
 export function agentVoiceGeneratingId(
   messages: ChatHistoryMessage[],
-  since: string | null
+  pending: ReadonlySet<string>
 ): string | null {
-  if (!since) return null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (
-      message &&
-      message.sender_type !== 'user' &&
-      message.created_at >= since &&
-      messageHasText(message) &&
-      !messageHasAudio(message)
-    ) {
-      return message.id;
-    }
-  }
-  return null;
+  const reply = messages.findLast((m) => answersOneOf(m, pending) && messageHasText(m) && !messageHasAudio(m));
+  return reply?.id ?? null;
 }
 
 /**

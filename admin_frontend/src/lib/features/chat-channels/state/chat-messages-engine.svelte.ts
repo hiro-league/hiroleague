@@ -17,10 +17,10 @@ import {
 } from '$lib/features/chat-channels/state/chat-channels-poll-config';
 import {
   agentVoiceGeneratingId,
-  incomingHasAgentReply,
-  incomingResolvesVoicePending,
+  answersOneOf,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  voicesStillPending,
   watchBroke
 } from '$lib/features/chat-channels/state/chat-messages-live';
 
@@ -50,8 +50,12 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   let tailCursor = $state<ChatTailCursor | null>(null);
   let syncing = $state(false);
   let pollErrorStreak = $state(0);
-  let agentTyping = $state(false);
-  let agentVoicePendingSince = $state<string | null>(null);
+  // The messages this open page sent itself: Hiro's face speaks only the replies to these (face/just-arrived.ts).
+  let sentHere = $state.raw<ReadonlySet<string>>(new Set());
+  // The last one sent, until its reply arrives; and those whose reply's voice hasn't come yet. Matched by the message a
+  // reply names: a reply to WhatsApp can land while the page waits for its own.
+  let awaitingReplyTo = $state<string | null>(null);
+  let voicePending = $state.raw<ReadonlySet<string>>(new Set());
 
   let documentVisible = $state(true);
   let messagesSectionMounted = $state(false);
@@ -82,7 +86,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   const liveUpdatesPaused = $derived(pollErrorStreak >= LIVE_UPDATES_PAUSED_AFTER_FAILURES);
 
   const agentVoiceGeneratingMessageId = $derived.by(() =>
-    agentVoiceGeneratingId(messages, agentVoicePendingSince)
+    agentVoiceGeneratingId(messages, voicePending)
   );
 
   $effect(() => {
@@ -151,13 +155,15 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     tailCursor = cursorFromMessages(messages);
   }
 
+  /** The replies and voices that came are no longer waited for. */
+  function settle(incoming: ChatHistoryMessage[]) {
+    const waited = awaitingReplyTo;
+    if (waited !== null && incoming.some((m) => answersOneOf(m, new Set([waited])))) awaitingReplyTo = null;
+    voicePending = voicesStillPending(voicePending, incoming);
+  }
+
   function applyIncoming(incoming: ChatHistoryMessage[]) {
-    if (agentTyping && incomingHasAgentReply(incoming)) {
-      agentTyping = false;
-    }
-    if (incomingResolvesVoicePending(incoming, agentVoicePendingSince)) {
-      agentVoicePendingSince = null;
-    }
+    settle(incoming);
     messages = mergeChatHistoryMessages(messages, incoming);
     updateTailCursor();
   }
@@ -216,9 +222,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
         if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
         noteRead();
         if (resyncPayload.length > 0) {
-          if (incomingResolvesVoicePending(resyncPayload, agentVoicePendingSince)) {
-            agentVoicePendingSince = null;
-          }
+          settle(resyncPayload);
           messages = mergeChatHistoryMessages(messages, resyncPayload);
           updateTailCursor();
         }
@@ -246,8 +250,8 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     watch = null;
     messages = [];
     tailCursor = null;
-    agentTyping = false;
-    agentVoicePendingSince = null;
+    awaitingReplyTo = null;
+    voicePending = new Set();
   }
 
   /** Reset + clear any load error (no channel selected / nothing to show). */
@@ -265,12 +269,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     tailCursor = null;
     try {
       const payload = await listChatMessages(channelId);
-      if (payload.at(-1)?.sender_type !== 'user') {
-        agentTyping = false;
-      }
-      if (incomingResolvesVoicePending(payload, agentVoicePendingSince)) {
-        agentVoicePendingSince = null;
-      }
+      settle(payload);
       messages = sortChatHistoryMessages(payload);
       updateTailCursor();
       // A loaded history is never news, so it always starts a new stretch, even over another load's
@@ -299,10 +298,15 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     applyIncoming([message]);
   }
 
-  /** After a send: show the typing indicator and (when voice was requested) arm voice-pending. */
-  function markAgentReplyPending(sentAt: string, requestVoiceReply: boolean) {
-    agentTyping = true;
-    agentVoicePendingSince = requestVoiceReply ? sentAt : null;
+  /** After a send from this page: its reply is this page's to speak, the typing indicator shows until it comes, and
+   *  (when voice was requested) so does its voice being made. */
+  function markAgentReplyPending(sentId: string, requestVoiceReply: boolean) {
+    sentHere = new Set([...sentHere, sentId]);
+    awaitingReplyTo = sentId;
+    // An earlier one already answered isn't waited for any longer
+    const unanswered = [...voicePending].filter((id) => !messages.some((m) => answersOneOf(m, new Set([id]))));
+    voicePending = new Set(requestVoiceReply ? [...unanswered, sentId] : unanswered);
+    settle(messages);
   }
 
   /** One-time runtime boot: document-visibility tracking + mark the section mounted. */
@@ -356,6 +360,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     get watch(): number | null {
       return messagesLoading ? null : watch;
     },
+    /** The messages this open page sent itself. */
+    get sentHere(): ReadonlySet<string> {
+      return sentHere;
+    },
     get messagesError(): string | null {
       return messagesError;
     },
@@ -363,7 +371,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
       return syncing;
     },
     get agentTyping(): boolean {
-      return agentTyping;
+      return awaitingReplyTo !== null;
     },
     get agentVoiceGeneratingMessageId(): string | null {
       return agentVoiceGeneratingMessageId;
