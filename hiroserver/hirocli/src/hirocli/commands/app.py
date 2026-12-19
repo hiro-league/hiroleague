@@ -27,6 +27,7 @@ from .provider import register as register_provider_commands
 from .provider import register_models_command
 from .service import register as register_service_commands
 from .setup import register as register_setup_commands
+from .https import register as register_https_commands
 from .sites import register as register_sites_commands
 from .message import register as register_message_commands
 from .workspace import register as register_workspace_commands
@@ -204,6 +205,11 @@ sites_app = typer.Typer(
     help="Every name this machine serves on the LAN: apps' names, extra names beside them, and other sites.",
     add_completion=False,
 )
+https_app = typer.Typer(
+    name="https",
+    help="Open the names this machine serves at https too, with a certificate Hiro makes itself.",
+    add_completion=False,
+)
 service_app = typer.Typer(
     name="service",
     help="Run the Hiro server as a system service: systemd, a Windows service or a Mac LaunchDaemon (starts at boot, restarts on failure).",
@@ -244,6 +250,7 @@ app.add_typer(provider_app, name="provider")
 app.add_typer(message_app, name="message")
 app.add_typer(service_app, name="service")
 app.add_typer(sites_app, name="sites")
+app.add_typer(https_app, name="https")
 app.add_typer(setup_app, name="setup")
 
 register_root_commands(app, console)
@@ -267,4 +274,5 @@ register_provider_commands(provider_app, console)
 register_message_commands(message_app, console)
 register_service_commands(service_app, console)
 register_sites_commands(sites_app, console)
+register_https_commands(https_app, console)
 register_setup_commands(setup_app, console)

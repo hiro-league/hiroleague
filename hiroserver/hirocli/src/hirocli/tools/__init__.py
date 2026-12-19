@@ -135,6 +135,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SitesAddTool": ".sites",
     "SitesListTool": ".sites",
     "SitesRemoveTool": ".sites",
+    # https on those names (Https for the house names)
+    "HttpsCertificateTool": ".https",
+    "HttpsRemoveTool": ".https",
+    "HttpsSetTool": ".https",
+    "HttpsStatusTool": ".https",
     # notify (Phase 5)
     "NotifyTool": ".notify",
     # reminders (Hiro Row 1 - Mind A)
@@ -384,6 +389,7 @@ def all_tools() -> list[Tool]:
     from .skills import SkillReadTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
+    from .https import HttpsCertificateTool, HttpsRemoveTool, HttpsSetTool, HttpsStatusTool
     from .people import (
         OwnerSignInTool,
         PeopleListTool,
@@ -511,6 +517,10 @@ def all_tools() -> list[Tool]:
         SitesListTool(),
         SitesAddTool(),
         SitesRemoveTool(),
+        HttpsStatusTool(),
+        HttpsSetTool(),
+        HttpsRemoveTool(),
+        HttpsCertificateTool(),
         AiProfilesListTool(),
         AiProfileRestoreDefaultTool(),
         AiTryTool(),
@@ -729,6 +739,7 @@ if TYPE_CHECKING:  # pragma: no cover
     )
     from .extension_state import ExtensionStateTool  # noqa: F401
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
+    from .https import HttpsCertificateTool, HttpsRemoveTool, HttpsSetTool, HttpsStatusTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
     from .skills import SkillReadTool  # noqa: F401
     from .reminders import (  # noqa: F401

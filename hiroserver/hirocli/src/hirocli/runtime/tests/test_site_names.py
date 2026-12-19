@@ -5,16 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import ctypes
 import json
 import logging
-import os
-import shutil
-import socket
-import sys
-import tempfile
-import threading
-from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -50,10 +42,11 @@ from hirocli.domain.site_names import (
     served,
     taken_by_core,
 )
-from hirocli.runtime import lan_address, unix_socket
+from hirocli.runtime import lan_address
 from hirocli.runtime import site_names as runtime
 from hirocli.runtime.front_door import FrontDoor, FrontDoorError
 from hirocli.runtime.request_handler import RequestRefused
+from hirocli.runtime.tests.fake_caddy import FakeCaddy, goes_to, routes
 from hirocli.tools import sites as sites_tools
 
 CORE = [SiteName("hiro.local", CORE_ID, 18083), SiteName("gate.hiro.local", CORE_ID, 8765)]
@@ -262,11 +255,15 @@ def test_the_admin_address_is_a_socket_on_every_system() -> None:
     assert json.loads(initial_config(sock)) == {"admin": {"listen": "unix//run/hiro-caddy/admin.sock|0660"}}
 
 
+def _servers(text: str) -> dict[str, Any]:
+    return json.loads(text)["apps"]["http"]["servers"]
+
+
 def test_the_page_for_an_unknown_name_links_the_cores_own_admin() -> None:
     admin = parse_admin("unix/C:/ProgramData/HiroLeague/caddy/run/admin.sock")
-    assert '<a href="http://hiro.local">' in render([], admin)
+    assert 'href="http://hiro.local"' in routes(_servers(render([], admin))["http"])[""][0]["body"]
     named = render([], admin, domain="testpc.local")
-    assert '<a href="http://testpc.local">' in named and "hiro.local" not in named
+    assert 'href="http://testpc.local"' in routes(_servers(named)["http"])[""][0]["body"] and "hiro.local" not in named
 
 
 def test_every_load_is_the_whole_configuration_with_its_admin_block() -> None:
@@ -277,22 +274,25 @@ def test_every_load_is_the_whole_configuration_with_its_admin_block() -> None:
     ]
     text = render(sites, parse_admin("unix//run/hiro-caddy/admin.sock|0660"))
     # A load without its admin block moves Caddy's API to localhost:2019 (Nov 25, 2026): every load carries it.
-    assert '\tadmin "unix//run/hiro-caddy/admin.sock|0660"\n\tauto_https off\n}' in text
-    assert "http_port" not in text and "default_bind" not in text
-    assert text.index("http://192.168.1.10 {") < text.index("http://home.hiro.local {")
-    assert "frigate.local" not in text  # announced only: no block
-    assert "\t@paths path /tv /_app/*\n\thandle @paths {\n\t\treverse_proxy 127.0.0.1:8100 {" in text
-    assert "\trespond 404\n}" in text
+    assert json.loads(text)["admin"] == {"listen": "unix//run/hiro-caddy/admin.sock|0660"}
+    servers = _servers(text)
+    assert list(servers) == ["http"] and "tls" not in json.loads(text)["apps"]  # no certificate: http alone
+    assert servers["http"]["listen"] == [":80"] and servers["http"]["automatic_https"] == {"disable": True}
+    served_here = routes(servers["http"])
+    assert list(served_here) == ["192.168.1.10", "home.hiro.local", ""]  # announced only: no route; any other name last
+    home = served_here["home.hiro.local"][0]["handle"][0]
+    assert home == {"handler": "reverse_proxy", "flush_interval": -1, "upstreams": [{"dial": "127.0.0.1:8100"}]}
+    tv, rest = served_here["192.168.1.10"]
+    assert tv["match"] == [{"path": ["/tv", "/_app/*"]}] and tv["terminal"]
+    assert rest["handle"] == [{"handler": "static_response", "status_code": 404}]
     # Any other name gets the page that says no app answers to it, with the way to the admin.
-    tail = text[text.index("http:// {"):]
-    assert "No app answers to this name" in tail and 'href="http://hiro.local"' in tail and "PAGE 404" in tail
+    unknown = served_here[""][0]
+    assert unknown["status_code"] == 404 and "No app answers to this name" in unknown["body"]
+    assert 'href="http://hiro.local"' in unknown["body"]
     assert render(list(reversed(sites)), parse_admin("unix//run/hiro-caddy/admin.sock|0660")) == text
 
     elsewhere = render(sites, parse_admin("unix//run/hiro-caddy/admin.sock"), http_port=7548, bind="127.0.0.1")
-    assert "\thttp_port 7548\n\tdefault_bind 127.0.0.1\n}" in elsewhere
-    # The Mac's socket sits under "Application Support": quoted, or Caddy splits the address at the space.
-    mac = render(sites, parse_admin("unix//Library/Application Support/HiroLeague/caddy/run/admin.sock"))
-    assert '\tadmin "unix//Library/Application Support/HiroLeague/caddy/run/admin.sock"\n' in mac
+    assert _servers(elsewhere)["http"]["listen"] == ["127.0.0.1:7548"]
 
 
 # ---------------------------------------------------------------------------
@@ -300,102 +300,9 @@ def test_every_load_is_the_whole_configuration_with_its_admin_block() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _listen(path: str) -> socket.socket:
-    """A listening unix socket at ``path``; on Windows bound through Winsock (Python has no AF_UNIX there)."""
-    if sys.platform != "win32":
-        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        server.bind(path)
-    else:
-        server = socket.socket(unix_socket.AF_UNIX_WINDOWS, socket.SOCK_STREAM, 0)
-        ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)  # type: ignore[attr-defined]
-        ws2.bind.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
-        address = unix_socket._SockaddrUn(unix_socket.AF_UNIX_WINDOWS, path.encode("utf-8"))
-        if ws2.bind(server.fileno(), ctypes.byref(address), ctypes.sizeof(address)) != 0:
-            raise OSError(ctypes.get_last_error(), f"bind {path}")  # type: ignore[attr-defined]
-    server.listen(8)
-    return server
-
-
-def _accept(server: socket.socket) -> socket.socket:
-    if sys.platform != "win32":
-        return server.accept()[0]
-    ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)  # type: ignore[attr-defined]
-    ws2.accept.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
-    ws2.accept.restype = ctypes.c_size_t
-    handle = ws2.accept(server.fileno(), None, None)
-    if handle == ctypes.c_size_t(-1).value:  # INVALID_SOCKET: the server was closed
-        raise OSError("closed")
-    return socket.socket(fileno=handle)
-
-
-class _FakeCaddy:
-    """A small real server speaking Caddy's admin API on a unix socket, as Caddy does on every system: POST /load
-    answers 200, or 400 with Caddy's error shape. Its folder is a short one of its own: a socket's path is at most
-    107 bytes, which a test's own folder can pass on Windows."""
-
-    def __init__(self) -> None:
-        self.loads: list[tuple[str, str]] = []
-        self.loaded = threading.Event()  # set at each load: a test waits on it, never on a fixed time
-        self.refuse = ""
-        self.drop = 0  # the next calls closed unanswered, as Caddy's old admin listener does after a load on Windows
-        fake = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:  # noqa: N802 — http.server's name
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8")
-                fake.loads.append((self.headers.get("Content-Type") or "", body))
-                fake.loaded.set()
-                if fake.refuse:
-                    payload = json.dumps({"error": fake.refuse}).encode()
-                    self.send_response(400)
-                else:
-                    payload = b""
-                    self.send_response(200)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, *_args: Any) -> None:
-                pass
-
-        self.folder = tempfile.mkdtemp(prefix="hc")
-        path = os.path.join(self.folder, "a.sock").replace("\\", "/")
-        self.address = f"unix/{path}"
-        self.server = _listen(path)
-        self._handler = Handler
-        threading.Thread(target=self._serve, daemon=True).start()
-
-    def _serve(self) -> None:
-        while True:
-            try:
-                conn = _accept(self.server)
-            except OSError:
-                return  # closed
-            if self.drop:
-                self.drop -= 1
-                conn.close()
-                continue
-            try:
-                self._handler(conn, ("caddy", 0), None)
-                conn.shutdown(socket.SHUT_WR)  # a clean end: Windows resets a unix socket closed with data unread
-                conn.settimeout(2)
-                while conn.recv(1024):
-                    pass
-            except OSError:
-                pass  # the client went first
-            finally:
-                conn.close()
-
-    def close(self) -> None:
-        with contextlib.suppress(OSError):
-            self.server.shutdown(socket.SHUT_RDWR)  # wakes a blocked accept on Linux
-        self.server.close()
-        shutil.rmtree(self.folder, ignore_errors=True)
-
-
 @pytest.fixture
 def caddy():
-    fake = _FakeCaddy()
+    fake = FakeCaddy()
     yield fake
     fake.close()
 
@@ -440,7 +347,7 @@ def _ctx(tmp_path: Path, **cfg: Any) -> Any:
     return SimpleNamespace(workspace_path=tmp_path, config=config)
 
 
-def _names(tmp_path: Path, caddy: _FakeCaddy | None, **cfg: Any) -> _Names:
+def _names(tmp_path: Path, caddy: FakeCaddy | None, **cfg: Any) -> _Names:
     if caddy is None:
         return _Names(_ctx(tmp_path, **cfg), door_note="This machine has no front door yet.")
     return _Names(_ctx(tmp_path, **cfg), front_door=FrontDoor(parse_admin(caddy.address)))
@@ -474,9 +381,10 @@ def test_claiming_announces_the_name_and_loads_the_front_door_once_per_change(tm
         # The old name is gone everywhere; the core's own two names are served beside the app's.
         assert names._publisher.names == {"reports.hiro.local", "hiro.local", "gate.hiro.local"}
         content_type, body = caddy.loads[-1]
-        assert content_type == "text/caddyfile"
-        assert "http://reports.hiro.local {" in body and "http://reports.local {" not in body
-        assert f'\tadmin "{caddy.address}"\n' in body
+        assert content_type == "application/json"
+        assert goes_to(caddy.servers["http"], "reports.hiro.local") == "127.0.0.1:8120"
+        assert "reports.local" not in routes(caddy.servers["http"])
+        assert json.loads(body)["admin"] == {"listen": caddy.address}
         again = await names.claim("ext-reports", "reports.hiro.local", 8120)
         assert again["proxied"] is True and len(caddy.loads) == 2  # nothing changed: nothing loaded
 
@@ -695,7 +603,7 @@ def test_a_named_core_serves_its_own_names_and_takes_claims_under_its_domain(tmp
         answer = await names.claim("ext-home", "home.testpc.local", 8100)
         assert (answer["url"], answer["proxied"]) == ("http://home.testpc.local", True)
         assert names._publisher.announced == {"testpc.local", "gate.testpc.local", "home.testpc.local"}
-        assert "http://testpc.local {" in caddy.loads[-1][1] and "http://gate.testpc.local {" in caddy.loads[-1][1]
+        assert {"testpc.local", "gate.testpc.local"} <= set(routes(caddy.servers["http"]))
         # Today's kit still claims under hiro.local: a named core refuses it in words (the kit reads the domain
         # from welcome later); its own names are taken
         for name, code in (("home.hiro.local", "invalid"), ("testpc.local", "taken"), ("gate.testpc.local", "taken")):
@@ -733,8 +641,7 @@ def test_a_removed_apps_names_and_a_changed_site_are_served_at_once(tmp_path: Pa
         add_extra(tmp_path, "ext-home", "homehiro.local", set())
         add_other_site(tmp_path, "adguard.local", "3001", [], set())
         await names._on_change(DomainEvent(DomainEventType.SITES_CHANGED, tmp_path, {"name": "adguard.local"}))
-        body = caddy.loads[-1][1]
-        assert "http://homehiro.local {" in body and "http://adguard.local {" in body
+        assert {"homehiro.local", "adguard.local"} <= set(routes(caddy.servers["http"]))
         assert {"homehiro.local", "adguard.local"} <= names._publisher.names
 
         # The removal tool gives the names back in the table, then says so on the bus.
@@ -743,8 +650,8 @@ def test_a_removed_apps_names_and_a_changed_site_are_served_at_once(tmp_path: Pa
             DomainEventType.EXTENSION_REMOVED, tmp_path,
             {"extension_id": "ext-home", "name": "home", "site_name": "home.hiro.local"},
         ))
-        body = caddy.loads[-1][1]
-        assert "home.hiro.local" not in body and "homehiro.local" not in body and "http://net.hiro.local {" in body
+        names_now = set(routes(caddy.servers["http"]))
+        assert not {"home.hiro.local", "homehiro.local"} & names_now and "net.hiro.local" in names_now
         assert not {"home.hiro.local", "homehiro.local"} & names._publisher.names
 
         # Another workspace's change is not this core's.
