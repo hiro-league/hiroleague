@@ -1,5 +1,5 @@
 import type { ChatHistoryMessage } from '$lib/api/chat-channels';
-import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS } from './chat-channels-poll-config';
+import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
 
 /**
  * Pure decision helpers for the live-message engine — backoff intervals, agent
@@ -19,6 +19,14 @@ export function pollIntervalForStreak(
   if (streak <= 0) return baseMs;
   const idx = Math.min(streak - 1, steps.length - 1);
   return steps[idx] ?? baseMs;
+}
+
+/**
+ * True when the chat went unread for too long between two reads that worked (ms; null = never read): what the new one
+ * brings may have arrived at any time since, so it isn't news.
+ */
+export function watchBroke(lastReadAt: number | null, now: number): boolean {
+  return lastReadAt === null || now - lastReadAt > WATCH_BREAK_MS;
 }
 
 export function messageHasAudio(message: ChatHistoryMessage): boolean {

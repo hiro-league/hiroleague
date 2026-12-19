@@ -431,6 +431,10 @@ export function createChatChannelsPageController() {
     get messagesLoading(): boolean {
       return engine.messagesLoading;
     },
+    /** The unbroken stretch of watching the chat now, or null: only what arrives within one is spoken. */
+    get messagesWatch(): number | null {
+      return engine.watch;
+    },
     get messagesError(): string | null {
       return engine.messagesError;
     },

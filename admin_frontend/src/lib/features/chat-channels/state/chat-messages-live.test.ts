@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatHistoryMessage } from '$lib/api/chat-channels';
-import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS } from './chat-channels-poll-config';
+import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
 import {
   agentVoiceGeneratingId,
   incomingHasAgentReply,
@@ -8,7 +8,8 @@ import {
   messageHasAudio,
   messageHasText,
   optimisticIsSuperseded,
-  pollIntervalForStreak
+  pollIntervalForStreak,
+  watchBroke
 } from './chat-messages-live';
 
 function message(overrides: Partial<ChatHistoryMessage>): ChatHistoryMessage {
@@ -42,6 +43,18 @@ describe('pollIntervalForStreak', () => {
 
   it('clamps to the last step beyond the configured streak length', () => {
     expect(pollIntervalForStreak(99)).toBe(BACKOFF_STEPS_MS[BACKOFF_STEPS_MS.length - 1]);
+  });
+});
+
+describe('watchBroke', () => {
+  it('holds through the usual polls and two failed ones in a row', () => {
+    expect(watchBroke(1_000, 1_000 + POLL_INTERVAL_MS)).toBe(false);
+    expect(watchBroke(1_000, 1_000 + POLL_INTERVAL_MS + BACKOFF_STEPS_MS[0] + BACKOFF_STEPS_MS[1])).toBe(false);
+  });
+
+  it('breaks after a longer failure or a sleep, and before the first read', () => {
+    expect(watchBroke(1_000, 1_000 + WATCH_BREAK_MS + 1)).toBe(true);
+    expect(watchBroke(null, 1_000)).toBe(true);
   });
 });
 

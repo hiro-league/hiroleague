@@ -4,6 +4,8 @@
 // each word lit as it is said), and the mouth following the words' sounds (read by the core, any language) and, with a
 // voice, the voice's loudness.
 //
+// - Only a reply that arrives while the chat is being watched is new (just-arrived.ts): never one that came while it was
+//   closed, the browser tab hidden or the server out of reach.
 // - A new reply that has its voice: the face plays the voice, and says the reply with it.
 // - A new reply whose voice is still being made: Hiro still thinks; when the voice lands the face plays it, and if it
 //   never comes, the face says the words at a speaking pace.
@@ -44,6 +46,7 @@ import {
   type FaceAction,
   type StripSign
 } from './face-doing';
+import { justArrived, NOTHING_SEEN } from './just-arrived';
 import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
 import { retimed, spokenMs, subtitlesOf, type Subtitle } from './subtitles';
 import { listenTo } from './voice-level';
@@ -133,9 +136,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   // Played when the words being said end: an action that comes after them.
   let afterWords: (() => void) | null = null;
   let actionTimer: ReturnType<typeof setTimeout> | undefined;
-  // The person's message whose reaction the face showed (or that was there when the chat opened), and whether the
-  // reply to it hasn't arrived yet.
-  let reactedId: string | null = null;
+  // The face showed a reaction to the person's message, and the reply to it hasn't arrived yet.
   let reacting = false;
   // A new reply that followed a reaction and carries no feeling of its own: saying it leaves the reaction fading.
   let quietReply: string | null = null;
@@ -306,59 +307,37 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     if (!before(message, () => void sayMessage(message, null))) void sayMessage(message, null);
   }
 
-  let channel: string | null = null;
-  let primed = false;
-  // The channel's history has started loading: before that, its empty list isn't its history yet.
-  let loadStarted = false;
-  let lastReplyId: string | null = null;
+  let seen = NOTHING_SEEN;
 
-  // A reply that arrives while the page is open speaks; the replies already there when a channel opens don't.
+  // What arrives while the chat is watched speaks, and Hiro's reaction to the person's message shows while it thinks
+  // (phase 10); what was there already, or came while nobody watched, doesn't (just-arrived.ts).
   $effect(() => {
-    const ch = ctrl.selectedChannelId;
-    const loading = ctrl.messagesLoading;
-    const newest = ctrl.messages.findLast((m) => m.sender_type !== 'user');
+    const now = { channel: ctrl.selectedChannelId, watch: ctrl.messagesWatch, messages: ctrl.messages };
     untrack(() => {
-      if (ch !== channel) {
-        channel = ch;
-        primed = false;
-        loadStarted = false;
-        saying++;
-        stopWaitingForVoice();
-        stop();
-      }
-      if (loading) {
-        loadStarted = true;
-        return;
-      }
-      // Fix: the page opens with an empty list before its history loads; taking that as the start made the history's
-      // newest reply speak as if it had just arrived.
-      if (!primed && !loadStarted && !newest) return;
-      if (!primed) {
-        primed = true;
-        lastReplyId = newest?.id ?? null;
-        // A reaction already there when the chat opens isn't shown
-        reactedId = ctrl.messages.at(-1)?.id ?? null;
+      const otherChannel = now.channel !== seen.channel;
+      const { seen: next, startOver, reply, reaction } = justArrived(seen, now);
+      seen = next;
+      if (startOver) {
         reacting = false;
+        // A voice still being made would land unwatched: it isn't played later, nor the reply's action acted
+        if (voiceComing) {
+          stopWaitingForVoice();
+          pending = null;
+        }
+        if (otherChannel) {
+          saying++;
+          stop();
+        }
         return;
       }
-      if (!newest || newest.id === lastReplyId) return;
-      lastReplyId = newest.id;
-      newReply(newest);
-    });
-  });
-
-  // Hiro's reaction to the person's newest message, while it thinks (phase 10): only while no reply has come after it.
-  $effect(() => {
-    const last = ctrl.messages.at(-1);
-    const reaction = last?.sender_type === 'user' ? last.metadata?.reaction : undefined;
-    untrack(() => {
-      if (!primed || !last || !reaction || last.id === reactedId) return;
-      reactedId = last.id;
-      reacting = true;
-      const felt = feelingIn(last.metadata, FEELINGS, 'reaction');
-      if (felt) out.feeling(felt, REACTION_HOLD_SECONDS);
-      const h = actionOf(last.metadata, ACTIONS, 'reaction');
-      if (h) out.act(h, false);
+      if (reply) newReply(reply);
+      if (reaction) {
+        reacting = true;
+        const felt = feelingIn(reaction.metadata, FEELINGS, 'reaction');
+        if (felt) out.feeling(felt, REACTION_HOLD_SECONDS);
+        const h = actionOf(reaction.metadata, ACTIONS, 'reaction');
+        if (h) out.act(h, false);
+      }
     });
   });
 

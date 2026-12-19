@@ -20,7 +20,8 @@ import {
   incomingHasAgentReply,
   incomingResolvesVoicePending,
   optimisticIsSuperseded,
-  pollIntervalForStreak
+  pollIntervalForStreak,
+  watchBroke
 } from '$lib/features/chat-channels/state/chat-messages-live';
 
 export type ChatMessagesEngine = ReturnType<typeof createChatMessagesEngine>;
@@ -60,6 +61,13 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   let pageMessagesActive = $state(false);
   let overlayActive = $state(false);
 
+  // Which unbroken stretch of watching the chat this is, or null while it isn't watched: no surface shows it, the
+  // browser tab is hidden, or what arrived meanwhile is still being read. Hiro's face speaks only what arrives within
+  // one stretch (face/just-arrived.ts).
+  let watch = $state<number | null>(null);
+  let watches = 0;
+  let lastReadAt: number | null = null;
+
   let pollDisposer: (() => void) | null = null;
   let pollTickInFlight = false;
   let optimisticMessagePk = -1;
@@ -81,7 +89,11 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     if (!browser) return;
     if (liveUpdatesEligible) {
       untrack(startPolling);
-      return () => untrack(stopPolling);
+      return () =>
+        untrack(() => {
+          watch = null;
+          stopPolling();
+        });
     }
     untrack(stopPolling);
   });
@@ -123,6 +135,18 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     if (hadBackoff) restartPollingTimer();
   }
 
+  /** A read of the chat came back, before its messages are shown: after a break they aren't news. */
+  function noteRead() {
+    const now = Date.now();
+    if (watchBroke(lastReadAt, now)) watch = null;
+    lastReadAt = now;
+  }
+
+  /** Everything that was there is shown: what arrives from now on is news. */
+  function caughtUp() {
+    if (watch === null && !messagesLoading) watch = ++watches;
+  }
+
   function updateTailCursor() {
     tailCursor = cursorFromMessages(messages);
   }
@@ -153,7 +177,9 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
         try {
           const payload = await listChatMessages(channelId);
           if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
+          noteRead();
           applyIncoming(payload);
+          caughtUp();
           resetPollErrors();
         } catch {
           pollErrorStreak += 1;
@@ -178,6 +204,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
         limit: TAIL_LIMIT
       });
       if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
+      noteRead();
       if (tailPayload.length > 0) {
         applyIncoming(tailPayload);
       }
@@ -187,6 +214,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
       if (messagePks.length > 0) {
         const resyncPayload = await listChatMessages(channelId, { messagePks });
         if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
+        noteRead();
         if (resyncPayload.length > 0) {
           if (incomingResolvesVoicePending(resyncPayload, agentVoicePendingSince)) {
             agentVoicePendingSince = null;
@@ -195,6 +223,8 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
           updateTailCursor();
         }
       }
+      // A full page means more is waiting from before: the next poll reads on first
+      if (tailPayload.length < TAIL_LIMIT) caughtUp();
       resetPollErrors();
     } catch {
       pollErrorStreak += 1;
@@ -213,6 +243,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
 
   /** Reset the conversation view (channel switch): drop messages/cursor/agent indicators. */
   function resetConversation() {
+    watch = null;
     messages = [];
     tailCursor = null;
     agentTyping = false;
@@ -229,6 +260,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   async function loadConversation(channelId: number) {
     messagesLoading = true;
     messagesError = null;
+    watch = null;
     messages = [];
     tailCursor = null;
     try {
@@ -241,6 +273,9 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
       }
       messages = sortChatHistoryMessages(payload);
       updateTailCursor();
+      // A loaded history is never news, so it always starts a new stretch, even over another load's
+      lastReadAt = Date.now();
+      watch = liveUpdatesEligible ? ++watches : null;
       resetPollErrors();
     } catch (err) {
       messagesError = errorMessage(err);
@@ -316,6 +351,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     },
     get messagesLoading(): boolean {
       return messagesLoading;
+    },
+    /** The unbroken stretch of watching the chat now, or null while it isn't watched (or its history is loading). */
+    get watch(): number | null {
+      return messagesLoading ? null : watch;
     },
     get messagesError(): string | null {
       return messagesError;
