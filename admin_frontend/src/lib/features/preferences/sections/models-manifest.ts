@@ -22,11 +22,12 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
     },
-    // mockup (Https for the house names, phase 1): https on Hiro's names, off until the owner turns it on
+    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
     {
       kind: 'card',
       id: 'https',
       title: 'Https',
+      ownerOnly: true,
       bodyId: 'preferences-section-https',
       collapsible: true,
       body: [{ kind: 'custom', component: 'https', paths: [] }]

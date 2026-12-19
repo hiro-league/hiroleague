@@ -478,6 +478,10 @@ export function createChatChannelsPageController() {
       return ch?.name ?? 'this channel';
     },
 
+    /** Why the microphone can't be used at this address (http); null: nothing to say. */
+    get micRefused() {
+      return composer.micRefused;
+    },
     get recordingStartedAt(): number | null {
       return composer.recordingStartedAt;
     },

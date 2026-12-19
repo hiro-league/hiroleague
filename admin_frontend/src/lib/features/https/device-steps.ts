@@ -1,4 +1,4 @@
-// mockup (Https for the house names, phase 1): the steps that make each kind of device trust Hiro's certificate, and
+// Set up this device: the steps that make each kind of device trust Hiro's certificate, and
 // which kind this browser runs on.
 export type DeviceKind = 'windows' | 'mac' | 'iphone' | 'android';
 

@@ -46,7 +46,7 @@
     featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
     initiationSettings: InitiationSettings, // Hiro Row 1 - Mind B: the wake frequency
     faceRenderer: FaceRendererSetting, // mockup (Hiro Row 1 - Body): what draws Hiro's face
-    https: HttpsSetting // mockup (Https for the house names)
+    https: HttpsSetting
   };
 
   const HEADING_CLASS =

@@ -75,7 +75,7 @@
 
 {#if activePath === 'face-bare' || activePath === 'set-up-device'}
   <!-- No shell around them: the face alone for the WhatsApp recorder (Hiro Row 1 - Body, phase 8), and Set up this
-       device (mockup, Https for the house names), which a phone opens before anyone signed in on it -->
+       device, which a phone opens before anyone signed in on it -->
   {@render children?.()}
 {:else}
 <AppShell {mainClass} version={coreVersion.data ?? null}>

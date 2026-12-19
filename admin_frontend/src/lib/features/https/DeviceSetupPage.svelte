@@ -1,37 +1,34 @@
 <script lang="ts">
   /**
-   * mockup (Https for the house names, phase 1): Set up this device. The steps that make the device in hand trust
-   * Hiro's certificate, then a check that it worked. It has no menu and asks for no sign-in: a phone needs it before
-   * anyone signed in on it. The first check fails and the next one works, to show both answers.
+   * Set up this device: the steps that make the device in hand trust Hiro's certificate, then a check that it worked.
+   * It has no menu and asks for no sign-in: a phone needs it before anyone signed in on it. While https is off there
+   * is nothing to download.
    */
   import { base, resolve } from '$app/paths';
   import { ArrowLeft, ChevronRight, Download, ShieldCheck } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Action } from '$kit/state/action.svelte';
-  import Feedback from '$kit/ui/feedback.svelte';
-  import MockupBadge from '$kit/ui/mockup-badge.svelte';
+  import { Resource } from '$kit/state/resource.svelte';
   import Notice from '$kit/ui/notice.svelte';
+  import ResourceView from '$kit/ui/resource-view.svelte';
   import Segmented from '$kit/ui/segmented.svelte';
+  import { CERTIFICATE_URL, getDeviceSetup, opensAtHttps } from '$lib/api/https';
   import { DEVICE_STEPS, DEVICES, LIMIT_WARNING, deviceOf, type DeviceKind } from './device-steps';
 
-  const CHECK_MS = 900;
-
+  const setup = new Resource(getDeviceSetup);
   let device = $state<DeviceKind>(deviceOf(navigator.userAgent, navigator.maxTouchPoints));
-  let checks = $state(0);
+  /** What the last check found; null: not checked since the steps were picked. */
+  let opens = $state<boolean | null>(null);
   const checking = new Action();
-  const downloading = new Action();
-  const trusted = $derived(checks > 1);
 
-  const check = () =>
+  const check = (address: string) =>
     checking.run(async () => {
-      await new Promise((done) => setTimeout(done, CHECK_MS));
-      checks += 1;
+      opens = await opensAtHttps(address);
     });
 
   function pick(next: DeviceKind) {
     device = next;
-    checks = 0;
-    downloading.clear();
+    opens = null;
   }
 </script>
 
@@ -45,9 +42,20 @@
     <div class="flex flex-wrap items-center gap-3">
       <img src={`${base}/images/logo-only2.png`} alt="" class="size-9 object-contain" aria-hidden="true" />
       <h1 class="brand-text-gradient text-2xl font-semibold">Set up this device</h1>
-      <MockupBadge />
     </div>
 
+    <ResourceView resource={setup} quiet errorTitle="Hiro didn't answer">
+      {#snippet children(https)}
+        {#if https.on}{@render steps(https.address)}{:else}
+          <Notice tone="info" message="Https is off, so there is nothing to set up. The owner can turn it on in Settings." />
+        {/if}
+      {/snippet}
+    </ResourceView>
+  </div>
+</main>
+
+{#snippet steps(address: string)}
+  <div class="grid gap-6">
     <Segmented options={DEVICES} value={device} onchange={pick} size="sm" label="Device" stretch />
 
     {#if LIMIT_WARNING[device]}<Notice tone="warning" message={LIMIT_WARNING[device]} />{/if}
@@ -67,25 +75,25 @@
               </span>
             {/if}
             {#if step.download}
-              <Button class="w-fit" onclick={() => downloading.run(async () => 'hiro.crt would download here.')}>
+              <!-- A file, not a page: the browser fetches it itself -->
+              <Button class="w-fit" href={CERTIFICATE_URL} data-sveltekit-reload>
                 <Download size={15} /> Download certificate
               </Button>
-              <Feedback action={downloading} />
             {/if}
           </div>
         </li>
       {/each}
     </ol>
 
-    {#if trusted}
+    {#if opens}
       <Notice tone="success" title="This device is set up">
-        {#snippet actions()}<!-- mockup: opens this admin, https://hiro.local in the real build --><Button size="sm" href={resolve('/')}>Open https://hiro.local</Button>{/snippet}
+        {#snippet actions()}<Button size="sm" href={address}>Open {address}</Button>{/snippet}
       </Notice>
     {:else}
-      {#if checks > 0}<Notice tone="warning" message="This device can't open https://hiro.local yet. Go through the steps again." />{/if}
-      <Button size="lg" variant="outline" disabled={checking.busy} onclick={check}>
+      {#if opens === false}<Notice tone="warning" message="This device can't open {address} yet. Go through the steps again." />{/if}
+      <Button size="lg" variant="outline" disabled={checking.busy} onclick={() => check(address)}>
         <ShieldCheck size={16} /> {checking.busy ? 'Checking…' : 'Check this device'}
       </Button>
     {/if}
   </div>
-</main>
+{/snippet}
