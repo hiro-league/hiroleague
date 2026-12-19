@@ -44,7 +44,8 @@ export type CustomFieldKey =
   | 'featureSwitches'
   // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
   | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
-  | 'faceRenderer'; // mockup (Hiro Row 1 - Body): what draws Hiro's face
+  | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
+  | 'https'; // mockup (Https for the house names): the https switch and its certificate
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }
