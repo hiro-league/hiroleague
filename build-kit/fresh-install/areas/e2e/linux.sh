@@ -39,7 +39,10 @@ trust_hiro() {
   [ -f "$HOME/.pki/nssdb/cert9.db" ] || certutil -N -d "sql:$HOME/.pki/nssdb" --empty-password || return 1
   certutil -A -d "sql:$HOME/.pki/nssdb" -n "Hiro League" -t "C,," -i "$E2E_HOME/hiro.crt"
 }
-export -f browser_install chromium_install walk walk_https hiro_certificate trust_hiro
+# The person's hiro as at their next sign-in: the service install put them in the hiro group, which this run's shell,
+# signed in before that, doesn't have (the install area's signed_in)
+hiro_next_sign_in() { sudo -n -E -u "$(id -un)" env PATH="$PATH" hiro "$@"; }
+export -f browser_install chromium_install walk walk_https hiro_certificate trust_hiro hiro_next_sign_in
 gate_first() { [ -n "$SKIP_WHY" ] || gate "$1"; }  # a skipped step keeps the reason the first gate gave
 
 SINCE_E2E="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -52,8 +55,19 @@ group "The browser"
 step "Playwright (uv pip install)" ok "" 900 browser_install || gate_first "Playwright didn't install"
 step "Chromium (playwright install)" ok "" 1800 chromium_install || gate_first "no headless browser on this machine"
 
-group "The admin, in the browser"
 check "the admin answers at $NAME.local" 120 admin_answers || gate_first "the admin doesn't answer"
+
+# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the two things a
+# browser keeps for https. Nobody signs in for these, so they come first: a sign-in that fails skips none of them
+group "Https, in the browser"
+ANSWERS="$SKIP_WHY"
+step "https on" ok "Https is on" 120 hiro_next_sign_in https on || gate_first "https isn't on"
+step "the machine trusts Hiro's certificate" ok "" 300 trust_hiro || gate_first "the machine didn't take the certificate"
+step "https opens with no warning; a recording, a copy" ok "recorded" 120 walk secure
+HTTPS_ON="$SKIP_WHY"  # why the walk at https can't be, when it can't
+gate "$ANSWERS"
+
+group "The admin, in the browser"
 step "the admin opens at $NAME.local" ok "the sign-in form shows" 120 walk opens
 step "the owner signs in" ok "the dashboard shows" 120 walk sign-in "$OWNER" || gate_first "the owner couldn't sign in"
 step "Providers shows the AI key (Scan environment)" ok "" 120 walk providers
@@ -64,12 +78,9 @@ fi
 step "the Apps tile opens CodeHiro, signed in" ok "signed in" 300 walk app CodeHiro
 gate "$GATED"
 
-# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the same walk at
-# https, with the two things a browser keeps for it
-group "Https, in the browser"
-step "https on" ok "Https is on" 120 hiro https on
-step "the machine trusts Hiro's certificate" ok "" 300 trust_hiro || gate_first "the machine didn't take the certificate"
-step "https opens with no warning; a recording, a copy" ok "recorded" 120 walk secure
+# The same walk at https
+group "Signed in at https"
+[ -n "$SKIP_WHY" ] || gate "$HTTPS_ON"
 step "the owner signs in at https" ok "the dashboard shows" 120 walk_https sign-in "$OWNER" || gate_first "the owner couldn't sign in at https"
 HTTPS_GATED="$SKIP_WHY"
 if [ -z "$HTTPS_GATED" ] && ! codehiro_runs >/dev/null 2>&1; then
@@ -78,5 +89,5 @@ fi
 step "the Apps tile opens CodeHiro from https, signed in" ok "signed in" 300 walk_https app CodeHiro
 gate "$HTTPS_GATED"
 
-check "problems in the logs" 300 sh -c "hiro logs problems --since $SINCE_E2E --json | python3 '$BUNDLE/read_logs.py' problems"
+check "problems in the logs" 300 bash -c "hiro_next_sign_in logs problems --since $SINCE_E2E --json | python3 '$BUNDLE/read_logs.py' problems"
 check "service log has no error" 300 sh -c "sudo journalctl -u hiro --since '$SINCE_E2E_LOCAL' --no-pager | python3 '$BUNDLE/read_logs.py' service"

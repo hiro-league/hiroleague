@@ -44,8 +44,28 @@ if (-not (Invoke-Step 'Chromium (playwright install)' ok '' 1800 "`"$e2ePy`" -m 
     Skip-First 'no headless browser on this machine'
 }
 
-Set-Group 'The admin, in the browser'
 if (-not (Test-Check "the admin answers at $Name.local" 120 { Test-Admin })) { Skip-First "the admin doesn't answer" }
+
+# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the two things a
+# browser keeps for https. Nobody signs in for these, so they come first: a sign-in that fails skips none of them
+Set-Group 'Https, in the browser'
+$answers = $script:SkipWhy
+if (-not (Invoke-Step 'https on' ok 'Https is on' 120 'hiro https on')) { Skip-First "https isn't on" }
+$script:CheckVars['e2ePy'] = $e2ePy
+$script:CheckVars['e2eCert'] = Join-Path $e2eHome 'hiro.crt'
+$script:CheckVars['httpsPy'] = Join-Path $Bundle 'areas\install\https.py'
+$script:CheckVars['Name'] = $Name
+if (-not (Test-Check "the machine trusts Hiro's certificate" 300 {
+        & $e2ePy $httpsPy $Name file $e2eCert | Out-String
+        $kept = Import-Certificate -FilePath $e2eCert -CertStoreLocation Cert:\LocalMachine\Root
+        $kept | Out-String
+        [bool]$kept
+    })) { Skip-First "the machine didn't take the certificate" }
+Invoke-Walk 'https opens with no warning; a recording, a copy' 'recorded' 120 'secure' | Out-Null
+$httpsOn = $script:SkipWhy  # why the walk at https can't be, when it can't
+Skip-Rest $answers
+
+Set-Group 'The admin, in the browser'
 Invoke-Walk "the admin opens at $Name.local" 'the sign-in form shows' 120 'opens' | Out-Null
 if (-not (Invoke-Walk 'the owner signs in' 'the dashboard shows' 120 "sign-in $owner")) {
     Skip-First "the owner couldn't sign in"
@@ -58,21 +78,9 @@ if (-not $gated -and -not [bool](Test-CodeHiro | Select-Object -Last 1)) {
 Invoke-Walk 'the Apps tile opens CodeHiro, signed in' 'signed in' 300 'app CodeHiro' | Out-Null
 Skip-Rest $gated
 
-# Https: the machine trusts Hiro's certificate as a person's computer does (Set up this device), then the same walk at
-# https, with the two things a browser keeps for it
-Set-Group 'Https, in the browser'
-Invoke-Step 'https on' ok 'Https is on' 120 'hiro https on' | Out-Null
-$script:CheckVars['e2ePy'] = $e2ePy
-$script:CheckVars['e2eCert'] = Join-Path $e2eHome 'hiro.crt'
-$script:CheckVars['httpsPy'] = Join-Path $Bundle 'areas\install\https.py'
-$script:CheckVars['Name'] = $Name
-if (-not (Test-Check "the machine trusts Hiro's certificate" 300 {
-        & $e2ePy $httpsPy $Name file $e2eCert | Out-String
-        $kept = Import-Certificate -FilePath $e2eCert -CertStoreLocation Cert:\LocalMachine\Root
-        $kept | Out-String
-        [bool]$kept
-    })) { Skip-First "the machine didn't take the certificate" }
-Invoke-Walk 'https opens with no warning; a recording, a copy' 'recorded' 120 'secure' | Out-Null
+# The same walk at https
+Set-Group 'Signed in at https'
+if (-not $script:SkipWhy) { Skip-Rest $httpsOn }
 if (-not (Invoke-WalkHttps 'the owner signs in at https' 'the dashboard shows' 120 "sign-in $owner")) {
     Skip-First "the owner couldn't sign in at https"
 }
