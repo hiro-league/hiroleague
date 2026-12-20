@@ -23,9 +23,10 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from hiro_commons.log import Logger
-from hiro_commons.systemd_service import ServiceError
+from hiro_commons.systemd_service import ServiceError, is_root
 
 from .domain import core_packages
+from .person_files import give_back_uv_cache
 
 log = Logger.get("CLI.SERVICE")
 
@@ -321,7 +322,20 @@ def install_release(lay: Layout, source: str, release_id: str | None = None) -> 
         if isinstance(exc, ServiceError):
             raise
         raise ServiceError(f"Installing Hiro League for the service failed: {exc}") from exc
+    finally:
+        _leave_uv_cache()
     return exe
+
+
+def _leave_uv_cache() -> None:
+    """A fix: on the Mac root's uv left folders of root's in the person's uv cache (person_files), which their own uv
+    could then neither write in nor clean."""
+    if not is_root():
+        return
+    try:
+        give_back_uv_cache()
+    except OSError as exc:  # the install's own outcome stands
+        log.warning("⚠️ Your uv cache couldn't be checked for root's files — HiroServer · service", error=str(exc))
 
 
 def _packages_in_release(packages: Path, wheel: Path, release: Path, system: str) -> tuple[Path, str]:
