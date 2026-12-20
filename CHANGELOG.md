@@ -2,6 +2,47 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.38 · build 40 - Sun, Dec 20, 2026, 5:36 PM
+
+### Core
+
+#### Added
+
+- Settings › General › Https lets the owner open every Hiro address at https too, with a certificate Hiro makes itself. It is off until the owner turns it on, and http goes on as it is either way.
+- The "Set up this device" page walks through making a Windows PC, a Mac, an iPhone or an Android device trust Hiro's certificate, then checks that it worked. It needs no sign-in, so a phone can use it first.
+- With https on, a device that is set up can record voice messages and copy text in the browser at Hiro's own addresses, which browsers refuse at http. Signing in, signing out and the links between apps stay at https on a page opened there.
+- `hiro https status`, `on`, `off` and `remove` do the same from a terminal.
+
+#### Changed
+
+- The Chat channels page says when the address is why it can't record, and offers "Set up this device" while https is on.
+- A Windows computer that installed Hiro's service before this release needs `hiro service install` once more, as an administrator, before https can be turned on: it opens port 443 to the home network.
+- Removing Hiro says that the devices set up for https still trust its certificate, which is taken off each device by hand.
+
+#### Fixed
+
+- On Linux and the Mac, upgrading or removing Hiro no longer fails with "Permission denied" after `sudo hiro service install`.
+
+### Device app
+
+#### Added
+
+- The web version connects to Hiro when its page is opened at https.
+
+### Backend kit
+
+#### Added
+
+- An app built with this release follows the page it was opened from: its sign-in, its sign-out, its app switcher and its links to HiroLeague are at https on a page opened at https. An app built with an older release is opened and signed in to at http alone.
+- `sign_in_url`, `sign_out_url` and `HiroLeagueLink.apps_for` take the browser's `request`, and `sessions.token_of`, `keep` and `drop` read, set and clear the session cookie for the way the page was opened.
+
+### Channel SDK
+
+#### Added
+
+- `hiro_channel_sdk.addresses` writes a link the way the page it is for was opened: `same_way(url, request)`, `at_https(url)` and `over_https(request)`.
+- `sites.list` takes `https: true` and answers the https addresses of the apps that can follow a person there.
+
 ## Hiro League 0.3.37 · build 39 - Sat, Dec 19, 2026, 10:46 PM
 
 ### Core
