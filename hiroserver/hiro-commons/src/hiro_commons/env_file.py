@@ -1,8 +1,8 @@
 """A service's secrets file (``NAME=value`` lines), read by the program itself where no service manager reads it.
 
-On Linux systemd loads the file into the service's environment (``EnvironmentFile=``). Windows' WinSW 2.12 and Mac's
-launchd have no such setting (a LaunchDaemon's plist is readable by everyone, so secrets can't go there), so the
-service passes the file's path instead and the program loads it at start. The format is the one systemd reads and
+On Linux systemd loads the file into the service's environment (``EnvironmentFile=``). Mac's launchd has no such
+setting (a LaunchDaemon's plist is readable by everyone, so secrets can't go there). There and on Windows the service
+passes the file's path instead and the program loads it at start. The format is the one systemd reads and
 :func:`hiro_commons.systemd_service.render_env_file` writes: one ``NAME=value`` per line, ``#`` starts a comment, no
 quotes, no spaces around ``=``.
 """

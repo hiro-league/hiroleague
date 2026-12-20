@@ -1,6 +1,6 @@
 """Under WinSW, the server stops when the service's own WinSW is gone.
 
-systemd and launchd stop a service's whole process tree. WinSW 2.12 has no job object: when WinSW itself dies (killed,
+systemd and launchd stop a service's whole process tree. WinSW has no job object: when WinSW itself dies (killed,
 crashed), the server it started runs on, held by nothing, and keeps its ports and its PID file. The service manager
 starts a new WinSW, whose server then finds "already running" and exits, again and again (seen Nov 25, 2026). So the
 server watches the WinSW that started it (WinSW names its own path in ``WINSW_EXECUTABLE``) and stops cleanly when it

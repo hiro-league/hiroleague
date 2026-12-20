@@ -28,11 +28,11 @@ def _xml(spec: w.WinswSpec) -> ET.Element:
     return ET.fromstring(w.render_config(spec))  # noqa: S314 — text this test just rendered
 
 
-def test_the_pinned_release_is_2_12_0_with_its_reviewed_checksum() -> None:
-    # Changing any of these is a new review of WinSW (the module's comment says why 2.12.0).
-    assert w.WINSW_VERSION == "2.12.0"
-    assert w.WINSW_URL == "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe"
-    assert w.WINSW_SHA256 == "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da"
+def test_the_pinned_release_is_2_14_2_with_its_reviewed_checksum() -> None:
+    # Changing any of these is a new review of WinSW (the module's comment says why 2.14.2, and what 2.12.0 broke).
+    assert w.WINSW_VERSION == "2.14.2"
+    assert w.WINSW_URL == "https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe"
+    assert w.WINSW_SHA256 == "77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448"
 
 
 def test_config_runs_the_program_as_its_virtual_account_and_restarts_on_failure() -> None:
@@ -217,3 +217,69 @@ def test_a_service_that_keeps_coming_back_says_so(monkeypatch) -> None:
     with pytest.raises(ServiceError, match="kept starting again"):
         w.stop_service("hiro-example-hello")
     assert manager.commands == []
+
+
+@pytest.fixture
+def registered(monkeypatch, tmp_path):
+    """A service on an older WinSW, running: its file is the old release's until the service is removed."""
+    wrapper = tmp_path / "hiro.exe"
+    wrapper.write_bytes(b"old")
+    seen: list[str] = []
+
+    def fetch(url, dest, sha256, *, shared=None) -> bool:
+        seen.append(f"fetched, the service's file still {wrapper.read_bytes().decode()}")
+        dest.write_bytes(b"new")
+        return True
+
+    monkeypatch.setattr(w, "require_windows", lambda: None)
+    monkeypatch.setattr(w, "is_admin", lambda: True)
+    monkeypatch.setattr(w, "fetch_checked", fetch)
+    monkeypatch.setattr(w, "service_state", lambda name: w.ServiceState(name=name, installed=True, state="RUNNING"))
+    monkeypatch.setattr(w, "remove_service", lambda name: seen.append(f"removed, its file {wrapper.read_bytes().decode()}"))
+    monkeypatch.setattr(w, "_wrapper", lambda exe, command, what: seen.append(f"{command} with {exe.read_bytes().decode()}"))
+    monkeypatch.setattr(w.time, "sleep", lambda s: None)
+    return wrapper, seen
+
+
+def test_a_new_winsw_replaces_the_old_one_only_once_the_service_is_removed(registered, tmp_path) -> None:
+    _, seen = registered
+
+    w.install_service(_spec(), tmp_path)
+
+    assert seen == ["fetched, the service's file still old", "removed, its file old", "install with new"]
+    assert not (tmp_path / "hiro.new.exe").exists()
+
+
+def test_a_failed_winsw_download_leaves_the_running_service_alone(registered, tmp_path, monkeypatch) -> None:
+    wrapper, seen = registered
+
+    def refuse(url, dest, sha256, *, shared=None):
+        raise w.FetchError("Could not download it.")
+
+    monkeypatch.setattr(w, "fetch_checked", refuse)
+
+    with pytest.raises(w.ServiceError, match="Could not download"):
+        w.install_service(_spec(), tmp_path)
+
+    assert seen == [] and wrapper.read_bytes() == b"old"
+
+
+def test_a_winsw_still_closing_is_waited_for_then_said(registered, tmp_path, monkeypatch) -> None:
+    wrapper, seen = registered
+    replace, refused = w.os.replace, []
+
+    def held(src, dst):
+        if dst == wrapper and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "in use")
+        replace(src, dst)
+
+    monkeypatch.setattr(w.os, "replace", held)
+    w.install_service(_spec(), tmp_path)
+    assert len(refused) == 2 and seen[-1] == "install with new"
+
+    wrapper.write_bytes(b"old")
+    refused.clear()
+    monkeypatch.setattr(w, "_FILE_RELEASE_S", 0.0)
+    with pytest.raises(w.ServiceError, match="another program is using it"):
+        w.install_service(_spec(), tmp_path)

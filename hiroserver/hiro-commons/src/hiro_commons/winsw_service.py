@@ -2,7 +2,7 @@
 
 ``python.exe`` is not a service program (it doesn't answer the service manager), so a Hiro server runs as a Windows
 service under WinSW, a small wrapper that is one: the service manager starts WinSW, WinSW starts the program and keeps
-it. What WinSW 2.12.0 does, read in its source at the tag (``src/WinSW/WrapperService.cs``):
+it. What WinSW 2.14.2 does, read in its source at the tag (``src/WinSW/WrapperService.cs``):
 
 - the program exits by itself with 0: WinSW reports the service stopped, and it stays stopped;
 - it exits with anything else (75 included, a crash, a kill): WinSW exits with that code without reporting a stop, so
@@ -33,20 +33,21 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from xml.sax.saxutils import escape, quoteattr
 
-from .fetch import FetchError, fetch_checked
+from .fetch import FetchError, fetch_checked, sha256_of
 from .log import Logger
 # One error type for every system's service, so a caller catches the same one on Linux, Windows and Mac.
 from .systemd_service import ServiceError
 
 log = Logger.get("SERVICE")
 
-# The WinSW release every Hiro service runs, reviewed on Nov 25, 2026: 2.12.0 (Jan 2023), not the 2.13/2.14 line
-# released in Nov 2026 (three releases in ten days, the newest with no files). GitHub publishes no digest for 2.12.0;
-# this SHA-256 is the one Scoop recorded when it was released (ScoopInstaller/Main, bucket/winsw.json, commit
-# 5ea81de9, Jan 28, 2023), and the file downloaded on Nov 25, 2026 matched it. Changing the release means a new review.
-WINSW_VERSION = "2.12.0"
-WINSW_URL = "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe"
-WINSW_SHA256 = "05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da"
+# The WinSW release every Hiro service runs, reviewed on Dec 20, 2026 (its changes since 2.12.0, read in its source):
+# 2.14.2 (Nov 29, 2026). Fix: 2.12.0 disposes the program's process object while its stop still reads it, so now and
+# then WinSW crashed once Hiro had stopped ("The handle is invalid"): the stop failed, and Windows started Hiro again
+# (the fresh-install test on Windows 11, Dec 20, 2026). 2.14.2 is the first release without it (winsw/winsw pull 1544).
+# The SHA-256 is the digest GitHub publishes for the release's file. Changing the release means a new review.
+WINSW_VERSION = "2.14.2"
+WINSW_URL = "https://github.com/winsw/winsw/releases/download/v2.14.2/WinSW-x64.exe"
+WINSW_SHA256 = "77bc980a0ad882ada588d7682ad4281fcdf4a540e6dd599e35d3a28d1f622448"
 
 SC = "sc.exe"
 # sc.exe exits with the Windows error code: ERROR_SERVICE_ALREADY_RUNNING
@@ -62,6 +63,8 @@ RESTART_DELAY_S = 5
 _RESTART_MARGIN_S = 10.0
 # The longest a stop holds a service that keeps coming back
 _HOLD_LIMIT_S = 180.0
+# How long a stopped service's WinSW may take to let go of its own file
+_FILE_RELEASE_S = 15.0
 ICACLS = "icacls.exe"
 # Well-known SIDs, so the grants work on a Windows in any language.
 SID_SYSTEM = "*S-1-5-18"
@@ -365,6 +368,32 @@ def fetch_wrapper(dest: Path, shared: Path | None = None) -> bool:
         raise ServiceError(str(exc)) from exc
 
 
+def _fetch_new_wrapper(wrapper: Path, shared: Path | None) -> Path | None:
+    """Download the pinned WinSW beside the service's own when that is another release (or none); None when it is the
+    pinned one already. Fix: the running service holds its WinSW's file, and Windows refuses to replace a running
+    program, so a new release could not be put over it while the service ran."""
+    if wrapper.is_file() and sha256_of(wrapper) == WINSW_SHA256:
+        return None
+    new = wrapper.with_name(f"{wrapper.stem}.new.exe")
+    fetch_wrapper(new, shared)
+    return new
+
+
+def _put_wrapper(new: Path, wrapper: Path) -> None:
+    """Put the downloaded WinSW in its place, once the stopped service's process has let go of the old one."""
+    deadline = time.monotonic() + _FILE_RELEASE_S
+    while True:
+        try:
+            os.replace(new, wrapper)
+            return
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) or time.monotonic() >= deadline:
+                log.error("❌ Could not replace the service's WinSW — HiroServer · service",
+                          path=str(wrapper), error=str(exc))
+                raise ServiceError(f"Could not replace {wrapper}: another program is using it.") from exc
+        time.sleep(0.5)
+
+
 def service_state(name: str) -> ServiceState:
     """Ask the service manager about the service (no administrator needed)."""
     require_windows()
@@ -407,9 +436,12 @@ def install_service(spec: WinswSpec, service_dir: Path, *, downloads: Path | Non
         raise ServiceError("Installing a Windows service must run as an administrator.")
     service_dir.mkdir(parents=True, exist_ok=True)
     wrapper = wrapper_path(service_dir, spec.id)
-    fetch_wrapper(wrapper, downloads)
+    # Downloaded before the running service is touched: a failed download leaves it as it was
+    new = _fetch_new_wrapper(wrapper, downloads)
     if service_state(spec.id).installed:
         remove_service(spec.id)
+    if new is not None:
+        _put_wrapper(new, wrapper)
     xml = config_path(service_dir, spec.id)
     tmp = xml.with_suffix(".xml.tmp")
     try:
