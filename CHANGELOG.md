@@ -2,6 +2,20 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.39 · build 41 - Sun, Dec 20, 2026, 9:36 PM
+
+### Core
+
+#### Changed
+
+- `hiro start` returns once Hiro answers, and says what Hiro said last when it stops before that.
+
+#### Fixed
+
+- The first start after an install or an upgrade is no longer reported as failed on a slow computer.
+- Hiro no longer freezes for several seconds while it starts for the first time after an install or an upgrade.
+- On Windows, stopping the Hiro service no longer fails now and then and starts Hiro again. A computer that already runs Hiro as a service gets this when `hiro service install` is run on it once more, as an administrator.
+
 ## Hiro League 0.3.38 · build 40 - Sun, Dec 20, 2026, 5:36 PM
 
 ### Core
