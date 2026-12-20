@@ -141,7 +141,7 @@ AREAS = {
     "onboarding": "A new household's setup as it is today: the install's setup link, the welcome wizard in a headless "
                   "browser (the owner, a stand-in for Ollama, hi to Hiro), CodeHiro paired through the core",
     "e2e": "Onboarding's household walked in a headless browser: the admin, the owner's sign-in, an app's page, "
-           "then the same at https with a recording and a copy",
+           "then the same at https with a recording and a copy (not on a Mac: only a person there trusts a certificate)",
 }
 # An area that walks what another area set up runs only beside it, in the same run (its script reads that area's core)
 NEEDS = {"e2e": "onboarding"}
