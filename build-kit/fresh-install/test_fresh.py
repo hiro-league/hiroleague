@@ -650,3 +650,26 @@ def test_a_cache_that_answers_is_left_running() -> None:
         assert answering.poll() is None
     finally:
         answering.kill()
+
+
+@pytest.mark.skipif(_NO_SS, reason="the cache runs on Simone: ss and curl")
+def test_a_cache_made_of_other_files_is_ended_once_no_machine_is_taken(tmp_path) -> None:
+    script = Path(__file__).resolve().parent / "cache-start.sh"
+
+    def end_outdated(port: str, made_of: str) -> str:
+        return subprocess.run(["bash", "-c", f'source "{script}"; end_outdated {port} {made_of} "{tmp_path}"'],  # noqa: S603, S607
+                              capture_output=True, text=True, timeout=60, check=True).stderr
+
+    running, port = _listener("""exec("while True:\\n c, _ = s.accept(); c.recv(1024); """
+                              """c.sendall(b'HTTP/1.0 200 OK\\\\r\\\\n\\\\r\\\\nthese'); c.close()")""")
+    try:
+        assert end_outdated(port, "these") == ""
+        lease = tmp_path / "hirofresh-win11.json"
+        lease.write_text("{}", encoding="utf-8")
+        assert "a run may use it: left as it is" in end_outdated(port, "others")
+        assert running.poll() is None
+        lease.unlink()
+        assert "started again" in end_outdated(port, "others")
+        assert running.wait(timeout=15) is not None
+    finally:
+        running.kill()

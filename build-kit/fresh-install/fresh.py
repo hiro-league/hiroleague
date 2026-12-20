@@ -64,8 +64,9 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
 released (``hiro-work lab release <machine>``), which makes it fresh.
 
 **The package cache** (the default; ``--fresh`` skips it): every file uv downloads (PyPI's packages, its Pythons)
-comes through a cache on Simone (cache-start.sh: proxpi for PyPI, python_mirror.py for the Pythons, kept in
-``~/hiro-fresh/cache``), which downloads each file once and serves it from disk after. uv still picks every version
+comes through a cache on Simone (cache-start.sh: proxpi for PyPI, as pypi_cache.py runs it, python_mirror.py for the
+Pythons, kept in ``~/hiro-fresh/cache``), which downloads each file once and serves it from disk after; a new package
+reaches the machines while it downloads, as it arrives. uv still picks every version
 (a list of versions older than 30 minutes is asked again), so a build that changes one package downloads that one.
 The only difference from a person's machine: uv's machine-wide settings file points at the cache.
 
@@ -450,10 +451,14 @@ def write_text(path: Path, text: str) -> None:
 # --- the bundle ----------------------------------------------------------------------------------------------------
 
 
+# What the cache on Simone is made of
+CACHE_FILES = ("cache-start.sh", "pypi_cache.py", "python_mirror.py")
+
+
 def start_cache() -> None:
     """Start the package cache on Simone when it isn't running (cache-start.sh): PyPI and uv's Pythons."""
     run(["ssh", SIMONE, "mkdir -p hiro-fresh"], timeout=60)
-    run(["scp", "-q", str(HERE / "cache-start.sh"), str(HERE / "python_mirror.py"), f"{SIMONE}:hiro-fresh/"], timeout=120)
+    run(["scp", "-q", *(str(HERE / name) for name in CACHE_FILES), f"{SIMONE}:hiro-fresh/"], timeout=120)
     run(["ssh", SIMONE, "bash hiro-fresh/cache-start.sh"], timeout=600)
 
 
