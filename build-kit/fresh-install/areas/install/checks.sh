@@ -16,24 +16,8 @@ CORE_ACCOUNT=hiro
 CORE_HIRO="$HIRO_HOME/current/bin/hiro"
 export STATE HIRO_HOME CORE_ACCOUNT CORE_HIRO
 
-# signed_in <command...>: the command as this account at its next sign-in, with the groups it has now (the install
-# put it in the hiro group, which reads the core's data; this run's shell signed in before that). sudo to the same
-# account takes its groups afresh. A real person signs in again instead (the install says so).
-signed_in() { sudo -n -E -u "$(id -un)" env PATH="$PATH" "$@"; }
-
-# use_next_sign_in: from here on, `hiro` is the person's own command as at their next sign-in (signed_in), for every
-# step, the ones run through `sh -c` too: a wrapper first on the PATH. REAL_HIRO is the command itself.
-use_next_sign_in() {
-  local bin="$HOME/.lab-signed-in" real
-  real="$(command -v hiro)" || return 1
-  mkdir -p "$bin" || return 1
-  printf '#!/bin/sh\nexec sudo -n -E -u "$(id -un)" env PATH="$PATH" "%s" "$@"\n' "$real" >"$bin/hiro" || return 1
-  chmod +x "$bin/hiro" || return 1
-  REAL_HIRO="$real"
-  PATH="$bin:$PATH"
-  export PATH REAL_HIRO
-  hash -r
-}
+# shellcheck source=../core.sh
+. "$BUNDLE/areas/core.sh"  # signed_in, use_next_sign_in: the person's hiro at their next sign-in
 
 # as_core <hiro arguments...>: the core's own program, as the core's account, through the install's passwordless
 # line: how an administrator works on the stopped core's data (the hiro group only reads it). From / : the person's

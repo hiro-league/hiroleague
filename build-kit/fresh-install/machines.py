@@ -138,7 +138,8 @@ AREAS = {
                "https on and off",
     "tests": "The core's own test suites, as the PC's check runs them, in a test environment of their own",
     "upgrade": "The core upgraded from the last release: a household made on it comes back with its data",
-    "onboarding": "Onboarding as it is today, in the terminal: the owner, an AI key, CodeHiro paired through the core",
+    "onboarding": "A new household's setup as it is today: the install's setup link, the welcome wizard in a headless "
+                  "browser (the owner, a stand-in for Ollama, hi to Hiro), CodeHiro paired through the core",
     "e2e": "Onboarding's household walked in a headless browser: the admin, the owner's sign-in, an app's page, "
            "then the same at https with a recording and a copy",
 }
