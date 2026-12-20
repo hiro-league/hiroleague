@@ -139,13 +139,15 @@ if [ "$PART" = path ]; then
   shared_checks
   if [ -z "$SKIP_WHY" ]; then
     service_pid >"$RESULTS/pid-before-restart"
-    echo install >>"$RESULTS/restart"  # the path ends with a restart of the Mac: fresh.py does it, then the part below
+    # The path ends with a restart of the Mac: fresh.py does it, then the part below, before any other area
+    echo install >>"$RESULTS/restart"
   fi
 else
   # --- after the restart: launchd started the core by itself (RunAtLoad), as a new process, and it serves its name
   sleep 45  # SSH answers before the core has announced its name
   group "After the restart"
-  check "core back after the restart" 120 core_is_back
+  # A fix: with no core back, the log read below had nothing to read and passed
+  check "core back after the restart" 120 core_is_back || { gate "the core didn't come back after the restart"; keep_logs; }
   lan_name_checks " after the restart"
   # From the boot exactly (an ISO time): the first part's problems stay its own step's. kern.boottime reads
   # "{ sec = 1796594169, usec = 812345 } ...": its seconds, never the usec a greedy match finds (1970 read everything)
