@@ -55,6 +55,18 @@ def test_an_owner_sees_hiroleague_first_and_this_app_marked_here(link):
     assert apps[0]["url"] == "http://hiro.local" and apps[1]["online"] is False
 
 
+def test_at_https_the_core_is_asked_for_https_addresses_and_an_app_it_leaves_at_http_stays(link):
+    """The core knows which apps' kits can follow a person to https; a core that doesn't know the question answers
+    http, and those links go on working."""
+    secure_net = {**NET, "url": "https://net.hiro.local"}
+    client = link.client = FakeClient({"apps": [HOME, secure_net], "opens_settings": True})
+    page = SimpleNamespace(scope={"scheme": "https"}, client=None, headers={})
+    apps = asyncio.run(link.apps_for("p1", page))
+    assert client.asked == [(METHOD_SITES_LIST, {"person_id": "p1", "https": True})]
+    assert [a["url"] for a in apps] == ["https://hiro.local", "http://home.hiro.local", "https://net.hiro.local"]
+    assert asyncio.run(link.apps_for("dev", page))[0]["url"] == "https://net.hiro.local"  # itself, where it is open
+
+
 def test_a_role_that_doesnt_open_the_settings_sees_only_the_apps(link):
     apps = _apps(link, FakeClient({"apps": [NET], "opens_settings": False}))
     assert [a["extension"] for a in apps] == ["net"]

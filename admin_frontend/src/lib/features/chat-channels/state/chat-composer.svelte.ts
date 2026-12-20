@@ -1,5 +1,6 @@
 import { errorMessage } from '$kit/api/client';
 import { sendChatMessage } from '$lib/api/chat-channels';
+import { getDeviceSetup } from '$lib/api/https';
 import type { ToastKind } from '$kit/ui/toast.svelte';
 import { pickRecordingMimeType } from '$lib/features/chat-channels/shared/chat-channel-media';
 import {
@@ -7,6 +8,7 @@ import {
   recordingBlobToBase64,
   stopMediaRecorderAndDetach
 } from '$lib/features/chat-channels/shared/chat-channel-recording';
+import { cantRecord, type CantRecord } from '$lib/features/https/https-address';
 import type { ChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
 import type { ChatChannelsUiPrefs } from '$lib/features/chat-channels/state/chat-channels-ui-prefs.svelte';
 
@@ -33,6 +35,8 @@ export function createChatComposer(opts: ChatComposerOptions) {
   let draftMessage = $state('');
   let recordingStartedAt = $state<number | null>(null);
   let composingBusy = $state(false);
+  /** Why the microphone can't be used at this address, shown until the next try or message. */
+  let micRefused = $state<CantRecord | null>(null);
 
   let mediaRecorderObj: MediaRecorder | null = null;
   let recordingChunks: Blob[] = [];
@@ -49,6 +53,7 @@ export function createChatComposer(opts: ChatComposerOptions) {
       return;
     }
     composingBusy = true;
+    micRefused = null;
     try {
       const requestVoiceReply = effectiveRequestVoiceReply();
       const sent = await sendChatMessage(id, {
@@ -80,6 +85,12 @@ export function createChatComposer(opts: ChatComposerOptions) {
   async function beginRecording() {
     const channelId = getSelectedChannelId();
     if (!channelId || recordingStartedAt !== null) return;
+    micRefused = null;
+    // A browser gives no page at plain http the microphone: the address is why, not the browser
+    if (!window.isSecureContext) {
+      micRefused = cantRecord(window.location.origin, await getDeviceSetup().catch(() => null));
+      return;
+    }
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       notify('error', 'Microphone recording is unavailable in this browser.');
       return;
@@ -193,6 +204,9 @@ export function createChatComposer(opts: ChatComposerOptions) {
     discardRecording,
     disposeActiveRecording,
 
+    get micRefused() {
+      return micRefused;
+    },
     get draftMessage(): string {
       return draftMessage;
     },

@@ -88,13 +88,48 @@ def test_signing_in_opens_the_api_and_signing_out_closes_it(client: TestClient) 
     assert client.get("/api/secret").status_code == 401
 
 
-def test_the_cookie_is_secure_behind_https(client: TestClient) -> None:
-    ok = client.post(
-        "/api/auth/sign-in",
-        json={"sign_in": "michel", "password": "correct horse"},
-        headers={"x-forwarded-proto": "https"},
-    )
-    assert "Secure" in ok.headers["set-cookie"]
+MICHEL = {"sign_in": "michel", "password": "correct horse"}
+HTTPS = {"x-forwarded-proto": "https"}  # what the front door adds
+
+
+def _cookies(answer) -> dict[str, str]:
+    """The cookies one answer sets, by name, as the browser is told."""
+    return {c.split("=", 1)[0]: c for c in answer.headers.get_list("set-cookie")}
+
+
+def test_https_signs_in_with_a_cookie_of_its_own(tmp_path: Path, client: TestClient) -> None:
+    """One browser, http then https then http: each way has its own cookie and reads only its own. (A browser refuses an
+    http page a secure cookie's name, so with one name the second http sign-in would never stick.)"""
+    http = _cookies(client.post("/api/auth/sign-in", json=MICHEL))
+    assert list(http) == ["hiro_admin_18083"] and "Secure" not in http["hiro_admin_18083"]
+
+    door = TestClient(client.app, client=("127.0.0.1", 50000))  # behind the front door, on this machine
+    https = _cookies(door.post("/api/auth/sign-in", json=MICHEL, headers=HTTPS))
+    assert list(https) == ["__Host-hiro_admin_18083"]
+    said = https["__Host-hiro_admin_18083"]
+    assert "Secure" in said and "Path=/" in said and "HttpOnly" in said and "Domain" not in said
+
+    at_http = http["hiro_admin_18083"].split(";")[0]
+    at_https = said.split(";")[0]
+
+    def secret(cookie: str, headers: dict) -> int:
+        with TestClient(client.app, client=("127.0.0.1", 50000)) as fresh:
+            return fresh.get("/api/secret", headers={**headers, "cookie": cookie}).status_code
+
+    assert secret(at_https, HTTPS) == 200 and secret(at_http, {}) == 200
+    assert secret(at_http, HTTPS) == 401 and secret(at_https, {}) == 401  # never the other's
+    assert secret(f"{at_http}; {at_https}", {}) == 200  # both in one browser
+
+    # Signing out at https ends that one, dropped the way a browser takes it; http stays signed in
+    out = door.post("/api/auth/sign-out", headers={**HTTPS, "cookie": at_https})
+    dropped = _cookies(out)["__Host-hiro_admin_18083"]
+    assert "Max-Age=0" in dropped and "Secure" in dropped
+    assert secret(at_https, HTTPS) == 401 and secret(at_http, {}) == 200
+
+
+def test_only_this_machine_says_a_request_came_by_https(client: TestClient) -> None:
+    far = TestClient(client.app, client=("192.168.1.50", 50000))
+    assert list(_cookies(far.post("/api/auth/sign-in", json=MICHEL, headers=HTTPS))) == ["hiro_admin_18083"]
 
 
 def test_too_many_wrong_passwords_wait(client: TestClient) -> None:

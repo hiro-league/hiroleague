@@ -266,6 +266,66 @@ def test_hiroleagues_sign_out_passes_through_and_goes_back_only_to_hiroleague(cl
         assert r.headers["location"] == "/", bad
 
 
+# ---- at http and at https (the https design, §8)
+
+HTTPS = {"x-forwarded-proto": "https"}  # what the front door adds
+SECURE_ADMIN = "https://hiro.local"
+
+
+def at_the_front_door(core: FakeCore, person: dict[str, Any], headers: dict[str, str]) -> tuple[str, str]:
+    """Someone signs in through the front door: the one cookie set, as `name=value`, and all that was said of it."""
+    with TestClient(_app(), follow_redirects=False, client=("127.0.0.1", 50000)) as c:
+        r = c.get("/api/auth/hiro", params={"code": code_for(core, person, f"code-{len(headers)}"), "next": "/status"},
+                  headers=headers)
+    assert r.status_code == 303 and r.headers["location"] == "/status"
+    [said] = r.headers.get_list("set-cookie")
+    return said.split(";")[0], said
+
+
+def test_one_browser_signs_in_at_http_then_https_then_http(client, core):
+    """Each way has its own cookie and reads only its own: a browser refuses an http page a secure cookie's name, so
+    with one name the second http sign-in would never stick."""
+    mark = join_family(core, "Mark", "kid")
+    http, _ = at_the_front_door(core, mark, {})
+    https, said = at_the_front_door(core, mark, HTTPS)
+    assert http.startswith("testapp_session=") and https.startswith("__Host-testapp_session=")
+    assert "Secure" in said and "Path=/" in said and "HttpOnly" in said and "Domain" not in said
+
+    def ask(method: str, path: str, cookie: str, headers: dict[str, str]):
+        with TestClient(_app(), follow_redirects=False, client=("127.0.0.1", 50000)) as c:
+            return c.request(method, path, headers={**headers, "cookie": cookie})
+
+    both = f"{http}; {https}"
+    assert ask("GET", "/api/me", both, {}).status_code == ask("GET", "/api/me", both, HTTPS).status_code == 200
+    assert ask("GET", "/api/me", http, HTTPS).status_code == ask("GET", "/api/me", https, {}).status_code == 401
+
+    out = ask("POST", "/api/auth/logout", both, HTTPS)
+    assert out.json() == {"then": f"{SECURE_ADMIN}/api/auth/sign-out?for=test"}
+    dropped = out.headers["set-cookie"]
+    assert dropped.startswith("__Host-testapp_session=") and "Max-Age=0" in dropped and "Secure" in dropped
+    assert ask("GET", "/api/me", both, HTTPS).status_code == 401  # signed out at https
+    again, _ = at_the_front_door(core, mark, {})
+    assert ask("GET", "/api/me", f"{again}; {https}", {}).status_code == 200  # and http signs in as ever
+
+
+def test_the_way_to_the_core_follows_the_page(client, core):
+    with TestClient(_app(), follow_redirects=False, client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/auth/start").headers["location"].startswith(f"{ADMIN}/sign-in?")
+        assert c.get("/api/auth/start", headers=HTTPS).headers["location"].startswith(f"{SECURE_ADMIN}/sign-in?")
+        for headers in ({}, HTTPS):  # the core's sign-out comes back to the core alone, either way
+            for next_ in (f"{ADMIN}/api/auth/sign-out/next?left=e2", f"{SECURE_ADMIN}/sign-in"):
+                r = c.get("/api/auth/signout", params={"next": next_}, headers=headers)
+                assert r.headers["location"] == next_
+            assert c.get("/api/auth/signout", params={"next": "https://home.hiro.local/"},
+                         headers=headers).headers["location"] == "/"
+
+
+def test_the_roles_pages_link_to_the_core_follows_the_page(client, core):
+    cookie, _ = at_the_front_door(core, join_family(core, "Michel", "owner"), HTTPS)
+    with TestClient(_app(), client=("127.0.0.1", 50000)) as c:
+        assert c.get("/api/roles", headers={**HTTPS, "cookie": cookie}).json()["admin_url"] == SECURE_ADMIN
+
+
 # ---- Settings → Users and Roles
 
 

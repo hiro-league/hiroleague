@@ -40,6 +40,9 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # Signing in, and the Apps card: outside the features
     Rule("/api/auth", "public"),
     Rule("/api/apps", "signed_in"),
+    # Https on the house names: the owner's; a device not set up yet has nobody signed in on it (routes/https.py)
+    Rule("/api/set-up-device", "public"),
+    Rule("/api/https", "owner"),
     # The shell, on every page
     R("/api/config", *ADMIN, methods=GET),
     R("/api/runtime/status", *ADMIN),

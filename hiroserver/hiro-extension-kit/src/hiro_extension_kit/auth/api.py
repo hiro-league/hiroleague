@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
+from hiro_channel_sdk.addresses import same_way
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
@@ -80,7 +81,7 @@ async def caller(request: Request) -> Caller:
     if other is not None and (c := other.caller(request.headers)) is not None:
         named = c
         return await run_db(lambda s: dataclasses.replace(named, user_id=other.person_of(s, named.other_id)))
-    token = request.cookies.get(sessions.COOKIE, "")
+    token = sessions.token_of(request)
     if token:
         user, proof = await run_db(_signed_in_user, token)
         if user:
@@ -201,10 +202,10 @@ def _failed_sign_in(message: str) -> RedirectResponse:
 
 
 @router.get("/auth/start")
-async def sign_in(next: str = "/") -> RedirectResponse:
+async def sign_in(request: Request, next: str = "/") -> RedirectResponse:
     """A signed-out browser goes to HiroLeague's sign-in page, which sends it back to /api/auth/hiro with a one-time
     code."""
-    url = sign_in_url(link, next)
+    url = sign_in_url(link, next, request)
     if url is None:
         other = ext().other_way
         ask = f"{other.elsewhere}ask the owner" if other and other.elsewhere else "Ask the owner"
@@ -236,7 +237,7 @@ async def signed_in_at_hiroleague(request: Request, code: str = "", next: str = 
     token = await run_db(_start_session, c, str(who.get("token") or "") or None)
     log.info("Users: %s signed in through HiroLeague (%s)", c.name, c.device)
     r = RedirectResponse(local_path(next), 303)
-    r.set_cookie(sessions.COOKIE, token, max_age=sessions.SESSION_DAYS * 86400, httponly=True, samesite="lax", path="/")
+    sessions.keep(request, r, token)
     return r
 
 
@@ -246,7 +247,7 @@ class SignedOut(BaseModel):
 
 async def _end_this_session(request: Request) -> None:
     """The app's session in this browser ends, and the person's proof the core gave it with it."""
-    token = request.cookies.get(sessions.COOKIE, "")
+    token = sessions.token_of(request)
     proof = await run_db(lambda s: sessions.end(s, token))
     await one_sign_in.end(link, proof)
 
@@ -256,8 +257,8 @@ async def sign_out(request: Request) -> Response:
     """Sign out, of HiroLeague too. The app's session ends here; the page then goes to HiroLeague's sign-out, which ends
     that one and shows its sign-in page, back to the app after the next sign-in."""
     await _end_this_session(request)
-    r = Response(SignedOut(then=sign_out_url(link)).model_dump_json(), media_type="application/json")
-    r.delete_cookie(sessions.COOKIE, path="/")
+    r = Response(SignedOut(then=sign_out_url(link, request)).model_dump_json(), media_type="application/json")
+    sessions.drop(request, r)
     return r
 
 
@@ -267,7 +268,7 @@ async def signed_out_by_hiroleague(request: Request, next: str = "/") -> Redirec
     ends, then on to `next`, only ever back to HiroLeague's own address (anything else: the app's first page)."""
     await _end_this_session(request)
     r = RedirectResponse(after_core_sign_out(link, next), 303)
-    r.delete_cookie(sessions.COOKIE, path="/")
+    sessions.drop(request, r)
     return r
 
 
@@ -410,7 +411,7 @@ class RolesOut(BaseModel):
     admin_url: str = ""  # the core's admin ("" while unknown): its People → Roles is where roles change
 
 
-def roles_out(session: Session) -> RolesOut:
+def roles_out(session: Session, request: Request) -> RolesOut:
     users = session.exec(select(AppUser).order_by(col(AppUser.name))).all()
     roles = session.exec(select(Role).order_by(col(Role.built_in).desc(), col(Role.created_at))).all()
     return RolesOut(
@@ -418,11 +419,11 @@ def roles_out(session: Session) -> RolesOut:
                                        "access": levels({r.id: r.rights}),
                                        "users": [u.name for u in users if r.id in u.role_ids]}) for r in roles],
         features=[FeatureOut.model_validate(f.model_dump()) for f in ext().features],
-        admin_url=link.admin_url(),
+        admin_url=same_way(link.admin_url(), request),
     )
 
 
 @router.get("/roles")
-def list_roles(_c: Caller = Depends(owner), session: Session = Depends(get_session)) -> RolesOut:
+def list_roles(request: Request, _c: Caller = Depends(owner), session: Session = Depends(get_session)) -> RolesOut:
     """Settings → Roles (read-only): the roles and what each may do in the app, as HiroLeague grants them."""
-    return roles_out(session)
+    return roles_out(session, request)

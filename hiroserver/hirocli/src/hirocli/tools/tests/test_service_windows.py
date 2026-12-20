@@ -64,7 +64,7 @@ def elevated(monkeypatch, windows):
         calls.append(("front_door", home, core_python))
         return door.FrontDoorSetup(admin=door.socket_admin(home), program=str(home / "caddy" / "caddy.exe"),
                                    service="hiro-caddy", account=r"NT SERVICE\hiro-caddy",
-                                   firewall=[door.RULE_CADDY, door.RULE_NAMES])
+                                   firewall=[door.RULE_CADDY, door.RULE_HTTPS, door.RULE_NAMES])
 
     monkeypatch.setattr(door, "install_windows", fake_door)
     monkeypatch.setattr(
@@ -193,6 +193,7 @@ def test_install_registers_then_locks_the_data_then_starts(elevated) -> None:
     # The front door's firewall rule for names follows the release's own Python; the core is given its address.
     assert elevated[6] == ("front_door", HOME, HOME / "python" / "cpython-3.12" / "python.exe")
     assert elevated[7][1].environment["HIRO_FRONT_DOOR"] == f"unix/{(HOME / 'caddy' / 'run' / 'admin.sock').as_posix()}"
+    assert elevated[7][1].environment["HIRO_FRONT_DOOR_HTTPS"] == "1"  # the rule for 443 is there: https may turn on
     # Its WinSW goes through the machine's downloads folder, where each app's service then finds it
     assert elevated[7][3] == HOME / "cache" / "downloads"
     # The account exists only once registered, so it is given the program and the data after, and it starts last.
@@ -203,7 +204,7 @@ def test_install_registers_then_locks_the_data_then_starts(elevated) -> None:
     # Its channels' programs go in the home, which it may change: never its account's own profile (Nov 27, 2026)
     assert elevated[11] == ("lock_data", HOME / "channels", "hiro", "M")
     assert elevated[13] == ("lock_secrets", HOME / "hiro.env")
-    assert result.front_door == "hiro-caddy" and result.firewall == [door.RULE_CADDY, door.RULE_NAMES]
+    assert result.front_door == "hiro-caddy" and result.firewall == [door.RULE_CADDY, door.RULE_HTTPS, door.RULE_NAMES]
     assert result.manager == "winsw"
     assert result.user == r"NT SERVICE\hiro"
     assert result.data_dir == str(HOME / "data")

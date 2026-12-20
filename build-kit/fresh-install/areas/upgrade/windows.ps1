@@ -56,6 +56,7 @@ if (-not (Invoke-Step "upgrade to $commit" ok '' 3600 "uv tool install --upgrade
 Invoke-Step "the commit's core is the one on the PATH" ok '' 60 'hiro people --help' | Out-Null  # the release has no people
 if (-not (Invoke-Step 'start after the upgrade' ok '' 300 'hiro start')) { Skip-Rest "the core didn't start after the upgrade" }
 Invoke-Step 'the household is back with its data' ok '' 120 "$script:Py $household same `"$before`"" | Out-Null
+Invoke-Step 'still http alone: https is off' ok 'There is no certificate' 120 'hiro https status' | Out-Null
 Invoke-Step 'the family list is there (new on this core)' ok '' 120 'hiro people list' | Out-Null
 if (-not $script:SkipWhy) { Start-Sleep -Seconds 60 }  # a server that fails after its start ends in this time
 Invoke-Step 'the server still runs after 60 s' ok 'Server running +yes' 60 'hiro status' | Out-Null

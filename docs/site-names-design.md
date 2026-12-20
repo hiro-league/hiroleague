@@ -74,11 +74,17 @@ A name nobody serves gets a page saying no app answers to it, with a link to the
   it ends (no sudo); Windows and Mac announce from inside the core with python-zeroconf, on that address only. The
   machine's address is never announced.
 - **The front door** (`runtime/front_door.py`, `domain/front_door.py`): the core loads Caddy's **whole
-  configuration** through its admin API (`POST /load`, a Caddyfile) at start and on every change: no file written, no
+  configuration** through its admin API (`POST /load`, Caddy's own JSON) at start and on every change: no file written, no
   reload command. Every load carries the same admin block (a load without one moves Caddy's API to its default
-  `localhost:2019`), `auto_https off`, one block per proxied name (live updates, SSE, passed through) and the page for
+  `localhost:2019`), Caddy's automatic https off, one route per proxied name (live updates, SSE, passed through) and the page for
   any other name. A configuration Caddy refuses leaves it serving what it had; the core says why once and tries again
   every 30 s until Caddy takes one (the cut-over on Simone relies on it).
+- **Https** (`domain/https_certificates.py`; design: the Claude Doc "Https for the house names"), the owner's switch:
+  a second port, 443, with the same routes and each proxied name's certificate, handed over inside the configuration.
+  Off with the certificate kept, every https name sends on to http (307); removed, nothing listens there. A
+  configuration with https that Caddy refuses is loaded again with http alone, so http never waits on https, and the
+  core tries https again every 3 minutes. The certificates and their keys are in `<workspace>/https/`, never copied to an
+  environment (`data.toml`).
 - **Which core drives it:** only a core whose service was given the front door's address (`HIRO_FRONT_DOOR`, set by
   `hiro service install` for the machine's default service). A dev core, an environment's core and a named
   workspace's service never touch any Caddy.
@@ -92,14 +98,15 @@ release pinned in `caddy_release.py` (fetched, its SHA-256 checked), kept in the
 started with `caddy run --resume --config initial.json`: the admin API alone until the core's first load, then its own
 autosave (`XDG_CONFIG_HOME`), so it serves its last configuration with or without the core.
 
-| System | Account | Admin API | Port 80 | Firewall |
+| System | Account | Admin API | Ports 80 and 443 | Firewall |
 |---|---|---|---|---|
 | Linux | `hiro-caddy` (`hiro-caddy.service`) | `/run/hiro-caddy/admin.sock`, mode 0660; the core's account joins the `hiro-caddy` group | `CAP_NET_BIND_SERVICE` in Caddy's unit only | none added |
-| Windows | `NT SERVICE\hiro-caddy`, under WinSW | a unix socket in the Hiro home, `caddy\run\admin.sock`, whose folder only Caddy's account and the core's (`NT SERVICE\hiro`) open, beside SYSTEM and the administrators; the core connects through Winsock (`runtime/unix_socket.py`: Python has no `AF_UNIX` on Windows) | needs no right | TCP 80 for caddy.exe, UDP 5353 for the core's Python |
+| Windows | `NT SERVICE\hiro-caddy`, under WinSW | a unix socket in the Hiro home, `caddy\run\admin.sock`, whose folder only Caddy's account and the core's (`NT SERVICE\hiro`) open, beside SYSTEM and the administrators; the core connects through Winsock (`runtime/unix_socket.py`: Python has no `AF_UNIX` on Windows) | needs no right | TCP 80 and TCP 443 for caddy.exe, UDP 5353 for the core's Python |
 | Mac (untried) | the core's account (`com.hiroleague.caddy`) | an owner-only socket in the Hiro home | needs no root since Mojave | none added |
 
-`hiro service uninstall` of the default service removes Caddy's service, its account (Linux) and the firewall rules;
-its folder stays.
+`hiro service uninstall` of the default service removes Caddy's service, its account (Linux), the firewall rules and
+the configuration Caddy saved (with https, it holds each name's key); its folder stays. The devices go on trusting
+Hiro's certificate until a person removes it from each: the command says so.
 
 ## Simone
 

@@ -73,8 +73,9 @@
   {/if}
 {/snippet}
 
-{#if activePath === 'face-bare'}
-  <!-- Hiro Row 1 - Body, phase 8: the face alone for the WhatsApp recorder, with no shell around it -->
+{#if activePath === 'face-bare' || activePath === 'set-up-device'}
+  <!-- No shell around them: the face alone for the WhatsApp recorder (Hiro Row 1 - Body, phase 8), and Set up this
+       device, which a phone opens before anyone signed in on it -->
   {@render children?.()}
 {:else}
 <AppShell {mainClass} version={coreVersion.data ?? null}>

@@ -1,16 +1,14 @@
-"""The areas' helpers, which run inside a throwaway machine: typing a password at a terminal (typed.py), the admin
-asked as its page asks it (admin.py), the household read before and after an upgrade (household.py), the browser's
-walk called step by step (browser.py: its calls and what it prints; the walk itself runs only in a machine, where
-Playwright is), what the install area reads of an install (install/state.py). On this computer only: the admin and the
-core's control port are fakes on 127.0.0.1, the questions a small Python program."""
+"""The areas' helpers, which run inside a throwaway machine: the stand-in for Ollama (ai_server.py, asked by the core's
+own code), the household read before and after an upgrade (household.py), the browser's walk called step by step
+(browser.py: its calls and what it prints; the walk itself runs only in a machine, where Playwright is), what the
+install area reads of an install (install/state.py) and https asked as a device asks it (install/https.py, against the
+core's own certificates). On this computer only: the core's control port is a fake on 127.0.0.1."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import struct
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +18,6 @@ from typing import ClassVar
 import pytest
 
 AREAS = Path(__file__).resolve().parent / "areas"
-TYPED = AREAS / "onboarding" / "typed.py"
 
 
 def _load(path: Path):
@@ -31,120 +28,11 @@ def _load(path: Path):
     return module
 
 
-admin = _load(AREAS / "onboarding" / "admin.py")
+ai_server = _load(AREAS / "onboarding" / "ai_server.py")
 household = _load(AREAS / "upgrade" / "household.py")
 browser = _load(AREAS / "e2e" / "browser.py")  # Playwright is imported only by a walk: none here
+https = _load(AREAS / "install" / "https.py")
 state = _load(AREAS / "install" / "state.py")  # the core is imported only to find its workspace: none here
-
-# Asks for a password twice, hidden, as `hiro people owner` does (getpass: a terminal only)
-ASKS = """
-import getpass, sys
-if not sys.stdin.isatty():
-    print("not a terminal"); sys.exit(4)
-a = getpass.getpass("Password (at least 8 characters): ")
-b = getpass.getpass("Repeat for confirmation: ")
-print("same" if a == b == "lab-test-pass" else "different")
-sys.exit(0 if a == b == "lab-test-pass" else 3)
-"""
-
-
-def _typed(*args: str, password: str | None = "lab-test-pass") -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if k != "LAB_PASSWORD"}
-    if password is not None:
-        env["LAB_PASSWORD"] = password
-    return subprocess.run([sys.executable, str(TYPED), *args], capture_output=True, text=True, env=env, timeout=120,
-                          check=False)
-
-
-def test_typed_answers_each_hidden_question_at_a_terminal_and_never_prints_the_answer(tmp_path) -> None:
-    asks = tmp_path / "asks.py"  # a file: Windows' cmd carries no line break in a command line
-    asks.write_text(ASKS, encoding="utf-8")
-    done = _typed("--answer", "Password", "LAB_PASSWORD", "--answer", "Repeat", "LAB_PASSWORD", "--",
-                  sys.executable, str(asks))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "same" in done.stdout and "answered 'Repeat'" in done.stdout
-    assert "lab-test-pass" not in done.stdout + done.stderr
-
-
-def test_typed_says_which_question_never_came() -> None:
-    done = _typed("--answer", "Password", "LAB_PASSWORD", "--", sys.executable, "-c", "print('no question')")
-    assert done.returncode == 1 and "'Password' was never asked" in done.stdout
-
-
-def test_typed_takes_an_answer_only_from_a_variable_that_is_set() -> None:
-    done = _typed("--answer", "Password", "LAB_PASSWORD", "--", sys.executable, "-c", "pass", password=None)
-    assert done.returncode != 0 and "LAB_PASSWORD isn't set" in done.stderr
-
-
-class _FakeAdmin(BaseHTTPRequestHandler):
-    """The admin behind the front door: the sign-in, who is signed in, Providers' Scan environment."""
-
-    password = "lab-test-pass"
-    seen: list[tuple[str, str, str]] = []
-    anyone_signs_in = True
-
-    def _answer(self, status: int, body: dict, cookie: str = "") -> None:
-        data = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        if cookie:
-            self.send_header("Set-Cookie", f"{cookie}; HttpOnly; Path=/")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self) -> None:  # noqa: N802 (http.server's name)
-        self.seen.append(("GET", self.path, self.headers.get("Host", "")))
-        signed = self.headers.get("Cookie") == "hiro_admin_1=token"
-        self._answer(200, {"signed_in": signed, "owner": signed, "anyone_signs_in": self.anyone_signs_in})
-
-    def do_POST(self) -> None:  # noqa: N802
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
-        self.seen.append(("POST", self.path, self.headers.get("Host", "")))
-        if self.path == "/api/auth/sign-in":
-            if body == {"sign_in": "owner", "password": self.password}:
-                self._answer(200, {"person": {"name": "Lab Owner"}}, cookie="hiro_admin_1=token")
-            else:
-                self._answer(401, {"detail": "Wrong name or password."})
-        elif self.path == "/api/providers/scan-env" and self.headers.get("Cookie") == "hiro_admin_1=token":
-            self._answer(200, {"data": 1})
-        else:
-            self._answer(401, {"detail": "Sign in to the admin first."})
-
-    def log_message(self, *_args) -> None:
-        return
-
-
-@pytest.fixture
-def front_door(monkeypatch):
-    _FakeAdmin.seen = []
-    _FakeAdmin.anyone_signs_in = True
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeAdmin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    monkeypatch.setattr(admin, "FRONT_DOOR", ("127.0.0.1", server.server_address[1]))
-    monkeypatch.setenv("LAB_PASSWORD", "lab-test-pass")
-    yield _FakeAdmin
-    server.shutdown()
-    server.server_close()
-
-
-def test_the_owner_signs_in_at_the_core_s_name_then_presses_scan_environment(front_door, capsys) -> None:
-    assert admin.main(["hirofresh", "scan-env", "owner"]) == 0
-    assert front_door.seen == [("POST", "/api/auth/sign-in", "hirofresh.local"),
-                               ("POST", "/api/providers/scan-env", "hirofresh.local")]
-    said = capsys.readouterr().out
-    assert "lab-test-pass" not in said and "token" not in said  # neither the password nor the session
-
-
-def test_a_wrong_password_fails_the_sign_in(front_door, monkeypatch) -> None:
-    monkeypatch.setenv("LAB_PASSWORD", "wrong-one")
-    with pytest.raises(SystemExit, match="couldn't sign in"):
-        admin.main(["hirofresh", "sign-in", "owner"])
-    assert admin.main(["hirofresh", "nobody"]) == 1  # someone signs in already
-    front_door.anyone_signs_in = False
-    assert admin.main(["hirofresh", "nobody"]) == 0
-
 
 # What the core's commands print, as rich's tables with the run's 160 columns
 SHOW = """             Workspace: default
@@ -193,7 +81,9 @@ def test_a_walk_is_called_with_its_step_and_only_the_argument_that_step_takes() 
     assert browser.parse(["hirofresh-mac15", "opens"]) == ("hirofresh-mac15", "opens", "")
     assert browser.parse(["hirofresh-mac15", "sign-in", "owner"]) == ("hirofresh-mac15", "sign-in", "owner")
     assert browser.parse(["hirofresh-mac15", "app", "CodeHiro"]) == ("hirofresh-mac15", "app", "CodeHiro")
-    for wrong in (["core"], ["core", "nowhere"], ["core", "sign-in"], ["core", "opens", "extra"],
+    assert browser.parse(["hirofresh-mac15", "owner", "Owner"]) == ("hirofresh-mac15", "owner", "Owner")
+    assert browser.parse(["hirofresh-mac15", "ai"]) == ("hirofresh-mac15", "ai", "")
+    for wrong in (["core"], ["core", "nowhere"], ["core", "owner"], ["core", "nobody", "extra"], ["core", "sign-in"], ["core", "opens", "extra"],
                   ["core", "app", "CodeHiro", "extra"]):
         with pytest.raises(SystemExit) as e:
             browser.parse(wrong)
@@ -216,10 +106,74 @@ def test_a_server_error_fails_the_step_and_a_refused_request_is_only_said() -> N
     assert seen.fatal[-1] == "uncaught: TypeError"
 
 
-def test_a_step_after_the_sign_in_needs_its_session(monkeypatch, tmp_path, capsys) -> None:
+@pytest.mark.parametrize("step", ["ai", "providers"])
+def test_a_step_after_the_sign_in_needs_its_session(step, monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setenv("E2E_STATE", str(tmp_path / "session.json"))
-    assert browser.main(["hirofresh", "providers"]) == 1
+    assert browser.main(["hirofresh", step]) == 1
     assert "the sign-in step comes first" in capsys.readouterr().out
+
+
+def test_every_step_of_the_walk_can_be_called() -> None:
+    assert set(browser.WALK) == set(browser.STEPS)
+    assert set(browser.NEEDS_ARG) | set(browser.NO_SESSION) | set(browser.SIGNS_IN) <= set(browser.STEPS)
+
+
+# The stand-in for Ollama (areas/onboarding/ai_server.py), asked by what asks it in the core
+
+
+@pytest.fixture
+def ollama():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ai_server.Ollama)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_core_finds_the_stand_in_s_models_the_catalog_recommends(ollama) -> None:
+    from hirocli.domain.discovered_models import probe_local_models
+    from hirocli.domain.model_catalog import get_model_catalog
+
+    picks = get_model_catalog().suggested_defaults("ollama")
+    assert picks["chat"] == f"ollama:{ai_server.CHAT_MODEL}"
+    assert f"{picks['embedding']}:latest" == f"ollama:{ai_server.MEMORY_MODEL}"
+    assert [m.id for m in probe_local_models("ollama", ollama)] == [picks["chat"]]  # chat models only
+
+
+def test_a_chat_gets_its_line_and_a_form_the_least_that_fits_it(ollama, capsys) -> None:
+    from langchain_ollama import ChatOllama
+    from pydantic import BaseModel
+
+    class Found(BaseModel):
+        why: str
+        sure: bool
+        parts: list[str]
+        day: str | None
+        left: int = 3
+
+    model = ChatOllama(model=ai_server.CHAT_MODEL, base_url=ollama)
+    assert model.invoke("the person's words").content == ai_server.REPLY
+    assert "".join(str(c.content) for c in model.stream("Hi")) == ai_server.REPLY
+    assert model.with_structured_output(Found).invoke("Hi") == Found(why="", sure=False, parts=[], day=None)
+    said = capsys.readouterr().out
+    assert "POST /api/chat gemma4:e4b in a form" in said and "the person's words" not in said
+
+
+def test_the_least_that_fits_a_schema_follows_its_references_and_choices() -> None:
+    schema = {"$defs": {"Kind": {"enum": ["plain", "other"]}, "Item": {"type": "object", "required": ["kind"],
+                                                                      "properties": {"kind": {"$ref": "#/$defs/Kind"}}}},
+              "type": "object", "required": ["items", "best", "n"],
+              "properties": {"items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Item"}},
+                             "best": {"anyOf": [{"$ref": "#/$defs/Item"}, {"type": "string"}]},
+                             "n": {"type": "integer", "minimum": 1}, "left_out": {"type": "string"}}}
+    assert ai_server.least(schema) == {"items": [{"kind": "plain"}], "best": {"kind": "plain"}, "n": 1}
+
+
+def test_memory_gets_a_vector_for_each_text(ollama) -> None:
+    from langchain_ollama import OllamaEmbeddings
+
+    found = OllamaEmbeddings(model="nomic-embed-text", base_url=ollama).embed_documents(["one", "two"])
+    assert [len(v) for v in found] == [768, 768]
 
 
 # --- install/state.py: what the install area reads of an install ----------------------------------------------------
@@ -369,3 +323,101 @@ def test_an_acl_gives_the_core_rwx_only_with_a_mask_that_lets_it() -> None:
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, core), group, (mask, 5, 0xFFFFFFFF), other), core)
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 5, core), group, (mask, 7, 0xFFFFFFFF), other), core)
     assert not state.acl_gives(_acl(owner, (state.ACL_USER, 7, 1001), group, (mask, 7, 0xFFFFFFFF), other), core)
+
+
+# --- https, as a device set up for it asks (install/https.py) --------------------------------------------------------
+
+
+class _FakeSite(BaseHTTPRequestHandler):
+    """A house name by http, with the file a device downloads, and by https."""
+
+    certificate: ClassVar[bytes | None] = None
+    https_off: ClassVar[bool] = False
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server's name)
+        status, body, headers = 200, b"the page", {}
+        if self.path == https.DEVICE_FILE:
+            status, body = (200, self.certificate) if self.certificate else (404, b"{}")
+        elif self.server.server_address[1] == https.HTTPS_PORT and self.https_off:
+            status, body, headers = 307, b"", {"Location": f"http://{self.headers['Host']}{self.path}"}
+        self.send_response(status)
+        for name, value in {"Content-Length": str(len(body)), **headers}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args) -> None:
+        return
+
+
+@pytest.fixture
+def house(monkeypatch, tmp_path):
+    """lab-core.local at http and https on this computer, with a certificate the core's own maker signed."""
+    import ssl
+
+    from hirocli.domain.https_certificates import HttpsCertificates
+
+    made = HttpsCertificates(tmp_path / "ws")
+    made.make("lab-core.local")
+    pair = made.for_names(["lab-core.local"])[0]
+    shown = tmp_path / "shown.pem"
+    shown.write_text(pair.certificate + pair.key, encoding="ascii")
+    monkeypatch.setattr(_FakeSite, "certificate", made.device_file())
+    monkeypatch.setattr(_FakeSite, "https_off", False)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(shown)
+    plain, secure = (ThreadingHTTPServer(("127.0.0.1", 0), _FakeSite) for _ in range(2))
+    secure.socket = context.wrap_socket(secure.socket, server_side=True)
+    for server in (plain, secure):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(https, "HTTP_PORT", plain.server_address[1])
+    monkeypatch.setattr(https, "HTTPS_PORT", secure.server_address[1])
+    yield _FakeSite
+    for server in (plain, secure):
+        server.shutdown()
+        server.server_close()
+
+
+def test_https_is_checked_with_hiro_s_certificate_alone(house, tmp_path, monkeypatch, capsys) -> None:
+    from hirocli.domain.https_certificates import HttpsCertificates
+
+    assert https.main(["lab-core", "serves"]) == 0
+    assert https.main(["lab-core", "closed"]) == 1  # it still answers
+    assert https.main(["other-core", "serves"]) == 1  # its certificate is for another name
+    other = HttpsCertificates(tmp_path / "other")
+    other.make("lab-core.local")
+    monkeypatch.setattr(house, "certificate", other.device_file())
+    assert https.main(["lab-core", "serves"]) == 1  # another Hiro's certificate: not trusted
+    assert "CERTIFICATE_VERIFY_FAILED" in capsys.readouterr().out
+
+
+def test_an_https_link_goes_on_to_http_only_while_it_is_off(house, tmp_path, monkeypatch) -> None:
+    kept = str(tmp_path / "kept.crt")
+    assert https.main(["lab-core", "file", kept]) == 0
+    assert https.main(["lab-core", "goes-on", kept]) == 1
+    monkeypatch.setattr(house, "https_off", True)
+    assert https.main(["lab-core", "serves"]) == 1
+    monkeypatch.setattr(house, "certificate", None)  # off, the core gives no file
+    assert https.main(["lab-core", "goes-on", kept]) == 0
+
+
+def test_the_certificate_a_device_took_is_compared_with_todays(house, tmp_path, monkeypatch) -> None:
+    kept = tmp_path / "kept.crt"
+    assert https.main(["lab-core", "file", str(kept)]) == 0
+    assert https.main(["lab-core", "same", str(kept)]) == 0
+    monkeypatch.setattr(house, "certificate", b"another")
+    assert https.main(["lab-core", "same", str(kept)]) == 1
+
+
+def test_https_removed_is_a_closed_port_and_no_file(house, monkeypatch) -> None:
+    import socket
+
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    monkeypatch.setattr(https, "HTTPS_PORT", port)
+    assert https.main(["lab-core", "closed"]) == 1  # there is still a file to download
+    monkeypatch.setattr(house, "certificate", None)
+    assert https.main(["lab-core", "closed"]) == 0
+    assert https.main(["lab-core", "serves"]) == 1
+    assert https.main(["lab-core", "what"]) == 2

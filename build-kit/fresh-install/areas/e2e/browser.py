@@ -1,17 +1,26 @@
-"""The admin walked in a headless browser, as a person walks it once onboarding is done: one step per call, so each
-is a step of the lab's own (steps.sh, steps.ps1), with its name, its time limit and its log.
+"""The admin walked in a headless browser, as a person walks it: first its setup (the onboarding area), then the
+admin of a household that is set up (the e2e area). One step per call, so each is a step of the lab's own (steps.sh,
+steps.ps1), with its name, its time limit and its log.
 
+    python browser.py <core name> nobody            on a new core the admin says nobody can sign in yet
+    python browser.py <core name> owner <name>      the setup link's wizard: About you makes <name> the owner
+    python browser.py <core name> ai                the wizard goes on where it stands: Ollama added and tested, its
+                                                    models saved, hi said and answered, then the dashboard
     python browser.py <core name> opens             the admin at http://<core>.local shows its sign-in form
     python browser.py <core name> sign-in <name>    the owner signs in through that form, and the dashboard shows
-    python browser.py <core name> providers         Providers: Scan environment pressed, the AI key's provider online
+    python browser.py <core name> providers         Providers shows the AI provider kept in setup, online
     python browser.py <core name> app <title>       the dashboard's Apps tile opens the app's page in a new tab,
                                                     signed in through HiroLeague's one sign-in
+    python browser.py <core name> secure            at https: no warning, a recording and a copy; by http, neither
 
 - **The session** is kept between calls in the file E2E_STATE, outside the run's results (it holds the sign-in):
-  ``sign-in`` writes it, the steps after it read it.
-- **The password** is read from LAB_PASSWORD, never a command's argument, and never printed.
+  ``owner`` and ``sign-in`` write it, the steps after them read it.
+- **The password** is read from LAB_PASSWORD and the setup link from SETUP_LINK, never a command's argument, and
+  neither is printed.
 - **Names:** every ``*.local`` is this machine (Chromium's host rules), where the core's front door answers on port
-  80, as a person's network answers for it (the onboarding area asks it the same way: curl's ``--resolve``).
+  80 and, with https on, 443, as a person's network answers for it (the onboarding area asks it the same way: curl's
+  ``--resolve``). The browser trusts Hiro's certificate only because the area put it in the machine's own store, as a
+  person does on Set up this device: no error is ever ignored here.
   E2E_ADMIN, when set, is the admin's address instead (a walk tried on the PC against an environment's own servers).
 - **What it prints:** each page's addresses (without their query: a sign-in's one-time code rides there), its
   uncaught errors and its failed requests. A step fails on an uncaught error or a server error (5xx) too, not only
@@ -31,12 +40,33 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 STEP_MS = 30_000  # what a page may take to show what a person waits for
+HELLO_MS = 75_000  # Hiro's first answer: the page itself waits 60 s
 APP_MS = 90_000  # an app's page: its own start, then the round trip through HiroLeague's sign-in and back
 SHOWN_CHARS = 3000  # of a page's text, on a failure
 SAID_LINES = 6  # of a failure's own words (Playwright's go on with the whole page's outline)
 HOST_RULES = "--host-resolver-rules=MAP *.local 127.0.0.1"  # every <name>.local is this machine's front door
-STEPS = ("opens", "sign-in", "providers", "app")
-NEEDS_ARG = ("sign-in", "app")
+STEPS = ("nobody", "owner", "ai", "opens", "sign-in", "providers", "app", "secure")
+NEEDS_ARG = ("owner", "sign-in", "app")
+NO_SESSION = ("nobody", "owner", "opens", "sign-in", "secure")  # the steps that start signed out
+SIGNS_IN = ("owner", "sign-in")  # the steps that end signed in: their session is kept
+AI_PROVIDER = ("ollama", "Ollama (local)")  # the one the stand-in answers for (areas/onboarding/ai_server.py)
+# A microphone that beeps, and its question answered yes: a machine has none
+MICROPHONE = ("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream")
+# Half a second recorded, then a line copied and read back, with the calls the chat page uses
+RECORD_AND_COPY = """async () => {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const recorder = new MediaRecorder(stream);
+  const parts = [];
+  recorder.ondataavailable = (e) => parts.push(e.data);
+  const stopped = new Promise((done) => { recorder.onstop = done; });
+  recorder.start();
+  await new Promise((done) => setTimeout(done, 500));
+  recorder.stop();
+  await stopped;
+  stream.getTracks().forEach((t) => t.stop());
+  await navigator.clipboard.writeText('copied at https');
+  return { bytes: new Blob(parts).size, copied: await navigator.clipboard.readText() };
+}"""
 
 
 def plain(url: str) -> str:
@@ -94,6 +124,63 @@ def admin(core: str, path: str = "") -> str:
     return (os.environ.get("E2E_ADMIN", "").rstrip("/") or f"http://{core}.local") + f"/{path}"
 
 
+def from_env(variable: str) -> str:
+    value = os.environ.get(variable, "")
+    if not value:
+        raise SystemExit(f"{variable} isn't set")
+    return value
+
+
+def nobody(page, core: str, _: str) -> None:
+    from playwright.sync_api import expect
+
+    page.goto(admin(core))
+    expect(page.get_by_text("Nobody can sign in yet.")).to_be_visible()
+    expect(page.get_by_text("hiro setup link")).to_be_visible()  # the way to a new link
+    expect(page.get_by_label("Password", exact=True)).to_have_count(0)
+    print(f"{page.title()!r}: nobody can sign in yet, and it says how to get the setup link")
+
+
+def owner(page, _: str, name: str) -> None:
+    """About you, from the setup link. The person's sign-in name is made from their name: the page shows it."""
+    from playwright.sync_api import expect
+
+    password = from_env("LAB_PASSWORD")
+    page.goto(from_env("SETUP_LINK"))
+    page.get_by_role("textbox", name="What Hiro calls you").fill(name)
+    expect(page.get_by_text(f"This is also your sign-in name: {name.lower()}")).to_be_visible()
+    page.get_by_label("Password", exact=True).fill(password)
+    page.get_by_label("Password again", exact=True).fill(password)
+    page.get_by_role("button", name="Continue").click()
+    expect(page.get_by_role("button", name="Add provider")).to_be_visible()
+    print(f"{name} is the owner, signed in: the wizard goes on to the AI providers")
+
+
+def ai(page, core: str, _: str) -> None:
+    from playwright.sync_api import expect
+
+    page.goto(admin(core))  # the admin opens on the wizard while setup has a needed item left
+    page.get_by_role("button", name="Add provider").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Provider", exact=True).click()
+    page.get_by_role("option", name=AI_PROVIDER[1]).click()
+    dialog.get_by_role("button", name="Test connection").click()
+    online = dialog.get_by_text("Online")
+    expect(online).to_be_visible()
+    print(f"{AI_PROVIDER[1]}: {' '.join(online.inner_text().split())}")
+    dialog.get_by_role("button", name="Save").click()
+    page.get_by_role("button", name="Continue").click()
+    save = page.get_by_role("button", name="Save and continue")
+    expect(save).to_be_enabled()
+    save.click()
+    page.get_by_role("button", name="Send").click()  # the message the page offers
+    dashboard = page.get_by_role("link", name="Go to the dashboard", exact=True)  # shown with Hiro's answer alone
+    expect(dashboard).to_be_visible(timeout=HELLO_MS)
+    dashboard.click()
+    expect(page.get_by_role("heading", name="Dashboard", exact=True)).to_be_visible()
+    print("the models are saved, Hiro answered, and the dashboard shows")
+
+
 def opens(page, core: str, _: str) -> None:
     from playwright.sync_api import expect
 
@@ -107,9 +194,7 @@ def opens(page, core: str, _: str) -> None:
 def sign_in(page, core: str, name: str) -> None:
     from playwright.sync_api import expect
 
-    password = os.environ.get("LAB_PASSWORD", "")
-    if not password:
-        raise SystemExit("LAB_PASSWORD isn't set")
+    password = from_env("LAB_PASSWORD")
     page.goto(admin(core))
     page.get_by_label("Name", exact=True).fill(name)
     page.get_by_label("Password", exact=True).fill(password)
@@ -122,15 +207,9 @@ def providers(page, core: str, _: str) -> None:
     from playwright.sync_api import expect
 
     page.goto(admin(core, "catalog"))
-    scan = page.get_by_role("button", name="Scan environment")
-    scan.click()
-    expect(scan).to_be_enabled()  # busy while it scans
-    only = page.get_by_role("button", name="Show active only")
-    if only.count():
-        only.click()
-    row = page.locator("tbody tr").filter(has=page.get_by_text("openai", exact=True))
-    expect(row).to_be_visible()
-    print(f"Providers, active only: {' '.join(row.inner_text().split())[:200]}")
+    row = page.locator("tbody tr").filter(has=page.get_by_text(AI_PROVIDER[0], exact=True))
+    expect(row.get_by_text("up", exact=True)).to_be_visible()  # the core asked the server itself
+    print(f"Providers: {' '.join(row.inner_text().split())[:200]}")
 
 
 def app(page, core: str, title: str) -> None:
@@ -155,7 +234,26 @@ def app(page, core: str, title: str) -> None:
     print(f"{shown.title()!r} at {plain(shown.url)}: signed in")
 
 
-WALK = {"opens": opens, "sign-in": sign_in, "providers": providers, "app": app}
+def secure(page, core: str, _: str) -> None:
+    http, https = f"http://{core}.local", f"https://{core}.local"
+    can = "() => ({ secure: isSecureContext, records: !!navigator.mediaDevices, copies: !!navigator.clipboard })"
+    page.goto(http)
+    by_http = page.evaluate(can)
+    print(f"by http: {by_http}")
+    if any(by_http.values()):  # this browser takes every name as secure: it proves nothing about https
+        raise AssertionError("the browser records or copies by http: the test can't tell https apart")
+    page.context.grant_permissions(["microphone", "clipboard-read", "clipboard-write"], origin=https)
+    page.goto(https)  # a certificate it doesn't trust ends here, as a person's warning page does
+    print(f"at https: {page.evaluate(can)}")
+    page.bring_to_front()  # a copy needs the page in front
+    done = page.evaluate(RECORD_AND_COPY)
+    print(f"recorded {done['bytes']} bytes, copied {done['copied']!r}")
+    if done["bytes"] <= 0 or done["copied"] != "copied at https":
+        raise AssertionError("the recording or the copy is empty")
+
+
+WALK = {"nobody": nobody, "owner": owner, "ai": ai, "opens": opens, "sign-in": sign_in, "providers": providers, "app": app,
+        "secure": secure}
 
 
 def show_failure(context) -> None:  # a Playwright context
@@ -183,12 +281,12 @@ def walk(core: str, step: str, arg: str, state: Path) -> bool:
     ok = False
     with sync_playwright() as pw:
         try:
-            browser = pw.chromium.launch(args=[HOST_RULES])
+            browser = pw.chromium.launch(args=[HOST_RULES, *(MICROPHONE if step == "secure" else ())])
         except Error as e:  # the machine's browser, not the page: said as such
             print(f"FAILED: the headless browser didn't start: {str(e).strip()}")
             return False
         try:
-            kept = str(state) if step not in ("opens", "sign-in") and state.is_file() else None
+            kept = str(state) if step not in NO_SESSION and state.is_file() else None
             context = browser.new_context(storage_state=kept)
             context.set_default_timeout(STEP_MS)
             context.on("page", seen.watch)
@@ -202,7 +300,7 @@ def walk(core: str, step: str, arg: str, state: Path) -> bool:
                 ok = False
             if not ok:
                 show_failure(context)
-            elif step == "sign-in":
+            elif step in SIGNS_IN:
                 state.parent.mkdir(parents=True, exist_ok=True)
                 context.storage_state(path=str(state))
         finally:
@@ -214,7 +312,7 @@ def walk(core: str, step: str, arg: str, state: Path) -> bool:
 def main(argv: list[str]) -> int:
     core, step, arg = parse(argv)
     state = Path(os.environ.get("E2E_STATE", "") or Path.home() / "hiro-e2e" / "session.json")
-    if step not in ("opens", "sign-in") and not state.is_file():
+    if step not in NO_SESSION and not state.is_file():
         print(f"no session in {state}: the sign-in step comes first")
         return 1
     return 0 if walk(core, step, arg, state) else 1

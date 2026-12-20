@@ -40,6 +40,7 @@ from typing import Any, Protocol
 
 from hiro_channel_sdk import (ExtensionClient, ExtensionCredentials, ExtensionInfo, ExtensionOffers, ExtensionRequestError,
                               PageLink, SetupChoice, SetupField, SetupItem, SetupNext, SetupSaved)
+from hiro_channel_sdk.addresses import over_https, same_way
 from hiro_channel_sdk.approvals import (AI_SEARCH, AI_USE, EVENT_APPROVAL_CHANGED, PARAM_SIGNED_IN, VOICE_SPEAK, WORDS,
                                         AppAsk, Approval)
 from hiro_channel_sdk.constants import (CORE_REPO, ENV_CORE_URL, ENV_PAIRING_CODE, EVENT_TYPE_RESOURCE_CHANGED,
@@ -591,18 +592,21 @@ class HiroLeagueLink(Worker):
         self.client.forget()
         return self.status()
 
-    async def apps_for(self, person_id: str) -> list[dict[str, Any]]:
+    async def apps_for(self, person_id: str, request: Any | None = None) -> list[dict[str, Any]]:
         """The app switcher (UI kit): the apps this person may open, as the core's Apps card lists them, HiroLeague
-        first when their role opens its settings and its address is known, this app marked `here`."""
-        here = {"extension": ext().name, "title": ext().site_title, "icon": ext().site_icon, "url": self.site_url(),
+        first when their role opens its settings and its address is known, this app marked `here`. `request`: the page
+        they are for, whose way (http or https) each address follows; an app that can't follow stays at http."""
+        here = {"extension": ext().name, "title": ext().site_title, "icon": ext().site_icon,
+                "url": same_way(self.site_url(), request),
                 "online": True, "here": True}
         if person_id == DEV:
             return [here]  # sign-in off (a dev copy): nobody to ask the core about
         if not self.client.connected:
             raise Unavailable(f"{_title()} isn't connected to HiroLeague right now, so it can't list your other apps.")
+        asked = {"person_id": person_id, **({"https": True} if over_https(request) else {})}
         started = calls.start()
         try:
-            answer = await self.client.request(METHOD_SITES_LIST, {"person_id": person_id}, timeout=APPS_TIMEOUT)
+            answer = await self.client.request(METHOD_SITES_LIST, asked, timeout=APPS_TIMEOUT)
         except ExtensionRequestError as exc:
             if (refused := refusal(exc)) is not None:
                 raise refused from exc
@@ -617,7 +621,7 @@ class HiroLeagueLink(Worker):
             opens_settings = bool(answer["opens_settings"])
         if not any(a["here"] for a in apps):
             apps.insert(0, here)  # this app's site isn't declared yet (no name): it still shows, as the one you're in
-        admin = self.admin_url()
+        admin = same_way(self.admin_url(), request)
         if opens_settings and admin:
             apps.insert(0, {"extension": CORE_NAME, "title": "HiroLeague", "icon": CORE_NAME, "url": admin,
                             "online": True, "here": False})

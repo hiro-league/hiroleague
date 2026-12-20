@@ -160,7 +160,7 @@ def uninstall(*, workspace: str | None = None) -> ServiceUninstallResult:
             ls.sudo_command(ls.hiro_executable(), "uninstall", workspace=workspace),
         )
     removed = uninstall_service(name)
-    front_removed = door.uninstall_linux() if not workspace else False
+    front = door.uninstall_linux() if not workspace else door.FrontDoorRemoved(False)
     # The default service takes the core's account, its group and the installer's sudo lines with it; the data and
     # the program stay (the uninstall's "kept")
     account_kept = account.remove_account("linux") if not workspace else ""
@@ -170,7 +170,8 @@ def uninstall(*, workspace: str | None = None) -> ServiceUninstallResult:
     return ServiceUninstallResult(
         service=unit_file_name(name), removed=removed, secrets_file=str(env_file) if left else None,
         kept=[ls.data_dir(home), home] + ([account_kept] if account_kept else []),
-        delete_secrets=f"sudo rm {env_file}" if left else None, front_door_removed=front_removed,
+        delete_secrets=f"sudo rm {env_file}" if left else None, front_door_removed=front.removed,
+        https_on_devices=front.https,
     )
 
 

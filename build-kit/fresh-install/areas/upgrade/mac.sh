@@ -58,6 +58,7 @@ step "upgrade to $COMMIT" ok "" 3600 uv tool install --upgrade --reinstall --pyt
 check "the commit's core is the one on the PATH" 60 hiro people --help  # the release has no people
 step "start after the upgrade" ok "" 300 hiro start || gate "the core didn't start after the upgrade"
 check "the household is back with its data" 120 a_python "$HOUSEHOLD" same "$BEFORE"
+step "still http alone: https is off" ok "There is no certificate" 120 hiro https status
 check "the family list is there (new on this core)" 120 hiro people list
 [ -n "$SKIP_WHY" ] || sleep 60  # a server that fails after its start ends in this time
 check "the server still runs after 60 s" 60 sh -c 'hiro status | tee /dev/stderr | grep -Eq "Server running +yes"'

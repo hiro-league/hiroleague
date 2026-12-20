@@ -1,21 +1,29 @@
 # The onboarding area on Windows (dot-sourced by run-windows.ps1, on steps.ps1): a new household's first setup as it
-# is today, in the terminal, the way the core's own words lead a person: the core and its service under the
-# household's name, the owner's sign-in (`hiro people owner`, which the core names when nobody signs in), an AI key
-# as `hiro service install`'s next steps say (the secrets file, a restart, the admin's Scan environment), then
+# is today: the core and its service under the household's name, then the one setup link the install printed, opened in
+# a headless browser: the welcome wizard (the owner, an AI provider, its models, hi to Hiro) to the dashboard, then
 # CodeHiro installed and paired through the core, and its page answering at its name.
 #
 # It starts from a machine with no core (areas\core.ps1): an earlier area's core is taken away first. The password
-# is made here and typed at a console of its own (typed.py), never kept; the key is no real one: stored, never used.
-# The Sandbox's account is an administrator, so no prompt is asked.
+# is made here and never kept. The AI provider is a stand-in for Ollama on the machine (ai_server.py): no key, nothing
+# paid. The account is an administrator, so no prompt is asked.
+#
+# It leaves for the e2e area: $Name, $owner, LAB_PASSWORD, the browser (Invoke-Walk, $e2eHome), $browserReady once the
+# browser is in, and $setupDone once the wizard has ended on the dashboard.
 . (Join-Path $Bundle 'areas\core.ps1')
 $Name = $env:HIRO_FRESH_NAME  # the machine's core (machines.py): <name>.local
-$owner = 'owner'
+$owner = 'owner'  # the sign-in name; the wizard makes it from the name typed there, Owner
 $here = 'C:\hiro-test\areas\onboarding'
 $codehiro = Get-ChildItem 'C:\hiro-test\codehiro\codehiro-*.whl' -ErrorAction SilentlyContinue | Select-Object -First 1
 $serviceLogs = 'C:\ProgramData\HiroLeague\data\service-logs'
 $readLogs = "$script:Py C:\hiro-test\read_logs.py"
-$env:LAB_PASSWORD = 'lab-' + [Guid]::NewGuid().ToString('N')  # every step's process takes it; typed.py types it
+$env:LAB_PASSWORD = 'lab-' + [Guid]::NewGuid().ToString('N')  # every step's process takes it
 $since = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')  # this area's own span
+$e2e = Join-Path $Bundle 'areas\e2e'  # browser.py and the browser's version are the e2e area's
+$e2eHome = Join-Path $env:USERPROFILE 'hiro-e2e'
+$e2ePy = Join-Path $e2eHome 'venv\Scripts\python.exe'
+$env:E2E_STATE = Join-Path $e2eHome 'session.json'  # the browser's sign-in between steps, never in the results
+$browserReady = $false
+$setupDone = $false
 
 # The admin answers at the core's name, through the front door (up to a minute after a start)
 function Test-Admin {
@@ -31,6 +39,23 @@ function Test-Admin {
     }
     $false
 }
+
+# The setup link the install printed, at the core's name (what a person opens); '' when there is none
+function Get-SetupLink {
+    $log = Get-ChildItem $stepLogs -Filter '*service-install*' | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $log) { return '' }
+    $found = Select-String -Path $log.FullName -Pattern "http://$([regex]::Escape($Name))\.local/welcome#[A-Za-z0-9_-]+" |
+        Select-Object -Last 1
+    if ($found) { $found.Matches[0].Value } else { '' }
+}
+
+# One step in the browser (browser.py)
+function Invoke-Walk([string]$StepName, [string]$Pattern, [int]$Limit, [string]$Walk) {
+    Invoke-Step $StepName ok $Pattern $Limit "`"$e2ePy`" `"$e2e\browser.py`" $Name $Walk"
+}
+
+# A skipped step keeps the reason the first Skip-Rest gave
+function Skip-First([string]$Why) { if (-not $script:SkipWhy) { Skip-Rest $Why } }
 
 function Test-CodeHiro {
     $json = & hiro extension list --json | Out-String
@@ -54,62 +79,70 @@ function Test-CodeHiroPage {
     "http://$site/api/health: HTTP $code"
     ($code -eq 200)
 }
+$stepLogs = Join-Path $Results 'logs'
 $script:CheckVars['Name'] = $Name
 $script:CheckVars['serviceLogs'] = $serviceLogs
-$script:CheckFunctions += 'Test-Admin', 'Test-CodeHiro', 'Test-CodeHiroPage'
+$script:CheckVars['stepLogs'] = $stepLogs
+$script:CheckFunctions += 'Test-Admin', 'Get-SetupLink', 'Test-CodeHiro', 'Test-CodeHiroPage'
 
-if (-not (Test-Check 'no core left from an earlier area' 900 { Clear-Core })) { Skip-Rest "an earlier area's core couldn't be taken away" }
+if (-not (Test-Check 'no core left from an earlier area' 900 { Clear-Core })) { Skip-First "an earlier area's core couldn't be taken away" }
 Remove-Item Env:HIRO_DATA_DIR -ErrorAction SilentlyContinue  # set again once the service has its data
 if (-not (Invoke-Step 'uv' ok '' 600 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"')) {
-    Skip-Rest "uv didn't install"
+    Skip-First "uv didn't install"
 }
 $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"  # every step's process takes it
-if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $CoreInstall")) { Skip-Rest "the core didn't install" }
+if (-not (Invoke-Step 'core (uv tool install)' ok '' 3600 "uv tool install --python 3.12 $CoreInstall")) { Skip-First "the core didn't install" }
 if (-not (Invoke-Step "service install, named $Name" ok '' $ServiceInstallLimit "hiro service install --from `"$CoreWheel`" --name $Name")) {
-    Skip-Rest "the service didn't install"
+    Skip-First "the service didn't install"
 }
 $env:HIRO_DATA_DIR = 'C:\ProgramData\HiroLeague\data'  # as the install's words say: the service's data
-if (-not (Test-Check "the admin answers at $Name.local" 120 { Test-Admin })) { Skip-Rest "the admin doesn't answer" }
-Invoke-Step 'nobody signs in yet' ok '' 60 "$script:Py $here\admin.py $Name nobody" | Out-Null
+if (-not (Test-Check "the admin answers at $Name.local" 120 { Test-Admin })) { Skip-First "the admin doesn't answer" }
+if (-not (Test-Check 'the install printed the setup link' 60 {
+        $link = Get-SetupLink
+        if ($link) { "$(($link -split '#')[0])#..." } else { "no setup link at $Name.local in the install's output" }
+        [bool]$link
+    })) { Skip-First 'there is no setup link to open' }
+$env:SETUP_LINK = Get-SetupLink  # browser.py reads it, never a command's argument
 
-if (-not (Invoke-Step "the owner's sign-in (hiro people owner)" ok 'signs in to the admin as' 300 `
-        "$script:Py $here\typed.py --answer Password LAB_PASSWORD --answer Repeat LAB_PASSWORD -- hiro people owner --name `"Lab Owner`" --as $owner")) {
-    Skip-Rest "the owner's sign-in wasn't set"
+Set-Group 'The browser'
+if (-not (Invoke-Step 'Playwright (uv pip install)' ok '' 900 `
+        "uv venv --allow-existing --python 3.12 `"$e2eHome\venv`" && uv pip install --python `"$e2eHome\venv`" -r `"$e2e\requirements.txt`"")) {
+    Skip-First "Playwright didn't install"
 }
-Invoke-Step 'the owner signs in to the admin' ok '' 60 "$script:Py $here\admin.py $Name sign-in $owner" | Out-Null
+if (Invoke-Step 'Chromium (playwright install)' ok '' 1800 "`"$e2ePy`" -m playwright install --only-shell chromium") {
+    $browserReady = $true
+} else {
+    Skip-First 'no headless browser on this machine'
+}
 
-# As a person edits the secrets file (an administrator's editor): one line added
-$script:CheckVars['secretsLine'] = 'OPENAI_API_KEY=sk-lab-not-a-real-key'
-Test-Check 'an AI key in the secrets file' 60 {
-    $file = Get-SecretsFile
-    "the secrets file: $file"
-    if (-not $file) { return $false }
-    [IO.File]::AppendAllText($file, "`r`n$secretsLine`r`n", (New-Object Text.UTF8Encoding($false)))
-    $true
-} | Out-Null
-# What a person reads in the install's output: its next step 2, the restart that loads the keys
-$installLog = Get-ChildItem (Join-Path $Results 'logs') -Filter '*service-install*' | Sort-Object LastWriteTime |
-    Select-Object -Last 1
-$said = if ($installLog) {
-    Select-String -Path $installLog.FullName -Pattern '^\s*2\.\s*Load them:\s*(.+?)(\s+\(in an administrator PowerShell\))?\s*$' |
-        Select-Object -Last 1
+Set-Group 'The welcome wizard'
+# The household's AI server (ai_server.py says why): beside the steps until the machine goes, as Ollama would be. Its
+# output is cmd's to redirect: Start-Process's own redirect hands the child this shell's handles, and an SSH session
+# then waits for it
+if (-not $script:SkipWhy) {
+    Start-Process $env:ComSpec -WindowStyle Hidden -ArgumentList "/d /s /c `"$script:Py $here\ai_server.py > `"$Results\ai-server.log`" 2>&1`""
 }
-$restart = if ($said) { 'powershell -NoProfile -NonInteractive -Command "' + $said.Matches[0].Groups[1].Value + '"' }
-           else { 'echo no "Load them:" line in the install''s output& exit /b 1' }
-if (-not (Invoke-Step 'the service restarted, as its next steps say' ok '' 300 $restart)) {
-    Skip-Rest "the service didn't start again"
+if (-not (Invoke-Step 'the stand-in for Ollama answers' ok '' 60 "$script:Py $here\ai_server.py --check")) {
+    Skip-First 'the wizard has no AI server to add'
 }
-Test-Check 'the admin answers after the restart' 120 { Test-Admin } | Out-Null
-Invoke-Step "Scan environment (the admin's button)" ok '' 120 "$script:Py $here\admin.py $Name scan-env $owner" | Out-Null
-Invoke-Step 'the AI key is stored' ok 'openai' 60 'hiro provider list' | Out-Null
+Invoke-Walk 'nobody can sign in yet' 'nobody can sign in yet' 120 'nobody' | Out-Null
+if (-not (Invoke-Walk 'the setup link makes the owner' 'is the owner, signed in' 120 'owner Owner')) { Skip-First 'there is no owner' }
+if (-not (Invoke-Walk 'Ollama, its models, hi to Hiro, the dashboard' 'the dashboard shows' 240 'ai')) { Skip-First "the wizard didn't end" }
+if (Invoke-Step 'nothing needed is left (hiro setup)' ok 'Every needed item is done' 60 'hiro setup') {
+    $setupDone = $true
+} else {
+    Skip-First "setup isn't done"
+}
 
-if (-not $codehiro) { Skip-Rest 'the bundle has no CodeHiro wheel' }
+Set-Group 'CodeHiro'
+if (-not $codehiro) { Skip-First 'the bundle has no CodeHiro wheel' }
 if (-not (Invoke-Step 'CodeHiro install (paired through the core)' ok 'it runs and is paired' 1800 `
         "hiro extension install $($codehiro.FullName) --approve")) {
-    Skip-Rest "CodeHiro didn't install"
+    Skip-First "CodeHiro didn't install"
 }
 Test-Check 'CodeHiro runs' 120 { Test-CodeHiro } | Out-Null
 Test-Check 'CodeHiro answers at its name' 120 { Test-CodeHiroPage } | Out-Null
+Set-Group ''
 
 Invoke-Step 'problems in the logs' ok '' 300 "hiro logs problems --since $since --json | $readLogs problems" | Out-Null
 Invoke-Step 'service log has no error' ok '' 300 "type `"$serviceLogs\hiro.err.log`" | $readLogs service" | Out-Null

@@ -1,11 +1,13 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { Mic, Send, Square } from '@lucide/svelte';
+  import { resolve } from '$app/paths';
   import { Button } from '$kit/components/ui/button/index.js';
   import ChatComposerOptions from '$lib/features/chat-channels/messages/ChatComposerOptions.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import { serverReadiness } from '$lib/runtime/server-readiness.svelte';
   import { Textarea } from '$kit/components/ui/textarea/index.js';
+  import Notice from '$kit/ui/notice.svelte';
   import { createPoller } from '$lib/state/create-poller.svelte';
   import { cn } from '$lib/utils';
 
@@ -87,6 +89,11 @@
 <div class={cn('shrink-0 font-sans text-sm', dense ? 'space-y-1.5' : 'space-y-2 border-border border-t pt-3')}>
   {#if !compactComposer}
     <ChatComposerOptions {ctrl} onPickQuickPrompt={applyQuickPrompt} />
+  {/if}
+  {#if ctrl.micRefused}
+    {@const refused = ctrl.micRefused}
+    {#snippet setUp()}<Button size="sm" variant="outline" href={resolve('/set-up-device')}>Set up this device</Button>{/snippet}
+    <Notice tone="warning" message={refused.message} actions={refused.setUp ? setUp : undefined} />
   {/if}
   {#if ctrl.recordingStartedAt !== null}
     <div class="flex flex-wrap items-center gap-3">

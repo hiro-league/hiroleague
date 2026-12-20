@@ -5,7 +5,9 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/errors/app_exception.dart';
+import '../../../core/utils/gateway_address.dart';
 import '../../../core/utils/logger.dart';
+import '../../../core/utils/platform_utils.dart';
 import '../../../domain/models/identity/attestation.dart';
 import '../../../domain/services/crypto_service.dart';
 import '../gateway/gateway_contract.dart';
@@ -39,7 +41,9 @@ class PairingClient {
 
     WebSocketChannel? channel;
     try {
-      channel = WebSocketChannel.connect(Uri.parse(gatewayUrl));
+      channel = WebSocketChannel.connect(
+        gatewayAddress(gatewayUrl, isWeb: PlatformUtils.isWeb, page: Uri.base),
+      );
 
       // In web_socket_channel 3.x, channel.ready must be awaited before the
       // stream is used. If the TCP connection fails or is blocked, ready rejects

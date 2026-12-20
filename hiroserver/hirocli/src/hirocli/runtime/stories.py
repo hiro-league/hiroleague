@@ -64,10 +64,14 @@ MEMORY_EXTRACTION = Declared("core.memory_extraction", "job", "Memory extraction
 # before any AI call is a quiet tick: unnamed, and kept on the Events page
 INITIATION = Declared("core.initiation", "round", "Hiro's wake")
 
+# Https on the house names: the owner turned it on or off, or removed the certificate, titled by its outcome ("Https on
+# for hiro.local", "Https off", "Certificate removed", "Https not turned on: port 443 is in use")
+HTTPS = Declared("core.https", "action", "Https")
+
 STORIES = (CHAT_TURN, KNOWLEDGE_INGEST, GRAPH_INGEST, TRY_PROFILE, TRY_VOICE, GENERATE_IMAGE,
            EXTENSION_APPROVED, EXTENSION_INSTALL, EXTENSION_REMOVE, EXTENSION_UPGRADE, CORE_INSTALL, SETUP,
            REMINDER_LOOK, REMINDER_DUE, GATE_REVIEW, PART_STATE,
-           OUTBOX_ROUND, MEMORY_EXTRACTION, INITIATION, CORE_STOP)
+           OUTBOX_ROUND, MEMORY_EXTRACTION, INITIATION, CORE_STOP, HTTPS)
 story.declare(*STORIES)
 
 

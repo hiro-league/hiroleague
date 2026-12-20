@@ -53,6 +53,7 @@ class ServiceUninstallResult:
     kept: list[str] = field(default_factory=list)  # folders left in place (the data, the program)
     delete_secrets: str | None = None  # how to delete the secrets file, when one was left
     front_door_removed: bool = False  # the default service's uninstall removes the front door too
+    https_on_devices: bool = False  # it had Hiro's certificate, which the devices set up for https still trust
 
 
 @dataclass

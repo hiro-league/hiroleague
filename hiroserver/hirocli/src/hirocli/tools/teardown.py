@@ -34,6 +34,11 @@ from . import server_control as ctrl
 log = Logger.get("TOOLS.TEARDOWN")
 
 
+# Hiro can't take its certificate off a device, and doesn't know which ones trust it.
+HTTPS_ON_DEVICES = ("the devices set up for https still trust Hiro's certificate: remove \"Hiro League\" from each "
+                    "device's certificates by hand")
+
+
 @dataclass
 class AppTeardown:
     """An app the workspace's core installed, removed first by the uninstall."""
@@ -215,8 +220,10 @@ def carry_out_workspace(w: WorkspaceTeardown, remove_app: AppRemover | None = No
         w.done.append(f"app {a.title} removed, its data " + ("deleted" if a.purge else f"kept in {a.data}"))
     if w.service:
         try:
-            ServiceUninstallTool().execute(workspace=w.service_workspace)
+            removed = ServiceUninstallTool().execute(workspace=w.service_workspace)
             w.done.append(f"service {w.service} removed")
+            if removed.https_on_devices:
+                w.done.append(HTTPS_ON_DEVICES)
         except (NeedsAdminError, NeedsRootError) as exc:
             # The service still runs the server and its folder: both stay until it is gone.
             w.problem = f"its service {w.service} needs an administrator to remove: run {exc.command}, then again"

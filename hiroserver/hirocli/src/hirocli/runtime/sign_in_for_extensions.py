@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
+from hiro_channel_sdk.addresses import at_https
 from hiro_channel_sdk.constants import (
     AUTH_CODE_SECONDS,
     AUTH_ERROR_INVALID_CODE,
@@ -33,6 +34,7 @@ from hiro_channel_sdk.constants import (
     METHOD_SITES_LIST,
     OFFER_KIND_SITE,
 )
+from hiro_commons import versions
 from hiro_commons.log import Logger
 
 from ..domain import approvals, person_tokens
@@ -49,6 +51,10 @@ log = Logger.get("SIGN_IN")
 
 # A sign-in started at Home Assistant's login page must come back within this long.
 SIGN_IN_STATE_SECONDS = 600
+
+# The release whose kit follows a person to https (its https cookie, its links): an app built with an older one is
+# opened, signed in to and signed out of by http alone.
+HTTPS_KIT = (0, 3, 38)
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +73,11 @@ class Site:
     url: str  # its origin, e.g. http://homehiro.local
     roles: tuple[str, ...]  # () = every role
     online: bool
+    follows_https: bool = False  # its kit can follow a person to https (HTTPS_KIT)
+
+    def at(self, https: bool) -> str:
+        """Its address for a page opened at https, or at http."""
+        return at_https(self.url) if https and self.follows_https else self.url
 
 
 def origin_of(url: str) -> str | None:
@@ -100,6 +111,7 @@ def _site_from(extension_id: str, info: dict[str, Any], online: bool) -> Site | 
             url=url,
             roles=roles,
             online=online,
+            follows_https=versions.parse(str(info.get("built_with") or "")).numbers >= HTTPS_KIT,
         )
     return None
 
@@ -153,9 +165,10 @@ def find_site(manager: ExtensionManager | None, workspace_path: Path, extension:
     return None
 
 
-def back_url(site: Site, code: str, next_path: str) -> str:
-    """Where the browser goes back to: the extension's own route that redeems the code."""
-    return f"{site.url}/api/auth/hiro?{urlencode({'code': code, 'next': local_path(next_path)})}"
+def back_url(site: Site, code: str, next_path: str, https: bool = False) -> str:
+    """Where the browser goes back to: the extension's own route that redeems the code, at https when the browser is
+    there."""
+    return f"{site.at(https)}/api/auth/hiro?{urlencode({'code': code, 'next': local_path(next_path)})}"
 
 
 def local_path(path: str | None) -> str:
@@ -269,14 +282,15 @@ async def handle_auth_code(params: dict[str, Any], ctx: RequestContext) -> dict[
 # ---------------------------------------------------------------------------
 
 
-def app_entry(site: Site) -> dict[str, Any]:
-    """One app as the Apps card and the app switcher show it."""
-    return {"extension": site.extension, "title": site.title, "icon": site.icon, "url": site.url, "online": site.online}
+def app_entry(site: Site, https: bool = False) -> dict[str, Any]:
+    """One app as the Apps card and the app switcher show it, its address the way the page they are on was opened."""
+    return {"extension": site.extension, "title": site.title, "icon": site.icon, "url": site.at(https),
+            "online": site.online}
 
 
 async def handle_sites_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     """The apps one person may open, for an app's app switcher: the sites their role sees, and whether their role
-    opens HiroLeague's settings (the app then shows HiroLeague too)."""
+    opens HiroLeague's settings (the app then shows HiroLeague too). ``https``: the app's page was opened at https."""
     workspace_path = Path(ctx.server_ctx.workspace_path)
     person_id = str(params.get("person_id") or "")
     person = await asyncio.to_thread(get_person, workspace_path, person_id) if person_id else None
@@ -284,7 +298,7 @@ async def handle_sites_list(params: dict[str, Any], ctx: RequestContext) -> dict
         return {"apps": [], "opens_settings": False}
     sites = await asyncio.to_thread(list_sites, ctx.server_ctx.extension_manager, workspace_path)
     return {
-        "apps": [app_entry(s) for s in sites_for_roles(sites, person.role_ids)],
+        "apps": [app_entry(s, params.get("https") is True) for s in sites_for_roles(sites, person.role_ids)],
         # Permissions phase 2: any page of the admin their roles open (the field keeps its name: apps read it)
         "opens_settings": (await asyncio.to_thread(admin_access, workspace_path, person.role_ids)).opens_admin,
     }

@@ -22,6 +22,16 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
     },
+    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
+    {
+      kind: 'card',
+      id: 'https',
+      title: 'Https',
+      ownerOnly: true,
+      bodyId: 'preferences-section-https',
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'https', paths: [] }]
+    },
     // Hiro Row 1 - Body: what draws Hiro's face (a mockup, kept in this browser until the real build), and how its
     // feeling is picked: the mind names it while writing, or a decision model picks it from the words (phase 5)
     {

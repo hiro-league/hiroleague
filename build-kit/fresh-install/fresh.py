@@ -8,8 +8,9 @@ The machines (machines.py), all on Simone: ``windows-11`` and ``windows-10`` (th
 snapshot), ``ubuntu-24.04`` and ``debian-13`` (a throwaway machine each), ``mac`` and ``mac-26`` (the macOS Sequoia
 and Tahoe test VMs, put back to their snapshot). The areas (machines.py, ``AREAS``): ``install`` (the default),
 ``tests`` (the core's own test suites, as the PC's check runs them: suites.py), ``upgrade`` (the core upgraded from its
-last release, the household kept), ``onboarding`` (today's first setup in the terminal, CodeHiro paired through the
-core) and ``e2e`` (that household walked in a headless browser, picked with onboarding: areas/e2e/browser.py).
+last release, the household kept), ``onboarding`` (today's first setup: the setup link and the welcome wizard in a
+headless browser, CodeHiro paired through the core) and ``e2e`` (that household walked in the same browser, picked with
+onboarding: areas/e2e/browser.py).
 ``hiro-work lab run`` runs this.
 
 Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test-packages\\fresh`` (``--root``):
@@ -41,7 +42,8 @@ Run from the root of a hiroleague checkout. Everything lands in ``C:\\hiro\\test
      Needs Michel's account's libvirt group, no sudo; it touches only machines and volumes named ``hiro-fresh-*``.
    - ``mac``, ``mac-26``: the macOS test VMs on Simone (aicam's ``docs/macos-test-vm.md``: Sequoia and Tahoe,
      Intel), each put back to its snapshot ``ready`` before the run and after it (``--keep`` leaves it running as the
-     run left it). An area may ask for a restart of the Mac (the install area does: the core comes back by itself).
+     run left it). An area may ask for a restart of the Mac (the install area does: the core comes back by itself):
+     it comes before the next area, which starts by taking the core away.
 5. **Three outcomes for a step:** passed, a **product failure** (a step inside an area failed or passed its time
    limit; the area's steps that need it are skipped, with why), a **machine fault** (one of the machine's own steps
    failed: made, started, reached, the probe, the run cut off before its end, the results out). Where the step sits
@@ -828,7 +830,7 @@ def wait_mac_up(vm: m.KeptVM) -> None:
 
 def run_mac(r: Run, machine: m.Machine, areas: tuple[str, ...], part: Part) -> None:
     """A macOS test VM from its snapshot ``ready``: the probe and the areas picked; a restart of the Mac when an
-    area asks for one, then that area's part after it."""
+    area asks for one, then that area's part after it and the areas that follow (run-mac.sh)."""
     vm = machine.vm
     assert vm is not None
     part.results.mkdir(parents=True, exist_ok=True)

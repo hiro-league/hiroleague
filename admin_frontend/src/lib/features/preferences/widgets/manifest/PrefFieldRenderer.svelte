@@ -33,6 +33,7 @@
   import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
   import FaceRendererSetting from '$lib/features/preferences/sections/FaceRendererSetting.svelte';
+  import HttpsSetting from '$lib/features/https/HttpsSetting.svelte';
   import InitiationSettings from '$lib/features/preferences/sections/initiation/InitiationSettings.svelte';
 
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
@@ -44,7 +45,8 @@
     spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
     featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
     initiationSettings: InitiationSettings, // Hiro Row 1 - Mind B: the wake frequency
-    faceRenderer: FaceRendererSetting // mockup (Hiro Row 1 - Body): what draws Hiro's face
+    faceRenderer: FaceRendererSetting, // mockup (Hiro Row 1 - Body): what draws Hiro's face
+    https: HttpsSetting
   };
 
   const HEADING_CLASS =

@@ -12,6 +12,11 @@ sites (``hiro sites``); the core serves its own two (``<core name>.local``, the 
   serving what it had; the core tries again until it takes one.
 
 A machine with neither keeps the claims, and the claim's answer says so.
+
+**Https** (the Https for the house names design) is served beside http while the owner has it on (``set_https``,
+``remove_https``: tools/https.py). The front door takes each change first; only then is the state kept, or the
+certificate deleted. When it refuses https, every name goes on by http alone and https is tried again
+(``HTTPS_RETRY_S``); the same round asks for a new certificate before one ends (``HTTPS_RENEW_S``).
 """
 
 from __future__ import annotations
@@ -19,15 +24,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk.constants import METHOD_SITES_CLAIM
 from hiro_commons.log import Logger
+from hiro_commons.logging_foundation import story
 
 from ..domain.config import core_ports
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
-from ..domain.front_door import render
+from ..domain.front_door import Https, https_names, render
+from ..domain.https_certificates import HttpsCertificateError, HttpsCertificates
 from ..domain.site_names import (
     Site,
     SiteNameError,
@@ -40,8 +49,8 @@ from ..domain.site_names import (
     served,
     taken_by_core,
 )
-from . import lan_address
-from .front_door import FrontDoor, FrontDoorError, from_environment
+from . import lan_address, stories
+from .front_door import FrontDoor, FrontDoorError, FrontDoorRefused, from_environment
 from .name_publisher import NamePublisher, make_publisher
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
 from .whatsapp_for_extensions import sender_label
@@ -82,6 +91,34 @@ async def another_device(name: str, own: set[str]) -> str:
     return others[0] if others else ""
 
 RETRY_LOAD_S = 30.0  # a load Caddy refused (or Caddy away) is tried again this often
+HTTPS_RETRY_S = 180.0  # https refused while http goes on: tried again this often
+HTTPS_RENEW_S = 3600.0  # how often the names' certificates are looked at for one that ends soon
+
+NO_FRONT_DOOR = ("Https needs Hiro's front door, which this Hiro doesn't run: install Hiro as a service "
+                 "(hiro service install), then turn https on.")
+_PORT_WORDS = ("bind", "already in use", "only one usage", "forbidden by its access permissions")
+
+
+@dataclass(frozen=True)
+class HttpsNow:
+    """Https as the setting and ``hiro https status`` show it. ``problem``: why it isn't on, or isn't answering, in
+    words ("" when all is well)."""
+
+    on: bool
+    address: str
+    expires: str | None = None  # when Hiro's certificate ends (ISO); None: there is none
+    fingerprint: str | None = None
+    problem: str = ""
+
+
+def https_refused(reason: str, port: int) -> tuple[str, str]:
+    """Why Caddy refused https, for people: (a few words, the whole sentence). Pure."""
+    said = reason.lower()
+    if f":{port}" in said and any(w in said for w in _PORT_WORDS):
+        return (f"port {port} is in use",
+                f"Another program on this computer uses port {port}. Stop it, or move it to another port, then turn "
+                "https on again.")
+    return "the front door refused it", f"The front door (Caddy) refused https: {reason}"
 
 
 class SiteNames:
@@ -99,6 +136,9 @@ class SiteNames:
         self._door_failed = ""  # why the last load failed (said once, and once more when it works again)
         self._clashes: frozenset[str] = frozenset()
         self._found = ""  # the machine's address as last found (only when none is set and this core runs the door)
+        self._certificates = HttpsCertificates(Path(ctx.workspace_path))
+        self._https_problem = ""  # why https isn't answering though there is a certificate (said once, as above)
+        self._https_tried = time.monotonic()  # when https was last loaded or tried
 
     # -- the machine's setup -------------------------------------------------------------------
 
@@ -181,7 +221,7 @@ class SiteNames:
                          "hiro service install)", names=names)
             while True:
                 await asyncio.sleep(RETRY_LOAD_S)
-                if await self._follow_address() or self._door_failed:
+                if await self._follow_address() or self._door_failed or self._https_due():
                     await self._retry()
         finally:
             if announcing is not None:
@@ -245,15 +285,19 @@ class SiteNames:
     async def _apply(self, *, announce: bool = True) -> tuple[list[Site], tuple[bool, str]]:
         """Load exactly the served names into the front door, then announce them (unless ``announce`` is off); (the
         sites, (proxied, note)). The front door goes first: announcing a name waits seconds for the LAN."""
+        sites = await self._sites()
+        loaded = await self._load(sites)
+        if announce:
+            await self._announce({s.name for s in sites if s.announce})
+        return sites, loaded
+
+    async def _sites(self) -> list[Site]:
         workspace = Path(self._ctx.workspace_path)
         claims = await asyncio.to_thread(list_claims, workspace)
         others = await asyncio.to_thread(list_other_sites, workspace)
         plan = served(claims, self._core_names(), others)
         self._say_clashes(plan.clashes)
-        loaded = await self._load(plan.sites)
-        if announce:
-            await self._announce({s.name for s in plan.sites if s.announce})
-        return plan.sites, loaded
+        return plan.sites
 
     async def _announce(self, names: set[str]) -> None:
         """Announce exactly ``names`` on the address they go on now; the old address's announcer stops."""
@@ -267,16 +311,39 @@ class SiteNames:
         if publisher is not None:
             await publisher.sync(names)
 
-    async def _load(self, sites: list[Site]) -> tuple[bool, str]:
-        """Load the front door's whole configuration when it changed; (Caddy has it, a note when not)."""
+    def _render(self, sites: list[Site], https: Https | None) -> str:
+        assert self._door is not None
+        return render(sites, self._door.admin, http_port=self._door.http_port, bind=self._door.bind,
+                      domain=self._cfg.site_domain(), https=https)
+
+    async def _take(self, text: str) -> None:
+        """Hand the front door this configuration, when it isn't the one it has; raises FrontDoorError."""
+        assert self._door is not None
+        if text != self._loaded:
+            await self._door.load(text)
+            self._loaded = text
+
+    async def _load(self, sites: list[Site], *, https_on: bool | None = None) -> tuple[bool, str]:
+        """Load the front door's whole configuration when it changed; (Caddy has it, a note when not). Https is loaded
+        with it while there is a certificate, on or off as kept (``https_on``: as it is about to be); when only https
+        is refused, every name goes on by http alone."""
         if self._door is None:
             return False, self._door_note
-        text = render(sites, self._door.admin, http_port=self._door.http_port, bind=self._door.bind,
-                      domain=self._cfg.site_domain())
-        if text == self._loaded:
-            return True, ""
+        before = self._loaded
+        self._https_tried = time.monotonic()
+        problem = ""
         try:
-            await self._door.load(text)
+            https = await asyncio.to_thread(self._https_now, sites, https_on)
+        except HttpsCertificateError as exc:
+            https, problem = None, str(exc)
+        try:
+            if https is not None:
+                try:
+                    await self._take(self._render(sites, https))
+                except FrontDoorRefused as exc:
+                    https, problem = None, https_refused(exc.reason, self._door.https_port)[1]
+            if https is None:
+                await self._take(self._render(sites, None))
         except FrontDoorError as exc:
             reason = str(exc)
             if reason != self._door_failed:
@@ -284,13 +351,151 @@ class SiteNames:
                             error=reason)
             self._door_failed = reason
             return False, reason
+        self._say_https(problem)
         if self._door_failed:
             log.info("✅ Front door — Caddy took the names again")
         self._door_failed = ""
-        self._loaded = text
-        proxied = sum(1 for s in sites if s.upstream)
-        log.info(f"✅ Front door loaded — {proxied} name(s) proxied", names=", ".join(s.name for s in sites if s.upstream))
+        if self._loaded != before:
+            self._say_loaded(sites, https)
         return True, ""
+
+    def _say_loaded(self, sites: list[Site], https: Https | None) -> None:
+        names = [s.name for s in sites if s.upstream]
+        log.info(f"✅ Front door loaded — {len(names)} name(s) proxied", names=", ".join(names),
+                 https="none" if https is None else "on" if https.on else "off, on to http")
+
+    # -- https ---------------------------------------------------------------------------------
+
+    def _https_now(self, sites: list[Site], on: bool | None) -> Https | None:
+        """How https is served now, from the certificate folder (blocking); None with no certificate."""
+        state = self._certificates.state()
+        return self._https_part(sites, on=state.on if on is None else on) if state.certificate else None
+
+    def _https_part(self, sites: list[Site], *, on: bool) -> Https:
+        assert self._door is not None
+        return Https(on=on, pairs=tuple(self._certificates.for_names(https_names(sites))), port=self._door.https_port)
+
+    def _https_due(self) -> bool:
+        """A refused https is tried again, and the certificates are looked at for one that ends soon."""
+        return time.monotonic() - self._https_tried >= (HTTPS_RETRY_S if self._https_problem else HTTPS_RENEW_S)
+
+    def _say_https(self, problem: str) -> None:
+        if problem and problem != self._https_problem:
+            log.warning(f"⚠️ Https — not answering, every name goes on by http; trying again every "
+                        f"{HTTPS_RETRY_S / 60:.0f} minutes", error=problem)
+        elif self._https_problem and not problem:
+            log.info("✅ Https — answering again")
+        self._https_problem = problem
+
+    async def https_now(self) -> HttpsNow:
+        """Https as it is: on or off, its certificate, and why it isn't answering."""
+        return await self._https_answer(self._https_problem)
+
+    async def _https_answer(self, problem: str) -> HttpsNow:
+        address = f"https://{self._cfg.site_domain()}"
+        try:
+            state = await asyncio.to_thread(self._certificates.state)
+        except HttpsCertificateError as exc:
+            return HttpsNow(on=False, address=address, problem=str(exc))
+        return HttpsNow(on=state.on, address=address, expires=state.expires.isoformat() if state.expires else None,
+                        fingerprint=state.fingerprint, problem=problem)
+
+    async def device_certificate(self) -> bytes | None:
+        """The file a device downloads, while https is on; None otherwise. Raises HttpsCertificateError."""
+        state = await asyncio.to_thread(self._certificates.state)
+        return await asyncio.to_thread(self._certificates.device_file) if state.on else None
+
+    async def set_https(self, on: bool) -> HttpsNow:
+        """Turn https on or off; the state after it, with why in words when it didn't change."""
+        with stories.started(stories.HTTPS, "https.change", title=f"Turning https {'on' if on else 'off'}",
+                             area="SITE_NAMES", on=on):
+            async with self._lock:
+                said, problem = await (self._https_on() if on else self._https_off())
+            story.retitle(said)
+            return await self._https_answer(problem or self._https_problem)
+
+    async def remove_https(self) -> HttpsNow:
+        """Close https and delete the certificate with its key; nothing is deleted unless the front door let go."""
+        with stories.started(stories.HTTPS, "https.remove", title="Removing the certificate", area="SITE_NAMES"):
+            async with self._lock:
+                said, problem = await self._https_remove()
+            story.retitle(said)
+            return await self._https_answer(problem or self._https_problem)
+
+    async def _https_on(self) -> tuple[str, str]:
+        domain = self._cfg.site_domain()
+        if self._door is None:
+            return _not_on("this Hiro runs no front door", NO_FRONT_DOOR)
+        if self._door.https_note:
+            return _not_on("Windows keeps its port closed", self._door.https_note)
+        made = False
+        try:
+            made = await asyncio.to_thread(self._certificates.make, domain)
+            sites = await self._sites()
+            https = await asyncio.to_thread(lambda: self._https_part(sites, on=True))
+            await self._take(self._render(sites, https))
+            await asyncio.to_thread(self._certificates.set_on, True)
+        except (FrontDoorError, HttpsCertificateError) as exc:
+            if isinstance(exc, FrontDoorRefused):
+                short, problem = https_refused(exc.reason, self._door.https_port)
+            elif isinstance(exc, FrontDoorError):
+                short, problem = "the front door isn't answering", str(exc)
+            else:
+                short, problem = "its certificate", str(exc)
+            await self._undo_on(made)
+            return _not_on(short, problem)
+        self._https_tried = time.monotonic()
+        self._say_https("")
+        log.info(f"✅ Https on — https://{domain}", names=", ".join(https_names(sites)))
+        return f"Https on for {domain}", ""
+
+    async def _undo_on(self, made: bool) -> None:
+        """Https didn't turn on: a certificate made for it goes (no device has it), and the front door is given what
+        it had, which matters only when it took https and the state couldn't be saved."""
+        if made:
+            try:
+                await asyncio.to_thread(self._certificates.remove)
+            except HttpsCertificateError as exc:
+                log.warning("⚠️ Https — the certificate just made couldn't be deleted", error=str(exc))
+        await self._apply(announce=False)
+
+    async def _https_off(self) -> tuple[str, str]:
+        """The front door first, then the state. Http alone will do for it: with https refused (its port taken since),
+        nothing answers there either way."""
+        state = await self._https_state()
+        if state is None or not state.certificate:
+            return "Https off", ""
+        if self._door is not None:
+            loaded, note = await self._load(await self._sites(), https_on=False)
+            if not loaded:
+                return "Https not turned off: the front door didn't take it", note
+        try:
+            await asyncio.to_thread(self._certificates.set_on, False)
+        except HttpsCertificateError as exc:
+            await self._apply(announce=False)  # still on: the front door goes back to it
+            return "Https not turned off: it couldn't be saved", str(exc)
+        log.info("Https off — saved https links go on to http")
+        return "Https off", ""
+
+    async def _https_state(self) -> Any:
+        try:
+            return await asyncio.to_thread(self._certificates.state)
+        except HttpsCertificateError:  # unreadable, said in the log: only removing it is left
+            return None
+
+    async def _https_remove(self) -> tuple[str, str]:
+        if self._door is not None:
+            try:
+                await self._take(self._render(await self._sites(), None))
+            except FrontDoorError as exc:
+                return "Certificate not removed: the front door didn't take it", str(exc)
+        try:
+            await asyncio.to_thread(self._certificates.remove)
+        except HttpsCertificateError as exc:
+            return "Certificate not removed: its folder", str(exc)
+        self._say_https("")
+        log.info("🗑️ Https — the certificate and its key are deleted; https is closed")
+        return "Certificate removed", ""
 
     def _say_clashes(self, clashes: frozenset[str]) -> None:
         """Say once which of the core's names an app holds, and when the core takes one back."""
@@ -299,6 +504,11 @@ class SiteNames:
         for name in sorted(self._clashes - clashes):
             log.info(f"✅ Site names — the core serves {name} now")
         self._clashes = clashes
+
+
+def _not_on(short: str, problem: str) -> tuple[str, str]:
+    log.warning(f"⚠️ Https not turned on — {short}", error=problem)
+    return f"Https not turned on: {short}", problem
 
 
 def _same_place(a: object, b: object) -> bool:

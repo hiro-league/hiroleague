@@ -76,6 +76,14 @@ function Test-ByItselfRefused([string]$Words, [string]$HiroArgs) {
     $r = Invoke-Hiro $HiroArgs
     ($r.Code -ne 0) -and $r.Words.Contains($Words) -and -not ($r.Words -match 'running core')
 }
+# Https on the core's name, asked as a device set up for it asks (https.py)
+function Test-Https {
+    $py = Join-Path (& uv tool dir | Out-String).Trim() 'hiroleague\Scripts\python.exe'
+    $out = & $py $httpsPy $Name @args 2>&1 | Out-String
+    Write-Host "> https.py $Name $($args -join ' ')"
+    Write-Host $out
+    ($LASTEXITCODE -eq 0)
+}
 function Test-PeopleHas([string]$Who) { (Invoke-Hiro 'people list').Words -match $Who }
 # The service stopped and started by Windows, as a person does
 function Stop-Core {
@@ -140,7 +148,9 @@ function Test-DevicesKilledSix {
     return $false
 }
 $script:CheckVars['statePy'] = 'C:\hiro-test\areas\install\state.py'
-$script:CheckFunctions += 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
+$script:CheckVars['httpsPy'] = 'C:\hiro-test\areas\install\https.py'
+$script:CheckVars['firstCert'] = Join-Path $Results 'hiro-first.crt'
+$script:CheckFunctions += 'Test-Https', 'Invoke-State', 'Get-Profile', 'Test-UsesKept', 'Invoke-Hiro', 'Test-Through', 'Test-ByItself',
     'Test-ThroughRefused', 'Test-ByItselfRefused', 'Test-PeopleHas', 'Stop-Core', 'Start-Core', 'Get-DevicesPids', 'Wait-DevicesOne', 'Test-DevicesKilledSix'
 
 # An install that stops keeps its logs for a look, in results\logs\install-stopped: the service's own log folder
@@ -333,6 +343,33 @@ Test-Check 'channel enable' 120 { Test-Through 'channel enable devices' } | Out-
 Test-Check 'AI use set' 120 { Test-Through "ai uses set lab:one $(Get-Profile)" } | Out-Null
 Test-Check 'a second AI use set' 120 { Test-Through "ai uses set lab:two $(Get-Profile)" } | Out-Null
 Test-Check 'both AI uses kept' 60 { Test-UsesKept 'lab:one' 'lab:two' } | Out-Null
+
+# On, off, on again with the same certificate, removed, and on once more with a new one (as checks.sh's https_checks).
+# It ends on: the next area takes this core away, and looks for a key left behind (core.ps1, Clear-Core)
+Set-Group 'Https'
+Test-Check 'http alone until it is turned on' 60 { Test-Https closed } | Out-Null
+Test-Check 'https on' 120 { Test-Through 'https on' } | Out-Null
+Test-Check "https answers, Hiro's certificate trusted" 60 { Test-Https serves } | Out-Null
+Test-Check "the firewall lets the house in on port 443" 60 {
+    $rule = & netsh.exe advfirewall firewall show rule 'name=Hiro League front door (Caddy, TCP 443)' | Out-String
+    $rule
+    $rule -match '443'
+} | Out-Null
+Test-Check 'the certificate a device downloads' 60 { Test-Https file $firstCert } | Out-Null
+Test-Check 'https off' 120 { Test-Through 'https off' } | Out-Null
+Test-Check 'an https link goes on to http' 60 { Test-Https goes-on $firstCert } | Out-Null
+Test-Check 'https on again' 120 { Test-Through 'https on' } | Out-Null
+Test-Check 'https answers again' 60 { Test-Https serves } | Out-Null
+Test-Check 'the devices stay set up: the same certificate' 60 { Test-Https same $firstCert } | Out-Null
+Test-Check 'https remove' 120 { Test-Through 'https remove --yes' } | Out-Null
+Test-Check 'https is closed, its certificate gone' 60 { Test-Https closed } | Out-Null
+Test-Check 'no https folder left' 60 {
+    $left = @(Get-Item 'C:\ProgramData\HiroLeague\data\workspaces\*\https' -ErrorAction SilentlyContinue)
+    "$($left.Count) left"
+    $left.Count -eq 0
+} | Out-Null
+Test-Check 'https on, with a new certificate' 120 { Test-Through 'https on' } | Out-Null
+Test-Check 'https answers with the new one' 60 { Test-Https serves } | Out-Null
 
 Set-Group 'Changes with the core stopped'
 if (-not (Test-Check 'stop the core' 120 { Stop-Core })) { Skip-Rest "the core didn't stop" }

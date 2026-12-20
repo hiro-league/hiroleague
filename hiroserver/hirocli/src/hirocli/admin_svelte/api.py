@@ -26,6 +26,7 @@ from hirocli.admin_svelte.routes.events import events_router
 from hirocli.admin_svelte.routes.extensions import extensions_router
 from hirocli.admin_svelte.routes.installs import installs_router
 from hirocli.admin_svelte.routes.install_steps import install_steps_router
+from hirocli.admin_svelte.routes.https import https_router
 from hirocli.admin_svelte.routes.gateways import gateways_router
 from hirocli.admin_svelte.routes.graph_runs import graph_runs_router
 from hirocli.admin_svelte.routes.image_lab import image_lab_router
@@ -105,6 +106,7 @@ api_router.include_router(search_router)  # the extensions' embedding and rerank
 api_router.include_router(people_router)
 # People → Sign-in: the ways into HiroLeague, "Sign in with Home Assistant" an option the owner adds
 api_router.include_router(sign_in_ways_router)
+api_router.include_router(https_router)  # Settings → General → Https, and Set up this device
 api_router.include_router(logs_router)
 # Feature-gated: metrics_router is exclusive to the Metrics feature (only the Server-page Metrics
 # subtab calls /metrics/*), so the whole router is gated — no shared-endpoint split needed.

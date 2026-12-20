@@ -44,7 +44,8 @@ export type CustomFieldKey =
   | 'featureSwitches'
   // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
   | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
-  | 'faceRenderer'; // mockup (Hiro Row 1 - Body): what draws Hiro's face
+  | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
+  | 'https'; // the https switch and its certificate
 
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }
@@ -131,6 +132,8 @@ export type PrefCardSpec = {
   descriptionOf?: (ctrl: PreferencesController) => string;
   bodyId: string;
   collapsible?: boolean;
+  /** Shown to the owner alone: what it changes answers nobody else. */
+  ownerOnly?: boolean;
   body: PrefFieldSpec[];
   /** Card-level cross-field validation — the one card concern field specs can't express. The error
    * (if any) is registered via `ctrl.setSectionError(id, error)` (gating Save) and rendered under the

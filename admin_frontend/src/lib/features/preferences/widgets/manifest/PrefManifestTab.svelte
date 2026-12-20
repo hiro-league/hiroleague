@@ -12,6 +12,7 @@
     PREFERENCE_TAB_PANEL_IDS
   } from '$lib/features/preferences/shared/preferences-tabs';
   import PrefManifestCard from './PrefManifestCard.svelte';
+  import { adminSession } from '$lib/runtime/admin-session.svelte';
   import KnowledgeBrowseLink from '$lib/features/preferences/widgets/KnowledgeBrowseLink.svelte';
 
   let { ctrl, tab }: { ctrl: PreferencesController; tab: PrefTabDescriptor } = $props();
@@ -44,7 +45,7 @@
   <!-- Cards + fields are data-driven from the tab's manifest (manifest rollout). Order, sections, and
        the search index all derive from the same manifest — see preferences-tabs.ts. -->
   {#if ctrl.draft && tab.manifest}
-    {#each tab.manifest.cards as card (card.id)}
+    {#each tab.manifest.cards.filter((c) => !c.ownerOnly || adminSession.owner) as card (card.id)}
       <PrefManifestCard {ctrl} {card} />
     {/each}
   {/if}
