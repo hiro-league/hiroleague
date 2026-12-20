@@ -53,7 +53,8 @@ main() {
 mkdir -p "$CACHE/pypi" "$CACHE/python"
 end_wedged "$PYPI_PORT" /health proxpi
 end_wedged "$PYTHON_PORT" / "the Python mirror"
-made_of=$(cat "$ROOT/cache-start.sh" "$ROOT/pypi_cache.py" | sha256sum | cut -d' ' -f1)
+# Without \r: a Windows checkout may hold the same file with either line ending
+made_of=$(cat "$ROOT/cache-start.sh" "$ROOT/pypi_cache.py" | tr -d '\r' | sha256sum | cut -d' ' -f1)
 end_outdated "$PYPI_PORT" "$made_of" "$ROOT/leases"
 
 if ! listening "$PYPI_PORT"; then
