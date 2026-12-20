@@ -25,13 +25,6 @@ function Clear-Core {
     $true
 }
 
-# The service's secrets file, as `hiro service status` names it
-function Get-SecretsFile {
-    $text = & hiro service status 2>&1 | Out-String
-    if ($text -match '(?m)^\s*Secrets:\s*(\S.*?)\s*$') { return $Matches[1] }
-    return ''
-}
-
 # A Python 3.12 for the areas' helpers: uv's (the one the core runs on)
 $script:Py = 'uv run --no-project --python 3.12 python'
-$script:CheckFunctions += 'Clear-Core', 'Get-SecretsFile'
+$script:CheckFunctions += 'Clear-Core'
