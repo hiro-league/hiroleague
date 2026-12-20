@@ -26,12 +26,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from hiro_commons import logging_foundation, tasks
-from hiro_commons.env_file import EnvFileError, load_env_file
-from hiro_commons.log import Logger
-from hiro_commons.open_files import raise_open_files_limit
 from hiro_commons.process import remove_pid, spawn_detached, uv_python_cmd, write_pid
-from hiro_commons.timestamps import utc_now
 
 from hirocli.constants import (
     ENV_ADMIN_UI,
@@ -44,6 +39,22 @@ from hirocli.constants import (
     SERVICE_RESTART_EXIT_CODE,
     TERMINAL_MANAGER,
 )
+
+if __name__ == "__main__" and os.environ.get(ENV_WORKSPACE_PATH):
+    # The pid before the heavy imports below, a fix: the first start after an install or an upgrade compiles about
+    # 2,700 modules for them, which took a slow Mac and a slow Windows 11 more than the 20 s `hiro start` waits for
+    # the pid, so a start that was going well was reported as failed. `hiro start` then waits for the server itself
+    # while this process lives (tools/server_control.py, wait_until_up). Here and not in a file of its own: the core
+    # before an upgrade starts the new one by this file's path.
+    write_pid(Path(os.environ[ENV_WORKSPACE_PATH]), PID_FILENAME)
+
+import psutil
+from hiro_commons import logging_foundation, tasks
+from hiro_commons.env_file import EnvFileError, load_env_file
+from hiro_commons.log import Logger
+from hiro_commons.open_files import raise_open_files_limit
+from hiro_commons.timestamps import utc_now
+
 from hirocli.domain.config import (
     Config,
     State,
@@ -66,6 +77,7 @@ from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.db import db_path, ensure_db, kept_open
 from hirocli.domain.events import DomainEventType, get_domain_event_bus
 from hirocli.domain.features import feature_active
+from hirocli.runtime import first_imports
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.event_handler import EventHandler
@@ -496,7 +508,8 @@ async def _main(
 
     LogKeeping(ctx).start()
 
-    log.info("🚀 Hiro Server starting...", workspace=workspace_name, foreground=foreground, admin=admin)
+    log.info("🚀 Hiro Server starting...", workspace=workspace_name, foreground=foreground, admin=admin,
+             process_age_s=round(time.time() - psutil.Process().create_time(), 1))
     # Before anything reads a provider key: they come from the environment when the keyring is off (a service).
     _load_service_secrets()
     log.info(
@@ -863,4 +876,5 @@ if __name__ == "__main__":
     _ws_name = os.environ.get(ENV_WORKSPACE) or None
     # A terminal run's next server shows its output in the terminal, as the first one did.
     _foreground = os.environ.get(ENV_SERVICE_MANAGER) == TERMINAL_MANAGER
+    first_imports.load(admin=_admin)  # before the loop runs, which they would hold
     asyncio.run(_main(foreground=_foreground, workspace_name=_ws_name, admin=_admin, metrics=_metrics))

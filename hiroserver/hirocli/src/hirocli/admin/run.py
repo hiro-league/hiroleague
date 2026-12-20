@@ -83,7 +83,8 @@ async def run_admin_ui(ctx: ServerContext) -> None:
     from hirocli.admin.stories import AdminStories
 
     admin_app.add_middleware(AdminStories)
-    include_admin_svelte_api(admin_app)
+    # Off the loop, a fix: copying every route in reads each one's signature again, about 2 s on a slow machine
+    await asyncio.to_thread(include_admin_svelte_api, admin_app)
 
     # Dev "external UI" mode (HIRO_ADMIN_UI_EXTERNAL=1, set by dev-sync-fast.sh --external-ui):
     # the Svelte UI is served live by a separately-started vite dev server (proxying /api back

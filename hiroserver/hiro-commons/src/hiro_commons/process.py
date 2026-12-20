@@ -136,8 +136,8 @@ def wait_for_pid(
     pid = read_pid(base_path, pid_filename)
     if pid is not None and is_running(pid):
         return pid
-    stderr_tail = _stderr_tail(stderr_log)
-    stderr_hint = f"\n\nRecent stderr:\n{stderr_tail}" if stderr_tail else ""
+    tail = stderr_tail(stderr_log)
+    stderr_hint = f"\n\nRecent stderr:\n{tail}" if tail else ""
     raise RuntimeError(
         f"Child process did not start within {timeout}s "
         f"(pid_file={base_path / pid_filename}, last_pid={pid})"
@@ -145,7 +145,7 @@ def wait_for_pid(
     )
 
 
-def _stderr_tail(stderr_log: Path | None, *, max_lines: int = 40) -> str:
+def stderr_tail(stderr_log: Path | None, *, max_lines: int = 40) -> str:
     if stderr_log is None or not stderr_log.exists():
         return ""
     try:

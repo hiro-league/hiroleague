@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from hiro_commons.process import (
     read_running_pid,
     remove_pid,
     spawn_detached,
+    stderr_tail,
     stop_process,
     uv_python_cmd,
     wait_for_pid,
@@ -45,6 +47,7 @@ from ..domain.config import Config, load_config, master_key_path, workspace_log_
 from ..domain.crypto import load_or_create_master_key
 from ..domain.features import feature_active
 from ..domain.workspace import WorkspaceError, WorkspaceRegistry, create_workspace, resolve_workspace
+from ..domain.workspace_server_client import STARTING_CORE_WAIT_S
 
 log = Logger.get("TOOLS.SERVER")
 
@@ -54,6 +57,17 @@ log = Logger.get("TOOLS.SERVER")
 # ---------------------------------------------------------------------------
 
 
+def port_answers(port: int, timeout: float = 0.3) -> bool:
+    """Whether something accepts TCP connections on this machine's ``port``."""
+    import socket
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def admin_ui_ready(admin_port: int, timeout: float = 0.3) -> bool:
     """Return True if something is accepting TCP connections on the admin port.
 
@@ -61,25 +75,17 @@ def admin_ui_ready(admin_port: int, timeout: float = 0.3) -> bool:
     has bound ``admin_port`` and is ready to serve. Used to avoid advertising a
     dashboard URL before it actually responds.
     """
-    import socket
-
-    try:
-        with socket.create_connection(("127.0.0.1", admin_port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+    return port_answers(admin_port, timeout)
 
 
 def wait_for_admin_ui(admin_port: int, timeout: float = 15.0) -> bool:
     """Poll ``admin_port`` until the admin UI is bound, or ``timeout`` elapses.
 
-    Background ``hiro start`` returns as soon as the server PID file appears, but
-    the admin UI binds its port a moment later (it is launched as an async task).
+    Background ``hiro start`` returns once the server's control port answers; the
+    admin UI binds its own port at about the same time (it is launched as an async task).
     Callers use this to wait for a real, clickable URL and to detect a bind
     failure instead of printing a dead link. Returns True once bound.
     """
-    import time
-
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if admin_ui_ready(admin_port):
@@ -119,6 +125,7 @@ def start_server(
         import asyncio as _asyncio
 
         try:
+            from hirocli.runtime import first_imports
             from hirocli.runtime.server_process import _main
         except ImportError as exc:
             # A fresh Windows lacks Microsoft's C++ runtime, which the graph database needs: say what to install,
@@ -130,6 +137,7 @@ def start_server(
                 raise ValueError(f"Microsoft's Visual C++ runtime is missing here: {cpp_runtime.BY_HAND}.") from exc
             raise
 
+        first_imports.load(admin=admin)  # before the loop runs, which they would hold
         try:
             restart = _asyncio.run(
                 _main(
@@ -163,7 +171,28 @@ def start_server(
     stderr_log = log_dir / "stderr.log"
     spawn_detached([*uv_python_cmd(), script], env=env, stderr_log=stderr_log)
 
-    return wait_for_pid(workspace_path, PID_FILENAME, stderr_log=stderr_log)
+    child = wait_for_pid(workspace_path, PID_FILENAME, stderr_log=stderr_log)
+    wait_until_up(config.http_port, child, stderr_log)
+    return child
+
+
+def wait_until_up(http_port: int, pid: int, stderr_log: Path, *, timeout: float = STARTING_CORE_WAIT_S) -> None:
+    """Wait until a server just started answers on its control port, which it opens last, for as long as its process
+    lives: the first start after an install or an upgrade compiles every library, which takes a slow machine a minute.
+
+    Raises RuntimeError, with what the server said last, when its process ends first. One still starting after
+    ``timeout`` is left to go on, with a warning."""
+    deadline = time.monotonic() + timeout
+    while not port_answers(http_port):
+        if not is_running(pid):
+            tail = stderr_tail(stderr_log)
+            raise RuntimeError(f"The server ended while it was starting (PID {pid})."
+                               + (f"\n\nRecent stderr:\n{tail}" if tail else ""))
+        if time.monotonic() >= deadline:
+            log.warning(f"⚠️ The server still isn't answering after {timeout:.0f} s: it is left to start", pid=pid,
+                        http_port=http_port)
+            return
+        time.sleep(0.25)
 
 
 def ports_to_open(config: Config, *, admin: bool) -> list[tuple[int, str]]:
