@@ -522,6 +522,7 @@ def _mac_run(tmp_path: Path, areas: str, fails: str = "") -> tuple[list[str], li
 
 _AFTER_RESTART = ["install: core back after the restart: yes", "install: lab-mac.local resolves after the restart: yes",
                   "install: front door answers lab-mac.local after the restart: yes",
+                  "install: https answers after the restart: yes",
                   "install: no new problems after the restart: yes"]
 
 
@@ -550,6 +551,7 @@ def test_a_core_that_isnt_back_after_the_restart_passes_no_check_there(tmp_path)
     assert after == ["install: core back after the restart: no", "install: the logs kept for a look: yes",
                      "install: lab-mac.local resolves after the restart: skip",
                      "install: front door answers lab-mac.local after the restart: skip",
+                     "install: https answers after the restart: skip",
                      "install: no new problems after the restart: skip", "upgrade: the first part: yes"]
 
 
