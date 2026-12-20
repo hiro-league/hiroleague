@@ -307,8 +307,29 @@ not_yet_signed_in() {
   echo "$out"; echo "exit $code"
   [ $code -ne 0 ] && echo "$out" | tr -s ' \n' ' ' | grep -q "next sign-in"
 }
+
+# persons_own: the install ran the person's own copy of Hiro through sudo, and left nothing of root's in it, nor in
+# their uv cache (a folder of root's there stops their own upgrade and removal)
+persons_own() {
+  local folder left bad=0
+  for folder in "$(uv tool dir)/hiroleague" "$(uv cache dir)"; do
+    [ -d "$folder" ] || { echo "no folder $folder"; bad=1; continue; }
+    left="$(find "$folder" -user root | wc -l | tr -d ' ')"
+    echo "$folder: $left of root's"
+    [ "$left" = 0 ] || { find "$folder" -user root | head -5; bad=1; }
+  done
+  return $bad
+}
+
+# own_upgrade: the person's copy upgraded without sudo, with `hiro upgrade`'s own command (as the upgrade area does)
+own_upgrade() {
+  local torch=()
+  [ "$(uname -s)" = Darwin ] || torch=(--torch-backend cpu)
+  uv tool install --upgrade --reinstall --python 3.12 ${torch[@]+"${torch[@]}"} --find-links "$CORE" \
+    --constraints "$CORE/hiro-constraints.txt" "$CORE_WHEEL" && "$(uv tool dir)/hiroleague/bin/hiro" --help >/dev/null
+}
 export -f mode_of owner_of core_account_set owners_set core_cant_write_program sudo_lines_set person_in_group \
-  not_yet_signed_in use_next_sign_in
+  not_yet_signed_in use_next_sign_in persons_own own_upgrade
 
 # account_checks: after the service install, before anything reads the core's data; then `hiro` is the person's at
 # their next sign-in (use_next_sign_in)
@@ -320,6 +341,8 @@ account_checks() {
   check "the passwordless lines in place" 60 sudo_lines_set
   check "this person is in the hiro group" 60 person_in_group
   [ "$(uname -s)" = Darwin ] || check "before the next sign-in: the words say so" 120 not_yet_signed_in
+  check "nothing of root's in the person's copy" 120 persons_own
+  step "the person's copy upgraded, no sudo" ok "" 3600 own_upgrade
   use_next_sign_in || gate "the person's hiro couldn't be wrapped"
 }
 

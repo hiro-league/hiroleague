@@ -20,6 +20,7 @@ from .logs import register as register_logs_commands
 from .people import register as register_people_commands
 from .knowledge import register as register_knowledge_commands
 from ..domain.features import feature_active
+from ..person_files import give_back_at_exit
 from .metrics import register as register_metrics_commands
 from .root import register as register_root_commands
 from .catalog import register as register_catalog_commands
@@ -31,6 +32,10 @@ from .https import register as register_https_commands
 from .sites import register as register_sites_commands
 from .message import register as register_message_commands
 from .workspace import register as register_workspace_commands
+
+# A fix: through sudo, Python's compiled files in the person's own copy of Hiro were root's, and their
+# `uv tool upgrade` and `uv tool uninstall` failed on them. Here, not in _cli_init: `sudo hiro --help` never gets there.
+give_back_at_exit()
 
 app = typer.Typer(
     name="hiro",
