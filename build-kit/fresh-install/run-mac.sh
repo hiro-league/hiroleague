@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # One run on the macOS test VM, started by fresh.py (aicam's docs/macos-test-vm.md; never on a Mac anyone uses), in
-# two parts with a restart of the Mac between them when an area asks for one:
+# two parts with a restart of the Mac between them when an area asks for one (one restart a run):
 #   run-mac.sh <bundle> <results> <areas>           the probe (the machine itself: steps.sh), the machine set up for the
 #                                                   run (the package cache, an Intel Mac's settings, the pinned
 #                                                   downloads), then each area picked, in order (areas/<area>/mac.sh);
 #                                                   an area that wants the Mac restarted writes its name in
-#                                                   <results>/restart
-#   run-mac.sh <bundle> <results> <areas> restart   after fresh.py restarted the Mac: each area's part after it
+#                                                   <results>/restart, and the run stops there for it
+#   run-mac.sh <bundle> <results> <areas> restart   after fresh.py restarted the Mac: that area's part after it, then
+#                                                   the areas that follow it
 #
 # The bundle is fresh.py's (hiroleague/, hiroleague-code/, hello/, areas/). Each step's output goes to
 # <results>/logs/NN-<step>.log and its line to <results>/steps.txt (steps.sh), kept across the restart; fresh.py writes the result from them.
@@ -57,11 +58,12 @@ export -f uv_settings preload
 export HOME_DIR
 
 IFS=',' read -r -a picked <<<"$AREAS"
+ready=yes
+asked=""  # after the restart: the area that asked for it
 if [ "$PART" = path ]; then
   : >"$STEPS_FILE"
   echo started >"$RESULTS/started"
   if probe "$BUNDLE"; then
-    ready=yes
     CACHE_INDEX="" CACHE_PYTHONS=""
     [ -f "$BUNDLE/CACHE" ] && read -r CACHE_INDEX CACHE_PYTHONS < <(tr -d '\r' <"$BUNDLE/CACHE")  # never a \r in uv's settings
     if [ -n "$CACHE_INDEX" ] || [ "$INTEL" = yes ]; then
@@ -70,22 +72,27 @@ if [ "$PART" = path ]; then
     if [ -d "$BUNDLE/downloads/mac" ]; then
       check "the pinned downloads in place" 60 preload "$BUNDLE/downloads/mac" || ready=no
     fi
-    if [ "$ready" = yes ]; then
-      for a in "${picked[@]}"; do
-        area "$a"
-        # shellcheck source=/dev/null
-        . "$BUNDLE/areas/$a/mac.sh"
-      done
-    fi
+  else
+    ready=no
   fi
-  # A restart asked for: fresh.py restarts the Mac, then runs the part below, which ends the run
-  [ -f "$RESULTS/restart" ] && exit 0
 else
+  asked="$(cat "$RESULTS/restart")"
+fi
+
+# The areas, in order. A fix: an area that asks for the restart gets it before the next area runs. The restart came
+# after every area, and the next one starts by taking the core away (areas/core.sh), so install's part after it
+# looked for a core that was gone.
+if [ "$ready" = yes ]; then
   for a in "${picked[@]}"; do
-    if grep -qx "$a" "$RESULTS/restart" 2>/dev/null; then
-      area "$a"
-      # shellcheck source=/dev/null
-      . "$BUNDLE/areas/$a/mac.sh"
+    [ -z "$asked" ] || [ "$a" = "$asked" ] || continue  # it ran before the restart
+    area "$a"
+    # shellcheck source=/dev/null
+    . "$BUNDLE/areas/$a/mac.sh"
+    if [ -n "$asked" ]; then  # its part after the restart is done: the areas that follow run from their start
+      asked=""
+      PART=path
+    elif grep -qx "$a" "$RESULTS/restart" 2>/dev/null; then
+      exit 0  # fresh.py restarts the Mac, then runs this script again with `restart`
     fi
   done
 fi

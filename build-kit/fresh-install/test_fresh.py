@@ -460,6 +460,99 @@ check "after it" 10 true
                                         "logs/04-needed.log"]
 
 
+# The Mac's run script and its restart (run-mac.sh): the real script and the real install area's part after the restart,
+# with the machine's own commands stood in. A check passes unless FAILS names it.
+_MAC_STEPS = """
+AREA=machine SKIP_WHY=""
+STEPS_FILE="$RESULTS/steps.txt"
+probe() { :; }
+area() { AREA="$1" SKIP_WHY=""; }
+group() { :; }
+gate() { SKIP_WHY="$1"; }
+sleep() { :; }
+sysctl() { echo '{ sec = 1796594169, usec = 812345 }'; }
+check() {
+  [ "$AREA" != machine ] || return 0
+  local ok=yes
+  [ "$1" != "${FAILS:-}" ] || ok=no
+  [ -z "$SKIP_WHY" ] || ok=skip
+  echo "$AREA|$1|$ok" >>"$STEPS_FILE"
+  [ "$ok" = yes ]
+}
+"""
+# Install's first part is stood in (it needs a Mac); its part after the restart is the real one
+_MAC_INSTALL = """
+if [ "$PART" = path ]; then check "the first part"; echo install >>"$RESULTS/restart"; return 0; fi
+. '{real}'
+"""
+_MAC_AREA = """
+[ "$PART" = path ] || return 0
+check "the first part"
+"""
+
+
+def _mac_run(tmp_path: Path, areas: str, fails: str = "") -> tuple[list[str], list[str]]:
+    """A run on the Mac as fresh.py drives it: its steps before the restart, and the ones after it."""
+    bundle, results = tmp_path / "bundle", tmp_path / "results"
+    install = fresh.HERE / "areas" / "install"
+    scripts = {"steps.sh": _MAC_STEPS, "hiroleague/VERSION": "0.0.1", "hiroleague/hiroleague-0.0.1-py3-none-any.whl": "",
+               "areas/install/checks.sh": (install / "checks.sh").read_text(encoding="utf-8"),
+               "areas/install/mac.sh": _MAC_INSTALL.replace("{real}", (install / "mac.sh").as_posix()),
+               **{f"areas/{a}/mac.sh": _MAC_AREA for a in ("tests", "upgrade", "onboarding")}}
+    for name, text in scripts.items():
+        (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+        (bundle / name).write_text(text, encoding="utf-8", newline="\n")
+    results.mkdir()
+
+    def part(*args: str) -> list[str]:
+        had = len(_steps_txt(results)) if args else 0
+        done = subprocess.run([shutil.which("bash"), (fresh.HERE / "run-mac.sh").as_posix(), bundle.as_posix(),
+                               results.as_posix(), areas, *args], check=False, capture_output=True, text=True,
+                              timeout=60, env={**os.environ, "HIRO_FRESH_NAME": "lab-mac", "FAILS": fails})
+        assert done.returncode == 0, done.stdout + done.stderr
+        return [": ".join(r) for r in _steps_txt(results)[had:]]
+
+    before, after = part(), []
+    if (results / "restart").is_file():
+        assert not (results / "finished").is_file()  # it stopped for the restart
+        after = part("restart")
+    assert (results / "finished").is_file()
+    return before, after
+
+
+_AFTER_RESTART = ["install: core back after the restart: yes", "install: lab-mac.local resolves after the restart: yes",
+                  "install: front door answers lab-mac.local after the restart: yes",
+                  "install: no new problems after the restart: yes"]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize(("areas", "before", "after"), [
+    ("install", ["install"], []),
+    # The areas that follow take install's core away: they wait for its part after the restart
+    ("install,tests,upgrade,onboarding", ["install"], ["tests", "upgrade", "onboarding"]),
+    ("tests,install,upgrade", ["tests", "install"], ["upgrade"]),
+])
+def test_the_mac_restarts_before_the_area_that_follows_the_one_that_asked(tmp_path, areas, before, after) -> None:
+    assert _mac_run(tmp_path, areas) == ([f"{a}: the first part: yes" for a in before],
+                                         _AFTER_RESTART + [f"{a}: the first part: yes" for a in after])
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+def test_the_mac_restarts_only_when_an_area_asks(tmp_path) -> None:
+    assert _mac_run(tmp_path, "upgrade,onboarding") == (["upgrade: the first part: yes",
+                                                         "onboarding: the first part: yes"], [])
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="needs bash")
+def test_a_core_that_isnt_back_after_the_restart_passes_no_check_there(tmp_path) -> None:
+    # The log read passed with nothing to read. The area that follows still runs
+    _, after = _mac_run(tmp_path, "install,upgrade", fails="core back after the restart")
+    assert after == ["install: core back after the restart: no", "install: the logs kept for a look: yes",
+                     "install: lab-mac.local resolves after the restart: skip",
+                     "install: front door answers lab-mac.local after the restart: skip",
+                     "install: no new problems after the restart: skip", "upgrade: the first part: yes"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
 def test_a_windows_step_or_check_past_its_limit_is_ended_with_its_tree(tmp_path) -> None:
     script = tmp_path / "t.ps1"
