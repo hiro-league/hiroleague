@@ -3,6 +3,11 @@
 > **Status:** Research note (no code changes). Goal: bring the live **chat** conversation-memory
 > experience up to the quality the **memory-eval** track already reaches.
 >
+> **How a reply gets its memories now:** the search names the items the reply needs and adds a note on them
+> (`pick_useful`), and the reply is shown only those, the note under them in "## Memories retrieved". There is no
+> `search_conclusion` block and no `memory_draft`, which this note plans below; the eval keeps the whole set found and
+> the answer as written. [`context-assembly.md`](context-assembly.md) has the reply's sections.
+>
 > **Eval vs chat today:** the eval recall leg runs an **agentic retrieval loop**
 > (`hiro_memory/conversation/agent/`, `run_retrieval`); chat still does a single `memory.search()` + a flat
 > `memory_block`. Code **takes precedence over docs**. Retrieval **config/engine is already shared**

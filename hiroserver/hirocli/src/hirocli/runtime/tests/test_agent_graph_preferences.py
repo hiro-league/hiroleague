@@ -33,7 +33,8 @@ def _canned_recall(
         {"event": "sub_result", "turn": 1, "sid": 1, "returned": 1, "new": 1, "accumulated_total": 1},
         {"event": "final", "turn": 2, "cumulative_agent_turns": 2, "answer_len_chars": len(draft)},
     ]
-    result = RetrievalResult(accumulator=acc, answer_text=draft, transcript=transcript)
+    result = RetrievalResult(accumulator=acc, answer_text=draft, transcript=transcript, useful=frozenset({1}),
+                             note=draft)
 
     async def _fake_retrieve(query, **_kw):
         return result
@@ -199,20 +200,19 @@ async def test_memory_recall_and_compose_context_injects_memory(tmp_path, monkey
     )
 
     assert events[0]["event"] == GRAPH_MEMORY_RETRIEVED
-    # P2: the loop yields rich recall rows (kind/search_id/goal) + a draft grounding note.
+    # P2: the loop yields rich recall rows (kind/search_id/goal) + its note on them.
     assert result["retrieved_memories"][0]["memory"] == "User prefers concise replies"
-    assert result["memory_draft"] == "They prefer concise replies."
+    assert result["memory_note"] == "They prefer concise replies."
     assert message_result["messages"][0].content == "what should you remember?"
     # Persona is NOT in the context block (it stays a stable system message). Instructions lead, before the
     # person's message; after it the Memories section renders richly (P3): kind-grouped "### Relevant Facts"
     # with the fact line.
     assert ctx_result["turn_context"].startswith("## Objective")
     turn_context = ctx_result["turn_context_after"]
-    assert "## Memories retrieved\n\n### Relevant Facts\n- User prefers concise replies" in turn_context
-    # P4: the loop's draft rides as a "search conclusion" block + a light grounding nudge, both in
-    # the turn's context (not the persona system prompt).
-    assert "## Memory search conclusion\n\nThey prefer concise replies." in turn_context
-    assert "Use the recalled memory" in turn_context
+    # The search's note follows its items, then the line on how to use them, all in the turn's context (not the
+    # persona system prompt).
+    assert ("## Memories retrieved\n\n### Relevant Facts\n- User prefers concise replies\n\n"
+            "They prefer concise replies.\n\nUse the recalled memory") in turn_context
 
 
 @pytest.mark.asyncio
@@ -232,11 +232,11 @@ async def test_memory_recall_records_search_and_result_previews(tmp_path, monkey
 
     row = sink.row("memory_recall") or {}
     # Input carries the query; output_preview is now the REAL recalled facts (numbered, scored when
-    # available), and the stats (facts/turns/searches) moved to decision_detail.
+    # available), and the stats (useful/found/turns/searches) moved to decision_detail.
     assert str(row.get("input_preview") or "").startswith("q: tea preference?")
     assert str(row.get("output_preview") or "").startswith("1. User prefers concise replies")
     assert row.get("decision_kind") == "retrieved"
-    assert str(row.get("decision_detail")) == "1facts/2turns/1searches"
+    assert str(row.get("decision_detail")) == "1useful/1found/2turns/1searches"
 
 
 def _patch_ingest(monkeypatch, *, returns: int, sink: list[dict]):

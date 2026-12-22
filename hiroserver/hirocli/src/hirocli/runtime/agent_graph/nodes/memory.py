@@ -35,7 +35,7 @@ from hiro_memory.replies import normalize_reply_content
 from hiro_memory.ledger import current_entry, graph_logged, observe, record_child, substep_scope
 from ..node_group import NodeGroup
 from ..outcomes import NodeOutcome, emit_outcome
-from ..state import GraphState
+from ..state import MEMORY_COULD_NOT_RUN, MEMORY_NOTHING_USEFUL, GraphState
 
 log = Logger.get("AGENT.GRAPH")
 
@@ -65,6 +65,20 @@ def _no_stream(_chunk: Any) -> None:
     """The stream writer of work that outlives its run: nobody reads its events."""
 
 
+def _handed(rows: list[dict[str, Any]] | None = None, *, note: str = "", ended: str = "") -> dict[str, Any]:
+    """What a turn's memory search hands its reply. Every way out of the node writes all of it, so a turn never reads
+    what an earlier one left in the state."""
+    return {"retrieved_memories": rows or [], "memory_note": note, "memory_ended": ended}
+
+
+def _search_errored(transcript: list[dict[str, Any]]) -> bool:
+    """Whether part of the search didn't run: one of its searches failed, or the search tool never got through. A
+    call refused and then put right isn't one. Pure."""
+    ran = [row for row in transcript if row.get("event") == "sub_result"]
+    return any(row.get("error") for row in ran) or (
+        not ran and any(row.get("event") == "tool_error" for row in transcript))
+
+
 class MemoryNodes(NodeGroup):
     """Memory recall + ingest — constructed from ``AgentServices`` only."""
 
@@ -92,36 +106,39 @@ class MemoryNodes(NodeGroup):
     async def memory_recall_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
         """Agentic memory recall (the Graphiti retrieval loop) before context assembly.
 
-        Phase 2 (memory-eval-vs-chat-parity): replaces the pre-P2 single-shot ``memory.search()``
-        with the shared, history-aware, abstain-allowed loop (``MemoryRetriever`` over
-        ``memory.retrieval.*`` config). Produces the recalled rows AND a draft grounding note
-        (``memory_draft``) for the persona (consumed in Phase 4). Runs after ``trim_history`` so the
+        Runs the shared, history-aware, abstain-allowed loop (``MemoryRetriever`` over
+        ``memory.retrieval.*`` config), which ends by naming the items the reply needs. The reply gets those
+        items and the search's note on them, or, with none, how the search ended (``memory_ended``): it found
+        nothing useful, it couldn't run, or no search was needed. When the search's last answer can't be read, the
+        reply gets everything found. Runs after ``trim_history`` so the
         history it sees is already bounded to ``chat.max_messages``.
         """
         text = state.get("user_text") or ""
         observe(input=f"q: {text[:160]}" if text.strip() else "q: <empty>")
 
-        memory = self.services.memory
-        if not text.strip() or memory is None:
-            observe(
-                decision=("empty", "disabled" if memory is None else "no_query"),
-                output="results: 0; disabled" if memory is None else "results: 0; no_query",
-            )
-            return {}
+        if not text.strip():
+            observe(decision=("empty", "no_query"), output="results: 0; no_query")
+            return _handed()
 
         memory_prefs = self.prefs.memory()
         if not bool(getattr(memory_prefs, "enabled", False)):
             observe(decision=("empty", "disabled"), output="results: 0; disabled")
-            return {}
+            return _handed()
         # Independent per-direction toggle: skip retrieval when memory search is off.
         if not bool(getattr(getattr(memory_prefs, "search", None), "enabled", True)):
             observe(decision=("empty", "search_disabled"), output="results: 0; search disabled")
-            return {}
+            return _handed()
 
         prefs = self.prefs.current
         if prefs is None:
             observe(decision=("empty", "no_prefs"), output="results: 0; prefs unavailable")
-            return {}
+            return _handed()
+
+        memory = self.services.memory
+        if memory is None:
+            # Switched on, but it couldn't be built (no model or embedding profile yet): its build logged why
+            observe(decision=("empty", "unavailable"), output="results: 0; memory unavailable")
+            return _handed(ended=MEMORY_COULD_NOT_RUN)
 
         # Lazy imports keep the retrieval-loop deps off this module's base import path.
         from ....domain.preferences import resolve_chat_retrieval_agent_prompt
@@ -157,7 +174,7 @@ class MemoryNodes(NodeGroup):
         )
         if model is None:
             observe(decision=("empty", "no_model"), output="results: 0; no retrieval model")
-            return {}
+            return _handed(ended=MEMORY_COULD_NOT_RUN)
 
         # Database reads: off the loop (Ground B)
         memory_user_id = await asyncio.to_thread(
@@ -201,6 +218,7 @@ class MemoryNodes(NodeGroup):
                 user_name=user_name,
                 agent_name=agent_name,
                 per_step_usage=trace_on,
+                pick_useful=True,
             )
         except Exception as exc:
             observe(
@@ -212,17 +230,16 @@ class MemoryNodes(NodeGroup):
                 error=str(exc),
                 exc_info=True,
             )
-            return {}
+            return _handed(ended=MEMORY_COULD_NOT_RUN)
 
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        rows = [
-            accumulated_item_to_recall_row(item) for item in present_accumulator(result.accumulator)
-        ]
-        draft = (result.answer_text or "").strip() or None
+        found = present_accumulator(result.accumulator)
+        rows = [accumulated_item_to_recall_row(item) for item in result.useful_items(found)]
+        note = result.note if rows else ""
         n = len(rows)
 
-        # G3: persist the loop transcript sidecar (turns/sub-queries) AND the recalled rows + draft
-        # answer companion — trace tier only, best-effort. The companion feeds Graph Runs' recall
+        # G3: persist the loop transcript sidecar (turns/sub-queries) AND the companion with the rows
+        # and the note the reply is handed — trace tier only, best-effort. The companion feeds Graph Runs' recall
         # detail dialog: its Overview + Facts/Entities/Episodes tables (with counts).
         if trace_on:
             entry = current_entry.get()
@@ -242,7 +259,7 @@ class MemoryNodes(NodeGroup):
                     run_id=str(entry.run_id),
                     slot=str(entry.step_index),
                     recalled=rows,
-                    answer=draft or "",
+                    answer=note,
                 )
                 # Per-turn / per-search sub-nodes (4.1, 4.2 …) under this memory_recall step: one
                 # priced memory/recall_turn per LLM turn + one memory/search per sub-query, so the
@@ -252,29 +269,36 @@ class MemoryNodes(NodeGroup):
                 for spec in build_recall_ledger_substeps(result.transcript, model_id=model_id):
                     record_child(**spec)
 
-        # G2: decision distinguishes recalled / abstained (the loop chose NOT to search) / errored /
-        # empty — so "why no memory this turn" is answerable in Graph Runs (observability by design).
-        # decision_detail carries the STATS (facts/turns/searches); output_preview carries the REAL
-        # recalled facts (numbered, scored) — the useful content, not counts.
+        # G2: decision distinguishes recalled / abstained (the loop chose NOT to search) / errored / nothing useful
+        # — so "why no memory this turn" is answerable in Graph Runs (observability by design).
+        # decision_detail carries the STATS (useful/found/turns/searches; "all" when the search's last answer couldn't be
+        # read); output_preview carries the REAL recalled facts (numbered, scored) — the useful content, not counts.
         summary = summarize_agent_transcript(result.transcript)
+        stats = f"{len(found)}found/{summary.agent_turns}turns/{summary.searches}searches"
+        ended = ""
         if n:
-            decision = ("retrieved", f"{n}facts/{summary.agent_turns}turns/{summary.searches}searches")
+            picked = "all" if result.useful is None else f"{n}useful"
+            decision = ("retrieved", f"{picked}/{stats}")
             preview = format_recall_items_preview(rows, max_items=5)
+        elif _search_errored(result.transcript):
+            # An error never reads as "nothing found": what failed may have held the answer
+            ended = MEMORY_COULD_NOT_RUN
+            decision = ("empty", f"{result.error_count}errors")
+            preview = f"recall emptied by {result.error_count} search error(s)"
         elif summary.searches == 0:
             decision = ("abstained", "no_recall_needed")
             preview = "abstained — no memory needed this turn"
-        elif getattr(result, "error_count", 0):
-            decision = ("empty", f"{result.error_count}errors")
-            preview = f"recall emptied by {result.error_count} search error(s)"
         else:
-            decision = ("empty", "0")
-            preview = "nothing recalled"
+            ended = MEMORY_NOTHING_USEFUL
+            decision = ("empty", f"0useful/{stats}")
+            preview = f"nothing useful among {len(found)} found" if found else "nothing found"
         log.info(
-            "✅ memory_recall — %s · rows=%d · searches=%d · draft=%s",
+            "✅ memory_recall — %s · useful=%d of %d found · searches=%d · note=%s",
             state.get("inbound_id", "?"),
             n,
+            len(found),
             summary.searches,
-            "yes" if draft else "no",
+            "yes" if note else "no",
             elapsed_ms=elapsed_ms,
         )
         emit_outcome(
@@ -286,7 +310,7 @@ class MemoryNodes(NodeGroup):
                 event=(GRAPH_MEMORY_RETRIEVED, {"count": n, "elapsed_ms": elapsed_ms}),
             ),
         )
-        return {"retrieved_memories": rows, "memory_draft": draft}
+        return _handed(rows, note=note, ended=ended)
 
     @graph_logged(captures={"usage", "decision"}, on_error="raise")
     async def memory_out_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:

@@ -46,6 +46,23 @@ def test_memory_extraction_counts_the_character_only_for_what_it_took_up() -> No
     assert "An offer about a thing" not in p.DEFAULT_PERSON_MEMORY_PROMPT
 
 
+def test_the_memory_search_asks_for_its_last_answer_in_the_form_the_code_reads() -> None:
+    """Michel's words, as the search's model reads them: the prompt goes through ``.format()``, so its form's braces
+    are doubled in the file."""
+    text = p.DEFAULT_MEMORY_CHAT_RETRIEVAL_AGENT_PROMPT.replace("\r\n", "\n").format(
+        MAX_AGENT_TURNS=3, MAX_PARALLEL_SEARCHES=3, MAX_LIMIT=25, USER_NAME="Sara", AGENT_NAME="Hiro")
+    assert (
+        "If nothing relevant was found, name none\nand leave the note empty. Answer with this form only:\n\n"
+        "{\n"
+        '  "useful": [list of numbers: The items the reply needs: they answer the message, or change what the '
+        "assistant would say to it. An item that is only about the same person or a nearby subject stays out. Empty "
+        "when there is none],\n"
+        '  "note":   "string: The grounding note. Empty when the items speak for themselves"\n'
+        "}\n\n## Identities\n"
+    ) in text
+    assert "No relevant memory" not in text
+
+
 def test_the_reply_instructions_keep_each_persons_chats_theirs_and_reply_under_replying() -> None:
     text = p.DEFAULT_CHAT_INSTRUCTIONS.replace("\r\n", "\n")
     assert "## Answering" not in text

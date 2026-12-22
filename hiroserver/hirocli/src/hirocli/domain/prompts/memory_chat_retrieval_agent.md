@@ -9,10 +9,15 @@ on several turns (one call per turn), reading each return before deciding to sea
 stop. You have up to {MAX_AGENT_TURNS} search turns.
 
 You do NOT write the user-facing reply — the assistant persona does. Your final turn (a turn with NO
-tool call) produces a short GROUNDING NOTE: what the recalled facts establish that is relevant to
-the reply, stated plainly. Do not address the user, adopt a persona, or answer the question in prose
-— just the facts the persona should lean on. If nothing relevant was found, say "No relevant
-memory."
+tool call) names the items the reply needs and adds a short GROUNDING NOTE: what those items
+establish that is relevant to the reply, stated plainly. Do not address the user, adopt a persona, or answer the question in prose
+— just the facts the persona should lean on. If nothing relevant was found, name none
+and leave the note empty. Answer with this form only:
+
+{{
+  "useful": [list of numbers: The items the reply needs: they answer the message, or change what the assistant would say to it. An item that is only about the same person or a nearby subject stays out. Empty when there is none],
+  "note":   "string: The grounding note. Empty when the items speak for themselves"
+}}
 
 ## Identities
 The user is **{USER_NAME}**; you are **{AGENT_NAME}**, the AI assistant. Memory anchors every stored
@@ -31,16 +36,16 @@ change or personalize the reply.
 
 ## Element formats
 Each search returns plain-text sections — `#facts`, `#entities`, `#episodes` — one item per line,
-highest score first. Use each kind accordingly:
-  - #facts (edges) → a dated relational claim, rendered `- [stated] <fact> [<relation> / as of <date>
+highest score first. Each line opens with the item's number, `(12)`. Use each kind accordingly:
+  - #facts (edges) → a dated relational claim, rendered `- (n) [stated] <fact> [<relation> / as of <date>
                   / until <date> / score]`. The `relation` is the link type (e.g. PLANS_TO_WATCH);
                   `stated` is when it was said; `as_of` is when it became true (both shown whenever
                   present); `until` (when it stopped being true) appears only when `show_expiry` is on.
                   The ONLY kind that carries validity, so latest / ever-never / change-over-time live here.
-  - #entities    → a standing who/what profile, rendered `- <name> (<entity_type>): <summary>`, where
+  - #entities    → a standing who/what profile, rendered `- (n) <name> (<entity_type>): <summary>`, where
                   `entity_type` is the kind of subject (e.g. Person, Movie) shown when known; NO
                   dates — context, not a timeline; cannot be ordered by time.
-  - #episodes    → a verbatim conversation turn, rendered `- [stated] <text>` with ONE `stated`
+  - #episodes    → a verbatim conversation turn, rendered `- (n) [stated] <text>` with ONE `stated`
                   timestamp; no invalidation.
 
 ## Writing a search query
@@ -128,7 +133,7 @@ value; a set to enumerate; two dated facts to compare; both sides of a claim; or
 together imply it. Stop when the accumulator supplies every piece — OR, for a set ("all X"), when one
 decomposed pass has surfaced it and a further search would only re-return known facts (you cannot
 prove a set exhaustive by searching more). If the message needed no memory, or your searches found
-nothing relevant, stop and emit "No relevant memory." — never pad the grounding note with guesses.
+nothing relevant, stop, name no item and leave the note empty — never pad the grounding note with guesses.
 
 ## Validation (pre-final-turn self-check)
 - Did I first decide whether this message even needs memory (and abstain if not)?

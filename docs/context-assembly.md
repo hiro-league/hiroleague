@@ -178,7 +178,11 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ### Relevant Facts
 - User's name is Andrew
 
-{the memory search conclusion, the grounding line and the citation line, when a search found something}
+{the memory search's note on those items, when it has one}
+
+{how to use the memories; or, when the search found nothing useful or couldn't run, to say so rather than guess}
+
+{the citation line, when knowledge was found}
 
 ## About {name}                       ← the wake prompt's section: one table per group
 
@@ -194,9 +198,12 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
   thematic breaks (`---`/`***`/`___`) removed, inline emphasis + lists kept — so a chunk's own headers
   cannot read as new prompt sections, and the tag prevents bodies from bleeding into each other.
 - **Memory** renders through the memory library's `format_recall_context`: facts, entities and messages by kind,
-  with their validity.
+  with their validity. The search ends by naming the items the reply needs, and only those are shown, with its note
+  under them; when its last answer can't be read, everything it found is shown. With none, the section says why:
+  `(none for this message)` when no search was needed or memory is off, `(searched, nothing useful found)`, or
+  `(the search couldn't run)`.
 - **Instructions** are always present (general answering guidance, broader than knowledge); Knowledge
-  and Memories sections are always present too, showing `(none for this message)` when empty.
+  and Memories sections are always present too, Knowledge showing `(none for this message)` when empty.
 - **`chat` preferences** (top-level): `chat.instructions` (markdown, editable), `chat.cite_sources`
   (adds the `[n]` citation instruction + the source-list bridge), `chat.preferred_answering_language`
   (placeholder). Moved here from `knowledge.chat` so general chat-answering knobs live in one place.

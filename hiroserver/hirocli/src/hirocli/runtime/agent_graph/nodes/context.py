@@ -42,7 +42,6 @@ from ..context_assembly import (
     output_format_block,
     now_line,
     SkillRow,
-    search_conclusion_block,
     shared_block,
     skills_block,
     tools_block,
@@ -224,16 +223,16 @@ class ContextNodes(NodeGroup):
     async def compose_context_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
         sources = state.get("knowledge_sources") or []
         memories = state.get("retrieved_memories") or []
-        draft = state.get("memory_draft")
+        ended = str(state.get("memory_ended") or "")
         now = house_now()
         person, skills = await self._turn_memories(state, now)
         name = str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
         if self._wake:
             return self._wake_message(state, person, skills, name=name, today=now.date())
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
-        # empty); the citation instruction, the recall-loop conclusion (P4), and the memory-grounding
-        # nudge (P4) are conditional. Knowledge renders from the structured sources (tagged,
-        # neutralized), not the pre-joined string. The conclusion + grounding ride in turn_context
+        # empty, or how the memory search ended); the citation instruction and the line on how to use the
+        # memories, or on having none, are conditional. Knowledge renders from the structured sources (tagged,
+        # neutralized), not the pre-joined string. They all ride in turn_context
         # (never the persona system prompt), so character voice stays clean.
         # The assembler orders the blocks (their priorities, ``context_assembly.py``), not this list.
         # About the person and their recent events are the wake's sections (Mind B, phase 15: one form for both
@@ -248,9 +247,9 @@ class ContextNodes(NodeGroup):
                 # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
                 output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),
                 knowledge_block(sources),
-                memory_block(memories, self.prefs.memory_recall_render()),
-                search_conclusion_block(draft),
-                memory_grounding_block(has_memory=bool(memories) or bool(draft)),
+                memory_block(memories, self.prefs.memory_recall_render(), note=str(state.get("memory_note") or ""),
+                             ended=ended),
+                memory_grounding_block(has_memory=bool(memories), ended=ended, name=name),
                 citation_block(
                     has_sources=bool(sources),
                     cite_enabled=self.prefs.cite_sources(),
