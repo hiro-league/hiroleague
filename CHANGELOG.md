@@ -2,6 +2,58 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.40 · build 42 - Wed, Dec 23, 2026, 12:22 AM
+
+### Core
+
+#### Added
+
+- The Extensions page has a power button for each app Hiro installed itself. An app switched off stops, stays off through a restart, leaves the app grid, and its address says it is switched off.
+- Hiro Core has a picture and an icon of its own.
+
+#### Changed
+
+- The app grid shows each app's own large picture with its name under it, in one fixed order. It marks the app you are in, and links to Extensions for people who may open that page.
+- The dashboard's Apps card shows the same pictures and names.
+- Each page's tabs are icons on its row in the admin's menu, and the top bar shows the name of the open page.
+- The admin's menu is headed Hiro Core, and Help is a question mark at the bottom of the menu, beside light and dark.
+- `hiro extension stop` keeps an app off until `hiro extension start`; before, a restart started it again.
+
+#### Fixed
+
+- On Windows, a running Hiro is no longer shown as stopped when the computer is out of memory.
+- Stopping Hiro or its gateway says so when it couldn't be stopped, instead of saying it wasn't running.
+- Removing Hiro keeps its data folder when its server couldn't be stopped first.
+
+### Backend kit
+
+#### Added
+
+- `Extension(picture=...)` names the app's large picture, a PNG or WebP of at most 512 KB in the app's package. The app grid shows it with `site_title`; a missing or wrong file stops the app's start.
+- The kit answers `/api/apps/{extension}/picture`, so an app's pages can show every app's picture.
+
+### UI kit
+
+#### Added
+
+- `app-picture` draws an app's large picture, and `app-mark` its small icon beside its name. Both draw the "Unknown" picture for an app that has none.
+- `app-shell` takes a `menuActions` snippet for an app's own buttons at the bottom of the menu, built with `menu-action`.
+
+#### Changed
+
+- A menu longer than the window shows a thin scroll bar, and its bottom area has a background of its own.
+- `new-app.mjs` without `--icon` starts an app with the "Unknown" icon.
+
+#### Removed
+
+- `appIcon` and `APP_ICONS`: use `app-picture`, which needs no icon name.
+
+### Channel SDK
+
+#### Added
+
+- `ExtensionInfo.picture` declares an app's picture by its hash, and `hiro_channel_sdk.pictures` reads and checks the image.
+
 ## Hiro League 0.3.39 · build 41 - Sun, Dec 20, 2026, 9:36 PM
 
 ### Core
