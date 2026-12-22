@@ -70,12 +70,14 @@ def test_the_key_is_kept_replaced_and_removed_and_never_sent_back(
     monkeypatch.setattr(rights, "workspace_id_of", lambda _path: "ws-web")
     _sign_in(client, "michel")
     assert client.get("/api/web-search").json() == {"kept": False}
-    assert [s.name for s in search.services(tmp_path)][0] == "Parallel"
+    assert [s.name for s in search.services(tmp_path, kid=False)][0] == "Parallel"
     saved = client.post("/api/web-search", json={"api_key": f"  {KEY} "})
     assert saved.json() == client.get("/api/web-search").json() == {"kept": True} and KEY not in saved.text
     store = CredentialStore(tmp_path, "ws-web")
     assert store.get_api_key("tavily") == KEY
-    assert [s.name for s in search.services(tmp_path)][:2] == ["Tavily", "Parallel"]
+    assert [s.name for s in search.services(tmp_path, kid=False)][:2] == ["Tavily", "Parallel"]
+    # A kid's search uses the same key, and never the service with no adult filter
+    assert [s.name for s in search.services(tmp_path, kid=True)] == ["Tavily", "The search sites (ddgs)"]
     assert store.list_configured() == []  # no AI provider
     assert client.post("/api/web-search", json={"api_key": "another"}).json() == {"kept": True}
     assert CredentialStore(tmp_path, "ws-web").get_api_key("tavily") == "another"

@@ -1,8 +1,8 @@
 """Parallel's free search and page reader (https://docs.parallel.ai, its Search MCP server): no key, no account.
 
-It speaks MCP over HTTP: one POST per call, answered as one server-sent event. Its search takes no adult filter. Its
-terms let it use what it is sent, so the search words never say who asks, and an address only the person gave is never
-sent to it (``pages.py``).
+It speaks MCP over HTTP: one POST per call, answered as one server-sent event. Its search takes no adult filter, so a
+kid's search never asks it (``search.py``). Its terms let it use what it is sent, so the search words never say who
+asks, and an address only the person gave is never sent to it (``pages.py``).
 """
 
 from __future__ import annotations

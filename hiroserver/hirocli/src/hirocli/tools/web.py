@@ -19,6 +19,7 @@ from ..services.web.addresses import one_form, written_in
 from ..services.web.page import Page
 from .base import Tool, ToolAnswer, ToolParam
 from .rights import ToolRight
+from .rights import current as acting_now
 
 log = Logger.get("WEB")
 
@@ -60,7 +61,9 @@ class WebSearchTool(Tool):
         if not out:
             log.info("🔎 Web search not made — its words held only a link the person gave")
             return nothing
-        services = await asyncio.to_thread(searching.services, workspace_path)
+        acting = acting_now()
+        # With nobody to ask about, a kid's: never the wider search by mistake
+        services = await asyncio.to_thread(searching.services, workspace_path, kid=acting is None or acting.kid)
         try:
             found = await searching.search(out, services)
         except searching.NoAnswer:

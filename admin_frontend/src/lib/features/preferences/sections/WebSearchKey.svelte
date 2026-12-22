@@ -40,7 +40,7 @@
   async function remove() {
     const yes = await ask({
       title: 'Remove the Tavily key?',
-      description: 'Hiro goes on searching with the free services.',
+      description: "Hiro goes on searching with the free services. A kid's searches may get no answer.",
       action: 'Remove key',
       danger: true
     });
@@ -59,7 +59,7 @@
     >
       <div class="flex flex-wrap items-center gap-1.5">
         <label for="{uid}-key" class={['font-medium', !searches && 'opacity-60']}>Tavily key</label>
-        <HelpTip label="Tavily key" text="Hiro searches the web with your own Tavily account first. Without a key it uses free searches." />
+        <HelpTip label="Tavily key" text="Hiro searches the web with your own Tavily account first. Without a key it uses free searches, and a kid's searches may get no answer: they only use services with an adult filter." />
         <Badge variant="outline">Optional</Badge>
         {#if key.kept}<Badge variant="secondary">Saved</Badge>{/if}
       </div>

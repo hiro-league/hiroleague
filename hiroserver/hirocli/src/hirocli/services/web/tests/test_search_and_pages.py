@@ -101,9 +101,9 @@ def services(monkeypatch: pytest.MonkeyPatch) -> Iterator[Services]:
 
 
 def _all() -> list[Service]:
-    return [Service(tavily.NAME, functools.partial(tavily.search, key=KEY, count=8)),
-            Service(parallel.NAME, parallel.search),
-            Service(many_sites.NAME, functools.partial(many_sites.search, count=8))]
+    return [Service(tavily.NAME, functools.partial(tavily.search, key=KEY, count=8), adult_filter=True),
+            Service(parallel.NAME, parallel.search, adult_filter=False),
+            Service(many_sites.NAME, functools.partial(many_sites.search, count=8), adult_filter=True)]
 
 
 def _search(asked: list[Service] | None = None) -> list[Found]:
@@ -135,8 +135,23 @@ def test_the_owners_own_provider_is_asked_first_with_the_adult_filter(services: 
 
 
 def test_with_no_key_parallel_is_first_then_the_search_sites(services: Services, tmp_path: Path) -> None:
-    assert [s.name for s in search.services(tmp_path)] == [parallel.NAME, many_sites.NAME]
+    assert [s.name for s in search.services(tmp_path, kid=False)] == [parallel.NAME, many_sites.NAME]
     assert _search(_all()[1:]) == [Found("Peaks", "https://a.example/peak", "The tallest mountain")]
+
+
+def test_a_kids_search_never_asks_the_service_with_no_adult_filter_even_when_the_others_fail(
+    services: Services, caplog: pytest.LogCaptureFixture, tmp_path: Path,
+) -> None:
+    caplog.set_level(logging.INFO, logger="WEB")
+    asked = search.services(tmp_path, kid=True)
+    assert [s.name for s in asked] == [many_sites.NAME]
+    [line] = [r for r in caplog.records if "for a kid" in r.getMessage()]
+    assert line.levelno == logging.INFO and line.attributes["left_out"] == parallel.NAME  # type: ignore[attr-defined]
+    assert [f.address for f in _search(asked)] == ["https://s.example/"]
+    services.sites = DDGSException(WORDS)
+    with pytest.raises(NoAnswer):
+        _search(asked)
+    assert services.names() == ["sites", "sites"] and services.sites_options["safesearch"] == "on"
 
 
 @pytest.mark.parametrize(("status", "why"), [(401, "it refused the key"), (432, "its limit is used up"),
@@ -213,9 +228,11 @@ def test_one_time_limit_covers_the_whole_search(
 
     monkeypatch.setattr(search, "TIME_LIMIT_S", 0.3)
     monkeypatch.setattr(search, "SERVICE_LIMIT_S", 0.2)
+    # More than a clock's step: a wait can end a little before its time (Windows), and left the third a moment
+    monkeypatch.setattr(search, "LEAST_S", 0.08)
     started = time.monotonic()
     with pytest.raises(NoAnswer):
-        _search([Service(n, never(n)) for n in ("one", "two", "three")])
+        _search([Service(n, never(n), adult_filter=True) for n in ("one", "two", "three")])
     assert time.monotonic() - started < 5 and asked == ["one", "two"]
     assert "the services left weren't asked" in _warnings(caplog)[-1]
 

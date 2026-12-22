@@ -3,6 +3,9 @@
 The owner's own provider first when they gave its key, then Parallel's free search, then the search sites. When one
 fails, refuses or finds nothing, the next is asked, all within one time limit, so a reply never waits on three
 services in turn. A service that fails leaves one warning with its name and why, never the words searched.
+
+A kid's search asks only the services that take an adult filter (Michel's choice): when none of them answers, it says
+so rather than ask one without.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ log = Logger.get("WEB")
 # The whole search's time, and the most one service takes of it
 TIME_LIMIT_S = 24.0
 SERVICE_LIMIT_S = 10.0
+LEAST_S = 1.0  # with less time left, a service isn't asked: it couldn't answer
 PAGES = 8  # the pages a search gives back
 _TITLE_CHARS = 200
 _LINES_CHARS = 500
@@ -39,18 +43,26 @@ class NoAnswer(Exception):
 class Service:
     name: str
     ask: Callable[[str, float], Awaitable[list[Found]]]  # the words, and how long it may take
+    adult_filter: bool  # it is asked with its adult filter on; False: it has none
 
 
-def services(workspace_path: Path) -> list[Service]:
-    """The services in the order they are asked (blocking: the key is read from its store)."""
+def services(workspace_path: Path, *, kid: bool) -> list[Service]:
+    """The services in the order they are asked (blocking: the key is read from its store); for a ``kid``, only those
+    with an adult filter."""
     from ...domain.credential_store import CredentialStore
     from ...tools.rights import workspace_id_of
 
     workspace_id = workspace_id_of(workspace_path)
     key = CredentialStore(workspace_path, workspace_id).get_api_key(tavily.PROVIDER_ID) if workspace_id else None
-    own = [Service(tavily.NAME, functools.partial(tavily.search, key=key, count=PAGES))] if key else []
-    return [*own, Service(parallel.NAME, parallel.search),
-            Service(many_sites.NAME, functools.partial(many_sites.search, count=PAGES))]
+    own = ([Service(tavily.NAME, functools.partial(tavily.search, key=key, count=PAGES), adult_filter=True)]
+           if key else [])
+    in_order = [*own, Service(parallel.NAME, parallel.search, adult_filter=False),
+                Service(many_sites.NAME, functools.partial(many_sites.search, count=PAGES), adult_filter=True)]
+    if not kid:
+        return in_order
+    log.info("🔎 Web search for a kid — only the services with an adult filter are asked",
+             left_out=", ".join(s.name for s in in_order if not s.adult_filter))
+    return [s for s in in_order if s.adult_filter]
 
 
 async def search(words: str, asked: Sequence[Service]) -> list[Found]:
@@ -60,7 +72,7 @@ async def search(words: str, asked: Sequence[Service]) -> list[Found]:
     answered = False
     for service in asked:
         limit = min(SERVICE_LIMIT_S, end - time.monotonic())
-        if limit <= 0:
+        if limit < LEAST_S:
             log.warning("⚠️ Web search: out of time — the services left weren't asked", next_service=service.name,
                         limit_s=TIME_LIMIT_S)
             break
