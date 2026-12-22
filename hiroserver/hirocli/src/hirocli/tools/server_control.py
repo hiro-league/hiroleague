@@ -264,17 +264,22 @@ PARTS_STOP_S = 60.0
 OnWait = Callable[[list[dict[str, Any]]], None]
 
 
+class ServerNotStopped(WorkspaceError):
+    """The server couldn't be ended, or not confirmed to be the workspace's: it may still run. A ``WorkspaceError``,
+    which every command already prints in words."""
+
+
 def stop_server(workspace_path: Path, mode: str = "wait", *, on_wait: OnWait | None = None) -> tuple[bool, int | None]:
     """Stop the server for a workspace: ``wait`` lets its running work finish first (Ground B, phase 12: no limit of
     its own, the work's own limits end it), ``now`` cuts it.
 
-    Returns ``(was_running, pid)``.
+    Returns ``(was_running, pid)``. Raises ServerNotStopped when the server couldn't be ended.
     """
-    # read_running_pid verifies process identity and clears a stale pid file, so a recycled PID
-    # (crashed server, PID reused by another process) reports as not-running instead of falsely
-    # "stopped" — and we never try to kill a process that isn't ours.
+    # read_running_pid verifies process identity, so a recycled PID (crashed server, PID reused by another process)
+    # reports as not-running instead of falsely "stopped" — and we never try to kill a process that isn't ours.
     pid = read_running_pid(workspace_path, PID_FILENAME)
     if pid is None:
+        remove_pid(workspace_path, PID_FILENAME)  # a stale one, if any
         return False, None
 
     config = load_config(workspace_path)
@@ -282,6 +287,10 @@ def stop_server(workspace_path: Path, mode: str = "wait", *, on_wait: OnWait | N
         return True, pid
 
     stopped = stop_process(workspace_path, PID_FILENAME)
+    if not stopped and read_running_pid(workspace_path, PID_FILENAME) is not None:
+        # A fix: this answered "it wasn't running", and a teardown with purge went on to delete its folder
+        log.warning("⚠️ The server couldn't be stopped: it is left running", pid=pid)
+        raise ServerNotStopped(f"The server (PID {pid}) couldn't be stopped, and may still be running: try again.")
     return stopped, pid
 
 

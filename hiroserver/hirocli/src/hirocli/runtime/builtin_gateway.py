@@ -21,7 +21,7 @@ from hiro_commons.constants.network import DEFAULT_LOCALHOST
 from hiro_commons.constants.storage import RUN_DIR
 from hiro_commons.keys import public_key_to_b64
 from hiro_commons.log import Logger
-from hiro_commons.process import kill_process, read_running_pid, remove_pid, write_pid
+from hiro_commons.process import confirmed_pid, kill_process, remove_pid, write_pid
 from hiro_commons.process_job import ProcessJob
 
 from hirocli.domain.features import feature_active
@@ -200,7 +200,7 @@ class BuiltinGateway:
     def _stop_previous(self) -> None:
         """A gateway left by a server that ended without stopping it would hold the port: stop it first."""
         # Only when its number and start time still match: a number reused since (a power cut) is left alone.
-        pid = read_running_pid(self._ctx.workspace_path, PID_FILENAME)
+        pid = confirmed_pid(self._ctx.workspace_path, PID_FILENAME)
         if pid is not None:
             log.info("Stopping a gateway left by the last run", pid=pid)
             kill_process(pid, include_tree=True)

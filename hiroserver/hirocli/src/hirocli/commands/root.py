@@ -351,17 +351,17 @@ def register(app: typer.Typer, console: Console) -> None:
         # Step 2: actually execute.
         try:
             mode = _stop_mode(console, workspace, wait=wait, now=now) if plan.server_was_running and not no_stop else "wait"
+            result = UpgradeTool().execute(
+                workspace=workspace,
+                dry_run=False,
+                stop_server=not no_stop,
+                restart_server=not no_restart,
+                mode=mode,
+                on_wait=lambda running: _tell_waiting(console, running),
+            )
         except WorkspaceError as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc
-        result = UpgradeTool().execute(
-            workspace=workspace,
-            dry_run=False,
-            stop_server=not no_stop,
-            restart_server=not no_restart,
-            mode=mode,
-            on_wait=lambda running: _tell_waiting(console, running),
-        )
 
         if result.exit_code == 0:
             console.print("\n[green]Upgrade complete.[/green]")

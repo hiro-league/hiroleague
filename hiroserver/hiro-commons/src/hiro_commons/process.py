@@ -3,7 +3,8 @@
 Design principles:
   - Only the child process writes its own PID (it knows its real PID).
   - The parent never writes the PID — it polls for the PID file to appear.
-  - Only stop_process() removes the PID file — the child never deletes it.
+  - Only a start or a stop removes the PID file — a read never does, nor does the child.
+  - A check that couldn't be made is its own answer: never "stopped", and never enough to end a process.
   - stderr goes to a log file so crashes are diagnosable.
   - In source checkouts, spawn via ``uv run --directory`` so the correct
     workspace venv and editable packages are guaranteed.
@@ -13,11 +14,13 @@ Design principles:
 
 from __future__ import annotations
 
+import ctypes
 import os
 import signal
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 from hiro_commons.constants.storage import RUN_DIR
@@ -226,21 +229,56 @@ def remove_pid(base_path: Path, pid_filename: str) -> None:
         pass
 
 
-def _pid_exists(pid: int) -> bool:
-    if sys.platform == "win32":
+# Windows' own check (_windows_pid_exists)
+_SYNCHRONIZE = 0x00100000
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_ERROR_ACCESS_DENIED = 5
+_ERROR_INVALID_PARAMETER = 87  # OpenProcess: no process has this number
+_WAIT_OBJECT_0 = 0
+_WAIT_TIMEOUT = 0x102
+
+
+def _kernel32() -> ctypes.WinDLL:
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.GetProcessId.argtypes = [wintypes.HANDLE]
+    k32.GetProcessId.restype = wintypes.DWORD
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    return k32
+
+
+def _windows_pid_exists(pid: int) -> bool | None:
+    """Whether a process has this number, asked of Windows itself; None when it couldn't tell. A fix: this ran
+    `tasklist`, a new process, which Windows couldn't start with its memory full, and a running core read as
+    stopped."""
+    try:
+        k32 = _kernel32()
+        handle = k32.OpenProcess(_SYNCHRONIZE | _PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == _ERROR_ACCESS_DENIED:  # it exists, and belongs to another account
+                return True
+            return False if error == _ERROR_INVALID_PARAMETER else None
         try:
-            result = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                capture_output=True,
-                text=True,
-                # Suppress the console window that Windows would otherwise flash
-                # briefly for each tasklist.exe invocation.
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-            return str(pid) in result.stdout
-        except Exception:
-            log.warning("tasklist failed; the process is taken as not running", pid=pid, exc_info=True)
-            return False
+            if k32.GetProcessId(handle) != pid:  # Windows rounds a number down to a multiple of 4: another process
+                return False
+            waited = k32.WaitForSingleObject(handle, 0)  # ended, but still held open by someone: no longer running
+            return {_WAIT_TIMEOUT: True, _WAIT_OBJECT_0: False}.get(waited)
+        finally:
+            k32.CloseHandle(handle)
+    except (OSError, MemoryError) as exc:
+        log.debug("Windows couldn't be asked about a process", pid=pid, error=str(exc))
+        return None
+
+
+def _pid_exists(pid: int) -> bool | None:
+    """Whether a process has this number; None when it couldn't be told."""
+    if sys.platform == "win32":
+        return _windows_pid_exists(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -252,33 +290,39 @@ def _pid_exists(pid: int) -> bool:
     return True
 
 
-def is_running(pid: int | None, create_time: float | None = None) -> bool:
-    """True if ``pid`` is live. When ``create_time`` is given, also require the live process to
-    have that creation timestamp — this rejects a recycled PID now owned by an unrelated process
-    (e.g. a crashed server's PID later reused by svchost). Fails closed if it can't be verified."""
-    if pid is None:
-        return False
-    if not _pid_exists(pid):
-        return False
-    if create_time is not None:
+def _runs(pid: int, create_time: float | None) -> bool | None:
+    """True: this process runs. False: it is known to be gone, or its number is another process's now (its start time
+    differs from ``create_time``). None: it couldn't be told, with a warning. Each caller takes None the safe way: a
+    reader as running (is_running), one that ends a process as not confirmed (_confirmed)."""
+    exists = _pid_exists(pid)
+    if exists and create_time is not None:
         live = _proc_create_time(pid)
-        if live is None or abs(live - create_time) > 1.0:
-            return False
-    return True
+        exists = None if live is None else abs(live - create_time) <= 1.0
+    if exists is None:
+        log.warning("⚠️ Couldn't tell whether a process runs: it is taken as running, and never ended", pid=pid)
+    return exists
+
+
+def is_running(pid: int | None, create_time: float | None = None) -> bool:
+    """False only when ``pid`` is known to be gone or, with ``create_time``, known to be another process now (a crashed
+    server's number later given to svchost). A check that couldn't be made is not "stopped": read so, a second core
+    could start beside the running one. Before ending a process, ask for a confirmed one (stop_process,
+    confirmed_pid)."""
+    return pid is not None and _runs(pid, create_time) is not False
 
 
 def read_running_pid(base_path: Path, pid_filename: str) -> int | None:
-    """Return the recorded pid only if that exact process is still alive (identity-verified).
-
-    Defeats stale-pid-file false positives from PID recycling; clears the pid file when the
-    recorded process is gone so status/start/stop stop reporting a dead server as running."""
+    """The recorded pid, unless that exact process is known to be gone (identity-verified, so a recycled number is
+    not it). It only reads: a fix, it removed the record of a process it took for gone, and one core's status, which
+    walks every workspace, so removed the records of others that were running. A start or a stop removes a stale one."""
     pid, create_time = read_pid_record(base_path, pid_filename)
-    if pid is None:
-        return None
-    if is_running(pid, create_time):
-        return pid
-    remove_pid(base_path, pid_filename)
-    return None
+    return pid if is_running(pid, create_time) else None
+
+
+def confirmed_pid(base_path: Path, pid_filename: str) -> int | None:
+    """The recorded pid only when that exact process is confirmed to run: the one to ask before ending it."""
+    pid, create_time = read_pid_record(base_path, pid_filename)
+    return pid if pid is not None and _runs(pid, create_time) else None
 
 
 def is_own_group(pid: int) -> bool:
@@ -370,13 +414,16 @@ def read_channel_record(base_path: Path, channel_name: str) -> tuple[int | None,
 def running_channel_pid(base_path: Path, channel_name: str) -> int | None:
     """The recorded plugin's pid, only when that very process still runs: its start time matches the record's. A
     record with a number alone (an older core's, or one whose start time couldn't be read) is not the core's: it is
-    removed, never acted on; a plugin left from then is still found by its key folder at the start's sweep."""
+    removed, never acted on; a plugin left from then is still found by its key folder at the start's sweep. One whose
+    process couldn't be checked is neither acted on nor removed."""
     pid, create_time = read_channel_record(base_path, channel_name)
     if pid is None:
         return None
-    if create_time is not None and is_running(pid, create_time):
+    runs = _runs(pid, create_time) if create_time is not None else False
+    if runs:
         return pid
-    remove_channel_pid(base_path, channel_name)
+    if runs is False:
+        remove_channel_pid(base_path, channel_name)
     return None
 
 
@@ -388,12 +435,16 @@ def remove_channel_pid(base_path: Path, channel_name: str) -> None:
 
 
 def stop_process(base_path: Path, pid_filename: str) -> bool:
+    """End the recorded process. False when it was already gone, and when it couldn't be confirmed or ended: then its
+    record stays, and ``read_running_pid`` still names it."""
     pid, create_time = read_pid_record(base_path, pid_filename)
     if pid is None:
         return False
-    if not is_running(pid, create_time):
-        # Recorded process is gone (or the PID was recycled to something else) — clear the stale
-        # file; never taskkill a PID we can't confirm is ours.
+    runs = _runs(pid, create_time)
+    if runs is None:  # never taskkill a PID we can't confirm is ours
+        return False
+    if not runs:
+        # Recorded process is gone (or the PID was recycled to something else) — clear the stale file.
         remove_pid(base_path, pid_filename)
         return False
     killed = kill_process(pid)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hiro_commons.process import is_running, read_pid
+from hiro_commons.process import read_running_pid
 
 from hirocli.constants import PID_FILENAME
 from hirocli.domain.config import workspace_log_dir
@@ -61,16 +61,14 @@ class WorkspaceService:
             ws_path = Path(ws["path"])
             status = status_by_id.get(ws["id"])
             try:
-                pid = read_pid(ws_path, PID_FILENAME)
-                running = is_running(pid)
+                pid = read_running_pid(ws_path, PID_FILENAME)
             except Exception as exc:
                 log.debug("Could not read the workspace's PID file — shown as not running", workspace_id=ws["id"], error=str(exc))
                 pid = None
-                running = False
             rows.append(
                 {
                     **ws,
-                    "running": running,
+                    "running": pid is not None,
                     "pid": pid,
                     "ws_connected": bool(getattr(status, "ws_connected", False)),
                     "last_connected": getattr(status, "last_connected", None),
