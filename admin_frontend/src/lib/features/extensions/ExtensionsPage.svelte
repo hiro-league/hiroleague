@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Download, Link2, PackagePlus } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
-  import PageTabs, { type PageTab } from '$kit/ui/page-tabs.svelte';
+  import PageTabs from '$kit/ui/page-tabs.svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import { toast } from '$kit/ui/toast.svelte';
@@ -28,10 +30,11 @@
   // Onboarding, phase 5: an app's setup sheet (approve, its settings, who can use it)
   const setupRow = $derived(ctrl.panel === 'setup' && ctrl.picked?.kind === 'app' ? ctrl.picked : null);
   // mockup (Permissions phase 8)
-  const VIEWS = $derived<PageTab<'all' | 'approval'>[]>([
-    { id: 'all', label: 'All' },
-    { id: 'approval', label: 'Needs approval', count: ctrl.waitingCount, countTone: ctrl.waitingCount ? 'primary' : 'neutral' }
-  ]);
+  const views = $derived(
+    shownTabWords<'all' | 'approval'>(who.me, '/extensions').map((t) =>
+      t.id === 'approval' ? { ...t, count: ctrl.waitingCount, countTone: ctrl.waitingCount ? ('primary' as const) : ('neutral' as const) } : t
+    )
+  );
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>
@@ -51,7 +54,7 @@
     <!-- mockup (Permissions phase 8): All, or only the apps that wait for the owner's approval; the kind filter
          belongs to All alone, so the two never combine -->
     {#snippet tabs()}
-      <PageTabs tabs={VIEWS} value={ctrl.attention ? 'approval' : 'all'} onchange={(v) => ctrl.setAttention(v === 'approval')} label="Which extensions" />
+      <PageTabs tabs={views} value={ctrl.attention ? 'approval' : 'all'} onchange={(v) => ctrl.setAttention(v === 'approval')} label="Which extensions" />
     {/snippet}
     {#if !ctrl.attention}
       <KindFilter picked={ctrl.kinds} counts={ctrl.counts} onchange={ctrl.setKinds} />

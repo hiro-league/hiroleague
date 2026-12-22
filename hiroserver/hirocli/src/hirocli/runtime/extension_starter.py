@@ -206,7 +206,7 @@ class ExtensionStarter:
         pid = running_channel_pid(self._ctx.workspace_path, name)
         if pid is not None:
             kill_process(pid, include_tree=True)
-        remove_channel_pid(self._ctx.workspace_path, name)
+            remove_channel_pid(self._ctx.workspace_path, name)
         self._close_output(name)
 
     def stop_all(self) -> None:

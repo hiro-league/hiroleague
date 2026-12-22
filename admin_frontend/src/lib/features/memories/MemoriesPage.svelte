@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { afterNavigate } from '$app/navigation';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import { onMount } from 'svelte';
-  import { Brain, Clock, Share2, Sparkles, UserRound } from '@lucide/svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabs } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
-  import type { PageTab } from '$kit/ui/page-tabs.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import GraphPanel from '$kit/memory/graph/graph-panel.svelte';
   import { createGraphModel } from '$kit/memory/graph/state/create-graph-model.svelte';
@@ -45,24 +45,14 @@
     return graph.connectEvents();
   });
 
-  afterNavigate(() => {
-    tabPrefs.syncActiveTabFromUrl();
-  });
+  onAddress(tabPrefs.followAddress);
 
-  const tabDescriptors: readonly PageTab<MemoriesTabPreference>[] = [
-    {
-      id: 'memories',
-      label: 'Memories',
-      kind: 'pane',
-      icon: Brain,
-      htmlId: MEMORIES_A11Y.memoriesTab,
-      ariaControls: MEMORIES_A11Y.memoriesPanel
-    },
-    { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
-    { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
-    { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
-    { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
-  ];
+  // The page's tabs, as the side menu has them (lib/shell/nav.ts); the Memories tab names its panel for screen readers
+  const tabsShown = $derived(
+    shownTabs<MemoriesTabPreference>(who.me, '/memories').map((t) =>
+      t.id === 'memories' ? { ...t, htmlId: MEMORIES_A11Y.memoriesTab, ariaControls: MEMORIES_A11Y.memoriesPanel } : t
+    )
+  );
 </script>
 
 <svelte:head>
@@ -74,7 +64,7 @@
     {#snippet tabs()}
     <PageTabs
       label="Memories sections"
-      tabs={tabDescriptors}
+      tabs={tabsShown}
       value={tabPrefs.activeTab}
       onchange={(id) => {
         void tabPrefs.setActiveTab(id);

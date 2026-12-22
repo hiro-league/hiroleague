@@ -3,6 +3,8 @@
 // the tab in view, the events' filters, the part picked in the flow, and the event open in the side panel. Each tab's
 // list is a Resource, read again for other days and every half minute.
 import { Resource } from '$kit/state/resource.svelte';
+import { createTabPreferences } from '$lib/preferences/create-tab-preferences.svelte';
+import { tabIds } from '$lib/shell/nav';
 import { PanelSteps } from './panel-steps.svelte';
 import { getMindEvents, getMindHeld, getMindLooks } from '$lib/api/mind-events';
 import type { DaySpan } from '$lib/format/day-span';
@@ -52,7 +54,8 @@ export class EventsPage {
   readonly rounds = $derived((this.looksData.data?.rounds ?? []).map(toLookRound));
   readonly counts = $derived(partCounts(this.allEvents, this.rounds));
 
-  tab = $state<EventsTab>('events');
+  /** The tab is the address's (`?tab=`: the side menu's icons link to it); a visit that names none starts on Events. */
+  readonly #tabs = createTabPreferences<EventsTab>({ defaultTab: 'events', allowed: tabIds('/events') });
   filters = $state<EventFilters>({ kinds: [], verdicts: [], part: null, query: '' });
   readonly events = $derived(filterEvents(this.allEvents, this.filters));
 
@@ -64,6 +67,21 @@ export class EventsPage {
 
   /** The side panels' steps the owner collapsed. */
   readonly steps = new PanelSteps();
+
+  constructor() {
+    this.#tabs.initialize();
+  }
+
+  get tab(): EventsTab {
+    return this.#tabs.activeTab;
+  }
+
+  set tab(tab: EventsTab) {
+    if (tab !== this.tab) void this.#tabs.setActiveTab(tab);
+  }
+
+  /** For the page's `onAddress`. */
+  followAddress = () => this.#tabs.followAddress();
 
   /** A part picked in the flow: the events it worked on, or all again when it is picked twice. (The scheduler is a
    * link to Background work, never picked.) */

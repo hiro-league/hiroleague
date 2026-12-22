@@ -32,6 +32,16 @@
   }
 }
 
+/* The top bar names the open page (lib/shell/AdminTopBar), so the page's own title (the kit's PageHeader) hides there:
+   the name shows once. What stands beside the title (Logs' open-folder button) stays. On a phone the bar has no name
+   and the page keeps its title. */
+@media (min-width: 768px) {
+  [data-slot="page-title"] > h1,
+  [data-slot="page-title"]:not(:has(> :not(h1))) {
+    display: none;
+  }
+}
+
 @layer base {
   /* Thin, arrow-less scrollbars app-wide (admin UI style). */
   * {

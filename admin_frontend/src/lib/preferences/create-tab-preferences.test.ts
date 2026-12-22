@@ -75,7 +75,7 @@ describe('createTabPreferences — custom param ("sub")', () => {
     expect(nav.url.searchParams.get('tab')).toBe('knowledge');
   });
 
-  it('syncActiveTabFromUrl picks up the custom param after navigation', () => {
+  it('followAddress picks up the custom param after navigation', () => {
     const prefs = createTabPreferences({
       storageKey: 'k',
       defaultTab: 'execute',
@@ -85,7 +85,61 @@ describe('createTabPreferences — custom param ("sub")', () => {
     prefs.initialize();
     expect(prefs.activeTab).toBe('execute');
     nav.url = new URL('http://localhost/p?sub=corpus');
-    prefs.syncActiveTabFromUrl();
+    prefs.followAddress();
     expect(prefs.activeTab).toBe('corpus');
+    expect(nav.goto).not.toHaveBeenCalled();
+  });
+});
+
+describe('createTabPreferences — the address always names the open tab', () => {
+  const make = () => createTabPreferences({ defaultTab: 'a', allowed: ['a', 'b'] });
+
+  it('names the open tab in an address that says none, keeping the rest of it', () => {
+    nav.url = new URL('http://localhost/p?story=7#here');
+    const prefs = make();
+    prefs.initialize();
+    prefs.followAddress();
+    expect(nav.goto).toHaveBeenCalledWith('/p?story=7&tab=a#here', expect.objectContaining({ replaceState: true }));
+  });
+
+  it('keeps the tab that is open when a link to the same page names none', async () => {
+    const prefs = make();
+    await prefs.setActiveTab('b');
+    nav.url = new URL('http://localhost/p');
+    prefs.followAddress();
+    expect(prefs.activeTab).toBe('b');
+    expect(nav.url.searchParams.get('tab')).toBe('b');
+  });
+
+  it('puts the open tab in place of one the page does not have', () => {
+    nav.url = new URL('http://localhost/p?tab=gone');
+    const prefs = make();
+    prefs.initialize();
+    prefs.followAddress();
+    expect(nav.url.searchParams.get('tab')).toBe('a');
+  });
+
+  it('tells SvelteKit of a tab only the browser address has (an old # link), once', () => {
+    nav.url = new URL('http://localhost/p#old-b');
+    vi.stubGlobal('window', { location: { href: 'http://localhost/p?tab=b' } });
+    try {
+      const prefs = make();
+      prefs.initialize();
+      prefs.followAddress();
+      expect(prefs.activeTab).toBe('b');
+      expect(nav.url.searchParams.get('tab')).toBe('b');
+      prefs.followAddress();
+      expect(nav.goto).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names the default tab too when it is picked', async () => {
+    nav.url = new URL('http://localhost/p?tab=b');
+    const prefs = make();
+    prefs.initialize();
+    await prefs.setActiveTab('a');
+    expect(nav.url.searchParams.get('tab')).toBe('a');
   });
 });

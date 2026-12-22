@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The side menu's edge, in place of shadcn's rail: drag it to make the menu wider or narrower, click it to
-	// collapse or expand the menu (as the rail did). Collapsed to icons, it only expands.
+	// collapse or expand the menu (as the rail did). Collapsed to icons, it only expands. It lies outside the menu
+	// but for 2 pixels, so it doesn't cover the menu's scroll bar.
 	import { useSidebar } from '$kit/components/ui/sidebar/index.js';
 	import { clampWidth } from './sidebar-width';
 
@@ -53,5 +54,5 @@
 	onpointerup={up}
 	onpointercancel={up}
 	onclick={click}
-	class="absolute inset-y-0 -right-4 z-20 hidden w-4 -translate-x-1/2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex group-data-[collapsible=icon]:cursor-e-resize"
+	class="absolute inset-y-0 -right-2 z-20 hidden w-2.5 cursor-col-resize touch-none after:absolute after:inset-y-0 after:start-0.5 after:w-[2px] hover:after:bg-sidebar-border sm:flex group-data-[collapsible=icon]:cursor-e-resize"
 ></button>

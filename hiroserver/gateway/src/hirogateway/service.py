@@ -15,6 +15,7 @@ from hiro_commons.log import Logger
 from hiro_commons.process import (
     is_running,
     read_pid,
+    read_running_pid,
     remove_pid,
     spawn_detached,
     stop_process,
@@ -193,18 +194,25 @@ def start_instance(
     )
 
 
+def _stop(name: str, instance_path: Path) -> tuple[bool, int | None]:
+    """Stop the instance's gateway: whether it was running, and its recorded pid. Raises GatewayInstanceError when it
+    couldn't be ended (a fix: it was told as stopped, and a teardown with purge deleted its files)."""
+    pid = read_pid(instance_path, PID_FILENAME)
+    if read_running_pid(instance_path, PID_FILENAME) is None:
+        remove_pid(instance_path, PID_FILENAME)
+        return False, pid
+    if not stop_process(instance_path, PID_FILENAME) and read_running_pid(instance_path, PID_FILENAME) is not None:
+        raise GatewayInstanceError(f"Gateway instance '{name}' (PID {pid}) couldn't be stopped, and may still be "
+                                   "running: try again.")
+    return True, pid
+
+
 def stop_instance(instance: str | None = None) -> GatewayStopResult:
     """Stop a running gateway instance."""
     entry, _ = resolve_instance(instance)
     instance_path = Path(entry.path)
 
-    pid = read_pid(instance_path, PID_FILENAME)
-    was_running = pid is not None and is_running(pid)
-
-    if was_running:
-        stop_process(instance_path, PID_FILENAME)
-    else:
-        remove_pid(instance_path, PID_FILENAME)
+    was_running, pid = _stop(entry.name, instance_path)
 
     return GatewayStopResult(
         instance_name=entry.name,
@@ -262,9 +270,7 @@ def teardown_instance(
     entry, _ = resolve_instance(instance)
     instance_path = Path(entry.path)
 
-    pid = read_pid(instance_path, PID_FILENAME)
-    was_running = pid is not None and is_running(pid)
-    stop_process(instance_path, PID_FILENAME)
+    was_running, _ = _stop(entry.name, instance_path)
 
     if purge:
         remove_instance(entry.name, purge=True)

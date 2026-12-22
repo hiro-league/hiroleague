@@ -231,7 +231,11 @@ def carry_out_workspace(w: WorkspaceTeardown, remove_app: AppRemover | None = No
         except ServiceError as exc:
             w.problem = f"its service {w.service} couldn't be removed ({exc}): its server and folder are kept"
             return
-    was_running, _ = ctrl.stop_server(Path(w.path))
+    try:
+        was_running, _ = ctrl.stop_server(Path(w.path))
+    except ctrl.ServerNotStopped as exc:  # never delete the folder of a server that may still run
+        w.problem = f"its server wasn't stopped ({exc}): its folder is kept"
+        return
     if was_running:
         w.done.append("server stopped")
     if w.leaves_list:
