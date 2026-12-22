@@ -1,55 +1,130 @@
-// The admin's side menu for the shared UI kit: its groups and their pages, made from the one list of pages
+// The admin's side menu for the shared UI kit: its groups, their pages and each page's tabs, made from the one list of pages
 // (lib/shell/nav.ts). How a menu works and who gets what of it: $kit/components/menu.
 import type { Component } from 'svelte';
-import type { MenuPage } from '$kit/components/menu';
+import type { MenuPage, MenuTab } from '$kit/components/menu';
 import {
   Activity,
+  AlarmClock,
+  ArrowDownUp,
+  AudioLines,
   Bell,
   BookOpen,
+  Bot,
+  Boxes,
   Brain,
+  ChartColumn,
+  Clock,
+  Columns3,
   Cpu,
   Database,
+  FileText,
+  FolderPlus,
+  Gauge,
   Grid2X2,
+  Hand,
+  Hash,
   Image,
   KeyRound,
+  Layers,
+  Library,
   List,
   ListChecks,
-  Palette,
+  LogIn,
+  MessageCircleQuestionMark,
   MessageSquare,
+  MessagesSquare,
+  Palette,
+  Plug,
   Puzzle,
+  Router,
   Server,
   Settings,
+  Shapes,
+  Share2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Split,
   User,
+  UserRound,
   Users,
-  Workflow
+  Waypoints,
+  Workflow,
+  Zap
 } from '@lucide/svelte';
-import { navItems } from '$lib/shell/nav';
+import { can } from '$kit/state/pages';
+import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
+import { navItems, type NavTab } from '$lib/shell/nav';
 
 // nav.ts names its icons in words (it is read by tests and other tools); here they become pictures.
 const ICONS: Record<string, Component> = {
   activity: Activity,
+  alarm: AlarmClock,
   bell: Bell,
   book: BookOpen,
+  bot: Bot,
+  boxes: Boxes,
   brain: Brain,
+  chart: ChartColumn,
+  clock: Clock,
+  columns: Columns3,
   cpu: Cpu,
   database: Database,
+  'folder-plus': FolderPlus,
+  gauge: Gauge,
   grid: Grid2X2,
+  hand: Hand,
+  hash: Hash,
   image: Image,
   jobs: ListChecks,
   key: KeyRound,
+  layers: Layers,
+  library: Library,
   list: List,
   message: MessageSquare,
+  messages: MessagesSquare,
+  page: FileText,
   palette: Palette,
+  person: UserRound,
+  plug: Plug,
   puzzle: Puzzle,
+  question: MessageCircleQuestionMark,
+  router: Router,
   server: Server,
   settings: Settings,
+  shapes: Shapes,
+  share: Share2,
+  shield: ShieldCheck,
+  'sign-in': LogIn,
+  sliders: SlidersHorizontal,
+  sort: ArrowDownUp,
+  sparkles: Sparkles,
+  split: Split,
   user: User,
   users: Users,
-  workflow: Workflow
+  voice: AudioLines,
+  waypoints: Waypoints,
+  workflow: Workflow,
+  zap: Zap
 };
 
+const icon = (name: string) => ICONS[name] ?? Grid2X2;
+
+// A tab's icon shows by the rules of the page's own tab, since the page draws its tabs from here too
+// (lib/shell/page-tabs.ts).
+const menuTab = (t: NavTab): MenuTab => ({
+  value: t.id,
+  title: t.label,
+  icon: icon(t.icon),
+  shown: (me) => (!t.feature || can(me, t.feature)) && (!t.ledger || isFeatureOn(t.ledger)),
+  subs: t.subs?.map(menuTab)
+});
+
 export const MENU_PAGES: Record<string, MenuPage> = Object.fromEntries(
-  navItems.map((item) => [item.path, { route: item.path, title: item.label, icon: ICONS[item.icon] ?? Grid2X2 }])
+  navItems.map((item) => [
+    item.path,
+    { route: item.path, title: item.label, icon: icon(item.icon), tabs: item.tabs?.map(menuTab), pref: item.pref }
+  ])
 );
 
 // The groups in menu order, as nav.ts lists them.

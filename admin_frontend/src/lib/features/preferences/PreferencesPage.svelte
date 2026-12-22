@@ -1,7 +1,8 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-  import { afterNavigate } from '$app/navigation';
-  import { page } from '$app/state';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import { onMount, setContext, tick } from 'svelte';
   import { ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, Palette, RotateCcw, Save } from '@lucide/svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
@@ -20,7 +21,6 @@
     PREFERENCE_TAB_PANEL_IDS,
     PREFERENCE_TABLIST_LABEL,
     PREFERENCE_TAB_REGISTRY,
-    VISIBLE_PREFERENCE_TABS,
     type PreferenceTabId
   } from '$lib/features/preferences/shared/preferences-tabs';
   import {
@@ -65,14 +65,11 @@
     tabPrefs.bootstrap();
   }
 
-  afterNavigate(() => {
-    if (!browser) return;
-    tabPrefs.initialize();
-  });
+  onAddress(tabPrefs.followAddress);
 
   // Per-tab result counts appear in the tab strip while a search is active (e.g. "Memory (3)").
   const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId>[]>([
-    ...VISIBLE_PREFERENCE_TABS.map((tab) => ({
+    ...shownTabWords<PreferenceTabId>(who.me, '/preferences').map((tab) => ({
       id: tab.id,
       label: tab.label,
       htmlId: PREFERENCE_TAB_IDS[tab.id],
@@ -105,12 +102,6 @@
 
   onMount(() => {
     void ctrl.loadAll();
-  });
-
-  // Unsaved-guard `goto` can change `?tab=` without remounting; URL param wins over session.
-  $effect(() => {
-    page.url.searchParams.get('tab');
-    tabPrefs.syncActiveTabFromUrl();
   });
 
   // Search is clean-only: drop the query the moment edits make the page dirty (the box also disables).

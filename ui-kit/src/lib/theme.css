@@ -229,3 +229,38 @@
 		linear-gradient(135deg, color-mix(in oklch, var(--sidebar) 90%, var(--brand-blue)), var(--sidebar) 46%),
 		var(--sidebar);
 }
+
+/* A menu longer than the window shows a thin scroll bar (shadcn's `no-scrollbar` hides it, so nothing said the menu goes
+   on), and scrolls when collapsed to icons too, where shadcn cuts it off. 6px, so the icons keep their place beside it;
+   Firefox, which can't be given a width, gets its own thin one. The colour follows light and dark. */
+[data-slot='sidebar-content'] {
+	--menu-scroll-bar: color-mix(in oklch, var(--sidebar-foreground) 30%, transparent);
+	scrollbar-width: auto;
+	scrollbar-color: auto;
+	&::-webkit-scrollbar {
+		display: block;
+		width: 6px;
+	}
+	&::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	&::-webkit-scrollbar-thumb {
+		border-radius: 9999px;
+		background: var(--menu-scroll-bar);
+	}
+	@supports not selector(::-webkit-scrollbar) {
+		scrollbar-width: thin;
+		scrollbar-color: var(--menu-scroll-bar) transparent;
+	}
+	[data-collapsible='icon'] & {
+		overflow: hidden auto;
+	}
+}
+
+/* The menu's footer (sign out, light/dark, the version) stands on its own ground, so it is clear where a menu that
+   scrolls ends. Its hover colour is a step further, to show on that ground. */
+[data-slot='sidebar-footer'] {
+	--sidebar-accent: color-mix(in oklch, var(--sidebar-foreground) 16%, var(--sidebar));
+	border-top: 1px solid color-mix(in oklch, var(--sidebar-foreground) 18%, var(--sidebar));
+	background: color-mix(in oklch, var(--sidebar-foreground) 7%, var(--sidebar));
+}

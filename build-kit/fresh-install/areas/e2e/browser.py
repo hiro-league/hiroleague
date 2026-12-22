@@ -185,7 +185,7 @@ def opens(page, core: str, _: str) -> None:
     from playwright.sync_api import expect
 
     page.goto(admin(core))
-    expect(page.get_by_text("Sign in to the Control Room")).to_be_visible()
+    expect(page.get_by_text("Sign in to Hiro Core")).to_be_visible()
     expect(page.get_by_label("Name", exact=True)).to_be_editable()
     expect(page.get_by_label("Password", exact=True)).to_be_editable()
     print(f"{page.title()!r}: the sign-in form shows")

@@ -10,9 +10,10 @@
 	import StandardPages from './standard-pages.svelte';
 	import ThemeDesigner from './theme-designer.svelte';
 	import { UrlTab } from '$kit/state/url-tab.svelte';
+	import { GALLERY_TABS, type GalleryTab } from './gallery-tabs';
 
 	// The open tab is in the address (?tab=theme), so Settings pages can link straight to the Theme designer.
-	const tabs = new UrlTab('gallery.tab', ['pieces', 'theme', 'pages'] as const, 'pieces');
+	const tabs = new UrlTab<GalleryTab>('gallery.tab', GALLERY_TABS.map((t) => t.id), 'pieces');
 	const tab = $derived(tabs.current);
 </script>
 
@@ -20,9 +21,7 @@
 	<Tabs.Root bind:value={tabs.current}>
 		<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
 			<Tabs.List>
-				<Tabs.Trigger value="pieces">Pieces</Tabs.Trigger>
-				<Tabs.Trigger value="theme">Theme</Tabs.Trigger>
-				<Tabs.Trigger value="pages">Standard pages</Tabs.Trigger>
+				{#each GALLERY_TABS as t (t.id)}<Tabs.Trigger value={t.id}>{t.label}</Tabs.Trigger>{/each}
 			</Tabs.List>
 			<Button variant="outline" size="sm" onclick={toggleMode}>
 				{#if mode.current === 'dark'}<Sun /> Light mode{:else}<Moon /> Dark mode{/if}

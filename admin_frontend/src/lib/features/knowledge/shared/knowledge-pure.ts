@@ -31,12 +31,6 @@ export function normalizeKnowledgeTab(value: string | null | undefined): Knowled
   return null;
 }
 
-export const KNOWLEDGE_TABS: { id: KnowledgeTabId; label: string }[] = [
-  { id: 'browse', label: 'Browse' },
-  { id: 'ingest', label: 'Add' },
-  { id: 'ask', label: 'Ask' }
-];
-
 /** Deep link to workspace Knowledge preferences (embedding, retrieval, chunking, answering). */
 export const KNOWLEDGE_PREFERENCES_SECTION_HREF = preferenceTabHref('knowledge');
 

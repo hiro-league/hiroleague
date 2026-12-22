@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { afterNavigate } from '$app/navigation';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
   import { fillHeight } from '$kit/ui/fill-height';
   import ChatMessagesToolbar from '$lib/features/chat-channels/messages/ChatMessagesToolbar.svelte';
-  import type { PageTab } from '$kit/ui/page-tabs.svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import ChatChannelsBrowse from '$lib/features/chat-channels/browse/ChatChannelsBrowse.svelte';
   import ChatChannelEditorModal from '$lib/features/chat-channels/edit/ChatChannelEditorModal.svelte';
   import ChatChannelsMessagesPanel from '$lib/features/chat-channels/messages/ChatChannelsMessagesPanel.svelte';
@@ -33,32 +34,22 @@
 
   // Same-route deep links (e.g. the overlay's "open full page" → ?tab=messages
   // while already on /chats) only change the URL; onMount won't re-run, so pick
-  // up the new tab/channel here. Mirrors LogsPage/KnowledgePage/MemoriesPage.
-  afterNavigate(() => {
-    ctrl.syncNavFromUrl();
-  });
+  // up the new tab/channel here.
+  onAddress(ctrl.syncNavFromUrl);
 
   /** Lease live updates to the page only while the Messages tab is actually shown. */
   $effect(() => {
     ctrl.setPageMessagesActive(ctrl.activeTab === 'messages');
   });
 
-  const tabDescriptors: readonly PageTab<ChatChannelsTabPreference>[] = [
-    {
-      id: 'channels',
-      label: 'Channels',
-      kind: 'pane',
-      htmlId: CHAT_CHANNELS_TAB_IDS.channels,
-      ariaControls: CHAT_CHANNELS_PANEL_IDS.channels
-    },
-    {
-      id: 'messages',
-      label: 'Messages',
-      kind: 'pane',
-      htmlId: CHAT_CHANNELS_TAB_IDS.messages,
-      ariaControls: CHAT_CHANNELS_PANEL_IDS.messages
-    }
-  ];
+  // The page's tabs, as the side menu has them (lib/shell/nav.ts), each naming its panel for screen readers
+  const tabsShown = $derived(
+    shownTabWords<ChatChannelsTabPreference>(who.me, '/chats').map((t) => ({
+      ...t,
+      htmlId: CHAT_CHANNELS_TAB_IDS[t.id],
+      ariaControls: CHAT_CHANNELS_PANEL_IDS[t.id]
+    }))
+  );
 </script>
 
 <section class="flex min-h-0 max-w-[1420px] flex-col">
@@ -66,7 +57,7 @@
     {#snippet tabs()}
     <PageTabs
       label={CHAT_CHANNELS_TABLIST_LABEL}
-      tabs={tabDescriptors}
+      tabs={tabsShown}
       value={ctrl.activeTab}
       onchange={(id) => void ctrl.setActiveTab(id)}
     />

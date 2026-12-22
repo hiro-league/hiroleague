@@ -1,24 +1,21 @@
 import type { PreferenceTabId } from '$lib/features/preferences/shared/preferences-tabs';
 import {
   DEFAULT_PREFERENCE_TAB,
-  VISIBLE_PREFERENCE_TABS,
   migrateLegacyPreferenceHash
 } from '$lib/features/preferences/shared/preferences-tabs';
 import { PREF_KEYS, type PreferencesTabPreference } from './keys';
 import { createTabPreferences } from './create-tab-preferences.svelte';
+import { tabIds } from '$lib/shell/nav';
 
 // Only visible tabs are selectable — a hidden feature's tab id (e.g. `?tab=knowledge` when Knowledge is off)
 // fails validation in `normalise` and falls back to the default tab.
-const ALLOWED: readonly PreferencesTabPreference[] = VISIBLE_PREFERENCE_TABS.map(
-  (tab) => tab.id
-) as readonly PreferencesTabPreference[];
+const ALLOWED = tabIds<PreferencesTabPreference>('/preferences');
 
 export function createPreferencesTabPreferences() {
   const tabs = createTabPreferences<PreferencesTabPreference>({
     storageKey: PREF_KEYS.preferencesActiveTab,
     defaultTab: DEFAULT_PREFERENCE_TAB,
-    allowed: ALLOWED,
-    omitDefaultFromUrl: true
+    allowed: ALLOWED
   });
 
   // Delegate via a getter — spreading `{ ...tabs }` would snapshot the `activeTab`
@@ -29,7 +26,7 @@ export function createPreferencesTabPreferences() {
     },
     initialize: tabs.initialize,
     setActiveTab: tabs.setActiveTab,
-    syncActiveTabFromUrl: tabs.syncActiveTabFromUrl,
+    followAddress: tabs.followAddress,
     /** Resolve legacy hash + URL/session tab before first paint. */
     bootstrap() {
       migrateLegacyPreferenceHash();

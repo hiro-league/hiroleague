@@ -86,7 +86,7 @@ export function createKnowledgePageController(
       return tabPrefs.activeTab;
     },
     setActiveTab,
-    syncActiveTabFromUrl: tabPrefs.syncActiveTabFromUrl,
+    followAddress: tabPrefs.followAddress,
     get error() {
       return error;
     },

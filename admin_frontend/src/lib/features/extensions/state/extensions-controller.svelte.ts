@@ -45,8 +45,8 @@ export function createExtensionsController(notify: Notify) {
     ...unpairedInstalls(list.data?.installs ?? [], list.data?.extensions ?? [])]));
   let kinds = $state<ExtensionKind[]>([]);
   // Permissions phase 8: "Needs approval" shows only the apps that wait for the owner's yes; kept in the address
-  // (?show=approval), so the top bar's mark opens the page there
-  const attention = $derived(page.url.searchParams.get('show') === 'approval');
+  // (?tab=approval), so the top bar's mark opens the page there
+  const attention = $derived(page.url.searchParams.get('tab') === 'approval');
   const waiting = $derived(all.filter((row) => row.kind === 'app' && row.waits));
   const rows = $derived(attention ? waiting : ofKinds(all, kinds));
   const counts = $derived(countKinds(all));
@@ -283,8 +283,7 @@ export function createExtensionsController(notify: Notify) {
     reload: () => list.reload(),
     setAttention: (on: boolean) => {
       const url = new URL(page.url);
-      if (on) url.searchParams.set('show', 'approval');
-      else url.searchParams.delete('show');
+      url.searchParams.set('tab', on ? 'approval' : 'all');
       void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
     },
     /** What the Status column says; an app never approved isn't working yet, whatever its link (phase 8). */
