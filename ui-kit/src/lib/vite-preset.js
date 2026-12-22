@@ -48,7 +48,12 @@ export function hiroVite({ apiEnv, apiDefault, kit = '.kit/lib', app = 'src/lib/
 		],
 		// In dev, the UI runs on Vite and forwards API calls to the app's backend; the variable points a second UI at
 		// another backend. changeOrigin off: the backend sees the page's own address (the sign-in sends the browser back to it).
-		server: apiDefault ? { proxy: { '/api': { target: (apiEnv && env[apiEnv]) || apiDefault, changeOrigin: false } } } : {},
+		// fs.allow: the kit's copy is outside the folders SvelteKit lets the dev server read, so without it the kit's own
+		// pictures answer 403.
+		server: {
+			fs: { allow: [kit] },
+			...(apiDefault ? { proxy: { '/api': { target: (apiEnv && env[apiEnv]) || apiDefault, changeOrigin: false } } } : {})
+		},
 		// Unit tests (npm test): *.test.ts next to the code they test. A DOM environment makes Vitest treat the code as
 		// browser code, as in the app: in Svelte's server build, effects never run.
 		test: {

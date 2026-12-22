@@ -134,7 +134,7 @@ export function createChatChannelsPageController() {
    * here lets the live-updates lease effect load messages on its own.
    */
   function syncNavFromUrl() {
-    nav.syncActiveTabFromUrl();
+    nav.followAddress();
     const fromUrl = nav.readChannelIdFromLocation();
     if (fromUrl && fromUrl !== selectedChannelId) selectedChannelId = fromUrl;
   }
@@ -284,8 +284,9 @@ export function createChatChannelsPageController() {
 
   /** /chats Messages tab entry — URL-driven channel restore. */
   async function mount() {
-    await ensureStarted();
+    // Before the first await: the page follows the address right after it mounts, from the tab restored here
     initializeNavigation();
+    await ensureStarted();
     if (nav.activeTab === 'messages') {
       ensureSelectedChannel();
       await syncUrl();

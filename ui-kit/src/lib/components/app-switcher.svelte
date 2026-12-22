@@ -1,11 +1,14 @@
 <script lang="ts">
-	// The app switcher: a grid button in the menu's head that opens every app this person may open (HiroLeague, when
-	// their role opens its settings, then the apps in the core's order), to move between them. The app it is shown in
-	// is marked; an app not connected to HiroLeague right now is faded (its site may still open). A tile opens the app
-	// in this tab (a middle click or Ctrl+click: a new tab). The list is asked each time the grid opens, so a new app
-	// or a changed role shows without a reload; the last list stays while the new one comes.
+	// The app switcher: a grid button in the menu's head that opens every app this person may open (Hiro Core, when
+	// their role opens its settings, then the apps in the core's order), to move between them. A tile is the app's own
+	// picture, shipped in its build (app-picture.svelte: one without has the "Unknown" one), with its name under it. The app it is shown
+	// in is marked; an app that should be running but isn't connected to HiroLeague right now is faded (its site may
+	// still open); one the owner switched off isn't here. A tile opens the app in this tab (a middle click or
+	// Ctrl+click: a new tab). Under the tiles, for someone who may open it, the core's Extensions page, where apps are
+	// switched on and off. The list is asked each time the grid opens, so a new app or a changed role shows without a
+	// reload; the last list stays while the new one comes.
 	// `load` stands in for the backend's /api/apps (the kit's gallery has no backend).
-	import { Grip } from '@lucide/svelte';
+	import { Grip, Puzzle } from '@lucide/svelte';
 	import { ApiError, errorMessage } from '$kit/api/client';
 	import { listApps, type AppTile } from '$kit/api/apps';
 	import { Button } from '$kit/components/ui/button/index.js';
@@ -13,7 +16,7 @@
 	import Loading from '$kit/ui/loading.svelte';
 	import Notice from '$kit/ui/notice.svelte';
 	import { cn } from '$kit/utils';
-	import { appIcon, coreLogo } from './app-icons';
+	import AppPicture from './app-picture.svelte';
 
 	interface Props {
 		load?: () => Promise<AppTile[]>;
@@ -25,7 +28,6 @@
 	let apps = $state<AppTile[] | null>(null);
 	let error = $state('');
 	let asking = 0; // only the newest answer counts, when the grid is opened twice quickly
-	const noLogo = $state<Record<string, boolean>>({}); // the core's logo didn't load (an old core): its icon instead
 
 	async function ask() {
 		const mine = ++asking;
@@ -44,7 +46,11 @@
 		if (open) void ask();
 	});
 
-	const tip = (a: AppTile) => (a.here ? `${a.title}: you're here` : a.online ? `Open ${a.title}` : `${a.title} isn't connected to HiroLeague right now`);
+	// The tile's name, and what its look alone says (`here` is aria-current for a screen reader)
+	const nameOf = (a: AppTile) => (a.online ? a.title : `${a.title}, not connected`);
+
+	// The core's own tile carries it, only for someone who may open that page
+	const extensionsUrl = $derived(apps?.find((a) => a.extensions_url)?.extensions_url ?? '');
 </script>
 
 <Popover.Root bind:open>
@@ -55,35 +61,37 @@
 			</Button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content align="start" class="w-80 p-2">
+	<Popover.Content align="start" collisionPadding={8} class="w-88 max-w-[calc(100vw-1rem)] p-2">
 		{#if apps?.length}
 			<nav aria-label="Apps" class="grid grid-cols-3 gap-1">
 				{#each apps as a (a.extension)}
-					{@const Icon = appIcon(a.icon)}
 					<a
 						href={a.url}
-						title={tip(a)}
-						aria-current={a.here ? 'page' : undefined}
 						onclick={() => (open = false)}
+						aria-label={nameOf(a)}
+						aria-current={a.here ? 'page' : undefined}
 						class={[
-							'group flex min-w-0 flex-col items-center gap-1.5 rounded-lg px-1 py-3 text-center transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
-							a.here && 'bg-primary/5 ring-1 ring-primary/30'
+							'min-w-0 rounded-lg p-0.5 pb-1.5 text-center transition-colors hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+							a.here && 'bg-primary/10 ring-1 ring-primary/40'
 						]}
 					>
-						<span class={['relative grid size-11 place-items-center rounded-xl bg-primary/10 text-primary', !a.online && 'opacity-50']}>
-							{#if a.icon === 'hiroleague' && !noLogo[a.url]}
-								<img src={coreLogo(a.url)} alt="" class="size-7 object-contain" onerror={() => (noLogo[a.url] = true)} />
-							{:else}
-								<Icon class="size-5" />
-							{/if}
+						<span class="relative block aspect-square">
+							<AppPicture src={a.picture} class={a.online ? 'size-full' : 'size-full opacity-50'} />
 							{#if !a.online}
-								<span class="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-muted-foreground ring-2 ring-popover" aria-hidden="true"></span>
+								<span class="absolute right-0.5 bottom-0.5 size-3 rounded-full bg-muted-foreground ring-2 ring-popover" aria-hidden="true"></span>
 							{/if}
 						</span>
-						<span class={['w-full truncate text-xs', a.here ? 'font-semibold text-foreground' : 'text-muted-foreground group-hover:text-foreground']}>{a.title}</span>
+						<span class={['mt-1 block truncate text-xs', a.here ? 'font-semibold' : 'text-muted-foreground']}>{a.title}</span>
 					</a>
 				{/each}
 			</nav>
+			{#if extensionsUrl}
+				<div class="mt-2 border-t pt-2">
+					<Button href={extensionsUrl} variant="ghost" size="sm" class="w-full justify-start text-muted-foreground" onclick={() => (open = false)}>
+						<Puzzle /> Extensions
+					</Button>
+				</div>
+			{/if}
 		{:else if apps && !error}
 			<p class="p-2 text-sm text-muted-foreground">No other apps yet.</p>
 		{:else if !error}

@@ -4,8 +4,8 @@ import type { ExtensionRow, InstallRow, PackageOffer, SetupLeft } from '$lib/api
 
 export type StatusTone = 'ok' | 'off' | 'warn' | 'error' | 'info';
 
-/** The Status column for an installed app: its service and its install's state. */
-export function installLine(info: InstallRow): { tone: StatusTone; text: string } {
+/** The Status column for an installed app: its service, its install's state and its switch (`on`; null: not paired). */
+export function installLine(info: InstallRow, on: boolean | null = null): { tone: StatusTone; text: string } {
   switch (info.state) {
     case 'upgrading':
       return { tone: 'info', text: `Upgrading: ${info.step}` };
@@ -19,7 +19,9 @@ export function installLine(info: InstallRow): { tone: StatusTone; text: string 
       return { tone: 'off', text: 'Being removed' };
     default:
       if (info.running === null) return { tone: 'warn', text: 'No service on this machine' };
-      return info.running ? { tone: 'ok', text: 'Running' } : { tone: 'off', text: 'Stopped' };
+      if (on === false) return info.running ? { tone: 'warn', text: 'Off, still running' } : { tone: 'off', text: 'Off' };
+      // On, yet its service doesn't run: something is wrong, and Start again shows
+      return info.running ? { tone: 'ok', text: 'Running' } : { tone: 'warn', text: 'Stopped' };
   }
 }
 
@@ -71,7 +73,8 @@ export function installAsRow(info: InstallRow): ExtensionRow {
     last_seen: null,
     relays_chat: false,
     started_by_core: false,
-    enabled: null,
+    // No record keeps its switch yet: its service starts and stops
+    enabled: info.running,
     mandatory: false,
     has_settings: false,
     pairing: '',

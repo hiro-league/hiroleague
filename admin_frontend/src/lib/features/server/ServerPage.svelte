@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import { onMount } from 'svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import PageTabs from '$kit/ui/page-tabs.svelte';
-  import type { PageTab } from '$kit/ui/page-tabs.svelte';
   import { createServerPreferences } from '$lib/preferences/server-preferences.svelte';
   import type { ServerTabPreference } from '$lib/preferences/keys';
   import { isFeatureActive } from '$lib/shell/features';
@@ -15,23 +17,15 @@
 
   const prefs = createServerPreferences();
 
-  // The Gateways and Metrics subtabs are each gated by their feature (features.ts). When hidden a
-  // tab is dropped here and from the allowed-tab whitelist (server-preferences), so a hidden
-  // `?tab=gateways`/`?tab=metrics` falls back to the default (Workspaces) tab.
-  const tabDescriptors: readonly PageTab<ServerTabPreference>[] = [
-    { id: 'workspaces', label: 'Workspaces', kind: 'pane' },
-    { id: 'setup', label: 'Setup', kind: 'pane' },
-    ...(isFeatureActive('gateway')
-      ? [{ id: 'gateways', label: 'Gateways', kind: 'pane' } as PageTab<ServerTabPreference>]
-      : []),
-    ...(isFeatureActive('metrics')
-      ? [{ id: 'metrics', label: 'Metrics', kind: 'pane' } as PageTab<ServerTabPreference>]
-      : [])
-  ];
+  // The page's tabs, as the side menu has them (lib/shell/nav.ts): Gateways and Metrics only while their feature is
+  // active, there and in the tabs an address may name (server-preferences).
+  const tabsShown = $derived(shownTabWords<ServerTabPreference>(who.me, '/server'));
 
   onMount(() => {
     prefs.initialize();
   });
+
+  onAddress(prefs.followAddress);
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>
@@ -39,7 +33,7 @@
     {#snippet tabs()}
     <PageTabs
       label="Server sections"
-      tabs={tabDescriptors}
+      tabs={tabsShown}
       value={prefs.activeTab}
       onchange={(id) => prefs.setActiveTab(id)}
     />

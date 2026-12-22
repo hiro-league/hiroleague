@@ -37,7 +37,8 @@
 	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 		<div class="flex max-w-full min-w-0 items-center gap-4">
 			{#if heading}{@render heading()}{:else}
-				<div class="flex shrink-0 items-center gap-1.5">
+				<!-- data-slot: an app whose top bar names the open page hides this title by it (the core's admin) -->
+				<div data-slot="page-title" class="flex shrink-0 items-center gap-1.5">
 					<h1 class="brand-text-gradient text-xl font-semibold">{title}</h1>
 					{#if adornment}{@render adornment()}{/if}
 				</div>

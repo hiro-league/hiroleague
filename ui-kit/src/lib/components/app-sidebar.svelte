@@ -20,6 +20,7 @@
 	import { persisted } from '$kit/state/persisted.svelte';
 	import { tabLink } from '$kit/state/url-tab.svelte';
 	import { firstLeaf, menuFor, rowKey, rowShown, tabShown, type MenuPage, type MenuTab } from './menu';
+	import MenuAction from './menu-action.svelte';
 	import MenuRow, { MENU_INDENT, MENU_ROW_HOVER } from './menu-row.svelte';
 	import SidebarResize from './sidebar-resize.svelte';
 	import AppSwitcher from './app-switcher.svelte';
@@ -34,10 +35,12 @@
 		 * names, else after the last group. Kit pieces (Sidebar.Group and its menu), so it looks like the rest. */
 		extra?: Snippet;
 		extraAfter?: string;
+		/** The app's own icon buttons in the footer, beside light/dark: `MenuAction`s (menu-action.svelte). */
+		actions?: Snippet;
 		/** What the footer's version line and About say (version.ts); null: not known yet, no line. */
 		version: PieceVersion | null;
 	}
-	let { width, onwidth, extra, extraAfter, version }: Props = $props();
+	let { width, onwidth, extra, extraAfter, actions, version }: Props = $props();
 
 	const sidebar = Sidebar.useSidebar();
 
@@ -120,12 +123,11 @@
 					</Sidebar.MenuButton>
 				</Sidebar.MenuItem>
 			{/if}
-			<Sidebar.MenuItem>
+			<!-- The footer's icon buttons, side by side (one under the other when collapsed): light/dark, then the app's own -->
+			<Sidebar.MenuItem class="flex gap-2 px-2 py-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:p-0">
 				{@const dark = mode.current === 'dark'}
-				<Sidebar.MenuButton onclick={toggleMode} tooltipContent={dark ? 'Light mode' : 'Dark mode'}>
-					{#if dark}<Sun />{:else}<Moon />{/if}
-					<span>{dark ? 'Light mode' : 'Dark mode'}</span>
-				</Sidebar.MenuButton>
+				<MenuAction icon={dark ? Sun : Moon} label={dark ? 'Light mode' : 'Dark mode'} onclick={toggleMode} />
+				{@render actions?.()}
 			</Sidebar.MenuItem>
 			<!-- The app's version, build and what it is built with; it opens About (version-line.svelte) -->
 			{#if version}<VersionLine {version} />{/if}

@@ -7,11 +7,13 @@ around them was the same in every app and is the kit's now.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from hiro_channel_sdk import ExtensionFeature, ExtensionSearchUse, ExtensionUse, ExtensionVoiceUse
 from hiro_channel_sdk.approvals import AppAsk
 from hiro_channel_sdk.offers import FIELD_AI, FIELD_KINDS, FIELD_TEXT, SETUP_LEVELS, SETUP_NEEDED
+from hiro_channel_sdk.pictures import AppPicture
 from hiro_commons.logging_foundation.story import Declared
 from hiro_commons.rules import Rule
 
@@ -136,9 +138,13 @@ class Extension:
     description: str  # one line, shown in the core's admin
     repo: str  # its repo ("nethiro"): CodeHiro keeps a report for it (the core's extensions.list)
     port: int  # where it listens on the core's machine (its Dockerfile's uvicorn port): sent with a name claim
-    site_title: str  # its Apps card in the core ("Network")
-    site_icon: str  # the card's icon ("network")
+    site_title: str  # its name in the app grid and on its Apps card in the core ("NetHiro")
+    site_icon: str  # the icon drawn for it where it has no picture ("network")
     features: Sequence[ExtensionFeature]  # what a role may do in it, granted per role in the core
+    # Its own picture, the large image the grid of apps shows: a PNG or WebP file in the app's package, so it ships with
+    # the build as its name and description do. None: the grid draws site_icon, large. (The small icon beside the app's
+    # name is its frontend's: lib/app/app-icon.webp.)
+    picture: Path | None = None
     # Every route's rule (hiro_commons.rules, checked by auth/guard.py), first match wins.
     rules: Sequence[Rule] = ()
     knows: Sequence[dict[str, Any]] = ()  # the questions other apps may ask it (offers.knows)
@@ -193,8 +199,11 @@ class Extension:
     # (`extension.setup_save`). () = nothing.
     setup: Sequence[SetupStep] = ()
     by_id: dict[str, ExtensionFeature] = field(init=False, repr=False)
+    image: AppPicture | None = field(init=False, repr=False)  # `picture`, read once
 
     def __post_init__(self) -> None:
+        # Read here, so a missing or wrong file stops the build and the tests, not the grid later
+        object.__setattr__(self, "image", AppPicture.read(self.picture) if self.picture else None)
         object.__setattr__(self, "by_id", {f.id: f for f in self.features})
 
 

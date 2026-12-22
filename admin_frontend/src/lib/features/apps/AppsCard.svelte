@@ -2,17 +2,16 @@
   import { errorMessage } from '$kit/api/client';
   /**
    * The dashboard's Apps card (Phase 8): each extension's own site, as it declared it when it connected
-   * (title, icon, address, the roles that see it). A tile opens the site in a new tab, where the same
+   * (title, picture, address, the roles that see it). A tile opens the site in a new tab, where the same
    * sign-in lets you in. Nothing shows when no extension declares a site.
    */
   import { onMount } from 'svelte';
   import { ExternalLink } from '@lucide/svelte';
-  import { appIcon } from '$kit/components/app-icons';
+  import AppPicture from '$kit/components/app-picture.svelte';
   import Panel from '$kit/ui/panel.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
-  import { listApps } from '$lib/api/auth';
-  import type { AppTile } from '$kit/api/apps';
+  import { listApps, type AppTile } from '$kit/api/apps';
 
   let apps = $state<AppTile[]>([]);
   let loaded = $state(false);
@@ -21,7 +20,7 @@
   onMount(async () => {
     try {
       // The app switcher reads the same list: it starts with HiroLeague itself (`here`), not a tile here.
-      apps = (await listApps()).apps.filter((a) => !a.here);
+      apps = (await listApps()).filter((a) => !a.here);
     } catch (err) {
       error = errorMessage(err);
     } finally {
@@ -40,7 +39,6 @@
     </div>
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {#each apps as app (app.extension)}
-        {@const Icon = appIcon(app.icon)}
         <a
           href={app.url}
           target="_blank"
@@ -49,9 +47,7 @@
           title={app.online ? `Open ${app.title} in a new tab` : `${app.title} isn't connected to HiroLeague right now`}
         >
           <div class="flex items-center justify-between">
-            <span class="grid size-10 place-items-center rounded-lg bg-primary/10 text-primary">
-              <Icon size={20} />
-            </span>
+            <AppPicture src={app.picture} class="size-14" />
             <ExternalLink size={14} class="text-muted-foreground group-hover:text-primary" />
           </div>
           <strong class="font-sans text-sm font-semibold">{app.title}</strong>

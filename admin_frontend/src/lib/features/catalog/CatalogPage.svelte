@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { who } from '$kit/state/who.svelte';
-  import { tabsFor, type CoreFeature } from '$lib/shell/core-access';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import StickyBar from '$kit/ui/sticky-bar.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
-  import type { PageTab } from '$kit/ui/page-tabs.svelte';
   import ModelsFilterBar from '$lib/features/catalog/browse/ModelsFilterBar.svelte';
   import ModelsTab from '$lib/features/catalog/browse/ModelsTab.svelte';
   import ProvidersTab from '$lib/features/catalog/browse/ProvidersTab.svelte';
@@ -25,21 +25,14 @@
   // Phase 7a: AI profiles, uses, local servers and plan tools (`/api/ai`).
   const ai = createAiController(toast.show, ctrl);
 
-  const tabDescriptors: readonly PageTab<CatalogTabPreference>[] = [
-    // Providers tab merges the former Active + Catalog provider tabs into one list.
-    { id: 'providers', label: 'Providers', kind: 'pane' },
-    { id: 'models', label: 'Models', kind: 'pane' },
-    // Phase 7b mockup: one Profiles tab; its sub-tabs (AI profiles, voice profiles,
-    // uses) are `?tab=` values of their own, so the top strip marks Profiles for any of them.
-    { id: 'profiles', label: 'Profiles', kind: 'pane' }
-  ];
+  // One Profiles tab; its sub-tabs (AI profiles, voice profiles, uses) are `?tab=` values of their own, so the top
+  // strip marks Profiles for any of them.
   const PROFILES_SUBS: readonly CatalogTabPreference[] = ['profiles', 'voices', 'embedders', 'rerankers', 'decisions', 'uses'];
   const inProfiles = $derived(PROFILES_SUBS.includes(ctrl.activeTab));
 
   // Permissions phase 2: Providers and Models need ai.providers (keys and costs), Profiles ai.profiles; a tab this
   // person may not open falls back to the first they may
-  const featureOfTab = (id: CatalogTabPreference): CoreFeature => (PROFILES_SUBS.includes(id) ? 'ai.profiles' : 'ai.providers');
-  const tabsShown = $derived(tabsFor(tabDescriptors, featureOfTab, who.me?.access));
+  const tabsShown = $derived(shownTabWords<CatalogTabPreference>(who.me, '/catalog'));
   $effect(() => {
     const active: CatalogTabPreference = inProfiles ? 'profiles' : ctrl.activeTab;
     const first = tabsShown[0]?.id;
@@ -55,6 +48,8 @@
     void ai.initialize();
     return () => ai.dispose();
   });
+
+  onAddress(ctrl.followAddress);
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>

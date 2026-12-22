@@ -34,6 +34,7 @@ from hiro_commons.timestamps import utc_iso
 from pydantic import BaseModel, Field
 
 from .config import workspace_run_dir
+from . import installs
 from .db import db_path, ensure_db
 from .extension_keys import CORE_KEY, key_refusal, same_dashed
 from .pairing import PairingSession, create_pairing_session
@@ -111,6 +112,9 @@ class PairedExtension(BaseModel):
     # Its kind's attributes: it may send frames for someone else (a phone, a WhatsApp contact), and the core starts it.
     relays_chat: bool = False
     started_by_core: bool = False
+    # The owner's switch: off, the extension doesn't run (a channel isn't started; an app is stopped, and kept stopped
+    # through a restart: services/app_switch.py), and an app is in no list of apps to open.
+    enabled: bool = True
     # What the extension last said about itself (version, description, offers, uses).
     info: dict[str, Any] = Field(default_factory=dict)
     # Phase 7a: the use ids it declared before its uses last changed (the Uses page marks
@@ -202,6 +206,7 @@ def _row_to_extension(row: sqlite3.Row) -> PairedExtension:
         last_seen=datetime.fromisoformat(row["last_seen"]) if row["last_seen"] else None,
         relays_chat=bool(row["relays_chat"]),
         started_by_core=bool(row["started_by_core"]),
+        enabled=bool(row["enabled"]),
         info=json.loads(row["info"] or "{}"),
         uses_before=json.loads(row["uses_before"] or "[]"),
     )
@@ -343,11 +348,50 @@ def touch_paired_extension(workspace_path: Path, extension_id: str, *, info: dic
         conn.commit()
 
 
+def title_of(ext: PairedExtension) -> str:
+    """What people call an app: its site's title (HomeHiro's is "Home"), else its name."""
+    offers = ext.info.get("offers") or {}
+    for item in offers.get("shows") or [] if isinstance(offers, dict) else []:
+        if isinstance(item, dict) and item.get("title"):
+            return str(item["title"])
+    return ext.name
+
+
+def app_named(workspace_path: Path, name: str) -> PairedExtension | None:
+    """The paired app with this name (its key), or None."""
+    return next((e for e in list_paired_extensions(workspace_path) if e.name == name), None)
+
+
+def switched_off(workspace_path: Path) -> dict[str, str]:
+    """The apps the owner switched off: extension id to title. Only an app the core installed has a switch, so one
+    that runs another way is never off, whatever its record says (an environment's copy holds every row as 0, to keep
+    WhatsApp quiet: data.toml)."""
+    installed = {row.key for row in installs.list_installs(workspace_path)}
+    return {e.extension_id: title_of(e) for e in list_paired_extensions(workspace_path)
+            if not e.enabled and e.name in installed}
+
+
+def is_off(workspace_path: Path, name: str) -> bool:
+    ext = app_named(workspace_path, name)
+    return ext is not None and ext.extension_id in switched_off(workspace_path)
+
+
+def set_app_enabled(workspace_path: Path, extension_id: str, enabled: bool) -> bool:
+    """Keep an app's switch. Returns True when it is an app's row. (A channel's is channel_config.py's.)"""
+    ensure_db(workspace_path)
+    with opened(str(db_path(workspace_path))) as conn:
+        cursor = conn.execute(f"UPDATE {TABLE} SET enabled = ? WHERE extension_id = ? AND kind = ?",
+                              (int(enabled), extension_id, KIND_APP))
+        conn.commit()
+        return cursor.rowcount > 0
+
+
 def remove_paired_extension(workspace_path: Path, extension_id: str) -> bool:
     """Forget an app: its row and its key. Returns True when a row was removed. (A channel plugin is removed with
     channel_config.delete_channel_config.)"""
     ensure_db(workspace_path)
     with opened(str(db_path(workspace_path))) as conn:
         cursor = conn.execute(f"DELETE FROM {TABLE} WHERE extension_id = ? AND kind = ?", (extension_id, KIND_APP))
+        conn.execute("DELETE FROM app_pictures WHERE extension_id = ?", (extension_id,))  # its picture goes with it
         conn.commit()
         return cursor.rowcount > 0

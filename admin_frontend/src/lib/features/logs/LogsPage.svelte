@@ -8,6 +8,7 @@
   import { ADMIN_PAGE_MAX_W_WIDE } from '$lib/styling/admin-tokens';
   import { toast } from '$kit/ui/toast.svelte';
   import { createLogsPreferences } from '$lib/preferences/logs-preferences.svelte';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import { createLogsTabPreferences } from '$lib/preferences/logs-tab-preferences.svelte';
   import { createLogsPageController } from './state/logs-controller.svelte';
   import LogsPanel from './LogsPanel.svelte';
@@ -17,11 +18,11 @@
   import GraphRunsDetailPanel from '$lib/features/graph-runs/GraphRunsDetailPanel.svelte';
   import GraphRunsSubtabNav from '$lib/features/graph-runs/GraphRunsSubtabNav.svelte';
   import { createGraphRunsPageController } from '$lib/features/graph-runs/state/graph-runs-controller.svelte';
-  import { LOGS_TAB_DESCRIPTORS, LOGS_TAB_FEATURE } from './shared/logs-page-config';
+  import type { LogsPrimaryTabPreference } from '$lib/preferences/keys';
   import { untrack } from 'svelte';
   import { who } from '$kit/state/who.svelte';
   import { can } from '$kit/state/pages';
-  import { tabsFor } from '$lib/shell/core-access';
+  import { shownTabs } from '$lib/shell/page-tabs';
   import AiUsagePanel from '$lib/features/ai-usage/AiUsagePanel.svelte';
   // Logging and tracing plan, phase 6b: the stories, each drawn by its kind
   import StoriesPanel from './one-view/StoriesPanel.svelte';
@@ -42,7 +43,7 @@
   const runsCtrl = createGraphRunsPageController(notify);
 
   // Permissions phase 2: only the tabs this person may open; one they may not falls back to the first they may
-  const tabsShown = $derived(tabsFor(LOGS_TAB_DESCRIPTORS, (id) => LOGS_TAB_FEATURE[id], who.me?.access));
+  const tabsShown = $derived(shownTabs<LogsPrimaryTabPreference>(who.me, '/logs'));
   $effect(() => {
     const active = tabPrefs.activeTab;
     const first = tabsShown[0]?.id;
@@ -74,8 +75,9 @@
     return runsCtrl.mount();
   });
 
+  onAddress(tabPrefs.followAddress);
+
   afterNavigate(() => {
-    tabPrefs.syncActiveTabFromUrl();
     // `?tab=runs&story=<id>` (a log line's "Open its graph run"): the run that story's ledger rows name
     const story = page.url.searchParams.get('story')?.trim();
     if (tabPrefs.activeTab === 'runs' && story) void runsCtrl.openStory(story);

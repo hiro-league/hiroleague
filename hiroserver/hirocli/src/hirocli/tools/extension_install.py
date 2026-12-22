@@ -182,7 +182,8 @@ class ExtensionInstallsTool(Tool):
 
 
 class _ServiceTool(Tool):
-    """Start or stop an installed app's service with the core's own right (runs in the core)."""
+    """Turn an installed app on or off with the core's own right (runs in the core): its service starts or stops, and
+    it stays so through a restart (services/app_switch.py)."""
 
     surfaces = frozenset({"cli", "http"})
     runtime = True
@@ -191,29 +192,31 @@ class _ServiceTool(Tool):
 
     def execute(self, key: str, workspace: str | None = None) -> InstallStepResult:
         from .. import app_system
+        from ..services import app_switch
 
-        row = installs.get_install(_resolve_path(workspace), key)
+        workspace_path = _resolve_path(workspace)
+        row = installs.get_install(workspace_path, key)
         if row is None:
             return InstallStepResult(key=key, refused="not_installed", words=f"“{key}” isn't installed by the core.")
         if row.state == installs.UPGRADING:
             return InstallStepResult(key=key, state=row.state, refused="upgrading",
                                      words=f"{row.title} is upgrading ({row.step}): it starts and stops by itself.")
         try:
-            (app_system.start if self._start else app_system.stop)(row.service)
+            app_switch.switch(workspace_path, row, self._start)
         except app_system.ServiceError as exc:
             return InstallStepResult(key=key, state=row.state, refused="failed", words=str(exc))
-        log.info(f"{'▶️ App started' if self._start else '⏹️ App stopped'} — {row.title}", key=key)
+        log.info(f"{'▶️ App switched on' if self._start else '⏹️ App switched off'} — {row.title}", key=key)
         return InstallStepResult(key=key, state=row.state, step="started" if self._start else "stopped")
 
 
 class ExtensionStartTool(_ServiceTool):
     name = "extension_start"
-    description = "Start an installed app's service"
+    description = "Switch an installed app on: its service starts, and it stays on"
 
 
 class ExtensionStopTool(_ServiceTool):
     name = "extension_stop"
-    description = "Stop an installed app's service"
+    description = "Switch an installed app off without removing it: its service stops, and it stays off until it is switched on"
     _start = False
 
 

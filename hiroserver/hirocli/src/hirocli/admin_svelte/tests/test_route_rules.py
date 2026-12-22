@@ -97,7 +97,7 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
     reached = {(m, p) for m, p in EVERY_ROUTE if _allows(adult, m, p)}
     assert ("GET", "/api/logs/stories") in reached and ("POST", "/api/logs/tail") in reached
     shell = {("GET", "/api/config"), ("GET", "/api/runtime/status"), ("GET", "/api/events/status")}
-    signing_in = {(m, p) for m, p in reached if p.startswith("/api/auth/") or p == "/api/apps"}
+    signing_in = {(m, p) for m, p in reached if p.startswith(("/api/auth/", "/api/apps"))}
     elsewhere = reached - shell - signing_in - DEVICE_SETUP - {(m, p) for m, p in reached if p.startswith("/api/logs/")}
     # the devices' names the Logs filters show, and a pairing code for their own phone (every signed-in person's)
     assert elsewhere == {("GET", "/api/devices"), ("POST", "/api/devices/pairing-code")}
@@ -112,7 +112,8 @@ def test_their_own_things_open_no_admin_route() -> None:
     # the sounds of Hiro's words, for its mouth as it answers them: no data of anyone's (Hiro Row 1 - Body)
     sounds = ("POST", "/api/voice/sounds")
     kid = _access("conversations.see:own", "memories.see:own", "assistant.talk")
-    outside = ("/api/apps", "/api/devices/pairing-code")  # the apps card, and pairing their own phone
+    # the apps card with its pictures, and pairing their own phone
+    outside = ("/api/apps", "/api/apps/{extension}/picture", "/api/devices/pairing-code")
     assert not any(_allows(kid, m, p) for m, p in EVERY_ROUTE
                    if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, sounds, *DEVICE_SETUP))
     everyone = _access("conversations.see")

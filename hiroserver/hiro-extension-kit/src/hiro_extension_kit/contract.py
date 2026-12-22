@@ -45,6 +45,7 @@ KIT_NOT_JSON: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/events"),  # Server-Sent Events (notices.py)
     ("GET", "/api/logs/files/{name}"),  # a log file, to download (logs_api.py)
     ("GET", "/api/logs/llm/{rid}/pictures/{n}"),  # a picture sent with an LLM request (llm/requests_api.py)
+    ("GET", "/api/apps/{extension}/picture"),  # an app's own picture (hiroleague_api.py)
     ("GET", "/api/auth/start"),  # a redirect to HiroLeague's sign-in page (auth/api.py)
     ("GET", "/api/auth/hiro"),  # back from HiroLeague with a one-time code, a redirect into the app
     ("POST", "/api/auth/logout"),

@@ -48,6 +48,7 @@ from hiro_commons.versions import without_handed
 from .. import __version__
 from ..domain import approvals, held_jobs, installs
 from ..domain.config import load_config
+from ..domain.extensions import is_off
 from ..domain.hiro_home import AppFolder, app_folder
 from ..domain.install_consent import sheet
 from ..domain.jobs_view import JobDetails
@@ -352,6 +353,12 @@ def _upgrade(workspace_path: Path, row: installs.Install, package_id: str, packa
         log.warning(f"⚠️ Upgrade: {row.title}'s settled step failed: {exc}", key=key)
     installs.end_upgrade(workspace_path, key, version=manifest.version, previous=row.version)
     prune(folder, current=manifest.version, previous=row.version)
+    if is_off(workspace_path, key):
+        # Switched off: it ran only to prove the new version answers
+        try:
+            _stop(row.service)
+        except (UpgradeFailed, app_system.ServiceError) as exc:
+            log.warning(f"⚠️ Upgrade: {row.title} is switched off, and couldn't be stopped again: {exc}", key=key)
     drop_package(workspace_path, package_id)
     log.info(f"✅ App upgraded — {row.title} {row.version} → {manifest.version}", key=key)
     result.outcome, result.words = "upgraded", f"{row.title} runs {manifest.version}."
@@ -377,7 +384,8 @@ def go_back(workspace_path: Path, key: str) -> str:
             # Only the new release can have changed the data: before it ran, the data is as the old one left it
             run_predeploy(old, old_manifest, folder, "restore", row.upgrade_stamp)
             app_install.point_current(folder, old)
-        app_system.start(row.service)
+        if not is_off(workspace_path, key):  # one switched off stays so
+            app_system.start(row.service)
     except (UpgradeFailed, OSError, app_system.ServiceError) as exc:
         words = f"{row.title} couldn't go back to {row.version}: {exc} Remove it, then install it again."
         installs.end_upgrade(workspace_path, key, state=installs.FAILED, step=words)

@@ -1,7 +1,7 @@
 // The one list's rules: the order of its rows, the kind filter, what the Status column says, and which rows have
 // a Settings panel. Pure, so the page and its tests share them.
 import { numbersOf, releaseWords } from '$kit/components/version';
-import type { ExtensionRow, PartHealth } from '$lib/api/extensions';
+import type { ExtensionRow, InstallRow, PartHealth } from '$lib/api/extensions';
 
 export type ExtensionKind = ExtensionRow['kind'];
 
@@ -56,8 +56,9 @@ export function statusTime(row: ExtensionRow): { words: string; at: string } | n
 }
 
 /** Ground B, phase 6: a channel the core runs that is down offers Start again (its switch on, a fresh count). The
- * devices channel, which has no switch, included. */
-export function canStartAgain(row: ExtensionRow): boolean {
+ * devices channel, which has no switch, included. So does an installed app that is on and whose service doesn't run. */
+export function canStartAgain(row: ExtensionRow, installed: Pick<InstallRow, 'state' | 'running'> | null = null): boolean {
+  if (installed) return row.enabled === true && installed.state === 'running' && installed.running === false;
   return row.started_by_core && row.enabled !== false && row.part?.state === 'down';
 }
 

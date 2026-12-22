@@ -8,8 +8,7 @@
 import { page } from '$app/state';
 import { PREF_KEYS, type ChatChannelsTabPreference } from './keys';
 import { createTabPreferences } from './create-tab-preferences.svelte';
-
-const ALLOWED: readonly ChatChannelsTabPreference[] = ['channels', 'messages'] as const;
+import { tabIds } from '$lib/shell/nav';
 
 export type ChatChannelsPreferences = {
   readonly activeTab: ChatChannelsTabPreference;
@@ -17,17 +16,16 @@ export type ChatChannelsPreferences = {
   readChannelIdFromLocation: () => string | null;
   setActiveTab: (tab: ChatChannelsTabPreference, channelId?: string | null) => Promise<void>;
   syncNav: (channelId: string | null) => Promise<void>;
-  /** Apply `?tab=` from the current URL without navigating (same-route deep links). */
-  syncActiveTabFromUrl: () => void;
+  /** Open the tab the address names, or name the open one in it (create-tab-preferences). */
+  followAddress: () => void;
 };
 
 export function createChatChannelsPreferences(): ChatChannelsPreferences {
   const tabs = createTabPreferences<ChatChannelsTabPreference>({
     storageKey: PREF_KEYS.chatChannelsActiveTab,
     defaultTab: 'channels',
-    allowed: ALLOWED,
-    urlParamsToReset: ['channel_id'],
-    omitDefaultFromUrl: true
+    allowed: tabIds('/chats'),
+    urlParamsToReset: ['channel_id']
   });
 
   function readChannelIdFromLocation(): string | null {
@@ -61,6 +59,6 @@ export function createChatChannelsPreferences(): ChatChannelsPreferences {
     setActiveTab,
     syncNav,
     readChannelIdFromLocation,
-    syncActiveTabFromUrl: tabs.syncActiveTabFromUrl
+    followAddress: tabs.followAddress
   };
 }

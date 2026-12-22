@@ -28,6 +28,10 @@
   import EventJourney from './EventJourney.svelte';
   import HeldAtGate from './HeldAtGate.svelte';
   import LookRounds from './LookRounds.svelte';
+  import { untrack } from 'svelte';
+  import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
+  import { who } from '$kit/state/who.svelte';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
   // The initiation system in the page's flow (Hiro Row 1 - Mind B): it follows the feature's switch
   import { InitiationView } from './initiation/initiation-view.svelte';
@@ -35,12 +39,9 @@
   import { START_KIND } from './initiation/initiation-model';
 
   const c = new EventsPage();
+  onAddress(c.followAddress);
   const initiationOn = $derived(isFeatureOn('initiation'));
   const initiation = new InitiationView(() => c.days, c.steps, () => initiationOn);
-  // Switched off while one of its tabs shows: back to the events
-  $effect(() => {
-    if (!initiationOn && (c.tab === 'wakes' || c.tab === 'runs')) c.tab = 'events';
-  });
   const MESSAGE = 'person_message';
   const onlyMessages = $derived(c.tab === 'events' && c.filters.kinds.length === 1 && c.filters.kinds[0] === MESSAGE);
   const pickMessages = () => {
@@ -58,18 +59,25 @@
   };
   const FLOW_TAB = { trigger: 'wakes', initiation: 'wakes', extraction: 'runs' } as const;
 
-  const pageTabs = $derived([
-    { id: 'events' as const, label: 'Events', count: c.allEvents.length },
-    { id: 'held' as const, label: 'Held at the gate', count: c.held.length, countTone: 'warn' as const },
-    // The reminder agent's tab follows the reminders feature: switched off, it hides
-    ...(isFeatureOn('reminders') ? [{ id: 'looks' as const, label: 'Reminder looks', count: c.rounds.length }] : []),
-    ...(initiationOn
-      ? [
-          { id: 'wakes' as const, label: 'Initiation wakes', count: initiation.dayWakes.length },
-          { id: 'runs' as const, label: 'Memory extraction', count: initiation.dayRuns.length }
-        ]
-      : [])
-  ]);
+  // The page's tabs, as the side menu has them (lib/shell/nav.ts: a feature switched off takes its tabs), with counts
+  const counts = $derived<Record<EventsTab, number>>({
+    events: c.allEvents.length,
+    held: c.held.length,
+    looks: c.rounds.length,
+    wakes: initiation.dayWakes.length,
+    runs: initiation.dayRuns.length
+  });
+  const pageTabs = $derived(
+    shownTabWords<EventsTab>(who.me, '/events').map((t) => ({
+      ...t,
+      count: counts[t.id],
+      ...(t.id === 'held' ? { countTone: 'warn' as const } : {})
+    }))
+  );
+  // A feature switched off while one of its tabs shows: back to the events
+  $effect(() => {
+    if (!pageTabs.some((t) => t.id === c.tab)) untrack(() => (c.tab = 'events'));
+  });
 
   const ALL = 'all';
   const ITEM = 'h-7 px-2.5 text-xs data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground';

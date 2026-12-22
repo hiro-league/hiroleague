@@ -1,13 +1,14 @@
 <script lang="ts">
   // The admin's own bar across the top of every page, inside the shared shell (@hiroleague/ui's app-shell, its
-  // `topBar`): the workspace's state, the chat, Settings and the docs. UI kit step 2b: this was the header of
+  // `topBar`): the open page's name, the workspace's state, the chat and Settings. UI kit step 2b: this was the header of
   // AdminShell; the menu's collapse button, light/dark and Sign out are the shared menu's now.
   import { base } from '$app/paths';
-  import { BookOpen, ExternalLink, MessagesSquare, Puzzle, Settings } from '@lucide/svelte';
+  import { page } from '$app/state';
+  import { MessagesSquare, Puzzle, Settings } from '@lucide/svelte';
   import { listExtensions } from '$lib/api/extensions';
   import { Resource } from '$kit/state/resource.svelte';
   import { onMount } from 'svelte';
-  import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig, type AdminConfig } from '$lib/api/config';
+  import { DEFAULT_ADMIN_CONFIG, getAdminConfig, type AdminConfig } from '$lib/api/config';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
@@ -19,6 +20,7 @@
   import StatusDot, { type DotTone } from '$kit/ui/status-dot.svelte';
   import { can } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
+  import { pageName } from './page-name';
 
   const chatEngine = getChatEngine();
   // Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3);
@@ -33,7 +35,6 @@
   );
   const waitingCount = $derived(waiting.data ?? 0);
   let adminConfig = $state<AdminConfig>(DEFAULT_ADMIN_CONFIG);
-  const adminDocsUrl = $derived(docsUrl(adminConfig, '/'));
   const status = $derived<WorkspaceStatusState>(liveStatus.payload?.workspace_status ?? 'stopped');
   const statusLabel = $derived(liveStatus.payload?.workspace_status_label ?? 'Workspace status unavailable');
   const liveDegraded = $derived(liveStatus.degraded || knowledgeEventStream.degraded);
@@ -53,7 +54,9 @@
   });
 </script>
 
-<h1 class="accent-text-gradient min-w-0 truncate text-lg font-semibold">Control Room</h1>
+<!-- The page's name is shown once: here from the width that has the menu beside the page, where the page's own title
+     hides (styles/app.css); on a phone the bar has no room for it, so the page's own title stays. -->
+<h1 class="accent-text-gradient hidden min-w-0 truncate text-lg font-semibold md:block">{pageName(page.route.id)}</h1>
 <StatusDot
   size="md"
   tone={DOT[status]}
@@ -66,7 +69,7 @@
 </span>
 <!-- min-h-16: the admin's pages pin their sticky headers 4rem from the top (`top-16`), the height this bar had
      in AdminShell; it keeps that height here so they still meet it. -->
-<div class="ml-auto flex min-h-16 items-center gap-2">
+<div class="flex min-h-16 flex-1 items-center justify-end gap-2">
   {#if faceDock.mode === 'small' && chatEngine.selectedCharacterId === 'hiro'}
     <!-- mockup (Hiro Row 1 - Body): Hiro's face made small, still live; a click pops it back up, floating. -->
     <button
@@ -102,7 +105,7 @@
       variant="outline"
       size="icon-lg"
       class="relative"
-      href={`${base}/extensions?show=approval`}
+      href={`${base}/extensions?tab=approval`}
       aria-label="{waitingCount} {waitingCount === 1 ? 'app waits' : 'apps wait'} for your approval"
       title="{waitingCount} {waitingCount === 1 ? 'app waits' : 'apps wait'} for your approval"
     >
@@ -116,15 +119,4 @@
   {#if showSettings}
     <Button variant="outline" size="icon-lg" href={`${base}/preferences`} aria-label="Settings" title="Settings"><Settings /></Button>
   {/if}
-  <Button
-    variant="outline"
-    size="lg"
-    href={adminDocsUrl}
-    target="_blank"
-    rel="noreferrer"
-    aria-label="Open Hiro docs in a new tab"
-    title={`Open Hiro docs in a new tab: ${adminDocsUrl}`}
-  >
-    <BookOpen /><ExternalLink class="size-3.5" />
-  </Button>
 </div>

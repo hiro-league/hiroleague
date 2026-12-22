@@ -71,8 +71,8 @@
         <CornerUpLeft
           class="text-primary"
           size={15}
-          title="Workspace of this Control Room"
-          aria-label="Workspace of this Control Room"
+          title="Workspace of this Hiro Core"
+          aria-label="Workspace of this Hiro Core"
         />
       {/if}
     </span>

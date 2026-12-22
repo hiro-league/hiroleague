@@ -1,6 +1,10 @@
 /**
  * Generic page-level tab preferences (URL `?tab=` + session storage).
  *
+ * The address always names the tab that is open, so the side menu's icons (lib/app/menu.ts) link to a tab and mark
+ * the one shown: a page passes `followAddress` to `onAddress`, which opens the tab the address names, or
+ * names the open one in an address that says none.
+ *
  * Replaces the four near-identical `*-preferences.svelte.ts` files in this
  * folder (catalog, server, characters) — they collapse to a
  * one-line `createTabPreferences(...)` call once Phase 2 adoption lands.
@@ -12,11 +16,13 @@
  */
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
+import { untrack } from 'svelte';
 import { readSessionString, writeSessionString } from './storage';
 
 export type TabPreferencesOptions<TTab extends string> = {
-  /** `PREF_KEYS.<page>ActiveTab`. Persists the last active tab in `sessionStorage`. */
-  storageKey: string;
+  /** `PREF_KEYS.<page>ActiveTab`. Persists the last active tab in `sessionStorage`. Left out: a visit that names no
+   * tab always opens `defaultTab`. */
+  storageKey?: string;
   /** Tab id used when no URL / session value resolves. */
   defaultTab: TTab;
   /** Whitelist used to validate URL/session values; anything else is ignored. */
@@ -33,12 +39,6 @@ export type TabPreferencesOptions<TTab extends string> = {
    * use: tab-scoped filters such as `provider_id`, `model_kind`.
    */
   urlParamsToReset?: readonly string[];
-  /**
-   * If `true` (default) the canonical URL omits `?tab=` when the active tab
-   * equals `defaultTab` (matches the Knowledge-page behaviour). Set to
-   * `false` to always serialise the tab id (Characters/Catalog behaviour).
-   */
-  omitDefaultFromUrl?: boolean;
 };
 
 export type TabPreferences<TTab extends string> = {
@@ -53,15 +53,27 @@ export type TabPreferences<TTab extends string> = {
    *   reset (`urlParamsToReset` is honoured first). Empty values are dropped.
    */
   setActiveTab: (tab: TTab, extras?: Record<string, string>) => Promise<void>;
-  /** Apply `?tab=` from the current URL without navigating (e.g. after unsaved-guard `goto`). */
-  syncActiveTabFromUrl: () => void;
+  /** For `onAddress`: open the tab the address names (a menu icon, a deep link, Back); an address that
+   * names none, or one this page doesn't have, gets the open tab's name. */
+  followAddress: () => void;
 };
+
+/**
+ * Run `follow` when a page starts and at each change of the address, for a page's `followAddress`; call it in the page's
+ * script, after its tab is restored. Not `afterNavigate`: the shell draws a page once it knows who is asking, after
+ * a fresh load's navigation is over.
+ */
+export function onAddress(follow: () => void): void {
+  $effect(() => {
+    void page.url.href;
+    untrack(follow);
+  });
+}
 
 export function createTabPreferences<TTab extends string>(
   opts: TabPreferencesOptions<TTab>
 ): TabPreferences<TTab> {
   const allowedSet = new Set<string>(opts.allowed as readonly string[]);
-  const omitDefault = opts.omitDefaultFromUrl ?? false;
   const param = opts.param ?? 'tab';
 
   function normalise(raw: string | null): TTab | null {
@@ -70,30 +82,34 @@ export function createTabPreferences<TTab extends string>(
 
   let activeTab = $state<TTab>(opts.defaultTab);
 
+  // The browser's own address: filters and old `#` links write to it without telling SvelteKit's `page`
+  const address = () => new URL(typeof window === 'undefined' ? page.url : window.location.href);
+
   function initialize() {
     activeTab =
-      normalise(page.url.searchParams.get(param)) ??
-      normalise(readSessionString(opts.storageKey)) ??
+      normalise(address().searchParams.get(param)) ??
+      normalise(opts.storageKey ? readSessionString(opts.storageKey) : null) ??
       opts.defaultTab;
   }
 
-  function syncActiveTabFromUrl() {
-    const fromUrl = normalise(page.url.searchParams.get(param));
-    if (fromUrl !== null && fromUrl !== activeTab) {
-      activeTab = fromUrl;
+  function followAddress() {
+    const url = address();
+    const named = normalise(url.searchParams.get(param));
+    if (named !== null) {
+      activeTab = named;
+      // An old `#` link's tab is in the browser's address alone; the side menu reads it from `page`, so it is told too
+      if (page.url.searchParams.get(param) === named) return;
     }
+    url.searchParams.set(param, activeTab);
+    void goto(`${url.pathname}${url.search}${url.hash}`, { keepFocus: true, noScroll: true, replaceState: true });
   }
 
   async function setActiveTab(tab: TTab, extras: Record<string, string> = {}) {
     activeTab = tab;
-    writeSessionString(opts.storageKey, tab);
+    if (opts.storageKey) writeSessionString(opts.storageKey, tab);
 
     const nextUrl = new URL(page.url);
-    if (omitDefault && tab === opts.defaultTab) {
-      nextUrl.searchParams.delete(param);
-    } else {
-      nextUrl.searchParams.set(param, tab);
-    }
+    nextUrl.searchParams.set(param, tab);
 
     if (opts.urlParamsToReset) {
       for (const key of opts.urlParamsToReset) {
@@ -126,6 +142,6 @@ export function createTabPreferences<TTab extends string>(
     },
     initialize,
     setActiveTab,
-    syncActiveTabFromUrl
+    followAddress
   };
 }

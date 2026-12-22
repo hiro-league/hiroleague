@@ -138,6 +138,9 @@ class ExtensionInfo(BaseModel):
     build: int | None = None
     built_with: str = ""
     description: str = ""
+    # Its own picture for the grid of apps, by its hash (pictures.py); "" = none. The core asks for the image itself
+    # (extension.picture) when the hash is new.
+    picture: str = ""
     offers: ExtensionOffers = Field(default_factory=ExtensionOffers)
     # What it asks the core's AI for (Phase 7a); the core keeps the last list it was given.
     uses: list[ExtensionUse] = Field(default_factory=list)
