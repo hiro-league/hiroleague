@@ -540,6 +540,8 @@ class GraphEventSubscriber:
         result = payload.get("result")
         if isinstance(result, str) and result:
             entry["result"] = result[:4000]
+        # What the tool gave beside its answer (ToolAnswer): what later turns read of the call, what it reads again
+        entry.update({key: payload[key] for key in ("later", "kept") if payload.get(key)})
         error = payload.get("error")
         if isinstance(error, str) and error:
             entry["error"] = error[:500]

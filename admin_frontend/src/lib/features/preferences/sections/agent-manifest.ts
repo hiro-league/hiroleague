@@ -98,7 +98,8 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
             { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
           ]
-        }
+        },
+        { kind: 'custom', component: 'webSearchKey', paths: [] }
       ]
     },
     // The reminder agent (Hiro Row 1 - Mind A): its AI profile and its prompt, beside Hiro's other jobs. The rest of

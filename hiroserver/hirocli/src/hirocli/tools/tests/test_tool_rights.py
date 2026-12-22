@@ -53,7 +53,7 @@ AGENT_TOOLS = [t for t in all_tools() if type(t).right is not None]
 TALK = "assistant.talk"
 LOCKED: dict[str, str] = {
     **dict.fromkeys(["extension_state", "character_list", "policy_get", "describe_image", "transcribe_audio",
-                     "skill_read"], TALK),
+                     "skill_read", "web_search", "web_open"], TALK),
     "character_get": "assistant.characters.see",
     **dict.fromkeys(["character_create", "character_update", "character_delete"], "assistant.characters.change"),
     **dict.fromkeys(["conversation_channel_list", "conversation_channel_get", "message_history", "files_head"],
@@ -171,7 +171,8 @@ def test_a_kids_turn_is_offered_the_tools_their_rights_reach(family: SimpleNames
     from hirocli.runtime.agent_manager import tools_offered
 
     registry = _registry()
-    assert tools_offered(registry, family.mark, tools_enabled=True) == ["extension_state", "skill_read"]
+    assert tools_offered(registry, family.mark, tools_enabled=True) == ["extension_state", "skill_read", "web_open",
+                                                                          "web_search"]
     owner = set(tools_offered(registry, family.misho, tools_enabled=True))
     assert owner == {t.name for t in registry.hiro_tools()}  # nothing changes for the owner
 

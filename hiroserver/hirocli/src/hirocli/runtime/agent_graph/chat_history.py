@@ -143,7 +143,8 @@ def skill_text(skill: Skill) -> str:
 def _tool_lines(record: dict[str, Any], live: frozenset[str], loaded_here: Sequence[Skill] = (),
                 skills: Sequence[Skill] = (), shown: bool = False) -> list[str]:
     """A past turn's tools, one short line each, from the tool record its person's message keeps. A live tool's
-    result (Tool.agent_live: who is home) reads as out of date: the state may have changed since.
+    result (Tool.agent_live: who is home) reads as out of date: the state may have changed since. A tool that says what
+    later turns see of its call (a search its words, a page its title and address) shows that, never its answer.
 
     A read of a skill the turn loaded (``loaded_here``, its message's mark) has no short line: with ``shown`` (the
     conversation going on loaded it here) the skill's whole text takes its place, once; else it shows nothing, the
@@ -171,6 +172,8 @@ def _tool_lines(record: dict[str, Any], live: frozenset[str], loaded_here: Seque
             outcome = stale_note(str(tool["name"]))
         elif tool.get("error"):
             outcome = f"failed: {str(tool['error'])[:_RESULT_CHARS]}"
+        elif tool.get("later"):
+            outcome = str(tool["later"])  # the tool's own short line for later turns (ToolAnswer)
         else:
             result = " ".join(str(tool.get("result") or "done").split())
             outcome = result if len(result) <= _RESULT_CHARS else f"{result[:_RESULT_CHARS]}…"

@@ -20,3 +20,4 @@ def test_every_catalog_provider_key_is_a_secret() -> None:
     names = service_secrets.secret_names()
     for provider in get_model_catalog().list_providers():
         assert set(provider.credential_env_keys) <= names, provider
+    assert "TAVILY_API_KEY" in names  # the web search's, which serves no models

@@ -147,6 +147,16 @@ providers:
     metadata_updated_at: "2026-03-27"
     notes: Default port varies by install; check Jan settings.
 
+  # The owner's own web search (Hiro Harness, "The web"), optional: a key and no models (Provider.serves). Set in
+  # Settings, never listed with the AI providers.
+  - id: tavily
+    display_name: Tavily
+    hosting: cloud
+    serves: web_search
+    credential_env_keys: [TAVILY_API_KEY]
+    docs_url: https://docs.tavily.com
+    metadata_updated_at: "2026-12-22"
+
   # Rerank-only cloud providers (knowledge retrieval precision step). Local in-process
   # rerankers (FlashRank / FastEmbed / sentence-transformers) are NOT here — they live in the
   # services.knowledge local-reranker registry, mirroring the FastEmbed embedder fallback.

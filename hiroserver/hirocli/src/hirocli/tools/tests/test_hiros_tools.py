@@ -1,7 +1,8 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
 setting, ``available_to_hiro``. Today App status (``extension_state``),
 the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A) and Read a skill
-(``skill_read``: Hiro Row 1 - Mind B), each available always.
+(``skill_read``: Hiro Row 1 - Mind B), each available always; and the web (``web_search``, ``web_open``: Hiro Harness),
+available while the owner has agent tools on.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected, approved to tell Hiro and
@@ -39,6 +40,8 @@ HIROS_TOOLS: dict[str, str] = {
     **dict.fromkeys(["reminder_keep", "reminder_find"], "always"),
     # Read a skill (Hiro Row 1 - Mind B): the one tool the skills give Hiro
     "skill_read": "always",
+    # the web (Hiro Harness, "The web"): any question can need them, and the owner decides with agent tools
+    **dict.fromkeys(["web_search", "web_open"], "with_tools"),
 }
 
 
@@ -99,20 +102,20 @@ _ALWAYS = sorted(n for n, v in HIROS_TOOLS.items() if v == "always")
 
 def test_hiros_always_tools_are_in_a_turn_with_tools_on_or_off(tmp_path: Path) -> None:
     registry = _registry()
-    assert tools_offered(registry, _owner(tmp_path), tools_enabled=True) == _ALWAYS
+    assert tools_offered(registry, _owner(tmp_path), tools_enabled=True) == sorted(HIROS_TOOLS)
     assert tools_offered(registry, _owner(tmp_path), tools_enabled=False) == _ALWAYS
 
 
 def test_a_tool_the_owner_turned_off_is_in_no_turn(tmp_path: Path) -> None:
     registry = _registry()
-    for tools_enabled in (True, False):
-        offered = tools_offered(registry, _owner(tmp_path), tools_enabled, ["extension_state"])
-        assert offered == [n for n in _ALWAYS if n != "extension_state"]
+    for tools_enabled, all_of_them in ((True, sorted(HIROS_TOOLS)), (False, _ALWAYS)):
+        offered = tools_offered(registry, _owner(tmp_path), tools_enabled, ["extension_state", "web_search"])
+        assert offered == [n for n in all_of_them if n not in ("extension_state", "web_search")]
 
 
 def test_a_name_in_tools_off_that_isnt_one_of_hiros_tools_is_ignored(tmp_path: Path) -> None:
     registry = _registry()
-    assert tools_offered(registry, _owner(tmp_path), True, ["log_tail", "no_such_tool"]) == _ALWAYS
+    assert tools_offered(registry, _owner(tmp_path), True, ["log_tail", "no_such_tool"]) == sorted(HIROS_TOOLS)
 
 
 def test_tools_off_is_a_setting_empty_by_default() -> None:

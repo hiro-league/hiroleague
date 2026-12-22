@@ -1,4 +1,4 @@
-"""The names of the secrets the core holds in its environment: every AI provider's key and account id the catalog
+"""The names of the secrets the core holds in its environment: every provider's key and account id the catalog
 names, and every name the service's secrets file loaded. A channel plugin starts without them (Ground B: the WhatsApp
 plugin was started with every AI provider key, and uses none). A layer, not a wall: a plugin runs as the core's own
 account, so a plugin under an account of its own is a later step."""
@@ -16,7 +16,7 @@ def secret_names() -> set[str]:
     from hirocli.domain.model_catalog import get_model_catalog
 
     names = set(LOADED)
-    for provider in get_model_catalog().list_providers():
+    for provider in get_model_catalog().key_holders():
         names.update(provider.credential_env_keys)
         names.update(provider.account_env_keys)
     return names

@@ -43,6 +43,7 @@ from hirocli.admin_svelte.routes.preferences import preferences_router
 from hirocli.admin_svelte.routes.providers import providers_router
 from hirocli.admin_svelte.routes.runtime import runtime_router
 from hirocli.admin_svelte.routes.sign_in_ways import sign_in_ways_router
+from hirocli.admin_svelte.routes.web_search import web_search_router
 from hirocli.admin_svelte.routes.workspaces import workspaces_router
 from hirocli.admin_svelte.route_rules import require_rule
 
@@ -79,6 +80,7 @@ api_router.include_router(config_router)
 api_router.include_router(catalog_router)
 api_router.include_router(providers_router)
 api_router.include_router(preferences_router)
+api_router.include_router(web_search_router)  # Settings → Agent → Tools: the web search's key
 # Feature-gated: when Image Lab is hidden in the feature ledger, its endpoints are
 # not mounted at all, so the feature is genuinely unusable (not just hidden in the UI).
 if feature_active("image_lab"):

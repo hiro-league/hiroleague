@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # "plan" (Phase 7a Part B): a command-line AI tool signed in with the owner's own plan (Claude Code,
 # Codex). Its models come from the tool itself (services/plans/models.py), never catalog rows.
 Hosting = Literal["cloud", "local", "plan"]
+# What a provider gives: AI models, or a web search (Hiro Harness, "The web"), which has a key and no models
+Serves = Literal["models", "web_search"]
 ModelKind = Literal["chat", "tts", "stt", "embedding", "image_gen", "rerank", "decision"]
 # Single source of truth for valid kinds — derived from the Literal so adding a new kind
 # (e.g. "rerank") only requires editing ModelKind. Validators and Tool allowlists use this.
@@ -141,6 +143,10 @@ class Provider(BaseModel):
     # validation, and pricing estimators still resolve them so existing configurations,
     # selected models, and cost reporting keep working.
     hidden: bool = False
+    # A provider that serves no models is here for its key alone (CredentialStore takes a catalog provider's only). It is
+    # no AI provider: ``list_providers`` leaves it out, and so does every listing of the configured ones; its key and
+    # its environment variable are kept and hidden as theirs are (``key_holders``).
+    serves: Serves = "models"
     # False for providers that can't take the chat agent's function tools (plan tools answer one
     # question per run): chat pickers must not offer them; AI profiles may (Phase 7a Part B).
     tool_calling: bool = True
@@ -376,11 +382,15 @@ class ModelCatalog:
         return self._providers_by_id.get(provider_id)
 
     def list_providers(self, *, hosting: Hosting | None = None) -> list[Provider]:
-        # Hidden providers never list (see Provider.hidden) — no opt-out by design.
-        out = [p for p in self._doc.providers if not p.hidden]
+        # Hidden providers never list (see Provider.hidden) — no opt-out by design. Nor one that serves no models.
+        out = [p for p in self._doc.providers if not p.hidden and p.serves == "models"]
         if hosting is not None:
             out = [p for p in out if p.hosting == hosting]
         return sorted(out, key=lambda p: p.id)
+
+    def key_holders(self) -> list[Provider]:
+        """Every provider listed that can hold a key, those that serve no models too: for what guards the keys."""
+        return sorted((p for p in self._doc.providers if not p.hidden), key=lambda p: p.id)
 
     def get_model(self, model_id: str) -> ModelSpec | None:
         return self._models_by_id.get(model_id)

@@ -117,6 +117,11 @@ dependencies = [
     # Hiro's face in WhatsApp: drives the admin's own face in a browser with no screen (services/face). Every install
     # carries it; its browser is downloaded once on the server (`playwright install --only-shell chromium`).
     "playwright==1.66.0",
+    # Hiro reads the web (services/web): the last search asked (Brave, Startpage and Mojeek, no key), the main text
+    # of a page, and the facts a page states about itself.
+    "ddgs>=9.16.1",
+    "trafilatura>=2.4.0",
+    "beautifulsoup4>=4.15.0",
 ]
 
 [project.urls]

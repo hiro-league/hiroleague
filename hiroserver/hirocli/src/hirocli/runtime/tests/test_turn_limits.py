@@ -218,7 +218,8 @@ def _manager(tmp_path: Path, monkeypatch, compiled: Any, graph: Any, *, time_lim
     monkeypatch.setattr(mgr, "_resolve_thread_character", lambda msg: ("t-1", 1, "hiro", get_default_user_id(tmp_path)))
     monkeypatch.setattr(mgr, "_load_character_for_channel", lambda cid: SimpleNamespace(ai_profiles=[], name="Hiro", emotions_enabled=False))
     monkeypatch.setattr(mgr, "_get_or_compile", lambda entry, prompt: compiled)
-    monkeypatch.setattr(am, "acting_for_turn", lambda *a: SimpleNamespace(owner=True, name="Owner", reach=lambda r: "all"))
+    monkeypatch.setattr(am, "acting_for_turn", lambda *a: SimpleNamespace(
+        owner=True, name="Owner", workspace_path=tmp_path, reach=lambda r: "all"))
     monkeypatch.setattr("hirocli.domain.preferences.resolve_character_llm", lambda *a, **k: ResolvedModel(
         model_id="fake:model", temperature=0.0, max_tokens=128))
     monkeypatch.setattr("hirocli.domain.character.effective_character_system_prompt", lambda ch: "You are Hiro.")
