@@ -25,18 +25,20 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
 from hirocli.domain import person_memory as pm
-from hirocli.domain import skill_records, wake_ups
+from hirocli.domain import skill_records, skill_uses, wake_ups
 from hirocli.domain.conversation_channel import create_channel, delete_channel
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.memory_ingest_cursor import SWEEP_PURPOSE, get_read_to, save_purpose
 from hirocli.domain.message_store import _sync_save
-from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, ItemEdit
+from hirocli.domain.person_memory import AskEdit, Edits, FactEdit, ItemEdit, Stands
 from hirocli.runtime.scheduler import JobFailed, JobRun, Later
 from hirocli.services.memory import extraction, extraction_jobs
 from hirocli.services.memory.extraction import ExtractionError
 from hirocli.services.memory.extraction_jobs import ALLOWED, LIMIT_WAIT, OFF_WAIT, PART, MemoryExtractions, to_read
 
 CHARACTER = "agent-a"
+# The skills the owner switched off, for the test (the fixture empties it)
+SKILLS_OFF: list[str] = []
 
 
 class _FakeModel:
@@ -58,7 +60,9 @@ class _FakeModel:
 @pytest.fixture
 def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ensure_data_db(tmp_path)
-    prefs = SimpleNamespace(current=SimpleNamespace(memory=SimpleNamespace(person=SimpleNamespace(prompt="PROMPT"))))
+    prefs = SimpleNamespace(current=SimpleNamespace(memory=SimpleNamespace(person=SimpleNamespace(prompt="PROMPT")),
+                                                    chat=SimpleNamespace(skills_off=SKILLS_OFF)))
+    SKILLS_OFF.clear()
     monkeypatch.setattr("hirocli.runtime.preferences_runtime.preferences_runtime_for", lambda _path: prefs)
     return tmp_path
 
@@ -412,7 +416,7 @@ def test_a_run_keeps_what_it_was_given(ws: Path, model: _FakeModel) -> None:
     assert fact.startswith("two kids (Misho: 1 day (Jan 1") and fact.endswith("agent-a: not yet)")
 
 
-# -- the About you skill's questions -----------------------------------------------------------------------------------
+# -- the skills' questions and uses -----------------------------------------------------------------------------------
 
 
 def test_a_run_is_given_the_questions_that_wait_and_ends_the_ones_the_person_answered_or_refused(
@@ -429,7 +433,7 @@ def test_a_run_is_given_the_questions_that_wait_and_ends_the_ones_the_person_ans
                                      AskEdit(question="what he earns", ended="refused")]))
     assert _run(ws, cid) is None
     # It was given the open questions of this person's with this character, each with its id, and no other
-    assert f"- [{age.id}] his age (asked " in model.sent[0] and "his weekends" in model.sent[0]
+    assert f"- [{age.id}] About you: his age (asked " in model.sent[0] and "his weekends" in model.sent[0]
     assert "QUESTIONS ASKED (what agent-a asked Misho about themselves" in model.sent[0]
     assert "his work" not in model.sent[0] and "another character's question" not in model.sent[0]
     assert [(e.what, e.ended) for e in skill_records.entries(ws, me, CHARACTER, skill_records.ABOUT_YOU)] == [
@@ -439,6 +443,83 @@ def test_a_run_is_given_the_questions_that_wait_and_ends_the_ones_the_person_ans
     assert json.loads(run["given"])["asks"] == ["his age", "his weekends"]
     assert [(e["kind"], e["what"]) for e in json.loads(run["edits"])][1:] == [
         ("ask_answered", "his age"), ("ask_refused", "what he earns")]
+
+
+def test_a_run_says_where_each_use_in_its_exchanges_stands_but_never_over_hiros_own_note(
+        ws: Path, model: _FakeModel) -> None:
+    me = get_default_user_id(ws)
+    cid = _two_exchanges(ws)
+    note = skill_uses.Leave("lost_interest", "Hiro's own note")
+    about = skill_records.ABOUT_YOU
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[about], left={about: note})
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-2", read=[about], left={})
+    left, on = skill_uses.of_person(ws, me, CHARACTER)
+    model.answers.append(Edits(stands=[Stands(id=on.id, where="Asked about his work,\n his family is left"),
+                                       Stands(id=left.id, where="something else"), Stands(id=999, where="x")]))
+    assert _run(ws, cid) is None
+    assert "SKILLS USED (each time agent-a used one in these exchanges, with its id):" in model.sent[0]
+    assert f"- [{left.id}] About you, since " in model.sent[0] and ": left by agent-a\n" in model.sent[0]
+    assert f"- [{on.id}] About you, since " in model.sent[0] and ": goes on\n" in model.sent[0]
+    assert [u.stands for u in skill_uses.of_person(ws, me, CHARACTER)] == [
+        "Hiro's own note", "Asked about his work, his family is left"]
+    edits = json.loads(_runs(ws)[-1]["edits"])
+    assert [e["kind"] for e in edits] == ["skill_stands", "not_applied", "not_applied"]
+
+
+def test_a_question_nobody_answered_in_a_reply_is_kept_waiting_since_the_exchange(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    model.answers.append(Edits(asks=[AskEdit(skill="About you", question="his weekends", ended="waiting"),
+                                     AskEdit(skill="no such skill", question="his pets", ended="waiting")]))
+    assert _run(ws, cid) is None
+    kept = skill_records.entries(ws, get_default_user_id(ws), CHARACTER, open_only=True)
+    assert [(e.skill, e.what) for e in kept] == [("about_you", "his weekends"), ("about_you", "his pets")]
+    assert kept[0].started_at[:16] == _read_at(ws, f"a{cid}-2")[:16]
+    assert _runs(ws)[-1]["outcome"] == "2 questions"
+
+
+def test_a_skill_switched_off_is_in_none_of_a_run(ws: Path, model: _FakeModel) -> None:
+    me, about = get_default_user_id(ws), skill_records.ABOUT_YOU
+    skill_records.start(ws, me, CHARACTER, about, "his age")
+    cid = _two_exchanges(ws)
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[about], left={})
+    SKILLS_OFF.append(about)
+    model.answers.append(Edits(asks=[AskEdit(question="his weekends", ended="waiting")]))
+    assert _run(ws, cid) is None
+    assert "his age" not in model.sent[0] and "SKILLS USED" not in model.sent[0] and "About you" not in model.sent[0]
+    assert [e.what for e in skill_records.entries(ws, me, CHARACTER)] == ["his age"]  # nothing new; what it had stays
+    [edit] = json.loads(_runs(ws)[-1]["edits"])
+    assert edit["kind"] == "not_applied" and "switched off" in edit["why"]
+
+
+def test_nothing_new_is_kept_of_a_skill_switched_off_while_the_run_asked(ws: Path, model: _FakeModel,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    me, about = get_default_user_id(ws), skill_records.ABOUT_YOU
+    cid = _two_exchanges(ws)
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[about], left={})
+    [use] = skill_uses.of_person(ws, me, CHARACTER)
+    model.answers.append(Edits(asks=[AskEdit(question="his weekends", ended="waiting")],
+                               stands=[Stands(id=use.id, where="Asked about his work")]))
+    ask = extraction.ask
+
+    async def switched_off_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        SKILLS_OFF.append(about)
+        skill_uses.end(ws, [skill_uses.Over(use, use.began, use.read_at, skill_uses.OFF)])
+        return await ask(*args, **kwargs)
+
+    monkeypatch.setattr(extraction, "ask", switched_off_meanwhile)
+    assert _run(ws, cid) is None
+    assert skill_records.entries(ws, me, CHARACTER) == []
+    assert [u.stands for u in skill_uses.of_person(ws, me, CHARACTER)] == [""]
+
+
+def test_a_use_a_switch_ended_is_in_no_run_once_the_skill_is_on_again(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[skill_records.ABOUT_YOU], left={})
+    [use] = skill_uses.of_person(ws, get_default_user_id(ws), CHARACTER)
+    skill_uses.end(ws, [skill_uses.Over(use, use.began, use.read_at, skill_uses.OFF)])
+    model.answers.append(Edits())
+    assert _run(ws, cid) is None
+    assert "SKILLS USED" not in model.sent[0]
 
 
 def test_with_no_question_waiting_a_run_is_told_so(ws: Path, model: _FakeModel) -> None:

@@ -263,7 +263,7 @@ def _skill_by_id(workspace_path: Path, skill_id: str) -> Any:
     """The skill an id names (blocking: the skills are files); None when it is gone."""
     from ..services.skills import registry
 
-    return next((s for s in registry.load(workspace_path) if s.id == skill_id), None)
+    return next((s for s in registry.for_hiro(workspace_path) if s.id == skill_id), None)
 
 
 # Hiro's per-turn knowledge recall shows the knowledge base: it needs Knowledge: see (Permissions phase 4)
@@ -285,7 +285,7 @@ def acting_for_turn(workspace_path: Path, routing_metadata: dict[str, Any], user
 def tools_offered(
     registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool, tools_off: Iterable[str] = ()
 ) -> list[str]:
-    """The tools a turn offers the model, in name order: Hiro's tools (with tools off for the turn, those available
+    """The tools a turn offers the model, in the registry's order: Hiro's tools (with tools off for the turn, those available
     always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's is ignored),
     kept to those its person may use."""
     if registry is None:
@@ -777,6 +777,8 @@ class AgentManager:
         deadline = asyncio.timeout(time_limit_s)
         reply_out_ms: int | None = None
         reply_id = ""
+        # Whether what the reply did with the skills is still to be kept: from when the person has the reply until it is
+        skills_due = False
 
         # Register per-run state slot for the subscriber, with the message's saved row.
         self._comm.graph_subscriber.begin_run(msg, inbound_pk)
@@ -850,9 +852,15 @@ class AgentManager:
                                     payload.get("code") or "reply_generation_failed"
                                 )
                                 terminal_error = terminal_detail
+                            # Only a reply of Hiro's own words keeps what it read and left: one that failed before
+                            # anything of it reached the person changes nothing
+                            skills_due = skills_due or event_name == GRAPH_REPLY_COMPLETED
                             await self._comm.graph_subscriber.dispatch(
                                 msg, event_name, payload,
                             )
+                            if skills_due and event_name == GRAPH_REPLY_COMPLETED:
+                                await self._keep_skills(msg.routing.id, character_id, scope.skills)
+                                skills_due = False
                     elif stream_mode == "updates":
                         input_preview = input_preview or _update_text_preview(chunk, "user_text")
                         output_preview = output_preview or _update_text_preview(chunk, "reply_text")
@@ -942,7 +950,8 @@ class AgentManager:
                     _close_run(accumulator, ledger_run_id, run_row)
             scope.end()
             await self._remove_turn_copy(turn_copy, msg.routing.id)
-            await self._mark_loaded_skills(msg.routing.id, scope.skills.read)
+            if skills_due:  # the turn was cut off just as its reply went out
+                await self._keep_skills(msg.routing.id, character_id, scope.skills)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
             self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -1068,7 +1077,7 @@ class AgentManager:
                 # Through the AI gate as the job's own use, with its profile's backups, as a reply's model is
                 model=self._with_backups(resolved, JOB, what="the initiation turn"),
                 # The one tool a turn with no person may use (reading a skill): no other is in its graph at all.
-                # The reply's own tool, which only reads
+                # The reply's own tool, which only reads, as a wake is told of it
                 tools=self._wake_tools(),
                 live_tool_names=reg.hiro_live_tool_names() if reg is not None else frozenset(),
                 model_id=resolved.model_id,
@@ -1084,16 +1093,16 @@ class AgentManager:
         return compiled
 
     def _wake_tools(self) -> list[Any]:
-        """What the initiation turn may call: reading a skill, the reply's own tool, while ``skill_read`` is one of
+        """What the initiation turn may call: reading a skill, in a wake's own words, while ``skill_read`` is one of
         Hiro's tools."""
         from ..services.skills.loaded import TOOL_NAME
         from ..tools.langchain_adapter import to_langchain
-        from ..tools.skills import SkillReadTool
+        from ..tools.skills import WakeSkillReadTool
 
         reg = self._tool_registry
         if reg is None or all(t.name != TOOL_NAME for t in reg.hiro_tools()):
             return []
-        return [to_langchain(SkillReadTool())]
+        return [to_langchain(WakeSkillReadTool())]
 
     async def initiation_turn(self, ask: "Ask") -> "Answer":
         """Run the initiation turn for one wake: the reply's own reasoning with the wake's way in
@@ -1181,7 +1190,7 @@ class AgentManager:
         deadline = asyncio.timeout(time_limit_s)
         scope = TurnScope(sink=self._graph.services.ledger_sink, run_id=run_id, chat_channel_id=ask.channel_id,
                           user_id=str(ask.user_id), character_id=ask.character_id, person_id=ask.person_id,
-                          acting=acting, deadline=deadline).begin()
+                          acting=acting, deadline=deadline, wake=True).begin()
         row = {"status": "failed", "error_code": "", "decision_kind": "failed", "decision_detail": "",
                "input_preview": "wake", "output_preview": ""}
         started = time.perf_counter()
@@ -1293,19 +1302,29 @@ class AgentManager:
             log.error("❌ Hiro's copy of a turn not removed — the next start removes it", msg_id=message_id,
                       exc_info=True)
 
-    async def _mark_loaded_skills(self, message_id: str, skill_ids: list[str]) -> None:
-        """A turn's end: the skills it read, first in its conversation, marked on its person's message (Mind B,
-        phase 12): its conversation's next turns show their texts there. Never raises: a mark not kept leaves the
-        skill unloaded, and the next read loads it again."""
-        from ..services.skills import loaded
+    async def _keep_skills(self, message_id: str, character_id: str, skills: Any) -> None:
+        """A reply reached its person: the skills it read are in use from their message on, and those it left are
+        over, written together in the skills' record (the harness plan, phase 1). One switched off while Hiro wrote is
+        in no use. Never raises: a record that couldn't be kept leaves the skills as they were before the reply."""
+        from ..domain import skill_uses
+        from ..services.skills import registry
 
-        if not skill_ids:
+        if not skills.read and not skills.left:
             return
         try:
-            await asyncio.to_thread(loaded.mark, self._ctx.workspace_path, message_id, list(skill_ids))
+            off = await asyncio.to_thread(registry.switched_off, self._ctx.workspace_path)
+            read = [skill for skill in skills.read if skill not in off]
+            kept = await asyncio.to_thread(skill_uses.write_reply, self._ctx.workspace_path, character_id=character_id,
+                                           message_id=message_id, read=read, left=dict(skills.left))
         except Exception:
-            log.error("❌ The skills a turn read not marked on its message — the next turns won't have them loaded",
-                      msg_id=message_id, skills=list(skill_ids), exc_info=True)
+            log.error("❌ The skills a reply read and left couldn't be kept — the next turns have them as before it",
+                      msg_id=message_id, read=list(skills.read), left=list(skills.left), exc_info=True)
+            return
+        if kept:
+            log.info("Skills: a reply's skills are kept", msg_id=message_id, read=read,
+                     left={skill: leave.why for skill, leave in skills.left.items()})
+        else:
+            log.info("Skills: nothing kept of a reply's skills — its conversation was cleared", msg_id=message_id)
 
     async def _remove_past_copies(self, checkpointer: Any) -> None:
         """At start, no turn runs: every copy left is a past one (a crash's, or every turn's from before phase 8).

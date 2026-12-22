@@ -102,6 +102,15 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         { kind: 'custom', component: 'webSearchKey', paths: [] }
       ]
     },
+    // Hiro's skills, beside the tools (What Hiro has in mind, phase 1): each one's switch, and its text to read
+    {
+      kind: 'card',
+      id: 'agentSkills',
+      title: 'Skills',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentSkills,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'skillSwitches', paths: ['chat.skills_off'] }]
+    },
     // The reminder agent (Hiro Row 1 - Mind A): its AI profile and its prompt, beside Hiro's other jobs. The rest of
     // the reminders' settings are the Reminders and limits tab's.
     {

@@ -258,7 +258,7 @@ def test_an_edit_that_cant_be_applied_is_left_out_and_the_others_are_applied(ws:
     assert [i.what for i in _items(ws)] == ["a real item"]
 
 
-# -- the About you skill's questions --------------------------------------------------------------------------------
+# -- the skills' questions --------------------------------------------------------------------------------
 
 
 def _asked(ws: Path) -> list[tuple[str, str]]:
@@ -288,6 +288,22 @@ def test_a_question_asked_and_ended_in_the_conversation_is_kept_whole_and_once(w
                                    AskEdit(question="his pets", ended="answered")]))
     assert _kinds(again) == [pm.NOT_APPLIED, pm.ASK_ANSWERED] and again[0]["why"] == "it is kept already"
     assert _asked(ws) == [("where he grew up", "answered"), ("his salary", "refused"), ("His pets", "answered")]
+
+
+def test_a_question_that_waits_is_kept_once_under_its_skill_with_when_it_was_asked(ws: Path) -> None:
+    me = get_default_user_id(ws)
+    known = {"": "about_you", "Media": "media", "Trips": ""}  # Trips is switched off
+    asked = [AskEdit(question="his weekends", ended="waiting"), AskEdit(skill="Media", question="a film", ended="waiting"),
+             AskEdit(skill="Trips", question="where next", ended="waiting")]
+    done = _apply(ws, Edits(asks=asked), skill_named=known.__getitem__, asked_at="2026-12-01T18:00:00+00:00")
+    assert _kinds(done) == [pm.ASK_WAITING, pm.ASK_WAITING, pm.NOT_APPLIED]
+    kept = skill_records.entries(ws, me, HIRO)
+    assert [(e.skill, e.what, e.open, e.started_at[:10]) for e in kept] == [
+        ("about_you", "his weekends", True, "2026-12-01"), ("media", "a film", True, "2026-12-01")]
+    # Read again, it is kept once; a listed one that still waits changes nothing
+    again = _apply(ws, Edits(asks=[asked[0], AskEdit(id=kept[1].id, ended="waiting")]), skill_named=known.__getitem__,
+                   asked_at="2026-12-01T18:00:00+00:00")
+    assert _kinds(again) == [pm.NOT_APPLIED] * 2 and len(skill_records.entries(ws, me, HIRO)) == 2
 
 
 def test_a_question_that_isnt_this_persons_open_one_is_left_out(ws: Path) -> None:

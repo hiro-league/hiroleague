@@ -158,7 +158,8 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     ) in shown
     assert "{name}" not in shown
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
-            "`skill_read` before you use it: it stays with you for the rest of the conversation.\n\n"
+            "`skill_read` before you use it: it stays with you until you leave it with `skill_leave`. A skill you left "
+            "says in its status where it stopped.\n\n"
             "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| Evening wind-down |") in shown
 
 

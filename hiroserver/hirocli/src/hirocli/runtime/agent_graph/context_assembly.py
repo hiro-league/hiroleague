@@ -27,6 +27,7 @@ from typing import Any
 from hiro_memory.conversation.agent.presentation import RecallRenderOptions, format_recall_context
 
 from ...domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Item, spoken_words
+from .state import MEMORY_COULD_NOT_RUN, MEMORY_NOTHING_USEFUL
 
 # A reply's sections, in their order (lower first; Michel's, Mind B phases 15 and 16): the instructions, with the
 # clock's line first under their "## Replying" and the skill in use's rule last there, and the offered tools' lines; the person's message
@@ -40,9 +41,7 @@ _PRIORITY_OUTPUT_FORMAT = 13
 LAST_MESSAGE_AT = 15
 _PRIORITY_KNOWLEDGE = 20
 _PRIORITY_MEMORY = 30
-# P4: the recall loop's draft conclusion + a light grounding nudge sit just after the memory facts,
-# before the citation instruction — so the persona reads facts → conclusion → how-to-use.
-_PRIORITY_SEARCH_CONCLUSION = 35
+# How to use the memories, or what to do without them, right after them and before the citation instruction.
 _PRIORITY_MEMORY_GROUNDING = 40
 _PRIORITY_CITATION = 45
 # Mind B: the sections a reply shares with a wake's prompt, by their source (``shared_block``)
@@ -51,21 +50,28 @@ _PRIORITY_SKILLS = 70
 
 _KNOWLEDGE_HEADING = "## Knowledge retrieved"
 _MEMORY_HEADING = "## Memories retrieved"
-_SEARCH_CONCLUSION_HEADING = "## Memory search conclusion"
 # LIGHT grounding (P4 / O5) — NOT eval's strict grounding-only prompt: the persona still blends
 # memory with its own voice/knowledge, so this is a nudge, not a mandate. Only shown when memory was
 # actually recalled (else it references nothing).
 _MEMORY_GROUNDING_INSTRUCTION = (
-    "Use the recalled memory and any search conclusion above where relevant — prefer the fact marked "
-    "current when a validity window is shown, and if memory doesn't cover the question, say so plainly "
-    "instead of guessing. The conclusion is a hint; keep your own voice."
+    "Use the recalled memory where relevant — prefer the fact marked current when a validity window is shown, and if "
+    "memory doesn't cover the question, say so plainly instead of guessing. Keep your own voice."
+)
+# What stands in the memories' place when the search gave none, and the line a reply reads with it (Michel's words)
+_MEMORY_ENDED = {
+    MEMORY_NOTHING_USEFUL: "(searched, nothing useful found)",
+    MEMORY_COULD_NOT_RUN: "(the search couldn't run)",
+}
+_NO_MEMORY_INSTRUCTION = (
+    "If {name} asks about something you don't find here or in the conversation, say so plainly instead of guessing."
 )
 _EMPTY_SECTION = "(none for this message)"
 _SKILLS_HEADING = "## Skills"
 # The reply's opening line; a wake's prompt has its own over the same table (``skills_table``)
 _SKILLS_INTRO = (
     "This is a list of skills to help you in the conversation with {name}. Read a skill with `skill_read` before you "
-    "use it: it stays with you for the rest of the conversation."
+    "use it: it stays with you until you leave it with `skill_leave`. A skill you left says in its status where it "
+    "stopped."
 )
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 # Where the owner's instructions name the turn's person
@@ -73,17 +79,21 @@ NAME = "{name}"
 # The instructions' section where Hiro decides what his reply holds: the clock's line opens it (Michel's, Mind B
 # phase 16), and the rule on a skill in use closes it
 _REPLYING = "## Replying"
-# The rule a reply reads while its conversation has a skill loaded (Michel's words): the instructions beside the
-# person's new message name the skill in use, so carrying on with it doesn't rest on a text several messages back
+# The rule a reply reads while a skill is in use (Michel's words): the instructions beside the person's new message
+# name it, so carrying on with it, and leaving it, doesn't rest on a text several messages back
 _SKILL_IN_USE = (
     "- **A skill in use carries on:** {skills} is in use in this conversation: you read it earlier, and its text is "
-    "in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with it the way its text "
-    "says."
+    "in the conversation. Keep going with it the way its text says. A skill's stretch ends when you stop following it: "
+    "{name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn it ends, "
+    "leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come back to "
+    "it later where it stopped."
 )
 _SKILLS_IN_USE = (
     "- **A skill in use carries on:** {skills} are in use in this conversation: you read them earlier, and their "
-    "texts are in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with them the "
-    "way their texts say."
+    "texts are in the conversation. Keep going with them the way their texts say. A skill's stretch ends when you stop "
+    "following it: {name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn "
+    "it ends, leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come "
+    "back to it later where it stopped."
 )
 # The character's own voice, as a turn reads it
 YOU = "you"
@@ -197,7 +207,7 @@ def with_clock(instructions: str, clock: str) -> str:
 
 
 def skill_in_use_rule(skills: Sequence[str], name: str = "") -> str:
-    """The rule a reply reads while its conversation has skills loaded, naming them in the order loaded ("About
+    """The rule a reply reads while its conversation has skills in use, naming them in the order read ("About
     you", "About you and Trip plan", "About you, Trip plan and Recipes"); "" with none. Pure."""
     if not skills:
         return ""
@@ -225,7 +235,7 @@ def instructions_block(instructions: str, name: str = "", clock: str = "",
                        skills_in_use: Sequence[str] = ()) -> ContextBlock | None:
     """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
     person named where the text says ``{name}``, the clock's line (:func:`now_line`) first under "## Replying" and,
-    while the conversation has skills loaded (``skills_in_use``, their names), the rule on a skill in use last
+    while the conversation has skills in use (``skills_in_use``, their names), the rule on a skill in use last
     there."""
     text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
     text = with_skill_in_use(text, skill_in_use_rule(skills_in_use, name))
@@ -324,14 +334,17 @@ def knowledge_block(sources: list[Any]) -> ContextBlock:
 
 
 def memory_block(
-    memories: list[dict[str, Any]], render: RecallRenderOptions | None = None
+    memories: list[dict[str, Any]], render: RecallRenderOptions | None = None, *, note: str = "", ended: str = ""
 ) -> ContextBlock:
     """Render recalled memory richly — **Relevant Facts / Entities / Messages** with temporal
     validity (``as of`` / ``until`` / ``SUPERSEDED``), grouped by kind, no truncation beyond the
     per-kind caps — via the shared ``format_recall_context`` (P3; replaces the old flat one-bullet
     list that dropped temporal/relationship info). ``render`` comes from ``memory.retrieval.render``
-    (toggles + caps); placeholder when empty."""
-    body = format_recall_context(memories or [], render) or _EMPTY_SECTION
+    (toggles + caps). The search's ``note`` follows the items. With no item, the section says how the search
+    ``ended``: it found nothing useful, it couldn't run, or no search was needed."""
+    items = format_recall_context(memories or [], render)
+    body = "\n\n".join(part for part in (items, note.strip()) if part) if items \
+        else _MEMORY_ENDED.get(ended, _EMPTY_SECTION)
     return ContextBlock(
         source="memory", heading=_MEMORY_HEADING, body=body, priority=_PRIORITY_MEMORY
     )
@@ -397,30 +410,20 @@ def now_words(now: datetime) -> str:
     return f"{now.strftime('%A, %B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}"
 
 
-def search_conclusion_block(draft: str | None) -> ContextBlock | None:
-    """The retrieval loop's draft grounding note (P4) — a hint the persona may use OR override. Rides
-    in turn_context (never the persona system prompt), so character voice stays clean. None when the
-    loop abstained / produced no draft."""
-    text = (draft or "").strip()
-    if not text:
-        return None
-    return ContextBlock(
-        source="search_conclusion",
-        heading=_SEARCH_CONCLUSION_HEADING,
-        body=text,
-        priority=_PRIORITY_SEARCH_CONCLUSION,
-    )
-
-
-def memory_grounding_block(*, has_memory: bool) -> ContextBlock | None:
-    """A LIGHT grounding nudge (P4 / O5) — only when memory was recalled (facts and/or a draft).
-    A no-heading instruction line, like the citation instruction."""
-    if not has_memory:
+def memory_grounding_block(*, has_memory: bool, ended: str = "", name: str = "") -> ContextBlock | None:
+    """The line under the memories, with no heading, like the citation instruction: how to use them when there are
+    some, and to say so rather than guess when the search found nothing useful or couldn't run. None when no search
+    was needed."""
+    if has_memory:
+        body = _MEMORY_GROUNDING_INSTRUCTION
+    elif ended in _MEMORY_ENDED:
+        body = _NO_MEMORY_INSTRUCTION.format(name=name or THE_PERSON)
+    else:
         return None
     return ContextBlock(
         source="memory_grounding",
         heading="",
-        body=_MEMORY_GROUNDING_INSTRUCTION,
+        body=body,
         priority=_PRIORITY_MEMORY_GROUNDING,
     )
 

@@ -160,16 +160,16 @@ class PersonMemorySkillsTool(Tool):
     name = "person_memory_skills"
     description = (
         "Hiro's skills as they stand for one person: each skill's name, when it applies, its status for them, its "
-        "text, and its record with them (for About you: each question asked, when, and whether it is open, answered "
-        "or refused)"
+        "text, and the questions it asked them (when each was asked, and whether it is open, answered or refused)"
     )
     params = {"person": _PERSON, "character": _CHARACTER, "workspace": _WORKSPACE}
 
     def execute(self, person: str, character: str | None = None, workspace: str | None = None, *,
                 workspace_path: Path | None = None) -> PersonSkillsResult:
-        from ..domain import person_memory, skill_records
+        from ..domain import person_memory, skill_records, skill_uses
+        from ..domain.mind_events import house_today
         from ..runtime.preferences_runtime import preferences_runtime_for
-        from ..services.skills import registry
+        from ..services.skills import registry, status
 
         who = _whose(person, character, workspace, workspace_path)
         result = PersonSkillsResult(person_id=who.person_id, name=who.name, character_id=who.character_id)
@@ -178,11 +178,16 @@ class PersonMemorySkillsTool(Tool):
         known = who.user_id is not None
         about = person_memory.about(who.workspace_path, who.user_id, who.character_id) if known else []
         record = skill_records.entries(who.workspace_path, who.user_id, who.character_id) if known else []
+        ended = skill_uses.last_ended(skill_uses.of_person(who.workspace_path, who.user_id, who.character_id)
+                                      if known else [])
+        # Every skill there is, one switched off too: its questions and what is known for it are kept
         for skill in registry.load(who.workspace_path):
             own = [e for e in record if e.skill == skill.id]
             result.skills.append({
                 "id": skill.id, "name": skill.name, "when": skill.when, "text": skill.text, "built_in": skill.built_in,
-                "status": registry.status_line(skill, registry.Standing(record=own, about=about)),
+                "status": status.status_line(
+                    status.Standing(record=own, about=about if skill.id == skill_records.ABOUT_YOU else [],
+                                    ended=ended.get(skill.id)), house_today()),
                 "record": [{"id": e.id, "what": e.what, "started_at": e.started_at, "ended": e.ended,
                             "ended_at": e.ended_at} for e in reversed(own)],
             })

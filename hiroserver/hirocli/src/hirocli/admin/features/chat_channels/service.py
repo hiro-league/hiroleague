@@ -33,6 +33,7 @@ from hirocli.domain.message_store import (
 )
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.domain.workspace_server_client import post_invoke_sync
+from hirocli.services.skills.marks import with_marks
 from hirocli.tools.conversation import (
     ConversationChannelClearMessagesTool,
     ConversationChannelCreateTool,
@@ -350,6 +351,8 @@ class ChatChannelsService:
                     after_id=after_id,
                     limit=limit,
                 )
+            # What Hiro did with its skills in each: taken up, left, or gone quiet with the conversation
+            messages = with_marks(wp, messages)
         except Exception as exc:
             _log.warning(
                 "⚠️ Conversation messages list failed — HiroAdmin · conversation_channel",

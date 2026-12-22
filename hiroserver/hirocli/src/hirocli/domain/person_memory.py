@@ -11,8 +11,8 @@ how many days (:func:`counted`). Days are counted, not messages, and neither voi
 both on the thing's own line (:func:`spoken_words`) and judges for itself: no counter or rule here decides what Hiro
 brings up. **Memory extraction is their one writer** (``services/memory/extraction.py``): it hands its edits to
 :func:`apply`, which checks each one, writes them and moves the conversation's bookmark in one transaction; a question
-of the About you skill's that the person answered or refused is ended there too (``domain/skill_records.py``). No turn
-of Hiro's writes here. **The owner corrects them**
+a skill asked is kept or ended there too (``domain/skill_records.py``), and so is the line on where a skill's use
+stands (``domain/skill_uses.py``). No turn of Hiro's writes here. **The owner corrects them**
 on the admin's Memories page (``tools/person_memory.py``): a fact's words or group, a group's name or a merge into
 another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
 never moves either voice's days.
@@ -36,7 +36,7 @@ call it off the loop.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date as Date
@@ -66,13 +66,16 @@ MOST_NAME, MOST_FACT, MOST_ITEM = 60, 300, 300
 # What became of an edit, as its extraction run keeps it
 FACT_ADDED, FACT_CHANGED = "fact_added", "fact_changed"
 ITEM_ADDED, ITEM_CHANGED, ITEM_CLOSED, ITEM_LEFT = "item_added", "item_changed", "item_closed", "item_left"
-# A question of the About you skill's, ended by what the person said (``domain/skill_records.py``)
-ASK_ANSWERED, ASK_REFUSED = "ask_answered", "ask_refused"
+# A question a skill asked: ended by what the person said, or kept as waiting (``domain/skill_records.py``)
+ASK_ANSWERED, ASK_REFUSED, ASK_WAITING = "ask_answered", "ask_refused", "ask_waiting"
+# The line on where a skill's use stands (``domain/skill_uses.py``)
+SKILL_STANDS = "skill_stands"
 # Who spoke of a thing the store holds, with nothing new to keep (Mind B, phase 9)
 PERSON_SPOKE_OF, CHARACTER_SPOKE_OF = "person_spoke_of", "character_spoke_of"
 NOT_APPLIED = "not_applied"
 SHORT_TERM = "Short-term"
 ASKED = "Questions asked"
+SKILLS = "Skills used"
 
 # The two voices on a remembered thing
 PERSON, CHARACTER = "person", "character"
@@ -158,14 +161,25 @@ class ItemEdit(BaseModel):
 
 
 class AskEdit(BaseModel):
-    """Memory extraction's edit of a question the character asked the person about themselves (an entry of the About
-    you skill's record): how it ended. One of the questions listed (its id), or one asked in the exchanges read
-    that isn't listed (no id, the question in a few words)."""
+    """Memory extraction's edit of a question the character asked the person about themselves (an entry of a skill's
+    record): how it stands. One of the questions listed (its id), answered or refused; or one asked in the exchanges
+    read that isn't listed (no id, the question in a few words and its skill), however it stands."""
 
     id: int | None = Field(default=None, description="The id of the question, when it is one of the questions "
                                                      "listed; null for a question asked in these exchanges")
+    skill: str = Field(default="", description="For a question with no id: the skill it was asked for, one of those "
+                                               "listed")
     question: str = Field(default="", description="For a question with no id: what was asked, in a few words")
-    ended: Literal["answered", "refused"] = Field(description="answered, or refused (they declined or dodged it)")
+    ended: Literal["answered", "refused", "waiting"] = Field(
+        description="answered, refused (they declined or dodged it), or, for a question with no id, waiting (they said "
+                    "nothing to it)")
+
+
+class Stands(BaseModel):
+    """Memory extraction's line on where a use of a skill stands, by the use's id."""
+
+    id: int = Field(description="The id it is listed with")
+    where: str = Field(description="One line: what the character was doing or asking, and what is left")
 
 
 class SpokeOf(BaseModel):
@@ -184,7 +198,10 @@ class Edits(BaseModel):
     items: list[ItemEdit] = Field(default_factory=list, description="Items to add or change")
     closed_items: list[int] = Field(default_factory=list, description="The ids of the items the person says are over")
     asks: list[AskEdit] = Field(default_factory=list, description="Questions the character asked the person about "
-                                                                  "themselves that they answered or refused")
+                                                                  "themselves: listed ones they answered or refused, "
+                                                                  "and new ones however they stand")
+    stands: list[Stands] = Field(default_factory=list, description="Where each skill used stands, for one that goes on "
+                                                                   "or went quiet")
     spoke_of: list[SpokeOf] = Field(default_factory=list, description="Who spoke of which fact or item, with nothing "
                                                                       "to add or change")
 
@@ -530,24 +547,53 @@ def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_
     return _done(ITEM_CLOSED, SHORT_TERM, row["what"])
 
 
-def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: AskEdit, now: str) -> dict[str, str]:
-    """End a question of the About you skill's as the person answered or refused it: the open entry it names, or one
-    kept whole for a question asked and ended in the exchanges read."""
+def _about_you(_named: str) -> str:
+    from .skill_records import ABOUT_YOU
+
+    return ABOUT_YOU
+
+
+def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: AskEdit, now: str, *,
+               skill_named: Callable[[str], str], asked_at: str) -> dict[str, str]:
+    """A question a skill asked: end the open entry it names, as the person answered or refused it, or keep one asked
+    in the exchanges read under the skill it names, ended or still waiting."""
     from . import skill_records
 
-    kind = ASK_ANSWERED if edit.ended == skill_records.ANSWERED else ASK_REFUSED
+    kinds = {skill_records.ANSWERED: ASK_ANSWERED, skill_records.REFUSED: ASK_REFUSED, skill_records.WAITING: ASK_WAITING}
     if edit.id is not None:
-        what = skill_records.end_in(conn, user_id, character_id, skill_records.ABOUT_YOU, int(edit.id), edit.ended, now)
+        if edit.ended == skill_records.WAITING:
+            return _done(NOT_APPLIED, ASKED, f"question {edit.id}", why="it waits already")
+        what = skill_records.end_in(conn, user_id, character_id, int(edit.id), edit.ended, now)
         if what is None:
             return _done(NOT_APPLIED, ASKED, f"close question {edit.id}",
                          why=f"no open question {edit.id} of this person's")
-        return _done(kind, ASKED, what)
+        return _done(kinds[edit.ended], ASKED, what)
     question = _one_line(edit.question, MOST_ITEM)
     if not question:
         return _done(NOT_APPLIED, ASKED, "a question with no id", why="it doesn't say what was asked")
-    if not skill_records.keep_ended_in(conn, user_id, character_id, skill_records.ABOUT_YOU, question, edit.ended, now):
+    skill = skill_named(edit.skill)
+    if not skill:
+        return _done(NOT_APPLIED, ASKED, question, why="the skill it would be kept for is switched off")
+    if edit.ended == skill_records.WAITING:
+        kept = skill_records.keep_waiting_in(conn, user_id, character_id, skill, question, asked_at)
+    else:
+        kept = skill_records.keep_ended_in(conn, user_id, character_id, skill, question, edit.ended, now)
+    if not kept:
         return _done(NOT_APPLIED, ASKED, question, why="it is kept already")
-    return _done(kind, ASKED, question)
+    return _done(kinds[edit.ended], ASKED, question)
+
+
+def _apply_stands(conn: sqlite3.Connection, user_id: int, character_id: str, edit: Stands) -> dict[str, str]:
+    """Where a use of a skill stands. One Hiro left keeps Hiro's own note (a fix: a run that read the exchanges
+    before Hiro left the skill, and wrote after, would have put its line over it)."""
+    from . import skill_uses
+
+    where = " ".join(edit.where.split())
+    if not where:
+        return _done(NOT_APPLIED, SKILLS, f"use {edit.id}", why="it doesn't say where it stopped")
+    if skill_uses.stands_in(conn, user_id, character_id, edit.id, where) is None:
+        return _done(NOT_APPLIED, SKILLS, where, why=f"no use {edit.id} of this person's, or the character left it")
+    return _done(SKILL_STANDS, SKILLS, where)
 
 
 def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, edit: SpokeOf, day: str,
@@ -580,7 +626,8 @@ def spoken_on(on: str, *, since: str, day: str) -> str:
 
 
 def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *, day: str, today: str, size: int,
-          most_new: int, bookmark: Bookmark | None = None, since: str = "") -> list[dict[str, str]]:
+          most_new: int, bookmark: Bookmark | None = None, since: str = "",
+          skill_named: Callable[[str], str] = _about_you, asked_at: str = "") -> list[dict[str, str]]:
     """Write memory extraction's edits for one person and character, and move the conversation's ``bookmark``, in one
     transaction. Answers what became of each edit, for the run's record.
 
@@ -590,8 +637,9 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
     state. An edit that can't be applied (an id that isn't this person's, a day that isn't one) is left out with its
     reason, and the others are applied. A run's new items are held to ``most_new``, the heaviest kept; then the
     person's short-term memory is held to ``size``
-    (:func:`leaving`). A question of the About you skill's that the person answered or refused is ended in the same
-    transaction as the facts it gave (:func:`_apply_ask`)."""
+    (:func:`leaving`). A question a skill asked is kept or ended in the same transaction as the facts it gave
+    (:func:`_apply_ask`): ``skill_named`` answers the skill a name the run gave stands for (About you for none), "" for
+    one switched off, and ``asked_at`` is when a new one that waits was asked. So is where a skill's use stands."""
     user_id, now = int(user_id), utc_iso(utc_now())
     done: list[dict[str, str]] = []
     with _connect(workspace_path) as conn:
@@ -612,7 +660,10 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
         for item_id in edits.closed_items:
             done.append(_close_item(conn, user_id, character_id, int(item_id), today, now))
         for ask in edits.asks:
-            done.append(_apply_ask(conn, user_id, character_id, ask, now))
+            done.append(_apply_ask(conn, user_id, character_id, ask, now, skill_named=skill_named,
+                                   asked_at=asked_at or now))
+        for stands in edits.stands:
+            done.append(_apply_stands(conn, user_id, character_id, stands))
         # Before the size rule: the person speaking of an item again keeps it. Each mention counts on its own line's
         # day (a start on Monday and another on Tuesday are two days, read together on Thursday), the earliest first
         spoken = sorted(edits.spoke_of, key=lambda s: spoken_on(s.on, since=since, day=day))

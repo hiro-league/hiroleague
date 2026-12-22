@@ -149,6 +149,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderEditTool": ".reminders",
     # skills (Hiro Row 1 - Mind B)
     "SkillReadTool": ".skills",
+    "SkillLeaveTool": ".skills",
     # the web (Hiro Harness)
     "WebSearchTool": ".web",
     "WebOpenTool": ".web",
@@ -389,7 +390,7 @@ def all_tools() -> list[Tool]:
         PersonMemoryRemoveTool,
         PersonMemorySkillsTool,
     )
-    from .skills import SkillReadTool
+    from .skills import SkillLeaveTool, SkillReadTool
     from .web import WebOpenTool, WebSearchTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
@@ -561,6 +562,7 @@ def all_tools() -> list[Tool]:
         ReminderListTool(),
         ReminderEditTool(),
         SkillReadTool(),
+        SkillLeaveTool(),
         # the web (Hiro Harness)
         WebSearchTool(),
         WebOpenTool(),
@@ -748,7 +750,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .https import HttpsCertificateTool, HttpsRemoveTool, HttpsSetTool, HttpsStatusTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
-    from .skills import SkillReadTool  # noqa: F401
+    from .skills import SkillLeaveTool, SkillReadTool  # noqa: F401
     from .web import WebOpenTool, WebSearchTool  # noqa: F401
     from .reminders import (  # noqa: F401
         ReminderKeepTool,

@@ -1,12 +1,16 @@
 """Skill records (Hiro Row 1 - Mind B): what each skill did with a person, and how each thing ended, in data.db's
 ``skill_record_entries``.
 
-An entry is one thing one skill did with one person: for About you, one question asked. It is open until it is
-ended, with how it ended in a word the skill chooses (About you: ``answered`` or ``refused``). There is at most one
-open entry for the same skill and the same thing, so starting a thing twice keeps one. A skill's status line is built
-by code from these entries (``services/skills/registry.py``); Hiro never reads the table.
+An entry is one thing one skill did with one person: one question asked. It is open, waiting for an answer, until it
+is ended, ``answered`` or ``refused``. There is at most one open entry for the same skill and the same thing, so
+starting a thing twice keeps one. A question asked for no skill is About you's. A skill's status line is built by code
+from these entries and its uses (``services/skills/status.py``); Hiro never reads the table.
 
-Kept per person and character, as memory is, and as long as the person's memories: :func:`clear` removes them.
+A question is kept when the conversation Hiro started with it is sent (``services/initiation/wakes.py``), and by memory
+extraction for one asked in a reply (``domain/person_memory.py``), which also ends them.
+
+Kept per person and character, as memory is, and as long as the person's memories: :func:`clear` removes them, and
+the skills' uses with them (``domain/skill_uses.py``).
 
 Functions are synchronous over short connections: call them off the loop.
 """
@@ -26,9 +30,10 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from .data_store import data_db_path, ensure_data_db
 
 
-# The About you skill (``hirocli/skills/about_you``): an entry is one question asked, which ends answered or refused
+# The About you skill (``hirocli/skills/about_you``): the home of a question that was asked for no skill
 ABOUT_YOU = "about_you"
-ANSWERED, REFUSED = "answered", "refused"
+# How a question stands: it waits while its entry is open
+WAITING, ANSWERED, REFUSED = "waiting", "answered", "refused"
 
 
 class SkillRecordError(ValueError):
@@ -106,16 +111,33 @@ def end(workspace_path: Path, entry_id: int, how: str, at: datetime | None = Non
     return _from_row(row)
 
 
-def end_in(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, entry_id: int, how: str,
-           now: str) -> str | None:
-    """End this person's open entry of ``skill`` inside the caller's transaction (memory extraction's, which closes an
-    ask with the facts it wrote). Answers what the entry was; None when the person has no such open entry."""
+def end_in(conn: sqlite3.Connection, user_id: int, character_id: str, entry_id: int, how: str, now: str) -> str | None:
+    """End this person's open entry, whichever skill asked it, inside the caller's transaction (memory extraction's,
+    which closes a question with the facts it wrote). Answers what the entry was; None when the person has no such
+    open entry."""
     row = conn.execute("SELECT what FROM skill_record_entries WHERE id = ? AND user_id = ? AND character_id = ? "
-                       "AND skill = ? AND ended = ''", (entry_id, user_id, character_id, skill)).fetchone()
+                       "AND ended = ''", (entry_id, user_id, character_id)).fetchone()
     if row is None:
         return None
     conn.execute("UPDATE skill_record_entries SET ended = ?, ended_at = ? WHERE id = ?", (how, now, entry_id))
     return str(row[0])
+
+
+def keep_waiting_in(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, what: str,
+                    asked_at: str) -> bool:
+    """Keep a question asked at ``asked_at`` that waits for an answer, inside the caller's transaction. The same
+    question kept already, waiting then or since, stays the one: writing it twice, or after the person answered it,
+    adds none. Answers whether it was added."""
+    what = _one_line(what)
+    if not skill or not what:
+        return False
+    if conn.execute("SELECT 1 FROM skill_record_entries WHERE user_id = ? AND character_id = ? AND skill = ? AND "
+                    "what = ? COLLATE NOCASE AND (ended = '' OR ended_at >= ?)",
+                    (user_id, character_id, skill, what, asked_at)).fetchone():
+        return False
+    conn.execute("INSERT INTO skill_record_entries (user_id, character_id, skill, what, started_at) "
+                 "VALUES (?, ?, ?, ?, ?)", (user_id, character_id, skill, what, asked_at))
+    return True
 
 
 def keep_ended_in(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, what: str, how: str,
@@ -153,12 +175,13 @@ def entries(workspace_path: Path, user_id: int, character_id: str, skill: str = 
 
 
 def clear(workspace_path: Path, user_id: int, character_id: str = "") -> int:
-    """Remove this person's entries, with one character or with all: they are kept as long as the person's memories.
-    Answers how many went."""
+    """Remove this person's entries and the skills' uses with them, with one character or with all: they are kept as
+    long as the person's memories. Answers how many entries went."""
     where, values = "user_id = ?", [user_id]
     if character_id:
         where, values = f"{where} AND character_id = ?", [*values, character_id]
     with _connect(workspace_path) as conn:
         gone = conn.execute(f"DELETE FROM skill_record_entries WHERE {where}", values).rowcount  # noqa: S608
+        conn.execute(f"DELETE FROM skill_uses WHERE {where}", values)  # noqa: S608
         conn.commit()
     return int(gone)

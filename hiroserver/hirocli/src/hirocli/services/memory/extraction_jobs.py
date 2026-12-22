@@ -5,8 +5,10 @@
   quiet ``memory.extraction.idle_flush_hours``, so a conversation that stops is read whatever it holds.
 - **A run** (:meth:`MemoryExtractions.run`) reads the exchanges past the bookmark, asks memory extraction for its
   edits in one AI call (``extraction.py``), and hands them to ``person_memory.apply``, which writes them and moves the
-  bookmark in one transaction. It is given the About you skill's questions that still wait, and its edits end the
-  ones the person answered or refused. It keeps the run for the Events page (``mind_records.extraction_run``).
+  bookmark in one transaction. It is given the skills' questions that still wait and the uses that touch the
+  exchanges: its edits end the questions the person answered or refused, keep the new ones, and say where each use
+  stands. A skill switched off is in none of it, and nothing new is kept for it. It keeps the run for the
+  Events page (``mind_records.extraction_run``).
 - **A failed AI call** leaves the bookmark where it is: the job counts the failure and reads the same exchanges
   again. It is allowed :data:`ALLOWED` failures: on its last try the exchanges are passed over, so the conversation's
   later ones are read. The long-term write is a job of its own and is never held back.
@@ -25,15 +27,16 @@ import asyncio
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 from hiro_commons.one_at_a_time import OneAtATime
-from hiro_commons.timestamps import parse_iso8601_utc, utc_now
+from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
-from ...domain import mind_records, person_memory, skill_records, wake_ups
+from ...domain import mind_records, person_memory, skill_records, skill_uses, wake_ups
 from ...domain.jobs_view import JobDetails
 from ...domain.memory_ingest_cursor import (
     EXTRACTION_PART,
@@ -53,6 +56,7 @@ from ...runtime.scheduler import JobFailed, JobRun, Later
 from ..ai_ask.gate import noting_calls
 from . import extraction
 from .extraction import ExtractionError, Said
+from ..skills import registry
 from ..skills.loaded import start_stamp
 from .windowed_ingest import _is_user, ordered_turns, speakers
 
@@ -191,7 +195,8 @@ def _summary(done: list[dict[str, str]]) -> str:
     items = sum(1 for d in done if d["kind"] in (person_memory.ITEM_ADDED, person_memory.ITEM_CHANGED,
                                                   person_memory.ITEM_CLOSED))
     left = sum(1 for d in done if d["kind"] == person_memory.ITEM_LEFT)
-    asks = sum(1 for d in done if d["kind"] in (person_memory.ASK_ANSWERED, person_memory.ASK_REFUSED))
+    asks = sum(1 for d in done if d["kind"] in (person_memory.ASK_ANSWERED, person_memory.ASK_REFUSED,
+                                                 person_memory.ASK_WAITING))
     spoken = sum(1 for d in done if d["kind"] in (person_memory.PERSON_SPOKE_OF, person_memory.CHARACTER_SPOKE_OF))
     said = [f"{n} {word}{'' if n == 1 else 's'}"
             for n, word in ((facts, "fact"), (items, "item"), (asks, "question")) if n]
@@ -200,6 +205,24 @@ def _summary(done: list[dict[str, str]]) -> str:
     if left:
         said.append(f"{left} left")
     return ", ".join(said) or "nothing new"
+
+
+def _skills_did(workspace_path: Path, *, channel_id: int, user_id: int, character_id: str, since: str,
+                until: str) -> tuple[list[registry.Skill], list[skill_records.Entry], list[skill_uses.SkillUse]]:
+    """The skills Hiro has, with their questions to the person that wait for an answer and their uses in this chat
+    that touch the exchanges read, but those a switch ended: nothing new is kept of them (blocking)."""
+    skills = registry.for_hiro(workspace_path)
+    ids = {s.id for s in skills}
+    asks = skill_records.entries(workspace_path, user_id, character_id, open_only=True)
+    uses = skill_uses.touching(workspace_path, channel_id, character_id, since, until)
+    return skills, [a for a in asks if a.skill in ids], [u for u in uses if u.skill in ids and u.how != skill_uses.OFF]
+
+
+def _asked_for(skills: list[registry.Skill], off: set[str], named: str) -> str:
+    """The skill a question the run gives is kept for: the one it names, About you for none; "" when that one is
+    switched off, before the run or (``off``) while it asked. Pure."""
+    found = registry.find(skills, named) or registry.find(skills, skill_records.ABOUT_YOU)
+    return found.id if found is not None and found.id not in off else ""
 
 
 class MemoryExtractions:
@@ -264,9 +287,10 @@ class MemoryExtractions:
         today = _house_day(now)
         groups = await asyncio.to_thread(person_memory.about, path, user_id, channel.character_id)
         items = await asyncio.to_thread(person_memory.items, path, user_id, channel.character_id, today)
-        # The About you skill's questions that still wait: the person's answer or refusal ends them
-        asks = await asyncio.to_thread(skill_records.entries, path, user_id, channel.character_id,
-                                       skill_records.ABOUT_YOU, open_only=True)
+        # What the skills did with the person: the questions that still wait, and the uses in these exchanges
+        skills, asks, uses = await asyncio.to_thread(
+            _skills_did, path, channel_id=channel_id, user_id=user_id, character_id=channel.character_id,
+            since=str(turns[0].get("created_at") or ""), until=str(turns[-1].get("created_at") or ""))
         started = time.perf_counter()
         count = exchanges_in(turns)
         # A quiet read can hold only what Hiro said on his own: a start nobody answered
@@ -277,7 +301,8 @@ class MemoryExtractions:
             try:
                 with noting_calls() as calls:
                     edits = await extraction.ask(path, person=person, character=character, today=now.astimezone(),
-                                                 groups=groups, items=items, said=said, asks=asks)
+                                                 groups=groups, items=items, said=said, asks=asks, uses=uses,
+                                                 skills={s.id: s.name for s in skills})
             except ExtractionError as exc:
                 if exc.waits:  # the call wasn't made: no failure, the same exchanges later
                     story.retitle(f"{person}: not read, {exc.words}")
@@ -294,11 +319,13 @@ class MemoryExtractions:
                             "tries — nothing kept from them", channel=channel_id, exchanges=count)
                 await self._record(now, channel, user_id, person, started, calls, "passed over", said, [])
             else:
+                off = await asyncio.to_thread(registry.switched_off, path)
                 done = await asyncio.to_thread(
                     person_memory.apply, path, user_id, channel.character_id, edits,
                     day=_house_day(said[-1].at), since=_house_day(said[0].at), today=today,
                     size=int(prefs.person.short_term_size),
-                    most_new=int(prefs.person.new_items_per_run), bookmark=bookmark)
+                    most_new=int(prefs.person.new_items_per_run), bookmark=bookmark,
+                    skill_named=partial(_asked_for, skills, off), asked_at=utc_iso(said[-1].at))
                 summary = _summary(done)
                 story.retitle(f"{person}: {summary}")
                 log.info(f"✅ Memory extraction: {read_words} read for {person}: {summary}",

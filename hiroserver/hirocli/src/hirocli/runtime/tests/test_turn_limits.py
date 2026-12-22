@@ -5,6 +5,8 @@
 - A turn still without its reply at its time limit (``chat.turn_time_limit_s``) is stopped: the person is told, and
   the conversation's saved history stays whole for the next turn. The time stops counting once the reply is out.
 - A turn whose AI profile reaches its limit between rounds is stopped: the person reads which limit (Ground B).
+- A turn stopped before its own reply went out keeps nothing of the skills it read; one cut off just as its reply went
+  out keeps them (the harness plan, phase 1).
 """
 
 from __future__ import annotations
@@ -24,7 +26,9 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
+from hirocli.domain import skill_uses
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
+from hirocli.domain.message_store import _sync_save
 from hirocli.domain.preferences import load_preferences
 from hirocli.domain.preferences.resolvers import ResolvedModel
 from hirocli.runtime import agent_manager as am
@@ -42,6 +46,9 @@ from hirocli.runtime.tests.graph_fakes import (
     run_graph,
 )
 from hirocli.runtime.running_work import RunningWork
+from hirocli.tools.langchain_adapter import to_langchain
+from hirocli.tools.rights import Acting
+from hirocli.tools.skills import SkillReadTool
 from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text, ai_tool_call
 
 
@@ -317,6 +324,79 @@ async def test_the_time_limit_stops_counting_once_the_reply_is_out(tmp_path: Pat
     assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["hello"]
     assert not subscriber.payloads(GRAPH_RUN_FAILED)
     assert not _lines(caplog, "AGENT", "Turn stopped at its time limit")
+
+
+def _reading_a_skill(tmp_path: Path, monkeypatch, *then: Any, time_limit_s: float = 30) -> tuple[Any, FakeSubscriber]:
+    """A turn's parts where Hiro reads About you first, then does what ``then`` says; its message is in the chat."""
+    model = ScriptedChatModel(responses=[ai_tool_call("skill_read", {"skill": "About you"}), *then])
+    compiled, _, graph = _build(tmp_path, model, tools=(to_langchain(SkillReadTool()), hanging_tool),
+                                memory=FakeMemory())  # the skills follow memory's own setting
+    mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
+    monkeypatch.setattr(am, "tools_offered", lambda *a: ["skill_read", "hanging_tool"])
+    user_id = get_default_user_id(tmp_path)
+    monkeypatch.setattr(am, "acting_for_turn", lambda *a: Acting(
+        person_id="p-owner", name="Owner", user_id=user_id, owner=True, workspace_path=tmp_path))
+    _sync_save(tmp_path, external_id="in-1", channel_id=1, user_id=user_id, sender_type="user", sender_id="u1",
+               content_type="text", body="hello", metadata=None, created_at="2026-12-10T18:00:00+00:00")
+    return mgr, subscriber
+
+
+def _skills_kept(tmp_path: Path) -> list[tuple[str, str]]:
+    return [(u.skill, u.read_at) for u in skill_uses.open_in(tmp_path, 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_never_went_out_keeps_nothing_of_the_skills_it_read(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="SKILLS")
+    mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_tool_call("hanging_tool", {"text": "x"}),
+                                       time_limit_s=1.5)
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == [am.TIME_LIMIT_WORDS]
+    assert _lines(caplog, "SKILLS", "Hiro read About you")
+    assert _skills_kept(tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_went_out_keeps_the_skills_it_read(tmp_path: Path, monkeypatch) -> None:
+    mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_text("So, what do you do?"))
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["So, what do you do?"]
+    assert _skills_kept(tmp_path) == [("about_you", "in-1")]
+
+
+@pytest.mark.asyncio
+async def test_a_skill_switched_off_while_hiro_wrote_is_in_no_use_after_the_reply(tmp_path: Path, monkeypatch) -> None:
+    mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_text("So, what do you do?"))
+    send = subscriber.dispatch
+
+    async def switched_off_then_sent(msg: Any, event_name: str, payload: dict[str, Any]) -> None:
+        if event_name == GRAPH_REPLY_COMPLETED:
+            await asyncio.to_thread(WorkspacePreferencesRuntime(tmp_path).update_many,
+                                    {"chat.skills_off": ["about_you"]})
+        await send(msg, event_name, payload)
+
+    monkeypatch.setattr(subscriber, "dispatch", switched_off_then_sent)
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["So, what do you do?"]
+    assert _skills_kept(tmp_path) == []
+
+
+@pytest.mark.asyncio
+async def test_a_turn_cut_off_just_as_its_reply_went_out_keeps_the_skills_it_read(tmp_path: Path, monkeypatch) -> None:
+    mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_text("So, what do you do?"))
+    send = subscriber.dispatch
+
+    async def sent_then_stopped(msg: Any, event_name: str, payload: dict[str, Any]) -> None:
+        await send(msg, event_name, payload)
+        if event_name == GRAPH_REPLY_COMPLETED:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(subscriber, "dispatch", sent_then_stopped)
+    with contextlib.suppress(asyncio.CancelledError):
+        await mgr._handle_inner(_inbound(), inbound_pk=None)
+    assert _skills_kept(tmp_path) == [("about_you", "in-1")]
 
 
 async def _voice_never_ends(*_a: Any, **_k: Any) -> Any:

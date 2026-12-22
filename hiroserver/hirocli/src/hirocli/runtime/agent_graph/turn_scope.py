@@ -7,8 +7,8 @@ One place sets it up and takes it down, so the two ways into a turn can't drift 
 - **the rights its tools are held to** (``rights.begin``): the person the turn is for;
 - **the clock its model calls share** (``backups.clock``): the turn's time limit, which every try takes its share of;
 - **the web addresses its chat holds** (``shown.begin``): what its web tools may open;
-- **the skills its conversation has loaded** (``loaded.begin``): what the conversation loaded before the turn, then
-  what the turn reads (``skills``), which a reply's end marks on its person's message.
+- **the skills of its conversation** (``loaded.begin``): those in use before the turn, then what the turn reads and
+  leaves (``skills``), which a reply's end writes in the skills' record. A wake's (``wake``) are never written.
 
 ``begin`` and ``end`` bracket the turn; ``close_run`` writes the run's row and lets its ledger place go.
 """
@@ -30,11 +30,11 @@ from ...tools.rights import Acting
 
 
 class TurnScope:
-    """One turn's run record, spender, rights, clock, loaded skills and web addresses (module notes)."""
+    """One turn's run record, spender, rights, clock, skills and web addresses (module notes)."""
 
     def __init__(self, *, sink: LedgerSink | None, run_id: str, person_id: str, acting: Acting,
                  deadline: asyncio.Timeout, inbound_id: str = "", chat_channel_id: int = 0, device_id: str = "",
-                 user_id: str = "", character_id: str = "") -> None:
+                 user_id: str = "", character_id: str = "", wake: bool = False) -> None:
         self.run_id = run_id
         # None with no ledger sink: the turn runs all the same, with no run row
         self.accumulator = (
@@ -45,14 +45,14 @@ class TurnScope:
         self._person_id = person_id
         self._acting = acting
         self._deadline = deadline
-        # The skills the turn's conversation has loaded, and those the turn reads
-        self.skills = loaded.TurnLoads()
+        # The skills in use in the turn's conversation, and those the turn reads and leaves
+        self.skills = loaded.TurnLoads(wake=wake)
         self._web = shown.TurnWeb(acting.workspace_path, chat_channel_id)
         self._tokens: tuple[Token[Any] | None, Token[str], Any, Token[Any], Token[Any], Token[Any]] | None = None
 
     def begin(self) -> "TurnScope":
-        """From here, the turn's work runs under its run, its person, their rights, its clock, its loaded skills and
-        its chat's web addresses."""
+        """From here, the turn's work runs under its run, its person, their rights, its clock, its skills and its
+        chat's web addresses."""
         self._tokens = (
             current_run.set(self.accumulator) if self.accumulator is not None else None,
             usage_person.set(self._person_id),

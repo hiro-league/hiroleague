@@ -133,6 +133,21 @@ export async function getHiroTools(): Promise<HiroTool[]> {
   return apiRequest<HiroTool[]>('/preferences/hiro-tools');
 }
 
+/** One of Hiro's skills (the backend's `HiroSkillView`), for its switch in Settings and its text to read. */
+export type HiroSkill = {
+  id: string;
+  name: string;
+  /** When it applies: its line in the list of skills Hiro has. */
+  when: string;
+  text: string;
+  /** Not switched off in the saved settings (`chat.skills_off`). */
+  on: boolean;
+};
+
+export async function getHiroSkills(): Promise<HiroSkill[]> {
+  return apiRequest<HiroSkill[]>('/preferences/hiro-skills');
+}
+
 /** The tools that stay on when agent tools are off: available always, and not switched off in Settings. */
 export function alwaysOnLabels(tools: readonly HiroTool[]): string[] {
   return tools.filter((t) => t.available === 'always' && t.on).map((t) => t.label);

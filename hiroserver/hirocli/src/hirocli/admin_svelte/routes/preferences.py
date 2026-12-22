@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
@@ -132,6 +133,32 @@ async def get_hiro_tools(request: Request, workspace_id: WorkspaceIdDep) -> Any:
         runtime = _preferences_runtime(request, workspace_id)
         prefs = runtime.current
         return hiro_tool_views(list(prefs.chat.tools_off), owner_off(prefs.features.off))
+    except PreferencePathError as exc:
+        return api_failure(str(exc))
+
+
+class HiroSkillView(BaseModel):
+    """One of Hiro's skills, for its switch in Settings (Agent → Skills), and to read it."""
+
+    id: str
+    name: str
+    # When it applies, and its text: what Hiro reads
+    when: str
+    text: str
+    # Not switched off in the saved settings (chat.skills_off)
+    on: bool
+
+
+@preferences_router.get("/preferences/hiro-skills", response_model=list[HiroSkillView])
+async def get_hiro_skills(request: Request, workspace_id: WorkspaceIdDep) -> Any:
+    """Hiro's skills for their switches, the ones switched off too. Each switch saves to ``chat.skills_off``."""
+    from hirocli.services.skills import registry
+
+    try:
+        runtime = _preferences_runtime(request, workspace_id)
+        off = set(runtime.current.chat.skills_off)
+        skills = await run_in_threadpool(registry.load, runtime._workspace_path)
+        return [HiroSkillView(id=s.id, name=s.name, when=s.when, text=s.text, on=s.id not in off) for s in skills]
     except PreferencePathError as exc:
         return api_failure(str(exc))
 

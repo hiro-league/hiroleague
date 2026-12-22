@@ -56,6 +56,15 @@ class ChatPreferences(BaseModel):
         title="Tools turned off",
         description="Hiro's tools switched off: Hiro never uses them.",
     )
+    # The ids of the skills the owner switched off in Settings (Agent → Skills), for everyone: such a skill is out of
+    # Hiro's sight in every reply and wake until it is on again, and what Hiro knows for it is kept. Empty by default;
+    # an id that is no skill is ignored (``services/skills/registry.for_hiro``). Saved whole, as the tools' list is.
+    skills_off: list[str] = pref_field(
+        write_whole=True,
+        default_factory=list,
+        title="Skills turned off",
+        description="Hiro's skills switched off: Hiro doesn't see them.",
+    )
     # The limits on one turn (advanced: the right values come from real use). A turn that keeps calling tools gets
     # one last answer without tools at the cap; a turn still without its reply at the time limit is stopped and the
     # person is told. 10 rounds is the common cap of agent runtimes; 120 s is several times the slowest reply seen

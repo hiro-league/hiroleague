@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): a sub tab per skill, with the parts the design gives it:
-  // when it applies (its index line), its status for the person picked, its text, and its record with that person.
-  // Read from the core; nothing is edited here.
+  // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): a sub tab per skill, with what is about the person picked:
+  // its status and the questions it asked them. The skill itself (its switch, when it applies, its text) is in
+  // Settings → Agent → Skills. Read from the core; nothing is edited here.
   //
   // Built from: the UI kit's ResourceView, Subtabs, Panel, SectionLabel and TableShell; shadcn-svelte's Table and
   // Badge; the admin's DetailFieldGrid.
@@ -31,16 +31,11 @@
           <div class="grid gap-5">
             <DetailFieldGrid
               rows={[
-                { label: 'When it applies', value: s.when, wrap: true },
                 { label: 'Status', value: s.status || 'None', wrap: true }
               ]}
             />
             <div class="grid gap-2">
-              <SectionLabel level={3}>Text</SectionLabel>
-              <p class="rounded-md border bg-muted/30 px-3 py-2.5 text-sm whitespace-pre-wrap">{s.text}</p>
-            </div>
-            <div class="grid gap-2">
-              <SectionLabel level={3}>Record</SectionLabel>
+              <SectionLabel level={3}>Questions</SectionLabel>
               {#if s.record.length}
                 <TableShell>
                   <Table.Root>
