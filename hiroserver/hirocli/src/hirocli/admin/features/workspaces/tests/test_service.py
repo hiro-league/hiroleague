@@ -19,12 +19,10 @@ def test_list_rows_enriches_running_and_current() -> None:
     ]
     with (
         patch("hirocli.admin.features.workspaces.service.WorkspaceListTool") as W,
-        patch("hirocli.admin.features.workspaces.service.read_pid") as rp,
-        patch("hirocli.admin.features.workspaces.service.is_running") as ir,
+        patch("hirocli.admin.features.workspaces.service.read_running_pid") as rp,
     ):
         W.return_value.execute.return_value = mock_ws
         rp.side_effect = [100, None]
-        ir.side_effect = [True, False]
         r = WorkspaceService().list_rows(hosting_workspace_id="w2")
     assert r.ok and r.data is not None
     assert len(r.data) == 2

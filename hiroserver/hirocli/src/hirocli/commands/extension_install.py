@@ -49,11 +49,11 @@ def _workspace(workspace: str | None) -> tuple[Path, str]:
 
 
 def _core_running(workspace_path: Path) -> bool:
-    from hiro_commons.process import is_running, read_pid
+    from hiro_commons.process import read_running_pid
 
     from ..constants import PID_FILENAME
 
-    return is_running(read_pid(workspace_path, PID_FILENAME))
+    return read_running_pid(workspace_path, PID_FILENAME) is not None
 
 
 def _invoke(workspace_path: Path, tool: str, params: dict[str, Any], *, timeout: float = 120.0) -> dict[str, Any]:
