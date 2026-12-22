@@ -22,6 +22,7 @@ export type PreferencePath =
   | 'chat.max_messages'
   | 'chat.max_tool_rounds'
   | 'chat.preferred_answering_language'
+  | 'chat.skills_off'
   | 'chat.tools_enabled'
   | 'chat.tools_off'
   | 'chat.trying_hours'

@@ -15,6 +15,7 @@ from .conversation_channel_photo import remove_channel_photo_dir
 from .data_store import data_db_path, ensure_data_db, get_default_user_id, writing
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
 from .message_attachments import media_file_path
+from .skill_uses import end_chat_in
 
 logger = logging.getLogger(__name__)
 
@@ -382,6 +383,8 @@ def clear_channel_messages(workspace_path: Path, channel_id: int) -> int:
             (channel_id,),
         )
         conn.execute("DELETE FROM messages WHERE channel_id = ?", (channel_id,))
+        # Its conversation is over: the skills in use there go quiet, and stay in the skills' record
+        end_chat_in(conn, channel_id)
         cur = conn.execute(
             """
             UPDATE channels
@@ -458,6 +461,8 @@ def delete_channel(workspace_path: Path, channel_id: int) -> None:
             (channel_id,),
         )
         conn.execute("DELETE FROM messages WHERE channel_id = ?", (channel_id,))
+        # Its conversation is over: the skills in use there go quiet, and stay in the skills' record
+        end_chat_in(conn, channel_id)
         # Drop the windowed-memory ingest watermark for this channel. The FK ON DELETE CASCADE on
         # memory_ingest_cursors is NOT enforced here (foreign_keys pragma is off, and we delete rows
         # manually above), so remove it explicitly — otherwise an orphan cursor lingers.

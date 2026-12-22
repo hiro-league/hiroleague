@@ -674,6 +674,7 @@ async def _main(
     ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
     # The owner switched a person on or off for Hiro's first messages, or the family list changed
     get_domain_event_bus().subscribe(DomainEventType.PEOPLE_CHANGED, initiation.people_changed)
+    await initiation.catch_up()
     await initiation.prepare()
     # An app's upgrade, held as a job while it runs: one a stop cut off is finished (or put back) by its handler; one
     # that couldn't go back is kept failed and the owner told. Going back is safe to repeat: the owner may run it again

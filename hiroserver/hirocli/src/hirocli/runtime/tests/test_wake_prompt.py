@@ -57,15 +57,17 @@ def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
     assert instruction("Write to {name}.", "", form).startswith("Write to the person.\n\n{\n")
 
 
-def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions() -> None:
+def test_the_answers_form_is_the_eight_fields_with_their_types_and_descriptions() -> None:
     # The character's feelings off: the wake's own form, with no feeling in it or in speak's line
     assert decision_form(False).splitlines() == [
         "{",
-        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, skill, why_now and '
+        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, asks, skill, why_now and '
         'worth_hours. False: fill silence_reason only",',
         '  "message":        "string: The one message, as you would text it",',
         '  "intent":         "string: Where you are going with it, in a few words (\\"how the exam went\\", \\"just '
         'saying hi\\"); you read it again when {name} answers",',
+        '  "asks":           "string: What the message asks {name}, in a few words (\\"what they are reading\\"). '
+        'Empty when it asks nothing",',
         '  "skill":          "string: The name of the skill the message comes from, as \\"Skills\\" lists it; empty '
         'when it comes from no skill",',
         '  "why_now":        "string: Why this moment, in a few words",',
@@ -80,10 +82,10 @@ def test_with_the_characters_feelings_on_the_form_asks_the_feeling_its_strength_
     lines = decision_form(True).splitlines()
     assert lines[1] == (
         '  "speak":          "boolean: Whether to write to {name} now. True: fill message, feeling, strength, strip, '
-        'action, action_when, intent, skill, why_now and worth_hours. False: fill silence_reason only",')
+        'action, action_when, intent, asks, skill, why_now and worth_hours. False: fill silence_reason only",')
     assert [line.split(":")[0].strip() for line in lines[1:-1]] == [
         '"speak"', '"message"', '"feeling"', '"strength"', '"strip"', '"action"', '"action_when"', '"intent"',
-        '"skill"', '"why_now"', '"worth_hours"', '"silence_reason"']
+        '"asks"', '"skill"', '"why_now"', '"worth_hours"', '"silence_reason"']
     # The feeling's line is the standard's own words (its names and meanings: domain/tests/test_expression.py)
     assert lines[3] == f'  "feeling":        {json.dumps("string: " + FEELING_WORDS)},'
     assert lines[4] == '  "strength":       "number: How strongly you feel it, from 0 (barely) to 1 (fully)",'

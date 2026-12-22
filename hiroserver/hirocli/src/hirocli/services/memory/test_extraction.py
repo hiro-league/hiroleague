@@ -14,9 +14,15 @@ import pytest
 
 from hirocli.domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Group, Item
 from hirocli.domain.skill_records import Entry
+from hirocli.domain.skill_uses import LEFT, QUIET, SkillUse
 from hirocli.services.ai_ask import structured
 from hirocli.services.memory import extraction
 from hirocli.services.memory.extraction import ExtractionError, Said
+
+
+def _use(use_id: int, skill: str, began: datetime, *, how: str = "", ended: datetime | None = None) -> SkillUse:
+    return SkillUse(id=use_id, user_id=1, character_id="hiro", skill=skill, channel_id=1, read_at="m", by_hiro=False,
+                    began=began.isoformat(), how=how, ended=ended.isoformat() if ended else "")
 
 
 def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges() -> None:
@@ -31,7 +37,10 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
                Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20")],
         said=[Said("Michel", today, "The results came back fine"), Said("Hiro", today, "Good news!")],
         asks=[Entry(id=3, user_id=1, character_id="hiro", skill="about_you", what="his age",
-                    started_at=today.isoformat(), ended="", ended_at="")])
+                    started_at=today.isoformat(), ended="", ended_at="")],
+        uses=[_use(4, "about_you", today), _use(5, "media", today, how=QUIET, ended=today),
+              _use(6, "media", today, how=LEFT, ended=today)],
+        skills={"about_you": "About you", "media": "Media"})
     assert text.splitlines() == [
         "The person: Michel",
         "The character: Hiro",
@@ -46,8 +55,14 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         "blood test results",
         "- [8] going_on · normal · matters until 2026-12-20: painting the kitchen",
         "",
-        "QUESTIONS ASKED (what Hiro asked Michel about themselves, still waiting; each with its id):",
-        "- [3] his age (asked 2026-12-09)",
+        "QUESTIONS ASKED (what Hiro asked Michel about themselves, still waiting; each with its id and its "
+        "skill):",
+        "- [3] About you: his age (asked 2026-12-09)",
+        "",
+        "SKILLS USED (each time Hiro used one in these exchanges, with its id):",
+        "- [4] About you, since Wed 2026-12-09 21:40: goes on",
+        "- [5] Media, since Wed 2026-12-09 21:40: went quiet 2026-12-09",
+        "- [6] Media, since Wed 2026-12-09 21:40: left by Hiro",
         "",
         "THE NEW EXCHANGES:",
         "[Wed 2026-12-09 21:40] Michel: The results came back fine",
@@ -59,6 +74,7 @@ def test_with_nothing_known_yet_it_is_told_so() -> None:
     text = extraction.context_text(person="Michel", character="Hiro", today=datetime(2026, 12, 9).astimezone(),
                                    groups=[], items=[], said=[])
     assert "ABOUT Michel: nothing yet" in text and "ON THEIR MIND: nothing now" in text
+    assert "SKILLS USED" not in text
 
 
 @pytest.mark.parametrize(("why", "limit"), [

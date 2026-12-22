@@ -267,6 +267,10 @@ export type EnableAgentToolsInChat = boolean;
  */
 export type ToolsTurnedOff = string[];
 /**
+ * Hiro's skills switched off: Hiro doesn't see them.
+ */
+export type SkillsTurnedOff = string[];
+/**
  * How many times one answer may use tools before Hiro answers with what it has.
  */
 export type ToolRoundsPerTurn = number;
@@ -765,6 +769,7 @@ export interface ChatPreferences {
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
   tools_off: ToolsTurnedOff;
+  skills_off: SkillsTurnedOff;
   max_tool_rounds: ToolRoundsPerTurn;
   turn_time_limit_s: TimeLimitPerAnswerS;
   answer_window_min: AnswerMessagesSentWithinMin;

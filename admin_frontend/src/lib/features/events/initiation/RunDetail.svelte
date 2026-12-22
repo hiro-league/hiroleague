@@ -82,7 +82,7 @@
         </ul>
       </section>
       <section class="grid gap-1.5">
-        <h4 class={GROUP_HEAD}>Open asks of About you</h4>
+        <h4 class={GROUP_HEAD}>Questions waiting</h4>
         <ul class={cn(GROUP_BODY, 'list-disc gap-0 pl-7 text-sm text-muted-foreground')}>
           {#each r.given?.asks ?? [] as a, i (i)}<li>{a}</li>{:else}<li class="list-none">None</li>{/each}
         </ul>

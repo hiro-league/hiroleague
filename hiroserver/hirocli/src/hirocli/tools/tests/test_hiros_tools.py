@@ -1,7 +1,7 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
 setting, ``available_to_hiro``. Today App status (``extension_state``),
 the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A) and Read a skill
-(``skill_read``: Hiro Row 1 - Mind B), each available always.
+(``skill_read``: Hiro Row 1 - Mind B) and Leave a skill (``skill_leave``: the harness plan), each available always.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected, approved to tell Hiro and
@@ -37,9 +37,11 @@ HIROS_TOOLS: dict[str, str] = {
     "extension_state": "always",
     # the reminders tool (Hiro Row 1 - Mind A)
     **dict.fromkeys(["reminder_keep", "reminder_find"], "always"),
-    # Read a skill (Hiro Row 1 - Mind B): the one tool the skills give Hiro
-    "skill_read": "always",
+    # Read a skill (Hiro Row 1 - Mind B) and leave it (the harness plan): the two tools the skills give Hiro
+    **dict.fromkeys(["skill_read", "skill_leave"], "always"),
 }
+# The order a turn is offered them in: taking a skill up and leaving it first
+_IN_ORDER = ["skill_read", "skill_leave", *sorted(HIROS_TOOLS.keys() - {"skill_read", "skill_leave"})]
 
 
 def _registry() -> ToolRegistry:
@@ -85,16 +87,16 @@ def test_no_command_shows_on_an_agent_surface_any_more() -> None:
     assert all(type(t).surfaces <= {"cli", "http"} for t in all_tools())
 
 
-def test_the_registry_lists_hiros_tools_in_name_order() -> None:
+def test_the_registry_lists_the_skills_tools_first_then_the_others_in_name_order() -> None:
     registry = _registry()
-    assert [t.name for t in registry.hiro_tools()] == sorted(HIROS_TOOLS)
+    assert [t.name for t in registry.hiro_tools()] == _IN_ORDER
     assert registry.hiro_always_tool_names() == frozenset(n for n, v in HIROS_TOOLS.items() if v == "always")
 
 
 # -- the switches ------------------------------------------------------------------------------------------------------
 
 
-_ALWAYS = sorted(n for n, v in HIROS_TOOLS.items() if v == "always")
+_ALWAYS = [n for n in _IN_ORDER if HIROS_TOOLS[n] == "always"]
 
 
 def test_hiros_always_tools_are_in_a_turn_with_tools_on_or_off(tmp_path: Path) -> None:

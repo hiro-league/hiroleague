@@ -180,8 +180,8 @@ class GraphState(TypedDict, total=False):
     # A reply's context, assembled by compose_context: the sections before the person's message, and those after it
     turn_context: str | None
     turn_context_after: str | None
-    # The skills this conversation loaded before this turn, by id, in the order loaded (Mind B, phase 12: the marks
-    # on its messages, ``services/skills/loaded.py``)
+    # The skills in use in this conversation before this turn, by id, in the order read
+    # (``services/skills/loaded.py``)
     skills_loaded: list[str]
     # The sections the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's instruction, its
     # conversation's status and history); none for a person's message

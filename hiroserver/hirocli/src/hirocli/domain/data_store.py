@@ -419,6 +419,32 @@ _DDL = [
     "CREATE INDEX IF NOT EXISTS idx_skill_records_person ON skill_record_entries(user_id, character_id, skill)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
     "what COLLATE NOCASE) WHERE ended = ''",
+    # Each stretch of one skill with one person, in one conversation (``domain/skill_uses.py``): the message where Hiro
+    # read it, since when, where it stands, and how it ended ("" while in use; left by Hiro, or its conversation went
+    # quiet) and on which message. Kept as long as the person's memories (``skill_records.clear``), so a use outlives its
+    # chat: ``channel_id`` names no row by a foreign key.
+    """
+    CREATE TABLE IF NOT EXISTS skill_uses (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        skill        TEXT NOT NULL,
+        channel_id   INTEGER NOT NULL,
+        read_at      TEXT NOT NULL,
+        by_hiro      INTEGER NOT NULL DEFAULT 0,
+        began        TEXT NOT NULL,
+        stands       TEXT NOT NULL DEFAULT '',
+        ended        TEXT NOT NULL DEFAULT '',
+        how          TEXT NOT NULL DEFAULT '',
+        why          TEXT NOT NULL DEFAULT '',
+        ended_in     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_skill_uses_person ON skill_uses(user_id, character_id, skill)",
+    "CREATE INDEX IF NOT EXISTS idx_skill_uses_ended_in ON skill_uses(ended_in)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_uses_read_at ON skill_uses(read_at, skill)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_uses_open ON skill_uses(channel_id, character_id, skill) "
+    "WHERE ended = ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
@@ -587,6 +613,9 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         # delete attachments manually rather than rely on the cascade so
         # they remain correct even without this pragma.
         conn.execute("PRAGMA foreign_keys = ON")
+        # The skill uses' first rows are made with the table, and only then (read before it is there)
+        uses_are_new = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'skill_uses'"
+                                    ).fetchone() is None
         for ddl in _DDL:
             conn.execute(ddl)
 
@@ -631,6 +660,15 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         if counted:
             log.info(f"Memory: {counted} remembered thing(s) kept before days were counted get their count",
                      counted=counted)
+
+        # Each skill a message was marked with before the uses had a table becomes a use that went quiet, once: a
+        # skill's last use stays known. The marks stay on their messages, unread
+        if uses_are_new:
+            from .skill_uses import uses_from_marks
+
+            made = uses_from_marks(conn)
+            if made:
+                log.info(f"Skills: {made} use(s) marked on messages kept in the skills' record", made=made)
 
         conn.commit()
 

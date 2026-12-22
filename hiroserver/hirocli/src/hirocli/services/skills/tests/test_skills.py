@@ -2,43 +2,29 @@
 
 - A skill is a folder with one text file: its name, when it applies, then its text. The built-in ones and the
   house's are found together; a file that can't be read is left out with one WARNING and the others stand.
-- A skill's status line is built by the code its file names, from its record; a name no code builds, or code that
-  fails, gives no status and a line in the log.
-- The skills a conversation loaded are the marks on its messages: a turn's mark on its person's message, a
-  conversation Hiro started with a skill by its stamp. A conversation runs between two quiet gaps, or from Hiro's
-  start on. A skill's last use with the person reads from the same marks, as the skills list says it.
+- Hiro is offered every skill but those the owner switched off.
+- A kept call of the skills' tools names its skill only when it ran.
+
+Which skills are in use is ``test_uses.py``; a skill's status line is ``test_status.py``.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hirocli.domain.skill_records import Entry
 from hirocli.runtime.agent_graph.graph_kit import tool_args_one_line
 from hirocli.services.skills import registry
-from hirocli.services.skills.loaded import (
-    MARK_KEY,
-    SKILL_PARAM,
-    TOOL_NAME,
-    LastUse,
-    conversation_start,
-    last_used_words,
-    last_uses_in,
-    loaded_from,
-    named_in,
-)
-from hirocli.services.skills.registry import Skill, SkillFileError, Standing
+from hirocli.services.skills.loaded import LEAVE_TOOL_NAME, SKILL_PARAM, TOOL_NAME, named_in
+from hirocli.services.skills.registry import SkillFileError
 
 ABOUT_YOU = (
     "name: About you\n"
     "when: you want to know the person better, or they are telling you\n"
     "      about themselves\n"
-    "status: asked\n"
     "\n"
     "A friend learns someone over months.\n"
     "\n"
@@ -66,7 +52,7 @@ def no_built_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_a_skill_file_is_its_name_when_it_applies_then_its_text() -> None:
     skill = registry.parse("about_you", ABOUT_YOU)
-    assert skill.name == "About you" and skill.status == "asked"
+    assert skill.name == "About you"
     assert skill.when == "you want to know the person better, or they are telling you about themselves"
     assert skill.text.startswith("A friend learns") and skill.text.endswith("curious about next.")
     assert "\n\n" in skill.text  # its own paragraphs stay
@@ -130,17 +116,7 @@ def test_hiro_names_a_skill_by_its_name_or_its_id_however_it_writes_it() -> None
     assert registry.find(skills, "the news") is None and registry.find(skills, "") is None
 
 
-# -- the index line and the status ------------------------------------------------------------------------------------
-
-
-def _entry(what: str, ended: str = "") -> Entry:
-    return Entry(id=1, user_id=1, character_id="hiro", skill="about_you", what=what, started_at="", ended=ended,
-                 ended_at="")
-
-
-def _open_count(standing: Standing) -> str:
-    still = sum(1 for e in standing.record if e.open)
-    return f"{still} question(s) open." if still else ""
+# -- the index line and the switch ------------------------------------------------------------------------------------
 
 
 def test_a_skills_line_is_its_name_when_it_applies_and_its_status() -> None:
@@ -150,37 +126,14 @@ def test_a_skills_line_is_its_name_when_it_applies_and_its_status() -> None:
         "Evening wind-down: it is late and the person is still up. Done tonight.")
 
 
-def test_a_status_is_built_by_the_code_the_skill_names_from_its_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry, "_STATUS", {})
-    registry.register_status("asked", _open_count)
-    skill = registry.parse("about_you", ABOUT_YOU)
-    asked = Standing(record=[_entry("his age"), _entry("his work", "answered")])
-    assert registry.status_line(skill, asked) == "1 question(s) open."
-    assert registry.status_line(skill, Standing()) == ""
-    assert registry.status_line(registry.parse("wind_down", WIND_DOWN), Standing(record=[_entry("x")])) == ""  # no record
+def test_hiro_has_every_skill_but_those_switched_off(tmp_path: Path, no_built_in: Path) -> None:
+    from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 
-
-def test_a_status_no_code_builds_shows_none_with_a_warning(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(registry, "_STATUS", {})
-    caplog.set_level(logging.WARNING, logger="SKILLS")
-    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), Standing()) == ""
-    assert [r.levelno for r in caplog.records] == [logging.WARNING]
-    assert "names the status 'asked', which no code builds" in caplog.records[0].getMessage()
-
-
-def _fails(record: Any) -> str:
-    raise RuntimeError("boom")
-
-
-def test_status_code_that_fails_shows_none_with_an_error_and_its_traceback(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(registry, "_STATUS", {"asked": _fails})
-    caplog.set_level(logging.WARNING, logger="SKILLS")
-    assert registry.status_line(registry.parse("about_you", ABOUT_YOU), Standing()) == ""
-    assert [r.levelno for r in caplog.records] == [logging.ERROR] and caplog.records[0].exc_info is not None
+    _skill(no_built_in, "about_you", ABOUT_YOU)
+    _skill(registry.house_dir(tmp_path), "wind_down", WIND_DOWN)
+    WorkspacePreferencesRuntime(tmp_path).update_many({"chat.skills_off": ["about_you", "one_long_gone"]})
+    assert [s.id for s in registry.for_hiro(tmp_path)] == ["wind_down"]
+    assert [s.id for s in registry.load(tmp_path)] == ["about_you", "wind_down"]  # the owner still sees both
 
 
 def test_the_skills_follow_memorys_own_setting() -> None:
@@ -192,72 +145,7 @@ def test_the_skills_follow_memorys_own_setting() -> None:
     assert registry.on(prefs) is False and registry.on(None) is False
 
 
-# -- the skills a conversation loaded, from its marks ------------------------------------------------------------------
-
-SKILLS = [Skill("about_you", "About you", "w", "text"), Skill("wind_down", "Evening wind-down", "w", "text")]
-NOW = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
-QUIET = timedelta(minutes=120)
-
-
-def _said(minutes_ago: int, *loaded: str) -> dict[str, Any]:
-    """A message of the person's, with the mark its turn left: the skills it loaded."""
-    meta: dict[str, Any] = {MARK_KEY: list(loaded)} if loaded else {}
-    return {"external_id": f"m{minutes_ago}", "sender_type": "user",
-            "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metadata": meta}
-
-
-def _hiro(minutes_ago: int) -> dict[str, Any]:
-    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(), "metadata": {}}
-
-
-def _start(minutes_ago: int, skill: str = "") -> dict[str, Any]:
-    """A message Hiro wrote first, with its stamp (the skill it spoke with, or none)."""
-    return {"sender_type": "agent", "created_at": (NOW - timedelta(minutes=minutes_ago)).isoformat(),
-            "metadata": {"said": {"kind": "started", "stamp": {"skill": skill, "intent": "x"}}}}
-
-
-def _loaded(*rows: dict[str, Any]) -> list[str]:
-    return [s.id for s in loaded_from(list(rows), SKILLS, NOW, QUIET)]
-
-
-def test_a_skill_a_turn_loaded_stays_loaded_through_the_conversation() -> None:
-    assert _loaded(_said(50, "about_you"), _hiro(49), _said(20), _hiro(19), _said(5), _hiro(4)) == ["about_you"]
-    assert _loaded(_said(20), _hiro(19)) == [] and _loaded() == []
-
-
-def test_a_conversation_loads_several_skills_each_once_in_the_order_loaded() -> None:
-    assert _loaded(_said(50, "wind_down", "about_you"), _hiro(49), _said(20, "about_you"), _hiro(19)) == [
-        "wind_down", "about_you"]
-
-
-def test_the_set_ends_with_the_conversation_at_a_quiet_gap() -> None:
-    # loaded 3 hours ago, nothing said since: the conversation has ended
-    assert _loaded(_said(180, "about_you"), _hiro(179)) == []
-    # a silence in the middle ends it too, however lively the talk since
-    assert _loaded(_said(400, "about_you"), _hiro(399), _said(30), _hiro(29), _said(5, "wind_down")) == ["wind_down"]
-    # a long talk with no silence longer than the gap keeps it
-    assert _loaded(_said(300, "about_you"), _hiro(200), _said(100), _hiro(5)) == ["about_you"]
-
-
-def test_a_conversation_hiro_started_with_a_skill_has_it_loaded_by_its_stamp_however_late_the_answer() -> None:
-    late = int(QUIET.total_seconds() // 60) * 5
-    assert _loaded(_start(late, "about_you")) == ["about_you"]
-    assert _loaded(_start(late, "about_you"), _said(2, "wind_down"), _hiro(1)) == ["about_you", "wind_down"]
-
-
-def test_hiros_start_begins_a_new_conversation() -> None:
-    assert _loaded(_said(50, "about_you"), _hiro(49), _start(30)) == []
-    assert _loaded(_said(50, "about_you"), _hiro(49), _start(30, "wind_down")) == ["wind_down"]
-    rows = [_said(50), _hiro(49), _start(30), _said(2)]
-    assert conversation_start(rows, NOW, QUIET) == 2
-    assert conversation_start(rows[:2], NOW + timedelta(hours=5), QUIET) == 2  # gone quiet since: nothing goes on
-
-
-def test_a_mark_naming_no_skill_there_is_is_left_out() -> None:
-    assert loaded_from([_said(20, "about_you")], SKILLS[1:], NOW, QUIET) == []
-    assert _loaded(_said(20, "the_news"), {"sender_type": "user", "created_at": "", "metadata": None}) == []
-    # the mark is a person's message's: Hiro's own reply holds none
-    assert _loaded({**_hiro(10), "metadata": {MARK_KEY: ["about_you"]}}) == []
+# -- a kept read ------------------------------------------------------------------------------------------------------
 
 
 def _call(skill: str | None, status: str = "completed", name: str = TOOL_NAME) -> dict[str, Any]:
@@ -278,21 +166,6 @@ def test_a_kept_read_names_its_skill_only_when_it_ran(call: Any, named: str) -> 
     assert named_in(call) == named
 
 
-# -- a skill's last use with the person ---------------------------------------------------------------------------------
-
-
-def test_a_skills_last_use_is_its_newest_mark_in_a_reply_or_in_a_start() -> None:
-    uses = last_uses_in([_start(3000, "about_you"), _said(2000, "about_you", "wind_down"), _start(100, "about_you")])
-    assert uses["about_you"] == LastUse(NOW - timedelta(minutes=100), started=True)
-    assert uses["wind_down"] == LastUse(NOW - timedelta(minutes=2000), started=False)
-    assert last_uses_in([_said(5), _start(4), _hiro(3)]) == {}
-
-
-def test_the_last_use_reads_as_a_day_and_where() -> None:
-    noon = datetime(2026, 12, 10, 12, 0).astimezone()  # the house's time
-    today = date(2026, 12, 12)
-    assert last_used_words(LastUse(noon), today) == "Dec 10, in a reply"
-    assert last_used_words(LastUse(noon - timedelta(days=6), started=True), today) == (
-        "Dec 4, in a conversation you started")
-    assert last_used_words(LastUse(noon - timedelta(days=365)), today) == "Dec 10, 2025, in a reply"
-    assert last_used_words(None, today) == "not yet"
+def test_a_kept_leave_is_told_from_a_read() -> None:
+    left = _call("About you", name=LEAVE_TOOL_NAME)
+    assert named_in(left) == "" and named_in(left, LEAVE_TOOL_NAME) == "About you"

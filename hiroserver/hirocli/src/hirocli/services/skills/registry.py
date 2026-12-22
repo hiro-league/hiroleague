@@ -1,18 +1,17 @@
-"""The skill registry (Hiro Row 1 - Mind B): finding the skills, their index lines, their status lines and their
-texts. It never decides which skill applies: Hiro does, from the index.
+"""The skill registry (Hiro Row 1 - Mind B): finding the skills, their index lines and their texts. It never
+decides which skill applies: Hiro does, from the index.
 
 A skill is a folder holding one text file, ``skill.md``: its name, when it applies, then its text.
 
     name: About you
     when: keep using this skill from time to time to learn as much as you
           can about the person, or when they are telling you about themselves
-    status: about_you
 
     A friend learns someone over months. ...
 
 The lines before the first empty line are its fields (a line that starts with a space carries the field above on);
-everything after is the text Hiro reads when it picks the skill. ``status`` is only for a skill with a record: it
-names the code that builds its status line (:func:`register_status`; About you's is ``about_you.py``).
+everything after is the text Hiro reads when it picks the skill. A skill is its file and nothing else: no code, table
+or tool is any skill's own.
 
 The built-in skills are part of the core's package (``hirocli/skills/<id>/``); the skills a house adds are in its
 workspace (``<workspace>/skills/<id>/``). A folder's name is the skill's id. A skill file that can't be read is left
@@ -21,25 +20,25 @@ out with one WARNING; the others stand.
 Each part of a skill, and when Hiro sees it:
 
 - its line in the skills list (name, when it applies, and its status, built by code from its record for this
-  person): in every turn;
-- its text: once, at the message where Hiro read it, for the rest of that conversation (``loaded.py``).
+  person, ``status.py``): in every turn;
+- its text: once, at the message where Hiro read it, while it is in use (``loaded.py``).
 
-Reading the files blocks: call :func:`load` off the loop.
+**A skill can be switched off** (``chat.skills_off``, Settings → Agent), for everyone: it is then out of Hiro's sight
+everywhere until it is on again. What is for Hiro reads :func:`for_hiro`; the owner's pages read :func:`load`.
+
+Reading the files blocks: call :func:`load` and :func:`for_hiro` off the loop.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.constants.storage import SKILLS_DIR
 from hiro_commons.log import Logger
-
-from ...domain.person_memory import Group
-from ...domain.skill_records import Entry
 
 log = Logger.get("SKILLS")
 
@@ -48,20 +47,7 @@ SKILL_FILE = "skill.md"
 BUILT_IN_DIR = Path(__file__).resolve().parent.parent.parent / "skills"
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_FIELDS = ("name", "when", "status")
-
-@dataclass(frozen=True)
-class Standing:
-    """What a skill's status line is built from, for one person and character: the skill's own record with them, and
-    what Hiro knows about them (their About you memory, in its groups)."""
-
-    record: Sequence[Entry] = ()
-    about: Sequence[Group] = ()
-
-
-# The code that builds a skill's status line for one person, by the name the skill's file gives
-StatusBuilder = Callable[[Standing], str]
-_STATUS: dict[str, StatusBuilder] = {}
+_FIELDS = ("name", "when")
 
 
 class SkillFileError(ValueError):
@@ -70,20 +56,13 @@ class SkillFileError(ValueError):
 
 @dataclass(frozen=True)
 class Skill:
-    """One skill: its id (its folder's name), the name Hiro reads, when it applies, its text, and the name of the
-    code that builds its status line ("" for a skill with no record)."""
+    """One skill: its id (its folder's name), the name Hiro reads, when it applies, and its text."""
 
     id: str
     name: str
     when: str
     text: str
-    status: str = ""
     built_in: bool = False
-
-
-def register_status(name: str, builder: StatusBuilder) -> None:
-    """Name the code that builds a status line: a skill's file names it in ``status``."""
-    _STATUS[name] = builder
 
 
 def parse(skill_id: str, raw: str, *, built_in: bool = False) -> Skill:
@@ -107,7 +86,7 @@ def parse(skill_id: str, raw: str, *, built_in: bool = False) -> Skill:
     if not text.strip():
         raise SkillFileError("it has no text after its fields")
     return Skill(id=skill_id, name=fields["name"], when=fields["when"], text=text.strip(),
-                 status=fields.get("status", ""), built_in=built_in)
+                 built_in=built_in)
 
 
 def _read_folder(root: Path, *, built_in: bool) -> list[Skill]:
@@ -147,6 +126,14 @@ def load(workspace_path: Path) -> list[Skill]:
     return [skills[k] for k in sorted(skills)]
 
 
+def for_hiro(workspace_path: Path) -> list[Skill]:
+    """The skills Hiro has, in id order (blocking): every one but those the owner switched off."""
+    from ...runtime.preferences_runtime import preferences_runtime_for
+
+    off = set(preferences_runtime_for(workspace_path).current.chat.skills_off)
+    return [s for s in load(workspace_path) if s.id not in off]
+
+
 def _key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
@@ -157,25 +144,6 @@ def find(skills: Sequence[Skill], wanted: str) -> Skill | None:
     if not key:
         return None
     return next((s for s in skills if key in (_key(s.id), _key(s.name))), None)
-
-
-def status_line(skill: Skill, standing: Standing) -> str:
-    """The skill's status for one person, one line built by code from its record and what Hiro knows about them; ""
-    for a skill with no record. A builder that fails, or a name nobody registered, gives no status and one line in
-    the log."""
-    if not skill.status:
-        return ""
-    builder = _STATUS.get(skill.status)
-    if builder is None:
-        log.warning(f"⚠️ Skills: {skill.name} names the status {skill.status!r}, which no code builds — it shows none",
-                    skill=skill.id)
-        return ""
-    try:
-        return " ".join(str(builder(standing) or "").split())
-    except Exception:  # a skill's own code: guarded, so a turn is never lost to it
-        log.error(f"❌ Skills: building the status of {skill.name} failed — it shows none", skill=skill.id,
-                  exc_info=True)
-        return ""
 
 
 def index_line(skill: Skill, status: str = "") -> str:

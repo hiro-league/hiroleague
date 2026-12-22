@@ -150,7 +150,7 @@ def test_the_skills_as_they_stand_for_a_person(house: tuple[TestClient, dict[str
     # One who never talked to Hiro: the skill with nothing known and no record, and no chat user made by the read
     yara = client.get("/api/person-memory/skills", params={"person": ids["Yara"]}).json()
     [hers] = [s for s in yara["skills"] if s["id"] == "about_you"]
-    assert hers["record"] == [] and hers["status"] == "You know nothing about them yet."
+    assert hers["record"] == [] and hers["status"] == "You know nothing about them for this skill yet."
     # Another character has its own record with the person
     sara = client.get("/api/person-memory/skills", params={"person": ids["Karim"], "character": "sara"}).json()
     assert [s["record"] for s in sara["skills"] if s["id"] == "about_you"] == [[]]

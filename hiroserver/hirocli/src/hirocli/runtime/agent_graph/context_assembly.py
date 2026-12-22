@@ -65,7 +65,8 @@ _SKILLS_HEADING = "## Skills"
 # The reply's opening line; a wake's prompt has its own over the same table (``skills_table``)
 _SKILLS_INTRO = (
     "This is a list of skills to help you in the conversation with {name}. Read a skill with `skill_read` before you "
-    "use it: it stays with you for the rest of the conversation."
+    "use it: it stays with you until you leave it with `skill_leave`. A skill you left says in its status where it "
+    "stopped."
 )
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 # Where the owner's instructions name the turn's person
@@ -73,17 +74,21 @@ NAME = "{name}"
 # The instructions' section where Hiro decides what his reply holds: the clock's line opens it (Michel's, Mind B
 # phase 16), and the rule on a skill in use closes it
 _REPLYING = "## Replying"
-# The rule a reply reads while its conversation has a skill loaded (Michel's words): the instructions beside the
-# person's new message name the skill in use, so carrying on with it doesn't rest on a text several messages back
+# The rule a reply reads while a skill is in use (Michel's words): the instructions beside the person's new message
+# name it, so carrying on with it, and leaving it, doesn't rest on a text several messages back
 _SKILL_IN_USE = (
     "- **A skill in use carries on:** {skills} is in use in this conversation: you read it earlier, and its text is "
-    "in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with it the way its text "
-    "says."
+    "in the conversation. Keep going with it the way its text says. A skill's stretch ends when you stop following it: "
+    "{name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn it ends, "
+    "leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come back to "
+    "it later where it stopped."
 )
 _SKILLS_IN_USE = (
     "- **A skill in use carries on:** {skills} are in use in this conversation: you read them earlier, and their "
-    "texts are in the conversation. While {name} hasn't taken the conversation elsewhere, keep going with them the "
-    "way their texts say."
+    "texts are in the conversation. Keep going with them the way their texts say. A skill's stretch ends when you stop "
+    "following it: {name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn "
+    "it ends, leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come "
+    "back to it later where it stopped."
 )
 # The character's own voice, as a turn reads it
 YOU = "you"
@@ -197,7 +202,7 @@ def with_clock(instructions: str, clock: str) -> str:
 
 
 def skill_in_use_rule(skills: Sequence[str], name: str = "") -> str:
-    """The rule a reply reads while its conversation has skills loaded, naming them in the order loaded ("About
+    """The rule a reply reads while its conversation has skills in use, naming them in the order read ("About
     you", "About you and Trip plan", "About you, Trip plan and Recipes"); "" with none. Pure."""
     if not skills:
         return ""
@@ -225,7 +230,7 @@ def instructions_block(instructions: str, name: str = "", clock: str = "",
                        skills_in_use: Sequence[str] = ()) -> ContextBlock | None:
     """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
     person named where the text says ``{name}``, the clock's line (:func:`now_line`) first under "## Replying" and,
-    while the conversation has skills loaded (``skills_in_use``, their names), the rule on a skill in use last
+    while the conversation has skills in use (``skills_in_use``, their names), the rule on a skill in use last
     there."""
     text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
     text = with_skill_in_use(text, skill_in_use_rule(skills_in_use, name))

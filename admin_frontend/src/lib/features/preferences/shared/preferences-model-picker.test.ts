@@ -74,6 +74,7 @@ function makeDraft(): WorkspacePreferences {
       cite_sources: false,
       tools_enabled: true,
       tools_off: [],
+      skills_off: [],
       max_tool_rounds: 10,
       turn_time_limit_s: 120,
       answer_window_min: 10,
