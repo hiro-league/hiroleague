@@ -20,7 +20,7 @@ from datetime import date
 
 from ...domain.person_memory import Group
 from ...domain.skill_records import REFUSED, Entry
-from ...domain.skill_uses import LEFT, WHY_WORDS, SkillUse
+from ...domain.skill_uses import LEFT, OFF, WHY_WORDS, SkillUse
 from .loaded import day_words
 
 # The waiting questions a reply lists; a wake, where Hiro looks for something to ask, lists every one
@@ -69,8 +69,11 @@ def _ended(use: SkillUse | None, today: date) -> str:
         return ""
     day = day_words(use.ended, today)
     on = f" {day}" if day else ""
-    how = f"Left{on}: {WHY_WORDS.get(use.why, use.why)}." if use.how == LEFT else f"The conversation went quiet{on}."
-    return f"{how} Where it stopped: {use.stands}" if use.stands else how
+    if use.how == LEFT:
+        how = f"Left{on}: {WHY_WORDS.get(use.why, use.why)}."
+    else:  # a use the owner's switch ended is nothing the conversation did: only where it stopped is said
+        how = "" if use.how == OFF else f"The conversation went quiet{on}."
+    return " ".join(part for part in (how, f"Where it stopped: {use.stands}" if use.stands else "") if part)
 
 
 def status_line(standing: Standing, today: date, *, waiting_shown: int | None = None) -> str:

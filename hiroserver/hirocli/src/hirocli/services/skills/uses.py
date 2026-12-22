@@ -3,6 +3,7 @@ conversation's own rows, by the rules of ``loaded.py``.
 
 - :func:`in_use`: the uses of a chat whose conversation is still going on;
 - :func:`settle`: the others go quiet, ended by code at the start of the next reply or wake, before anything is shown;
+- :func:`stop_switched_off`: a skill switched off while in use stops at once, in every chat;
 - :func:`keep_start`: a conversation Hiro started was sent: the skill it follows is in use from its message on, and
   what it asks waits for an answer;
 - :func:`keep_missed_starts`: the same, at start-up, for a message sent just before a stop that cut its record off.
@@ -12,6 +13,7 @@ Blocking: call these off the loop.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -20,12 +22,12 @@ from typing import Any
 
 from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
-from hiro_commons.timestamps import parse_iso8601_utc
+from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
 from ...domain import skill_uses
 from ...domain.said import SAID_KEY, STARTED, in_history
 from ...domain.skill_records import ABOUT_YOU
-from ...domain.skill_uses import Quiet, SkillUse
+from ...domain.skill_uses import OFF, Over, SkillUse
 from . import registry
 from .loaded import conversation_starts, start_stamp
 
@@ -33,7 +35,7 @@ log = Logger.get("SKILLS")
 
 
 def split(uses: Sequence[SkillUse], rows: Sequence[dict[str, Any]], now: datetime,
-          quiet: timedelta) -> tuple[list[SkillUse], list[Quiet]]:
+          quiet: timedelta) -> tuple[list[SkillUse], list[Over]]:
     """A chat's open ``uses`` as they stand at ``now``, from its ``rows`` (oldest first, reaching back to the first
     use's message): those whose conversation goes on, and those whose conversation went quiet, each with its last
     message. Pure."""
@@ -42,18 +44,18 @@ def split(uses: Sequence[SkillUse], rows: Sequence[dict[str, Any]], now: datetim
     starts = conversation_starts(rows, now, quiet)
     where = {str(r.get("external_id") or ""): at for at, r in enumerate(rows)}
     on: list[SkillUse] = []
-    gone: list[Quiet] = []
+    gone: list[Over] = []
     for use in uses:
         at = where.get(use.read_at)
         if at is not None and at >= starts[-1]:
             on.append(use)
             continue
         if at is None:  # its message is gone, or isn't one Hiro's history holds
-            gone.append(Quiet(use, use.began, use.read_at))
+            gone.append(Over(use, use.began, use.read_at))
             continue
         # The last message of the conversation it was read in: the row before the next one starts
         last = rows[next(s for s in starts if s > at) - 1]
-        gone.append(Quiet(use, str(last.get("created_at") or "") or use.began, str(last.get("external_id") or "")))
+        gone.append(Over(use, str(last.get("created_at") or "") or use.began, str(last.get("external_id") or "")))
     return on, gone
 
 
@@ -66,16 +68,47 @@ def in_use(workspace_path: Path, channel_id: int, character_id: str, rows: Seque
 
 def settle(workspace_path: Path, channel_id: int, rows: Sequence[dict[str, Any]], now: datetime,
            quiet: timedelta) -> None:
-    """End the uses of a chat whose conversation went quiet. Never raises: a use that couldn't be ended isn't shown
-    all the same (:func:`in_use`), and the next turn ends it."""
+    """End the uses of a chat that are over: their conversation went quiet, or it goes on and their skill is switched
+    off, at its last message. Never raises: a use that couldn't be ended isn't shown all the same (:func:`in_use`, the
+    skills Hiro has), and the next turn ends it."""
     try:
-        _on, gone = split(skill_uses.open_in(workspace_path, channel_id), rows, now, quiet)
-        if skill_uses.end_quiet(workspace_path, gone):
-            log.info(f"Skills: {len(gone)} skill(s) no longer in use — their conversation went quiet",
-                     skills=[q.use.skill for q in gone], chat_channel_id=channel_id)
+        on, gone = split(skill_uses.open_in(workspace_path, channel_id), rows, now, quiet)
+        switched_off = registry.switched_off(workspace_path) if on else set()
+        last = str(rows[-1].get("external_id") or "") if rows else ""
+        stopped = [Over(use, utc_iso(now), last, OFF) for use in on if use.skill in switched_off]
+        if not skill_uses.end(workspace_path, [*gone, *stopped]):
+            return
+        for over, why in ((gone, "their conversation went quiet"), (stopped, "switched off")):
+            if over:
+                log.info(f"Skills: {len(over)} skill(s) no longer in use — {why}",
+                         skills=[o.use.skill for o in over], chat_channel_id=channel_id)
     except Exception:
-        log.error("❌ Skills: the skills of a conversation that went quiet couldn't be ended — the next turn ends them",
+        log.error("❌ Skills: the skills no longer in use in a conversation couldn't be ended — the next turn ends them",
                   chat_channel_id=channel_id, exc_info=True)
+
+
+def stop_switched_off(workspace_path: Path) -> None:
+    """Stop every use of a skill that is switched off, in every chat. Never raises (:func:`settle`)."""
+    from ...runtime.agent_graph.chat_history import read_rows
+    from ...runtime.preferences_runtime import preferences_runtime_for
+    from ..memory.windowed_ingest import ordered_turns
+
+    try:
+        off = registry.switched_off(workspace_path)
+        chats = skill_uses.chats_using(workspace_path, off) if off else []
+        gap = preferences_runtime_for(workspace_path).current.memory.extraction.session_gap_minutes
+        for channel_id in chats:
+            settle(workspace_path, channel_id, ordered_turns(read_rows(workspace_path, channel_id, "")), utc_now(),
+                   timedelta(minutes=int(gap)))
+    except Exception:
+        log.error("❌ Skills: the uses of a skill switched off couldn't be stopped — each chat's next turn stops them",
+                  exc_info=True)
+
+
+async def switched(workspace_path: Path, _changes: dict[str, Any]) -> None:
+    """The owner switched a skill off or on (the preference reactor), or the core starts and it may have happened
+    while it was down."""
+    await asyncio.to_thread(stop_switched_off, workspace_path)
 
 
 def _message(workspace_path: Path, message_id: str) -> dict[str, Any] | None:
@@ -143,4 +176,4 @@ def keep_missed_starts(workspace_path: Path, quiet: timedelta) -> None:
                       msg_id=str(message_id), exc_info=True)
 
 
-__all__ = ["in_use", "keep_missed_starts", "keep_start", "settle", "split"]
+__all__ = ["in_use", "keep_missed_starts", "keep_start", "settle", "split", "stop_switched_off", "switched"]

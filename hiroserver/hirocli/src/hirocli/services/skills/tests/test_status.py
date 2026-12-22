@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from hirocli.domain.person_memory import Fact, Group
 from hirocli.domain.skill_records import Entry
-from hirocli.domain.skill_uses import LEFT, LOST_INTEREST, QUIET, SkillUse
+from hirocli.domain.skill_uses import LEFT, LOST_INTEREST, OFF, QUIET, SkillUse
 from hirocli.services.skills.loaded import last_used_words
 from hirocli.services.skills.status import Standing, status_line
 
@@ -57,6 +57,10 @@ def test_it_ends_with_how_the_last_use_ended_and_where_it_stopped() -> None:
         " Left Dec 3: they lost interest. Where it stopped: Asked about his work, his weekends are left")
     quiet = _use(NOON, ended=NOON, how=QUIET)
     assert status_line(Standing(ended=quiet), TODAY).endswith(" The conversation went quiet Dec 3.")
+    # Ended by the owner's switch: only where it stopped is said, once the skill is on again
+    off = _use(NOON, ended=NOON, how=OFF, stands="Asked about his work")
+    assert status_line(Standing(ended=off), TODAY).endswith(" yet. Where it stopped: Asked about his work")
+    assert status_line(Standing(ended=_use(NOON, ended=NOON, how=OFF)), TODAY).endswith(" yet.")
 
 
 def test_a_question_whose_time_cant_be_read_is_listed_without_its_day() -> None:

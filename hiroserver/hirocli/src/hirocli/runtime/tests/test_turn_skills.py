@@ -283,9 +283,11 @@ def test_a_skill_switched_off_is_out_of_sight_until_it_is_on_again(house: Path) 
     assert history == "hello\nSo, what do you do?"
     assert _hiro_calls(house, {"skill": "About you"}) == ['There is no skill named "About you".']
 
+    # On again, it is there to take up, with what it had; the use the switch stopped isn't in use again
     context, history = switched("wind_down")
-    assert "| About you |" in context and "his age" in context and ABOUT_YOU_TEXT in history
+    assert "| About you |" in context and "his age" in context and ABOUT_YOU_TEXT not in history
     assert "wind-down" not in context + history
+    assert [(u.how, u.ended_in) for u in skill_uses.of_person(house, user_id, "hiro")] == [("off", "r-m-1")]
 
 
 def test_the_turns_context_hands_the_conversations_set_to_the_running_turn(house: Path) -> None:

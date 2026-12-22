@@ -1,6 +1,6 @@
 """What Hiro did with its skills, on the messages of a chat as the owner reads it (the harness plan, phase 1): the skills
-taken up and left on Hiro's own message, and a line after the last message of a conversation that went quiet with a
-skill in use. Read from the skills' record (``domain/skill_uses.py``); nothing is kept on a message.
+taken up and left on Hiro's own message, and a line after the last message before a skill in use ended by itself: its
+conversation went quiet, or it was switched off. Read from the skills' record (``domain/skill_uses.py``); nothing is kept on a message.
 
 Blocking: call it off the loop.
 """
@@ -15,7 +15,7 @@ from . import registry
 
 # Where a message of the chat carries its marks, for the page
 MARKS_KEY = "skills"
-TOOK_UP, LEFT, QUIET = "took_up", "left", "quiet"
+TOOK_UP, LEFT, QUIET, OFF = "took_up", "left", "quiet", "off"
 
 
 def with_marks(workspace_path: Path, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -47,7 +47,8 @@ def _marks(uses: list[skill_uses.SkillUse], own: str, answered: str, names: dict
     gone = [u for u in uses if answered and u.how == skill_uses.LEFT and u.ended_in == answered]
     return ([mark(u, LEFT) for u in gone if u not in here] + [mark(u, TOOK_UP) for u in here]
             + [mark(u, LEFT) for u in gone if u in here]
-            + [mark(u, QUIET) for u in uses if u.how == skill_uses.QUIET and u.ended_in == own])
+            + [mark(u, QUIET) for u in uses if u.how == skill_uses.QUIET and u.ended_in == own]
+            + [mark(u, OFF) for u in uses if u.how == skill_uses.OFF and u.ended_in == own])
 
 
 __all__ = ["MARKS_KEY", "with_marks"]

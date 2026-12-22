@@ -24,7 +24,8 @@ Each part of a skill, and when Hiro sees it:
 - its text: once, at the message where Hiro read it, while it is in use (``loaded.py``).
 
 **A skill can be switched off** (``chat.skills_off``, Settings → Agent), for everyone: it is then out of Hiro's sight
-everywhere until it is on again. What is for Hiro reads :func:`for_hiro`; the owner's pages read :func:`load`.
+everywhere until it is on again, and a use going on stops at once (``uses.py``). What is for Hiro reads
+:func:`for_hiro`; the owner's pages read :func:`load`.
 
 Reading the files blocks: call :func:`load` and :func:`for_hiro` off the loop.
 """
@@ -126,11 +127,16 @@ def load(workspace_path: Path) -> list[Skill]:
     return [skills[k] for k in sorted(skills)]
 
 
-def for_hiro(workspace_path: Path) -> list[Skill]:
-    """The skills Hiro has, in id order (blocking): every one but those the owner switched off."""
+def switched_off(workspace_path: Path) -> set[str]:
+    """The ids of the skills the owner switched off (blocking)."""
     from ...runtime.preferences_runtime import preferences_runtime_for
 
-    off = set(preferences_runtime_for(workspace_path).current.chat.skills_off)
+    return set(preferences_runtime_for(workspace_path).current.chat.skills_off)
+
+
+def for_hiro(workspace_path: Path) -> list[Skill]:
+    """The skills Hiro has, in id order (blocking): every one but those the owner switched off."""
+    off = switched_off(workspace_path)
     return [s for s in load(workspace_path) if s.id not in off]
 
 

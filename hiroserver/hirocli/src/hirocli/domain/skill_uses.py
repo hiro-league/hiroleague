@@ -1,15 +1,17 @@
 """Skill uses (the harness plan, phase 1): each stretch of one skill with one person, in data.db's ``skill_uses``.
 
 A use belongs to one conversation. It starts at the message where Hiro read the skill (the person's message, for a
-reply; Hiro's own, for a conversation Hiro started with it) and is in use until it is ended, one of two ways:
+reply; Hiro's own, for a conversation Hiro started with it) and is in use until it is ended, one of three ways:
 
 - **left** (:data:`LEFT`): Hiro left it in a reply, with why (:data:`WHY_WORDS`) and Hiro's own note on where it
   stopped;
 - **quiet** (:data:`QUIET`): its conversation went quiet, or its chat was cleared or deleted. Memory extraction then
-  says in a line where it stopped (:func:`stands_in`), as it does for a use that goes on.
+  says in a line where it stopped (:func:`stands_in`), as it does for a use that goes on;
+- **switched off** (:data:`OFF`): the owner switched the skill off while it was in use. It stops at once, and nothing
+  new is kept of it.
 
 ``ended_in`` is the message it ended at: the person's message whose reply left it, or the last message of the
-conversation that went quiet. At most one use of a skill is open in one conversation with one character. Reading the
+conversation as it ended. At most one use of a skill is open in one conversation with one character. Reading the
 skill again later opens a new use.
 
 Which uses are over is judged by ``services/skills/uses.py``; this module only keeps them. With the questions a skill
@@ -36,7 +38,7 @@ from .data_store import data_db_path, ensure_data_db, writing
 from .said import SAID_KEY, STARTED, in_history
 
 # How a use ended
-LEFT, QUIET = "left", "quiet"
+LEFT, QUIET, OFF = "left", "quiet", "off"
 # Why Hiro left a skill, as ``skill_leave`` takes it, and in words
 LOST_INTEREST, NOTHING_LEFT, TEXT_SAYS_DONE = "lost_interest", "nothing_left", "its_text_says_done"
 WHY_WORDS = {LOST_INTEREST: "they lost interest", NOTHING_LEFT: "it had nothing left to do",
@@ -78,12 +80,14 @@ class Leave:
 
 
 @dataclass(frozen=True)
-class Quiet:
-    """A use whose conversation went quiet: when its last message was, and which message that is."""
+class Over:
+    """A use that code ends: when and at which message, because its conversation went quiet (``how``: :data:`QUIET`) or
+    its skill was switched off (:data:`OFF`)."""
 
     use: SkillUse
     at: str
     message_id: str
+    how: str = QUIET
 
 
 def _from_row(row: sqlite3.Row) -> SkillUse:
@@ -106,6 +110,13 @@ def _read(workspace_path: Path, where: str, values: Sequence[object]) -> list[Sk
         conn.row_factory = sqlite3.Row
         rows = conn.execute(f"SELECT * FROM skill_uses WHERE {where} ORDER BY id", values).fetchall()  # noqa: S608
     return [_from_row(r) for r in rows]
+
+
+def chats_using(workspace_path: Path, skills: Iterable[str]) -> list[int]:
+    """The chats where one of these skills is in use, by its record (blocking)."""
+    among = json.dumps(sorted(skills))
+    return sorted({u.channel_id for u in _read(
+        workspace_path, "ended = '' AND skill IN (SELECT value FROM json_each(?))", (among,))})
 
 
 def open_in(workspace_path: Path, channel_id: int) -> list[SkillUse]:
@@ -188,17 +199,17 @@ def write_reply(workspace_path: Path, *, character_id: str, message_id: str, rea
     return True
 
 
-def _end_quiet_in(conn: sqlite3.Connection, gone: Iterable[Quiet]) -> int:
+def _end_in(conn: sqlite3.Connection, over: Iterable[Over]) -> int:
     return sum(conn.execute("UPDATE skill_uses SET ended = ?, how = ?, ended_in = ? WHERE id = ? AND ended = ''",
-                            (q.at, QUIET, q.message_id, q.use.id)).rowcount for q in gone)
+                            (o.at, o.how, o.message_id, o.use.id)).rowcount for o in over)
 
 
-def end_quiet(workspace_path: Path, gone: Sequence[Quiet]) -> int:
-    """End the uses whose conversation went quiet (blocking); answers how many ended."""
-    if not gone:
+def end(workspace_path: Path, over: Sequence[Over]) -> int:
+    """End the uses that are over (blocking); answers how many ended."""
+    if not over:
         return 0
     with writing(workspace_path) as conn:
-        ended = _end_quiet_in(conn, gone)
+        ended = _end_in(conn, over)
         conn.commit()
     return ended
 
@@ -211,7 +222,7 @@ def end_chat_in(conn: sqlite3.Connection, channel_id: int) -> int:
 
 
 def write_start(workspace_path: Path, *, user_id: int, character_id: str, channel_id: int, message_id: str, at: str,
-                gone: Sequence[Quiet] = (), skill: str = "", asks: str = "", asked_for: str = "") -> bool:
+                gone: Sequence[Over] = (), skill: str = "", asks: str = "", asked_for: str = "") -> bool:
     """A conversation Hiro started was sent (blocking), in one transaction: the uses of the conversation it replaces
     end (``gone``), the ``skill`` it follows is in use from its message on, and the question it ``asks`` waits for an
     answer under the skill ``asked_for``. Each only once, so writing it again changes nothing. A skill already in use
@@ -219,7 +230,7 @@ def write_start(workspace_path: Path, *, user_id: int, character_id: str, channe
     from . import skill_records
 
     with writing(workspace_path) as conn:
-        _end_quiet_in(conn, gone)
+        _end_in(conn, gone)
         opened_one = False
         if skill:
             # A use that covers its time: the skill was in use when it was sent, open still or ended since
@@ -236,10 +247,11 @@ def write_start(workspace_path: Path, *, user_id: int, character_id: str, channe
 
 def stands_in(conn: sqlite3.Connection, user_id: int, character_id: str, use_id: int, where: str) -> str | None:
     """Memory extraction's line on where a use stands, inside its transaction: the use's skill; None when there is no
-    such use of this person's, or Hiro left it (Hiro's own note stays)."""
+    such use of this person's, Hiro left it (Hiro's own note stays), or its skill was switched off (nothing new is
+    kept of it)."""
     row = conn.execute("UPDATE skill_uses SET stands = ? WHERE id = ? AND user_id = ? AND character_id = ? AND "
-                       "how != ? RETURNING skill",
-                       (_stands(where), int(use_id), int(user_id), character_id, LEFT)).fetchone()
+                       "how NOT IN (?, ?) RETURNING skill",
+                       (_stands(where), int(use_id), int(user_id), character_id, LEFT, OFF)).fetchone()
     return str(row[0]) if row is not None else None
 
 
@@ -277,7 +289,7 @@ def uses_from_marks(conn: sqlite3.Connection) -> int:
 
 
 __all__ = [
-    "LEFT", "LOST_INTEREST", "NOTHING_LEFT", "QUIET", "TEXT_SAYS_DONE", "WHY_WORDS", "Leave", "Quiet", "SkillUse",
-    "at_messages", "end_chat_in", "end_quiet", "last_ended", "last_of_each", "of_person", "open_in", "stands_in",
+    "LEFT", "LOST_INTEREST", "NOTHING_LEFT", "OFF", "QUIET", "TEXT_SAYS_DONE", "WHY_WORDS", "Leave", "Over", "SkillUse",
+    "at_messages", "chats_using", "end", "end_chat_in", "last_ended", "last_of_each", "of_person", "open_in", "stands_in",
     "touching", "uses_from_marks", "write_reply", "write_start",
 ]

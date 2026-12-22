@@ -210,19 +210,19 @@ def _summary(done: list[dict[str, str]]) -> str:
 def _skills_did(workspace_path: Path, *, channel_id: int, user_id: int, character_id: str, since: str,
                 until: str) -> tuple[list[registry.Skill], list[skill_records.Entry], list[skill_uses.SkillUse]]:
     """The skills Hiro has, with their questions to the person that wait for an answer and their uses in this chat
-    that touch the exchanges read (blocking)."""
+    that touch the exchanges read, but those a switch ended: nothing new is kept of them (blocking)."""
     skills = registry.for_hiro(workspace_path)
     ids = {s.id for s in skills}
     asks = skill_records.entries(workspace_path, user_id, character_id, open_only=True)
     uses = skill_uses.touching(workspace_path, channel_id, character_id, since, until)
-    return skills, [a for a in asks if a.skill in ids], [u for u in uses if u.skill in ids]
+    return skills, [a for a in asks if a.skill in ids], [u for u in uses if u.skill in ids and u.how != skill_uses.OFF]
 
 
-def _asked_for(skills: list[registry.Skill], named: str) -> str:
-    """The skill a question the run gives is kept for: the one it names, About you for none; "" when About you is
-    switched off. Pure."""
+def _asked_for(skills: list[registry.Skill], off: set[str], named: str) -> str:
+    """The skill a question the run gives is kept for: the one it names, About you for none; "" when that one is
+    switched off, before the run or (``off``) while it asked. Pure."""
     found = registry.find(skills, named) or registry.find(skills, skill_records.ABOUT_YOU)
-    return found.id if found is not None else ""
+    return found.id if found is not None and found.id not in off else ""
 
 
 class MemoryExtractions:
@@ -319,12 +319,13 @@ class MemoryExtractions:
                             "tries — nothing kept from them", channel=channel_id, exchanges=count)
                 await self._record(now, channel, user_id, person, started, calls, "passed over", said, [])
             else:
+                off = await asyncio.to_thread(registry.switched_off, path)
                 done = await asyncio.to_thread(
                     person_memory.apply, path, user_id, channel.character_id, edits,
                     day=_house_day(said[-1].at), since=_house_day(said[0].at), today=today,
                     size=int(prefs.person.short_term_size),
                     most_new=int(prefs.person.new_items_per_run), bookmark=bookmark,
-                    skill_named=partial(_asked_for, skills), asked_at=utc_iso(said[-1].at))
+                    skill_named=partial(_asked_for, skills, off), asked_at=utc_iso(said[-1].at))
                 summary = _summary(done)
                 story.retitle(f"{person}: {summary}")
                 log.info(f"✅ Memory extraction: {read_words} read for {person}: {summary}",

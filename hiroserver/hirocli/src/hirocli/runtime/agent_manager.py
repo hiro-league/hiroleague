@@ -1304,21 +1304,24 @@ class AgentManager:
 
     async def _keep_skills(self, message_id: str, character_id: str, skills: Any) -> None:
         """A reply reached its person: the skills it read are in use from their message on, and those it left are
-        over, written together in the skills' record (the harness plan, phase 1). Never raises: a record that couldn't
-        be kept leaves the skills as they were before the reply."""
+        over, written together in the skills' record (the harness plan, phase 1). One switched off while Hiro wrote is
+        in no use. Never raises: a record that couldn't be kept leaves the skills as they were before the reply."""
         from ..domain import skill_uses
+        from ..services.skills import registry
 
         if not skills.read and not skills.left:
             return
         try:
+            off = await asyncio.to_thread(registry.switched_off, self._ctx.workspace_path)
+            read = [skill for skill in skills.read if skill not in off]
             kept = await asyncio.to_thread(skill_uses.write_reply, self._ctx.workspace_path, character_id=character_id,
-                                           message_id=message_id, read=list(skills.read), left=dict(skills.left))
+                                           message_id=message_id, read=read, left=dict(skills.left))
         except Exception:
             log.error("❌ The skills a reply read and left couldn't be kept — the next turns have them as before it",
                       msg_id=message_id, read=list(skills.read), left=list(skills.left), exc_info=True)
             return
         if kept:
-            log.info("Skills: a reply's skills are kept", msg_id=message_id, read=list(skills.read),
+            log.info("Skills: a reply's skills are kept", msg_id=message_id, read=read,
                      left={skill: leave.why for skill, leave in skills.left.items()})
         else:
             log.info("Skills: nothing kept of a reply's skills — its conversation was cleared", msg_id=message_id)

@@ -366,6 +366,23 @@ async def test_a_reply_that_went_out_keeps_the_skills_it_read(tmp_path: Path, mo
 
 
 @pytest.mark.asyncio
+async def test_a_skill_switched_off_while_hiro_wrote_is_in_no_use_after_the_reply(tmp_path: Path, monkeypatch) -> None:
+    mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_text("So, what do you do?"))
+    send = subscriber.dispatch
+
+    async def switched_off_then_sent(msg: Any, event_name: str, payload: dict[str, Any]) -> None:
+        if event_name == GRAPH_REPLY_COMPLETED:
+            await asyncio.to_thread(WorkspacePreferencesRuntime(tmp_path).update_many,
+                                    {"chat.skills_off": ["about_you"]})
+        await send(msg, event_name, payload)
+
+    monkeypatch.setattr(subscriber, "dispatch", switched_off_then_sent)
+    await mgr._handle_inner(_inbound(), inbound_pk=None)
+    assert [r["reply_text"] for r in subscriber.payloads(GRAPH_REPLY_COMPLETED)] == ["So, what do you do?"]
+    assert _skills_kept(tmp_path) == []
+
+
+@pytest.mark.asyncio
 async def test_a_turn_cut_off_just_as_its_reply_went_out_keeps_the_skills_it_read(tmp_path: Path, monkeypatch) -> None:
     mgr, subscriber = _reading_a_skill(tmp_path, monkeypatch, ai_text("So, what do you do?"))
     send = subscriber.dispatch

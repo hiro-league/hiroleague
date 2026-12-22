@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { skillMarks, wentQuiet } from './skill-marks';
+import { byHiro, endings, skillMarks } from './skill-marks';
 
 describe('skillMarks', () => {
   it('reads the skills taken up and left, in their order', () => {
@@ -13,14 +13,20 @@ describe('skillMarks', () => {
     ]);
   });
 
-  it('tells the skills that ended with a quiet conversation from the ones Hiro took up or left', () => {
+  it('tells the skills that ended by themselves from the ones Hiro took up or left, with a line for each reason', () => {
     const skills = [
       { skill: 'Media', did: 'took_up' },
       { skill: 'Media', did: 'quiet' },
+      { skill: 'Cooking', did: 'off' },
       { skill: 'About you', did: 'quiet' }
     ];
-    expect(wentQuiet(skillMarks({ metadata: { skills } }))).toEqual(['Media', 'About you']);
-    expect(wentQuiet(skillMarks({}))).toEqual([]);
+    const marks = skillMarks({ metadata: { skills } });
+    expect(endings(marks)).toEqual([
+      'Media, About you ended · the conversation went quiet',
+      'Cooking ended · switched off'
+    ]);
+    expect(byHiro(marks).map((m) => m.did)).toEqual(['took_up']);
+    expect(endings([])).toEqual([]);
   });
 
   it('shows nothing for a message without marks, or with ones it cannot read', () => {

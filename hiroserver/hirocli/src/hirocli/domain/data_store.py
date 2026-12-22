@@ -420,9 +420,9 @@ _DDL = [
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
     "what COLLATE NOCASE) WHERE ended = ''",
     # Each stretch of one skill with one person, in one conversation (``domain/skill_uses.py``): the message where Hiro
-    # read it, since when, where it stands, and how it ended ("" while in use; left by Hiro, or its conversation went
-    # quiet) and on which message. Kept as long as the person's memories (``skill_records.clear``), so a use outlives its
-    # chat: ``channel_id`` names no row by a foreign key.
+    # read it, since when, where it stands, and how it ended ("" while in use; left by Hiro, its conversation went
+    # quiet, or its skill was switched off) and on which message. Kept as long as the person's memories
+    # (``skill_records.clear``), so a use outlives its chat: ``channel_id`` names no row by a foreign key.
     """
     CREATE TABLE IF NOT EXISTS skill_uses (
         id           INTEGER PRIMARY KEY AUTOINCREMENT,

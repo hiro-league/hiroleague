@@ -491,6 +491,37 @@ def test_a_skill_switched_off_is_in_none_of_a_run(ws: Path, model: _FakeModel) -
     assert edit["kind"] == "not_applied" and "switched off" in edit["why"]
 
 
+def test_nothing_new_is_kept_of_a_skill_switched_off_while_the_run_asked(ws: Path, model: _FakeModel,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    me, about = get_default_user_id(ws), skill_records.ABOUT_YOU
+    cid = _two_exchanges(ws)
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[about], left={})
+    [use] = skill_uses.of_person(ws, me, CHARACTER)
+    model.answers.append(Edits(asks=[AskEdit(question="his weekends", ended="waiting")],
+                               stands=[Stands(id=use.id, where="Asked about his work")]))
+    ask = extraction.ask
+
+    async def switched_off_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        SKILLS_OFF.append(about)
+        skill_uses.end(ws, [skill_uses.Over(use, use.began, use.read_at, skill_uses.OFF)])
+        return await ask(*args, **kwargs)
+
+    monkeypatch.setattr(extraction, "ask", switched_off_meanwhile)
+    assert _run(ws, cid) is None
+    assert skill_records.entries(ws, me, CHARACTER) == []
+    assert [u.stands for u in skill_uses.of_person(ws, me, CHARACTER)] == [""]
+
+
+def test_a_use_a_switch_ended_is_in_no_run_once_the_skill_is_on_again(ws: Path, model: _FakeModel) -> None:
+    cid = _two_exchanges(ws)
+    skill_uses.write_reply(ws, character_id=CHARACTER, message_id=f"u{cid}-1", read=[skill_records.ABOUT_YOU], left={})
+    [use] = skill_uses.of_person(ws, get_default_user_id(ws), CHARACTER)
+    skill_uses.end(ws, [skill_uses.Over(use, use.began, use.read_at, skill_uses.OFF)])
+    model.answers.append(Edits())
+    assert _run(ws, cid) is None
+    assert "SKILLS USED" not in model.sent[0]
+
+
 def test_with_no_question_waiting_a_run_is_told_so(ws: Path, model: _FakeModel) -> None:
     cid = _two_exchanges(ws)
     model.answers.append(Edits())

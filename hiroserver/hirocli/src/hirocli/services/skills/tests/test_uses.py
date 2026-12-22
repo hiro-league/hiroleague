@@ -5,12 +5,13 @@ the skills' record, by the rules of ``loaded.py``.
   Hiro starting another one does, when the first was never answered.
 - A use goes on while its conversation does, then goes quiet at that conversation's last message.
 - A conversation Hiro started keeps its skill's use and its question once, however often it is kept.
-- A skill switched off keeps nothing new.
+- A skill switched off keeps nothing new, and a use going on stops at once, in every chat; on again, it isn't in use.
 - A chat's messages say what Hiro took up and left there, and where one went quiet.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,9 +22,11 @@ from hiro_commons.timestamps import utc_iso, utc_now
 
 from hirocli.domain import conversation_channel, skill_records, skill_uses
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
+from hirocli.domain.events import get_domain_event_bus
 from hirocli.domain.message_store import _sync_history, _sync_save
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph.chat_history import read_rows
+from hirocli.runtime.preference_reactor import PreferenceReactor
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.services.skills import marks, registry, uses
 from hirocli.services.skills.loaded import conversation_start, conversation_starts
@@ -218,11 +221,77 @@ def test_a_use_that_cant_be_ended_is_an_error_line_and_isnt_shown_all_the_same(
     def fails(*_args: Any) -> int:
         raise OSError("the disk is full")
 
-    monkeypatch.setattr(skill_uses, "end_quiet", fails)
+    monkeypatch.setattr(skill_uses, "end", fails)
     caplog.set_level(logging.INFO, logger="SKILLS")
     assert _on(ws, chat) == []
     [line] = [r for r in caplog.records if r.levelno >= logging.WARNING and r.name == "SKILLS"]
     assert line.levelno == logging.ERROR and line.exc_info is not None
+
+
+def test_a_skill_switched_off_while_in_use_stops_at_once_in_every_chat_and_is_not_in_use_again_when_back_on(
+        ws: Path, caplog: pytest.LogCaptureFixture) -> None:
+    kitchen, second, old = _chat(ws), _chat(ws, "Second"), _chat(ws, "Old")
+    _turn(ws, kitchen, "m-1", 20, read=("about_you", "media"))
+    _turn(ws, kitchen, "m-2", 10)
+    _turn(ws, second, "m-3", 5, read=("about_you",))
+    _turn(ws, old, "m-4", 900, read=("about_you",))  # over already: its conversation went quiet, not the switch
+    prefs = WorkspacePreferencesRuntime(ws)
+    prefs.update_many({"chat.skills_off": ["about_you"]})
+    caplog.set_level(logging.INFO, logger="SKILLS")
+    uses.stop_switched_off(ws)
+    assert _kept(ws) == [("about_you", "m-1", "off", "r-m-2"), ("media", "m-1", "", ""),
+                         ("about_you", "m-3", "off", "r-m-3"), ("about_you", "m-4", "quiet", "r-m-4")]
+    assert sum("switched off" in r.getMessage() for r in caplog.records if r.name == "SKILLS") == 2
+    assert _marked(ws, kitchen)["r-m-2"] == [("off", "About you", "", "")]
+    prefs.update_many({"chat.skills_off": []})
+    uses.stop_switched_off(ws)
+    assert _on(ws, kitchen) == ["media"]
+    _turn(ws, kitchen, "m-5", 1, read=("about_you",))
+    assert _on(ws, kitchen) == ["media", "about_you"]
+
+
+def test_a_skill_switched_off_while_in_use_is_stopped_by_the_next_turn_when_the_switch_couldnt(ws: Path) -> None:
+    chat = _chat(ws)
+    _turn(ws, chat, "m-1", 20, read=("about_you",))
+    WorkspacePreferencesRuntime(ws).update_many({"chat.skills_off": ["about_you"]})
+    assert _on(ws, chat) == [] and _kept(ws) == [("about_you", "m-1", "off", "r-m-1")]
+
+
+def test_uses_a_switch_couldnt_stop_are_an_error_line_and_the_core_goes_on(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def fails(*_args: Any) -> list[int]:
+        raise OSError("the disk is full")
+
+    WorkspacePreferencesRuntime(ws).update_many({"chat.skills_off": ["about_you"]})
+    monkeypatch.setattr(skill_uses, "chats_using", fails)
+    caplog.set_level(logging.INFO, logger="SKILLS")
+    uses.stop_switched_off(ws)
+    [line] = [r for r in caplog.records if r.levelno >= logging.WARNING and r.name == "SKILLS"]
+    assert line.levelno == logging.ERROR and line.exc_info is not None
+
+
+@pytest.mark.asyncio
+async def test_saving_the_switch_stops_the_use(ws: Path) -> None:
+    chat = _chat(ws)
+    _turn(ws, chat, "m-1", 20, read=("about_you",))
+    prefs = WorkspacePreferencesRuntime(ws)  # the file's first save is said too: before anything listens
+    bus = get_domain_event_bus()
+    bus.reset()
+    bus.attach_loop(asyncio.get_running_loop())
+    reactor, done = PreferenceReactor(ws, bus=bus), asyncio.Event()
+
+    async def switched(*args: Any) -> None:
+        await uses.switched(*args)
+        done.set()
+
+    try:
+        reactor.on_change("chat.skills_off", switched, key="skills-switch", debounce_ms=0)
+        await asyncio.to_thread(prefs.update_many, {"chat.skills_off": ["about_you"]})
+        await asyncio.wait_for(done.wait(), 10)
+    finally:
+        reactor.close()
+        bus.reset()
+    assert [how for _, _, how, _ in _kept(ws)] == ["off"]
 
 
 # -- on the chat's messages -----------------------------------------------------------------------------------------------

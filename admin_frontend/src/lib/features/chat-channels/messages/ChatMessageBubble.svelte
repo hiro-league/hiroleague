@@ -12,7 +12,7 @@
   import AgentTokenCounter from '$lib/features/chat-channels/messages/AgentTokenCounter.svelte';
   import AgentToolStack from '$lib/features/chat-channels/messages/AgentToolStack.svelte';
   import SkillMarks from '$lib/features/chat-channels/messages/SkillMarks.svelte';
-  import { skillMarks, wentQuiet } from '$lib/features/chat-channels/messages/skill-marks';
+  import { byHiro, endings, skillMarks } from '$lib/features/chat-channels/messages/skill-marks';
   import FeltLines from '$lib/features/chat-channels/messages/FeltLines.svelte';
   import { feltLines } from '$lib/features/chat-channels/messages/felt-lines';
   import {
@@ -57,11 +57,11 @@
   const textBody = $derived(historyMessageText(message));
   // A message Hiro started on its own (a due reminder, a check-in): a line on top says so and why
   const started = $derived(isUser ? null : startedByHiro(message));
-  // The skills Hiro took up or left while writing it: lines on top, like the one above. The ones still in use when the
-  // conversation went quiet: a line under its last message, whoever wrote it
+  // The skills Hiro took up or left while writing it: lines on top, like the one above. The ones that ended by
+  // themselves after it (the conversation went quiet, or they were switched off): a line under it, whoever wrote it
   const marks = $derived(skillMarks(message));
-  const skills = $derived(marks.filter((m) => m.did !== 'quiet'));
-  const quiet = $derived(wentQuiet(marks));
+  const skills = $derived(byHiro(marks));
+  const ended = $derived(endings(marks));
   const audioItem = $derived(historyMessageFirstAudio(message));
   const agentMeta = $derived(resolveAgentMetadata(message, isUser, inboundAgentMetaByReplyId));
   const showAgentMeta = $derived(shouldShowAgentTelemetry(message, agentMeta, isUser, messages));
@@ -162,6 +162,6 @@
     {/if}
   </div>
 </div>
-{#if quiet.length}
-  <p class="text-center font-sans text-xs text-muted-foreground">{quiet.join(', ')} ended · the conversation went quiet</p>
-{/if}
+{#each ended as line (line)}
+  <p class="text-center font-sans text-xs text-muted-foreground">{line}</p>
+{/each}
