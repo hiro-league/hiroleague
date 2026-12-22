@@ -43,7 +43,7 @@ from hirocli.domain.preferences.resolvers import ResolvedModel
 from hirocli.domain.said import SAID_KEY, STARTED, USE_STARTED
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import now_words
+from hirocli.runtime.agent_graph.context_assembly import instructions_block, now_words
 from hirocli.runtime.agent_graph.nodes import context as context_nodes
 from hirocli.runtime.agent_graph.nodes import initiation as initiation_nodes
 from hirocli.runtime.agent_graph.nodes.initiation import (
@@ -201,13 +201,18 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
     assert sent[0].content == f"You are Hiro.\n\n## Reaching out\n{REACHING_OUT}"
     user = sent[1].content
     # None of the reply's text: no Last User Message, no reply instructions, no clock line, no search blocks
-    reply_instructions = load_preferences(ws).chat.instructions
-    assert "## Manners" in reply_instructions and "## Using what you are given" in reply_instructions
-    for absent in ("Last User Message", "## Replying", "## Manners", "## Using what you are given",
+    chat = load_preferences(ws).chat
+    assert "## Replying" in chat.instructions and "## Using what you are given" in chat.instructions
+    for absent in ("Last User Message", "## Replying", "## Using what you are given",
                    "Now (the house's time)", "## Knowledge", "## Memories"):
         assert absent not in user
+    # Hiro's manners, word for word the text a reply reads (the harness plan, phase 4)
+    manners = chat.manners.strip().replace("{name}", "Misho")
+    assert manners.startswith("## Manners\n\n") and user.count(manners) == 1 and "{manners}" not in user
+    reply = instructions_block(chat.instructions, "Misho", manners=chat.manners)
+    assert reply is not None and reply.body.count(manners) == 1
     # Its sections in the approved order
-    assert _in_order(user, "## Objective", "## Initiation", "## Topic selection", "## The message", "## Answer",
+    assert _in_order(user, "## Objective", "## Initiation", "## Manners", "## Topic selection", "## The message", "## Answer",
                      "## Conversation status", "## Conversation history")
     # The answer's form, built from the model with the person's name: the eight fields, in order
     assert _in_order(user, "Answer with this form only:\n\n{", '"speak":', '"message":', '"intent":', '"asks":', '"skill":',

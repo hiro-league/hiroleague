@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from .defaults import DEFAULT_CHAT_INSTRUCTIONS, pref_field
+from .defaults import DEFAULT_CHAT_INSTRUCTIONS, DEFAULT_MANNERS_PROMPT, pref_field
 
 # Conversation-history window kept per turn (short-term context for trim_history), counted in the
 # person's messages and Hiro's replies only: tool calls and results don't count. Lives under
@@ -25,6 +25,9 @@ class ChatPreferences(BaseModel):
     # General answering instructions (Markdown), injected into the current user turn. Editable in
     # the Admin → Preferences → Agent tab. Broader than knowledge — may carry any answering guidance.
     instructions: str = Field(default=DEFAULT_CHAT_INSTRUCTIONS, title="Chat instructions")
+    # Hiro's manners (Markdown), the same words in a reply and in a conversation Hiro starts: each prompt holds a place
+    # for them (``{manners}``), and one saved without it gets them at its end (``context_assembly.with_manners``).
+    manners: str = Field(default=DEFAULT_MANNERS_PROMPT, title="Manners")
     # Conversation-history window kept per turn by trim_history (short-term context). Feeds the chat
     # answer + memory/knowledge retrieval — a chat-answering concern, not a long-term memory one.
     max_messages: int = Field(

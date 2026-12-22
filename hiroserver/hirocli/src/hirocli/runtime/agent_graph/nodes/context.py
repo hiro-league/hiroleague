@@ -242,7 +242,7 @@ class ContextNodes(NodeGroup):
             block
             for block in (
                 instructions_block(self.prefs.chat_instructions(), name, now_line(now, person.last_talked),
-                                   skills.loaded_names),
+                                   skills.loaded_names, manners=self.prefs.manners()),
                 tools_block(list(state.get("tool_lines") or [])),
                 # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
                 output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),

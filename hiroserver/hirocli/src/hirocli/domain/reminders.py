@@ -392,6 +392,20 @@ def stamp(moment: datetime) -> str:
     return wake_ups.stamp(moment)
 
 
+def sending_id(prefix: str, ids: list[int], at: str) -> str:
+    """One sending id for a message about reminders: one reminder's (``reminder:12:<moment>``), or several at one
+    moment's (``reminder:12+15:<moment>``), so the same group sent again after a stop is the same message."""
+    return f"{prefix}:{'+'.join(str(i) for i in sorted(ids))}:{at}"
+
+
+def is_sending_of(sent: str, reminder_id: int, at: str) -> bool:
+    """Whether a message's sending id (:func:`sending_id`) is a reminder's own at its moment ``at``, alone or with
+    others."""
+    _, _, rest = sent.partition(":")
+    ids, _, moment = rest.partition(":")
+    return moment == at and str(reminder_id) in ids.split("+")
+
+
 class Moment(BaseModel):
     """One moment a reminder is brought up at: ``at`` (UTC), and how many minutes before its time (0 = its time)."""
 

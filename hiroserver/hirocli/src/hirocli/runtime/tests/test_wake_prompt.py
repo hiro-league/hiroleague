@@ -57,6 +57,14 @@ def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
     assert instruction("Write to {name}.", "", form).startswith("Write to the person.\n\n{\n")
 
 
+def test_the_instruction_holds_hiros_manners_in_their_place_or_before_the_form_it_lacks() -> None:
+    manners = "## Manners\n\n- A worry of {name}'s comes first.\n"
+    assert instruction("Pick well.\n\n{manners}\n\n## Answer\n\n{answer_form}", "Sherif", "{}", manners=manners) == (
+        "Pick well.\n\n## Manners\n\n- A worry of Sherif's comes first.\n\n## Answer\n\n{}")
+    assert instruction("Pick well.", "Sherif", "{}", manners=manners) == (
+        "Pick well.\n\n## Manners\n\n- A worry of Sherif's comes first.\n\n{}")
+
+
 def test_the_answers_form_is_the_eight_fields_with_their_types_and_descriptions() -> None:
     # The character's feelings off: the wake's own form, with no feeling in it or in speak's line
     assert decision_form(False).splitlines() == [
@@ -132,9 +140,9 @@ def test_an_events_note_says_that_it_weighs_heavily_and_that_its_outcome_isnt_kn
     """The marks a reply's line had, as a column (Mind B, phase 16): one, the other, both joined by a comma, or an
     empty cell. A wake's table and a reply's are the same one."""
     results = Item(id=1, kind="coming", what="Blood test results", weight="major", own_date="2026-12-20")
-    dinner = Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-17",
+    dinner = Item(id=2, kind="coming", what="Dinner at Sara's parents", own_date="2026-12-17",
                   state=OUTCOME_NOT_KNOWN)
-    surgery = Item(id=3, kind="happened", what="His father's surgery", weight="major", own_date="2026-12-17",
+    surgery = Item(id=3, kind="coming", what="His father's surgery", weight="major", own_date="2026-12-17",
                    state=OUTCOME_NOT_KNOWN)
     cold = Item(id=4, kind="going_on", what="A cold", weight="minor")
     section = recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY)

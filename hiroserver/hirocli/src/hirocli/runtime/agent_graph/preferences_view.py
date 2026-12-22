@@ -48,6 +48,10 @@ class PreferencesView:
     def chat_instructions(self) -> str:
         return str(getattr(getattr(self.current, "chat", None), "instructions", "") or "")
 
+    def manners(self) -> str:
+        """Hiro's manners: the one text a reply and a wake both read."""
+        return str(getattr(getattr(self.current, "chat", None), "manners", "") or "")
+
     def quiet_gap(self):
         """The silence after which a conversation has gone quiet (memory's new-session gap,
         ``memory.extraction.session_gap_minutes``): the skills in use in a conversation end with it (Mind B)."""

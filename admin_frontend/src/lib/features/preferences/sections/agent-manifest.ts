@@ -62,7 +62,7 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           kind: 'grid',
           fields: [{ kind: 'number', path: 'chat.trying_hours' }]
         },
-        // Toggles stacked in the left column so chat instructions fills the right column.
+        // Toggles stacked in the left column so the prompts fill the right column.
         {
           kind: 'grid',
           fields: [
@@ -73,11 +73,23 @@ export const AGENT_MANIFEST: PrefTabManifest = {
               ]
             },
             {
-              kind: 'prompt',
-              path: 'chat.instructions',
-              hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
-              ariaLabel: 'Chat answering instructions (markdown)',
-              editorLabel: 'Instructions markdown editor'
+              kind: 'column',
+              fields: [
+                {
+                  kind: 'prompt',
+                  path: 'chat.instructions',
+                  hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
+                  ariaLabel: 'Chat answering instructions (markdown)',
+                  editorLabel: 'Instructions markdown editor'
+                },
+                // Hiro's manners: one text, read by a reply and by a conversation Hiro starts
+                {
+                  kind: 'prompt',
+                  path: 'chat.manners',
+                  ariaLabel: 'Manners (markdown)',
+                  editorLabel: 'Manners markdown editor'
+                }
+              ]
             }
           ]
         }

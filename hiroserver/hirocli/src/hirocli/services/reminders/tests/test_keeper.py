@@ -2,6 +2,8 @@
 
 - Each person's next-look wake-up follows their reminders, written with every change: the earliest next look of their
   open reminders Hiro follows up, gone when they have none.
+- A next look is given what the person and Hiro said since the oldest of its reminders last reached the person, once for
+  them all; one line says that none has reached them, or that nothing was said since.
 - A next look reads only the reminders whose look has arrived, in one call of the reminder agent, and keeps what it
   decided for each of its four outcomes: nothing yet, a check-in planned, the reminder rewritten, closed.
 - A reminder's fields follow a change the reminder agent reads (the exam turns into "how did it go?"), with no
@@ -29,8 +31,11 @@ from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
 from hirocli.domain import reminders as store
 from hirocli.domain import wake_ups
+from hirocli.domain.conversation_channel import person_conversation
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
+from hirocli.domain.message_store import _sync_save
 from hirocli.domain.reminders import KEEPER, ReminderFields, look_purpose, next_moment
+from hirocli.domain.said import CHECK_IN, MISSED_NOTICE, REMINDER, REPLY, SAID_KEY, Kind
 from hirocli.services.reminders import agent
 from hirocli.services.reminders.agent import LookAnswer, LookItem
 from hirocli.services.reminders.keeper import ReminderKeeper
@@ -133,6 +138,99 @@ def test_a_look_reads_only_the_reminders_whose_look_has_arrived(ws: Path, model:
     after = store.get(ws, due.id)
     assert after is not None and parse_iso8601_utc(after.next_look) == following.replace(second=0, microsecond=0)
     assert [r.what for r in store.records(ws, due.id)] == ["added"]  # nothing yet: nothing recorded
+
+
+# -- what was said since the reminders reached the person ----------------------------------------------------------------
+
+
+def _message(ws: Path, external_id: str, words: str, at: datetime, kind: Kind | None = None, **marks: Any) -> None:
+    """A message kept in the owner's conversation: theirs, or Hiro's of a ``kind``."""
+    user = get_default_user_id(ws)
+    _sync_save(ws, external_id=external_id, channel_id=int(person_conversation(ws, user).id), user_id=user,
+               sender_type="agent" if kind else "user", sender_id="hiro" if kind else "owner", content_type="text",
+               body=words, metadata={**({SAID_KEY: {"kind": kind.name}} if kind else {}), **marks}, created_at=utc_iso(at))
+
+
+def _reached(ws: Path, reminders: list[store.Reminder], at: datetime, monkeypatch: pytest.MonkeyPatch,
+             kind: Kind = REMINDER, recorded: timedelta = timedelta(seconds=9)) -> None:
+    """One message brought ``reminders`` up at ``at``: kept in the conversation, then recorded once the send answered."""
+    moment = at.replace(microsecond=0)
+    _message(ws, store.sending_id(kind.name, [r.id for r in reminders], store.stamp(moment)), "Don't forget!", at, kind)
+    with monkeypatch.context() as clock:
+        clock.setattr(store, "utc_now", lambda: at + recorded)
+        for r in reminders:
+            store.record_sending(ws, r.id, "sent", moment)
+
+
+def _told(ws: Path, model: _FakeModel) -> str:
+    """What the agent was told of the conversation at a look: all that follows the reminders."""
+    model.answers.append(LookAnswer(reminders=[]))
+    _look(ws)
+    return str(model.sent[-1][1].content).split("}\n\n")[-1]
+
+
+def _words(at: datetime) -> str:
+    return at.astimezone().strftime("%A %Y-%m-%d %H:%M")
+
+
+def test_a_look_is_given_once_what_both_said_since_the_oldest_reminder_reached_the_person(
+    ws: Path, model: _FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plumber, bill, idea = _due(ws, "Plumber"), _due(ws, "Bill"), _due(ws, "Idea")
+    oldest = utc_now() - timedelta(hours=30)
+    _message(ws, "m-0", "Good morning", oldest - timedelta(hours=1))
+    _reached(ws, [plumber], oldest, monkeypatch)
+    # Written while the send was still answering: kept before the record of it, and said since all the same
+    _message(ws, "m-1", "I'm on it,\ncalling him now", oldest + timedelta(seconds=4))
+    _message(ws, "r-1", "Great", oldest + timedelta(seconds=20), REPLY, in_reply_to="m-1")
+    _reached(ws, [bill], oldest + timedelta(hours=20), monkeypatch)
+    _message(ws, "n-1", "I was off for a while", oldest + timedelta(hours=21), MISSED_NOTICE)
+    _message(ws, "m-2", "", oldest + timedelta(hours=22), pictures=["A paid electricity bill"])
+    said = _told(ws, model)
+    assert said.splitlines() == [
+        f"What was said since {_words(oldest)}, when the oldest of these reminders reached the owner:",
+        f"[{_words(oldest + timedelta(seconds=4))}] the owner: I'm on it, calling him now",
+        f"[{_words(oldest + timedelta(seconds=20))}] Hiro: Great",
+        f"[{_words(oldest + timedelta(hours=20))}] Hiro: Don't forget!",
+        f"[{_words(oldest + timedelta(hours=22))}] the owner: [A picture: A paid electricity bill]",
+    ]
+    assert str(model.sent[0][1].content).count("What was said since") == 1
+    assert f'"id": {idea.id}' in model.sent[0][1].content  # one that never reached them is read with the others
+
+
+def test_a_look_starts_from_the_last_time_each_reminder_reached_the_person(
+    ws: Path, model: _FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pills, water = _due(ws, "Pills"), _due(ws, "Water")
+    now = utc_now()
+    _reached(ws, [pills, water], now - timedelta(days=3), monkeypatch)
+    _message(ws, "m-1", "Took them", now - timedelta(days=2, hours=23))
+    _reached(ws, [water, pills], now - timedelta(days=1), monkeypatch, kind=CHECK_IN)  # one message for the two
+    _message(ws, "m-2", "Not yet", now - timedelta(hours=20))
+    assert _told(ws, model).splitlines() == [
+        f"What was said since {_words(now - timedelta(days=1))}, when the oldest of these reminders reached the owner:",
+        f"[{_words(now - timedelta(hours=20))}] the owner: Not yet"]
+
+
+def test_a_look_says_when_nothing_was_said_since(ws: Path, model: _FakeModel, monkeypatch: pytest.MonkeyPatch) -> None:
+    exam = _due(ws, "Exam")
+    _message(ws, "m-0", "Good morning", utc_now() - timedelta(hours=9))
+    _reached(ws, [exam], utc_now() - timedelta(hours=8), monkeypatch)
+    assert _told(ws, model) == "Nothing has been said since these reminders reached the owner."
+
+
+def test_a_look_says_when_none_of_its_reminders_has_reached_the_person(ws: Path, model: _FakeModel) -> None:
+    exam = _due(ws, "Exam")
+    _message(ws, "m-0", "Good morning", utc_now() - timedelta(minutes=9))
+    store.record_sending(ws, exam.id, "held", utc_now())  # held at the gate: they never saw it
+    assert _told(ws, model) == "None of these reminders has reached the owner yet."
+
+
+def test_a_reminder_whose_message_is_gone_counts_from_its_record(ws: Path, model: _FakeModel) -> None:
+    exam = _due(ws, "Exam")
+    store.record_sending(ws, exam.id, "sent", utc_now() - timedelta(hours=1))
+    _message(ws, "m-1", "It went well", utc_now() + timedelta(seconds=2))
+    assert _told(ws, model).splitlines()[-1].endswith("] the owner: It went well")
 
 
 def test_a_look_with_nothing_due_calls_no_ai(ws: Path, model: _FakeModel) -> None:

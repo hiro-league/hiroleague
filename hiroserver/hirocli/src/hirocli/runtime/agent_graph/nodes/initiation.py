@@ -6,8 +6,8 @@ a good moment to start a conversation. It has its own prompt (``wake_prompt.py``
 and one user message, then its own tool rounds; none of a reply's text reaches it.
 
 - ``wake_in`` — the way in. It reads the conversation once for what only a wake is shown and hands the user
-  message's own sections to the context: the instruction (``initiation.prompt``, with the person's name and the
-  answer's form), the conversation's status (now, the last message, the house's limits with today's counts, Hiro's
+  message's own sections to the context: the instruction (``initiation.prompt``, with Hiro's manners, the
+  person's name and the answer's form), the conversation's status (now, the last message, the house's limits with today's counts, Hiro's
   last starts) and its history as a transcript with times. The context step adds what Hiro knows about the person,
   their recent events and the skills (``nodes/context.py``), and sends it all as the turn's one user message.
 - ``decide`` — the ending. The model's last words are read as a :class:`Decision`: speak, with the one message,
@@ -215,7 +215,8 @@ class InitiationNodes(NodeGroup):
             quiet=self.prefs.quiet_gap() if registry.on(prefs) else None,
             live=frozenset(state.get("live_tools") or []), skills_off=prefs.chat.skills_off)
         setting = str(getattr(getattr(prefs, "initiation", None), "prompt", "") or "")
-        opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))))
+        opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))),
+                                          manners=self.prefs.manners())
         blocks = [b for b in (
             wake_prompt.block("instruction", opening),
             wake_prompt.block("status", wake_prompt.status_section(name, now=now, last=read.last, limits=read.limits,

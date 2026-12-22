@@ -70,6 +70,7 @@ function makeDraft(): WorkspacePreferences {
     graph: { ...DEFAULT_GRAPH },
     chat: {
       instructions: '',
+      manners: '',
       max_messages: 6,
       cite_sources: false,
       tools_enabled: true,

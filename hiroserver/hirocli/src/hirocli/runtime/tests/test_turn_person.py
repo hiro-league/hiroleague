@@ -33,7 +33,13 @@ from hirocli.domain.people import add_person
 from hirocli.domain.person_memory import Edits, Fact, FactEdit, Item, ItemEdit
 from hirocli.runtime.agent_graph import ChatAgentGraph
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import fact_line, item_line, now_line, with_clock
+from hirocli.runtime.agent_graph.context_assembly import (
+    fact_line,
+    item_line,
+    now_line,
+    with_clock,
+    with_manners,
+)
 from hirocli.runtime.agent_graph.nodes import context as context_node
 from hirocli.runtime.agent_graph.nodes.call_model_support import enrich_last_human
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes, last_talked
@@ -148,15 +154,23 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
-        "- **A question or an offer Michel didn't answer is dropped:** when Michel's message leaves all or part of "
-        "what you asked or offered unanswered, don't ask or offer that again. Wait until Michel brings it up.\n"
+        "- **A question or an offer Michel didn't answer is dropped:** Michel wrote about something else, or didn't "
+        "write back. Go on with what Michel says or with something new, and don't ask or offer it again, in other words "
+        "either. What Michel was deciding or about to do is another matter: ask how it turned out.\n"
+        "- **A joke, a plan or a remark comes from you once:** one that keeps coming back wears thin. The conversation "
+        "shows what you said, and \"You spoke of it\" shows the days you took a thing up. Take it up again when Michel "
+        "does, or once its day has come: that day, or after it to hear how it went.\n"
+        "- **What Michel doesn't feel like doing is Michel's to speak of:** a grumble is over once it is said, and a "
+        "question about it only brings the chore back.\n"
+        "- **Michel runs Michel's own day:** when to sleep, to rest or to end a talk is Michel's to say. The hour, and "
+        "what you know of Michel's routine, are for understanding Michel.\n"
         "- **A worry comes first:** when Michel is worried or having a hard day, stay with that. Unrelated questions "
         "and jokes wait.\n"
         "- **What each person tells you stays with that person:** you talk with the others in Michel's house too, "
         "each in a conversation of their own. When Michel asks what one of them told you, say that it is theirs to "
         "tell, the way you keep what Michel tells you.\n\n## Using what you are given\n\n"
     ) in shown
-    assert "{name}" not in shown
+    assert "{name}" not in shown and "{manners}" not in shown
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
             "`skill_read` before you use it: it stays with you until you leave it with `skill_leave`. A skill you left "
             "says in its status where it stopped.\n\n"
@@ -264,10 +278,33 @@ def test_an_owners_instructions_with_no_replying_section_still_get_the_time() ->
 def test_a_reply_on_an_owners_own_instructions_reads_the_time_at_their_end(house: Path) -> None:
     user_id, conversation_id = _person(house, "Michel")
     prefs = WorkspacePreferencesRuntime(house)
-    prefs.change(lambda p: setattr(p.chat, "instructions", "Be brief with {name}."))
+    prefs.change(lambda p: (setattr(p.chat, "instructions", "Be brief with {name}."),
+                            setattr(p.chat, "manners", "Be polite to {name}.")))
     shown = _shown(house, user_id, conversation_id, prefs=prefs)
-    assert shown.startswith("Be brief with Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+    # It holds no place for the manners: they come at its end, then the time
+    assert shown.startswith("Be brief with Michel.\n\nBe polite to Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
                             "## Last User Message")
+
+
+def test_the_manners_take_the_place_a_prompt_holds_for_them_or_its_end() -> None:
+    prompt = "## Replying\n\n- one\n\n{manners}\n\n## Using\n\n- two"
+    assert with_manners(prompt, "## Manners\n\n- kind\n") == (
+        "## Replying\n\n- one\n\n## Manners\n\n- kind\n\n## Using\n\n- two")
+    # An owner's own text saved without the place keeps its words
+    assert with_manners("Be brief.\n", "- kind") == "Be brief.\n\n- kind"
+    # Manners the owner cleared: the place goes, and leaves no gap
+    assert with_manners(prompt, " ") == "## Replying\n\n- one\n\n## Using\n\n- two"
+    assert with_manners("Be brief.", "") == "Be brief." and with_manners("", "- kind") == "- kind"
+
+
+def test_an_event_that_happened_reads_with_no_outcome_to_ask_about(house: Path) -> None:
+    user_id, conversation_id = _person(house, "Michel")
+    _knows(house, user_id, day="2026-12-05", items=[
+        ItemEdit(kind="coming", what="The job interview", own_date="2026-12-05", matters_until="2026-12-10"),
+        ItemEdit(kind="happened", what="Dinner at Sara's parents", own_date="2026-12-04")])
+    shown = _shown(house, user_id, conversation_id)
+    assert "| The job interview | coming | Saturday, December 5 (yesterday) | outcome not known |" in shown
+    assert "| Dinner at Sara's parents | happened | Friday, December 4 (2 days ago) |  |" in shown
 
 
 # -- a turn's record: each thing on one line (pure) --------------------------------------------------------------------
@@ -277,7 +314,7 @@ def test_the_records_lines() -> None:
     today = date(2026, 12, 30)
     items = [
         Item(id=1, kind="coming", what="The trip to Paris", own_date="2027-01-02", matters_until="2027-01-10"),
-        Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-29",
+        Item(id=2, kind="coming", what="Dinner at Sara's parents", own_date="2026-12-29",
              matters_until="2027-01-02", state=person_memory.OUTCOME_NOT_KNOWN),
         Item(id=3, kind="coming", what="The dentist", weight="minor", own_date="2026-12-30",
              matters_until="2026-12-31"),
@@ -285,7 +322,7 @@ def test_the_records_lines() -> None:
     ]
     assert [item_line(item, "Michel", today) for item in items] == [
         "- coming · Saturday, January 2, 2027 (in 3 days): The trip to Paris",
-        "- happened · Tuesday, December 29 (yesterday) · outcome not known: Dinner at Sara's parents",
+        "- coming · Tuesday, December 29 (yesterday) · outcome not known: Dinner at Sara's parents",
         "- coming · Wednesday, December 30 (today): The dentist",
         "- coming · Thursday, December 31 (tomorrow): Maro's school play",
     ]
