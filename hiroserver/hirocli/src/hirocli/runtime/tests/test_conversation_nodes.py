@@ -174,6 +174,7 @@ async def test_memory_recall_with_fake_memory(tmp_path: Path, monkeypatch: pytes
         return RetrievalResult(
             accumulator=acc,
             answer_text="draft",
+            note="a note",
             transcript=[{"event": "final", "cumulative_agent_turns": 1}],
         )
 
@@ -189,7 +190,7 @@ async def test_memory_recall_with_fake_memory(tmp_path: Path, monkeypatch: pytes
         lambda _e: None,
     )
     assert len(result.get("retrieved_memories") or []) >= 1
-    assert result.get("memory_draft") == "draft"
+    assert result.get("memory_note") == "a note"
 
 
 @pytest.mark.asyncio

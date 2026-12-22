@@ -13,6 +13,12 @@ from langgraph.graph.message import add_messages
 from hiro_memory.knowledge.models import KnowledgeSource
 
 
+# How a turn's memory search ended when it gave the reply nothing (``GraphState.memory_ended``); "" is a search that
+# gave something, one the message didn't need, or memory switched off.
+MEMORY_NOTHING_USEFUL = "nothing_useful"
+MEMORY_COULD_NOT_RUN = "could_not_run"
+
+
 class AudioItem(TypedDict):
     """Audio content item carried into the STT fan-out branch only."""
 
@@ -169,11 +175,11 @@ class GraphState(TypedDict, total=False):
 
     # --- Retrieval scratch (parallel) ---
     user_text: str | None
+    # What memory_recall hands the reply's "Memories retrieved" section, all three written every turn: the items its
+    # search judged useful, the search's note on them ("" for none), and how it ended when it gives nothing
     retrieved_memories: list[dict[str, Any]]
-    # Draft grounding note from the agentic recall loop (Phase 2). Produced by memory_recall/recall;
-    # consumed by the persona prompt in Phase 4 (a `search_conclusion` block). None when the loop
-    # abstained or found nothing.
-    memory_draft: str | None
+    memory_note: str
+    memory_ended: str
     knowledge_enabled: bool
     knowledge_context: str | None
     knowledge_sources: list[KnowledgeSource]

@@ -189,6 +189,12 @@ def _collapse(text: str, sep: str = " ") -> str:
     return _NEWLINE_RUN.sub(sep, (text or "").strip())
 
 
+def _bullet(item: dict[str, Any]) -> str:
+    """How an item's line opens: `- `, with the item's number when the search shows numbers (`- (12) `)."""
+    number = item.get("number")
+    return f"- ({number}) " if number else "- "
+
+
 def _score_key(item: dict[str, Any]) -> float:
     """Sort key: items are emitted score-descending within each section (None/absent score last)."""
     score = item.get("score")
@@ -212,7 +218,7 @@ def _fact_text_line(item: dict[str, Any]) -> str:
     body = _collapse(str(item.get("fact") or ""))
     meta = f" [{' / '.join(bits)}]" if bits else ""
     stated = str(item.get("stated") or "").strip()
-    return f"- [{stated}] {body}{meta}" if stated else f"- {body}{meta}"
+    return f"{_bullet(item)}[{stated}] {body}{meta}" if stated else f"{_bullet(item)}{body}{meta}"
 
 
 def _entity_text_line(item: dict[str, Any]) -> str:
@@ -221,7 +227,7 @@ def _entity_text_line(item: dict[str, Any]) -> str:
     etype = str(item.get("entity_type") or "").strip()
     head = f"{name} ({etype})" if name and etype else (name or "entity")
     summary = _collapse(str(item.get("summary") or ""), sep="; ")
-    line = f"- {head}: {summary}" if summary else f"- {head}"
+    line = f"{_bullet(item)}{head}: {summary}" if summary else f"{_bullet(item)}{head}"
     score = item.get("score")
     return f"{line} [score {score:.2f}]" if isinstance(score, (int, float)) else line
 
@@ -230,7 +236,7 @@ def _episode_text_line(item: dict[str, Any]) -> str:
     """`- [stated] <text> [score]` — the verbatim turn, collapsed to one line."""
     when = str(item.get("stated") or "").strip()
     body = _collapse(str(item.get("text") or ""))
-    line = f"- [{when}] {body}" if when else f"- {body}"
+    line = f"{_bullet(item)}[{when}] {body}" if when else f"{_bullet(item)}{body}"
     score = item.get("score")
     return f"{line} [score {score:.2f}]" if isinstance(score, (int, float)) else line
 
@@ -310,6 +316,7 @@ class SearchMemoryTool:
         user_id: int,
         character_id: str,
         defer_rerank_ledger: bool = False,
+        show_numbers: bool = False,
     ) -> None:
         self._memory = memory
         self._accumulator = accumulator
@@ -322,6 +329,12 @@ class SearchMemoryTool:
         # loop emits it as an ordered ``memory_recall/rerank`` sub-row instead. Default False keeps
         # eval / knowledge on the live-flush path (unchanged).
         self._defer_rerank_ledger = defer_rerank_ledger
+        # Whether each item carries its number, for an agent that names the useful ones (``pick_useful``)
+        self._show_numbers = show_numbers
+
+    def _shown(self, item: AccumulatedItem) -> dict[str, Any]:
+        row = _serialize_item(item)
+        return {**row, "number": item.number} if self._show_numbers else row
 
     async def _run_one(self, *, sid: int, q: SearchMemoryQuery) -> SearchMemorySubResult:
         """Run one sub-query. Never raises — a failure becomes an ``error`` sub-result so a
@@ -389,7 +402,7 @@ class SearchMemoryTool:
         return SearchMemorySubResult(
             returned=len(hits),
             new=len(added),
-            items=[_serialize_item(item) for item in added],
+            items=[self._shown(item) for item in added],
             rerank=_rerank_block(rerank_sink, hits),
             elapsed_ms=int((time.perf_counter() - t0) * 1000),
             **base,
