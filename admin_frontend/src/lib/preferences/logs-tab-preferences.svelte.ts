@@ -9,8 +9,7 @@
  */
 import { PREF_KEYS, type LogsPrimaryTabPreference } from './keys';
 import { createTabPreferences, type TabPreferences } from './create-tab-preferences.svelte';
-
-const ALLOWED: readonly LogsPrimaryTabPreference[] = ['logs', 'stories', 'runs', 'usage'] as const; // usage: Phase 7b AI usage
+import { tabIds } from '$lib/shell/nav';
 
 export type LogsTabPreferences = TabPreferences<LogsPrimaryTabPreference>;
 
@@ -18,8 +17,7 @@ export function createLogsTabPreferences(): LogsTabPreferences {
   return createTabPreferences<LogsPrimaryTabPreference>({
     storageKey: PREF_KEYS.logsPrimaryActiveTab,
     defaultTab: 'logs',
-    allowed: ALLOWED,
-    omitDefaultFromUrl: true,
+    allowed: tabIds('/logs'),
     // `?story=` belongs to the tab that set it (a story open over Logs or Stories, or Graph runs' "Open its graph run")
     urlParamsToReset: ['story']
   });

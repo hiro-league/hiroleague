@@ -29,11 +29,13 @@ from typing import Any
 
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 from hirocli.admin_svelte.result_payload import api_failure
 from fastapi.responses import JSONResponse, RedirectResponse
+from hiro_channel_sdk.constants import CORE_TITLE
 from hiro_channel_sdk.offers import SETUP_NEEDED
+from hiro_channel_sdk.pictures import picture_path
 from hiro_commons import switchboard
 from hiro_commons.log import Logger
 from pydantic import BaseModel
@@ -50,6 +52,7 @@ from hirocli.domain.admin_sign_in import (
 from hirocli.domain import callers
 from hirocli.domain import home_assistant_sign_in as ha_sign_in
 from hirocli.domain.access import admin_access
+from hirocli.domain.app_pictures import core_picture
 from hirocli.domain.https_certificates import HttpsCertificateError, HttpsCertificates
 from hirocli.domain.people import anyone_signs_in, get_person, get_role, list_roles
 from hirocli.domain.found_keys import FoundKey
@@ -59,12 +62,15 @@ from hirocli.domain.setup_link import state_of as link_state
 from hirocli.services.setup.core_items import Context as SetupContext
 from hirocli.services.setup.providers import check_found
 from hirocli.tools.setup_items import SetupFillTool
+from hirocli.runtime.app_pictures import picture_named
 from hirocli.runtime.preferences_runtime import features_off
 from hirocli.runtime.sign_in_for_extensions import (
     CODES,
     Site,
     app_entry,
+    apps_to_open,
     back_url,
+    extensions_page,
     find_site,
     list_sites,
     local_path,
@@ -555,13 +561,26 @@ async def sign_in_with(method: str, request: Request, next: str = "/") -> Redire
 @auth_router.get("/apps")
 async def apps(request: Request) -> Any:
     """Phase 8: the extensions' sites this person's roles see (the dashboard's Apps card). The app switcher (UI kit)
-    reads the same list, every app's own /api/apps alike: HiroLeague first, the app it is shown in marked ``here``
-    (the Apps card leaves that one out)."""
+    reads the same list, every app's own /api/apps alike: Hiro Core first, the app it is shown in marked ``here``
+    (the Apps card leaves that one out), an app the owner switched off left out."""
     person = await signed_in_person(request)
     if person is None:
         return api_failure("Sign in first.", 401)
     sites = await run_in_threadpool(list_sites, _manager(request), _workspace_path(request))
-    shown = sites_for_roles(sites, person.role_ids)
-    core = {"extension": "hiroleague", "title": "HiroLeague", "icon": "hiroleague", "url": _origin(request),
-            "online": True, "here": True}
-    return {"apps": [core, *({**app_entry(s, over_https(request)), "here": False} for s in shown)]}
+    shown = apps_to_open(sites, person.role_ids)
+    access = await run_in_threadpool(admin_access, _workspace_path(request), person.role_ids)
+    core = {"extension": "hiroleague", "title": CORE_TITLE, "icon": "hiroleague", "url": _origin(request),
+            "online": True, "here": True, "picture": picture_path("hiroleague", core_picture().hash),
+            "extensions_url": extensions_page(_origin(request), access.levels)}
+    return {"apps": [core, *({**app_entry(s, over_https(request)), "here": False,
+                              "picture": picture_path(s.extension, s.picture)} for s in shown)]}
+
+
+@auth_router.get("/apps/{extension}/picture")
+async def app_picture(request: Request, extension: str, v: str = "") -> Any:
+    """An app's own picture, for its tile (``picture`` above; every app answers the same for its own grid). ``v`` is
+    its hash, so a browser keeps it."""
+    picture = await run_in_threadpool(picture_named, _workspace_path(request), extension)
+    if picture is None:
+        return api_failure("That app has no picture.", 404)
+    return Response(picture.data, media_type=picture.type, headers=picture.headers(v))

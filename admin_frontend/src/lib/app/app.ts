@@ -11,8 +11,8 @@ import type { ApiHooks } from '$kit/api/client';
 import Logo from './logo.svelte';
 
 export const APP = {
-  /** The app's name, as people read it. */
-  name: 'HiroLeague',
+  /** The app's name, as people read it. The whole product is HiroLeague; this app of it is Hiro Core. */
+  name: 'Hiro Core',
   /** Its icon: beside the name in the menu. */
   icon: Logo,
   /** What the home page ('/') is called, for the "couldn't open" page's way back. */

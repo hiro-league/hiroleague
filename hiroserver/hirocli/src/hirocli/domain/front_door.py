@@ -13,10 +13,13 @@ https is on, off or absent.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from hiro_channel_sdk.constants import CORE_EXTENSIONS_PATH
 
 from .https_certificates import NamePair
 from .site_names import DEFAULT_DOMAIN, Site, is_address
@@ -72,6 +75,16 @@ _UNKNOWN_PAGE = """<!doctype html>
 </body></html>"""
 
 
+# The page at the name of an app the owner switched off (Caddy answers an empty 502 when nothing listens).
+_OFF_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} is off</title></head>
+<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem">
+<h1 style="font-size: 1.4rem">{title} is off</h1>
+<p>It is switched off in <a href="http://{domain}{page}">Hiro League's Extensions</a>.</p>
+</body></html>"""
+
+
 _HTML = "text/html; charset=utf-8"
 
 
@@ -96,8 +109,20 @@ def _proxy(upstream: str) -> dict[str, Any]:
     return {"handler": "reverse_proxy", "flush_interval": -1, "upstreams": [{"dial": upstream}]}
 
 
-def _site_route(site: Site) -> dict[str, Any]:
-    """One name's route, the same by http and by https: every path, or only the site's own (the rest answers 404)."""
+def _plain(text: str) -> str:
+    """An app's own words inside a page Caddy serves: no HTML, and no ``{...}``, which Caddy fills in itself (an app
+    named ``{env.X}`` would show the front door's environment)."""
+    return html.escape(text).replace("{", "&#123;").replace("}", "&#125;")
+
+
+def _site_route(site: Site, domain: str) -> dict[str, Any]:
+    """One name's route, the same by http and by https: every path, or only the site's own (the rest answers 404); or
+    the page that says its app is switched off."""
+    if site.switched_off:
+        page = _OFF_PAGE.format(title=_plain(site.switched_off), domain=domain, page=CORE_EXTENSIONS_PATH)
+        return {"match": [{"host": [site.name]}], "terminal": True, "handle": [
+            {"handler": "static_response", "status_code": 503, "body": page,
+             "headers": {"Content-Type": [_HTML], "Cache-Control": ["no-store"]}}]}
     inner: list[dict[str, Any]] = [{"handle": [_proxy(site.upstream)]}]
     if site.paths:
         inner = [{"match": [{"path": list(site.paths)}], "handle": inner[0]["handle"], "terminal": True},
@@ -133,13 +158,13 @@ def render(sites: list[Site], admin: AdminAddress, *, http_port: int = 80, bind:
         "http": {
             "listen": [f"{bind}:{http_port}"],
             "automatic_https": {"disable": True},
-            "routes": [*map(_site_route, proxied), _unknown_route(domain)],
+            "routes": [*(_site_route(s, domain) for s in proxied), _unknown_route(domain)],
         },
     }
     apps: dict[str, Any] = {"http": {"servers": servers}}
     if https is not None:
         with_https = set(https_names(sites))
-        routes = ([*(_site_route(s) for s in proxied if s.name in with_https), _unknown_route(domain)] if https.on
+        routes = ([*(_site_route(s, domain) for s in proxied if s.name in with_https), _unknown_route(domain)] if https.on
                   else [_to_http_route(http_port)])
         servers["https"] = {
             "listen": [f"{bind}:{https.port}"],

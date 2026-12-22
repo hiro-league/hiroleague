@@ -1,19 +1,16 @@
 // The Extensions page's installed apps (Installing apps, phase 5): their install facts from the list, what each
-// connected app still needs set, the packages waiting in the Hiro home, start and stop, which upgrade's sheet is open
+// connected app still needs set, the packages waiting in the Hiro home, which upgrade's sheet is open
 // (the sheet runs it: state/app-upgrade.svelte.ts), and the commands to install or remove one (they need an
 // administrator, so the page gives the commands).
 import {
   getPackages,
   getRemoveCommands,
   getSetup,
-  startInstalled,
-  stopInstalled,
   type ExtensionRow,
   type InstallRow,
   type PackageOffer,
   type SetupLeft
 } from '$lib/api/extensions';
-import { KeyedAction } from '$kit/state/keyed-action.svelte';
 import { toClipboard } from '$kit/ui/copy';
 import { Resource } from '$kit/state/resource.svelte';
 import type { Notify } from '$kit/ui/toast.svelte';
@@ -27,8 +24,6 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
   // Asked as the page opens: each connected app answers what it still needs set; read again with Reload
   const setup = new Resource((signal) => getSetup(signal));
   const packages = new Resource((signal) => getPackages(signal));
-  const switching = new KeyedAction();
-
   // The upgrade sheet open: the app, the package, and the version installed before it
   let upgrade = $state<{ row: ExtensionRow; offer: PackageOffer; from: string } | null>(null);
   let command = $state<{ title: string; lines: string[]; note: string } | null>(null);
@@ -40,7 +35,7 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
     installOf,
     line: (row: ExtensionRow): { tone: StatusTone; text: string } | null => {
       const info = installOf(row);
-      return info ? installLine(info) : null;
+      return info ? installLine(info, row.enabled) : null;
     },
     setupLeft: (row: ExtensionRow): SetupLeft[] => setup.data?.left[row.extension_id] ?? [],
     setupError: (row: ExtensionRow): string => setup.data?.errors[row.extension_id] ?? '',
@@ -53,19 +48,6 @@ export function createInstalls(installs: () => InstallRow[], reload: () => Promi
       return packages;
     },
     reloadSetup: () => setup.reload(),
-    isSwitching: (row: ExtensionRow) => switching.busy(row.name),
-    /** Start a stopped app, stop a running one, with the core's own right; the list shows the result. */
-    toggle: (row: ExtensionRow) => {
-      const info = installOf(row);
-      if (!info) return;
-      void switching.run(row.name, async () => {
-        await (info.running ? stopInstalled(info.key) : startInstalled(info.key));
-        await reload();
-      }).then(() => {
-        const failed = switching.error(row.name);
-        if (failed) notify('error', failed);
-      });
-    },
     get upgrade() {
       return upgrade;
     },

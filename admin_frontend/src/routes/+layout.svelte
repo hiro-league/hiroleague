@@ -3,7 +3,7 @@
   // menu, the page) with what is the admin's own passed in. UI kit step 2b: the shell was AdminShell, a sidebar
   // and frame of the admin's own; it is the same shell HomeHiro, NetHiro and TrainHiro use now, with
   //   - the admin's sign-in form where an app would send the browser to HiroLeague (signedOut),
-  //   - its top bar (workspace state, chat, Settings, docs),
+  //   - its top bar (the page's name, workspace state, chat, Settings), and help in the menu's footer (menuActions),
   //   - its "server is starting" banner,
   //   - the chat overlay and what else runs on every page (overlays),
   //   - the apps-only view for a role that doesn't open HiroLeague's settings (noPages).
@@ -11,9 +11,11 @@
   import { base } from '$app/paths';
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
+  import { QuestionMark } from '@lucide/svelte';
   import AppShell from '$kit/components/app-shell.svelte';
+  import MenuAction from '$kit/components/menu-action.svelte';
   import { Resource } from '$kit/state/resource.svelte';
-  import { getAdminConfig } from '$lib/api/config';
+  import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig } from '$lib/api/config';
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
@@ -29,8 +31,9 @@
   import '../styles/app.css';
 
   let { children }: { children?: Snippet } = $props();
-  // Versioning: the core's own version for the menu footer and About, read once someone is signed in
-  const coreVersion = new Resource(async () => (who.state === 'ok' ? ((await getAdminConfig()).version ?? null) : null));
+  // Versioning: the core's own version for the menu footer and About, and where its docs are for the footer's help
+  // button; read once someone is signed in
+  const coreConfig = new Resource(async () => (who.state === 'ok' ? await getAdminConfig() : null));
   const activePath = $derived(page.url.pathname.split('/').filter(Boolean)[0] ?? 'dashboard');
   // The pages keep the padding their sticky headers were written for. The chats page sizes its conversation
   // itself (fillHeight, from the window's real height): a 100vh height here missed the banners above the page
@@ -78,7 +81,7 @@
        device, which a phone opens before anyone signed in on it -->
   {@render children?.()}
 {:else}
-<AppShell {mainClass} version={coreVersion.data ?? null}>
+<AppShell {mainClass} version={coreConfig.data?.version ?? null}>
   {#snippet signedOut()}<SignInPage />{/snippet}
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}
@@ -87,6 +90,9 @@
     {#if !serverReadiness.ready}
       <div class={cn('border-b border-warning/20 bg-warning/5', ADMIN_SHELL_HEADER_PADDING)}><ServerStartingBanner /></div>
     {/if}
+  {/snippet}
+  {#snippet menuActions()}
+    <MenuAction icon={QuestionMark} label="Help: open the Hiro docs" href={docsUrl(coreConfig.data ?? DEFAULT_ADMIN_CONFIG, '/')} />
   {/snippet}
   {#snippet overlays()}<AdminRuntime />{/snippet}
   {#if activePath !== 'sign-in'}{@render children?.()}{/if}

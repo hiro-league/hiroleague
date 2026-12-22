@@ -4,7 +4,8 @@
   reminders Hiro follows up. It is written with the reminder, in the same transaction, by every change to a person's
   reminders (``domain/reminders.py``), and set again for everyone when the keeper starts.
 - **A next look** (:meth:`ReminderKeeper.look`): when a person's wake-up arrives, the keeper takes their reminders
-  whose look has arrived, and no others; the reminder agent reads them in one AI call; the keeper keeps what it
+  whose look has arrived, and no others; the reminder agent reads them in one AI call, with what the person and Hiro
+  said since they reached the person (``said_since.py``), given once for them all; the keeper keeps what it
   decided for each (nothing yet, a check-in planned, the reminder rewritten, or closed), each as one write that checks
   again, so an edit the person made meanwhile wins. Its story is ``core.reminder_look``, a round, titled with how many
   it read and what it set.
@@ -61,6 +62,7 @@ from ...runtime.scheduler import JobRun, retry_wait
 from ..ai_ask.gate import noting_calls
 from . import agent
 from .agent import LOOK_READS, LookItem, ReminderAgentError
+from .said_since import said_since
 
 log = Logger.get("REMINDERS.KEEPER")
 
@@ -105,12 +107,6 @@ def wording_on(workspace_path: Path) -> bool:
 
 def _strongest(items: list[Reminder]) -> str:
     return max((r.importance for r in items), key=lambda i: _STRENGTH.get(i, 1))
-
-
-def _sending_id(prefix: str, ids: list[int], at: str) -> str:
-    """One sending id for an event: one reminder's (``reminder:12:<moment>``), or several at one moment's
-    (``reminder:12+15:<moment>``), so the same group sent again after a stop is the same message."""
-    return f"{prefix}:{'+'.join(str(i) for i in sorted(ids))}:{at}"
 
 
 def _due_line(r: Reminder, moment: Moment) -> tuple[str, str]:
@@ -158,8 +154,8 @@ def due_event(items: list[tuple[Reminder, Moment]], now: datetime, *, person: st
                          for r, m in items)
     carries = {USER: reminders[0].user_id, ITEMS: [{"reminder_id": r.id, "moment": stamp(m.at)} for r, m in items],
                TEXT: plain, INSTRUCTION: instruction, ABOUT: ", ".join(r.title for r in reminders), WHY: why}
-    return DUE_REMINDER.event(for_person=person, sending_id=_sending_id("reminder", [r.id for r in reminders],
-                                                                        stamp(at)),
+    return DUE_REMINDER.event(for_person=person, sending_id=store.sending_id("reminder", [r.id for r in reminders],
+                                                                             stamp(at)),
                               carries=carries, pressing=_strongest(reminders), loses_value_at=loses_value_at,
                               wording=wording and all(r.follow_up for r in reminders),
                               explicit=all(r.asked_by == "person" for r in reminders))
@@ -187,8 +183,8 @@ def check_in_event(items: list[Reminder], at: datetime, *, person: str, wording:
     carries = {USER: items[0].user_id, ITEMS: [{"reminder_id": r.id, "moment": stamp(at)} for r in items],
                TEXT: plain, INSTRUCTION: instruction, ABOUT: ", ".join(r.title for r in items),
                WHY: "Reminder check-in" if len(items) == 1 else "Reminder check-ins"}
-    return REMINDER_CHECK_IN.event(for_person=person, sending_id=_sending_id("check_in", [r.id for r in items],
-                                                                             stamp(at)),
+    return REMINDER_CHECK_IN.event(for_person=person, sending_id=store.sending_id("check_in", [r.id for r in items],
+                                                                                  stamp(at)),
                                    carries=carries, pressing=_strongest(items),
                                    loses_value_at=at + store.CHECK_IN_KEEPS_VALUE, wording=wording,
                                    explicit=not quiet)
@@ -450,9 +446,11 @@ class ReminderKeeper:
         with stories.started(stories.REMINDER_LOOK, "reminders.look", area="REMINDERS",
                              title=f"Reading {len(due)} reminder(s) for {person}", reminders=len(due)):
             read = [(r, await asyncio.to_thread(store.records, path, r.id)) for r in due]
+            said = await asyncio.to_thread(said_since, path, user_id, read, person=person)
             try:
                 with noting_calls() as calls:
-                    answer = await agent.look(path, person=person, reminders=read, now=now.astimezone())
+                    answer = await agent.look(path, person=person, reminders=read, now=now.astimezone(),
+                                              said=said)
             except ReminderAgentError as exc:
                 # Logged by the agent; each look moves to the next moment, so nothing is lost
                 until = store.next_moment(now)
@@ -464,11 +462,11 @@ class ReminderKeeper:
                                          [_round_item(r, "not_read", did) for r in due])
                 return
             counts, done = await asyncio.to_thread(self._keep, due, answer.reminders, now)
-            said = ", ".join(f"{n} {_TITLE_WORDS[what]}" for what, n in counts.items())
-            story.retitle(f"{len(due)} reminder(s) read for {person}: {said}")
-            log.info(f"Reminders: {len(due)} reminder(s) read again for {person}: {said}", user_id=user_id,
+            became = ", ".join(f"{n} {_TITLE_WORDS[what]}" for what, n in counts.items())
+            story.retitle(f"{len(due)} reminder(s) read for {person}: {became}")
+            log.info(f"Reminders: {len(due)} reminder(s) read again for {person}: {became}", user_id=user_id,
                      **{f"outcome_{k}": v for k, v in counts.items()})
-            await self._record_round(now, person, started, calls, said, done)
+            await self._record_round(now, person, started, calls, became, done)
 
     async def _record_round(self, now: datetime, person: str, started: float, calls: list[Any], outcome: str,
                             items: list[dict[str, Any]]) -> None:

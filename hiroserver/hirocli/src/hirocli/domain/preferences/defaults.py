@@ -278,6 +278,11 @@ DEFAULT_CHAT_INSTRUCTIONS = load_prompt("chat_instructions")
 # and lets a value equal to the default prune from preferences.json like the other prompt defaults.
 PROMPT_DEFAULTS["chat.instructions"] = DEFAULT_CHAT_INSTRUCTIONS
 
+# Hiro's manners (``chat.manners``): one text, which a reply's instructions and a wake's each hold a place for
+# (``{manners}``), so both read the same words.
+DEFAULT_MANNERS_PROMPT = load_prompt("manners")
+PROMPT_DEFAULTS["chat.manners"] = DEFAULT_MANNERS_PROMPT
+
 
 # Chat conversation-memory extraction guidance (``memory.extraction.instructions``). The
 # ``{user}`` / ``{character}`` placeholders are filled with the real speaker names at ingest so the

@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from hiro_channel_sdk import extension as extension_sdk
+from hiro_channel_sdk.constants import METHOD_EXTENSION_PICTURE
 from hiro_channel_sdk.extension import (
     STATUS_CONNECTED,
     STATUS_NOT_PAIRED,
@@ -25,6 +26,8 @@ from hiro_channel_sdk.extension import (
     ExtensionInfo,
     ExtensionRequestError,
 )
+from hiro_channel_sdk.pictures import AppPicture
+from hirocli.domain import app_pictures
 from hirocli.domain.config import Config
 from hirocli.domain.extensions import (
     list_paired_extensions,
@@ -150,6 +153,32 @@ def test_pair_call_both_ways_remove_and_sign_in_again(tmp_path: Path) -> None:
         await _wait_for(lambda: client.status == STATUS_NOT_PAIRED)
         assert manager.snapshot() == {}
 
+        await client.stop()
+        await runner
+        ctx.stop_event.set()
+        await asyncio.wait_for(server, STOP_WAIT_S)
+
+    asyncio.run(scenario())
+
+
+def test_an_app_that_connects_with_a_picture_has_it_kept(tmp_path: Path) -> None:
+    """Over the real socket: the core asks for it while the app's connection is just starting."""
+    picture = AppPicture.of(b"\x89PNG\r\n\x1a\n" + b"home" * 10_000)
+
+    async def give(_params: dict[str, Any]) -> dict[str, Any]:
+        return picture.wire()
+
+    async def scenario() -> None:
+        workspace, port = tmp_path / "ws", _free_port()
+        manager, ctx = _core(workspace, port)
+        server = asyncio.create_task(manager.run())
+        await _wait_for(lambda: manager.listen_state()["listening"])
+        client = _client(port, tmp_path / "home")
+        client.update_info(ExtensionInfo(name="home", version="9.9.9", picture=picture.hash))
+        client.register_request(METHOD_EXTENSION_PICTURE, give)
+        runner = asyncio.create_task(client.run())
+        client.pair(start_extension_pairing(workspace, code_length=6, ttl_seconds=60).code)
+        await _wait_for(lambda: list(app_pictures.hashes(workspace).values()) == [picture.hash])
         await client.stop()
         await runner
         ctx.stop_event.set()

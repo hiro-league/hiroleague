@@ -152,7 +152,9 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
                                         ("Now (the house's time): …") first under "## Replying" and, while
                                         the conversation has a skill loaded, the rule naming the skill in
                                         use last there (a text with no such heading gets both at its end)
-## Manners
+## Manners                            ← chat.manners pref, in the place the instructions hold for it
+                                        ({manners}; a text with no such place gets it at its end). A wake's
+                                        prompt (initiation.prompt) holds the same place: one text for both
 ## Using what you are given
 
 - {one line per offered tool that adds one}
@@ -187,7 +189,8 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ## About {name}                       ← the wake prompt's section: one table per group
 
 ## Recent events                      ← the wake prompt's section (a Note column says when an event
-                                        weighs heavily and when its outcome isn't known)
+                                        weighs heavily, and when one that was coming has
+                                        passed its day with its outcome not known)
 
 ## Skills                             ← the skills list as a table
 ```
@@ -204,7 +207,7 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
   `(the search couldn't run)`.
 - **Instructions** are always present (general answering guidance, broader than knowledge); Knowledge
   and Memories sections are always present too, Knowledge showing `(none for this message)` when empty.
-- **`chat` preferences** (top-level): `chat.instructions` (markdown, editable), `chat.cite_sources`
+- **`chat` preferences** (top-level): `chat.instructions` and `chat.manners` (markdown, editable), `chat.cite_sources`
   (adds the `[n]` citation instruction + the source-list bridge), `chat.preferred_answering_language`
   (placeholder). Moved here from `knowledge.chat` so general chat-answering knobs live in one place.
 

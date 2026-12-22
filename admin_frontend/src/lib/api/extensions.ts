@@ -27,7 +27,7 @@ export type ExtensionRow = {
   last_seen: string | null;
   relays_chat: boolean;
   started_by_core: boolean;
-  /** A started extension's switch; null for an app. */
+  /** The switch of what the core starts and stops (a channel, an app it installed); null for any other app. */
   enabled: boolean | null;
   /** The channel phones' chat needs: it can't be switched off or removed. */
   mandatory: boolean;

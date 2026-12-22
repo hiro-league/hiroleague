@@ -22,7 +22,6 @@ from hiro_commons.log import Logger
 
 from ..domain.config import Config, load_config, save_config
 from ..domain.channel_catalog import catalog_channel
-from ..domain.channel_config import list_channel_configs
 from ..domain.channel_descriptor import load_channel_descriptor
 from ..domain.features import feature_active
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
@@ -37,7 +36,7 @@ from ..domain.extensions import (
     start_extension_pairing,
 )
 from ..domain.people import drop_source_rights
-from ..domain import approvals, core_version, sign_ins
+from ..domain import approvals, core_version, installs, sign_ins
 from ..domain.site_names import list_claims, release
 from ..runtime import stories
 from ..domain.workspace import resolve_workspace
@@ -276,8 +275,8 @@ def extension_row(ext: PairedExtension, workspace_path: Path, enabled: dict[str,
         "last_seen": _iso(ext.last_seen),
         "relays_chat": ext.relays_chat,
         "started_by_core": ext.started_by_core,
-        # A started extension's switch; an app has none.
-        "enabled": enabled.get(ext.name) if channel else None,
+        # The switch of what the core starts and stops (a channel, an app it installed); any other app has none.
+        "enabled": enabled.get(ext.name),
         "mandatory": channel and mandatory_channel(ext.name),
         # Its settings form, when the core keeps its settings, and how its account is linked ("qr"), if it has one.
         "has_settings": bool(schema.get("properties")),
@@ -298,13 +297,11 @@ class ExtensionListTool(Tool):
 
     def execute(self, workspace: str | None = None) -> ExtensionListResult:
         workspace_path = _resolve_path(workspace)
-        enabled = {cfg.name: cfg.enabled for cfg in list_channel_configs(workspace_path)}
+        paired = list_paired_extensions(workspace_path, kind=None)
+        installed = {row.key for row in installs.list_installs(workspace_path)}
+        enabled = {ext.name: ext.enabled for ext in paired if ext.kind == KIND_CHANNEL or ext.name in installed}
         return ExtensionListResult(
-            extensions=[
-                extension_row(ext, workspace_path, enabled)
-                for ext in list_paired_extensions(workspace_path, kind=None)
-                if not _hidden(ext)
-            ]
+            extensions=[extension_row(ext, workspace_path, enabled) for ext in paired if not _hidden(ext)]
         )
 
 

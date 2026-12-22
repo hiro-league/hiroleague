@@ -4,7 +4,6 @@
   import { ArrowUpCircle, Link2Off, Lock, RotateCcw, Settings2, ShieldCheck } from '@lucide/svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
-  import { Switch } from '$kit/components/ui/switch/index.js';
   import Panel from '$kit/ui/panel.svelte';
   import ResourceView from '$kit/ui/resource-view.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
@@ -13,12 +12,13 @@
   import { dateTime } from '$kit/format/time';
   import { numbersOf } from '$kit/components/version';
   import { canStartAgain, hasSettings, statusTime, versionWords } from '../shared/extension-rows';
+  import PowerButton from './PowerButton.svelte';
   import type { ExtensionsController } from '../state/extensions-controller.svelte';
   import type { Installs } from '../state/installs.svelte';
 
   let { ctrl, inst }: { ctrl: ExtensionsController; inst: Installs } = $props();
 
-  // Installing apps: a To set column, and an installed app's state, start and stop, upgrade. Versioning phase 2:
+  // Installing apps: a To set column, and an installed app's state, its switch, upgrade. Versioning phase 2:
   // the Version column also says what an app is built with, and whether it is behind or needs a newer core.
   const GRID = '1.6fr 90px 150px 1.3fr 100px 230px';
   // ResourceView's shape: nothing to show yet reads as loading / failed; rows already held stay up while it reloads.
@@ -114,43 +114,29 @@
                 {/if}
               </span>
               <span class="flex items-center justify-end gap-1.5">
-                {#if installed}
-                  <Switch
-                    checked={installed.running === true}
-                    disabled={installed.state === 'upgrading' || installed.running === null || inst.isSwitching(row)}
-                    onCheckedChange={() => inst.toggle(row)}
-                    tone="success"
-                    aria-label={installed.running ? `Stop ${row.label}` : `Start ${row.label}`}
-                    title={installed.running ? 'Running: stop it' : 'Stopped: start it'}
-                    class="mx-2"
-                  />
-                  {#if offer}
-                    <Button size="sm" variant="outline" onclick={() => inst.openUpgrade(row, offer)} title="Upgrade {row.label} to {offer.version}">
-                      <ArrowUpCircle size={13} /> {offer.version}
-                    </Button>
-                  {/if}
-                {/if}
-                {#if canStartAgain(row)}
+                {#if canStartAgain(row, installed)}
                   <Button size="sm" variant="outline" disabled={ctrl.isSwitching(row)} onclick={() => void ctrl.startAgain(row)} title="Start {row.label} again now">
                     <RotateCcw size={13} /> Start again
                   </Button>
                 {/if}
-                {#if row.started_by_core}
-                  {#if row.mandatory}
-                    <span class="inline-flex size-8 items-center justify-center text-muted-foreground" title="Phones' chat needs it: it can't be switched off or removed">
-                      <Lock size={14} />
-                    </span>
-                  {:else}
-                    <Switch
-                      checked={row.enabled === true}
-                      disabled={ctrl.isSwitching(row)}
-                      onCheckedChange={() => void ctrl.toggle(row)}
-                      tone="success"
-                      aria-label={row.enabled ? `Switch ${row.label} off` : `Switch ${row.label} on`}
-                      title={row.enabled ? 'On: the core runs it' : 'Off: the core does not start it'}
-                      class="mx-2"
-                    />
-                  {/if}
+                {#if offer}
+                  <Button size="sm" variant="outline" onclick={() => inst.openUpgrade(row, offer)} title="Upgrade {row.label} to {offer.version}">
+                    <ArrowUpCircle size={13} /> {offer.version}
+                  </Button>
+                {/if}
+                <!-- One power button for all that the core starts and stops: a channel, an app it installed -->
+                {#if row.mandatory}
+                  <span class="inline-flex size-8 items-center justify-center text-muted-foreground" title="Phones' chat needs it: it can't be switched off or removed">
+                    <Lock size={14} />
+                  </span>
+                {:else if row.started_by_core || installed}
+                  <PowerButton
+                    label={row.label}
+                    on={row.enabled === true}
+                    busy={ctrl.isSwitching(row)}
+                    disabled={row.enabled === null || installed?.state === 'upgrading' || installed?.running === null}
+                    onpress={() => void ctrl.toggle(row)}
+                  />
                 {/if}
                 <!-- Onboarding, phase 5: an app that waits for the owner, or has needed settings left, opens its setup sheet -->
                 {#if row.kind === 'app' && (row.waits || inst.setupLeft(row).some((l) => l.needed))}

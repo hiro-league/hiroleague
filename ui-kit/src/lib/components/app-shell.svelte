@@ -12,6 +12,8 @@
 	//               apps to a role that doesn't open its settings). Left out: the first page says it isn't theirs.
 	//   menuExtra - the app's own part of the side menu, items that change (CodeHiro's projects), after the menu
 	//               group `menuExtraAfter` names (left out: after the last group). Built from the kit's Sidebar pieces.
+	//   menuActions - the app's own icon buttons in the menu's footer, beside light/dark: `MenuAction`s
+	//               (menu-action.svelte; the core's admin: help). Left out: light/dark alone.
 	// `mainClass` adds to the page area's classes (its padding, a fixed height for a page that scrolls inside).
 	// `version` is what the menu footer's version line and About say (null until it is known): left out, the app's
 	// own health answer (version.ts), read again each minute (the core it talks to can come and go).
@@ -53,10 +55,11 @@
 		noPages?: Snippet;
 		menuExtra?: Snippet;
 		menuExtraAfter?: string;
+		menuActions?: Snippet;
 		mainClass?: string;
 		version?: PieceVersion | null;
 	}
-	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, mainClass, version }: Props = $props();
+	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, menuActions, mainClass, version }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	// read once on purpose: whether the app hands its version in (the core's admin) or the shell asks its health route
@@ -114,7 +117,7 @@
 	{@render noPages()}
 {:else}
 <Sidebar.Provider bind:open={sidebarOpen.current} style="--sidebar-width: {sidebarWidth.current}px">
-	<AppSidebar width={sidebarWidth.current} onwidth={(px) => (sidebarWidth.current = px)} extra={menuExtra} extraAfter={menuExtraAfter} version={shownVersion} />
+	<AppSidebar width={sidebarWidth.current} onwidth={(px) => (sidebarWidth.current = px)} extra={menuExtra} extraAfter={menuExtraAfter} actions={menuActions} version={shownVersion} />
 	<Sidebar.Inset class="min-w-0">
 		<!-- The collapse button is in the sidebar; on phones the sidebar is hidden, so it opens from here.
 		     With a top bar, the bar shows on every screen and holds that button on phones. -->

@@ -73,13 +73,27 @@ def _kinds(done: list[dict[str, str]]) -> list[str]:
     (True, "", "2026-12-12", "2026-12-20", pm.CLOSED),
 ])
 def test_an_items_state_follows_its_dates(closed: bool, own: str, until: str, today: str, state: str) -> None:
-    assert pm.state_of(closed=closed, own_date=own, matters_until=until, today=today) == state
+    assert pm.state_of(kind="coming", closed=closed, own_date=own, matters_until=until, today=today) == state
+
+
+@pytest.mark.parametrize("kind", ["happened", "going_on"])
+def test_only_an_event_that_was_coming_has_an_outcome_to_hear(kind: str) -> None:
+    """A fix: a dinner the person told of as happened read "outcome not known" the day after, and Hiro asked how it
+    went. It stays live until it fades."""
+    def on(today: str) -> str:
+        return pm.state_of(kind=kind, closed=False, own_date="2026-12-08", matters_until="2026-12-12", today=today)
+
+    assert [on("2026-12-08"), on("2026-12-09"), on("2026-12-12")] == [pm.LIVE] * 3
+    assert on("2026-12-13") == pm.EXPIRED
 
 
 def test_an_item_that_left_stays_left_and_a_closed_one_stays_closed() -> None:
-    assert pm.state_of(closed=False, left=True, own_date="", matters_until="2026-12-12", today=TODAY) == pm.LEFT
-    assert pm.state_of(closed=False, left=True, own_date="", matters_until="2026-12-01", today=TODAY) == pm.LEFT
-    assert pm.state_of(closed=True, left=True, own_date="", matters_until="2026-12-12", today=TODAY) == pm.CLOSED
+    def state(until: str, *, closed: bool) -> str:
+        return pm.state_of(kind="coming", closed=closed, left=True, own_date="", matters_until=until, today=TODAY)
+
+    assert state("2026-12-12", closed=False) == pm.LEFT
+    assert state("2026-12-01", closed=False) == pm.LEFT
+    assert state("2026-12-12", closed=True) == pm.CLOSED
 
 
 def test_an_item_goes_through_its_life(ws: Path) -> None:
@@ -544,7 +558,8 @@ def test_a_corrected_item_keeps_the_day_it_was_last_spoken_of(ws: Path) -> None:
     now = _items(ws)[0]
     assert (now.kind, now.what, now.weight, now.own_date, now.matters_until) == (
         "happened", "the blood test", "major", "2026-12-05", "2026-12-10")
-    assert now.last_spoken_of == "2026-12-04" and now.state == pm.OUTCOME_NOT_KNOWN
+    # Corrected to one that happened, it has no outcome to wait for, though its day has passed
+    assert now.last_spoken_of == "2026-12-04" and now.state == pm.LIVE
     # Its date taken away, it is live again; it matters at least until its own day
     pm.correct_item(ws, user, HIRO, item.id, kind="coming", what="the blood test", weight="major",
                     own_date="2026-12-20", matters_until="2026-12-10", today=TODAY)

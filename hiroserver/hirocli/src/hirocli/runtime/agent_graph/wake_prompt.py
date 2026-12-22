@@ -5,7 +5,8 @@ A wake is sent a system message and one user message, then its own tool rounds; 
 - **The system message:** the character's text, then "## Reaching out" with its text on how it reaches out, left out
   when it has none (:func:`wake_system`).
 - **The user message:** the instruction, the owner's setting (``initiation.prompt``: Objective, Initiation, Topic
-  selection, The message, Answer), with the person's name and the answer's form filled in (:func:`instruction`);
+  selection, The message, Answer), with Hiro's manners (``chat.manners``, the same words a reply reads), the person's
+  name and the answer's form filled in (:func:`instruction`);
   then the inputs code builds, in this order: Recent events, Skills, Conversation status, Conversation history,
   About {name}.
 
@@ -32,6 +33,7 @@ from .context_assembly import (
     day_words,
     now_words,
     skills_table,
+    with_manners,
 )
 
 # Where the setting puts the person's name and the answer's form
@@ -113,11 +115,12 @@ def wake_system(character_text: str, reaching_out: str) -> str:
     return f"{character_text}\n\n{_REACHING_OUT_HEADING}\n{reaching_out}"
 
 
-def instruction(setting: str, name: str, form: str) -> str:
-    """The owner's instruction with the answer's form and the person's name filled in (the form's descriptions name
+def instruction(setting: str, name: str, form: str, *, manners: str = "") -> str:
+    """The owner's instruction with Hiro's manners (the words a reply reads: :func:`~.context_assembly.with_manners`),
+    the answer's form and the person's name filled in (the form's descriptions name
     them too). An instruction with no place for the form gets it at its end: without it the answer can't be read.
     Pure."""
-    text = setting.strip()
+    text = with_manners(setting, manners)
     text = text.replace(ANSWER_FORM, form) if ANSWER_FORM in text else f"{text}\n\n{form}"
     return text.replace(NAME, name or THE_PERSON)
 

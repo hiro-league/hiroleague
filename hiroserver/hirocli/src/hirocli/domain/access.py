@@ -24,7 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from hiro_commons.log import Logger
 
-from .extensions import PairedExtension, list_paired_extensions
+from .extensions import PairedExtension, list_paired_extensions, title_of
 from .core_features import CORE_AREAS, CORE_FEATURES, CORE_SOURCE, admin_levels, opens_admin
 from .people import OWNER_ROLE, PeopleError, Role, get_role, list_roles, set_role_rights, set_role_says
 
@@ -59,7 +59,7 @@ def list_sources(workspace_path: Path) -> list[Source]:
     for ext in list_paired_extensions(workspace_path):
         features = _declared(ext)
         if features and ext.name:
-            sources.append(Source(id=ext.name, name=_title(ext), kind="extension", extension_id=ext.extension_id,
+            sources.append(Source(id=ext.name, name=title_of(ext), kind="extension", extension_id=ext.extension_id,
                                   features=features, areas=_areas(ext)))
     return sources
 
@@ -70,15 +70,6 @@ def _areas(ext: PairedExtension) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
     return {str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and k and v}
-
-
-def _title(ext: PairedExtension) -> str:
-    """What people call the extension: its site's title on the Apps card (Phase 8: HomeHiro's is "Home"), else its name."""
-    offers = ext.info.get("offers") or {}
-    for item in offers.get("shows") or [] if isinstance(offers, dict) else []:
-        if isinstance(item, dict) and item.get("title"):
-            return str(item["title"])
-    return ext.name
 
 
 def source_features(workspace_path: Path, source: str) -> list[ExtensionFeature]:

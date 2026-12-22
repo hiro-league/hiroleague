@@ -193,6 +193,14 @@ def _tool_lines(record: dict[str, Any], live: frozenset[str], read_here: Sequenc
     return lines + [skill_text(skill) for skill in texts_left]
 
 
+def person_words(row: dict[str, Any]) -> str:
+    """What a person's message says, its pictures by their descriptions. Pure."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    pictures = [str(p) for p in meta.get(PICTURES_KEY) or [] if p]
+    text = "\n".join([str(row.get("body") or ""), *(f"[A picture: {p}]" for p in pictures)]).strip()
+    return text or "(an empty message)"
+
+
 def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "SkillsShown", reply: bool) -> list[tuple[dict[str, Any], str]]:
     """Each row with the words a turn reads for it: the person's words with their pictures; Hiro's with the texts of
     the skills in use read there, the tools of the turn it answers, and its kind's label. For a ``reply``'s history the
@@ -204,10 +212,8 @@ def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "Skill
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         body = str(row.get("body") or "")
         if _is_user(row):
-            pictures = [str(p) for p in meta.get(PICTURES_KEY) or [] if p]
-            text = "\n".join([body, *(f"[A picture: {p}]" for p in pictures)]).strip()
             tools_of[_id(row)] = _tool_lines(meta, live, skills.read_at.get(_id(row), ()), skills.skills)
-            out.append((row, text or "(an empty message)"))
+            out.append((row, person_words(row)))
             continue
         # A conversation Hiro started with a skill: its text sits inside that message while the skill is in use
         texts = [skill_text(skill) for skill in skills.read_at.get(_id(row), ())]

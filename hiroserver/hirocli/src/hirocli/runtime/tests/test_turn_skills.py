@@ -434,10 +434,11 @@ def test_a_reply_on_an_owners_own_instructions_reads_the_skill_in_use_after_the_
     _says(house, conversation_id, "m-1", _read("About you"), minutes_ago=5, marked=("about_you",))
     _says(house, conversation_id, "m-2")
     prefs = WorkspacePreferencesRuntime(house)
-    prefs.change(lambda p: setattr(p.chat, "instructions", "Be brief with {name}."))
+    prefs.change(lambda p: (setattr(p.chat, "instructions", "Be brief with {name}."),
+                            setattr(p.chat, "manners", "Be polite.")))
     shown = _shown(house, user_id, conversation_id, "m-2", prefs, name="Michel")["turn_context"]
-    start, clock, rule = shown.split("\n\n")[:3]
-    assert start == "Be brief with Michel." and clock.startswith("Now (the house's time): ") and rule == CARRIES_ON
+    start, manners, clock, rule = shown.split("\n\n")[:4]
+    assert (start, manners) == ("Be brief with Michel.", "Be polite.") and clock.startswith("Now (the house's time): ") and rule == CARRIES_ON
 
 
 # -- the history: a loaded skill's text, once, where it was read ---------------------------------------------------------

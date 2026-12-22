@@ -53,7 +53,7 @@
           <House size={14} /> Sign in to open <strong class="text-foreground">{appName}</strong>
         </p>
       {:else}
-        <p class="text-sm text-muted-foreground">Sign in to the Control Room</p>
+        <p class="text-sm text-muted-foreground">Sign in to Hiro Core</p>
       {/if}
     </div>
 

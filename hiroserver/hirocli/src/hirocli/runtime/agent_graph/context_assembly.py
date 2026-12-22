@@ -76,6 +76,8 @@ _SKILLS_INTRO = (
 _SKILLS_TABLE_HEAD = "| Skill | When it applies | Status | Last used |\n|---|---|---|---|"
 # Where the owner's instructions name the turn's person
 NAME = "{name}"
+# Where a prompt holds Hiro's manners (``chat.manners``)
+MANNERS = "{manners}"
 # The instructions' section where Hiro decides what his reply holds: the clock's line opens it (Michel's, Mind B
 # phase 16), and the rule on a skill in use closes it
 _REPLYING = "## Replying"
@@ -192,6 +194,18 @@ class ContextAssembler:
 # --- Block builders (pure; each reads one scratch slot → ContextBlock) -------------------------
 
 
+def with_manners(prompt: str, manners: str) -> str:
+    """A prompt with Hiro's manners in the place it holds for them (:data:`MANNERS`). A reply's instructions and a
+    wake's both take them here, so the two read the same words. An owner's text with no such place gets them at its
+    end; with no manners the place goes. Pure."""
+    prompt, manners = prompt.strip(), manners.strip()
+    if MANNERS not in prompt:
+        return "\n\n".join(part for part in (prompt, manners) if part)
+    if manners:
+        return prompt.replace(MANNERS, manners)
+    return "\n\n".join(part for part in (piece.strip("\n") for piece in prompt.split(MANNERS)) if part)
+
+
 def with_clock(instructions: str, clock: str) -> str:
     """The instructions with the clock's line as the first line under their "## Replying" heading. An owner's text
     with no such heading gets the line at its end, and no text at all is the line alone: every reply reads the
@@ -232,12 +246,12 @@ def with_skill_in_use(instructions: str, rule: str) -> str:
 
 
 def instructions_block(instructions: str, name: str = "", clock: str = "",
-                       skills_in_use: Sequence[str] = ()) -> ContextBlock | None:
-    """General answering instructions (author-controlled Markdown, including its own headers), with the turn's
-    person named where the text says ``{name}``, the clock's line (:func:`now_line`) first under "## Replying" and,
-    while the conversation has skills in use (``skills_in_use``, their names), the rule on a skill in use last
-    there."""
-    text = with_clock((instructions or "").strip().replace(NAME, name or THE_PERSON), clock)
+                       skills_in_use: Sequence[str] = (), *, manners: str = "") -> ContextBlock | None:
+    """General answering instructions (author-controlled Markdown, including its own headers), with Hiro's manners in
+    their place (:func:`with_manners`), the turn's person named where the text says ``{name}``, the clock's line
+    (:func:`now_line`) first under "## Replying" and, while the conversation has skills in use (``skills_in_use``,
+    their names), the rule on a skill in use last there."""
+    text = with_clock(with_manners(instructions or "", manners).replace(NAME, name or THE_PERSON), clock)
     text = with_skill_in_use(text, skill_in_use_rule(skills_in_use, name))
     if not text:
         return None

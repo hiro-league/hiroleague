@@ -10,6 +10,7 @@ import {
   type PrefTabManifest
 } from '$lib/features/preferences/widgets/manifest/manifest-types';
 import { isFeatureActive, type FeatureId } from '$lib/shell/features';
+import { navItems } from '$lib/shell/nav';
 
 /** Page-level preference tabs (`?tab=` on `/preferences`). */
 export type PreferenceTabId = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
@@ -22,10 +23,11 @@ export const PREFERENCE_TABLIST_LABEL = 'Preference sections';
 export type PrefTabIntro = { sectionKey: string } | { text: string };
 
 /**
- * One page-level preference tab. This registry is the SINGLE source for a tab's identity: its strip
- * label, its manifest, the intro paragraph, and any legacy `#hash` aliases.
+ * One page-level preference tab. Which tabs there are, their order, their names and the feature each follows are in the
+ * admin's one list of pages (`lib/shell/nav.ts`), which the side menu's icons read too; `TAB_CONTENT` below adds what
+ * each holds: its manifest, the intro paragraph, and any legacy `#hash` aliases.
  * Every per-tab map below (`PREFERENCE_TABS`, the html/panel ids, the manifest + legacy maps) is
- * DERIVED from it — adding a tab means adding one entry here, not editing six parallel objects. The
+ * DERIVED from it — adding a tab means one entry there and one here, not editing six parallel objects. The
  * `preferences-tab-map` test asserts `PREFERENCE_TAB_PATH_RULES` still routes every path to one tab.
  */
 export type PrefTabDescriptor = {
@@ -49,27 +51,20 @@ export type PrefTabDescriptor = {
   feature?: FeatureId;
 };
 
-// Registry order drives the tab strip order AND the page's field/section render order.
-export const PREFERENCE_TAB_REGISTRY: readonly PrefTabDescriptor[] = [
-  {
-    id: 'models',
-    label: 'General',
+const TAB_CONTENT: Record<PreferenceTabId, Omit<PrefTabDescriptor, 'id' | 'label' | 'feature'>> = {
+  models: {
     manifest: MODELS_MANIFEST,
     intro: { sectionKey: 'llm' },
     // Media settings were merged into the General tab; keep the legacy anchor working.
     legacyAliases: ['preferences-media']
   },
-  {
-    id: 'agent',
-    label: 'Agent',
+  agent: {
     manifest: AGENT_MANIFEST,
     intro: { sectionKey: 'chat' },
     // Agent Memory tab was merged into the Agent tab; keep the legacy anchor working.
     legacyAliases: ['preferences-memory']
   },
-  {
-    id: 'graph-engine',
-    label: 'Memory',
+  'graph-engine': {
     manifest: GRAPH_ENGINE_MANIFEST,
     intro: {
       text:
@@ -79,21 +74,21 @@ export const PREFERENCE_TAB_REGISTRY: readonly PrefTabDescriptor[] = [
         'graph data.'
     }
   },
-  {
-    id: 'knowledge',
-    label: 'Knowledge',
+  knowledge: {
     manifest: KNOWLEDGE_MANIFEST,
     intro: { sectionKey: 'knowledge' },
-    headerAction: 'knowledgeBrowse',
-    feature: 'knowledge'
+    headerAction: 'knowledgeBrowse'
   },
-  {
-    // Hiro Row 1 - Mind A: the permission gate's limits, where Hiro's messages go, the parts of the day
-    id: 'reminders',
-    label: 'Reminders and limits',
-    manifest: REMINDERS_MANIFEST
-  }
-];
+  reminders: { manifest: REMINDERS_MANIFEST }
+};
+
+// Registry order (the menu's list) drives the tab strip order AND the page's field/section render order.
+export const PREFERENCE_TAB_REGISTRY: readonly PrefTabDescriptor[] = (
+  navItems.find((item) => item.path === '/preferences')?.tabs ?? []
+).map((tab) => {
+  const id = tab.id as PreferenceTabId;
+  return { id, label: tab.label, feature: tab.ledger, ...TAB_CONTENT[id] };
+});
 
 // The html/panel ids follow a fixed convention (`preferences-tab-<id>` / `preferences-panel-<id>`),
 // so they're derived — no hand-maintained id maps to drift from the registry.
@@ -120,10 +115,6 @@ export function isPreferenceTabActive(tabId: PreferenceTabId): boolean {
   const feature = TAB_FEATURE.get(tabId);
   return !feature || isFeatureActive(feature);
 }
-
-/** The tabs to actually render/allow — `PREFERENCE_TABS` minus any whose feature is hidden. */
-export const VISIBLE_PREFERENCE_TABS: { id: PreferenceTabId; label: string }[] =
-  PREFERENCE_TABS.filter((tab) => isPreferenceTabActive(tab.id));
 
 // ---------------------------------------------------------------------------
 // Path → tab assignment (Settings search / index)

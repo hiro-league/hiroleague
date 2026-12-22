@@ -8,6 +8,10 @@
   import { Eye, Plus, UserPlus } from '@lucide/svelte';
   import { OWNER } from './state/roles-controller.svelte';
   import { page } from '$app/state';
+  import { who } from '$kit/state/who.svelte';
+  import { createTabPreferences, onAddress } from '$lib/preferences/create-tab-preferences.svelte';
+  import { tabIds } from '$lib/shell/nav';
+  import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -41,21 +45,19 @@
   const ha = createHomeAssistantSignIn();
 
   type Tab = 'people' | 'roles' | 'compare' | 'sign-in';
-  const TABS: Tab[] = ['people', 'roles', 'compare', 'sign-in'];
-  const askedTab = asked.get('tab');
-  let tab = $state<Tab>(TABS.find((t) => t === askedTab) ?? 'people');
-  const tabDescriptors = [
-    { id: 'people' as const, label: 'People' },
-    { id: 'roles' as const, label: 'Roles' },
-    { id: 'compare' as const, label: 'Compare' },
-    { id: 'sign-in' as const, label: 'Sign-in' }
-  ];
+  // The tab is the address's (the side menu's icons link to it); a visit that names none starts on People. `role` is
+  // the role a link opened at, so it goes when the tab changes.
+  const tabPrefs = createTabPreferences<Tab>({ defaultTab: 'people', allowed: tabIds('/people'), urlParamsToReset: ['role'] });
+  tabPrefs.initialize();
+  onAddress(tabPrefs.followAddress);
+  const tab = $derived(tabPrefs.activeTab);
+  const tabsShown = $derived(shownTabWords<Tab>(who.me, '/people'));
   // "View as" the role shown on Roles: the admin's menu and tabs as its people see them (Permissions phase 2)
   const shownRole = $derived(roles.roles.find((r) => r.role_id === roles.role));
   // A role opened from Compare starts at the top of its rights, not where Compare was scrolled to.
   function openRole(roleId: string) {
     roles.role = roleId;
-    tab = 'roles';
+    void tabPrefs.setActiveTab('roles');
     window.scrollTo({ top: 0 });
   }
 </script>
@@ -63,7 +65,7 @@
 <section class={ADMIN_PAGE_MAX_W}>
   <PageHeader title="People">
     {#snippet tabs()}
-      <PageTabs label="People sections" tabs={tabDescriptors} value={tab} onchange={(id) => (tab = id)} />
+      <PageTabs label="People sections" tabs={tabsShown} value={tab} onchange={(id) => void tabPrefs.setActiveTab(id)} />
     {/snippet}
     {#snippet actions()}
       {#if tab === 'people'}

@@ -4,7 +4,7 @@ HiroLeague (Permissions phase 8)."""
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from hiro_channel_sdk.addresses import same_way
 from pydantic import BaseModel
 
@@ -89,6 +89,8 @@ class AppTile(BaseModel):
     url: str
     online: bool  # connected to HiroLeague now
     here: bool
+    picture: str = ""  # its own picture, under this app's /api/ ("apps/net/picture?v=…"); "" = none: `icon` is drawn
+    extensions_url: str = ""  # the core's own tile: its Extensions page, for someone who may open it
 
 
 class AppsOut(BaseModel):
@@ -101,6 +103,13 @@ async def apps(request: Request) -> AppsOut:
     answers the same at its own /api/apps. Anyone with a role may ask (the kit's own rule, auth/guard.py)."""
     c = await caller(request)
     return AppsOut.model_validate({"apps": await link.apps_for(c.user_id, request)})
+
+
+@router.get("/api/apps/{extension}/picture", response_class=Response)
+async def app_picture(extension: str, v: str = "") -> Response:
+    """An app's own picture, as the grid shows it (`AppTile.picture`). `v`: its hash, so a browser keeps it."""
+    picture = await link.picture_of(extension, v)
+    return Response(picture.data, media_type=picture.type, headers=picture.headers(v))
 
 
 def _status(status: dict[str, Any], request: Request) -> HiroLeagueStatus:

@@ -105,6 +105,14 @@ describe('statusOf', () => {
     expect(canStartAgain({ ...whatsapp, enabled: false, part: down })).toBe(false);
     expect(canStartAgain({ ...home, part: down })).toBe(false);
   });
+
+  it('and to an installed app that is on and stopped, never to one switched off', () => {
+    const stopped = { state: 'running', running: false };
+    expect(canStartAgain({ ...home, enabled: true }, stopped)).toBe(true);
+    expect(canStartAgain({ ...home, enabled: false }, stopped)).toBe(false);
+    expect(canStartAgain({ ...home, enabled: true }, { ...stopped, running: true })).toBe(false);
+    expect(canStartAgain({ ...home, enabled: true }, { ...stopped, state: 'upgrading' })).toBe(false);
+  });
 });
 
 describe('statusTime', () => {

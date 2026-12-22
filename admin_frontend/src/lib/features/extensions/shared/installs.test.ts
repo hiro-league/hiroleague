@@ -13,7 +13,9 @@ const offer = (version: string, key = 'example.hello'): PackageOffer =>
 describe('installed apps', () => {
   it('says the service and the install state', () => {
     expect(installLine(hello)).toEqual({ tone: 'ok', text: 'Running' });
-    expect(installLine({ ...hello, running: false })).toEqual({ tone: 'off', text: 'Stopped' });
+    expect(installLine({ ...hello, running: false }, true)).toEqual({ tone: 'warn', text: 'Stopped' });
+    expect(installLine({ ...hello, running: false }, false)).toEqual({ tone: 'off', text: 'Off' });
+    expect(installLine(hello, false)).toEqual({ tone: 'warn', text: 'Off, still running' });
     expect(installLine({ ...hello, running: null }).tone).toBe('warn');
     expect(installLine({ ...hello, state: 'upgrading', step: 'trying its migrations on a copy' }).text)
       .toBe('Upgrading: trying its migrations on a copy');

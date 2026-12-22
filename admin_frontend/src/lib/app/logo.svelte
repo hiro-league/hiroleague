@@ -1,8 +1,10 @@
 <script lang="ts">
-  // HiroLeague's mark, where the shared shell shows an app's icon (the menu's head, the sign-in page).
-  import { base } from '$app/paths';
+  // Hiro Core's own small icon (app-icon.webp), beside its name in the menu. Its large picture, for the grid of apps, is
+  // the core's package's (hirocli/core-picture.webp).
+  import AppMark from '$kit/components/app-mark.svelte';
+  import icon from './app-icon.webp';
 
-  let { class: className = 'size-4' }: { class?: string } = $props();
+  let { class: className }: { class?: string } = $props();
 </script>
 
-<img src={`${base}/images/logo-only2.png`} alt="" class={['object-contain', className]} aria-hidden="true" />
+<AppMark src={icon} class={className} />

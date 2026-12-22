@@ -20,8 +20,9 @@ never moves either voice's days.
 
 **An item's life is code** (:func:`state_of`): the AI judges the day an item stops mattering, except for one that
 happened, which code settles from its weight (:func:`happened_until`); the dates settle the rest. An item is live
-until the person says it is over (closed) or the day it stops mattering passes (expired); one with a date of its own
-is "outcome not known" once that date has passed, until the person tells how it went or gives it a new date. Only
+until the person says it is over (closed) or the day it stops mattering passes (expired); one that was coming is
+"outcome not known" once its own date has passed, until the person tells how it went or gives it a new date. One that
+happened, or is going on, has no outcome to wait for: it stays live. Only
 ``closed`` (with its day) and ``left_on`` are stored. **An item that is over is kept, never read in a turn:** closed,
 expired, or left past the size limit, it is out of what Hiro has in mind (:func:`items`) and stays for the owner to
 see on the Memories page (:func:`over`), for the owner's ``memory.person.over_kept_days`` after its end; then the
@@ -231,16 +232,17 @@ def a_day(value: str) -> str:
         return ""
 
 
-def state_of(*, closed: bool, own_date: str, matters_until: str, today: str, left: bool = False) -> str:
+def state_of(*, kind: str, closed: bool, own_date: str, matters_until: str, today: str, left: bool = False) -> str:
     """An item's state on ``today``. Closed stays closed; one that left past the size limit stays left; the day it
-    stops mattering passed, it is expired; its own date passed, its outcome isn't known; else it is live."""
+    stops mattering passed, it is expired; one that was coming and whose own date passed, its outcome isn't known; else
+    it is live. A fix: one the person told of as happened read "outcome not known" too, and Hiro asked how it went."""
     if closed:
         return CLOSED
     if left:
         return LEFT
     if matters_until and matters_until < today:
         return EXPIRED
-    if own_date and own_date < today:
+    if kind == "coming" and own_date and own_date < today:
         return OUTCOME_NOT_KNOWN
     return LIVE
 
@@ -357,8 +359,8 @@ def about(workspace_path: Path, user_id: int, character_id: str) -> list[Group]:
 
 
 def _row_state(row: sqlite3.Row, today: str) -> str:
-    return state_of(closed=bool(row["closed"]), own_date=row["own_date"], matters_until=row["matters_until"],
-                    today=today, left=bool(row["left_on"]))
+    return state_of(kind=row["kind"], closed=bool(row["closed"]), own_date=row["own_date"],
+                    matters_until=row["matters_until"], today=today, left=bool(row["left_on"]))
 
 
 def _ended_on(row: sqlite3.Row, state: str) -> str:
@@ -628,7 +630,7 @@ def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, e
             return _done(NOT_APPLIED, "", f"fact {edit.id}", why=f"no fact {edit.id} of this person's")
         where = placed(row["skill"], row["place"], names)
     else:
-        row = conn.execute("SELECT what, closed, left_on, own_date, matters_until FROM short_term_items "
+        row = conn.execute("SELECT kind, what, closed, left_on, own_date, matters_until FROM short_term_items "
                            "WHERE id = ? AND user_id = ? AND character_id = ?",
                            (edit.id, user_id, character_id)).fetchone()
         if row is None or _row_state(row, today) in OVER:

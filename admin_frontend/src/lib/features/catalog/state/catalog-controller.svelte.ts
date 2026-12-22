@@ -314,6 +314,17 @@ export function createCatalogController(notify: Notify) {
 
   async function switchTab(tab: CatalogTabPreference) {
     await prefs.setActiveTab(tab);
+    await tabOpened(tab);
+  }
+
+  /** The address after a navigation: a tab it opens (the side menu's icon) loads as a click on the page's own tab. */
+  function followAddress() {
+    const before = prefs.activeTab;
+    prefs.followAddress();
+    if (prefs.activeTab !== before) void tabOpened(prefs.activeTab);
+  }
+
+  async function tabOpened(tab: CatalogTabPreference) {
     void activeProvidersStore.load({ silent: true });
     if (tab === 'models' && modelsResource.data.length === 0 && !modelsResource.loading) {
       await modelsResource.load();
@@ -463,6 +474,7 @@ export function createCatalogController(notify: Notify) {
     isHostingSelected,
     isAvailabilitySelected,
     switchTab,
+    followAddress,
     refreshCatalogProviders,
     openModelsForProvider,
     applyModelFilters,

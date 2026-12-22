@@ -19,6 +19,7 @@ export type PreferencePath =
   | 'chat.answer_window_min'
   | 'chat.cite_sources'
   | 'chat.instructions'
+  | 'chat.manners'
   | 'chat.max_messages'
   | 'chat.max_tool_rounds'
   | 'chat.preferred_answering_language'
