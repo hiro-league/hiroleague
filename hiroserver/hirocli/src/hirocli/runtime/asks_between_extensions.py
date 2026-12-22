@@ -11,6 +11,8 @@ Contract: hiro_channel_sdk.constants.
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 from hiro_channel_sdk.constants import (
@@ -25,6 +27,7 @@ from hiro_channel_sdk.extension import ExtensionRequestError
 from hiro_commons.log import Logger
 
 from ..domain.callers import APP_FOR_PERSON
+from ..domain.extensions import is_off
 from .ai_for_extensions import _caller_name
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
 
@@ -75,7 +78,10 @@ async def handle_extensions_ask(params: dict[str, Any], ctx: RequestContext) -> 
     manager = ctx.server_ctx.extension_manager
     target = _target(manager, to) if manager is not None else None
     if target is None:
-        raise RequestRefused("not_connected", f"{to} isn't connected to HiroLeague now.")
+        # Switched off by the owner is said, so nobody looks for a fault; the code stays the one askers know as "away"
+        off = await asyncio.to_thread(is_off, Path(ctx.server_ctx.workspace_path), to)
+        raise RequestRefused("not_connected", f"{to} is switched off in HiroLeague." if off
+                             else f"{to} isn't connected to HiroLeague now.")
     extension_id, info = target
     if method not in offered_methods(info):
         raise RequestRefused(ASK_ERROR_NOT_OFFERED, f"{to} doesn't offer {method}.")

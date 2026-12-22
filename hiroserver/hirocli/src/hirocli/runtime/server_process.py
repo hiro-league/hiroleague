@@ -539,6 +539,10 @@ async def _main(
 
     ctx.site_names = SiteNames(ctx)
     site_names_task = asyncio.create_task(ctx.site_names.run(), name="site_names")
+    # An app the owner switched off starts with the machine all the same (the system's setting): stopped again here
+    from hirocli.services import app_switch
+
+    tasks.keep(asyncio.to_thread(app_switch.keep_off, workspace_path), name="apps-keep-off")
 
     # --- Launch the admin UI as early as possible ---
     # Once `ctx` is built (line above) and both DBs exist, the admin UI has

@@ -28,6 +28,7 @@ from hiro_channel_sdk.addresses import at_https
 from hiro_channel_sdk.constants import (
     AUTH_CODE_SECONDS,
     AUTH_ERROR_INVALID_CODE,
+    CORE_EXTENSIONS_PATH,
     METHOD_AUTH_CODE,
     METHOD_AUTH_END,
     METHOD_SIGN_IN_HELD,
@@ -37,8 +38,8 @@ from hiro_channel_sdk.constants import (
 from hiro_commons import versions
 from hiro_commons.log import Logger
 
-from ..domain import approvals, person_tokens
-from ..domain.extensions import list_paired_extensions
+from ..domain import app_pictures, approvals, person_tokens
+from ..domain.extensions import list_paired_extensions, switched_off
 from ..domain.access import admin_access
 from ..domain.people import get_person, get_role
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
@@ -55,6 +56,10 @@ SIGN_IN_STATE_SECONDS = 600
 # The release whose kit follows a person to https (its https cookie, its links): an app built with an older one is
 # opened, signed in to and signed out of by http alone.
 HTTPS_KIT = (0, 3, 38)
+
+# The apps' order wherever they are listed (the app switcher in the admin and in every app, the Apps card), by their
+# names in the core; the core itself comes before them. An app not named here comes after these, by its title.
+APP_ORDER = ("code", "home", "net", "study", "train", "eval")
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +79,8 @@ class Site:
     roles: tuple[str, ...]  # () = every role
     online: bool
     follows_https: bool = False  # its kit can follow a person to https (HTTPS_KIT)
+    picture: str = ""  # the hash of its own picture, as the core keeps it (domain/app_pictures.py); "" = none
+    enabled: bool = True  # the owner's switch: off, it is in no list of apps to open (apps_to_open)
 
     def at(self, https: bool) -> str:
         """Its address for a page opened at https, or at http."""
@@ -133,8 +140,10 @@ def _approved_site(workspace_path: Path, site: Site) -> Site | None:
 
 def list_sites(manager: ExtensionManager | None, workspace_path: Path) -> list[Site]:
     """Every paired extension's declared site: live info when connected, else what it last declared; at the address
-    the owner approved (Permissions phase 8)."""
+    the owner approved (Permissions phase 8). In APP_ORDER, so a tile keeps its place when an app comes or goes."""
     live = manager.snapshot() if manager is not None else {}
+    off = switched_off(workspace_path)
+    pictures = app_pictures.hashes(workspace_path)
     sites: list[Site] = []
     seen: set[str] = set()
     for eid, conn in live.items():
@@ -149,12 +158,24 @@ def list_sites(manager: ExtensionManager | None, workspace_path: Path) -> list[S
         site = _site_from(paired.extension_id, paired.info or {}, online=False)
         if site is not None and (site := _approved_site(workspace_path, site)) is not None:
             sites.append(site)
-    return sites
+    return sorted((replace(s, enabled=s.extension_id not in off, picture=pictures.get(s.extension_id, ""))
+                   for s in sites), key=_place)
+
+
+def _place(site: Site) -> tuple[int, str]:
+    known = site.extension in APP_ORDER
+    return (APP_ORDER.index(site.extension) if known else len(APP_ORDER), site.title.casefold())
 
 
 def sites_for_roles(sites: list[Site], role_ids: list[str]) -> list[Site]:
     """The sites a person sees: a site that names roles shows to anyone holding any of them."""
     return [s for s in sites if not s.roles or any(r in s.roles for r in role_ids)]
+
+
+def apps_to_open(sites: list[Site], role_ids: list[str]) -> list[Site]:
+    """The apps a person is offered to open (the app switcher, the Apps card): those their roles see, without the
+    ones the owner switched off. An app that is on but not connected stays, shown as away."""
+    return [s for s in sites_for_roles(sites, role_ids) if s.enabled]
 
 
 def find_site(manager: ExtensionManager | None, workspace_path: Path, extension: str) -> Site | None:
@@ -282,10 +303,16 @@ async def handle_auth_code(params: dict[str, Any], ctx: RequestContext) -> dict[
 # ---------------------------------------------------------------------------
 
 
+def extensions_page(origin: str, levels: dict[str, str]) -> str:
+    """The admin's Extensions page at this address, for someone whose roles open it; else ""."""
+    return f"{origin.rstrip('/')}{CORE_EXTENSIONS_PATH}" if levels.get("extensions", "no") != "no" else ""
+
+
 def app_entry(site: Site, https: bool = False) -> dict[str, Any]:
-    """One app as the Apps card and the app switcher show it, its address the way the page they are on was opened."""
+    """One app as the Apps card and the app switcher show it, its address the way the page they are on was opened.
+    ``picture`` is its hash: the admin and each app's kit make their own address of it."""
     return {"extension": site.extension, "title": site.title, "icon": site.icon, "url": site.at(https),
-            "online": site.online}
+            "online": site.online, "picture": site.picture}
 
 
 async def handle_sites_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
@@ -295,12 +322,15 @@ async def handle_sites_list(params: dict[str, Any], ctx: RequestContext) -> dict
     person_id = str(params.get("person_id") or "")
     person = await asyncio.to_thread(get_person, workspace_path, person_id) if person_id else None
     if person is None:
-        return {"apps": [], "opens_settings": False}
+        return {"apps": [], "opens_settings": False, "opens_extensions": False}
     sites = await asyncio.to_thread(list_sites, ctx.server_ctx.extension_manager, workspace_path)
+    access = await asyncio.to_thread(admin_access, workspace_path, person.role_ids)
     return {
-        "apps": [app_entry(s, params.get("https") is True) for s in sites_for_roles(sites, person.role_ids)],
+        "apps": [app_entry(s, params.get("https") is True) for s in apps_to_open(sites, person.role_ids)],
         # Permissions phase 2: any page of the admin their roles open (the field keeps its name: apps read it)
-        "opens_settings": (await asyncio.to_thread(admin_access, workspace_path, person.role_ids)).opens_admin,
+        "opens_settings": access.opens_admin,
+        "opens_extensions": bool(extensions_page("", access.levels)),
+        "core_picture": app_pictures.core_picture().hash,
     }
 
 

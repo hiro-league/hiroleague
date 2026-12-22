@@ -339,6 +339,19 @@ def test_an_upgrade_is_held_as_a_job_while_it_runs(workspace: Path, monkeypatch)
     assert _runs(workspace) == [("done", "")]
 
 
+@pytest.mark.parametrize(("healthy", "events"), [(True, ["stop", "start", "stop"]), (False, ["stop", "start", "stop"])])
+def test_an_app_switched_off_runs_only_for_its_check_and_stays_off(workspace: Path, monkeypatch, healthy: bool,
+                                                                  events: list[str]) -> None:
+    from hirocli.domain.extensions import add_paired_extension, set_app_enabled
+
+    app = add_paired_extension(workspace, name=KEY, public_key="k", info={"name": KEY})
+    set_app_enabled(workspace, app.extension_id, False)
+    fake = Fake(monkeypatch, healthy=healthy)
+    done = app_upgrade.upgrade(workspace, KEY, package(workspace, manifest("0.1.1")))
+    assert done.outcome == ("upgraded" if healthy else "stayed")
+    assert fake.events == events and not fake.running
+
+
 def test_an_upgrade_that_fails_unexpectedly_is_left_to_its_job(workspace: Path, monkeypatch) -> None:
     Fake(monkeypatch)
 

@@ -25,7 +25,7 @@ import asyncio
 import contextlib
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +35,7 @@ from hiro_commons.logging_foundation import story
 
 from ..domain.config import core_ports
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
+from ..domain.extensions import switched_off
 from ..domain.front_door import Https, https_names, render
 from ..domain.https_certificates import HttpsCertificateError, HttpsCertificates
 from ..domain.site_names import (
@@ -297,7 +298,9 @@ class SiteNames:
         others = await asyncio.to_thread(list_other_sites, workspace)
         plan = served(claims, self._core_names(), others)
         self._say_clashes(plan.clashes)
-        return plan.sites
+        # An app the owner switched off keeps its names: they answer with a page that says so
+        off = await asyncio.to_thread(switched_off, workspace)
+        return [replace(s, switched_off=off.get(s.owner, "")) for s in plan.sites]
 
     async def _announce(self, names: set[str]) -> None:
         """Announce exactly ``names`` on the address they go on now; the old address's announcer stops."""

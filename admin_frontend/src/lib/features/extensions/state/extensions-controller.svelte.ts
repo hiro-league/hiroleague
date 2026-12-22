@@ -9,6 +9,8 @@ import {
   listExtensions,
   removeExtension,
   setExtensionAddress,
+  startInstalled,
+  stopInstalled,
   type ExtensionPairingData,
   type ExtensionRow
 } from '$lib/api/extensions';
@@ -34,7 +36,7 @@ export type ExtensionsController = ReturnType<typeof createExtensionsController>
 
 /**
  * The Extensions page: the one list of every extension (channel plugins and apps) with live status, its kind
- * filter, a channel's switch, removing one, installing a channel, adding an app, the test call and the listen
+ * filter, each one's switch, removing one, installing a channel, adding an app, the test call and the listen
  * address. The row picked opens About or Settings (each its own panel).
  */
 export function createExtensionsController(notify: Notify) {
@@ -60,7 +62,7 @@ export function createExtensionsController(notify: Notify) {
   const pairingAction = new Action();
   const removeAction = new Action();
   const testAction = new Action();
-  /** A channel's switch, one per row. */
+  /** The switch of a channel or an installed app, one per row. */
   const switching = new KeyedAction();
   /** The listen address being edited; it follows what the server says until the person edits it. */
   const host = new Draft<string>('', {
@@ -158,26 +160,24 @@ export function createExtensionsController(notify: Notify) {
     }
   }
 
-  /** A channel's switch: off stops it and keeps its settings; on starts it. */
-  async function toggle(row: ExtensionRow) {
-    const on = !row.enabled;
+  /** Switch one extension on or off: a channel's plugin, or an installed app's service. Off keeps its settings, and
+   * stays through a restart. */
+  async function setOn(row: ExtensionRow, on: boolean) {
+    const calls =
+      row.kind === 'channel' ? { on: enableChannel, off: disableChannel } : { on: startInstalled, off: stopInstalled };
     await switching.run(row.extension_id, async () => {
-      await (on ? enableChannel(row.name) : disableChannel(row.name));
+      await (on ? calls.on : calls.off)(row.name);
       await list.reload();
     });
     const error = switching.error(row.extension_id);
     if (error) notify('error', error);
   }
 
-  /** Ground B, phase 6: a channel that is down started again now, with a fresh count (its switch's own route). */
-  async function startAgain(row: ExtensionRow) {
-    await switching.run(row.extension_id, async () => {
-      await enableChannel(row.name);
-      await list.reload();
-    });
-    const error = switching.error(row.extension_id);
-    if (error) notify('error', error);
-  }
+  const toggle = (row: ExtensionRow) => setOn(row, !row.enabled);
+
+  /** Ground B, phase 6: one that is on and down, started again now (its switch's own route; a channel's count is
+   * fresh). */
+  const startAgain = (row: ExtensionRow) => setOn(row, true);
 
   async function remove(row: ExtensionRow) {
     const yes = await ask({

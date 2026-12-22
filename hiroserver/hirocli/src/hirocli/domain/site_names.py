@@ -89,6 +89,7 @@ class Site:
     upstream: str = ""  # host:port on this machine; empty = announced only, never proxied
     paths: tuple[str, ...] = ()  # only these are passed on (the rest answers 404); empty = every path
     announce: bool = True  # False for the machine's address: an address isn't a name to announce
+    switched_off: str = ""  # the title of the app it belongs to, when the owner switched it off: a page says so
 
 
 # ---------------------------------------------------------------------------

@@ -113,8 +113,8 @@ from ..domain.preferences.models_channels import ChannelsPreferences
 from ..domain.talkers import talking_numbers
 from ..domain import approvals, installs
 from ..domain.install_consent import at_pairing, left_off
-from ..services import app_install
-from . import app_asks
+from ..services import app_install, app_switch
+from . import app_asks, app_pictures
 from ..domain.extensions import (
     KIND_APP,
     KIND_CHANNEL,
@@ -405,6 +405,7 @@ class ExtensionManager:
         await asyncio.to_thread(approvals.keep, self._ctx.workspace_path, extension_id, dumped)  # Permissions phase 8
         if conn is not None:
             conn.info = dumped
+        await app_pictures.refresh(self, self._ctx.workspace_path, extension_id, dumped)
         log.info(
             f"✅ Extension info read again — {info.name} {info.version}",
             uses=len(info.uses),
@@ -781,6 +782,13 @@ class ExtensionManager:
         if conn.started_by_core:
             # A plugin starts on its settings, even empty ones: sent after every sign-in.
             tasks.keep(self._configure(conn), name=f"extension-configure-{conn.name}")
+        elif not extension.enabled:
+            # Switched off, yet the system started it (every installed app starts with the machine): stopped again
+            tasks.keep(asyncio.to_thread(app_switch.keep_off, self._ctx.workspace_path, conn.name),
+                       name=f"extension-keep-off-{conn.name}")
+        if not conn.started_by_core:  # an app: its picture for the grid, when it ships a new one
+            tasks.keep(app_pictures.refresh(self, self._ctx.workspace_path, conn.extension_id, conn.info),
+                       name=f"extension-picture-{conn.name}")
         try:
             async for raw in ws:
                 await self._handle_frame(conn, str(raw))

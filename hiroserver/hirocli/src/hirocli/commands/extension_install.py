@@ -385,7 +385,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         key: str = typer.Argument(..., help="The installed app's key (see `hiro extension list`)."),
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
-        """Start an app the core installed."""
+        """Switch an app the core installed on: it starts, and stays on."""
         _service(key, workspace, "extension_start")
 
     @extension_app.command("stop")
@@ -393,7 +393,7 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         key: str = typer.Argument(..., help="The installed app's key (see `hiro extension list`)."),
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
-        """Stop an app the core installed."""
+        """Switch an app the core installed off: it stops, and stays off until you start it."""
         _service(key, workspace, "extension_stop")
 
     @extension_app.command("system", hidden=True)

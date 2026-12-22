@@ -15,7 +15,8 @@ import pytest
 
 from hirocli.domain.config import Config
 from hirocli.domain.events import DomainEvent, DomainEventType
-from hirocli.domain.extensions import add_paired_extension
+from hirocli.domain import installs
+from hirocli.domain.extensions import add_paired_extension, set_app_enabled
 from hirocli.domain.front_door import FrontDoorAddressError, initial_config, parse_admin, render
 from hirocli.domain.site_names import (
     CORE_ID,
@@ -658,6 +659,29 @@ def test_a_removed_apps_names_and_a_changed_site_are_served_at_once(tmp_path: Pa
         before = len(caddy.loads)
         await names._on_change(DomainEvent(DomainEventType.SITES_CHANGED, tmp_path / "other", {}))
         assert len(caddy.loads) == before
+
+    asyncio.run(go())
+
+
+def test_the_names_of_an_app_switched_off_say_so_and_go_to_it_again_once_on(tmp_path: Path, caddy) -> None:
+    app = add_paired_extension(tmp_path, name="train", public_key="k", info={"name": "train"})
+    installs.add_install(tmp_path, key="train", kind="app", title="Fine tuning", version="0.1.0", port=8160,
+                         service="hiro-train", account="hiro-train", home="")
+
+    def handler() -> str:
+        [route] = [r for r in caddy.servers["http"]["routes"] if r.get("match") == [{"host": ["train.hiro.local"]}]]
+        return route["handle"][0]["handler"]
+
+    async def go() -> None:
+        names = _names(tmp_path, caddy)
+        await names.claim(app.extension_id, "train.hiro.local", 8160)
+        seen = [handler()]
+        for enabled in (False, True):
+            set_app_enabled(tmp_path, app.extension_id, enabled)
+            await names._on_change(DomainEvent(DomainEventType.SITES_CHANGED, tmp_path, {"name": "train"}))
+            seen.append(handler())
+        assert seen == ["subroute", "static_response", "subroute"]
+        assert "train.hiro.local" in names._publisher.names  # still its name
 
     asyncio.run(go())
 

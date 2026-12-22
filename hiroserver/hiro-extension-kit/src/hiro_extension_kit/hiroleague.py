@@ -43,22 +43,24 @@ from hiro_channel_sdk import (ExtensionClient, ExtensionCredentials, ExtensionIn
 from hiro_channel_sdk.addresses import over_https, same_way
 from hiro_channel_sdk.approvals import (AI_SEARCH, AI_USE, EVENT_APPROVAL_CHANGED, PARAM_SIGNED_IN, VOICE_SPEAK, WORDS,
                                         AppAsk, Approval)
-from hiro_channel_sdk.constants import (CORE_REPO, ENV_CORE_URL, ENV_PAIRING_CODE, EVENT_TYPE_RESOURCE_CHANGED,
-                                        METHOD_CORE_INFO, METHOD_EXTENSION_SETUP, METHOD_EXTENSION_SETUP_SAVE,
-                                        METHOD_SITES_CLAIM, METHOD_SITES_LIST, OFFER_KIND_SITE, SETUP_ERROR_FAILED,
+from hiro_channel_sdk.constants import (CORE_EXTENSIONS_PATH, CORE_REPO, CORE_TITLE, ENV_CORE_URL, ENV_PAIRING_CODE,
+                                        EVENT_TYPE_RESOURCE_CHANGED, METHOD_CORE_INFO, METHOD_EXTENSION_PICTURE,
+                                        METHOD_EXTENSION_SETUP, METHOD_EXTENSION_SETUP_SAVE, METHOD_SITES_CLAIM,
+                                        METHOD_SITES_LIST, METHOD_SITES_PICTURE, OFFER_KIND_SITE, SETUP_ERROR_FAILED,
                                         SETUP_ERROR_INVALID, SETUP_ERROR_ON_A_PAGE, SETUP_ERROR_UNKNOWN_ITEM,
                                         SITES_DOMAIN, SITES_ERROR_INVALID, SITES_ERROR_TAKEN)
 from hiro_channel_sdk.extension import STATUS_CONNECTED
 from hiro_channel_sdk.offers import FIELD_SECRET, check_values, refused
 from hiro_channel_sdk.manifest import dashed
 from hiro_channel_sdk.log_sender import LogSender
+from hiro_channel_sdk.pictures import AppPicture, picture_path
 from hiro_channel_sdk.workers import Worker
 from hiro_commons import logging_foundation, versions
 from sqlmodel import Session
 
 from . import calls, identity, settings
 from .auth.identity import DEV
-from .errors import AppError, Invalid, OutsideError, Unavailable, failed, refusal, translate
+from .errors import AppError, Invalid, NotFound, OutsideError, Unavailable, failed, refusal, translate
 from .events import bus
 from .extension import SetupInput, SetupProblem, SetupStep, ext
 from .follow import Follower, Refresh
@@ -79,7 +81,7 @@ PORT_ENV = "PORT"  # the port the app listens on, in its environment (an install
 SITES_TIMEOUT = 75.0
 APPS_TIMEOUT = 5.0  # the app switcher's list of apps (sites.list): someone is waiting with the grid open
 APPS_ASK_TIMEOUT = 15.0  # an ask to another app (extensions.ask), as the SDK's own default
-CORE_NAME = CORE_REPO  # "hiroleague": the core's tile in the app switcher (its icon is the core's own logo)
+CORE_NAME = CORE_REPO  # "hiroleague": the core's tile in the app switcher (the UI kit has its picture by it)
 HOME = "home"  # HomeHiro's name in the core
 CONNECTED = "hiroleague connected"  # published on the bus each time the link is connected (signed in)
 LOOPBACK = {"127.0.0.1", "localhost", "[::1]"}  # the core on the app's own machine
@@ -146,7 +148,8 @@ def info_for(site_url: str) -> ExtensionInfo:
     built = versions.built_with()  # the Hiro League release its kits and SDK come from (Versioning)
     return ExtensionInfo(name=e.name, version=e.version, build=versions.parse(e.version).build,
                          built_with=built.carried if built is not None else "",
-                         description=e.description, offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
+                         description=e.description, picture=e.image.hash if e.image else "",  # asked for when new
+                         offers=offers, uses=list(e.uses), voice_uses=list(e.voice_uses),
                          embed_uses=list(e.embed_uses), rerank_uses=list(e.rerank_uses),
                          repo=e.repo,  # its repo: CodeHiro keeps a report for it (HiroLeague's extensions.list)
                          features=list(e.features),  # its features and rights, granted per role in HiroLeague
@@ -361,6 +364,7 @@ class HiroLeagueLink(Worker):
         # What the core said of itself at its welcome (its version, build, where the kits last changed: version.py)
         self.core_said: dict[str, Any] = {}
         # (the real info is set at connect time, from the app's Extension: _connect)
+        self.pictures: dict[str, AppPicture] = {}  # the other apps' pictures, as last asked (picture_of)
         self.client = ExtensionClient("", ExtensionInfo(name=identity.app().name, version="0"),
                                       ExtensionCredentials(identity.app().data_dir / "hiroleague"), on_status=self._status)
         # The app's copies of what the core keeps (family, AI and voice profiles), kept fresh in one place (follow.py)
@@ -370,8 +374,16 @@ class HiroLeagueLink(Worker):
         # before approvals never does). Kept across a dropped connection: it is still what the core last said.
         self.approval: Approval | None = None
         self.client.on_event(EVENT_APPROVAL_CHANGED, self._approval_changed)
+        self.client.register_request(METHOD_EXTENSION_PICTURE, self._picture)
         self.client.register_request(METHOD_EXTENSION_SETUP, self._setup)
         self.client.register_request(METHOD_EXTENSION_SETUP_SAVE, self._setup_save)
+
+    async def _picture(self, _params: dict[str, Any]) -> dict[str, Any]:
+        """The app's own picture (`extension.picture`), which the core keeps for every app's grid."""
+        image = ext().image
+        if image is None:
+            raise ExtensionRequestError("not_found", f"{_title()} has no picture of its own.")
+        return image.wire()
 
     async def _setup(self, _params: dict[str, Any]) -> dict[str, Any]:
         """What the owner sets in the app (`extension.setup`): each of `Extension.setup` as the SDK's `SetupItem`, read
@@ -593,12 +605,13 @@ class HiroLeagueLink(Worker):
         return self.status()
 
     async def apps_for(self, person_id: str, request: Any | None = None) -> list[dict[str, Any]]:
-        """The app switcher (UI kit): the apps this person may open, as the core's Apps card lists them, HiroLeague
+        """The app switcher (UI kit): the apps this person may open, in the core's order, Hiro Core
         first when their role opens its settings and its address is known, this app marked `here`. `request`: the page
         they are for, whose way (http or https) each address follows; an app that can't follow stays at http."""
         here = {"extension": ext().name, "title": ext().site_title, "icon": ext().site_icon,
                 "url": same_way(self.site_url(), request),
-                "online": True, "here": True}
+                "online": True, "here": True,
+                "picture": picture_path(ext().name, ext().image.hash if ext().image else "")}
         if person_id == DEV:
             return [here]  # sign-in off (a dev copy): nobody to ask the core about
         if not self.client.connected:
@@ -616,16 +629,47 @@ class HiroLeagueLink(Worker):
         calls.done(log, f"HiroLeague: {METHOD_SITES_LIST}", started, timeout=APPS_TIMEOUT)
         with translate(AppsListError, "HiroLeague's list of apps can't be read"):
             apps = [{"extension": str(a["extension"]), "title": str(a["title"]), "icon": str(a.get("icon") or ""),
-                     "url": str(a["url"]), "online": bool(a["online"]), "here": a["extension"] == ext().name}
+                     "url": str(a["url"]), "online": bool(a["online"]), "here": a["extension"] == ext().name,
+                     "picture": picture_path(str(a["extension"]), str(a.get("picture") or ""))}
                     for a in answer["apps"]]
             opens_settings = bool(answer["opens_settings"])
+            opens_extensions = bool(answer.get("opens_extensions"))  # a core from before this doesn't say it
+            core_picture = picture_path(CORE_NAME, str(answer.get("core_picture") or ""))
         if not any(a["here"] for a in apps):
             apps.insert(0, here)  # this app's site isn't declared yet (no name): it still shows, as the one you're in
         admin = same_way(self.admin_url(), request)
         if opens_settings and admin:
-            apps.insert(0, {"extension": CORE_NAME, "title": "HiroLeague", "icon": CORE_NAME, "url": admin,
-                            "online": True, "here": False})
+            apps.insert(0, {"extension": CORE_NAME, "title": CORE_TITLE, "icon": CORE_NAME, "url": admin,
+                            "online": True, "here": False, "picture": core_picture,
+                            "extensions_url": f"{admin.rstrip('/')}{CORE_EXTENSIONS_PATH}" if opens_extensions else ""})
         return apps
+
+    async def picture_of(self, extension: str, picture_hash: str = "") -> AppPicture:
+        """An app's picture for the grid: this app's own from its build, another's (or the core's) from the core, kept
+        here until a page names a newer one."""
+        if extension == ext().name:
+            if ext().image is None:
+                raise NotFound(f"{_title()} has no picture of its own.")
+            return ext().image
+        kept = self.pictures.get(extension)
+        if kept is not None and kept.hash == picture_hash:
+            return kept
+        started = calls.start()
+        try:
+            answer = await self.client.request(METHOD_SITES_PICTURE, {"extension": extension}, timeout=APPS_TIMEOUT)
+        except ExtensionRequestError as exc:
+            if (refused := refusal(exc)) is not None:
+                raise refused from exc
+            if exc.code in ("not_connected", "timeout"):
+                raise Unavailable("HiroLeague didn't answer, so the app's picture can't be shown.") from exc
+            if exc.code in ("not_found", "method_not_found"):  # method_not_found: a core from before pictures
+                raise NotFound("That app has no picture.") from exc
+            raise AppsListError(f"HiroLeague couldn't give the app's picture ({exc.code}): {exc.message}") from exc
+        calls.done(log, f"HiroLeague: {METHOD_SITES_PICTURE}", started, timeout=APPS_TIMEOUT)
+        with translate(AppsListError, "The app's picture can't be read"):
+            picture = AppPicture.from_wire(answer)
+        self.pictures[extension] = picture
+        return picture
 
     async def ask(self, to: str, method: str, params: dict[str, Any] | None = None, *,
                   timeout: float = APPS_ASK_TIMEOUT, signed_in: str | None = None) -> dict[str, Any]:

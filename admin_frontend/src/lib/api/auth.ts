@@ -1,5 +1,4 @@
 import { apiRequest } from './client';
-import type { AppTile } from '$kit/api/apps';
 import type { Place } from '$kit/components/place';
 
 /** The person signed in to the admin (Phase 6: HiroLeague's own sign-in). */
@@ -56,10 +55,6 @@ export async function signIn(signInName: string, password: string) {
 /** `then`: where the browser goes next to be signed out of the apps' sites too (Phase 8); null = nowhere. */
 export async function signOut() {
   return apiRequest<{ then: string | null }>('/auth/sign-out', { method: 'POST' });
-}
-
-export async function listApps() {
-  return apiRequest<{ apps: AppTile[] }>('/apps'); // the dashboard's Apps card; the app switcher (UI kit) reads the same
 }
 
 /**

@@ -45,13 +45,17 @@
 	import MemoryPieces from './memory-pieces.svelte';
 	import type { AppTile } from '$kit/api/apps';
 
-	// The app switcher's sample list: HiroLeague (no core here: its logo falls back to an icon), this app, one offline.
+	// The app switcher's sample list: one app with a picture of its own (here a drawn dot: each app's ships in its build,
+	// and the gallery has none), this app, one offline, the rest with the "Unknown" picture.
+	const samplePicture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><circle cx="4.5" cy="4.5" r="4" fill="tomato"/></svg>')}`;
 	const sampleApps = async (): Promise<AppTile[]> => [
-		{ extension: 'hiroleague', title: 'HiroLeague', icon: 'hiroleague', url: 'http://hiro.local', online: true, here: false },
-		{ extension: 'home', title: 'Home', icon: 'house', url: '#home', online: true, here: true },
-		{ extension: 'net', title: 'Network', icon: 'network', url: '#net', online: true, here: false },
-		{ extension: 'train', title: 'Training', icon: 'scan-face', url: '#train', online: false, here: false },
-		{ extension: 'study', title: 'Study', icon: 'graduation-cap', url: '#study', online: true, here: false }
+		{ extension: 'hiroleague', title: 'Hiro Core', icon: 'hiroleague', picture: samplePicture, url: 'http://hiro.local', online: true, here: false, extensions_url: 'http://hiro.local/extensions' },
+		{ extension: 'code', title: 'CodeHiro', icon: 'chart', url: '#code', online: true, here: false },
+		{ extension: 'home', title: 'HomeHiro', icon: 'house', url: '#home', online: true, here: true },
+		{ extension: 'net', title: 'NetHiro', icon: 'network', url: '#net', online: true, here: false },
+		{ extension: 'study', title: 'StudyHiro', icon: 'graduation-cap', url: '#study', online: false, here: false },
+		{ extension: 'train', title: 'TrainHiro', icon: 'scan-face', url: '#train', online: true, here: false },
+		{ extension: 'eval', title: 'EvalHiro', icon: 'flask-conical', url: '#eval', online: true, here: false }
 	];
 
 	let level = $state(50);

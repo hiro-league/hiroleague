@@ -304,6 +304,15 @@ _DDL = [
         upgrade_stamp     TEXT NOT NULL DEFAULT ''
     )
     """,
+    # The picture each app ships, for the grid of apps (app_pictures.py): the image and its hash. One row per app that
+    # has one; it goes with the app's extension_records row, and is asked of the app again whenever its hash changes.
+    """
+    CREATE TABLE IF NOT EXISTS app_pictures (
+        extension_id TEXT PRIMARY KEY,
+        hash         TEXT NOT NULL DEFAULT '',
+        data         BLOB NOT NULL DEFAULT x''
+    )
+    """,
 ]
 
 # ---------------------------------------------------------------------------

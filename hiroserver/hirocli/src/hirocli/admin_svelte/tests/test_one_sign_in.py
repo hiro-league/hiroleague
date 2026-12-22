@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from hirocli.admin_svelte.route_rules import require_rule
 from hirocli.admin_svelte.routes import auth as auth_routes
 from hirocli.admin_svelte.routes.auth import RequireSignIn, auth_router
+from hirocli.domain.app_pictures import core_picture
 from hirocli.domain.access import CORE_SOURCE, set_rights
 from hirocli.domain.admin_sign_in import give_sign_in
 from hirocli.domain.core_features import every_core_key
@@ -91,16 +92,31 @@ def test_a_kid_signs_in_for_the_apps_only(family: dict[str, Any]) -> None:
     assert me["can_open_settings"] is False and me["role_name"] == "Kid"
     apps = client.get("/api/apps").json()["apps"]
     assert apps == [
-        {"extension": "hiroleague", "title": "HiroLeague", "icon": "hiroleague", "url": "http://testserver",
-         "online": True, "here": True},
+        {"extension": "hiroleague", "title": "Hiro Core", "icon": "hiroleague", "url": "http://testserver",
+         "online": True, "here": True, "picture": f"apps/hiroleague/picture?v={core_picture().hash}",
+         "extensions_url": ""},
         {"extension": "home", "title": "Home", "icon": "house", "url": "http://homehiro.local", "online": True,
-         "here": False},
+         "here": False, "picture": ""},
     ]
+    shown = client.get(f"/api/{apps[0]['picture']}")  # the picture a tile names, for whoever sees the grid
+    assert (shown.content, shown.headers["content-type"]) == (core_picture().data, "image/webp")
+    assert client.get("/api/apps/home/picture").status_code == 404
 
     # Every core permission opens the admin's pages, but a route with no rule stays the owner's
     set_rights(family["path"], "kid", CORE_SOURCE, every_core_key())
     assert client.get("/api/auth/me").json()["can_open_settings"] is True
     assert client.get("/api/secret").status_code == 403
+
+
+def test_the_grid_offers_the_extensions_page_only_to_who_may_open_it(family: dict[str, Any]) -> None:
+    client = family["client"]
+    _sign_in(client, "mark", "kid password")
+    set_rights(family["path"], "kid", CORE_SOURCE, ["logs.see"])  # opens the admin, not that page
+    assert client.get("/api/apps").json()["apps"][0]["extensions_url"] == ""
+    set_rights(family["path"], "kid", CORE_SOURCE, ["extensions.see"])
+    assert client.get("/api/apps").json()["apps"][0]["extensions_url"] == "http://testserver/extensions"
+    _sign_in(client, "michel", "correct horse")
+    assert client.get("/api/apps").json()["apps"][0]["extensions_url"] == "http://testserver/extensions"
 
 
 def test_a_signed_out_browser_goes_to_the_sign_in_page(family: dict[str, Any]) -> None:
@@ -144,12 +160,28 @@ def test_an_app_asks_which_apps_a_person_may_open(family: dict[str, Any]) -> Non
         msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
         server_ctx=SimpleNamespace(workspace_path=family["path"], extension_manager=family["ext"]),
     )
-    home = {"extension": "home", "title": "Home", "icon": "house", "url": "http://homehiro.local", "online": True}
+    home = {"extension": "home", "title": "Home", "icon": "house", "url": "http://homehiro.local", "online": True, "picture": ""}
+    core = {"core_picture": core_picture().hash}
     owner = _run(sign_in.handle_sites_list({"person_id": family["michel"].person_id}, ctx))
-    assert owner == {"apps": [home], "opens_settings": True}
+    assert owner == {"apps": [home], "opens_settings": True, "opens_extensions": True, **core}
     kid = _run(sign_in.handle_sites_list({"person_id": family["mark"].person_id}, ctx))
-    assert kid == {"apps": [home], "opens_settings": False}
-    assert _run(sign_in.handle_sites_list({"person_id": "nobody"}, ctx)) == {"apps": [], "opens_settings": False}
+    assert kid == {"apps": [home], "opens_settings": False, "opens_extensions": False, **core}
+    nobody = {"apps": [], "opens_settings": False, "opens_extensions": False}
+    assert _run(sign_in.handle_sites_list({"person_id": "nobody"}, ctx)) == nobody
+
+
+def test_every_list_of_apps_is_in_one_order(family: dict[str, Any], monkeypatch) -> None:
+    """The app grid is the same everywhere: the core, then APP_ORDER, then an app it doesn't name, whatever order they
+    connected in; the core's own list and the one it gives an app agree."""
+    names = ("zebra", "eval", "study", "hello", "home", "train", "net", "code")
+    client = _with_apps(family, monkeypatch, *(_app_info(n, NEW_KIT) for n in names))
+    ordered = ["code", "home", "net", "study", "train", "eval", "hello", "zebra"]
+    listed = client.get("/api/apps", headers=HTTP).json()["apps"]
+    assert [a["extension"] for a in listed] == ["hiroleague", *ordered]
+    ctx = SimpleNamespace(msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
+                          server_ctx=SimpleNamespace(workspace_path=family["path"], extension_manager=family["ext"]))
+    answer = _run(sign_in.handle_sites_list({"person_id": family["michel"].person_id}, ctx))
+    assert [a["extension"] for a in answer["apps"]] == ordered
 
 
 def test_a_next_off_the_site_goes_to_its_start(family: dict[str, Any]) -> None:
@@ -218,8 +250,8 @@ def test_signing_out_here_passes_through_every_app(family: dict[str, Any], monke
     then = client.post("/api/auth/sign-out", headers=HTTP).json()["then"]
     hop = "http://hiro.local/api/auth/sign-out/next"
     assert _browse(client, then) == [
-        "http://home.hiro.local/api/auth/signout", hop, "http://old.hiro.local/api/auth/signout", hop,
-        "http://net.hiro.local/api/auth/signout", hop, "http://hiro.local/sign-in", ""]
+        "http://home.hiro.local/api/auth/signout", hop, "http://net.hiro.local/api/auth/signout", hop,
+        "http://old.hiro.local/api/auth/signout", hop, "http://hiro.local/sign-in", ""]
     assert client.get("/api/auth/me", headers=HTTP).json()["signed_in"] is False
 
 
@@ -230,8 +262,8 @@ def test_signing_out_at_https_ends_at_https_an_old_kit_by_http(family: dict[str,
     then = client.post("/api/auth/sign-out", headers=HTTPS).json()["then"]
     assert _browse(client, then) == [
         "https://home.hiro.local/api/auth/signout", "https://hiro.local/api/auth/sign-out/next",
-        "http://old.hiro.local/api/auth/signout", "http://hiro.local/api/auth/sign-out/next",
         "https://net.hiro.local/api/auth/signout", "https://hiro.local/api/auth/sign-out/next",
+        "http://old.hiro.local/api/auth/signout", "http://hiro.local/api/auth/sign-out/next",
         "https://hiro.local/sign-in", ""]
     # An address somebody made up never sends a browser to https while it is off
     monkeypatch.setattr(auth_routes, "_https_is_on", lambda _path: False)
@@ -260,12 +292,12 @@ def test_every_address_follows_the_page_it_is_on(family: dict[str, Any], monkeyp
     app whose kit can't follow and one whose address has a number or a port."""
     client = _with_apps(family, monkeypatch, _app_info("home", NEW_KIT), _app_info("old", OLD_KIT),
                         _app_info("net", NEW_KIT, "http://192.168.1.20:8100"), _app_info("unsaid", ""))
-    at_http = ["http://home.hiro.local", "http://old.hiro.local", "http://192.168.1.20:8100", "http://unsaid.hiro.local"]
+    at_http = ["http://home.hiro.local", "http://192.168.1.20:8100", "http://old.hiro.local", "http://unsaid.hiro.local"]
     at_https = ["https://home.hiro.local", *at_http[1:]]
     for headers, way, sites in ((HTTP, "http", at_http), (HTTPS, "https", at_https)):
         apps = client.get("/api/apps", headers=headers).json()["apps"]
         assert [a["url"] for a in apps] == [f"{way}://hiro.local", *sites]
-        back = [client.get(f"/api/auth/for/{a}", headers=headers).headers["location"] for a in ("home", "old", "net")]
+        back = [client.get(f"/api/auth/for/{a}", headers=headers).headers["location"] for a in ("home", "net", "old")]
         assert [b.split("/api/")[0] for b in back] == sites[:3]
 
     ctx = SimpleNamespace(msg=SimpleNamespace(routing=SimpleNamespace(sender_id="ext-home")),
