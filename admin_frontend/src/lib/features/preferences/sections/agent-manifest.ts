@@ -208,7 +208,7 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
-        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, About you and
+        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, the facts and
         // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
         {
           kind: 'grid',

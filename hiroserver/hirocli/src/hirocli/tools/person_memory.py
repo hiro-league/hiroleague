@@ -1,5 +1,5 @@
 """What Hiro knows about a person (Hiro Row 1 - Mind B): list, correct, remove. The one way to the two new memories
-(About you, short-term memory) for the admin's Memories page and the terminal; the store is
+(what is known, skill by skill, and short-term memory) for the admin's Memories page and the terminal; the store is
 ``domain/person_memory.py``.
 
 Not Hiro's tools (``available_to_hiro`` stays "never"): memory has no tool, it is read at the start of a turn and
@@ -40,7 +40,8 @@ class PersonMemoryPeopleResult:
 
 @dataclass
 class PersonMemoryResult:
-    """What Hiro knows about one person on ``today``: their groups in order, each with its facts, and what is on their
+    """What Hiro knows about one person on ``today``: their groups in order, each with its skill and its facts, the
+    ``skills`` those are shown under (``registry.standing``: id, name, and on, off or gone), and what is on their
     mind, the last spoken of first. The items that are over (closed, expired or left past the size limit) are apart in
     ``over``, the last ended first: kept to be seen, never read in a turn."""
 
@@ -48,6 +49,7 @@ class PersonMemoryResult:
     name: str = ""
     character_id: str = ""
     today: str = ""  # the house's day the items' states were read on, YYYY-MM-DD
+    skills: list[dict[str, Any]] = field(default_factory=list)
     groups: list[dict[str, Any]] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
     over: list[dict[str, Any]] = field(default_factory=list)
@@ -110,6 +112,7 @@ def _whose(person: str, character: str | None, workspace: str | None, workspace_
 
 def _known(who: _Whose) -> PersonMemoryResult:
     from ..domain import person_memory
+    from ..services.skills import registry
 
     result = PersonMemoryResult(person_id=who.person_id, name=who.name, character_id=who.character_id, today=who.today)
     if who.user_id is not None:
@@ -118,6 +121,7 @@ def _known(who: _Whose) -> PersonMemoryResult:
                         for i in person_memory.items(who.workspace_path, who.user_id, who.character_id, who.today)]
         result.over = [i.model_dump()
                        for i in person_memory.over(who.workspace_path, who.user_id, who.character_id, who.today)]
+    result.skills = [dict(s) for s in registry.standing(who.workspace_path, {g["skill"] for g in result.groups})]
     return result
 
 
@@ -144,7 +148,8 @@ class PersonMemoryPeopleTool(Tool):
 class PersonMemoryListTool(Tool):
     name = "person_memory_list"
     description = (
-        "What Hiro knows about one person: About you (their lasting facts, in groups) and short-term memory (what is "
+        "What Hiro knows about one person: their lasting facts (in groups, each under one of Hiro's skills) and "
+        "short-term memory (what is "
         "on their mind: each item's kind, weight, its own date, the day they last spoke of it, the day it stops "
         "mattering, and whether its outcome is known), and the items that are over (closed, expired or left past "
         "the size limit), kept a while to be seen"
@@ -186,7 +191,7 @@ class PersonMemorySkillsTool(Tool):
             result.skills.append({
                 "id": skill.id, "name": skill.name, "when": skill.when, "text": skill.text, "built_in": skill.built_in,
                 "status": status.status_line(
-                    status.Standing(record=own, about=about if skill.id == skill_records.ABOUT_YOU else [],
+                    status.Standing(record=own, about=[g for g in about if g.skill == skill.id],
                                     ended=ended.get(skill.id)), house_today()),
                 "record": [{"id": e.id, "what": e.what, "started_at": e.started_at, "ended": e.ended,
                             "ended_at": e.ended_at} for e in reversed(own)],
@@ -197,20 +202,37 @@ class PersonMemorySkillsTool(Tool):
 # -- correct ------------------------------------------------------------------------------------------------------------
 
 
-def _correct_fact(who: _Whose, item_id: int, *, text: str | None, group: str | None, **_: Any) -> None:
+def _to_skill(who: _Whose, named: str | None) -> str:
+    """The id of the skill a correction names, "" for none (what is corrected keeps its own). Refused for one that
+    isn't there: a skill whose file was taken away takes nothing new."""
+    from ..domain.person_memory import PersonMemoryError
+    from ..services.skills import registry
+
+    if not (named or "").strip():
+        return ""
+    found = registry.find(registry.load(who.workspace_path), named or "")
+    if found is None:
+        raise PersonMemoryError("This skill is no longer there.")
+    return found.id
+
+
+def _correct_fact(who: _Whose, item_id: int, *, text: str | None, group: str | None, skill: str | None,
+                  **_: Any) -> None:
     from ..domain import person_memory
 
     person_memory.correct_fact(who.workspace_path, _user(who), who.character_id, item_id, fact=text or "",
-                               group=group or "")
+                               group=group or "", skill=_to_skill(who, skill))
 
 
-def _correct_group(who: _Whose, item_id: int, *, name: str | None, into: int | None, **_: Any) -> None:
+def _correct_group(who: _Whose, item_id: int, *, name: str | None, into: int | None, skill: str | None,
+                   **_: Any) -> None:
     from ..domain import person_memory
 
     if into is not None:
         person_memory.merge_group(who.workspace_path, _user(who), who.character_id, item_id, into)
     else:
-        person_memory.rename_group(who.workspace_path, _user(who), who.character_id, item_id, name or "")
+        person_memory.rename_group(who.workspace_path, _user(who), who.character_id, item_id, name or "",
+                                   skill=_to_skill(who, skill))
 
 
 def _correct_item(who: _Whose, item_id: int, *, text: str | None, kind: str | None, weight: str | None,
@@ -251,8 +273,8 @@ def _one_of(table: dict[str, Any], what: str) -> Any:
 class PersonMemoryCorrectTool(Tool):
     name = "person_memory_correct"
     description = (
-        "Correct what Hiro knows about one person: a fact's words and group; a group's name, or its merge into "
-        "another group; an item's words, kind, weight, date and the day it stops mattering. Answers what Hiro knows "
+        "Correct what Hiro knows about one person: a fact's words, skill and group; a group's name and skill, or its "
+        "merge into another group; an item's words, kind, weight, date and the day it stops mattering. Answers what Hiro knows "
         "after it"
     )
     params = {
@@ -261,6 +283,8 @@ class PersonMemoryCorrectTool(Tool):
         "id": ToolParam(int, "The fact's, the group's or the item's id"),
         "text": ToolParam(str, "A fact's or an item's words, in one line", required=False),
         "group": ToolParam(str, "For a fact: the name of the group it belongs to", required=False),
+        "skill": ToolParam(str, "For a fact or a group: the skill it moves to, by its name or id (default: its own)",
+                           required=False),
         "name": ToolParam(str, "For a group: its new name", required=False),
         "into": ToolParam(int, "For a group: the id of the group it is merged into", required=False),
         "kind": ToolParam(str, "For an item: happened, coming or going_on", required=False),
@@ -273,12 +297,13 @@ class PersonMemoryCorrectTool(Tool):
 
     def execute(self, person: str, what: str, id: int, text: str | None = None, group: str | None = None,  # noqa: A002
                 name: str | None = None, into: int | None = None, kind: str | None = None, weight: str | None = None,
-                date: str | None = None, until: str | None = None, character: str | None = None,
+                date: str | None = None, until: str | None = None, skill: str | None = None,
+                character: str | None = None,
                 workspace: str | None = None, *, workspace_path: Path | None = None) -> PersonMemoryResult:
         correct = _one_of(_CORRECT, what)
         who = _whose(person, character, workspace, workspace_path)
-        correct(who, int(id), text=text, group=group, name=name, into=into, kind=kind, weight=weight, date=date,
-                until=until)
+        correct(who, int(id), text=text, group=group, skill=skill, name=name, into=into, kind=kind, weight=weight,
+                date=date, until=until)
         # Ids only: a person's words stay out of the logs
         log.info(f"Memory: a {what} of what Hiro knows about a person was corrected", what=what, record_id=int(id),
                  person_id=who.person_id, character_id=who.character_id)

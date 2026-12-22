@@ -15,12 +15,12 @@
   import type { MemoriesTabPreference } from '$lib/preferences/keys';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { adminMemorySource } from './state/memory-source';
-  // What Hiro knows about a person (Hiro Row 1 - Mind B): About you, short-term memory and the skills as they stand
+  // What Hiro knows about a person (Hiro Row 1 - Mind B): the facts skill by skill, short-term memory and the skills as they stand
   // for them, from the core
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import OptionChips from '$kit/ui/option-chips.svelte';
   import { HiroKnowsTabs } from '$lib/features/hiro-knows/hiro-knows-tabs.svelte';
-  import AboutYouTab from '$lib/features/hiro-knows/AboutYouTab.svelte';
+  import UserDataTab from '$lib/features/hiro-knows/UserDataTab.svelte';
   import ShortTermTab from '$lib/features/hiro-knows/ShortTermTab.svelte';
   import { PersonSkills } from '$lib/features/hiro-knows/person-skills.svelte';
   import SkillsTab from '$lib/features/hiro-knows/SkillsTab.svelte';
@@ -59,7 +59,7 @@
       ariaControls: MEMORIES_A11Y.memoriesPanel
     },
     { id: 'graph', label: 'Graph', kind: 'pane', icon: Share2 },
-    { id: 'about', label: 'About you', kind: 'pane', icon: UserRound },
+    { id: 'about', label: 'User data', kind: 'pane', icon: UserRound },
     { id: 'short-term', label: 'Short-term', kind: 'pane', icon: Clock },
     { id: 'skills', label: 'Skills', kind: 'pane', icon: Sparkles }
   ];
@@ -115,7 +115,7 @@
       emptyMessage="No graph yet — build it from the Add tab (enable “build entity graph”)."
     />
   {:else if tabPrefs.activeTab === 'about'}
-    <AboutYouTab c={knows} />
+    <UserDataTab c={knows} />
   {:else if tabPrefs.activeTab === 'short-term'}
     <ShortTermTab c={knows} />
   {:else if tabPrefs.activeTab === 'skills'}

@@ -1,5 +1,5 @@
-// The Memories page's About you and Short-term tabs (Hiro Row 1 - Mind B): the person and the character picked, what
-// that character knows about them from the core, and the fact, the group or the item open in its side panel. Every change goes to the core, which
+// The Memories page's User data and Short-term tabs (Hiro Row 1 - Mind B): the person and the character picked, what
+// that character knows about them from the core, the skill picked, and the fact, the group or the item open in its side panel. Every change goes to the core, which
 // answers what Hiro knows after it.
 import {
   correctFact,
@@ -20,7 +20,18 @@ import { Action } from '$kit/state/action.svelte';
 import { Draft } from '$kit/state/draft.svelte';
 import { Resource } from '$kit/state/resource.svelte';
 import { dayOf } from '$kit/format/time';
-import { factForm, groupChange, groupForm, itemForm, type FactForm, type GroupForm, type ItemForm } from './hiro-knows-model';
+import { itemForm, type ItemForm } from './hiro-knows-model';
+import {
+  bySkill,
+  factChange,
+  factTo,
+  groupChange,
+  groupTo,
+  skillFactForm,
+  skillGroupForm,
+  type SkillFactForm,
+  type SkillGroupForm
+} from './skill-facts-model';
 
 export class HiroKnowsTabs {
   readonly people = new Resource(listMemoryPeople);
@@ -41,25 +52,28 @@ export class HiroKnowsTabs {
     const who = this.who;
     return who.person && who.character ? getPersonMemory(who, signal) : Promise.resolve(null);
   });
-  readonly groups = $derived(this.known.data?.groups ?? []);
+  /** The facts, skill by skill. */
+  readonly skills = $derived(this.known.data ? bySkill(this.known.data) : []);
+  /** The skill picked; the first until one is, or once the one picked has gone. */
+  pickedSkill = $state('');
+  readonly skill = $derived(this.skills.find((s) => s.id === this.pickedSkill) ?? this.skills[0]);
   /** The house's day, which the days shown are told from ("Today", "Tomorrow"). */
   readonly now = $derived(this.known.data ? dayOf(this.known.data.today) : new Date());
 
   /** A fact open in its panel. */
   factOpen = $state(false);
-  readonly fact = new Draft<FactForm | null>(null, {
+  readonly fact: Draft<SkillFactForm | null> = new Draft<SkillFactForm | null>(null, {
     guard: false,
     save: async (f) => {
-      if (f) this.known.set(await correctFact(this.who, f.id, f.text, f.group));
+      if (f) this.known.set(await correctFact(this.who, f.id, factChange(f, this.fact.saved)));
     }
   });
-  /** A group open in its panel, to rename it or merge it into another. */
+  /** A group open in its panel, to rename it, move it to another skill or merge it into another. */
   groupOpen = $state(false);
-  readonly group = new Draft<GroupForm | null>(null, {
+  readonly group: Draft<SkillGroupForm | null> = new Draft<SkillGroupForm | null>(null, {
     guard: false,
     save: async (g) => {
-      const change = g && groupChange(g);
-      if (g && change) this.known.set(await correctGroup(this.who, g.id, change));
+      if (g) this.known.set(await correctGroup(this.who, g.id, groupChange(g, this.group.saved)));
     }
   });
   /** An item open in its panel. */
@@ -76,13 +90,13 @@ export class HiroKnowsTabs {
   readonly removing = new Action();
 
   editFact = (fact: AboutFactData, group: AboutGroupData) => {
-    this.fact.load(factForm(fact, group), true);
+    this.fact.load(skillFactForm(fact, group), true);
     this.#opened(this.fact);
     this.factOpen = true;
   };
 
   editGroup = (group: AboutGroupData) => {
-    this.group.load(groupForm(group), true);
+    this.group.load(skillGroupForm(group), true);
     this.#opened(this.group);
     this.groupOpen = true;
   };
@@ -91,6 +105,18 @@ export class HiroKnowsTabs {
     this.item.load(itemForm(item), true);
     this.#opened(this.item);
     this.itemOpen = true;
+  };
+
+  groupsOf = (skill: string) => this.skills.find((s) => s.id === skill)?.groups ?? [];
+
+  /** Another skill picked in a fact's panel, or in a group's. */
+  factToSkill = (id: string) => {
+    const to = this.skills.find((s) => s.id === id);
+    if (this.fact.value && this.fact.saved && to) this.fact.value = factTo(this.fact.value, this.fact.saved, to);
+  };
+  groupToSkill = (id: string) => {
+    const to = this.skills.find((s) => s.id === id);
+    if (this.group.value && to) this.group.value = groupTo(this.group.value, to);
   };
 
   saveFact = async () => {

@@ -74,7 +74,7 @@ if feature_active("knowledge"):
     api_router.include_router(knowledge_router)
 api_router.include_router(memory_graph_router)
 api_router.include_router(memory_router)
-api_router.include_router(person_memory_router)  # About you and short-term memory (Hiro Row 1 - Mind B)
+api_router.include_router(person_memory_router)  # What Hiro knows about a person (Hiro Row 1 - Mind B)
 api_router.include_router(reminders_router)
 api_router.include_router(config_router)
 api_router.include_router(catalog_router)

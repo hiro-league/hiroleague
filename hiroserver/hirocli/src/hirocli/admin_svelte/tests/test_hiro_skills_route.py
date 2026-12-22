@@ -22,8 +22,10 @@ def test_every_skill_with_its_text_and_its_switch(tmp_path: Path, monkeypatch: p
     app.include_router(route.preferences_router, prefix="/api")
     app.dependency_overrides[_own_workspace_id] = lambda: "ws-1"
     client = TestClient(app)
-    [about] = client.get("/api/preferences/hiro-skills").json()
-    [shipped] = registry.load(tmp_path)
+    [about, media] = client.get("/api/preferences/hiro-skills").json()
+    [shipped, _media] = registry.load(tmp_path)
     assert about == {"id": "about_you", "name": "About you", "when": shipped.when, "text": shipped.text, "on": True}
+    assert (media["id"], media["name"], media["on"]) == ("media", "Media", True)
     prefs.update_many({"chat.skills_off": ["about_you"]})
-    assert [(s["id"], s["on"]) for s in client.get("/api/preferences/hiro-skills").json()] == [("about_you", False)]
+    assert [(s["id"], s["on"]) for s in client.get("/api/preferences/hiro-skills").json()] == [
+        ("about_you", False), ("media", True)]

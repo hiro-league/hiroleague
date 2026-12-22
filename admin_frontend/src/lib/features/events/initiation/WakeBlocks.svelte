@@ -118,7 +118,7 @@
       </section>
       <div class="grid gap-5 sm:grid-cols-2">
         <section class="grid content-start gap-1.5">
-          <h4 class={GROUP_HEAD}>About you</h4>
+          <h4 class={GROUP_HEAD}>User data</h4>
           <div class={GROUP_BODY}>
             {#each s.about as g, gi (gi)}
               <div class="text-sm">

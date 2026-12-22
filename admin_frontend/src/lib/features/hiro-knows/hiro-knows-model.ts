@@ -1,7 +1,7 @@
-// The Memories page's About you and Short-term tabs: the words for an item's kind and weight, the copies their side
-// panels edit, and what a group's save asks for.
+// The Memories page's User data and Short-term tabs: the words for an item's kind and weight and for who spoke of a
+// thing, and the copy an item's side panel edits. The facts' and groups' panels are skill-facts-model.ts's.
 import { plural } from '$kit/format/number';
-import type { AboutFactData, AboutGroupData, ItemKind, ItemWeight, OverState, ShortItemData, SpokenData } from '$lib/api/person-memory';
+import type { ItemKind, ItemWeight, OverState, ShortItemData, SpokenData } from '$lib/api/person-memory';
 
 export const KIND_LABEL: Record<ItemKind, string> = { happened: 'Happened', coming: 'Coming', going_on: 'Going on' };
 export const WEIGHT_LABEL: Record<ItemWeight, string> = { minor: 'Minor', normal: 'Normal', major: 'Major' };
@@ -20,15 +20,9 @@ export function overWords(state: OverState, ended: string, day: (d: string) => s
   return state === 'expired' ? `Expired after ${day(ended)}` : `${OVER_LABEL[state]} ${day(ended)}`;
 }
 
-/** A fact open in its panel: its words and its group's name. */
-export type FactForm = { id: number; text: string; group: string };
-/** A group open in its panel: its new name, and the id of the group it is merged into ('' for none). */
-export type GroupForm = { id: number; from: string; name: string; into: string };
 /** An item open in its panel. */
 export type ItemForm = Pick<ShortItemData, 'id' | 'what' | 'kind' | 'weight' | 'own_date' | 'matters_until'>;
 
-export const factForm = (fact: AboutFactData, group: AboutGroupData): FactForm => ({ id: fact.id, text: fact.fact, group: group.name });
-export const groupForm = (group: AboutGroupData): GroupForm => ({ id: group.id, from: group.name, name: group.name, into: '' });
 export const itemForm = (i: ShortItemData): ItemForm => ({
   id: i.id,
   what: i.what,
@@ -49,10 +43,3 @@ export function voiceWords(days: number, first: string, last: string, day: (d: s
 /** Both voices on a remembered thing, for its line: "Michel: Tue, Dec 8 · Hiro: —". */
 export const spokenLine = (s: SpokenData, person: string, day: (d: string) => string) =>
   `${person}: ${voiceWords(s.person_days, s.said_on, s.last_spoken_of, day)} · Hiro: ${voiceWords(s.hiro_days, s.hiro_first, s.hiro_last, day)}`;
-
-/** What a group's save asks for: a merge when another group is picked, else its new name; null when there is neither. */
-export function groupChange(form: GroupForm): { into: number } | { name: string } | null {
-  if (form.into) return { into: Number(form.into) };
-  const name = form.name.trim();
-  return name ? { name } : null;
-}

@@ -1,4 +1,4 @@
-"""The Memories page's About you, Short-term and Skills tabs (Hiro Row 1 - Mind B): what a character knows about a
+"""The Memories page's User data, Short-term and Skills tabs (Hiro Row 1 - Mind B): what a character knows about a
 person, read and corrected (``character``: its id; with none, the house's default one), and the skills as they stand
 for that person, read only. Each route calls its tool
 (``tools/person_memory.py``) and answers what is known after it, so the page shows what was kept.
@@ -54,7 +54,16 @@ class AboutFactOut(BaseModel):
 class AboutGroupOut(BaseModel):
     id: int
     name: str
+    skill: str  # the id of the skill it is under
     facts: list[AboutFactOut]
+
+
+class FactsSkillOut(BaseModel):
+    """A skill facts are shown under."""
+
+    id: str
+    name: str
+    state: str  # on, off (the owner switched it off) or gone (its file was taken away; its facts stay)
 
 
 class ShortItemOut(BaseModel):
@@ -82,6 +91,7 @@ class PersonMemoryOut(BaseModel):
     name: str
     character_id: str
     today: str
+    skills: list[FactsSkillOut]
     groups: list[AboutGroupOut]
     items: list[ShortItemOut]
     over: list[ShortItemOut]  # the items that are over, kept to be seen: never read in a turn
@@ -121,14 +131,16 @@ class FactIn(BaseModel):
     character: str = ""
     text: str
     group: str
+    skill: str = ""  # the skill it moves to; "" keeps its own
 
 
 class GroupIn(BaseModel):
-    """A group's new name, or the group it is merged into (``into``, which wins)."""
+    """A group's new name and skill, or the group it is merged into (``into``, which wins)."""
 
     person: str
     character: str = ""
     name: str = ""
+    skill: str = ""  # the skill it moves to; "" keeps its own
     into: int | None = None
 
 
@@ -191,7 +203,8 @@ async def person_memory_people(workspace_id: WorkspaceIdDep) -> MemoryPeopleOut:
 
 @person_memory_router.get("/person-memory", response_model=PersonMemoryOut)
 async def person_memory(person: str, workspace_id: WorkspaceIdDep, character: str = "") -> Any:
-    """What a character knows about one person: their facts in their groups, and what is on their mind."""
+    """What a character knows about one person: their facts in their groups, under their skills, and what is on their
+    mind."""
     return await run_in_threadpool(_list, workspace_id, person, character)
 
 
@@ -203,9 +216,9 @@ async def person_skills(person: str, workspace_id: WorkspaceIdDep, character: st
 
 @person_memory_router.put("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
 async def correct_fact(fact_id: int, body: FactIn, workspace_id: WorkspaceIdDep) -> Any:
-    """Save a fact's words and group."""
+    """Save a fact's words, skill and group."""
     return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "fact", fact_id, text=body.text,
-                                   group=body.group)
+                                   group=body.group, skill=body.skill)
 
 
 @person_memory_router.delete("/person-memory/facts/{fact_id}", response_model=PersonMemoryOut)
@@ -216,9 +229,9 @@ async def remove_fact(fact_id: int, person: str, workspace_id: WorkspaceIdDep, c
 
 @person_memory_router.put("/person-memory/groups/{group_id}", response_model=PersonMemoryOut)
 async def correct_group(group_id: int, body: GroupIn, workspace_id: WorkspaceIdDep) -> Any:
-    """Rename a group, or merge it into another."""
+    """Rename a group or move it to another skill, or merge it into another."""
     return await run_in_threadpool(_correct, workspace_id, body.person, body.character, "group", group_id, name=body.name,
-                                   into=body.into)
+                                   into=body.into, skill=body.skill)
 
 
 @person_memory_router.put("/person-memory/items/{item_id}", response_model=PersonMemoryOut)

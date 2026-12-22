@@ -652,8 +652,8 @@ export interface MemoryRetrievalRenderPreferences {
   max_summary_chars: MaxEntitySummaryChars;
 }
 /**
- * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
- * knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+ * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows
+ * about them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a
  * conversation, with its own AI profile and prompt; it runs while memory and remembering are on
  * (``memory.enabled``, ``memory.extraction.enabled``).
  */

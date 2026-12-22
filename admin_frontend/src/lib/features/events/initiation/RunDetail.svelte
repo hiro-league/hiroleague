@@ -1,6 +1,6 @@
 <script lang="ts">
   // One run of memory extraction (Hiro Row 1 - Mind B), in the side panel: the exchanges it read, what else it was
-  // given (About you and short-term memory as they stood), what became of every edit it returned, then the owner's
+  // given (the facts and short-term memory as they stood), what became of every edit it returned, then the owner's
   // note, under the strip that jumps to a block.
   //
   // Built from: the UI kit's TableShell; shadcn-svelte's Table and Badge; the Events page's JourneyStrip and
@@ -60,7 +60,7 @@
 {#snippet given()}
   <div class="grid gap-5 sm:grid-cols-2">
     <section class="grid content-start gap-1.5">
-      <h4 class={GROUP_HEAD}>About you, as it stood</h4>
+      <h4 class={GROUP_HEAD}>User data, as it stood</h4>
       <div class={GROUP_BODY}>
         {#each r.given?.about ?? [] as g, gi (gi)}
           <div class="text-sm">

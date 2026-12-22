@@ -5,9 +5,11 @@
   quiet ``memory.extraction.idle_flush_hours``, so a conversation that stops is read whatever it holds.
 - **A run** (:meth:`MemoryExtractions.run`) reads the exchanges past the bookmark, asks memory extraction for its
   edits in one AI call (``extraction.py``), and hands them to ``person_memory.apply``, which writes them and moves the
-  bookmark in one transaction. It is given the skills' questions that still wait and the uses that touch the
-  exchanges: its edits end the questions the person answered or refused, keep the new ones, and say where each use
-  stands. A skill switched off is in none of it, and nothing new is kept for it. It keeps the run for the
+  bookmark in one transaction. It is given the skills with their keep lines, the facts under them, the skills'
+  questions that still wait and the uses that touch the exchanges: its edits file each fact under the skill it fits,
+  whichever was in use, end the questions the person answered or refused, keep the new ones, and say where each use
+  stands. A skill switched off, or one whose file is gone, is in none of it, nothing new is kept for it, and what is
+  kept there already stays. It keeps the run for the
   Events page (``mind_records.extraction_run``).
 - **A failed AI call** leaves the bookmark where it is: the job counts the failure and reads the same exchanges
   again. It is allowed :data:`ALLOWED` failures: on its last try the exchanges are passed over, so the conversation's
@@ -218,11 +220,12 @@ def _skills_did(workspace_path: Path, *, channel_id: int, user_id: int, characte
     return skills, [a for a in asks if a.skill in ids], [u for u in uses if u.skill in ids and u.how != skill_uses.OFF]
 
 
-def _asked_for(skills: list[registry.Skill], off: set[str], named: str) -> str:
-    """The skill a question the run gives is kept for: the one it names, About you for none; "" when that one is
-    switched off, before the run or (``off``) while it asked. Pure."""
-    found = registry.find(skills, named) or registry.find(skills, skill_records.ABOUT_YOU)
-    return found.id if found is not None and found.id not in off else ""
+def _kept_under(skills: list[registry.Skill], off: set[str], named: str, otherwise: str) -> str:
+    """The skill something the run gives is kept under: the one it names, of ``skills``, else ``otherwise``; "" when
+    that one is switched off, before the run or (``off``) while it asked. Pure."""
+    found = registry.find(skills, named)
+    skill = found.id if found is not None else otherwise
+    return "" if skill in off else skill
 
 
 class MemoryExtractions:
@@ -285,12 +288,14 @@ class MemoryExtractions:
                                           str(last_read.get("created_at") or ""))
         said = _said(turns, person, character)
         today = _house_day(now)
-        groups = await asyncio.to_thread(person_memory.about, path, user_id, channel.character_id)
         items = await asyncio.to_thread(person_memory.items, path, user_id, channel.character_id, today)
         # What the skills did with the person: the questions that still wait, and the uses in these exchanges
         skills, asks, uses = await asyncio.to_thread(
             _skills_did, path, channel_id=channel_id, user_id=user_id, character_id=channel.character_id,
             since=str(turns[0].get("created_at") or ""), until=str(turns[-1].get("created_at") or ""))
+        # The facts of a skill Hiro doesn't have now (switched off, or its file taken away) stay where they are, unread
+        known = await asyncio.to_thread(person_memory.about, path, user_id, channel.character_id)
+        groups = [g for g in known if g.skill in {s.id for s in skills}]
         started = time.perf_counter()
         count = exchanges_in(turns)
         # A quiet read can hold only what Hiro said on his own: a start nobody answered
@@ -302,7 +307,7 @@ class MemoryExtractions:
                 with noting_calls() as calls:
                     edits = await extraction.ask(path, person=person, character=character, today=now.astimezone(),
                                                  groups=groups, items=items, said=said, asks=asks, uses=uses,
-                                                 skills={s.id: s.name for s in skills})
+                                                 skills=skills)
             except ExtractionError as exc:
                 if exc.waits:  # the call wasn't made: no failure, the same exchanges later
                     story.retitle(f"{person}: not read, {exc.words}")
@@ -325,7 +330,11 @@ class MemoryExtractions:
                     day=_house_day(said[-1].at), since=_house_day(said[0].at), today=today,
                     size=int(prefs.person.short_term_size),
                     most_new=int(prefs.person.new_items_per_run), bookmark=bookmark,
-                    skill_named=partial(_asked_for, skills, off), asked_at=utc_iso(said[-1].at))
+                    # A skill with no keep line remembers nothing of its own: a fact named for it goes where one that
+                    # fits no skill does
+                    fact_skill=partial(_kept_under, [s for s in skills if s.keep], off),
+                    ask_skill=partial(_kept_under, skills, off), names={s.id: s.name for s in skills},
+                    asked_at=utc_iso(said[-1].at))
                 summary = _summary(done)
                 story.retitle(f"{person}: {summary}")
                 log.info(f"✅ Memory extraction: {read_words} read for {person}: {summary}",
@@ -333,7 +342,7 @@ class MemoryExtractions:
                          not_applied=sum(1 for d in done if d["kind"] == person_memory.NOT_APPLIED))
                 await self._record(now, channel, user_id, person, started, calls, summary, said, done,
                                    given=extraction.given(groups, items, asks, person=person,
-                                                                  character=character, today=now.astimezone()))
+                                                                  character=character, today=now.astimezone(), skills=skills))
         if not quiet and len(turns) < len(ordered_turns(rows)):  # what is left waits for the conversation to go quiet
             await asyncio.to_thread(self._wait_until, channel_id, quiet_at)
         return None

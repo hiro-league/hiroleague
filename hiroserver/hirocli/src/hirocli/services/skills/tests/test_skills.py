@@ -56,6 +56,9 @@ def test_a_skill_file_is_its_name_when_it_applies_then_its_text() -> None:
     assert skill.when == "you want to know the person better, or they are telling you about themselves"
     assert skill.text.startswith("A friend learns") and skill.text.endswith("curious about next.")
     assert "\n\n" in skill.text  # its own paragraphs stay
+    assert skill.keep == ""  # it may say what is worth remembering for it, or nothing
+    kept = registry.parse("media", "name: Media\nwhen: films: any\nkeep: what they watched\n  and why\n\nText.")
+    assert (kept.when, kept.keep, kept.text) == ("films: any", "what they watched and why", "Text.")
 
 
 @pytest.mark.parametrize("raw, says", [

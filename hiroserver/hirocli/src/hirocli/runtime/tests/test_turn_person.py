@@ -80,7 +80,7 @@ def _knows(house: Path, user_id: int, character: str = "hiro", *, facts: list[tu
            items: list[ItemEdit] | None = None, day: str = TODAY) -> None:
     """Memory extraction's write, the two memories' one writer."""
     person_memory.apply(house, user_id, character, Edits(
-        facts=[FactEdit(group=group, fact=fact) for group, fact in facts or []], items=items or []),
+        facts=[FactEdit(skill="About you", group=group, fact=fact) for group, fact in facts or []], items=items or []),
         day=day, today=day, size=30, most_new=10)
 
 
@@ -126,6 +126,21 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
     assert f"| Blood test results | coming | Tuesday, December 8 (in 2 days) | weighs heavily | {spoken}" in shown
     assert f"| Repainting the kids' room | going on |  |  | {spoken}" in shown
     assert shown.count("Now (the house's time)") == 1
+
+
+def test_a_turn_shows_every_skills_facts_and_each_skills_status_counts_its_own(house: Path) -> None:
+    for skill, name in (("about_you", "About you"), ("media", "Media")):
+        (registry.house_dir(house) / skill).mkdir(parents=True)
+        (registry.house_dir(house) / skill / registry.SKILL_FILE).write_text(
+            f"name: {name}\nwhen: always\n\nText.", encoding="utf-8")
+    user_id, conversation_id = _michel_known(house)
+    person_memory.apply(house, user_id, "hiro", Edits(facts=[FactEdit(skill="", group="Films", fact="Loved Severance")]),
+                        fact_skill=lambda _named, _else: "media", day=TODAY, today=TODAY, size=30, most_new=10)
+    shown = _shown(house, user_id, conversation_id)
+    assert "| Married to Sara |" in shown and "### Films" in shown and "| Loved Severance |" in shown
+    rows = {line.split(" | ")[0].removeprefix("| "): line for line in shown.splitlines() if line.startswith("| ")}
+    assert "You know 3 things about them (Work, Family)." in rows["About you"]
+    assert "You know 1 thing about them (Films)." in rows["Media"]
 
 
 def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path) -> None:

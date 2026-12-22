@@ -62,6 +62,8 @@ def test_about_you_ships_with_the_core_as_a_skill() -> None:
     assert "## What to learn about\n" in skill.text and "never a full list" in skill.text
     for group in ("The basics", "Home and family", "Work and study", "Beliefs and values", "Plans and dreams"):
         assert f"- **{group}:**" in skill.text
+    # Films, shows, music and books are the Media skill's
+    assert "Media and culture" not in skill.text and skill.keep.startswith("lasting facts about them and their life")
     assert skill.text.count('(see "What to learn about")') == 2
     assert "put the skill down" not in skill.text.lower() and "in use" not in skill.text
 
@@ -119,7 +121,7 @@ def _extraction(house: Path, user_id: int, edits: Edits) -> None:
 
 def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path) -> None:
     user_id, conversation_id = _michel(house)
-    _extraction(house, user_id, Edits(facts=[FactEdit(group="Work", fact="Builds his own software")]))
+    _extraction(house, user_id, Edits(facts=[FactEdit(skill="About you", group="Work", fact="Builds his own software")]))
 
     # Before anything is asked, every turn shows the skill with what is known
     _answers(house, conversation_id, "m-0")
@@ -140,7 +142,7 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
 
     # Memory extraction reads the answer: the fact is kept and the question ends. The skill wrote neither.
     [asked] = skill_records.entries(house, user_id, "hiro", ABOUT_YOU, open_only=True)
-    _extraction(house, user_id, Edits(facts=[FactEdit(group="Basics", fact="He is 44")],
+    _extraction(house, user_id, Edits(facts=[FactEdit(skill="About you", group="Basics", fact="He is 44")],
                                       asks=[AskEdit(id=asked.id, ended="answered")]))
     _answers(house, conversation_id, "m-2")
     after = _shown(house, user_id, conversation_id, "m-2")

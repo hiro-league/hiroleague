@@ -18,6 +18,7 @@ from hirocli.domain.skill_uses import LEFT, QUIET, SkillUse
 from hirocli.services.ai_ask import structured
 from hirocli.services.memory import extraction
 from hirocli.services.memory.extraction import ExtractionError, Said
+from hirocli.services.skills.registry import Skill
 
 
 def _use(use_id: int, skill: str, began: datetime, *, how: str = "", ended: datetime | None = None) -> SkillUse:
@@ -31,7 +32,8 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         person="Michel", character="Hiro", today=today,
         groups=[Group(id=1, name="Work", facts=[Fact(id=12, fact="his own software projects", said_on="2026-12-01",
                                                      last_spoken_of="2026-12-05", person_days=3,
-                                                     hiro_first="2026-12-05", hiro_last="2026-12-05", hiro_days=1)])],
+                                                     hiro_first="2026-12-05", hiro_last="2026-12-05", hiro_days=1)]),
+                Group(id=2, name="Films", skill="media", facts=[Fact(id=13, fact="loved Severance")])],
         items=[Item(id=7, kind="coming", what="blood test results", weight="major", own_date="2026-12-08",
                     matters_until="2026-12-12", state=OUTCOME_NOT_KNOWN),
                Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20")],
@@ -40,15 +42,24 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
                     started_at=today.isoformat(), ended="", ended_at="")],
         uses=[_use(4, "about_you", today), _use(5, "media", today, how=QUIET, ended=today),
               _use(6, "media", today, how=LEFT, ended=today)],
-        skills={"about_you": "About you", "media": "Media"})
+        skills=[Skill("about_you", "About you", "when", "text", keep="lasting facts"),
+                Skill("media", "Media", "when", "text", keep="what they watched"),
+                Skill("jokes", "Jokes", "when", "text")])
     assert text.splitlines() == [
         "The person: Michel",
         "The character: Hiro",
         "Today: Wednesday 2026-12-09 (the house's date)",
         "",
+        "THE CHARACTER'S SKILLS (each with its keep line):",
+        "- About you: lasting facts",
+        "- Media: what they watched",
+        "- Jokes",
+        "",
         "ABOUT Michel (each fact with its id):",
-        "Work",
+        "About you / Work",
         "- [12] his own software projects (Michel: 3 days, last Dec 5 · Hiro: 1 day (Dec 5))",
+        "Media / Films",
+        "- [13] loved Severance",
         "",
         "ON THEIR MIND (each item with its id):",
         "- [7] coming · major · its own day 2026-12-08 · matters until 2026-12-12 · outcome not known: "
@@ -73,6 +84,7 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
 def test_with_nothing_known_yet_it_is_told_so() -> None:
     text = extraction.context_text(person="Michel", character="Hiro", today=datetime(2026, 12, 9).astimezone(),
                                    groups=[], items=[], said=[])
+    assert "THE CHARACTER'S SKILLS: none" in text
     assert "ABOUT Michel: nothing yet" in text and "ON THEIR MIND: nothing now" in text
     assert "SKILLS USED" not in text
 

@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { factForm, groupChange, groupForm, itemForm, overWords, spokenLine, voiceWords } from './hiro-knows-model';
+import { itemForm, overWords, spokenLine, voiceWords } from './hiro-knows-model';
 
 const never = { hiro_first: '', hiro_last: '', hiro_days: 0 };
-const group = {
-  id: 4,
-  name: 'Work',
-  facts: [{ id: 9, fact: 'Teaches Arabic', said_on: '2026-12-01', last_spoken_of: '2026-12-01', person_days: 1, ...never }]
-};
+const fact = { id: 9, fact: 'Teaches Arabic', said_on: '2026-12-01', last_spoken_of: '2026-12-01', person_days: 1, ...never };
 
 describe('an item that is over', () => {
   const day = (d: string) => `<${d}>`;
@@ -23,10 +19,6 @@ describe('an item that is over', () => {
 });
 
 describe('the panels’ copies', () => {
-  it('a fact is edited with its group’s name', () => {
-    expect(factForm(group.facts[0], group)).toEqual({ id: 9, text: 'Teaches Arabic', group: 'Work' });
-  });
-
   it('an item is edited without the days code sets', () => {
     const item = {
       id: 3,
@@ -56,20 +48,6 @@ describe('who spoke of a remembered thing', () => {
   });
 
   it('a fact’s line names the person, then Hiro', () => {
-    expect(spokenLine(group.facts[0], 'Sherif', day)).toBe('Sherif: 12-01 · Hiro: —');
-  });
-});
-
-describe('a group’s save', () => {
-  it('is a merge when another group is picked, whatever the name says', () => {
-    expect(groupChange({ ...groupForm(group), name: 'Job', into: '7' })).toEqual({ into: 7 });
-  });
-
-  it('is a new name otherwise, trimmed', () => {
-    expect(groupChange({ ...groupForm(group), name: '  Job ' })).toEqual({ name: 'Job' });
-  });
-
-  it('is nothing with no name and no group picked', () => {
-    expect(groupChange({ ...groupForm(group), name: '  ' })).toBeNull();
+    expect(spokenLine(fact, 'Sherif', day)).toBe('Sherif: 12-01 · Hiro: —');
   });
 });

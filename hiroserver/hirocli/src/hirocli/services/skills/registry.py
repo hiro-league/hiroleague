@@ -1,17 +1,19 @@
 """The skill registry (Hiro Row 1 - Mind B): finding the skills, their index lines and their texts. It never
 decides which skill applies: Hiro does, from the index.
 
-A skill is a folder holding one text file, ``skill.md``: its name, when it applies, then its text.
+A skill is a folder holding one text file, ``skill.md``: its name, when it applies, what is worth remembering for it,
+then its text.
 
     name: About you
     when: keep using this skill from time to time to learn as much as you
           can about the person, or when they are telling you about themselves
+    keep: lasting facts about them and their life
 
     A friend learns someone over months. ...
 
 The lines before the first empty line are its fields (a line that starts with a space carries the field above on);
-everything after is the text Hiro reads when it picks the skill. A skill is its file and nothing else: no code, table
-or tool is any skill's own.
+everything after is the text Hiro reads when it picks the skill. ``keep`` may be left out: without it the skill remembers
+nothing of its own. A skill is its file and nothing else: no code, table or tool is any skill's own.
 
 The built-in skills are part of the core's package (``hirocli/skills/<id>/``); the skills a house adds are in its
 workspace (``<workspace>/skills/<id>/``). A folder's name is the skill's id. A skill file that can't be read is left
@@ -21,7 +23,9 @@ Each part of a skill, and when Hiro sees it:
 
 - its line in the skills list (name, when it applies, and its status, built by code from its record for this
   person, ``status.py``): in every turn;
-- its text: once, at the message where Hiro read it, while it is in use (``loaded.py``).
+- its text: once, at the message where Hiro read it, while it is in use (``loaded.py``);
+- its keep line: never. Memory extraction reads it, to file what the person says under the skill it fits
+  (``services/memory/extraction.py``).
 
 **A skill can be switched off** (``chat.skills_off``, Settings → Agent), for everyone: it is then out of Hiro's sight
 everywhere until it is on again, and a use going on stops at once (``uses.py``). What is for Hiro reads
@@ -33,13 +37,15 @@ Reading the files blocks: call :func:`load` and :func:`for_hiro` off the loop.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.constants.storage import SKILLS_DIR
 from hiro_commons.log import Logger
+
+from ...domain.skill_records import ABOUT_YOU
 
 log = Logger.get("SKILLS")
 
@@ -48,7 +54,7 @@ SKILL_FILE = "skill.md"
 BUILT_IN_DIR = Path(__file__).resolve().parent.parent.parent / "skills"
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_FIELDS = ("name", "when")
+_FIELDS = ("name", "when", "keep")
 
 
 class SkillFileError(ValueError):
@@ -57,13 +63,15 @@ class SkillFileError(ValueError):
 
 @dataclass(frozen=True)
 class Skill:
-    """One skill: its id (its folder's name), the name Hiro reads, when it applies, and its text."""
+    """One skill: its id (its folder's name), the name Hiro reads, when it applies, its text, and what is worth
+    remembering about the person for it ("" for nothing)."""
 
     id: str
     name: str
     when: str
     text: str
     built_in: bool = False
+    keep: str = ""
 
 
 def parse(skill_id: str, raw: str, *, built_in: bool = False) -> Skill:
@@ -87,7 +95,7 @@ def parse(skill_id: str, raw: str, *, built_in: bool = False) -> Skill:
     if not text.strip():
         raise SkillFileError("it has no text after its fields")
     return Skill(id=skill_id, name=fields["name"], when=fields["when"], text=text.strip(),
-                 built_in=built_in)
+                 built_in=built_in, keep=fields.get("keep", ""))
 
 
 def _read_folder(root: Path, *, built_in: bool) -> list[Skill]:
@@ -150,6 +158,18 @@ def find(skills: Sequence[Skill], wanted: str) -> Skill | None:
     if not key:
         return None
     return next((s for s in skills if key in (_key(s.id), _key(s.name))), None)
+
+
+def standing(workspace_path: Path, held: Iterable[str]) -> list[dict[str, str]]:
+    """The skills a person's facts are shown under, for the owner's pages, each with its ``id``, ``name`` and ``state``
+    (blocking): every skill there is, About you first, "on" or "off" as the owner's switch has it; then the ones of
+    ``held`` (the skills the facts are under) whose file was taken away, "gone", named after their id."""
+    skills, off = load(workspace_path), switched_off(workspace_path)
+    ids = {s.id for s in skills}
+    return [{"id": s.id, "name": s.name, "state": "off" if s.id in off else "on"}
+            for s in sorted(skills, key=lambda s: s.id != ABOUT_YOU)] + [
+        {"id": gone, "name": re.sub(r"[-_]+", " ", gone).strip().capitalize(), "state": "gone"}
+        for gone in sorted(set(held) - ids)]
 
 
 def index_line(skill: Skill, status: str = "") -> str:

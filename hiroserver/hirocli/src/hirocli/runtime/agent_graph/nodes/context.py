@@ -107,9 +107,10 @@ def last_talked(rows: list[dict[str, Any]]) -> datetime | None:
 
 def turn_person(workspace_path: Path, *, rows: list[dict[str, Any]], user_id: int, character_id: str,
                 now: datetime) -> TurnPerson:
-    """The turn's person as this turn sees them (blocking): their About you and what is on their mind today, kept
-    for this person and this character, and when they last wrote. The store answers only the items that are live
-    or whose outcome isn't known: a closed or expired one is never shown."""
+    """The turn's person as this turn sees them (blocking): what Hiro knows about them, whatever the skill
+    it is under, and what is on their mind today, kept for this person and this character, and when they last wrote.
+    The store answers only the items that are live or whose outcome isn't known: a closed or expired one is never
+    shown."""
     from ....domain import person_memory
 
     if not user_id:
@@ -138,8 +139,7 @@ def turn_skills(workspace_path: Path, *, rows: list[dict[str, Any]], channel_id:
     ended, last, today = skill_uses.last_ended(past), skill_uses.last_of_each(past), now.date()
     statuses = [status.status_line(
         status.Standing(record=[e for e in record if e.skill == s.id],
-                        # What Hiro knows about a person is About you's
-                        about=(about or []) if s.id == skill_records.ABOUT_YOU else [], ended=ended.get(s.id)),
+                        about=[g for g in about or [] if g.skill == s.id], ended=ended.get(s.id)),
         today, waiting_shown=None if wake else status.WAITING_IN_A_REPLY) for s in skills]
     shown = list(zip(skills, statuses, strict=True))
     table = [SkillRow(name=s.name, when=s.when, status=line, last_used=loaded.last_used_words(last.get(s.id), today))

@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 from hiro_commons.sqlite import opened
 
+from hirocli.domain import data_store
 from hirocli.domain import person_memory as pm
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.memory_ingest_cursor import get_read_to
@@ -218,25 +219,140 @@ def _about(ws: Path, character: str = HIRO) -> dict[str, list[str]]:
 
 
 def test_a_fact_is_added_under_a_group_that_fits_or_a_new_one(ws: Path) -> None:
-    done = _apply(ws, Edits(facts=[FactEdit(group="Work", fact="his own software projects"),
-                                   FactEdit(group="Family", fact="married to Sara"),
-                                   FactEdit(group="work", fact="works from home")]))
+    done = _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="his own software projects"),
+                                   FactEdit(skill="About you", group="Family", fact="married to Sara"),
+                                   FactEdit(skill="About you", group="work", fact="works from home")]))
     assert _kinds(done) == [pm.FACT_ADDED] * 3
     assert _about(ws) == {"Work": ["his own software projects", "works from home"], "Family": ["married to Sara"]}
 
 
 def test_a_fact_is_changed_in_place_and_a_group_left_empty_goes(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Home", fact="lives in Cairo")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Home", fact="lives in Cairo")]))
     fact = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
-    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, group="Places", fact="lives in Alexandria")]))
+    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, skill="About you", group="Places", fact="lives in Alexandria")]))
     assert done[0]["kind"] == pm.FACT_CHANGED and done[0]["before"] == "Home: lives in Cairo"
     assert _about(ws) == {"Places": ["lives in Alexandria"]}
     assert pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0].id == fact.id
 
 
+# -- each skill's own facts -------------------------------------------------------------------------------------------
+
+
+def _filed(named: str, otherwise: str) -> str:
+    """The skill a name stands for: Media, About you, one that is switched off ("Garden"), and any other name for
+    none."""
+    return {"Media": "media", "About you": "about_you", "Garden": ""}.get(named, otherwise)
+
+
+NAMES = {"media": "Media", "about_you": "About you"}
+
+
+def _by_skill(ws: Path) -> dict[str, dict[str, list[str]]]:
+    found: dict[str, dict[str, list[str]]] = {}
+    for g in pm.about(ws, get_default_user_id(ws), HIRO):
+        found.setdefault(g.skill, {})[g.name] = [f.fact for f in g.facts]
+    return found
+
+
+def test_a_fact_is_kept_under_the_skill_it_fits_and_a_groups_name_is_used_once_within_a_skill(ws: Path) -> None:
+    done = _apply(ws, Edits(facts=[FactEdit(skill="Media", group="Likes", fact="slow, strange shows"),
+                                   FactEdit(skill="About you", group="Likes", fact="tea"),
+                                   FactEdit(skill="Media", group="likes", fact="Severance"),
+                                   FactEdit(skill="nothing there", group="Work", fact="a teacher"),
+                                   FactEdit(skill="Garden", group="Balcony", fact="grows basil")]),
+                  fact_skill=_filed, names=NAMES)
+    assert _by_skill(ws) == {"media": {"Likes": ["slow, strange shows", "Severance"]},
+                             "about_you": {"Likes": ["tea"], "Work": ["a teacher"]}}
+    # The run's record says where each went; one for a skill that is switched off isn't kept, and says why
+    assert [(d["kind"], d["where"]) for d in done] == [
+        (pm.FACT_ADDED, "Media / Likes"), (pm.FACT_ADDED, "About you / Likes"), (pm.FACT_ADDED, "Media / likes"),
+        (pm.FACT_ADDED, "About you / Work"), (pm.NOT_APPLIED, "Balcony")]
+    assert "switched off" in done[-1]["why"]
+
+
+def test_a_fact_moves_to_another_skill_by_its_id_and_stays_under_its_own_when_none_is_named(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Films", fact="loved Severance")]), fact_skill=_filed,
+           day="2026-12-01")
+    fact = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
+    moved = _apply(ws, Edits(facts=[FactEdit(id=fact.id, skill="Media", group="Films", fact="loved Severance")]),
+                   fact_skill=_filed, names=NAMES, day="2026-12-04")
+    assert (moved[0]["where"], moved[0]["before"]) == ("Media / Films", "About you / Films: loved Severance")
+    [group] = pm.about(ws, get_default_user_id(ws), HIRO)  # the group it left went, with nothing left in it
+    assert (group.skill, group.facts[0].id, group.facts[0].said_on, group.facts[0].person_days) == (
+        "media", fact.id, "2026-12-01", 2)
+    # A name that is no skill's moves nothing, and one switched off takes nothing
+    _apply(ws, Edits(facts=[FactEdit(id=fact.id, skill="?", group="Films", fact="loved Severance, all of it")]),
+           fact_skill=_filed)
+    _apply(ws, Edits(facts=[FactEdit(id=fact.id, skill="Garden", group="Films", fact="x")]), fact_skill=_filed)
+    assert _by_skill(ws) == {"media": {"Films": ["loved Severance, all of it"]}}
+
+
+def test_the_owner_moves_a_fact_and_a_group_to_another_skill(ws: Path) -> None:
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Films", fact="loved Severance"),
+                            FactEdit(skill="About you", group="Films", fact="wants to see Hamnet"),
+                            FactEdit(skill="About you", group="Books", fact="is reading Ishiguro"),
+                            FactEdit(skill="Media", group="Books", fact="no crime novels")]), fact_skill=_filed)
+    user = get_default_user_id(ws)
+    ids = {f.fact: f.id for g in pm.about(ws, user, HIRO) for f in g.facts}
+    groups = {(g.skill, g.name): g.id for g in pm.about(ws, user, HIRO)}
+    # One fact, to a group of its own there; with no skill given, it stays under its own
+    pm.correct_fact(ws, user, HIRO, ids["wants to see Hamnet"], fact="wants to see Hamnet", group="To try", skill="media")
+    pm.correct_fact(ws, user, HIRO, ids["wants to see Hamnet"], fact="wants to see Hamnet soon", group="To try")
+    # A whole group, its name kept; a name taken there is a merge
+    pm.rename_group(ws, user, HIRO, groups["about_you", "Films"], "Films", skill="media")
+    with pytest.raises(pm.PersonMemoryError, match="merge into it"):
+        pm.rename_group(ws, user, HIRO, groups["about_you", "Books"], "Books", skill="media")
+    pm.merge_group(ws, user, HIRO, groups["about_you", "Books"], groups["media", "Books"])
+    assert _by_skill(ws) == {"media": {"Films": ["loved Severance"], "To try": ["wants to see Hamnet soon"],
+                                       "Books": ["is reading Ishiguro", "no crime novels"]}}
+    with pytest.raises(pm.NotThere):
+        pm.rename_group(ws, user, "another-character", groups["about_you", "Films"], "Films", skill="media")
+
+
+# The groups' table and its index as they stood before a group had its skill
+_GROUPS_BEFORE = """
+    CREATE TABLE about_groups (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        place        INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL DEFAULT ''
+    )
+"""
+_INDEX_BEFORE = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name "
+                 "ON about_groups(user_id, character_id, name COLLATE NOCASE)")
+
+
+def test_the_facts_kept_before_groups_had_a_skill_are_all_there_under_about_you(ws: Path) -> None:
+    user = get_default_user_id(ws)
+    with opened(data_db_path(ws)) as conn:
+        conn.execute("DROP TABLE about_groups")
+        conn.execute(_GROUPS_BEFORE)
+        conn.execute(_INDEX_BEFORE)
+        for name, facts in {"Work": ["a teacher"], "Films": ["loved Severance", "wants to see Hamnet"]}.items():
+            group = conn.execute("INSERT INTO about_groups (user_id, character_id, name) VALUES (?, ?, ?)",
+                                 (user, HIRO, name)).lastrowid
+            conn.executemany("INSERT INTO about_facts (group_id, fact) VALUES (?, ?)", [(group, f) for f in facts])
+        before = conn.execute("SELECT * FROM about_facts ORDER BY id").fetchall()
+        conn.commit()
+    data_store._initialized.discard(str(ws.resolve()))
+    data_store.ensure_data_db(ws)
+    assert _by_skill(ws) == {"about_you": {"Work": ["a teacher"], "Films": ["loved Severance", "wants to see Hamnet"]}}
+    # Two skills can now use one name, and the version before still opens the database: its own index is a no-op
+    _apply(ws, Edits(facts=[FactEdit(skill="Media", group="Films", fact="no crime films")]), fact_skill=_filed)
+    with opened(data_db_path(ws)) as conn:
+        conn.execute(_INDEX_BEFORE)
+        assert conn.execute("SELECT * FROM about_facts ORDER BY id").fetchall()[:3] == before
+        conn.commit()
+    data_store._initialized.discard(str(ws.resolve()))
+    data_store.ensure_data_db(ws)  # and again: nothing more to do
+    assert set(_by_skill(ws)) == {"about_you", "media"}
+
+
 def test_a_fact_already_known_isnt_added_twice(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Family", fact="Two kids")]))
-    done = _apply(ws, Edits(facts=[FactEdit(group="family", fact="two kids")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Family", fact="Two kids")]))
+    done = _apply(ws, Edits(facts=[FactEdit(skill="About you", group="family", fact="two kids")]))
     assert _kinds(done) == [pm.NOT_APPLIED] and done[0]["why"] == "already known"
     assert _about(ws) == {"Family": ["Two kids"]}
 
@@ -246,7 +362,8 @@ def test_a_fact_already_known_isnt_added_twice(ws: Path) -> None:
 
 def test_an_edit_that_cant_be_applied_is_left_out_and_the_others_are_applied(ws: Path) -> None:
     done = _apply(ws, Edits(
-        facts=[FactEdit(id=999, group="Work", fact="a fact of nobody's"), FactEdit(group="Work", fact="a real one")],
+        facts=[FactEdit(id=999, skill="About you", group="Work", fact="a fact of nobody's"),
+               FactEdit(skill="About you", group="Work", fact="a real one")],
         items=[_item("no day", matters_until="soon"), _item("a wrong own day", own_date="Thursday"),
                _item("already over", matters_until="2026-12-01"), _item("no such item", id=999),
                _item("a real item")],
@@ -270,7 +387,7 @@ def test_a_question_the_person_answered_or_refused_is_ended_with_the_edits(ws: P
     age = skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "his age")
     pay = skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "what he earns")
     skill_records.start(ws, me, HIRO, skill_records.ABOUT_YOU, "his weekends")
-    done = _apply(ws, Edits(facts=[FactEdit(group="Basics", fact="He is 44")],
+    done = _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Basics", fact="He is 44")],
                             asks=[AskEdit(id=age.id, ended="answered"), AskEdit(id=pay.id, ended="refused")]))
     assert _kinds(done) == [pm.FACT_ADDED, pm.ASK_ANSWERED, pm.ASK_REFUSED]
     assert [(d["where"], d["what"]) for d in done[1:]] == [(pm.ASKED, "his age"), (pm.ASKED, "what he earns")]
@@ -295,13 +412,13 @@ def test_a_question_that_waits_is_kept_once_under_its_skill_with_when_it_was_ask
     known = {"": "about_you", "Media": "media", "Trips": ""}  # Trips is switched off
     asked = [AskEdit(question="his weekends", ended="waiting"), AskEdit(skill="Media", question="a film", ended="waiting"),
              AskEdit(skill="Trips", question="where next", ended="waiting")]
-    done = _apply(ws, Edits(asks=asked), skill_named=known.__getitem__, asked_at="2026-12-01T18:00:00+00:00")
+    done = _apply(ws, Edits(asks=asked), ask_skill=lambda named, _else: known[named], asked_at="2026-12-01T18:00:00+00:00")
     assert _kinds(done) == [pm.ASK_WAITING, pm.ASK_WAITING, pm.NOT_APPLIED]
     kept = skill_records.entries(ws, me, HIRO)
     assert [(e.skill, e.what, e.open, e.started_at[:10]) for e in kept] == [
         ("about_you", "his weekends", True, "2026-12-01"), ("media", "a film", True, "2026-12-01")]
     # Read again, it is kept once; a listed one that still waits changes nothing
-    again = _apply(ws, Edits(asks=[asked[0], AskEdit(id=kept[1].id, ended="waiting")]), skill_named=known.__getitem__,
+    again = _apply(ws, Edits(asks=[asked[0], AskEdit(id=kept[1].id, ended="waiting")]), ask_skill=lambda named, _else: known[named],
                    asked_at="2026-12-01T18:00:00+00:00")
     assert _kinds(again) == [pm.NOT_APPLIED] * 2 and len(skill_records.entries(ws, me, HIRO)) == 2
 
@@ -331,13 +448,13 @@ def test_a_persons_memories_are_their_own(ws: Path) -> None:
     with opened(data_db_path(ws)) as conn:
         other = conn.execute("INSERT INTO users (name, created_at, person_id) VALUES ('person:p2', '', 'p2')").lastrowid
         conn.commit()
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")], items=[_item("the school trip")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher")], items=[_item("the school trip")]))
     assert pm.about(ws, other, HIRO) == [] and pm.items(ws, other, HIRO, TODAY) == []
     assert pm.about(ws, owner, "another-character") == [] and pm.items(ws, owner, "another-character", TODAY) == []
     # Another person's edit can't reach them by their ids
     fact = pm.about(ws, owner, HIRO)[0].facts[0]
     item = pm.items(ws, owner, HIRO, TODAY)[0]
-    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, group="Work", fact="changed")],
+    done = _apply(ws, Edits(facts=[FactEdit(id=fact.id, skill="About you", group="Work", fact="changed")],
                             items=[_item("changed", id=item.id)], closed_items=[item.id]), user=other)
     assert _kinds(done) == [pm.NOT_APPLIED] * 3
     assert _about(ws) == {"Work": ["a teacher"]} and [i.what for i in _items(ws)] == ["the school trip"]
@@ -348,7 +465,7 @@ def test_a_persons_memories_are_their_own(ws: Path) -> None:
 
 def test_the_bookmark_moves_with_the_edits(ws: Path) -> None:
     assert get_read_to(ws, 1) is None
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")]),
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher")]),
            bookmark=pm.Bookmark(1, "u7", "2026-12-06T10:00:00Z"))
     assert get_read_to(ws, 1) == {"last_read_id": "u7", "last_read_at": "2026-12-06T10:00:00Z"}
 
@@ -364,7 +481,8 @@ def _known(ws: Path) -> tuple[int, dict[str, int], dict[str, int]]:
 
 
 def test_a_corrected_fact_keeps_its_day_and_moves_to_its_group(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Likes", fact="tea")]),
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher"),
+                            FactEdit(skill="About you", group="Likes", fact="tea")]),
            day="2026-12-01")
     user, _groups, facts = _known(ws)
     pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="  teaches   Arabic ", group="Work")
@@ -376,7 +494,8 @@ def test_a_corrected_fact_keeps_its_day_and_moves_to_its_group(ws: Path) -> None
 
 
 def test_a_fact_that_cant_be_kept_is_refused_in_words(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Work", fact="at a school")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher"),
+                            FactEdit(skill="About you", group="Work", fact="at a school")]))
     user, _groups, facts = _known(ws)
     with pytest.raises(pm.PersonMemoryError, match="needs its words"):
         pm.correct_fact(ws, user, HIRO, facts["a teacher"], fact="  ", group="Work")
@@ -390,7 +509,8 @@ def test_a_fact_that_cant_be_kept_is_refused_in_words(ws: Path) -> None:
 
 
 def test_a_removed_fact_takes_its_emptied_group(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Likes", fact="tea")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher"),
+                            FactEdit(skill="About you", group="Likes", fact="tea")]))
     user, _groups, facts = _known(ws)
     pm.remove_fact(ws, user, HIRO, facts["tea"])
     assert _about(ws) == {"Work": ["a teacher"]}
@@ -399,8 +519,10 @@ def test_a_removed_fact_takes_its_emptied_group(ws: Path) -> None:
 
 
 def test_a_group_is_renamed_or_merged(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher"), FactEdit(group="Job", fact="A Teacher"),
-                            FactEdit(group="Job", fact="at a school"), FactEdit(group="Likes", fact="tea")]))
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher"),
+                            FactEdit(skill="About you", group="Job", fact="A Teacher"),
+                            FactEdit(skill="About you", group="Job", fact="at a school"),
+                            FactEdit(skill="About you", group="Likes", fact="tea")]))
     user, groups, _facts = _known(ws)
     with pytest.raises(pm.PersonMemoryError, match="merge into it"):
         pm.rename_group(ws, user, HIRO, groups["Job"], "work")
@@ -476,7 +598,7 @@ def test_one_voice_counts_days_not_messages(before: tuple[str, str, int], day: s
 
 def test_who_spoke_of_a_thing_counts_each_voice_on_its_own(ws: Path) -> None:
     _apply(ws, Edits(items=[_item("the gift for Dina", matters_until="2026-12-21", character_too=True)],
-                     facts=[FactEdit(group="Family", fact="Wife is Dina")]), day="2026-12-13", today="2026-12-13")
+                     facts=[FactEdit(skill="About you", group="Family", fact="Wife is Dina")]), day="2026-12-13", today="2026-12-13")
     gift, wife = _items(ws, "2026-12-13")[0], pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
     assert (gift.said_on, gift.last_spoken_of, gift.person_days) == ("2026-12-13", "2026-12-13", 1)
     assert (gift.hiro_first, gift.hiro_last, gift.hiro_days) == ("2026-12-13", "2026-12-13", 1)  # Hiro spoke too
@@ -501,9 +623,9 @@ def test_who_spoke_of_a_thing_counts_each_voice_on_its_own(ws: Path) -> None:
 
 
 def test_a_changed_fact_keeps_the_first_day_it_was_said(ws: Path) -> None:
-    _apply(ws, Edits(facts=[FactEdit(group="Work", fact="a teacher")]), day="2026-12-01")
+    _apply(ws, Edits(facts=[FactEdit(skill="About you", group="Work", fact="a teacher")]), day="2026-12-01")
     fact_id = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0].id
-    _apply(ws, Edits(facts=[FactEdit(id=fact_id, group="Work", fact="teaches Arabic", character_too=True)]),
+    _apply(ws, Edits(facts=[FactEdit(id=fact_id, skill="About you", group="Work", fact="teaches Arabic", character_too=True)]),
            day="2026-12-05")
     fact = pm.about(ws, get_default_user_id(ws), HIRO)[0].facts[0]
     assert (fact.said_on, fact.last_spoken_of, fact.person_days, fact.hiro_days) == ("2026-12-01", "2026-12-05", 2, 1)

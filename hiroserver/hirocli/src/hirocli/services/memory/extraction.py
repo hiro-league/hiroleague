@@ -3,9 +3,10 @@ and returns edits to the two memories Hiro keeps of a person (``domain/person_me
 
 One AI call each run, the "Memory extraction" job (``memory.person.profile``, else the default profile),
 through the AI gate, with structured output. Its prompt is the owner's (``memory.person.prompt``). It is given the
-person, the character, today's date, About you and short-term memory as they stand (each fact and item with its id),
-the questions the character's skills asked that still wait for an answer, the uses of a skill that touch the exchanges
-(each with its id and its skill), and the new exchanges with their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
+person, the character, today's date, the skills with what is worth remembering for each (their keep lines), the facts
+under their skills and short-term memory as they stand (each fact and item with its id), the questions the character's
+skills asked that still wait for an answer, the uses of a skill that touch the exchanges (each with its id and its
+skill), and the new exchanges with their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
 
 It writes nothing: what its edits mean for the store is ``person_memory.apply``, called by its job
 (``extraction_jobs.py``). A call that can't be made or an answer that can't be read is an :class:`ExtractionError`
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -27,10 +28,11 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import parse_iso8601_utc
 from pydantic import ValidationError
 
-from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Fact, Group, Item, spoken_words
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Fact, Group, Item, placed, spoken_words
 from ...domain.skill_records import Entry
 from ...domain.skill_uses import LEFT, SkillUse
 from ..ai_ask import structured
+from ..skills.registry import Skill
 
 log = Logger.get("SVC.MEMORY.EXTRACTION")
 
@@ -89,6 +91,11 @@ def _when(at: str, form: str) -> str:
         return ""
 
 
+def _skill_line(skill: Skill) -> str:
+    """A skill and its keep line; the name alone for one that remembers nothing of its own."""
+    return f"- {skill.name}: {skill.keep}" if skill.keep else f"- {skill.name}"
+
+
 def _ask_line(ask: Entry, skills: Mapping[str, str]) -> str:
     on = _when(ask.started_at, "%Y-%m-%d")
     return f"- [{ask.id}] {skills.get(ask.skill, ask.skill)}: {ask.what}" + (f" (asked {on})" if on else "")
@@ -105,21 +112,28 @@ def _use_line(use: SkillUse, skills: Mapping[str, str], character: str) -> str:
 
 def context_text(*, person: str, character: str, today: datetime, groups: list[Group], items: list[Item],
                  said: list[Said], asks: list[Entry] | None = None, uses: list[SkillUse] | None = None,
-                 skills: Mapping[str, str] | None = None) -> str:
-    """What memory extraction is told, besides its prompt: who, the day, the two notes as they stand with their ids
-    and who spoke of each thing, the questions the character asked that still wait and the uses of a skill in these
-    exchanges, each with its id and its skill (``skills``: their names, by id), and the new exchanges, dated."""
-    skills = skills or {}
+                 skills: Sequence[Skill] = ()) -> str:
+    """What memory extraction is told, besides its prompt: who, the day, the character's ``skills`` with their keep
+    lines, the two notes as they stand with their ids and who spoke of each thing (each fact under its skill and its
+    group), the questions the character asked that still wait and the uses of a skill in these exchanges, each with its
+    id and its skill, and the new exchanges, dated."""
+    names = {s.id: s.name for s in skills}
     lines = [
         f"The person: {person}",
         f"The character: {character}",
         f"Today: {today.strftime('%A %Y-%m-%d')} (the house's date)",
         "",
     ]
+    if skills:
+        lines.append("THE CHARACTER'S SKILLS (each with its keep line):")
+        lines += [_skill_line(s) for s in skills]
+    else:
+        lines.append("THE CHARACTER'S SKILLS: none")
+    lines.append("")
     if groups:
         lines.append(f"ABOUT {person} (each fact with its id):")
         for group in groups:
-            lines.append(f"{group.name}")
+            lines.append(placed(group.skill, group.name, names))
             lines += [f"- [{f.id}] {f.fact}{_spoken(f, person, character, today)}" for f in group.facts]
     else:
         lines.append(f"ABOUT {person}: nothing yet")
@@ -133,24 +147,26 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
     if asks:
         lines.append(f"QUESTIONS ASKED (what {character} asked {person} about themselves, still waiting; each with "
                      "its id and its skill):")
-        lines += [_ask_line(a, skills) for a in asks]
+        lines += [_ask_line(a, names) for a in asks]
     else:
         lines.append("QUESTIONS ASKED: none waiting")
     if uses:
         lines += ["", f"SKILLS USED (each time {character} used one in these exchanges, with its id):"]
-        lines += [_use_line(u, skills, character) for u in uses]
+        lines += [_use_line(u, names, character) for u in uses]
     lines += ["", "THE NEW EXCHANGES:"]
     lines += [f"[{s.at.strftime('%a %Y-%m-%d %H:%M')}] {s.who}: {s.words}" for s in said]
     return "\n".join(lines)
 
 
 def given(groups: list[Group], items: list[Item], asks: list[Entry] | None = None, *, person: str = "",
-          character: str = "", today: datetime | None = None) -> dict[str, object]:
-    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood, with who
+          character: str = "", today: datetime | None = None, skills: Sequence[Skill] = ()) -> dict[str, object]:
+    """What a run was given beside the exchanges, as its record keeps it for the owner: memory as it stood, each fact
+    under its skill and its group, with who
     spoke of each thing when ``today`` is given, and the questions that waited for an answer."""
     def spoken(thing: Fact | Item) -> str:
         return _spoken(thing, person, character, today) if today is not None else ""
-    return {"about": [{"group": g.name, "facts": [f.fact + spoken(f) for f in g.facts]} for g in groups if g.facts],
+    names = {s.id: s.name for s in skills}
+    return {"about": [{"group": placed(g.skill, g.name, names), "facts": [f.fact + spoken(f) for f in g.facts]} for g in groups if g.facts],
             "items": [i.what + spoken(i) for i in items], "asks": [a.what for a in asks or []]}
 
 
@@ -167,7 +183,7 @@ def _model(workspace_path: Path) -> tuple[object, str, str]:
 
 async def ask(workspace_path: Path, *, person: str, character: str, today: datetime, groups: list[Group],
               items: list[Item], said: list[Said], asks: list[Entry] | None = None,
-              uses: list[SkillUse] | None = None, skills: Mapping[str, str] | None = None) -> Edits:
+              uses: list[SkillUse] | None = None, skills: Sequence[Skill] = ()) -> Edits:
     """Memory extraction's edits for the exchanges ``said``; ExtractionError when there are none to use (logged
     here, once)."""
     from langchain_core.messages import HumanMessage, SystemMessage
