@@ -3,7 +3,8 @@
 	// name is its pages alone, never folded; a folded
 	// group still shows the page you are on. A page's tabs are the icons on its row, shown while the row is hovered
 	// (menu-row.svelte); a group made of one page's tabs (`tabsOf`) has a row per tab instead. A page's link always opens
-	// its first tab, and neither it nor a tab icon changes the tab a page remembers. Collapsed to icons, a page
+	// its first tab, and neither it nor a tab icon changes the tab a page remembers. Collapsed to icons, a group's
+	// two letters stand for its name and fold it just the same (menu-heading.svelte), and a page
 	// with tabs opens a small menu of them instead. Its edge resizes it (dragged) or collapses it (clicked). A tab
 	// with sub-tabs (Settings' groups) opens its first one; its tooltip names them, the small menu lists them.
 	import type { Snippet } from 'svelte';
@@ -11,9 +12,8 @@
 	import { resolve } from '$app/paths';
 	import * as Sidebar from '$kit/components/ui/sidebar/index.js';
 	import * as DropdownMenu from '$kit/components/ui/dropdown-menu/index.js';
-	import { ChevronRight, LogOut, Moon, Sun } from '@lucide/svelte';
+	import { LogOut, Moon, Sun } from '@lucide/svelte';
 	import { mode, toggleMode } from 'mode-watcher';
-	import { cn } from '$kit/utils';
 	import { APP } from '$hiro-app/app'; // UI kit, step 1: the app's name, icon and words come from lib/app/app.ts, so this file is the same in every Hiro app.
 	import { who } from '$kit/state/who.svelte';
 	import { load, isRecord } from '$kit/state/persist';
@@ -21,6 +21,7 @@
 	import { tabLink } from '$kit/state/url-tab.svelte';
 	import { firstLeaf, menuFor, rowKey, rowShown, tabShown, type MenuPage, type MenuTab } from './menu';
 	import MenuAction from './menu-action.svelte';
+	import MenuHeading from './menu-heading.svelte';
 	import MenuRow, { MENU_INDENT, MENU_ROW_HOVER } from './menu-row.svelte';
 	import SidebarResize from './sidebar-resize.svelte';
 	import AppSwitcher from './app-switcher.svelte';
@@ -60,28 +61,29 @@
 </script>
 
 <Sidebar.Root collapsible="icon">
-	<!-- The collapse button sits here, so pages start at the top of the window. Collapsed to icons, the
-	     name makes way for it, and the app switcher goes under it. -->
+	<!-- The collapse button sits here, so pages start at the top of the window. Collapsed to icons, they
+	     stand under each other: the app's icon, the badge, the button that opens the menu, the app switcher. -->
 	<Sidebar.Header>
 		<Sidebar.Menu>
 			<Sidebar.MenuItem class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
 				<!-- The name goes to the home page (someone without it is sent on to their first page). -->
-				<Sidebar.MenuButton class="group-data-[collapsible=icon]:hidden">
+				<Sidebar.MenuButton tooltipContent={APP.name} class="group-data-[collapsible=icon]:-order-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5!">
 					{#snippet child({ props })}
-						<a href={resolve('/')} {...props}>
+						<a href={resolve('/')} {...props} aria-label={iconMenu ? APP.name : undefined}>
 							<APP.icon />
-							<span class="brand-text-gradient font-semibold">{APP.name}</span>
-							<!-- Which environment this is: E0 to E5, or live (env-badge.svelte) -->
-							<EnvBadge />
+							{#if !iconMenu}
+								<span class="brand-text-gradient font-semibold">{APP.name}</span>
+								<!-- Which environment this is: E0 to E9, or live (env-badge.svelte) -->
+								<EnvBadge />
+							{/if}
 						</a>
 					{/snippet}
 				</Sidebar.MenuButton>
-				<!-- Collapsed to icons the name is hidden: the badge stays, alone. -->
-				<span class="hidden group-data-[collapsible=icon]:flex"><EnvBadge /></span>
+				{#if iconMenu}<span class="-order-2 flex"><EnvBadge /></span>{/if}
 				<!-- Every app the person may open, to move between them (app-switcher.svelte) -->
 				<AppSwitcher />
 				<Sidebar.Trigger
-					class="shrink-0 text-muted-foreground"
+					class="shrink-0 text-muted-foreground group-data-[collapsible=icon]:-order-1"
 					title={sidebar.state === 'collapsed' ? 'Expand menu' : 'Collapse menu'}
 				/>
 			</Sidebar.MenuItem>
@@ -92,19 +94,11 @@
 		{#each menu as g, i (g.id)}
 			<!-- A group with no title is its pages alone: no heading, never folded. -->
 			{@const open = !g.title || !closed.current[g.id]}
-			{#if iconMenu && i > 0}<Sidebar.Separator class="mx-3" />{/if}
+			{#if iconMenu && i > 0 && !g.title}<Sidebar.Separator class="mx-3" />{/if}
 			<Sidebar.Group class="py-1">
-				<!-- Collapsed to icons, a group's name fades out and moves up over the page above it: it mustn't take that page's clicks. -->
-				{#if g.title}<Sidebar.GroupLabel>
-					{#snippet child({ props })}
-						<button {...props} type="button" class={cn(props.class as string, 'w-full uppercase tracking-wide hover:text-sidebar-foreground group-data-[collapsible=icon]:pointer-events-none')} aria-expanded={open} onclick={() => toggle(g.id)}>
-							<span class="accent-text-gradient font-semibold">{g.title}</span>
-							<ChevronRight class={['ml-auto transition-transform', open && 'rotate-90']} />
-						</button>
-					{/snippet}
-				</Sidebar.GroupLabel>{/if}
+				{#if g.title}<MenuHeading title={g.title} short={g.short} {open} ontoggle={() => toggle(g.id)} />{/if}
 				<Sidebar.Menu class={g.title ? MENU_INDENT : undefined}>
-					{#each g.pages.filter((p) => open || iconMenu || isShown(p)) as p (rowKey(p))}
+					{#each g.pages.filter((p) => open || isShown(p)) as p (rowKey(p))}
 						{@render pageItem(p)}
 					{/each}
 				</Sidebar.Menu>

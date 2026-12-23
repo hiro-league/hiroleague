@@ -31,7 +31,7 @@
 </script>
 
 <svelte:head>
-  <title>Background work - Hiro Admin</title>
+  <title>Background work - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W}>

@@ -54,7 +54,7 @@
     {#snippet children()}
       <!-- min-w is shared with ProvidersTab (keep in sync) so both tabs render at the same content
            width and switching Models↔Providers doesn't jump. -->
-      <TableShell stickyHead class={cn('min-w-[1540px]', ctrl.modelsLoading && 'opacity-60 transition-opacity')}>
+      <TableShell stickyHead class={cn('md:min-w-[1540px] max-md:[&_table]:min-w-[1540px]', ctrl.modelsLoading && 'opacity-60 transition-opacity')}>
         <thead class={ADMIN_TABLE_HEAD}>
           <tr>
             <SortHead key="online" sorter={ctrl.modelSort} class="w-12 text-center">

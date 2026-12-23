@@ -22,9 +22,9 @@
   <p class="font-sans text-sm text-destructive">{ctrl.error}</p>
 {/if}
 
-<div class="rounded-lg border">
+<div class="rounded-lg border max-md:overflow-x-auto">
   <Table.Root scroll={false} class="font-sans">
-    <Table.Header class="sticky top-[calc(var(--app-top,0px)+var(--page-header,0px))] z-10 bg-card">
+    <Table.Header class="sticky top-[calc(var(--app-top,0px)+var(--page-header,0px))] z-10 bg-card max-md:static">
       <Table.Row class="hover:bg-transparent">
         <Table.Head class="h-auto px-3 py-2 text-xs text-muted-foreground">Feature</Table.Head>
         {#each ctrl.roles as r (r.role_id)}

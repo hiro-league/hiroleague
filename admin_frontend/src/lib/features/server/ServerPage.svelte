@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { who } from '$kit/state/who.svelte';
   import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
@@ -10,16 +10,21 @@
   import type { ServerTabPreference } from '$lib/preferences/keys';
   import { isFeatureActive } from '$lib/shell/features';
   import { toast } from '$kit/ui/toast.svelte';
+  import ExtensionsTab from '$lib/features/extensions/ExtensionsTab.svelte';
   import MetricsTab from '$lib/features/metrics/MetricsTab.svelte';
   import GatewaysTab from './view/GatewaysTab.svelte';
   import WorkspacesTab from './view/WorkspacesTab.svelte';
-  import SetupTab from './view/SetupTab.svelte';
 
   const prefs = createServerPreferences();
 
-  // The page's tabs, as the side menu has them (lib/shell/nav.ts): Gateways and Metrics only while their feature is
-  // active, there and in the tabs an address may name (server-preferences).
+  // The page's tabs, as the side menu has them (lib/shell/nav.ts): each for its own right (the server's, the
+  // extensions'), Gateways and Metrics only while their feature is active, there and in the tabs an address may name
+  // (server-preferences). One this person may not open falls back to the first they may.
   const tabsShown = $derived(shownTabWords<ServerTabPreference>(who.me, '/server'));
+  const active = $derived(tabsShown.some((t) => t.id === prefs.activeTab) ? prefs.activeTab : tabsShown[0].id);
+  $effect(() => {
+    if (active !== prefs.activeTab) untrack(() => void prefs.setActiveTab(active));
+  });
 
   onMount(() => {
     prefs.initialize();
@@ -28,24 +33,24 @@
   onAddress(prefs.followAddress);
 </script>
 
-<section class={ADMIN_PAGE_MAX_W}>
-  <PageHeader title="Server">
+<!-- grid-cols-1: a wide table scrolls inside its card instead of widening the page -->
+<section class={[ADMIN_PAGE_MAX_W, 'grid-cols-1']}>
+  <PageHeader title="Server & Extensions">
     {#snippet tabs()}
     <PageTabs
-      label="Server sections"
+      label="Server and extensions"
       tabs={tabsShown}
-      value={prefs.activeTab}
+      value={active}
       onchange={(id) => prefs.setActiveTab(id)}
     />
     {/snippet}
   </PageHeader>
-  
 
-  {#if prefs.activeTab === 'setup'}
-    <SetupTab />
-  {:else if prefs.activeTab === 'gateways' && isFeatureActive('gateway')}
+  {#if active === 'extensions'}
+    <ExtensionsTab />
+  {:else if active === 'gateways' && isFeatureActive('gateway')}
     <GatewaysTab notify={toast.show} />
-  {:else if prefs.activeTab === 'metrics' && isFeatureActive('metrics')}
+  {:else if active === 'metrics' && isFeatureActive('metrics')}
     <MetricsTab notify={toast.show} />
   {:else}
     <WorkspacesTab notify={toast.show} />

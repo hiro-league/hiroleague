@@ -2,11 +2,10 @@
   import { errorMessage } from '$kit/api/client';
   /**
    * The dashboard's Apps card (Phase 8): each extension's own site, as it declared it when it connected
-   * (title, picture, address, the roles that see it). A tile opens the site in a new tab, where the same
-   * sign-in lets you in. Nothing shows when no extension declares a site.
+   * (title, picture, address, the roles that see it): its picture, its name, whether it is online. A tile opens the
+   * site in a new tab. Nothing shows when no extension declares a site.
    */
   import { onMount } from 'svelte';
-  import { ExternalLink } from '@lucide/svelte';
   import AppPicture from '$kit/components/app-picture.svelte';
   import Panel from '$kit/ui/panel.svelte';
   import Notice from '$kit/ui/notice.svelte';
@@ -32,28 +31,23 @@
 {#if error}
   <Notice message={error} class="text-xs" />
 {:else if loaded && apps.length}
-  <Panel class="grid gap-4">
-    <div class="flex items-baseline justify-between gap-3">
-      <h2 class="font-sans text-base font-semibold">Apps</h2>
-      <span class="font-sans text-xs text-muted-foreground">Open in a new tab; the same sign-in lets you in</span>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  <Panel title="Apps">
+    <div class="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-1">
       {#each apps as app (app.extension)}
         <a
           href={app.url}
           target="_blank"
           rel="noopener"
-          class="group grid gap-2 rounded-lg border bg-background p-4 transition-colors hover:border-primary/50 hover:bg-primary/5"
+          class="flex min-w-0 items-center gap-2 rounded-lg p-1.5 outline-hidden transition-colors hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
           title={app.online ? `Open ${app.title} in a new tab` : `${app.title} isn't connected to HiroLeague right now`}
         >
-          <div class="flex items-center justify-between">
-            <AppPicture src={app.picture} class="size-14" />
-            <ExternalLink size={14} class="text-muted-foreground group-hover:text-primary" />
-          </div>
-          <strong class="font-sans text-sm font-semibold">{app.title}</strong>
-          <span class="flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
-            <StatusDot tone={app.online ? 'ok' : 'off'} />
-            {app.online ? 'Online' : 'Offline'} · {app.url.replace(/^https?:\/\//, '')}
+          <AppPicture src={app.picture} class={app.online ? 'size-11 shrink-0' : 'size-11 shrink-0 opacity-50'} />
+          <span class="grid min-w-0 gap-0.5">
+            <strong class="truncate font-sans text-sm font-semibold">{app.title}</strong>
+            <span class="flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
+              <StatusDot tone={app.online ? 'ok' : 'off'} />
+              {app.online ? 'Online' : 'Offline'}
+            </span>
           </span>
         </a>
       {/each}

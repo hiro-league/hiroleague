@@ -1,4 +1,4 @@
-// Server → Setup: the core's install steps, each checked now on this server (admin_svelte/routes/install_steps.py, the
+// The Server tab's Install steps: the core's install steps, each checked now on this server (admin_svelte/routes/install_steps.py, the
 // same tool as `hiro service steps`). Onboarding, phase 2.
 import { api } from '$kit/api/client';
 

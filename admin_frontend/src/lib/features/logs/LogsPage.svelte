@@ -104,7 +104,7 @@
 {/snippet}
 
 <svelte:head>
-  <title>{pageTitle} - Hiro Admin</title>
+  <title>{pageTitle} - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W_WIDE}>
@@ -151,7 +151,6 @@
     {#snippet tabs()}
     <PageTabs
       label="Logs sections"
-      class="max-w-full flex-wrap"
       tabs={tabsShown}
       value={tabPrefs.activeTab}
       onchange={(id) => {

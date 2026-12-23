@@ -19,7 +19,7 @@
 </script>
 
 <svelte:head>
-  <title>Your reminders - Hiro Admin</title>
+  <title>Your reminders - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W}>

@@ -20,10 +20,11 @@ from starlette.concurrency import run_in_threadpool
 
 from hiro_channel_sdk.constants import METHOD_EXTENSION_INFO
 from hiro_channel_sdk.extension import ExtensionRequestError
+from hiro_channel_sdk.pictures import picture_path
 from hiro_commons.log import Logger
 
 from hirocli.admin.features.extensions.service import ExtensionService
-from hirocli.domain import approvals, core_version
+from hirocli.domain import app_pictures, approvals, core_version
 from hirocli.domain.config import PartState
 from hirocli.domain.extensions import KIND_CHANNEL
 from hirocli.runtime.approval_effects import after_approval
@@ -89,6 +90,9 @@ class ExtensionRow(BaseModel):
     pending: bool = False
     waits: bool = False
     waiting_count: int = 0
+    # An app's own picture, as the core keeps it (also while the app is away or switched off): its address under /api/;
+    # "" = none kept. A channel ships none.
+    picture: str = ""
 
 
 class ExtensionListen(BaseModel):
@@ -166,6 +170,7 @@ async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any
     extensions = []
     views = await run_in_threadpool(_approval_views, workspace_path, [e["extension_id"] for e in listed.data or []
                                                                       if e["kind"] != KIND_CHANNEL])
+    pictures = await run_in_threadpool(app_pictures.hashes, workspace_path) if workspace_path else {}
     for ext in listed.data or []:
         conn = live.get(ext["extension_id"])
         approval = views.get(ext["extension_id"])
@@ -188,6 +193,7 @@ async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any
                 "pending": bool(approval and approval.pending),
                 "waits": bool(approval and approval.waits),
                 "waiting_count": sum(1 for i in approval.items if i.waiting) if approval else 0,
+                "picture": picture_path(ext["name"], pictures.get(ext["extension_id"], "")),
             }
         )
     listen = asdict(address.data) if address.ok and address.data is not None else {}

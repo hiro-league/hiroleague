@@ -51,7 +51,7 @@
 	];
 </script>
 
-<div class="grid gap-4">
+<div class="grid grid-cols-1 gap-4">
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>The four standard pages</Card.Title>

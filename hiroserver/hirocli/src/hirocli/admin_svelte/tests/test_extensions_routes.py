@@ -5,6 +5,7 @@ channel is refused before anything stops."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -92,6 +93,21 @@ def test_the_list_marks_both_kinds_connected_and_a_channels_link(service, monkey
     assert rows["whatsapp"]["version"] == "0.2.0"  # the live connection's version
     assert rows["whatsapp"]["linked"] is True and rows["whatsapp"]["account"] == "The family's WhatsApp"
     assert rows["home"]["linked"] is None  # an app links no account
+    extensions.ExtensionList.model_validate(answer)  # the declared answer
+
+
+def test_an_app_shows_the_picture_the_core_keeps_also_while_it_is_away(service, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(extensions, "_live_manager", lambda request, path: None)  # nothing is connected
+    monkeypatch.setattr(extensions.ExtensionService, "workspace_path", lambda self, w: Path("w"))
+    monkeypatch.setattr(extensions, "_approval_views", lambda path, ids: {})
+    monkeypatch.setattr(extensions, "_installs", lambda path: [])
+    monkeypatch.setattr(extensions.app_pictures, "hashes", lambda path: {"id-home": "abc123"})
+
+    answer = asyncio.run(extensions.list_extensions(_request(), workspace_id="w"))  # type: ignore[arg-type]
+
+    rows = {r["name"]: r for r in answer["extensions"]}
+    assert rows["home"]["picture"] == "apps/home/picture?v=abc123"
+    assert rows["whatsapp"]["picture"] == ""  # a channel ships none
     extensions.ExtensionList.model_validate(answer)  # the declared answer
 
 

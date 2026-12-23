@@ -19,7 +19,7 @@
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
   import CriticalBar from '$lib/features/problems/CriticalBar.svelte';
-  import { pageAllowed } from '$kit/state/pages';
+  import { can } from '$kit/state/pages';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import ServerStartingBanner from '$lib/runtime/ServerStartingBanner.svelte';
@@ -59,7 +59,7 @@
 </script>
 
 <svelte:head>
-  <title>Hiro Admin</title>
+  <title>Hiro Core</title>
 </svelte:head>
 
 {#if activePath === 'sign-in' && who.state === 'ok'}
@@ -88,7 +88,7 @@
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}
   {#snippet banners()}
-    {#if pageAllowed(who.me, '/extensions')}<CriticalBar />{/if}
+    {#if can(who.me, 'extensions')}<CriticalBar />{/if}
     {@render previewBar()}
     {#if !serverReadiness.ready}
       <div class={cn('border-b border-warning/20 bg-warning/5', ADMIN_SHELL_HEADER_PADDING)}><ServerStartingBanner /></div>

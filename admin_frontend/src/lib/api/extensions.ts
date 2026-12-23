@@ -54,6 +54,8 @@ export type ExtensionRow = {
   /** An app with something that waits for the owner's yes, and how many items. */
   waits: boolean;
   waiting_count: number;
+  /** An app's own picture, as the core keeps it: its address under /api/; '' when it has none, and for a channel. */
+  picture: string;
 };
 
 /** Where extensions connect: the configured address plus what the running server does. */

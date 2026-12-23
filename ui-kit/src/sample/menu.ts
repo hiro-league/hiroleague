@@ -17,4 +17,4 @@ export const MENU_PAGES = {
 
 type PageKey = keyof typeof MENU_PAGES;
 
-export const MENU_GROUPS: { id: string; title: string; pages: PageKey[] }[] = [{ id: 'kit', title: 'UI kit', pages: ['gallery'] }];
+export const MENU_GROUPS: { id: string; title: string; short: string; pages: PageKey[] }[] = [{ id: 'kit', title: 'UI kit', short: 'UK', pages: ['gallery'] }];

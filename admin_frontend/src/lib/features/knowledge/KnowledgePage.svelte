@@ -31,7 +31,7 @@
 </script>
 
 <svelte:head>
-  <title>Knowledge - Hiro Admin</title>
+  <title>Knowledge - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W}>

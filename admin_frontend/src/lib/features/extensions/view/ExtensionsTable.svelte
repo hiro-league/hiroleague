@@ -1,7 +1,10 @@
 <script lang="ts">
   // The one list: every extension, channels and apps alike. A row's name opens About; Settings shows only where
-  // the core keeps its settings or it links an account.
-  import { ArrowUpCircle, Link2Off, Lock, RotateCcw, Settings2, ShieldCheck } from '@lucide/svelte';
+  // the core keeps its settings or it links an account. Before the name: an app's own picture (the "Unknown" one while
+  // the core keeps none), or a channel's icon, since a channel ships no picture.
+  import { ArrowUpCircle, Download, Link2, Link2Off, Lock, MessageCircle, PackagePlus, RotateCcw, Settings2, ShieldCheck, Smartphone } from '@lucide/svelte';
+  import { apiUrl } from '$kit/api/client';
+  import AppPicture from '$kit/components/app-picture.svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
   import Panel from '$kit/ui/panel.svelte';
@@ -12,6 +15,8 @@
   import { dateTime } from '$kit/format/time';
   import { numbersOf } from '$kit/components/version';
   import { canStartAgain, hasSettings, statusTime, versionWords } from '../shared/extension-rows';
+  import { titleWhenCut } from '../shared/title-when-cut';
+  import ExtensionFilters from './ExtensionFilters.svelte';
   import PowerButton from './PowerButton.svelte';
   import type { ExtensionsController } from '../state/extensions-controller.svelte';
   import type { Installs } from '../state/installs.svelte';
@@ -20,7 +25,7 @@
 
   // Installing apps: a To set column, and an installed app's state, its switch, upgrade. Versioning phase 2:
   // the Version column also says what an app is built with, and whether it is behind or needs a newer core.
-  const GRID = '1.6fr 90px 150px 1.3fr 100px 230px';
+  const GRID = '1.9fr 90px 150px 1.3fr 100px 230px';
   // ResourceView's shape: nothing to show yet reads as loading / failed; rows already held stay up while it reloads.
   const view = $derived({
     data: ctrl.rows.length || !(ctrl.loading || ctrl.error) ? ctrl.rows : null,
@@ -30,15 +35,32 @@
   });
 </script>
 
-<Panel title={`${ctrl.rows.length} shown · ${ctrl.connectedCount} connected`} class="grid gap-4">
+<Panel title={`${ctrl.rows.length} shown · ${ctrl.connectedCount} connected`} contentClass="grid grid-cols-1 gap-4">
+  <!-- The actions share the filters' line rather than the title's: on a phone they go under them, not beside a squeezed title -->
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <ExtensionFilters {ctrl} />
+    <div class="flex flex-wrap gap-2 md:ml-auto">
+      <Button variant="outline" onclick={() => inst.openInstall()}>
+        <PackagePlus size={15} /> Install an app
+      </Button>
+      <Button variant="outline" onclick={() => ctrl.openInstall()}>
+        <Download size={15} /> Install a channel
+      </Button>
+      <Button disabled={ctrl.busy} onclick={() => void ctrl.generatePairingCode()}>
+        <Link2 size={15} /> Add an app
+      </Button>
+    </div>
+  </div>
   <ResourceView
     resource={view}
     loadingLabel="Loading extensions…"
     errorTitle="Could not load extensions"
     empty={(d) => d.length === 0}
-    emptyMessage={ctrl.kinds.length
-      ? 'No extension of this kind.'
-      : 'Nothing is plugged in yet. Add an app with a pairing code, or install a channel.'}
+    emptyMessage={ctrl.attention
+      ? 'Nothing waits for approval.'
+      : ctrl.kind !== 'all'
+        ? 'No extension of this kind.'
+        : 'Nothing is plugged in yet. Add an app with a pairing code, or install a channel.'}
     quiet
   >
     {#snippet children()}
@@ -59,9 +81,17 @@
             {@const left = inst.setupLeft(row)}
             {@const offer = inst.upgradeOffer(row)}
             <div class={TABLE_GRID_ROW} style:grid-template-columns={GRID}>
-              <button type="button" class="group grid min-w-0 text-left" onclick={() => ctrl.openAbout(row)} title="About {row.label}">
-                <span class="truncate font-sans text-sm font-semibold group-hover:underline">{row.label}</span>
-                <span class="truncate text-xs text-muted-foreground">{row.description}</span>
+              <button type="button" class="group flex min-w-0 items-center gap-3 text-left" onclick={() => ctrl.openAbout(row)}>
+                {#if row.kind === 'channel'}
+                  {@const ChannelIcon = row.name === 'devices' ? Smartphone : MessageCircle}
+                  <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><ChannelIcon class="size-5" aria-hidden="true" /></span>
+                {:else}
+                  <AppPicture src={row.picture ? apiUrl(row.picture) : ''} class="size-9 shrink-0" />
+                {/if}
+                <span class="grid min-w-0">
+                  <span class="truncate font-sans text-sm font-semibold group-hover:underline" title="About {row.label}">{row.label}</span>
+                  <span class="line-clamp-2 text-xs text-muted-foreground" {@attach titleWhenCut(row.description)}>{row.description}</span>
+                </span>
               </button>
               <span>
                 <Badge variant={row.kind === 'channel' ? 'secondary' : 'outline'}>
@@ -70,7 +100,7 @@
               </span>
               <!-- Versioning: its version and build; an app's built-with release, and whether it is behind or needs a
                    newer core (the core works them out) -->
-              <span class="grid min-w-0 gap-1">
+              <span class="grid min-w-0 content-start gap-1">
                 <span class="truncate text-xs tabular-nums" title={row.version}>{versionWords(row)}</span>
                 {#if row.built_with}
                   <span class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -83,7 +113,7 @@
                   </span>
                 {/if}
               </span>
-              <span class="grid min-w-0 gap-0.5">
+              <span class="grid min-w-0 content-start gap-0.5">
                 <span class="flex min-w-0 items-center gap-2 text-sm">
                   <StatusDot tone={status.tone} />
                   <span class="truncate" title={status.text}>{status.text}</span>

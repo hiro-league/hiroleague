@@ -115,7 +115,7 @@
     resource={extensionUses}
     empty={(groups) => groups.length === 0}
     emptyMessage="No extension has declared uses yet."
-    emptyHint="Pair an extension on the Extensions page."
+    emptyHint="Pair an extension in Server & Extensions."
     loadingLabel="Loading uses…"
     errorTitle="Could not load uses"
   >

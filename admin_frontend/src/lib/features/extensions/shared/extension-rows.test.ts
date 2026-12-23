@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtensionRow } from '$lib/api/extensions';
-import { canStartAgain, carriedWords, countKinds, hasSettings, ofKinds, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
+import { canStartAgain, carriedWords, countKinds, hasSettings, ofKind, sortExtensions, statusOf, statusTime, versionWords } from './extension-rows';
 
 function row(over: Partial<ExtensionRow>): ExtensionRow {
   return {
@@ -33,6 +33,7 @@ function row(over: Partial<ExtensionRow>): ExtensionRow {
     pending: false,
     waits: false,
     waiting_count: 0,
+    picture: '',
     ...over
   };
 }
@@ -53,14 +54,12 @@ describe('sortExtensions', () => {
   });
 });
 
-describe('ofKinds and countKinds', () => {
+describe('ofKind and countKinds', () => {
   const rows = [whatsapp, devices, home];
-  it('keeps every row when no kind is picked', () => {
-    expect(ofKinds(rows, [])).toHaveLength(3);
-  });
-  it('keeps the kinds picked', () => {
-    expect(ofKinds(rows, ['app']).map((r) => r.name)).toEqual(['home']);
-    expect(ofKinds(rows, ['channel', 'app'])).toHaveLength(3);
+  it('keeps every row for All, else the one kind', () => {
+    expect(ofKind(rows, 'all')).toHaveLength(3);
+    expect(ofKind(rows, 'app').map((r) => r.name)).toEqual(['home']);
+    expect(ofKind(rows, 'channel')).toHaveLength(2);
   });
   it('counts each kind', () => {
     expect(countKinds(rows)).toEqual({ channel: 2, app: 1 });

@@ -12,9 +12,11 @@ export function sortExtensions(rows: ExtensionRow[]): ExtensionRow[] {
   );
 }
 
-/** The rows of the kinds picked; none picked keeps every row. */
-export function ofKinds(rows: ExtensionRow[], kinds: ExtensionKind[]): ExtensionRow[] {
-  return kinds.length ? rows.filter((row) => kinds.includes(row.kind)) : rows;
+/** What the kind filter shows: every kind, or one. */
+export type KindShown = 'all' | ExtensionKind;
+
+export function ofKind(rows: ExtensionRow[], kind: KindShown): ExtensionRow[] {
+  return kind === 'all' ? rows : rows.filter((row) => row.kind === kind);
 }
 
 export function countKinds(rows: ExtensionRow[]): Record<ExtensionKind, number> {

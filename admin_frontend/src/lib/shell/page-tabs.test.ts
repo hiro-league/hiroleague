@@ -31,6 +31,15 @@ describe('the menu and the page show the same tabs', () => {
     expect(ids(profiles, '/catalog')).toEqual(['profiles']);
   });
 
+  it('gives Server & Extensions to someone with either feature, with that tab alone', () => {
+    for (const [feature, tab] of [['server', 'workspaces'], ['extensions', 'extensions']]) {
+      const one = me({ [feature]: 'see' });
+      expect(icons(one, '/server')).toEqual([tab]);
+      expect(ids(one, '/server')).toEqual([tab]);
+    }
+    expect(row(me({ logs: 'see' }), '/server')).toBeUndefined();
+  });
+
   it('keeps every tab on the page when none is open (the page itself is refused)', () => {
     expect(ids(me({}), '/logs')).toEqual(['logs', 'stories', 'runs', 'usage']);
     expect(shownTabs(null, '/logs')).toHaveLength(4);
@@ -44,8 +53,8 @@ describe('the menu and the page show the same tabs', () => {
   });
 
   it('leaves out the tabs of a feature this build does not have', () => {
-    expect(ids(owner, '/server')).toEqual(['workspaces', 'setup']);
-    expect(tabIds('/server')).toEqual(['workspaces', 'setup']);
+    expect(ids(owner, '/server')).toEqual(['workspaces', 'extensions']);
+    expect(tabIds('/server')).toEqual(['workspaces', 'extensions']);
     expect(ids(owner, '/preferences')).toEqual(['models', 'agent', 'graph-engine', 'reminders']);
   });
 });
@@ -68,8 +77,8 @@ describe('what a menu link opens', () => {
 });
 
 it('gives the names alone to a page that shows its tabs in words', () => {
-  expect(shownTabWords(owner, '/extensions')).toEqual([
-    { id: 'all', label: 'All' },
-    { id: 'approval', label: 'Needs approval' }
+  expect(shownTabWords(owner, '/server')).toEqual([
+    { id: 'workspaces', label: 'Server' },
+    { id: 'extensions', label: 'Extensions' }
   ]);
 });

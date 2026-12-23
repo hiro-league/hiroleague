@@ -88,7 +88,8 @@ export function installAsRow(info: InstallRow): ExtensionRow {
     account: '',
     pending: false,
     waits: false,
-    waiting_count: 0
+    waiting_count: 0,
+    picture: ''
   };
 }
 

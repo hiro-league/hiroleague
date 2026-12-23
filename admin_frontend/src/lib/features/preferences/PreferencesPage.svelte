@@ -174,10 +174,15 @@
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => el.classList.remove('pref-search-hit'), 1800);
   }
+
+  // On a phone the tabs keep a line of their own, with the search box under them: beside it they wrapped into a
+  // column that covered the settings. 4.5rem is the room of the strip's two arrows.
+  const PHONE_TABS =
+    'max-md:flex-wrap max-md:gap-y-1 max-md:[&>[data-slot=tabs-list]]:basis-[calc(100%-4.5rem)]';
 </script>
 
 <svelte:head>
-  <title>Settings - Hiro Admin</title>
+  <title>Settings - Hiro Core</title>
 </svelte:head>
 
 
@@ -192,6 +197,8 @@
     <StickyBar class="-mx-4 border-b bg-background/85 px-4 backdrop-blur md:-mx-6 md:px-6">
       <Subtabs
         ariaLabel={PREFERENCE_TABLIST_LABEL}
+        scrollable
+        class={PHONE_TABS}
         tabs={subtabDescriptors}
         active={tabPrefs.activeTab}
         onSelect={(id) => {

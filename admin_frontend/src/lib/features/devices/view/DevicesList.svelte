@@ -27,7 +27,7 @@
   });
 </script>
 
-<section class="grid gap-4">
+<section class="grid gap-4 max-md:grid-cols-1">
   <Panel class="grid gap-4">
     <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
       <div>
@@ -37,7 +37,7 @@
         </p>
       </div>
       <!-- A pairing code is made for a person: the device approved with it is theirs -->
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <PickSelect
           value={owners.pairFor}
           options={owners.options}

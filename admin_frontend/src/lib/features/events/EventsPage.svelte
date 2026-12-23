@@ -86,7 +86,7 @@
 </script>
 
 <svelte:head>
-  <title>Conversation journeys - Hiro Admin</title>
+  <title>Conversation journeys - Hiro Core</title>
 </svelte:head>
 
 {#snippet toggles(label: string, labels: Record<string, string>, on: string[], set: (v: string[]) => void)}
@@ -97,6 +97,7 @@
       variant="outline"
       size="sm"
       spacing={1}
+      class="max-md:flex-wrap"
       aria-label={label}
       bind:value={() => (on.length ? on : [ALL]), (next: string[]) => set(picked(on, next))}
     >

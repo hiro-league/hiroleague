@@ -105,8 +105,8 @@
   });
 </script>
 
-<div class="grid gap-4">
-  <Subtabs ariaLabel="Profiles sections" tabs={subtabs} {active} {onSelect} />
+<div class="grid gap-4 max-md:grid-cols-1">
+  <Subtabs ariaLabel="Profiles sections" tabs={subtabs} {active} {onSelect} scrollable />
 
   {#if active === 'profiles'}
     <AiProfilesTab {ai} />
