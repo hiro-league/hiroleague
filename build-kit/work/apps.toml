@@ -18,6 +18,8 @@
 #   live_port    its port on Simone (127.0.0.1), where the deploy checks /api/health
 #   copy_data    whether an environment's data starts as a copy of env0's: its databases and its key (hiroleague/),
 #                and its pictures as hard links (data.py); other folders (mirrors, reports, caches) are left out
+#   deploy       "package": the core installs it, so the deploy builds its wheel and hands it to Simone's core, as every
+#                new app is; left out: a container app, whose hook on Simone builds its image
 
 [[app]]
 repo = "homehiro"
@@ -132,3 +134,4 @@ settings_db = "designhiro.db"
 site_key = "designhiro_url"
 live_port = 8160
 copy_data = true
+deploy = "package"
