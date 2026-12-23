@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime
 from hiro_commons.timestamps import dated_datetime
 
 from hirocli.domain.expression import ACTION_WHEN_WORDS, ACTION_WORDS, FEELING_WORDS, STRIP_WORDS
-from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
+from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.context_assembly import SkillRow
@@ -37,6 +37,7 @@ from hirocli.runtime.agent_graph.wake_prompt import (
     status_section,
     wake_system,
 )
+from hirocli.services.skills.facts import Heading
 
 TODAY = date(2026, 12, 18)
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -106,7 +107,7 @@ def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:
     wife = Fact(id=1, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
                 hiro_first="2026-12-13", hiro_last="2026-12-13", hiro_days=1)
     son = Fact(id=2, fact="Son | Youssef, 13")
-    text = about_section("Sherif", [Group(id=1, name="Work"), Group(id=2, name="Family", facts=[wife, son])], TODAY)
+    text = about_section("Sherif", [Heading(name="Family", facts=[wife, son])], TODAY)
     assert text == (
         "## About Sherif\n\n"
         "What you know about Sherif, from what Sherif told you, grouped by subject. Use it the way a friend would, "
@@ -116,7 +117,22 @@ def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:
         "| Wife is Dina | 2 days, last Dec 17 | 1 day (Dec 13) |\n"
         "| Son \\| Youssef, 13 | not yet | not yet |"
     )
-    assert about_section("Sherif", [Group(id=1, name="Work")], TODAY) is None
+    assert about_section("Sherif", [], TODAY) is None
+
+
+def test_about_says_how_many_more_a_long_heading_holds_and_what_reads_them() -> None:
+    wife = Fact(id=1, fact="Wife is Dina")
+
+    def ends(more: int, **kw: bool) -> str:
+        return (about_section("Sherif", [Heading(name="Family", facts=[wife], more=more)], TODAY, **kw) or "")[-90:]
+
+    assert ends(3, looks_up=True).endswith(
+        "| not yet |\n\n3 more under this heading aren't shown, and `look_up` reads them.")
+    assert ends(1, looks_up=True).endswith("\n\n1 more under this heading isn't shown, and `look_up` reads it.")
+    assert ends(3).endswith("\n\n3 more under this heading aren't shown.")  # the owner switched the look up off
+    # A heading none of whose facts is among those shown still says what it holds
+    assert (about_section("Sherif", [Heading(name="Work", more=2)], TODAY) or "").endswith(
+        "### Work\n\n2 more under this heading aren't shown.")
 
 
 def test_recent_events_are_a_table_in_the_order_handed_in() -> None:

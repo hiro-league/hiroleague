@@ -409,13 +409,24 @@ def ago(then: datetime, now: datetime) -> str:
     return ""
 
 
-def now_line(now: datetime, last_talked: datetime | None = None) -> str:
+def left_out_line(count: int, began: str) -> str:
+    """What the clock's line adds when the history leaves out the first ``count`` messages of the conversation going on
+    (it began at ``began``, in words), so Hiro knows there is more and how to read it; "" with none. Pure."""
+    if not count:
+        return ""
+    left = f"its first {count} messages aren't shown, and `look_up` reads them" if count > 1 else (
+        "its first message isn't shown, and `look_up` reads it")
+    return f"This conversation began {began}: {left}." if began else ""
+
+
+def now_line(now: datetime, last_talked: datetime | None = None, left_out: str = "") -> str:
     """The house's date and time now: without it Hiro guessed the time from old messages and wrote "at 7:10 PM" into
     a reminder asked for "in 3 minutes" at 4 AM. With ``last_talked`` (the person's last message before this one,
-    Mind B) it also says how long ago they last talked. A reply reads it in its instructions
+    Mind B) it also says how long ago they last talked, then what the history leaves out of this conversation
+    (``left_out``: :func:`left_out_line`). A reply reads it in its instructions
     (:func:`with_clock`)."""
     talked = f" You last talked {ago(last_talked, now)}." if last_talked is not None else ""
-    return f"Now (the house's time): {now_words(now)}.{talked}"
+    return f"Now (the house's time): {now_words(now)}.{talked}{' ' + left_out if left_out else ''}"
 
 
 def now_words(now: datetime) -> str:

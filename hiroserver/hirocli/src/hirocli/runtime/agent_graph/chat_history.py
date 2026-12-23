@@ -21,6 +21,10 @@ history is built from it:
    with it. Any other read of a skill shows nothing: Hiro left it since, its conversation went quiet, or it is switched
    off. A skill Hiro left keeps the one line of that call, so the conversation says it was left.
 
+When the window leaves out the first messages of the conversation going on, the turn is told how many and when it began
+(``context_assembly.left_out_line``), and they are what ``look_up`` can read (:func:`left_out`, :func:`earlier_words`).
+Never those of a conversation that ended.
+
 A wake (Mind B, phase 12) reads the same window and the same words as a transcript inside its one message, each line
 with its day and time and who wrote it (:func:`transcript`), never as live turns.
 
@@ -46,6 +50,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from ...domain.said import label_of, said_of
 from ...domain.skill_uses import SkillUse
 from ...services.skills import loaded
+from ...services.skills.look_up import Said
 from ...services.skills.registry import Skill, find
 from . import history_repair
 
@@ -65,9 +70,9 @@ _SKILL_TEXT_START = '[I read my skill "{name}" here. It stays with me until I le
 _SKILL_TEXT_END = "[The skill's text ends here.]"
 
 
-def read_rows(workspace_path: Path, channel_id: int, current_id: str) -> list[dict[str, Any]]:
-    """The conversation's latest rows before this turn, oldest first, back at least to where the first skill in use was
-    read (blocking). A row whose marks can't be read is left out with a WARNING."""
+def read_rows(workspace_path: Path, channel_id: int, current_id: str, most: int | None = None) -> list[dict[str, Any]]:
+    """The conversation's latest rows (``most``, or those a history needs) before this turn, oldest first, back at least
+    to where the first skill in use was read (blocking). A row whose marks can't be read is left out with a WARNING."""
     from ...domain.data_store import data_db_path, ensure_data_db
 
     ensure_data_db(workspace_path)
@@ -76,7 +81,7 @@ def read_rows(workspace_path: Path, channel_id: int, current_id: str) -> list[di
         current = conn.execute("SELECT id FROM messages WHERE channel_id = ? AND external_id = ? AND sender_type = "
                                "'user' ORDER BY id DESC LIMIT 1", (channel_id, current_id)).fetchone()
         rows = conn.execute("SELECT id, external_id, sender_type, body, created_at, metadata FROM messages "
-                            "WHERE channel_id = ? ORDER BY id DESC LIMIT ?", (channel_id, _ROWS_READ)).fetchall()
+                            "WHERE channel_id = ? ORDER BY id DESC LIMIT ?", (channel_id, most or _ROWS_READ)).fetchall()
         first = conn.execute("SELECT min(m.id) FROM skill_uses u JOIN messages m ON m.external_id = u.read_at "
                              "WHERE u.channel_id = ? AND u.ended = ''", (channel_id,)).fetchone()[0]
         if first is not None and rows and first < rows[-1]["id"]:
@@ -296,18 +301,55 @@ def with_skills(workspace_path: Path, channel_id: int, character_id: str, rows: 
 
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
-            live: frozenset[str] = frozenset(), *, character_id: str = "",
-            quiet: timedelta | None = None) -> list[AnyMessage]:
+            live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
+            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
     """The turn's history, from the chat (blocking). ``live``: the tools whose past results read as out of date;
-    ``quiet``: memory's quiet gap, with the skills on (None: off), so the skills in use in the conversation going on
-    show their texts where they were read, and every exchange since stays."""
+    ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
+    use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
+    the running turn, handed the messages of this conversation the history leaves out."""
     from ...services.memory.windowed_ingest import ordered_turns
 
-    rows = ordered_turns(read_rows(workspace_path, channel_id, current_id))
-    if quiet is None:
-        return to_messages(window(rows, limit), live)
-    shown = with_skills(workspace_path, channel_id, character_id, rows, quiet, utc_now())
-    return to_messages(window(rows, limit, shown.keep), live, shown)
+    now = utc_now()
+    read = read_rows(workspace_path, channel_id, current_id)
+    rows = ordered_turns(read)
+    shown = (with_skills(workspace_path, channel_id, character_id, rows, quiet, now) if quiet is not None and skills_on
+             else SkillsShown())
+    kept = window(rows, limit, shown.keep)
+    if turn is not None and quiet is not None:
+        turn.earlier = left_out(workspace_path, channel_id, current_id, read, kept, now, quiet)
+    return to_messages(kept, live, shown)
+
+
+def left_out(workspace_path: Path, channel_id: int, current_id: str, read: list[dict[str, Any]],
+             kept: list[dict[str, Any]], now: datetime, quiet: timedelta) -> list[dict[str, Any]]:
+    """The messages of the conversation going on that come before ``kept``, the ones a turn shows, oldest first
+    (blocking). ``read``: the rows ``kept`` was chosen from. A conversation that may have begun before them is read
+    back until its start is found, or the chat's."""
+    from ...services.memory.windowed_ingest import ordered_turns
+
+    rows = ordered_turns(read)
+    start = loaded.conversation_start(rows, now, quiet)
+    while not start:
+        # Past what was read, which a skill taken up long ago may already have carried further than _ROWS_READ
+        found = read_rows(workspace_path, channel_id, current_id, 4 * max(len(read), _ROWS_READ))
+        if len(found) == len(read):  # the whole chat is read: the conversation is its first
+            break
+        read, rows = found, ordered_turns(found)
+        start = loaded.conversation_start(rows, now, quiet)
+    first = next((at for at, row in enumerate(rows) if kept and row["id"] == kept[0]["id"]), len(rows))
+    return rows[start:first]
+
+
+def earlier_words(rows: Sequence[dict[str, Any]], name: str) -> list[Said]:
+    """The messages of :func:`left_out` as a look up gives them: each with its day and time, who wrote it (``name``, or
+    "you") and its own words. Pure."""
+    return [Said(at=_dated(row), who=name if _is_user(row) else "you",
+                 words=person_words(row) if _is_user(row) else str(row.get("body") or "")) for row in rows]
+
+
+def began(rows: Sequence[dict[str, Any]]) -> str:
+    """When the first of ``rows`` was written, in words; "" with none. Pure."""
+    return _dated(rows[0]) if rows else ""
 
 
 def record_cut_tools(workspace_path: Path, message_id: str, calls: list[dict[str, Any]]) -> None:

@@ -47,5 +47,5 @@ def test_reading_extensions_the_reminders_and_the_skills_tools_are_hiros_always_
     registry = ToolRegistry()
     registry.register_all(all_tools())
     assert registry.hiro_always_tool_names() == frozenset(
-        {"extension_state", "reminder_keep", "reminder_find", "skill_leave", "skill_read"})
+        {"extension_state", "reminder_keep", "reminder_find", "skill_leave", "skill_read", "look_up"})
     assert "extension_state" in {t.name for t in registry.hiro_tools()}

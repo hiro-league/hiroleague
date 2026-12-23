@@ -1,8 +1,8 @@
 """Hiro's tools (Hiro Row 1 - Ground, Tools build): the commands Hiro can use in a chat, each set on the command by one
 setting, ``available_to_hiro``. Today App status (``extension_state``),
 the reminders tools (keep: add, change, done or cancel; and find: Hiro Row 1 - Mind A) and Read a skill
-(``skill_read``: Hiro Row 1 - Mind B) and Leave a skill (``skill_leave``: the harness plan), each available always; and
-the web (``web_search``, ``web_open``: the harness plan), available while the owner has agent tools on.
+(``skill_read``: Hiro Row 1 - Mind B), Leave a skill (``skill_leave``) and Look up (``look_up``: the harness plan), each
+available always; and the web (``web_search``, ``web_open``: the harness plan), available while the owner has agent tools on.
 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected, approved to tell Hiro and
@@ -40,11 +40,14 @@ HIROS_TOOLS: dict[str, str] = {
     **dict.fromkeys(["reminder_keep", "reminder_find"], "always"),
     # Read a skill (Hiro Row 1 - Mind B) and leave it (the harness plan): the two tools the skills give Hiro
     **dict.fromkeys(["skill_read", "skill_leave"], "always"),
+    # Look up (the harness plan): what isn't in front of Hiro, a fact outside its skill or an earlier message
+    "look_up": "always",
     # the web (the harness plan): any question can need them, and the owner decides with agent tools
     **dict.fromkeys(["web_search", "web_open"], "with_tools"),
 }
-# The order a turn is offered them in: taking a skill up and leaving it first
-_IN_ORDER = ["skill_read", "skill_leave", *sorted(HIROS_TOOLS.keys() - {"skill_read", "skill_leave"})]
+# The order a turn is offered them in: taking a skill up, leaving it and looking up first
+_FIRST = ["skill_read", "skill_leave", "look_up"]
+_IN_ORDER = [*_FIRST, *sorted(HIROS_TOOLS.keys() - {*_FIRST})]
 
 
 def _registry() -> ToolRegistry:

@@ -3,6 +3,8 @@
 - ``registry.py``: finding the skills, their index lines and their texts, and which are switched off.
 - ``status.py``: a skill's status line for one person, the same code for every skill.
 - ``loaded.py``: the rules on a skill in use, and a running turn's own set.
+- ``facts.py``: which of the facts Hiro knows about a person a turn shows, and what each heading is called.
+- ``look_up.py``: what a look up answers: a heading outside its skill, or the earlier part of the conversation.
 - ``uses.py``: which skills are in use in a conversation, and which have gone quiet with it.
 - ``marks.py``: what Hiro did with its skills on a chat's messages, for the owner.
 

@@ -40,9 +40,11 @@ from ...domain.said import STARTED, said_of
 from ...domain.skill_uses import Leave, SkillUse
 from .registry import Skill, find
 
-# The two tools the skills give Hiro, and their input that names the skill
+# The two tools that take a skill up and leave it, and their input that names the skill
 TOOL_NAME = "skill_read"
 LEAVE_TOOL_NAME = "skill_leave"
+# The tool that reads what isn't in front of Hiro: a fact outside its skill, the earlier part of the conversation
+LOOK_UP_NAME = "look_up"
 SKILL_PARAM = "skill"
 
 _RAN = "completed"
@@ -134,9 +136,16 @@ def conversation_start(rows: Sequence[dict[str, Any]], now: datetime, quiet: tim
 class TurnLoads:
     """The skills of a running turn's conversation: those in use ``before`` the turn (its context hands them in),
     those the turn reads (``read``, by id, in order) and those it leaves (``left``, with why and where each stopped).
-    ``wake``: the turn is a wake, where a skill is read for the message it may write and never left."""
+    ``wake``: the turn is a wake, where a skill is read for the message it may write and never left.
+
+    Beside them, what a look up reads by (``tools/look_up.py``): the character the turn talks as (``character_id``),
+    the messages of this conversation its history left out (``earlier``, oldest first: the chat's rows, set as the
+    history is read), and whether the turn offers the look up at all (``looks_up``: the owner can switch it off)."""
 
     wake: bool = False
+    character_id: str = ""
+    earlier: list[dict[str, Any]] = field(default_factory=list)
+    looks_up: bool = False
     before: set[str] = field(default_factory=set)
     read: list[str] = field(default_factory=list)
     left: dict[str, Leave] = field(default_factory=dict)
@@ -204,6 +213,6 @@ def day_words(at: str, today: date) -> str:
 
 
 __all__ = [
-    "LEAVE_TOOL_NAME", "SKILL_PARAM", "TOOL_NAME", "TurnLoads", "begin", "conversation_start", "conversation_starts",
+    "LEAVE_TOOL_NAME", "LOOK_UP_NAME", "SKILL_PARAM", "TOOL_NAME", "TurnLoads", "begin", "conversation_start", "conversation_starts",
     "current", "day_words", "end", "find_named", "last_used_words", "named_in", "start_stamp", "turn_loads",
 ]

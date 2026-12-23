@@ -423,7 +423,8 @@ def test_each_turn_is_offered_the_tools_its_writer_may_use(family: SimpleNamespa
     assert set(am.tools_offered(registry, as_owner, tools_enabled=True)) == every
     mona_tools = set(am.tools_offered(registry, as_mona, tools_enabled=True))
     # the tools which talking to Hiro reaches
-    assert mona_tools == {"extension_state", "skill_leave", "skill_read", "web_search", "web_open"}
+    assert mona_tools == {"extension_state", "skill_leave", "skill_read", "look_up", "web_search",
+                          "web_open"}
 
 
 def test_a_change_to_people_or_roles_pushes_the_list_again(family: SimpleNamespace) -> None:

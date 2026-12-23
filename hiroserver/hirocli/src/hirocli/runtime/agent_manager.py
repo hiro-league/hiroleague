@@ -308,11 +308,17 @@ def _follows_a_feature(tool: Any, features: dict[str, Any]) -> bool:
     return spec is not None and spec.owner_switch
 
 
+# The tools whose lines come first in Hiro's instructions, in the order Michel approved; then the others, as offered
+_LINES_FIRST = ("reminder_keep", "reminder_find", "look_up")
+
+
 def turn_tool_lines(registry: "ToolRegistry | None", offered: list[str]) -> list[str]:
-    """The lines the turn's offered tools add to Hiro's instructions (``Tool.in_instructions``), in offered order."""
+    """The lines the turn's offered tools add to Hiro's instructions (``Tool.in_instructions``), in their approved
+    order (:data:`_LINES_FIRST`)."""
     if registry is None:
         return []
-    return [line for name in offered if (line := type(registry.get(name)).in_instructions)]
+    ordered = sorted(offered, key=lambda n: _LINES_FIRST.index(n) if n in _LINES_FIRST else len(_LINES_FIRST))
+    return [line for name in ordered if (line := type(registry.get(name)).in_instructions)]
 
 
 async def turn_descriptions(
