@@ -25,10 +25,6 @@
   onMount(() => void wizard.open(window.location.hash.slice(1)));
 </script>
 
-<svelte:head>
-  <title>Welcome to HiroLeague</title>
-</svelte:head>
-
 <!-- The page shows outside the shell, whose menu gives its pages their tooltips: a field's "?" needs this one -->
 <Tooltip.Provider>
 <!-- Top-aligned, with the scrollbar's room kept: a field shown or hidden never moves the card -->

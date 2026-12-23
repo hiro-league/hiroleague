@@ -30,10 +30,6 @@
   const picked = (on: string[], next: string[]) => (on.length > 0 && next.includes(ALL) ? [] : next.filter((v) => v !== ALL));
 </script>
 
-<svelte:head>
-  <title>Background work - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W}>
   <PageHeader title="Background work">
     <FilterBar class="items-center gap-x-5 gap-y-2">

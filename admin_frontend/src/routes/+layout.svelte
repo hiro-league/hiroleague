@@ -12,14 +12,16 @@
   import { page } from '$app/state';
   import type { Snippet } from 'svelte';
   import { QuestionMark } from '@lucide/svelte';
+  import AppHead from '$kit/components/app-head.svelte';
   import AppShell from '$kit/components/app-shell.svelte';
   import MenuAction from '$kit/components/menu-action.svelte';
+  import { errorName, pageName } from '$kit/components/page-name';
   import { Resource } from '$kit/state/resource.svelte';
   import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig } from '$lib/api/config';
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
   import CriticalBar from '$lib/features/problems/CriticalBar.svelte';
-  import { can } from '$kit/state/pages';
+  import { can, firstPage } from '$kit/state/pages';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import ServerStartingBanner from '$lib/runtime/ServerStartingBanner.svelte';
@@ -58,10 +60,6 @@
   });
 </script>
 
-<svelte:head>
-  <title>Hiro Core</title>
-</svelte:head>
-
 {#if activePath === 'sign-in' && who.state === 'ok'}
   <!-- Phase 8: signed in already; /sign-in sends the browser back to the app that asked. -->
   {@render children?.()}
@@ -81,9 +79,11 @@
 {#if activePath === 'face-bare' || activePath === 'set-up-device'}
   <!-- No shell around them: the face alone for the WhatsApp recorder (Hiro Row 1 - Body, phase 8), and Set up this
        device, which a phone opens before anyone signed in on it -->
+  <AppHead name={page.error ? errorName(page.status) : pageName(page.route.id)} />
   {@render children?.()}
 {:else}
-<AppShell {mainClass} version={coreConfig.data?.version ?? null}>
+<!-- pageName: someone whose role opens no page here sees their apps (noPages) -->
+<AppShell {mainClass} pageName={who.state === 'ok' && firstPage(who.me) === null ? 'Apps' : undefined} version={coreConfig.data?.version ?? null}>
   {#snippet signedOut()}<SignInPage />{/snippet}
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}

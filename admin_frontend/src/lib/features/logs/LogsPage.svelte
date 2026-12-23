@@ -103,10 +103,6 @@
       />
 {/snippet}
 
-<svelte:head>
-  <title>{pageTitle} - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W_WIDE}>
   <PageHeader title={pageTitle} children={isRunsTab ? runsNav : isStoriesTab ? storiesBar : undefined}>
     {#snippet adornment()}

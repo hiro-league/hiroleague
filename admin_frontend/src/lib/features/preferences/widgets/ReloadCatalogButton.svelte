@@ -19,10 +19,10 @@
   size="sm"
   class="shrink-0"
   disabled={busy}
-  title="Open Providers/Models (bundled providers and models)"
+  title="Open AI Models & Profiles (bundled providers and models)"
   onclick={() => void goto(`${base}/catalog/`)}
 >
-  <BookOpen size={14} /> Providers/models
+  <BookOpen size={14} /> AI Models &amp; Profiles
 </Button>
 <Button
   variant="outline"

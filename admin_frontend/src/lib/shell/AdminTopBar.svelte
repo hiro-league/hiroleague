@@ -20,7 +20,8 @@
   import StatusDot, { type DotTone } from '$kit/ui/status-dot.svelte';
   import { can } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
-  import { pageName } from './page-name';
+  import { APP } from '$lib/app/app';
+  import { pageName } from '$kit/components/page-name';
 
   const chatEngine = getChatEngine();
   // Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3);
@@ -56,7 +57,7 @@
 
 <!-- The page's name is shown once: here from the width that has the menu beside the page, where the page's own title
      hides (styles/app.css); on a phone the bar has no room for it, so the page's own title stays. -->
-<h1 class="accent-text-gradient hidden min-w-0 truncate text-lg font-semibold md:block">{pageName(page.route.id)}</h1>
+<h1 class="accent-text-gradient hidden min-w-0 truncate text-lg font-semibold md:block">{pageName(page.route.id) ?? APP.name}</h1>
 <StatusDot
   size="md"
   tone={DOT[status]}

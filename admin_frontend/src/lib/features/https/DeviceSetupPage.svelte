@@ -32,8 +32,6 @@
   }
 </script>
 
-<svelte:head><title>Set up this device</title></svelte:head>
-
 <main class="min-h-screen bg-background px-4 py-8 font-sans sm:py-14">
   <div class="mx-auto grid w-full max-w-lg gap-6">
     <a href={resolve('/preferences')} class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">

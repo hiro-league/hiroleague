@@ -12,6 +12,7 @@
   import ActiveProvidersAddDialog from '$lib/catalog/active-providers/active-providers-add-dialog.svelte';
   import ActiveProvidersRemoveDialog from '$lib/catalog/active-providers/active-providers-remove-dialog.svelte';
   import ProviderFreeOffersBadge from '$lib/features/catalog/shared/ProviderFreeOffersBadge.svelte';
+  import ProviderLogo from '$lib/catalog/provider-logo.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
   import { AVAILABILITY_FILTER_UI, formatProviderKindsLabel } from '$lib/features/catalog/shared/catalog-filter-ui';
   import { ADMIN_TABLE_HEAD } from '$lib/styling/admin-tokens';
@@ -22,7 +23,7 @@
     // Optional extension points (Phase 7a mock-up); omitted = the table renders exactly as before.
     /** Catalog providers whose row a caller draws itself in `extraRows` (still counted above). */
     replacedProviderIds?: ReadonlySet<string>;
-    /** Extra `<tr>` rows after the catalog rows (same 10 columns); gets the "active only" flag. */
+    /** Extra `<tr>` rows after the catalog rows (same 9 columns); gets the "active only" flag. */
     extraRows?: Snippet<[boolean]>;
   };
 
@@ -114,9 +115,6 @@
       <TableShell stickyHead class={cn('md:min-w-[1540px] max-md:[&_table]:min-w-[1540px]', ctrl.providersLoading && 'opacity-60 transition-opacity')}>
         <thead class={ADMIN_TABLE_HEAD}>
           <tr>
-            <SortHead key="online" sorter={ctrl.providerSort} class="w-12 text-center">
-              Online
-            </SortHead>
             <SortHead key="provider" sorter={ctrl.providerSort}>Provider</SortHead>
             <SortHead key="hosting" sorter={ctrl.providerSort}>Hosting</SortHead>
             <th class="px-3 py-2 text-left">Auth</th>
@@ -134,50 +132,53 @@
             {@const isOnline = ctrl.configuredWorkspaceProviderIds.has(provider.id)}
             {@const stats = ctrl.catalogModelStatsByProvider[provider.id]}
             <tr class="border-t">
-              <td class="px-2 py-3 text-center">
-                {#if isOnline}
-                  <StatusDot tone={AVAILABILITY_FILTER_UI.online.tone} label={AVAILABILITY_FILTER_UI.online.title} />
-                {:else}
-                  <StatusDot tone={AVAILABILITY_FILTER_UI.offline.tone} label={AVAILABILITY_FILTER_UI.offline.title} />
-                {/if}
-              </td>
               <td class="min-w-0 px-3 py-3">
-                <div class="inline-flex max-w-full items-center gap-1">
-                  <Button
-                    variant="link"
-                    size="inline"
-                    class="min-w-0 justify-start font-semibold"
-                    onclick={() => void ctrl.openModelsForProvider(provider.id)}
-                    title={`View models for ${provider.display_name}`}
-                  >
-                    <span class="truncate">{provider.display_name}</span>
-                  </Button>
-                  <ProviderFreeOffersBadge
-                    providerDisplayName={provider.display_name}
-                    offers={provider.free_offers ?? []}
-                  />
-                </div>
-                <small class="block truncate text-xs text-muted-foreground">{provider.id}</small>
-                {#if active?.auth_method === 'local_endpoint'}
-                  {@const st = store.localStatus[provider.id]}
-                  <small class="block text-xs">
-                    {#if st?.checking}
-                      <span class="text-muted-foreground">Checking…</span>
-                    {:else if st?.result?.online}
-                      {@const pulled = st.result.catalog_status.filter((m) => m.pulled).length}
-                      <span class="text-success">● online</span>
-                      <span class="text-muted-foreground">
-                        · {pulled}/{st.result.catalog_status.length} models pulled
-                      </span>
-                    {:else if st?.result}
-                      <span class="text-warning" title={st.result.error ?? ''}>
-                        ● offline
-                      </span>
-                    {:else}
-                      <span class="text-muted-foreground">● status unknown</span>
+                <div class="flex items-center gap-3">
+                  <ProviderLogo id={provider.id} class="size-6" />
+                  <div class="min-w-0">
+                    <div class="inline-flex max-w-full items-center gap-1">
+                      <StatusDot
+                        tone={AVAILABILITY_FILTER_UI[isOnline ? 'online' : 'offline'].tone}
+                        label={AVAILABILITY_FILTER_UI[isOnline ? 'online' : 'offline'].title}
+                        class="mr-1"
+                      />
+                      <Button
+                        variant="link"
+                        size="inline"
+                        class="min-w-0 justify-start font-semibold"
+                        onclick={() => void ctrl.openModelsForProvider(provider.id)}
+                        title={`View models for ${provider.display_name}`}
+                      >
+                        <span class="truncate">{provider.display_name}</span>
+                      </Button>
+                      <ProviderFreeOffersBadge
+                        providerDisplayName={provider.display_name}
+                        offers={provider.free_offers ?? []}
+                      />
+                    </div>
+                    <small class="block truncate text-xs text-muted-foreground">{provider.id}</small>
+                    {#if active?.auth_method === 'local_endpoint'}
+                      {@const st = store.localStatus[provider.id]}
+                      <small class="block text-xs">
+                        {#if st?.checking}
+                          <span class="text-muted-foreground">Checking…</span>
+                        {:else if st?.result?.online}
+                          {@const pulled = st.result.catalog_status.filter((m) => m.pulled).length}
+                          <span class="text-success">● online</span>
+                          <span class="text-muted-foreground">
+                            · {pulled}/{st.result.catalog_status.length} models pulled
+                          </span>
+                        {:else if st?.result}
+                          <span class="text-warning" title={st.result.error ?? ''}>
+                            ● offline
+                          </span>
+                        {:else}
+                          <span class="text-muted-foreground">● status unknown</span>
+                        {/if}
+                      </small>
                     {/if}
-                  </small>
-                {/if}
+                  </div>
+                </div>
               </td>
               <td class="px-3 py-3">
                 <Badge variant={provider.hosting === 'cloud' ? 'secondary' : 'outline'}>{provider.hosting}</Badge>

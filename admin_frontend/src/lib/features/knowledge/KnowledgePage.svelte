@@ -30,10 +30,6 @@
   const tabsShown = $derived(shownTabs<KnowledgeTabId>(who.me, '/knowledge'));
 </script>
 
-<svelte:head>
-  <title>Knowledge - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W}>
   <PageHeader title="Knowledge" description="Markdown ingest and vector search">
     {#snippet tabs()}

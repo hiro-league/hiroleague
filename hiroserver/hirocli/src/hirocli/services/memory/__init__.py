@@ -66,7 +66,7 @@ def create_memory_service(
         # as shipped, so that is every fresh install between its AI key and its memory model.
         log.warning(
             "⚠️ Memory is off — no embedding profile is picked for it: Hiro answers, and remembers nothing "
-            "until one is picked (Providers/Models → Profiles → Uses)",
+            "until one is picked (AI Models & Profiles → Profiles → Uses)",
             reason="no_embedding_profile",
         )
         return None
@@ -76,7 +76,7 @@ def create_memory_service(
         # is said at INFO. Fix: as a warning it was a problem in the logs of every new install (`hiro logs problems`).
         log.info(
             "Memory is off — no AI model can run it yet: add an AI key, or pick the default profile "
-            "(Providers/Models → Profiles → Uses)",
+            "(AI Models & Profiles → Profiles → Uses)",
             reason="no_extraction_model",
         )
         return None

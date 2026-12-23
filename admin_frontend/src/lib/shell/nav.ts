@@ -119,7 +119,7 @@ export const navItems: NavItem[] = [
   { group: 'Operations', label: 'Image Lab', path: '/image-lab', icon: 'image', ledger: 'image_lab', features: ['ai.images'] },
   {
     group: 'Configuration',
-    label: 'Providers/Models',
+    label: 'AI Models & Profiles',
     path: '/catalog',
     icon: 'book',
     features: ['ai.providers', 'ai.profiles'],

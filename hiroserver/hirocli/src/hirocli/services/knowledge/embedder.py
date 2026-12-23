@@ -99,7 +99,7 @@ class UnconfiguredEmbedder:
 
     def __init__(self, reason: str = "") -> None:
         self.reason = reason or (
-            "No embedding profile picked. Pick one for the knowledge base in Providers/Models → Profiles → "
+            "No embedding profile picked. Pick one for the knowledge base in AI Models & Profiles → Profiles → "
             "Uses before indexing or searching."
         )
 

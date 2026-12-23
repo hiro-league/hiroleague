@@ -21,10 +21,6 @@
   });
 </script>
 
-<svelte:head>
-  <title>Dashboard - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W}>
   <PageHeader title="Dashboard">
     {#snippet actions()}

@@ -17,6 +17,7 @@
     modelKindUiForRow
   } from '$lib/features/catalog/shared/catalog-filter-ui';
   import { modelPricing, pricingSourceHref } from '$lib/features/catalog/shared/catalog-pricing';
+  import ProviderLogo from '$lib/catalog/provider-logo.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
   import { ADMIN_TABLE_HEAD } from '$lib/styling/admin-tokens';
   import { cn } from '$lib/utils';
@@ -57,9 +58,6 @@
       <TableShell stickyHead class={cn('md:min-w-[1540px] max-md:[&_table]:min-w-[1540px]', ctrl.modelsLoading && 'opacity-60 transition-opacity')}>
         <thead class={ADMIN_TABLE_HEAD}>
           <tr>
-            <SortHead key="online" sorter={ctrl.modelSort} class="w-12 text-center">
-              Online
-            </SortHead>
             <SortHead key="provider" sorter={ctrl.modelSort}>Provider</SortHead>
             <SortHead key="model" sorter={ctrl.modelSort}>Model</SortHead>
             <SortHead key="kind" sorter={ctrl.modelSort}>Kind</SortHead>
@@ -81,26 +79,25 @@
             {@const isLocal = model.source === 'local'}
             {@const available = isRowAvailable(model, ctrl.configuredWorkspaceProviderIds)}
             <tr class="border-t">
-              <td class="px-2 py-3 text-center">
-                {#if available}
-                  <StatusDot
-                    tone="ok"
-                    label={isLocal
-                      ? 'Downloaded — available in this workspace'
-                      : 'Online — provider configured in this workspace'}
-                  />
-                {:else}
-                  <StatusDot
-                    tone="off"
-                    label={isLocal
-                      ? `Not downloaded — ${model.manage_hint ?? 'manage in Settings'}`
-                      : 'Offline — provider not configured in this workspace'}
-                  />
-                {/if}
-              </td>
               <td class="px-3 py-3">
-                <span class="block min-w-0 truncate text-sm">
-                  {ctrl.providerLabels[model.provider_id] ?? model.provider_id}
+                <span class="flex min-w-0 items-center gap-2 text-sm">
+                  <ProviderLogo id={model.provider_id} />
+                  {#if available}
+                    <StatusDot
+                      tone="ok"
+                      label={isLocal
+                        ? 'Downloaded — available in this workspace'
+                        : 'Online — provider configured in this workspace'}
+                    />
+                  {:else}
+                    <StatusDot
+                      tone="off"
+                      label={isLocal
+                        ? `Not downloaded — ${model.manage_hint ?? 'manage in Settings'}`
+                        : 'Offline — provider not configured in this workspace'}
+                    />
+                  {/if}
+                  <span class="min-w-0 truncate">{ctrl.providerLabels[model.provider_id] ?? model.provider_id}</span>
                 </span>
               </td>
               <td class="min-w-0 px-3 py-3">

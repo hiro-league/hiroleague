@@ -14,7 +14,7 @@ stream (`live.ts`). It started as HomeHiro's frontend; the palette and colour st
 - **Read as source:** the app's SvelteKit `alias` maps `$kit` to `.kit/lib`
   (`import Segmented from '$kit/ui/segmented.svelte'`). Inside the kit, files import each other as `$kit/...` too.
 - **The app's own facts:** the kit reads them at `$hiro-app`, which the app maps to its `src/lib/app/`:
-  `app.ts` (name, icon, words), `prefs.ts`, `pages.ts`, `menu.ts`, `notices.ts`, and `api.ts` (what the kit needs
+  `app.ts` (name, image, words), `prefs.ts`, `pages.ts`, `menu.ts`, `notices.ts`, and `api.ts` (what the kit needs
   of the app's API: who is asking, starting a sign-in, signing out, and the core's AI for apps that use it).
 - **Styles:** the app's stylesheet imports Tailwind, `tw-animate-css`, `shadcn-svelte/tailwind.css`, then the kit's
   `theme.css` from `.kit/lib`, and adds `@source` for that folder (Tailwind skips what git ignores unless told).
@@ -38,7 +38,7 @@ HiroLeague checkout beside them.
 
 This folder is also a small SvelteKit app: the **gallery** (`src/lib/gallery`), every shared piece on one page inside the
 shared shell, running against a **sample app** (`src/sample`: what a real app keeps in its `src/lib/app`). A new
-app starts with `node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai] [--icon Shapes]`, which writes the
+app starts with `node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai]`, which writes the
 whole frontend (from `scripts/app-template/` and `src/sample`); then `npm install` and `npm run check` in that
 folder. The gallery is a kit component (`Gallery`), so the HiroLeague
 admin shows it too, at `/ui-kit` (Configuration, UI kit): the kit as that admin has it. Its tabs: **Pieces**, **Theme**

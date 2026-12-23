@@ -133,6 +133,6 @@ def test_hiro_setup_lists_then_fills_the_ai_key_asking_for_the_secret(running: F
     # The provider was given; the secret was asked for, then each model, shown with the one recommended.
     assert asked == ["api_key", "chat_model", "listen_model", "memory_model"]
     assert "AI provider: saved" in filled.output and "Say hi to Hiro" in filled.output
-    assert "Hiro chats with" in filled.output and "Catalog page" in filled.output
+    assert "Hiro chats with" in filled.output and "AI Models & Profiles page" in filled.output
     assert GOOD_KEY not in filled.output
     assert "1 needed item left" in CliRunner().invoke(app, ["setup"], env={"COLUMNS": "200"}).output

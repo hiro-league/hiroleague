@@ -1,13 +1,11 @@
 // The sample app the kit's gallery and tests run against: what a real app keeps in its src/lib/app (the kit reads
 // it at $hiro-app). A new app starts by copying this folder and changing its words.
-import { Shapes } from '@lucide/svelte';
 import type { ApiHooks } from '$kit/api/client';
 
 export const APP = {
 	/** The app's name, as people read it. */
 	name: 'Hiro kit',
-	/** Its icon: beside the name in the menu, and on the sign-in page. */
-	icon: Shapes,
+	// image: none of its own yet, so the kit's "Unknown" picture shows in the browser's tab, the menu and the sign-in page
 	/** What the home page ('/') is called, for the "couldn't open" page's way back. */
 	homeTitle: 'Gallery',
 	/** Before every key kept in the browser ($kit/state/persist). */

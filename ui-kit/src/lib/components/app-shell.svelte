@@ -15,6 +15,8 @@
 	//   menuActions - the app's own icon buttons in the menu's footer, beside light/dark: `MenuAction`s
 	//               (menu-action.svelte; the core's admin: help). Left out: light/dark alone.
 	// `mainClass` adds to the page area's classes (its padding, a fixed height for a page that scrolls inside).
+	// `pageName` names what is open when the menu's name for the page isn't it (one project's report, the core's apps-only
+	// view), for the browser's tab (app-head.svelte).
 	// `version` is what the menu footer's version line and About say (null until it is known): left out, the app's
 	// own health answer (version.ts), read again each minute (the core it talks to can come and go).
 	import type { Snippet } from 'svelte';
@@ -35,6 +37,7 @@
 	import ConfirmHost from '$kit/ui/confirm-host.svelte';
 	import ErrorBar from '$kit/ui/error-bar.svelte';
 	import ToastHost from '$kit/ui/toast-host.svelte';
+	import AppHead from './app-head.svelte';
 	import AppSidebar from './app-sidebar.svelte';
 	import AppSwitcher from './app-switcher.svelte';
 	import { Resource } from '$kit/state/resource.svelte';
@@ -42,6 +45,7 @@
 	import type { PieceVersion } from './version';
 	import NoAccess from './no-access.svelte';
 	import NotYours from './not-yours.svelte';
+	import { shownName } from './page-name';
 	import PlaceBanner from './place-banner.svelte';
 	import { isWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 	import ToHiroLeague from './to-hiroleague.svelte'; // Phase 8: signing in is HiroLeague's
@@ -57,9 +61,10 @@
 		menuExtraAfter?: string;
 		menuActions?: Snippet;
 		mainClass?: string;
+		pageName?: string;
 		version?: PieceVersion | null;
 	}
-	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, menuActions, mainClass, version }: Props = $props();
+	let { children, signedOut, topBar, banners, overlays, noPages, menuExtra, menuExtraAfter, menuActions, mainClass, pageName, version }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	// read once on purpose: whether the app hands its version in (the core's admin) or the shell asks its health route
@@ -87,6 +92,10 @@
 	// (docs/users-and-access.md). If the backend can't say, the app shows and its pages say why.
 	if (!alone(page.route.id)) void who.load();
 
+	const title = $derived(
+		shownName({ routeId: here, state: who.state, me: who.me, failed: page.error ? page.status : undefined, own: pageName, alone: alone(here) })
+	);
+
 	// Someone whose role has no home page (in HomeHiro, a kid) starts on the first page they have (My room).
 	$effect(() => {
 		if (who.state !== 'ok' || here !== '/' || pageAllowed(who.me, '/')) return;
@@ -95,9 +104,7 @@
 	});
 </script>
 
-<svelte:head>
-	<title>{APP.name}</title>
-</svelte:head>
+<AppHead name={title} />
 
 <!-- Dark by default; the sidebar has a toggle. app.html applies the saved mode before first paint. -->
 <ModeWatcher defaultMode="dark" />

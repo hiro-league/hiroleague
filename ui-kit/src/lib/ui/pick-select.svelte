@@ -7,6 +7,7 @@
 	import * as Popover from '$kit/components/ui/popover/index.js';
 	import * as Select from '$kit/components/ui/select/index.js';
 	import { ChevronDown } from '@lucide/svelte';
+	import type { Snippet } from 'svelte';
 	import { SEARCH_FROM, commandFilter, type PickOption } from './pick';
 
 	interface Props {
@@ -20,8 +21,9 @@
 		disabled?: boolean;
 		id?: string;
 		title?: string; // a tooltip on the closed box
+		mark?: Snippet<[string]>; // a small picture before each choice's words, and the picked one's, by its value
 	}
-	let { value, options, onchange, placeholder = '…', text, class: cls = 'h-8 w-full text-xs', label, disabled = false, id, title }: Props = $props();
+	let { value, options, onchange, placeholder = '…', text, class: cls = 'h-8 w-full text-xs', label, disabled = false, id, title, mark }: Props = $props();
 	// Select and Command treat "" as nothing picked or highlighted, so a choice with the empty value goes through as
 	// this (a NUL first, so no real value can be it; written as an escape so the file stays plain text)
 	const EMPTY = '\u0000empty';
@@ -48,6 +50,13 @@
 	}
 </script>
 
+{#snippet closed()}
+	<span class={['flex min-w-0 items-center gap-2', !hasPick && 'text-muted-foreground']}>
+		{#if hasPick}{@render mark?.(value)}{/if}
+		<span class="truncate">{hasPick ? shown : placeholder}</span>
+	</span>
+{/snippet}
+
 {#if long}
 	<Popover.Root bind:open={() => open, opened}>
 		<Popover.Trigger
@@ -61,7 +70,7 @@
 			{disabled}
 			data-slot="pick-select"
 		>
-			<span class={['truncate', !hasPick && 'text-muted-foreground']}>{hasPick ? shown : placeholder}</span>
+			{@render closed()}
 			<ChevronDown class="size-4 shrink-0 text-muted-foreground" />
 		</Popover.Trigger>
 		<Popover.Content class="w-(--bits-popover-anchor-width) min-w-64 p-0" align="start">
@@ -79,6 +88,7 @@
 							class="text-xs"
 							onSelect={() => pick(o.value)}
 						>
+							{@render mark?.(o.value)}
 							<span class="min-w-0 flex-1 break-words">{o.label}</span>
 						</Command.Item>
 					{/each}
@@ -88,7 +98,11 @@
 	</Popover.Root>
 {:else}
 	<Select.Root type="single" value={hasPick ? inner(value) : ''} {disabled} onValueChange={(v) => v !== undefined && v !== '' && outer(v) !== value && onchange(outer(v))}>
-		<Select.Trigger class={cls} aria-label={label} {id} {title}>{hasPick ? shown : placeholder}</Select.Trigger>
-		<Select.Content>{#each options as o (o.value)}<Select.Item value={inner(o.value)} label={o.label} disabled={o.disabled} title={o.title} />{/each}</Select.Content>
+		<Select.Trigger class={cls} aria-label={label} {id} {title}>{#if mark}{@render closed()}{:else}{hasPick ? shown : placeholder}{/if}</Select.Trigger>
+		<Select.Content>
+			{#each options as o (o.value)}
+				<Select.Item value={inner(o.value)} label={o.label} disabled={o.disabled} title={o.title}>{@render mark?.(o.value)}{o.label}</Select.Item>
+			{/each}
+		</Select.Content>
 	</Select.Root>
 {/if}

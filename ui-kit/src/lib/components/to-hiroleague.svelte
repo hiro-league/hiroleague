@@ -9,6 +9,7 @@
 	import { Button } from '$kit/components/ui/button/index.js';
 	import * as Card from '$kit/components/ui/card/index.js';
 	import { APP } from '$hiro-app/app';
+	import AppMark from './app-mark.svelte';
 	import { who } from '$kit/state/who.svelte';
 	import { LogIn, TriangleAlert } from '@lucide/svelte';
 
@@ -23,7 +24,7 @@
 <div class="flex min-h-svh items-center justify-center p-4">
 	<Card.Root class="w-full max-w-sm text-center">
 		<Card.Header class="items-center">
-			<APP.icon class="mx-auto mb-2 size-10 text-primary" />
+			<AppMark class="mx-auto mb-2 size-10" />
 			<Card.Title class="text-xl">{APP.name}</Card.Title>
 			<Card.Description>
 				{going ? 'Taking you to HiroLeague to sign in…' : who.signedOut ? `You're signed out of ${APP.name}.` : "Signing in didn't work."}

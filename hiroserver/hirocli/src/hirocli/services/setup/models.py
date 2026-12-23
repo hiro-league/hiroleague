@@ -84,5 +84,5 @@ def save(ctx: Context, chat: str, memory: str | None, listen: str | None) -> str
     locked = memory_locked(ctx)
     if locked and memory and memory != locked:
         raise ModelsError("Memory keeps what it learns with its model already: changing it starts memory over, on the "
-                          "Catalog page.")
+                          "AI Models & Profiles page.")
     return set_models(ctx, chat, listen or "", memory or MEMORY_LATER)

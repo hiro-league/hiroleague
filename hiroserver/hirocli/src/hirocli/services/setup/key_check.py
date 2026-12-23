@@ -53,7 +53,7 @@ def check_key(provider_id: str, provider_name: str, api_key: str) -> str | None:
     answer the provider gives or for a provider that can't be reached: both are the person's to fix."""
     check = CHECKS.get(provider_id)
     if check is None:
-        return f"{provider_name}'s key can't be checked here yet: add it on the Catalog page."
+        return f"{provider_name}'s key can't be checked here yet: add it on the AI Models & Profiles page."
     try:
         mode = switchboard.check("ai", fakes=True)  # a test environment never calls a provider unasked
     except switchboard.Refused as refused:

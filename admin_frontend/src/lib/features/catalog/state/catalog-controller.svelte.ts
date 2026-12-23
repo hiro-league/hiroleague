@@ -228,8 +228,7 @@ export function createCatalogController(notify: Notify) {
     sortProviders(
       mergedProviders,
       providerSort.key ?? 'provider',
-      asSortDirection(providerSort.direction),
-      configuredWorkspaceProviderIds
+      asSortDirection(providerSort.direction)
     )
   );
 
@@ -246,8 +245,7 @@ export function createCatalogController(notify: Notify) {
       filteredModels,
       modelSort.key ?? 'model',
       asSortDirection(modelSort.direction),
-      providerLabels,
-      configuredWorkspaceProviderIds
+      providerLabels
     )
   );
 

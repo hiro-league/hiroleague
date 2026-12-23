@@ -55,10 +55,6 @@
   );
 </script>
 
-<svelte:head>
-  <title>Memories - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W_WIDE}>
   <PageHeader title="Memories" description="Long-term agent memory (Graphiti facts) for the selected workspace.">
     {#snippet tabs()}

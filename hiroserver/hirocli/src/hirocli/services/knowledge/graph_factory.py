@@ -225,7 +225,7 @@ def build_graph_service(
     embedder_model_id = resolve_graphiti_embedder_model(prefs)
     if not embedder_model_id:
         raise NoGraphEmbedder(
-            "No embedding profile picked for conversation memory. Pick one in Providers/Models → "
+            "No embedding profile picked for conversation memory. Pick one in AI Models & Profiles → "
             "Profiles → Uses before building the graph."
         )
     backend = resolve_knowledge_embedder(

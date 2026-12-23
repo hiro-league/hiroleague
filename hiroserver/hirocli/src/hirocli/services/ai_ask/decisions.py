@@ -229,17 +229,17 @@ def _where(workspace_path: Path, model_id: str) -> _Where:
     wid = workspace_id_for_path(workspace_path)
     store = CredentialStore(workspace_path, wid) if wid is not None else None
     if store is None or not store.is_configured(provider):
-        raise DecisionError(f"{provider.capitalize()} isn't set up: add it on the Providers page")
+        raise DecisionError(f"{provider.capitalize()} isn't set up: add it on the AI Models & Profiles page")
     if provider == "ollama":
         cred = store.get("ollama")
         prov = get_model_catalog().get_provider("ollama")
         base = (cred.base_url if cred and cred.base_url else None) or (prov.default_base_url if prov else None)
         if not base:
-            raise DecisionError("Ollama has no address: set it on the Providers page")
+            raise DecisionError("Ollama has no address: set it on the AI Models & Profiles page")
         return _Where(f"{base.rstrip('/')}/v1/systemone", {}, api_model)
     key = store.get_api_key(provider)
     if not key:
-        raise DecisionError(f"{provider.capitalize()} has no key: add it on the Providers page")
+        raise DecisionError(f"{provider.capitalize()} has no key: add it on the AI Models & Profiles page")
     if provider == "openai":
         return _Where("https://api.openai.com/v1/decisions", {"Authorization": f"Bearer {key}"}, api_model)
     if provider == "google":
@@ -249,7 +249,7 @@ def _where(workspace_path: Path, model_id: str) -> _Where:
         return _Where("https://openrouter.ai/api/v1/decisions", {"Authorization": f"Bearer {key}"}, api_model)
     account = store.get_account_id("cloudflare")
     if not account:
-        raise DecisionError("Cloudflare has no account id: add it on the Providers page")
+        raise DecisionError("Cloudflare has no account id: add it on the AI Models & Profiles page")
     return _Where(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/cloudflare/{api_model}",
                   {"Authorization": f"Bearer {key}"}, api_model)
 

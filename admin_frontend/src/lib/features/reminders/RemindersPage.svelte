@@ -18,10 +18,6 @@
   const c = new RemindersPage();
 </script>
 
-<svelte:head>
-  <title>Your reminders - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W}>
   <!-- The filters are the header's row under the title, so they stick with it and take no room of their own -->
   <PageHeader title="Your reminders">

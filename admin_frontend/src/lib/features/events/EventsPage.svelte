@@ -85,10 +85,6 @@
   const picked = (on: string[], next: string[]) => (on.length > 0 && next.includes(ALL) ? [] : next.filter((v) => v !== ALL));
 </script>
 
-<svelte:head>
-  <title>Conversation journeys - Hiro Core</title>
-</svelte:head>
-
 {#snippet toggles(label: string, labels: Record<string, string>, on: string[], set: (v: string[]) => void)}
   <div class="flex items-center gap-2">
     <span class="text-xs font-semibold text-muted-foreground">{label}</span>

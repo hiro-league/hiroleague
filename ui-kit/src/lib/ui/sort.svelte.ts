@@ -61,8 +61,10 @@ export class SortState<K extends string = string> {
 			const params = new URL(window.location.href).searchParams;
 			const rawKey = params.get(sortParam);
 			const rawOrder = params.get(orderParam);
-			const key = rawKey && (!allowed || (allowed as readonly string[]).includes(rawKey)) ? (rawKey as K) : startKey;
-			const order = rawOrder === 'asc' || rawOrder === 'desc' || rawOrder === 'none' ? rawOrder : startOrder;
+			const unknown = !!rawKey && !!allowed && !(allowed as readonly string[]).includes(rawKey);
+			const key = rawKey && !unknown ? (rawKey as K) : startKey;
+			// a column the table doesn't have (an old link) starts the table as it starts, not that column's way on another
+			const order = unknown ? startOrder : rawOrder === 'asc' || rawOrder === 'desc' || rawOrder === 'none' ? rawOrder : startOrder;
 			this.set(key, order, false);
 		};
 		reread();

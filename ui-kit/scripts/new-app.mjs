@@ -1,15 +1,15 @@
 // Creates a Hiro app's frontend from nothing: the SvelteKit project, wired to the shared UI kit, with sign-in, the menu,
 // the Logs page and Settings (HiroLeague, Users & Roles, and AI if asked) already in place.
 //
-//   node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai] [--icon Shapes]
+//   node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai]
 //
 //   <folder>  where the frontend goes (usually <app repo>/frontend); it must be empty or not exist yet
 //   <Name>    the app's name, as people read it ("TrainHiro"); its short form (lower case) names the storage prefix,
 //             the loggers and the dev proxy variable (TRAINHIRO_API)
 //   --port    where its backend listens in dev (default 8050)
 //   --ai      adds Settings -> "AI from HiroLeague" (the app asks the core's AI for something)
-//   --icon    a Lucide icon for the menu and the sign-in page (without it, the kit's "Unknown" picture, until the app
-//             has an icon of its own)
+// The app starts with the kit's "Unknown" picture. Its own is one file it names once, as `image` in src/lib/app/app.ts
+// (`import image from './app-icon.webp'`): the browser's tab, the menu and the sign-in page all show it.
 //
 // What it writes: the files in scripts/app-template/ (the project's own files, with the name filled in), the app's facts
 // (src/lib/app/*) from this kit's src/sample/ with the name filled in, and the files that depend on the flags (package.json,
@@ -32,12 +32,12 @@ const fail = (message) => {
 
 // --- The command line
 const args = process.argv.slice(2);
-const flags = { ai: false, port: '8050', icon: '' };
+const flags = { ai: false, port: '8050' };
 const positional = [];
 for (let i = 0; i < args.length; i++) {
 	const a = args[i];
 	if (a === '--ai') flags.ai = true;
-	else if (a === '--port' || a === '--icon') {
+	else if (a === '--port') {
 		const value = args[++i];
 		if (!value) fail(`${a} needs a value`);
 		flags[a.slice(2)] = value;
@@ -45,10 +45,9 @@ for (let i = 0; i < args.length; i++) {
 	else positional.push(a);
 }
 const [folderArg, name] = positional;
-if (!folderArg || !name || positional.length > 2) fail('usage: node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai] [--icon Shapes]');
+if (!folderArg || !name || positional.length > 2) fail('usage: node scripts/new-app.mjs <folder> <Name> [--port 8050] [--ai]');
 if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) fail(`the name "${name}" must be letters and digits, starting with a letter (e.g. TrainHiro)`);
 if (!/^\d+$/.test(flags.port)) fail(`--port must be a number, not "${flags.port}"`);
-if (flags.icon && !/^[A-Z][A-Za-z0-9]*$/.test(flags.icon)) fail(`--icon must be a Lucide icon's name (e.g. Shapes), not "${flags.icon}"`);
 
 const folder = resolve(folderArg);
 if (existsSync(folder) && (!statSync(folder).isDirectory() || readdirSync(folder).length > 0)) fail(`${folder} is not empty; this script only writes into an empty folder`);
@@ -127,15 +126,9 @@ const copyFacts = (file, swaps, header) => {
 copyFacts('app.ts', [
 	["name: 'Hiro kit'", `name: '${name}'`],
 	["homeTitle: 'Gallery'", "homeTitle: 'Home'"],
-	["storagePrefix: 'hirokit.'", `storagePrefix: '${slug}.'`],
-	...(flags.icon
-		? [['Shapes', flags.icon]]
-		: [
-				["import { Shapes } from '@lucide/svelte'", "import AppMark from '$kit/components/app-mark.svelte'"],
-				['icon: Shapes', 'icon: AppMark']
-			])
+	["storagePrefix: 'hirokit.'", `storagePrefix: '${slug}.'`]
 ], `// What makes this app ${name}, for the code every Hiro app shares: the kit reads it at $hiro-app (this folder, src/lib/app).
-//   app.ts - this file: the name, the icon, the words
+//   app.ts - this file: the name, the image, the words
 //   api.ts, prefs.ts, pages.ts, menu.ts, notices.ts - what the kit needs of the app's API, keys, pages, menu and live notices
 //   hiroleague.ts, users.ts, logs.ts${flags.ai ? ', ai.ts' : ''} - the app's words on the standard pages`);
 copyFacts('hiroleague.ts', [

@@ -24,6 +24,7 @@
 	import MenuHeading from './menu-heading.svelte';
 	import MenuRow, { MENU_INDENT, MENU_ROW_HOVER } from './menu-row.svelte';
 	import SidebarResize from './sidebar-resize.svelte';
+	import AppMark from './app-mark.svelte';
 	import AppSwitcher from './app-switcher.svelte';
 	import EnvBadge from './env-badge.svelte';
 	import VersionLine from './version-line.svelte';
@@ -70,7 +71,7 @@
 				<Sidebar.MenuButton tooltipContent={APP.name} class="group-data-[collapsible=icon]:-order-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5!">
 					{#snippet child({ props })}
 						<a href={resolve('/')} {...props} aria-label={iconMenu ? APP.name : undefined}>
-							<APP.icon />
+							<AppMark />
 							{#if !iconMenu}
 								<span class="brand-text-gradient font-semibold">{APP.name}</span>
 								<!-- Which environment this is: E0 to E9, or live (env-badge.svelte) -->

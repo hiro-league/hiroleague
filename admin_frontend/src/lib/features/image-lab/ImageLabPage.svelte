@@ -17,10 +17,6 @@
   });
 </script>
 
-<svelte:head>
-  <title>Image Lab - Hiro Core</title>
-</svelte:head>
-
 <section class={ADMIN_PAGE_MAX_W}>
   <PageHeader title="Image Lab" description="Test text-to-image generation, tune parameters, and promote good setups into reusable recipes." />
   {#if ctl.loading}

@@ -4,6 +4,7 @@
 	// is one toolbar row (label, box and clear button side by side).
 	// UI kit, step 3c: from the HiroLeague admin's AdminFilterBarSelect.
 	import { X } from '@lucide/svelte';
+	import type { Snippet } from 'svelte';
 	import { Button } from '$kit/components/ui/button/index.js';
 	import Field from '$kit/ui/field.svelte';
 	import PickSelect from '$kit/ui/pick-select.svelte';
@@ -23,6 +24,7 @@
 		onClear?: () => void; // instead of resetting to the empty choice
 		layout?: 'field' | 'inline';
 		title?: string;
+		mark?: Snippet<[string]>; // a small picture before each choice's words, and the picked one's, by its value
 	}
 
 	let {
@@ -36,7 +38,8 @@
 		clearable = false,
 		onClear,
 		layout = 'field',
-		title
+		title,
+		mark
 	}: Props = $props();
 	const uid = $props.id();
 
@@ -65,7 +68,7 @@
 	{/if}
 	<div class={cn('flex items-center gap-0.5', className)}>
 		<span class="inline-flex min-w-0" {title}>
-			<PickSelect {value} options={choices} onchange={pick} {placeholder} label={label ?? placeholder} class={cn('h-8 min-w-0 text-sm', selectClass)} />
+			<PickSelect {value} options={choices} onchange={pick} {placeholder} label={label ?? placeholder} class={cn('h-8 min-w-0 text-sm', selectClass)} {mark} />
 		</span>
 		<div class="inline-flex size-8 shrink-0 items-center justify-center">
 			{#if clearable && value.trim()}
@@ -79,7 +82,7 @@
 	<Field {label} for="{uid}-pick" class={cn('min-w-[10rem]', className)}>
 		<div class="flex items-center gap-0.5">
 			<span class="flex min-w-0 flex-1" {title}>
-				<PickSelect id="{uid}-pick" {value} options={choices} onchange={pick} {placeholder} label={label ?? placeholder} class={cn('h-8 w-full text-sm', selectClass)} />
+				<PickSelect id="{uid}-pick" {value} options={choices} onchange={pick} {placeholder} label={label ?? placeholder} class={cn('h-8 w-full text-sm', selectClass)} {mark} />
 			</span>
 			{#if clearable && value.trim()}
 				<Button variant="ghost" size="icon" class={CLEAR_BUTTON} onclick={clearValue} title="Clear filter" aria-label="Clear filter">

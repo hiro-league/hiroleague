@@ -181,10 +181,6 @@
     'max-md:flex-wrap max-md:gap-y-1 max-md:[&>[data-slot=tabs-list]]:basis-[calc(100%-4.5rem)]';
 </script>
 
-<svelte:head>
-  <title>Settings - Hiro Core</title>
-</svelte:head>
-
 
 <section class={ADMIN_PAGE_MAX_W}>
   <!-- UI kit: the look of HiroLeague and its apps is designed on the UI kit page; linked from Settings, where people look for it. -->

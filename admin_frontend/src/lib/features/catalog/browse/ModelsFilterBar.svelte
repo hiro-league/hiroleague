@@ -4,6 +4,7 @@
   import FilterSelect from '$kit/ui/filter-select.svelte';
   import AdminIconToggleGroup from '$lib/components/page/AdminIconToggleGroup.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
+  import ProviderLogo from '$lib/catalog/provider-logo.svelte';
   import type { CatalogController } from '$lib/features/catalog/state/catalog-controller.svelte';
   import {
     AVAILABILITY_FILTER_IDS,
@@ -71,7 +72,9 @@
       ctrl.modelFilters.set('provider_id', value);
       void ctrl.applyModelFilters();
     }}
-  />
+  >
+    {#snippet mark(id)}{#if id}<ProviderLogo {id} class="size-4" />{/if}{/snippet}
+  </FilterSelect>
   <AdminIconToggleGroup
     label="Kind"
     labelId="catalog-kind-filters-label"

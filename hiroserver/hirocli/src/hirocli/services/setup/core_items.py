@@ -265,7 +265,7 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
         words += " It won't understand voice messages for now."
     if not memory_on:
         words += " Long-term memory is off for now."
-    return f"{words} You can change these on the Catalog page."
+    return f"{words} You can change these on the AI Models & Profiles page."
 
 
 def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,

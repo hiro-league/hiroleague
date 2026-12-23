@@ -53,10 +53,10 @@
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>
-  <PageHeader title="Providers/Models">
+  <PageHeader title="AI Models & Profiles">
     {#snippet tabs()}
     <PageTabs
-      label="Providers and models sections"
+      label="AI Models & Profiles sections"
       tabs={tabsShown}
       value={inProfiles ? 'profiles' : ctrl.activeTab}
       onchange={(id) => void ctrl.switchTab(id)}
