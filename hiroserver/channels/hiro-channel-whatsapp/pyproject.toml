@@ -30,19 +30,18 @@ dependencies = [
     "typer>=0.12",
     # neonize: Python bindings over the Go `whatsmeow` multi-device library.
     # Provides the async NewAClient used to link/receive/send over WhatsApp Web.
-    # PINNED to 0.5.2 (2026-11-06). 0.3.18.post0 was pinned before because the 0.4.x
-    # line corrupted media downloads (download_any: right length, wrong bytes) and the
-    # send ack ("Wire format corrupt"), and 0.4.0 failed to import. But WhatsApp now
-    # refuses 0.3.18's whatsmeow ("Client outdated", 405), so it can't connect at all.
-    # 0.5.2 connects today (HomeHiro runs it on the same server) and its aioze API is
-    # the one this plugin uses; 0.6.1–0.10.0 came out in a two-day burst (Nov 2–3),
-    # too new to trust. wa_client.py logs sha_match on every voice note download, so a
-    # return of the media defect shows in the plugin's log.
-    # 0.5.2 also tags every one-to-one message sent to a phone number as a business bot unless the process STARTS
-    # with NEONIZE_BOT_TAG=off (its Go code reads the start environment only); WhatsApp accepts a tagged message from
-    # a personal account and delivers it nowhere. The core starts the plugin with it (hirocli domain/channel_catalog.py).
-    # Later neonize has the tag off by default.
-    "neonize==0.5.2",
+    # PINNED: the library announces a fixed WhatsApp Web version, and WhatsApp refuses one that is a few months old
+    # ("Client outdated", 405: no connection, and pairing again doesn't help). The fix is a newer release here. 0.13.0
+    # (2026-12-21) announces 2.3000.1059353698; WhatsApp refuses 0.5.2's 2.3000.1047769893 since 2026-12-22.
+    # Before moving the pin: an unlinked client that is given a QR code shows WhatsApp accepts the version, and the
+    # calls wa_client.py makes are compared with the new release's.
+    # Not 0.3.18 to 0.4.x: they corrupted media downloads (download_any: right length, wrong bytes) and the send ack
+    # ("Wire format corrupt"). wa_client.py logs sha_match on every voice note download, so a return of the media
+    # defect shows in the plugin's log.
+    # The core starts the plugin with NEONIZE_BOT_TAG=off (hirocli domain/channel_catalog.py): WhatsApp accepts a
+    # message tagged as a business bot from a personal account and delivers it nowhere. 0.13.0 has the tag off by
+    # default; the setting keeps it off whatever the release.
+    "neonize==0.13.0",
     # pylibmagic: libmagic for neonize's python-magic on a Mac, which has none of its own (Linux ships it; Windows
     # takes python-magic-bin, a neonize dependency). Wheels for Apple's chips and Intel; mac_libmagic.py loads it
     # before neonize.
