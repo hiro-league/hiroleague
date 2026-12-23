@@ -122,6 +122,22 @@ def test_an_item_whose_outcome_isnt_known_closes_when_the_person_tells_how_it_we
     assert [i.what for i in _items(ws, "2026-12-09")] == ["the blood test came back fine"]
 
 
+def test_an_item_the_person_told_the_outcome_of_becomes_what_happened_and_fades_by_its_weight(ws: Path) -> None:
+    """How it went is kept on the item itself: Hiro can still speak of it, until code lets it go."""
+    _apply(ws, Edits(items=[_item("the chemistry exam", own_date="2026-12-08", weight="major")]))
+    exam = _items(ws, "2026-12-09")[0]
+    assert exam.state == pm.OUTCOME_NOT_KNOWN
+    done = _apply(ws, Edits(items=[ItemEdit(id=exam.id, kind="happened", what="the chemistry exam went well",
+                                            weight="major", own_date="2026-12-08")]),
+                  day="2026-12-09", today="2026-12-09")
+    assert _kinds(done) == [pm.ITEM_CHANGED]
+    [kept] = _items(ws, "2026-12-09")
+    assert (kept.id, kept.kind, kept.what, kept.state) == (exam.id, "happened", "the chemistry exam went well", pm.LIVE)
+    assert kept.matters_until == pm.happened_until("2026-12-09", "major")
+    after = (date.fromisoformat(kept.matters_until) + timedelta(days=1)).isoformat()
+    assert _items(ws, kept.matters_until) and _items(ws, after) == []
+
+
 def test_a_changed_item_is_the_same_item_and_code_sets_when_it_was_last_spoken_of(ws: Path) -> None:
     _apply(ws, Edits(items=[_item("job interview on Tuesday", own_date="2026-12-08", weight="normal")]),
            day="2026-12-04", today="2026-12-04")

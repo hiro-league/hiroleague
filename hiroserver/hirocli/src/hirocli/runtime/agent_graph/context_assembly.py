@@ -86,16 +86,16 @@ _REPLYING = "## Replying"
 _SKILL_IN_USE = (
     "- **A skill in use carries on:** {skills} is in use in this conversation: you read it earlier, and its text is "
     "in the conversation. Keep going with it the way its text says. A skill's stretch ends when you stop following it: "
-    "{name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn it ends, "
-    "leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come back to "
-    "it later where it stopped."
+    "{name} has lost interest in it, it was interrupted before it was finished, it has nothing left to do, or its text "
+    "says it is done. In the turn it ends, leave it with `skill_leave` before you reply: the conversation then goes on "
+    "without it, and you can come back to it later where it stopped."
 )
 _SKILLS_IN_USE = (
     "- **A skill in use carries on:** {skills} are in use in this conversation: you read them earlier, and their "
     "texts are in the conversation. Keep going with them the way their texts say. A skill's stretch ends when you stop "
-    "following it: {name} has lost interest in it, it has nothing left to do, or its text says it is done. In the turn "
-    "it ends, leave it with `skill_leave` before you reply: the conversation then goes on without it, and you can come "
-    "back to it later where it stopped."
+    "following it: {name} has lost interest in it, it was interrupted before it was finished, it has nothing left to "
+    "do, or its text says it is done. In the turn it ends, leave it with `skill_leave` before you reply: the "
+    "conversation then goes on without it, and you can come back to it later where it stopped."
 )
 # The character's own voice, as a turn reads it
 YOU = "you"

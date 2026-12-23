@@ -34,7 +34,7 @@ from .rights import current as acting_now
 log = Logger.get("SKILLS")
 
 # Why Hiro leaves a skill (``domain/skill_uses.WHY_WORDS`` holds the words for each)
-Why = Literal["lost_interest", "nothing_left", "its_text_says_done"]
+Why = Literal["lost_interest", "interrupted", "nothing_left", "its_text_says_done"]
 
 _SKILL_WORDS = "The skill's name, as your list of skills gives it"
 _READ = "Read one of your skills in full: its text says how to act on it. Name it in `skill`, as your list of skills gives it. "
@@ -101,13 +101,15 @@ class SkillLeaveTool(Tool):
     shown_as = "Leave a skill"
     shown_help = "Hiro leaves a skill it no longer follows, and notes where it stopped."
     description = (
-        "Leave a skill in use, in the turn you stop following it: the person has lost interest in it, it has nothing "
-        "left to do, or its text says it is done. Call it before you write your reply. The skill's text then leaves the "
-        "conversation, and what you write in `where` is kept in its status, for coming back to it."
+        "Leave a skill in use, in the turn you stop following it: the person has lost interest in it, it was interrupted "
+        "before it was finished, it has nothing left to do, or its text says it is done. Call it before you write your "
+        "reply. The skill's text then leaves the conversation, and what you write in `where` is kept in its status, for "
+        "coming back to it."
     )
     params = {
         SKILL_PARAM: ToolParam(str, _SKILL_WORDS, required=True),
-        "why": ToolParam(Why, "lost_interest, nothing_left or its_text_says_done", required=True),  # type: ignore[arg-type]
+        "why": ToolParam(Why, "lost_interest, interrupted, nothing_left or its_text_says_done",  # type: ignore[arg-type]
+                         required=True),
         "where": ToolParam(str, "Where it stopped, for coming back to it: what you were doing or asking, and what is "
                                 "still left. A few plain sentences.", required=True),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),

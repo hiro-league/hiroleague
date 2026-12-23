@@ -9,7 +9,7 @@ from .defaults import DEFAULT_CHAT_INSTRUCTIONS, DEFAULT_MANNERS_PROMPT, pref_fi
 # Conversation-history window kept per turn (short-term context for trim_history), counted in the
 # person's messages and Hiro's replies only: tool calls and results don't count. Lives under
 # ``chat`` (it feeds the chat answer + memory/knowledge retrieval), not under ``memory``.
-DEFAULT_MAX_HISTORY_MESSAGES = 6
+DEFAULT_MAX_HISTORY_MESSAGES = 25
 # The limits on one turn of Hiro (ChatPreferences notes).
 DEFAULT_MAX_TOOL_ROUNDS = 10
 DEFAULT_TURN_TIME_LIMIT_S = 120

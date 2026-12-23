@@ -9,7 +9,7 @@ what he knows about the person, and an address made that way was never shown.
   record itself holds only the start of the tool's answer. A running turn keeps its own in :class:`TurnWeb` (the
   turn's scope sets it, ``runtime/agent_graph/turn_scope.py``): its record may not be written yet.
 - **What a search said of a page**, its title and a line, is kept beside its address (:data:`FOUND`): a link's card
-  takes it when the page says nothing of itself (``card.py``).
+  takes the title when the page says nothing of itself (``card.py``).
 - **Only the person's** (:attr:`Given.public` False): one they pasted can be private, so it is never handed to an
   outside service. The links on a page only they gave count the same, for they can be private too. An address a search,
   or a page the web already shows, gave is public whoever else wrote it.

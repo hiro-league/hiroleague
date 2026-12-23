@@ -56,6 +56,9 @@ def test_about_you_ships_with_the_core_as_a_skill() -> None:
     for said in ("One question", "They resist", "You have enough for now", "Never overdo it",
                  "You save nothing yourself"):
         assert said in skill.text
+    # A change of subject alone is no refusal: a talk can be interrupted, and then goes on another day
+    assert ('- They resist: a short answer, a joke or a change of subject to get out of it, "why do you ask?". Drop that '
+            "question for good and follow them.") in skill.text
     # Written for a reply and a wake (Mind B, phase 12): it ends with the conversation, with no step to put it down
     assert "## As the conversation goes on\n" in skill.text and "## When to leave it\n" in skill.text
     # What to learn about: groups of topics given as examples, which the rules point to

@@ -5,8 +5,8 @@ Hiro only writes the link; code makes its card, once, with no AI call. A message
 - **Only for an address that stands in the chat** (``shown.py``): one only Hiro wrote gets none, for the reason he may
   not open it, and is never asked for.
 - **From what the page says of itself** for a shared link (``page.shared``), read through the guard as any page is. A
-  page that says nothing, refuses or sends on to another page: the title and the line the search gave for that address,
-  with no picture. With neither, there is no card.
+  page that says nothing, refuses or sends on to another page: the title the search gave for that address, alone. With
+  neither, there is no card.
 - **Its picture** is asked for through the same guard, and only the core's own small copy is kept, so the phone and the
   browser never ask the site.
 - **Inside the home:** a link that leads there, or a page that sends on to there, gets no card, whatever a search said;
@@ -99,7 +99,8 @@ async def make(link: Link, chat: TurnWeb) -> Card | None:
         if found is None:
             log.info(f"🔗 Link card not made — {why}, and no search found the page", why=why, elapsed_ms=_ms(started))
             return None
-        said = Shared(title=found.title, line=said.line or found.line, picture=said.picture)
+        # A fix: the search's own line of a page was often its cookie notice, and the card showed it
+        said = Shared(title=found.title, line=said.line, picture=said.picture)
     picture = await _picture(urljoin(at, said.picture)) if said.picture else None
     log.info(f"🔗 Link card made — {'with' if picture else 'without'} a picture", picture_bytes=len(picture.jpeg) if picture else 0,
              elapsed_ms=_ms(started))

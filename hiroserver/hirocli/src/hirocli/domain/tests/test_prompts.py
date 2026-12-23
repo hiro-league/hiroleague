@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from hirocli.domain import preferences as p
+from hirocli.domain.person_memory import AskEdit, Edits, ItemEdit
 from hirocli.domain.prompts import load_prompt
 
 _PROMPT_NAMES = (
@@ -48,6 +49,44 @@ def test_memory_extraction_counts_the_character_only_for_what_it_took_up() -> No
         "joke, a greeting, a detail in another answer) is not: these days tell the character what it has already "
         "taken up, so a thing it only touched still reads as not taken up.")
     assert "An offer about a thing" not in p.DEFAULT_PERSON_MEMORY_PROMPT
+
+
+def _lines_of(section: str) -> list[str]:
+    text = p.DEFAULT_PERSON_MEMORY_PROMPT.replace("\r\n", "\n")
+    return text.split(f"## {section}\n")[1].split("\n## ")[0].strip().splitlines()
+
+
+def test_memory_extraction_notes_a_question_left_open_or_refused_and_no_other() -> None:
+    """Michel's words (the real-AI tests before step 5): told to give every question, those answered on the spot too, it
+    gave none, so a refusal in the next reading had nothing to close."""
+    assert (
+        "- A question about themselves that the character asked in the new exchanges and that isn't listed: give it when "
+        "it still waits for an answer at their end, or when they refused or dodged it. Give it with no id, in a few "
+        'words ("their age"), with the skill it was asked for, or About you when it was for none, as `waiting` or '
+        "`refused`. The character is shown these, so that it doesn't ask them again.") in _lines_of("Questions asked")
+    assert Edits.model_fields["asks"].description == (
+        "Questions the character asked the person about themselves: listed ones they answered or refused, and new ones "
+        "that wait for an answer or that they refused")
+    assert AskEdit.model_fields["ended"].description == (
+        "answered or refused for a question listed; waiting or refused for one with no id")
+    # The form's own words go to the model too
+    assert "however it stands" not in str(Edits.model_json_schema())
+
+
+def test_memory_extraction_keeps_how_an_item_went_and_closes_only_what_is_called_off() -> None:
+    """Michel's words: an exam whose outcome the person told was closed, and nothing of it was kept."""
+    lines = _lines_of("Items")
+    at = lines.index("- When they tell how an item went, change that item, by its id, to how it went (`happened`), so that "
+                     "the character can still speak of it.")
+    assert lines[at + 1:at + 3] == [
+        '- An item marked "outcome not known" has passed its own day. When they give it a new day, change its day. When '
+        "they speak of it without saying how it went, leave it as it is.",
+        "- An item that is called off or no longer matters to them: close it, by its id."]
+    assert Edits.model_fields["closed_items"].description == (
+        "The ids of the items that are called off or no longer matter to the person")
+    # "Has to lock up the shop tomorrow" was kept, and read the same on every day after
+    assert ItemEdit.model_fields["what"].description == (
+        "The item, in one short line that is still true on another day")
 
 
 def test_the_memory_search_asks_for_its_last_answer_in_the_form_the_code_reads() -> None:

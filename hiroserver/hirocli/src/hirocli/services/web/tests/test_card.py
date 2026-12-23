@@ -101,20 +101,31 @@ def test_a_page_with_no_picture_gives_a_card_without_one(web: Web, chat: TurnWeb
 @pytest.mark.parametrize("answer", [
     Answer(status=403), Answer(body=b"%PDF", kind="application/pdf"), Answer(body=b"<title>Films</title>"),
     Answer(status=302, headers={"Location": "https://films.example/sign-in"})])
-def test_one_that_refuses_says_nothing_or_sends_on_takes_what_the_search_said(web: Web, chat: TurnWeb,
-                                                                              answer: Answer) -> None:
+def test_one_that_refuses_says_nothing_or_sends_on_takes_the_searchs_title_alone(web: Web, chat: TurnWeb,
+                                                                                answer: Answer) -> None:
     web.pages["/arrival"] = answer
     web.page("/sign-in", FULL)
     assert _made(chat) is None  # with neither, the link is sent alone
-    chat.show({PAGE}, public=True, found={PAGE: Found("Arrival (2016)", "A film.")})
-    assert _made(chat) == Card(PAGE, "Arrival (2016)", "A film.")
+    chat.show({PAGE}, public=True, found={PAGE: Found("Arrival (2016)", "This website uses cookies")})
+    assert _made(chat) == Card(PAGE, "Arrival (2016)")
+
+
+def test_a_page_with_a_line_and_a_picture_but_no_title_keeps_them_under_the_searchs_title(
+        web: Web, chat: TurnWeb) -> None:
+    web.page("/arrival", '<meta property="og:description" content="Its own line">'
+                         '<meta property="og:image" content="/poster.jpg">')
+    web.pages["/poster.jpg"] = Answer(body=_picture(), kind="image/jpeg")
+    chat.show({PAGE}, public=True, found={PAGE: Found("Arrival (2016)", "This website uses cookies")})
+    made = _made(chat)
+    assert made is not None and (made.title, made.line) == ("Arrival (2016)", "Its own line")
+    assert made.picture is not None
 
 
 def test_what_the_search_said_on_an_earlier_day(web: Web, chat: TurnWeb) -> None:
     web.pages["/arrival"] = Answer(status=404)
     _says(chat, "a film?", shown.record([PAGE], public=True, found={PAGE: Found("Arrival (2016)", "A film.")}))
     _says(chat, "and now?", shown.record([PAGE], public=True), msg_id="m2")  # a page opened since showed it again
-    assert _made(chat) == Card(PAGE, "Arrival (2016)", "A film.")
+    assert _made(chat) == Card(PAGE, "Arrival (2016)")
 
 
 def test_the_same_page_written_another_way_is_not_another_page(web: Web, chat: TurnWeb) -> None:

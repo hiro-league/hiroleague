@@ -24,8 +24,9 @@ Return edits only. Nothing new means no edits.
 - Its weight is how much it weighs on them: `minor` (a haircut), `normal` (a dinner with friends), `major` (an operation, an exam, a loss).
 - Work every day out from the day of the line that says it ("tomorrow", "on Thursday", "next week").
 - When they say more about an item the notes hold, change that item, by its id, and give it whole: a new day (the interview moved to Thursday), better words, another weight, another last day. Never add a second item for the same thing.
-- An item marked "outcome not known" has passed its own day. When they tell how it went, close it; when what happened still matters, add that as an item of its own (`happened`). When they give it a new day, change its day. When they speak of it without saying how it went, leave it as it is.
-- An item they say is over or no longer matters: close it, by its id.
+- When they tell how an item went, change that item, by its id, to how it went (`happened`), so that the character can still speak of it.
+- An item marked "outcome not known" has passed its own day. When they give it a new day, change its day. When they speak of it without saying how it went, leave it as it is.
+- An item that is called off or no longer matters to them: close it, by its id.
 - Keep what a friend would remember and nothing else. Small talk, a passing mood and what was asked of the character are no items.
 
 ## Questions asked
@@ -34,7 +35,7 @@ The character sometimes asks the person something about themselves. The question
 
 - A listed question they answered: close it as `answered`, by its id. What they said is a fact or an item like any other: add it too.
 - A listed question they refused, dodged or would rather not talk about: close it as `refused`, by its id.
-- A question about themselves that the character asked in the new exchanges and that isn't listed: give it with no id, in a few words ("their age"), with the skill it was asked for, or About you when it was for none, and how it stands: `answered`, `refused`, or `waiting` when they said nothing to it.
+- A question about themselves that the character asked in the new exchanges and that isn't listed: give it when it still waits for an answer at their end, or when they refused or dodged it. Give it with no id, in a few words ("their age"), with the skill it was asked for, or About you when it was for none, as `waiting` or `refused`. The character is shown these, so that it doesn't ask them again.
 - A listed question they haven't come to yet stays as it is: return nothing for it.
 - Only questions about the person themselves. "Shall I remind you?" is not one.
 

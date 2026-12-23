@@ -40,9 +40,10 @@ from .said import SAID_KEY, STARTED, in_history
 # How a use ended
 LEFT, QUIET, OFF = "left", "quiet", "off"
 # Why Hiro left a skill, as ``skill_leave`` takes it, and in words
-LOST_INTEREST, NOTHING_LEFT, TEXT_SAYS_DONE = "lost_interest", "nothing_left", "its_text_says_done"
-WHY_WORDS = {LOST_INTEREST: "they lost interest", NOTHING_LEFT: "it had nothing left to do",
-             TEXT_SAYS_DONE: "it ended as its text says"}
+LOST_INTEREST, INTERRUPTED = "lost_interest", "interrupted"
+NOTHING_LEFT, TEXT_SAYS_DONE = "nothing_left", "its_text_says_done"
+WHY_WORDS = {LOST_INTEREST: "they lost interest", INTERRUPTED: "it was interrupted before it was finished",
+             NOTHING_LEFT: "it had nothing left to do", TEXT_SAYS_DONE: "it ended as its text says"}
 # The longest where a use stands is kept: a few sentences
 MOST_STANDS = 600
 
@@ -289,7 +290,7 @@ def uses_from_marks(conn: sqlite3.Connection) -> int:
 
 
 __all__ = [
-    "LEFT", "LOST_INTEREST", "NOTHING_LEFT", "OFF", "QUIET", "TEXT_SAYS_DONE", "WHY_WORDS", "Leave", "Over", "SkillUse",
-    "at_messages", "chats_using", "end", "end_chat_in", "last_ended", "last_of_each", "of_person", "open_in", "stands_in",
-    "touching", "uses_from_marks", "write_reply", "write_start",
+    "INTERRUPTED", "LEFT", "LOST_INTEREST", "NOTHING_LEFT", "OFF", "QUIET", "TEXT_SAYS_DONE", "WHY_WORDS", "Leave", "Over",
+    "SkillUse", "at_messages", "chats_using", "end", "end_chat_in", "last_ended", "last_of_each", "of_person", "open_in",
+    "stands_in", "touching", "uses_from_marks", "write_reply", "write_start",
 ]

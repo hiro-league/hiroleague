@@ -156,7 +156,7 @@ class ItemEdit(BaseModel):
 
     id: int | None = Field(default=None, description="The id of the item this changes; null for a new item")
     kind: Kind = Field(description="happened, coming or going_on")
-    what: str = Field(description="The item, in one short line")
+    what: str = Field(description="The item, in one short line that is still true on another day")
     weight: Weight = Field(default="normal", description="How much it weighs on the person: minor, normal or major")
     own_date: str = Field(default="", description="The item's own day, YYYY-MM-DD, when it has one; else empty")
     matters_until: str = Field(default="", description="The day a close friend would stop bringing it up, "
@@ -168,7 +168,7 @@ class ItemEdit(BaseModel):
 class AskEdit(BaseModel):
     """Memory extraction's edit of a question the character asked the person about themselves (an entry of a skill's
     record): how it stands. One of the questions listed (its id), answered or refused; or one asked in the exchanges
-    read that isn't listed (no id, the question in a few words and its skill), however it stands."""
+    read that isn't listed (no id, the question in a few words and its skill)."""
 
     id: int | None = Field(default=None, description="The id of the question, when it is one of the questions "
                                                      "listed; null for a question asked in these exchanges")
@@ -176,8 +176,7 @@ class AskEdit(BaseModel):
                                                "listed")
     question: str = Field(default="", description="For a question with no id: what was asked, in a few words")
     ended: Literal["answered", "refused", "waiting"] = Field(
-        description="answered, refused (they declined or dodged it), or, for a question with no id, waiting (they said "
-                    "nothing to it)")
+        description="answered or refused for a question listed; waiting or refused for one with no id")
 
 
 class Stands(BaseModel):
@@ -201,10 +200,12 @@ class Edits(BaseModel):
 
     facts: list[FactEdit] = Field(default_factory=list, description="Facts to add or change")
     items: list[ItemEdit] = Field(default_factory=list, description="Items to add or change")
-    closed_items: list[int] = Field(default_factory=list, description="The ids of the items the person says are over")
+    closed_items: list[int] = Field(default_factory=list, description="The ids of the items that are called off "
+                                                                        "or no longer matter to the person")
     asks: list[AskEdit] = Field(default_factory=list, description="Questions the character asked the person about "
                                                                   "themselves: listed ones they answered or refused, "
-                                                                  "and new ones however they stand")
+                                                                  "and new ones that wait for an answer or that they "
+                                                                  "refused")
     stands: list[Stands] = Field(default_factory=list, description="Where each skill used stands, for one that goes on "
                                                                    "or went quiet")
     spoke_of: list[SpokeOf] = Field(default_factory=list, description="Who spoke of which fact or item, with nothing "

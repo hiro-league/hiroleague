@@ -353,9 +353,9 @@ LEADS = ("- **Michel leads:** when Michel asks something or chooses what to talk
          "now: reply to it.")
 CARRIES_ON = ("- **A skill in use carries on:** About you is in use in this conversation: you read it earlier, and its "
               "text is in the conversation. Keep going with it the way its text says. A skill's stretch ends when you "
-              "stop following it: Michel has lost interest in it, it has nothing left to do, or its text says it is "
-              "done. In the turn it ends, leave it with `skill_leave` before you reply: the conversation then goes on "
-              "without it, and you can come back to it later where it stopped.")
+              "stop following it: Michel has lost interest in it, it was interrupted before it was finished, it has "
+              "nothing left to do, or its text says it is done. In the turn it ends, leave it with `skill_leave` before "
+              "you reply: the conversation then goes on without it, and you can come back to it later where it stopped.")
 LEFT_IT = skill_uses.Leave("lost_interest", "Asked about his work, his weekends are left")
 
 
@@ -389,8 +389,9 @@ def test_several_skills_in_use_are_all_named_in_the_order_loaded() -> None:
     assert skill_in_use_rule(["About you", "Trip plan"], "Dina") == (
         "- **A skill in use carries on:** About you and Trip plan are in use in this conversation: you read them "
         "earlier, and their texts are in the conversation. Keep going with them the way their texts say. A skill's "
-        "stretch ends when you stop following it: Dina has lost interest in it, it has nothing left to do, or its text "
-        "says it is done. In the turn it ends, leave it with `skill_leave` before you reply: the conversation then "
+        "stretch ends when you stop following it: Dina has lost interest in it, it was interrupted before it was finished, it "
+        "has nothing left to do, or its text says it is done. In the turn it ends, leave it with `skill_leave` before you "
+        "reply: the conversation then "
         "goes on without it, and you can come back to it later where it stopped.")
     assert skill_in_use_rule(["About you", "Trip plan", "Recipes"], "").startswith(
         "- **A skill in use carries on:** About you, Trip plan and Recipes are in use in this conversation: ")
@@ -697,6 +698,14 @@ def test_a_leave_takes_a_skill_in_use_out_of_the_turns_set_with_why_and_where_it
     assert turn.left == {} and turn.read == [] and turn.has("about_you")
 
 
+def test_a_skill_interrupted_before_it_was_finished_is_left_as_such(house: Path) -> None:
+    """Spilled wine in the middle of a talk about them was kept as "they lost interest", and Hiro never came back."""
+    turn = loaded.TurnLoads(before={"about_you"})
+    call = {"skill": "About you", "why": "interrupted", "where": "Asked about his work; his weekends are left"}
+    assert _hiro_calls(house, call, turn=turn, tool="skill_leave") == [ABOUT_YOU_LEFT]
+    assert turn.left == {"about_you": skill_uses.Leave("interrupted", "Asked about his work; his weekends are left")}
+
+
 def test_a_leave_of_a_skill_not_in_use_or_of_none_there_is_changes_nothing(house: Path) -> None:
     turn = loaded.TurnLoads()
     said = {"why": "lost_interest", "where": "x"}
@@ -706,13 +715,16 @@ def test_a_leave_of_a_skill_not_in_use_or_of_none_there_is_changes_nothing(house
     assert turn.left == {}
 
 
-def test_a_leave_names_its_skill_one_of_three_reasons_and_where_it_stopped(house: Path) -> None:
+def test_a_leave_names_its_skill_one_of_four_reasons_and_where_it_stopped(house: Path) -> None:
     schema = to_langchain(SkillLeaveTool()).args_schema.model_json_schema()
     assert sorted(schema["required"]) == ["skill", "where", "why"]
-    assert schema["properties"]["why"]["enum"] == list(skill_uses.WHY_WORDS)
+    assert schema["properties"]["why"]["enum"] == list(skill_uses.WHY_WORDS) == [
+        "lost_interest", "interrupted", "nothing_left", "its_text_says_done"]
+    assert schema["properties"]["why"]["description"] == "lost_interest, interrupted, nothing_left or its_text_says_done"
     assert SkillLeaveTool().description == (
-        "Leave a skill in use, in the turn you stop following it: the person has lost interest in it, it has nothing "
-        "left to do, or its text says it is done. Call it before you write your reply. The skill's text then leaves "
+        "Leave a skill in use, in the turn you stop following it: the person has lost interest in it, it was "
+        "interrupted before it was finished, it has nothing left to do, or its text says it is done. Call it before you "
+        "write your reply. The skill's text then leaves "
         "the conversation, and what you write in `where` is kept in its status, for coming back to it.")
     # A reason that is none of them doesn't run
     turn = loaded.TurnLoads(before={"about_you"})

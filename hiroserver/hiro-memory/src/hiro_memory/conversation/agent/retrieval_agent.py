@@ -305,6 +305,7 @@ async def run_retrieval(
     agent_name: str = "",
     per_step_usage: bool = False,
     pick_useful: bool = False,
+    now_line: str = "",
 ) -> RetrievalResult:
     """Drive the bounded retrieval loop; returns the populated accumulator + declared reduce/answer.
 
@@ -331,6 +332,10 @@ async def run_retrieval(
     ``pick_useful`` (chat) ends the search by naming the items the reply needs: each item is shown with its number,
     and the last answer, in the form ``prompt_text`` asks for, is read into the result's ``useful`` and ``note``. Eval
     keeps the default (``False``): no numbers shown, everything found and the answer as written.
+
+    ``now_line`` (chat) says the day and time, in the caller's words: it opens the last message, on a line of its own
+    before the question (a fix: with no day given, a search worked out a wrong one). Only the message sent holds it:
+    the question itself, as it is searched and traced, doesn't. Eval keeps the default (""): the question alone.
     """
     started_ms = int(time.perf_counter() * 1000)
     acc = Accumulator()
@@ -365,7 +370,7 @@ async def run_retrieval(
     messages: list[AnyMessage] = [SystemMessage(content=formatted_prompt)]
     if history:
         messages.extend(history)
-    messages.append(HumanMessage(content=question))
+    messages.append(HumanMessage(content=f"{now_line}\n{question}" if now_line else question))
     transcript: list[dict[str, Any]] = []
     # Accumulates the loop's own LLM token usage across every turn; written once to the
     # memory_recall ledger entry at the end (the refactor dropped this, so the node showed $0).

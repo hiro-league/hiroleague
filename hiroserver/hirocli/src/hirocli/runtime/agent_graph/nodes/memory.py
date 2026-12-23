@@ -30,12 +30,14 @@ from ..events import (
     GRAPH_REPLY_COMPLETED,
 )
 from ..after_turn import after_turn
+from ..context_assembly import now_line
 from ..graph_kit import IDENTITY_PEER_KEYS, emit
 from hiro_memory.replies import normalize_reply_content
 from hiro_memory.ledger import current_entry, graph_logged, observe, record_child, substep_scope
 from ..node_group import NodeGroup
 from ..outcomes import NodeOutcome, emit_outcome
 from ..state import MEMORY_COULD_NOT_RUN, MEMORY_NOTHING_USEFUL, GraphState
+from .context import house_now
 
 log = Logger.get("AGENT.GRAPH")
 
@@ -219,6 +221,7 @@ class MemoryNodes(NodeGroup):
                 agent_name=agent_name,
                 per_step_usage=trace_on,
                 pick_useful=True,
+                now_line=now_line(house_now()),
             )
         except Exception as exc:
             observe(
