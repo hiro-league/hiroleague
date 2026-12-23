@@ -84,9 +84,30 @@ def test_memory_extraction_keeps_how_an_item_went_and_closes_only_what_is_called
         "- An item that is called off or no longer matters to them: close it, by its id."]
     assert Edits.model_fields["closed_items"].description == (
         "The ids of the items that are called off or no longer matter to the person")
-    # "Has to lock up the shop tomorrow" was kept, and read the same on every day after
-    assert ItemEdit.model_fields["what"].description == (
-        "The item, in one short line that is still true on another day")
+
+
+def test_memory_extraction_says_what_lasts_and_what_fades() -> None:
+    """Michel's words (the real-AI tests' step 5): told only "lasting facts", it kept a cake planned for the week as
+    one."""
+    text = p.DEFAULT_PERSON_MEMORY_PROMPT.replace("\r\n", "\n")
+    assert (
+        "The two notes:\n- **About them:** lasting facts: what a friend would still know them by months from now (their "
+        "work, their family, what they love, how they live). Each is under a skill and a heading, and has an id.\n"
+        "- **On their mind:** things that fade: once they are done or past, a friend stops thinking of them (a visit, a "
+        "cold, this week's task). Each item has an id, a kind (`happened`, `coming` or `going_on`), a weight, its own day "
+        "when it has one, and the day it stops mattering.\n") in text
+
+
+def test_memory_extraction_writes_real_dates_in_both_notes() -> None:
+    """Michel's words: "Has to lock up the shop tomorrow" was kept, and read the same on every day after. The rule
+    stands above Facts and Items, since it is for both."""
+    text = p.DEFAULT_PERSON_MEMORY_PROMPT.replace("\r\n", "\n")
+    assert (
+        "\n\nReturn edits only. Nothing new means no edits.\n\nWrite real dates in a fact or an item, so that it reads "
+        "right on any later day. Work each one out from the day of the line that says it (\"tomorrow\", \"on Thursday\", "
+        '"last week"): "the meeting tomorrow", said on March 3, is "the meeting on March 4".\n\n## Facts\n') in text
+    assert "Work every day out" not in text
+    assert ItemEdit.model_fields["what"].description == "The item, in one short line"
 
 
 def test_the_memory_search_asks_for_its_last_answer_in_the_form_the_code_reads() -> None:

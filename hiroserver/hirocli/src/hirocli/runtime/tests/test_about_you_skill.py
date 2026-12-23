@@ -67,6 +67,8 @@ def test_about_you_ships_with_the_core_as_a_skill() -> None:
         assert f"- **{group}:**" in skill.text
     # Films, shows, music and books are the Media skill's
     assert "Media and culture" not in skill.text and skill.keep.startswith("lasting facts about them and their life")
+    # A plan for the week is on their mind, not a lasting fact
+    assert "what they believe in, their long-term plans, and how they like to be talked to and helped" in skill.keep
     assert skill.text.count('(see "What to learn about")') == 2
     assert "put the skill down" not in skill.text.lower() and "in use" not in skill.text
 

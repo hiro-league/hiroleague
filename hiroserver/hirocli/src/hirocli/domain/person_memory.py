@@ -156,7 +156,7 @@ class ItemEdit(BaseModel):
 
     id: int | None = Field(default=None, description="The id of the item this changes; null for a new item")
     kind: Kind = Field(description="happened, coming or going_on")
-    what: str = Field(description="The item, in one short line that is still true on another day")
+    what: str = Field(description="The item, in one short line")
     weight: Weight = Field(default="normal", description="How much it weighs on the person: minor, normal or major")
     own_date: str = Field(default="", description="The item's own day, YYYY-MM-DD, when it has one; else empty")
     matters_until: str = Field(default="", description="The day a close friend would stop bringing it up, "

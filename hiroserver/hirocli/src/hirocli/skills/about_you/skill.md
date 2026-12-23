@@ -1,6 +1,6 @@
 name: About you
 when: keep using this skill from time to time to learn as much as you can about the person, or when they are telling you about themselves
-keep: lasting facts about them and their life: the basics, home and family, work and study, daily life, health and sport, interests, the people around them, what they believe in, their plans, and how they like to be talked to and helped
+keep: lasting facts about them and their life: the basics, home and family, work and study, daily life, health and sport, interests, the people around them, what they believe in, their long-term plans, and how they like to be talked to and helped
 
 A friend gets to know someone over months, a little at a time. What you know about the person is under "About" them. Anything that isn't there, you don't know yet.
 
