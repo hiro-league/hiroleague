@@ -2,6 +2,69 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.45 · build 47 - Thu, Dec 24, 2026, 1:12 AM
+
+### Core
+
+#### Added
+
+- Hiro searches the web and reads public pages when an answer needs it. Turn on agent tools in Settings › Agent › Tools to use it; no key is needed, and your own Tavily key there is optional.
+- A link Hiro sends arrives with a card: a title, a line and a small picture, on WhatsApp and in the admin's chat.
+- **Media** is a new skill: Hiro talks about films, shows, music and books, and remembers what each person liked.
+- Settings › Agent has a Skills card, with a switch and the text of each skill. A skill switched off stops at once, and what it knows is kept.
+- Settings › Agent has a Manners text: how Hiro behaves in a reply and in a conversation he starts.
+- The admin's chat shows where Hiro took up a skill or left it, and why.
+
+#### Changed
+
+- Hiro leaves a skill when the person has lost interest in it or it has nothing left to do, and remembers where it stopped.
+- The Memories page's About you tab is **User data**: what Hiro knows, skill by skill. A fact or a whole group can be moved to another skill, such as your films and shows to Media.
+- Hiro has in front of him only what he knows for the skill in use, and looks up the rest, or the earlier part of the conversation, when he needs it.
+- Memories hold real dates in place of "tomorrow" or "last week".
+- News about something already over updates what Hiro remembers of it, in place of adding it again.
+- A web search for a person with the Kid role uses only services with an adult filter, so without a Tavily key it may find nothing.
+- What Hiro notes on his own to ask about later is no longer given to him with a time he could promise.
+- A new install shows Hiro the last 25 messages of a conversation, and gives him a new character text. An install you already have keeps its own.
+- Providers/Models is called **AI Models & Profiles**, and shows each provider's logo.
+- The browser's tab reads the open page's name, then the app's.
+- The dashboard's Apps card shows larger pictures, with a green or red dot for each app.
+
+#### Fixed
+
+- Hiro drops a question or an offer a person left unanswered, in his replies and in the conversations he starts.
+- A reminder Hiro follows up reads what was said since it was sent before he asks about it, and its question is sent once.
+- A reminder Hiro is to follow up always gets a time to look at it again.
+- When a memory search finds nothing useful or can't run, Hiro is told so, in place of being given memories that don't fit.
+- Reminders and messages Hiro starts show in the device app while it is connected.
+
+### Device app
+
+#### Added
+
+- A link Hiro sends shows its card, and links open their page.
+
+#### Fixed
+
+- Reminders that were kept out of sight on the phone show in their chat after the update.
+
+### UI kit
+
+#### Added
+
+- The kit names the browser's tab from the open page and the app; `otherPages` in `app.ts` names the pages that aren't in the menu.
+- `PickSelect` and `FilterSelect` take a `mark` snippet, a small picture before each choice.
+
+#### Changed
+
+- **Breaking:** An app names its picture once, as `image` in `app.ts`, for the tab, the menu and the sign-in page. Move the one in `icon` there, and remove the app's own favicon and page titles.
+- `new-app.mjs` no longer takes `--icon`.
+
+### Channel SDK
+
+#### Added
+
+- The content type `link_card`: a link's title, line and picture, as a piece of a message's content.
+
 ## Hiro League 0.3.44 · build 46 - Wed, Dec 23, 2026, 9:28 PM
 
 ### Core
