@@ -1,4 +1,4 @@
-// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (prototypes/hiro-face), typed when the face becomes its package.
+// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (now DesignHiro's brand pages), typed when the face becomes its package.
 import * as THREE from 'three';
 
 // What is behind Hiro's head: black, or a moving picture drawn on a small 2D canvas and shown as the scene's

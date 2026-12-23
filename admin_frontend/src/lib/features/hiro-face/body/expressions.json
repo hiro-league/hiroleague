@@ -1,5 +1,5 @@
 {
-  "_about": "Hiro's expressions (Hiro Row 1 - Body, phase 4A): each with its versions and the one Hiro uses. A version keeps only the values that differ from the starting values in expression.js. The expression editor (prototypes/expression-editor) writes this file; the face reads it. 'where': In Hiro (the mind names it), Test (the face test's poses), New (drafts not picked yet), Yours (made in the editor).",
+  "_about": "Hiro's expressions (Hiro Row 1 - Body, phase 4A): each with its versions and the one Hiro uses. A version keeps only the values that differ from the starting values in expression.js. The face reads this file; an expression edited in DesignHiro doesn't reach it. 'where': In Hiro (the mind names it), Test (the face test's poses), New (drafts not picked yet), Yours (made in the editor).",
   "neutral": {
     "family": "At rest",
     "where": "In Hiro",

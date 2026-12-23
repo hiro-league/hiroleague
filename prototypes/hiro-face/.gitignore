@@ -1,4 +1,0 @@
-node_modules/
-# The .blend is made by blender/build_parts.py for looking at in Blender; the script is the source.
-blender/out/
-.cert/
