@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from hiro_commons.logging_foundation.line import ATTRIBUTES
-from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
+from hiro_commons.timestamps import utc_iso, utc_now
 
 from hirocli.domain import reminders as store
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
@@ -334,14 +334,11 @@ def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up
     kept = store.get(ws, rid)
     assert kept is not None and kept.next_look  # it comes up only from a next look
     assert _wake(ws, due_purpose(rid)) is None
-    # Michel's words: Hiro is told when it comes back to it, and nowhere the time nothing is sent at
-    look = store.day_words(parse_iso8601_utc(kept.next_look))
-    assert result.message == (
-        f"Kept quietly, as a note to yourself. You look at it again on {look}, and can ask the person about it then: "
-        f"that is the first they hear of it. (#{rid} Results · about Jana · open · your own, the person never asked "
-        "for it)")
-    assert "10" not in str({k: v for k, v in result.reminder.items() if not k.endswith(("_at", "look"))})
-    assert not {"date", "time", "prompt", "aspects"} & set(result.reminder)
+    # Michel's words: nowhere the time nothing is sent at, nor when it comes back (Hiro announced both)
+    assert result.message == (f"Kept quietly, as a note to yourself. (#{rid} Results · about Jana · open · your own, the "
+                              "person never asked for it)")
+    assert "10" not in str({k: v for k, v in result.reminder.items() if not k.endswith("_at")})
+    assert not {"date", "time", "prompt", "aspects", "next_look"} & set(result.reminder)
     assert (kept.time, kept.prompt) == ("10:00", quiet.prompt)  # the reminder itself is whole
 
 
@@ -362,19 +359,26 @@ def test_every_answer_about_hiros_own_idea_leaves_its_time_out(ws: Path, monkeyp
                service.close_reminder(ws, user, mine.id, "done", by_whom="hiro")]
     assert [a.outcome for a in answers] == ["already_there", "not_sure", "changed", "not_sure", "changed", "changed"]
     for answer in answers:
-        assert answer.reminder is not None and not {"date", "time", "prompt", "aspects"} & set(answer.reminder)
+        assert answer.reminder is not None
+        assert not {"date", "time", "prompt", "aspects", "next_look"} & set(answer.reminder)
         assert ":00 AM" not in answer.message
 
 
 def test_the_keep_tool_says_what_hiros_own_idea_is() -> None:
-    """Michel's words (the real-AI week): Hiro told a person of its own idea, and promised a nudge that never came."""
+    """Michel's words (the real-AI week): Hiro told a person of its own idea, and promised a nudge that never came;
+    then it offered a reminder nobody asked for."""
     from hirocli.tools.reminders import ReminderKeepTool
 
     said = ReminderKeepTool.description
-    assert ("you may also add one on your own when something they said is worth coming back to later, and say so in the "
-            "note: it is a note to yourself, kept quietly, and it comes back to you as a moment to ask them about it. "
+    assert ("action=add when they ask to be reminded of something; you may also add one on your own when "
+            "something they said is worth coming back to later, and say so in the note: it is a "
+            "note to yourself, kept quietly, and it comes back to you as a moment to ask them about it. "
             "action=change") in said
-    assert said.endswith("Speak of the result as the answer gives it: nothing kept is never said as set.")
+    assert said.endswith("When it is something they asked for, tell them the result as the answer gives it: nothing kept "
+                         "is never said as set.")
+    assert ReminderKeepTool.params["note"].description.endswith(
+        "put it in the note, and when they asked for the reminder, say lightly in your reply that you chose it, so they "
+        "can change it.")
 
 
 # -- the ones Hiro follows up ------------------------------------------------------------------------------------------
@@ -438,7 +442,7 @@ def test_added_or_changed_a_reminder_hiro_follows_up_has_its_look_planned(ws: Pa
 def test_a_check_in_about_hiros_own_idea_never_calls_it_a_reminder(ws: Path) -> None:
     tomorrow = (_today() + timedelta(days=1)).isoformat()
     r = _add(ws, "Results", date=tomorrow, asked_by="hiro")
-    event = check_in_event([r], utc_now(), person="", wording=True)
+    event = check_in_event([r], utc_now(), utc_now(), written=None, person="", wording=True)
     assert not event.explicit and "Never call it a reminder" in event.carries[INSTRUCTION]
 
 

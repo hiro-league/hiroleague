@@ -7,9 +7,9 @@ done or cancel and find by code. The reminders tools call these, for Hiro, the p
   or not sure (nothing is written, and Hiro asks). When the agent fails, nothing is written.
 - **A time already past is refused by code,** for a reminder that happens once (or a repeat that has ended): nothing
   is kept, and Hiro says so.
-- **A reminder Hiro keeps on its own is kept quietly:** Hiro is told when it comes back to it, and that the person
-  first hears of it then. It always has a next look, where the agent plans the check-in it comes up as. What Hiro is
-  given of it never says its time, which nothing is sent at (:func:`_given`).
+- **A reminder Hiro keeps on its own is kept quietly:** Hiro is told only that it was kept, as a note to itself. It
+  always has a next look, where the agent plans the check-in it comes up as. What Hiro is given of it never says its
+  time, which nothing is sent at, nor when it comes back (:func:`_given`).
 - **A reminder Hiro follows up gets a next look,** added or changed: one the agent wrote without is read again after its
   time (``store.with_next_look``).
 - **Done for a repeating reminder is done for this time:** it stays open at its next time, until its last.
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
-from hiro_commons.timestamps import parse_iso8601_utc, utc_iso
+from hiro_commons.timestamps import utc_iso
 
 from ...domain import reminders as store
 from ...domain.reminders import Closing, Reminder, ReminderError, ReminderFields
@@ -108,21 +108,15 @@ def _past_words(fields: ReminderFields) -> str:
 
 
 # Hiro's own idea is kept quietly: no offer, and no telling the person it was kept (Michel, the real-AI week)
-_QUIET_WORDS = ("Kept quietly, as a note to yourself. You look at it again on {look}, and can ask the person about it "
-                "then: that is the first they hear of it. ({line})")
-# What Hiro is never given of its own idea: its times, which nothing is sent at, and its story, which says them too
-_NEVER_USED = {"date", "time", "part_of_day", "early_alerts", "repeat", "prompt", "aspects"}
+_QUIET_WORDS = "Kept quietly, as a note to yourself. ({line})"
+# What Hiro is never given of its own idea: its times, which nothing is sent at, its story, which says them too, and its
+# next look (told when it comes back to it, Hiro announced it to the person)
+_NEVER_USED = {"date", "time", "part_of_day", "early_alerts", "repeat", "prompt", "aspects", "next_look"}
 
 
 def _given(r: Reminder) -> dict[str, Any]:
     """A reminder as an answer hands it back: whole, but Hiro's own idea without :data:`_NEVER_USED`."""
     return r.model_dump(exclude=_NEVER_USED if r.asked_by == "hiro" else None)
-
-
-def _kept_quietly(r: Reminder) -> str:
-    """The answer for Hiro's own idea just kept, with the day and time it comes back (``store.with_next_look`` always
-    gives it one)."""
-    return _QUIET_WORDS.format(look=store.day_words(parse_iso8601_utc(r.next_look)), line=store.short_line(r))
 
 
 async def add_note(workspace_path: Path, user_id: int, *, person: str, note: str, date_hint: str | None = None,
@@ -173,7 +167,7 @@ def _apply_add(workspace_path: Path, user_id: int, answer: AgentAnswer, nearby: 
     added = store.add(workspace_path, user_id, fields, by_whom=by_whom, detail=note)
     log.info(f"Reminders: \"{added.title}\" added", reminder_id=added.id, by=by_whom, asked_by=added.asked_by)
     if added.asked_by == "hiro":
-        return NoteResult("added", _kept_quietly(added), _given(added))
+        return NoteResult("added", _QUIET_WORDS.format(line=store.short_line(added)), _given(added))
     return NoteResult("added", f"Kept: {store.short_line(added)}.", _given(added))
 
 

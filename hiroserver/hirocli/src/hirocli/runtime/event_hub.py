@@ -13,7 +13,8 @@ manager, delivery by its own part), so a new kind or a new route changes no code
   ``core.gate_review``.
 - **The hub holds nothing else:** whoever sends an event keeps it until :meth:`EventHub.receive` answers what became of
   it (an :class:`Outcome`). An event held and settled later at a review is told to its sender through the handler it
-  registered for its kind (:meth:`EventHub.on_settled`).
+  registered for its kind (:meth:`EventHub.on_settled`). One whose words say the time is made again by its sender when
+  a review lets it pass (:meth:`EventHub.say_again`).
 
 The sender opens the event's story before it hands the event in (a person's message: its own story; a reminder: its
 ``core.reminder_due``), and the hub's lines join it.
@@ -163,6 +164,8 @@ KINDS = (PERSON_MESSAGE, DUE_REMINDER, REMINDER_CHECK_IN, PART_STATE, HIRO_WANTS
 
 Route = Callable[[Event], Awaitable[str | None]]
 Settled = Callable[[Event, str, str], Awaitable[None]]
+# A held event as its sender would make it now (its words say the time)
+SaidNow = Callable[[Event], Awaitable[Event]]
 # Why an event is no longer wanted, in words, or None (blocking: the hub asks it off the loop)
 Unwanted = Callable[[Event], "str | None"]
 
@@ -211,6 +214,7 @@ class EventHub:
         self._kinds = {k.name: k for k in kinds}
         self._routes: dict[str, Route] = {}
         self._settled: dict[str, Settled] = {}
+        self._said_now: dict[str, SaidNow] = {}
         self._unwanted: dict[str, Unwanted] = {}
         self._gate = gate
         self._path = workspace_path
@@ -233,6 +237,13 @@ class EventHub:
         if kind not in self._kinds:
             raise ValueError(f"No kind of event is called {kind!r}")
         self._settled[kind] = handler
+
+    def say_again(self, kind: str, handler: SaidNow) -> None:
+        """The sender of ``kind``'s events makes a held one's words again here, when a review lets it pass and before
+        its route: ``handler(event)`` answers the event as it stands now."""
+        if kind not in self._kinds:
+            raise ValueError(f"No kind of event is called {kind!r}")
+        self._said_now[kind] = handler
 
     def refuse_when(self, kind: str, check: Unwanted) -> None:
         """The sender of ``kind``'s events says here when one is no longer wanted: ``check(event)`` answers why, in
@@ -467,6 +478,7 @@ class EventHub:
         # Passed at a review: the page keeps the rule that held it, and the route says how it ended
         await self._record(event, kind, now, verdict, mind_records.PASSED, [], judged_ms, at=arrived,
                            route=kind.route, keep_rule=True, outcome="")
+        event = await self._as_it_stands(event)
         what = await handler(event) or ROUTED
         if what == FAILED and item.tries + 1 < MOST_TRIES:
             until = now + retry_wait(item.tries + 1)
@@ -483,6 +495,17 @@ class EventHub:
         await asyncio.to_thread(held_events.release, self._path, item.id)
         await self._tell_sender(event, what, verdict.words if what != FAILED else f"its send failed {MOST_TRIES} times")
         return what
+
+    async def _as_it_stands(self, event: Event) -> Event:
+        handler = self._said_now.get(event.kind)
+        if handler is None:
+            return event
+        try:
+            return await handler(event)
+        except Exception:  # its words as they were held are better than no message
+            log.error("❌ Gate: a held event's words couldn't be made again — it goes as it was held",
+                      event_kind=event.kind, sending_id=event.sending_id, exc_info=True)
+            return event
 
     async def _tell_sender(self, event: Event, what: str, words: str) -> None:
         handler = self._settled.get(event.kind)

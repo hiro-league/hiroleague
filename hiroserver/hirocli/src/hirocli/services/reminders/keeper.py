@@ -17,7 +17,10 @@
   gate, not sent, a failed try), and its wake-ups move to the next moment. A send that fails is tried again after a
   wait that grows, :data:`MOST_TRIES` times, then recorded failed. Its story is ``core.reminder_due``, an event, titled
   with the reminder, the person and what became of it. A check-in the gate held is settled later, at its review: the
-  hub tells :meth:`ReminderKeeper.settled`. Hiro's own idea closes once its check-in was sent, or never will be.
+  hub tells :meth:`ReminderKeeper.settled`; when the review lets it pass, its words are made again for that moment
+  (:meth:`ReminderKeeper.said_now`). Hiro's own idea closes once its check-in was sent, or never will be.
+- **A look and a check-in never cross:** no look reads a reminder whose check-in is on its way (planned, held or tried
+  again); it waits until the check-in is over (``domain/reminders.py``).
 - **Several at one moment** (phase 7): a person's reminders due at the same moment go to the hub as one event and
   reach them as one message, each with its own sending id inside it and each recorded; the check-ins planned for one
   moment go together the same way. One person's bringing up runs one at a time, so the wake-ups of one moment, which
@@ -33,6 +36,7 @@ import asyncio
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -161,25 +165,37 @@ def due_event(items: list[tuple[Reminder, Moment]], now: datetime, *, person: st
                               explicit=all(r.asked_by == "person" for r in reminders))
 
 
-def check_in_event(items: list[Reminder], at: datetime, *, person: str, wording: bool) -> Event:
+def _check_in_told(items: list[Reminder], now: datetime, written: datetime | None) -> tuple[str, str]:
+    """The plain words of a check-in, and what the character is told about it as it stands at ``now``: when what to ask
+    was ``written``, and the time. A fix: a note written in the morning was said at 1 PM as "this morning"."""
+    notes = [(r, r.check_in_note or f"How is it going with {r.title}?") for r in items]
+    today = now.astimezone().date()
+    if len(items) == 1:
+        r, note = notes[0]
+        told = (f"Check in with them about a reminder of theirs. What to ask or say: {note}\n"
+                f"The reminder: {r.title} ({when_words(r, today)}). Its notes: {r.prompt}")
+        plain = note
+    else:
+        told = "Check in with them about these, together in one message:\n" + "\n".join(
+            f"- {note} (about: {r.title}, {when_words(r, today)}. Its notes: {r.prompt})" for r, note in notes)
+        plain = " ".join(note for _, note in notes)
+    if written is not None:
+        told += (f"\nWhat to ask was written at {_clock_words(written, now)}; it is now {_clock_words(now, now)}: "
+                 "say it as it stands now.")
+    quiet = [r for r in items if r.asked_by != "person"]
+    if quiet:
+        told += ("\nThey did not ask to be reminded of "
+                 + ", ".join(f'"{r.title}"' for r in quiet)
+                 + ": you remembered it yourself. Never call it a reminder; just ask, as a friend would.")
+    return plain, told
+
+
+def check_in_event(items: list[Reminder], at: datetime, now: datetime, *, written: datetime | None, person: str,
+                   wording: bool) -> Event:
     """The check-in (or check-ins, said together) the reminder agent planned for one moment: Hiro chose it, so it is
     held to the limits, unless every reminder in it was asked for and one is strong. A reminder Hiro kept on its own
     is never called a reminder: the person never asked for one. It loses its value a day after its moment."""
-    notes = [(r, r.check_in_note or f"How is it going with {r.title}?") for r in items]
-    quiet = [r for r in items if r.asked_by != "person"]
-    if len(items) == 1:
-        r, note = notes[0]
-        instruction = (f"Check in with them about a reminder of theirs. What to ask or say: {note}\n"
-                       f"The reminder: {r.title} ({when_words(r)}). Its notes: {r.prompt}")
-        plain = note
-    else:
-        instruction = "Check in with them about these, together in one message:\n" + "\n".join(
-            f"- {note} (about: {r.title}, {when_words(r)}. Its notes: {r.prompt})" for r, note in notes)
-        plain = " ".join(note for _, note in notes)
-    if quiet:
-        instruction += ("\nThey did not ask to be reminded of "
-                        + ", ".join(f'"{r.title}"' for r in quiet)
-                        + ": you remembered it yourself. Never call it a reminder; just ask, as a friend would.")
+    plain, instruction = _check_in_told(items, now, written)
     carries = {USER: items[0].user_id, ITEMS: [{"reminder_id": r.id, "moment": stamp(at)} for r in items],
                TEXT: plain, INSTRUCTION: instruction, ABOUT: ", ".join(r.title for r in items),
                WHY: "Reminder check-in" if len(items) == 1 else "Reminder check-ins"}
@@ -187,7 +203,7 @@ def check_in_event(items: list[Reminder], at: datetime, *, person: str, wording:
                                                                                   stamp(at)),
                                    carries=carries, pressing=_strongest(items),
                                    loses_value_at=at + store.CHECK_IN_KEEPS_VALUE, wording=wording,
-                                   explicit=not quiet)
+                                   explicit=all(r.asked_by == "person" for r in items))
 
 
 def person_name(workspace_path: Path, user_id: int) -> str:
@@ -202,7 +218,7 @@ def person_name(workspace_path: Path, user_id: int) -> str:
 
 def _ahead(value: str, now: datetime, *, fallback: datetime | None) -> str:
     """A moment the agent wrote (the house's time, or UTC ISO), as UTC ISO; ``fallback`` when it is empty, can't be
-    read, or isn't after now ("" when the fallback is None)."""
+    read, or isn't after ``now`` ("" when the fallback is None)."""
     if value:
         try:
             moment = parse_iso8601_utc(house_to_utc(value))
@@ -252,6 +268,7 @@ class ReminderKeeper:
         if hub is not None:
             for kind in (DUE_REMINDER, REMINDER_CHECK_IN):
                 hub.on_settled(kind.name, self.settled)
+            hub.say_again(REMINDER_CHECK_IN.name, self.said_now)
 
     async def _off(self) -> bool:
         """Whether the owner switched reminders off: then nothing is sent and no next look runs."""
@@ -356,7 +373,9 @@ class ReminderKeeper:
             together = await asyncio.to_thread(store.check_ins_with, path, r.user_id, at, now)
             items = [r, *(o for o in together if o.id != r.id)]
             person = await asyncio.to_thread(person_of, path, r.user_id)
-            event = check_in_event(items, at, person=person, wording=await asyncio.to_thread(wording_on, path))
+            written = await asyncio.to_thread(store.check_in_written, path, [o.id for o in items], at)
+            event = check_in_event(items, at, now, written=written, person=person,
+                                   wording=await asyncio.to_thread(wording_on, path))
             await self._send([(o, at) for o in items], event, store.check_in_purpose, REMINDER_CHECK_IN,
                              came=(now, started))
 
@@ -426,6 +445,21 @@ class ReminderKeeper:
             await asyncio.to_thread(store.record_sending, self._workspace_path, int(item["reminder_id"]),
                                     _RECORDED.get(what, "sent"), parse_iso8601_utc(str(item["moment"])),
                                     words if what != SENT else "")
+
+    async def said_now(self, event: Event) -> Event:
+        """The hub's call for a check-in the gate held, when a review lets it pass: what the character is told, as it
+        stands now. A fix: one held overnight still said "Today" of the day before. As it was held when its reminders
+        are gone."""
+        path = self._workspace_path
+        at = parse_iso8601_utc(str(event.carries[ITEMS][0]["moment"]))
+        found = [await asyncio.to_thread(store.get, path, int(i["reminder_id"])) for i in event.carries[ITEMS]]
+        items = [r for r in found
+                 if r is not None and r.check_in_at and stamp(parse_iso8601_utc(r.check_in_at)) == stamp(at)]
+        if not items:
+            return event
+        written = await asyncio.to_thread(store.check_in_written, path, [r.id for r in items], at)
+        plain, told = _check_in_told(items, utc_now(), written)
+        return replace(event, carries={**event.carries, TEXT: plain, INSTRUCTION: told})
 
     async def look(self, user_id: int, now: datetime | None = None) -> None:
         """A person's next look: the reminder agent reads their reminders whose look has arrived, and the keeper keeps
@@ -516,10 +550,12 @@ class ReminderKeeper:
             kept = store.apply_look(path, seen, "nothing_yet", next_look=_ahead(item.next_look, now, fallback=soon))
         elif item.outcome == "check_in":
             at = _ahead(item.check_in_at, now, fallback=now)
-            # With no next look from the agent, one the person asked for is read again after its check-in, and Hiro's
-            # own idea closes with it (``store.record_sending``). A fix: both stayed open, never read again
-            after = store.next_moment(parse_iso8601_utc(at)) if seen.asked_by == "person" else None
-            kept = store.apply_look(path, seen, "check_in", next_look=_ahead(item.next_look, now, fallback=after),
+            asked_at = parse_iso8601_utc(at)
+            # The next look comes after the check-in. A fix: both came at one moment, and the look planned the same
+            # question again. With no next look from the agent, one the person asked for is read again after its
+            # check-in, and Hiro's own idea closes with it (``store.record_sending``)
+            after = store.next_moment(asked_at) if item.next_look or seen.asked_by == "person" else None
+            kept = store.apply_look(path, seen, "check_in", next_look=_ahead(item.next_look, asked_at, fallback=after),
                                     check_in_at=at, check_in_note=item.check_in_note or item.why)
         elif item.outcome == "changed" and item.reminder is not None:
             # Every outcome gives its next look in the item; one written inside the reminder still counts

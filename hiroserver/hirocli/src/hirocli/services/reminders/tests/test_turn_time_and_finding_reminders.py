@@ -84,7 +84,7 @@ def test_a_find_gives_a_quiet_one_only_when_asked_and_gives_the_ones_closed_late
     mine = find_reminders(ws, get_default_user_id(ws), date_from=today.isoformat(), own=True)
     assert sorted(r["title"] for r in mine.reminders) == ["Pill", "Results"]
     told = {r["title"]: r for r in mine.reminders}
-    assert told["Pill"]["time"] == "09:00" and not {"date", "time", "prompt", "aspects"} & set(told["Results"])
+    assert told["Pill"]["time"] == "09:00" and not {"date", "time", "prompt", "next_look"} & set(told["Results"])
     assert not any("9:00" in line for line in mine.lines if "Results" in line)
     # A search for closed ones is that search alone
     assert find_reminders(ws, get_default_user_id(ws), state="closed").closed_lately == []

@@ -267,6 +267,21 @@ def test_a_check_in_with_no_next_look_has_one_after_it_only_when_the_person_aske
     assert mine is not None and mine.next_look == "" and mine.status == "open"  # it closes with its check-in
 
 
+def test_the_next_look_the_agent_sets_comes_after_the_check_in_it_plans(ws: Path, model: _FakeModel) -> None:
+    """A fix: a check-in and the next look were both planned for 7 PM, and the look planned the same question again."""
+    at = (utc_now() + timedelta(hours=30)).replace(second=0, microsecond=0)
+    looks = {"Same moment": at, "Before it": at - timedelta(hours=5), "Past": utc_now() - timedelta(hours=5),
+             "After it": at + timedelta(days=2)}
+    kept = {title: _due(ws, title, asked_by="hiro") for title in looks}
+    model.answers.append(LookAnswer(reminders=[
+        LookItem(reminder_id=kept[title].id, outcome="check_in", check_in_at=_house(at), check_in_note="How is it?",
+                 next_look=_house(look)) for title, look in looks.items()]))
+    _look(ws)
+    after = {title: store.get(ws, r.id).next_look for title, r in kept.items()}  # type: ignore[union-attr]
+    first = utc_iso(next_moment(at))
+    assert after == {"Same moment": first, "Before it": first, "Past": first, "After it": utc_iso(at + timedelta(days=2))}
+
+
 def test_a_reminders_fields_follow_what_time_changed_with_no_conversation_turn(ws: Path, model: _FakeModel) -> None:
     exam = _due(ws, "Mark's exam", prompt="Mark's maths exam on Monday morning; ask how it went after.",
                 date=(utc_now().astimezone().date() - timedelta(days=1)).isoformat(), about_person="Mark")
