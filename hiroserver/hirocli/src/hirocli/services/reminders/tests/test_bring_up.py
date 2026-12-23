@@ -237,11 +237,13 @@ def test_one_that_lost_its_value_is_not_sent_and_its_record_says_so(ws: Path) ->
     assert _wake(ws, due_purpose(r.id)) is None
 
 
-def _with_check_in(ws: Path, importance: str = "medium") -> tuple[store.Reminder, datetime]:
+def _with_check_in(ws: Path, importance: str = "medium", next_look: str = "",
+                   ahead: timedelta = timedelta(hours=2), **kw: Any) -> tuple[store.Reminder, datetime]:
     date, time, _ = _at(3, "15:00")
-    r = _add(ws, date=date, time=time, importance=importance)
-    at = (utc_now() + timedelta(hours=2)).replace(microsecond=0)
-    kept = store.apply_look(ws, r, "check_in", check_in_at=utc_iso(at), check_in_note="Did you book the taxi?")
+    r = _add(ws, date=date, time=time, importance=importance, **kw)
+    at = (utc_now() + ahead).replace(microsecond=0)
+    kept = store.apply_look(ws, r, "check_in", check_in_at=utc_iso(at), check_in_note="Did you book the taxi?",
+                            next_look=next_look)
     assert kept is not None
     return kept, at
 
@@ -271,6 +273,72 @@ def test_a_strong_check_in_passes_in_quiet_hours(ws: Path) -> None:
     keeper, delivery, _, _ = _keeper(ws, _quiet_now())
     asyncio.run(keeper.check_in(r.id, now=at))
     assert len(delivery.events) == 1 and len(_records(ws, r.id, "sent")) == 1
+
+
+# -- what a check-in leaves behind --------------------------------------------------------------------------------------
+
+
+def _closed(ws: Path, r: store.Reminder) -> bool:
+    """Whether the keeper closed it as done: its state, its one record, and nothing of it left to wake for."""
+    now = store.get(ws, r.id)
+    assert now is not None
+    done = [x.by_whom for x in _records(ws, r.id, "done")]
+    assert done == (["keeper"] if now.status == "done" else []) and bool(now.closed_at) == (now.status == "done")
+    return now.status == "done" and _wake(ws, check_in_purpose(r.id)) is None and _wake(ws, due_purpose(r.id)) is None
+
+
+def _review(ws: Path, hub: EventHub) -> None:
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        conn.execute("UPDATE held_events SET review_at = '2000-01-01T00:00:00Z'")
+        conn.commit()
+    asyncio.run(hub.review("review"))
+
+
+def test_hiros_own_idea_closes_once_its_check_in_was_sent(ws: Path) -> None:
+    """A fix: with no next look nothing read it again, and it stayed open for good."""
+    r, at = _with_check_in(ws, asked_by="hiro")
+    keeper, delivery, _, _ = _keeper(ws)
+    asyncio.run(keeper.check_in(r.id, now=at))
+    assert len(delivery.events) == 1 and len(_records(ws, r.id, "sent")) == 1 and _closed(ws, r)
+
+
+def test_hiros_own_idea_closes_when_its_check_in_never_went_out(ws: Path) -> None:
+    # Hiro was off at its moment, and it lost its value meanwhile
+    lost, _ = _with_check_in(ws, asked_by="hiro", ahead=-store.CHECK_IN_KEEPS_VALUE - timedelta(minutes=1))
+    keeper, delivery, _, _ = _keeper(ws)
+    asyncio.run(keeper.check_in(lost.id))
+    assert delivery.events == [] and len(_records(ws, lost.id, "not_sent")) == 1 and _closed(ws, lost)
+    # A message that fails is tried again: it closes with the last try, not before
+    failing, at = _with_check_in(ws, asked_by="hiro")
+    delivery.answers = [FAILED] * MOST_TRIES
+    for _ in range(MOST_TRIES):
+        assert not _closed(ws, failing)
+        asyncio.run(keeper.check_in(failing.id, now=at + timedelta(hours=1)))
+    assert len(_records(ws, failing.id, "failed")) == 1 and _closed(ws, failing)
+
+
+def test_hiros_own_idea_stays_open_while_the_gate_holds_its_check_in(ws: Path) -> None:
+    r, at = _with_check_in(ws, asked_by="hiro")
+    keeper, delivery, limits, hub = _keeper(ws, _quiet_now())
+    asyncio.run(keeper.check_in(r.id, now=at))
+    assert len(_records(ws, r.id, "held")) == 1 and not _closed(ws, r)  # it may still be sent
+    limits.value = OPEN
+    _review(ws, hub)
+    assert len(delivery.events) == 1 and _closed(ws, r)
+
+
+def test_a_check_in_never_closes_what_the_person_asked_for_nor_what_has_a_next_look(ws: Path) -> None:
+    keeper, delivery, _, _ = _keeper(ws)
+    asked, at = _with_check_in(ws)
+    asyncio.run(keeper.check_in(asked.id, now=at))
+    read_again, at = _with_check_in(ws, asked_by="hiro", next_look=utc_iso(at + timedelta(days=2)))
+    asyncio.run(keeper.check_in(read_again.id, now=at))
+    assert len(delivery.events) == 2
+    assert [store.get(ws, r.id).status for r in (asked, read_again)] == ["open", "open"]  # type: ignore[union-attr]
+    # One whose check-in moved: the old moment's record says nothing of the new one
+    moved, at = _with_check_in(ws, asked_by="hiro")
+    store.record_sending(ws, moved.id, "sent", at - timedelta(days=1))
+    assert not _closed(ws, moved)
 
 
 def test_the_wake_ups_are_set_again_at_start(ws: Path) -> None:

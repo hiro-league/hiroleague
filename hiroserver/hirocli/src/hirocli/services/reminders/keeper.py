@@ -17,7 +17,7 @@
   gate, not sent, a failed try), and its wake-ups move to the next moment. A send that fails is tried again after a
   wait that grows, :data:`MOST_TRIES` times, then recorded failed. Its story is ``core.reminder_due``, an event, titled
   with the reminder, the person and what became of it. A check-in the gate held is settled later, at its review: the
-  hub tells :meth:`ReminderKeeper.settled`.
+  hub tells :meth:`ReminderKeeper.settled`. Hiro's own idea closes once its check-in was sent, or never will be.
 - **Several at one moment** (phase 7): a person's reminders due at the same moment go to the hub as one event and
   reach them as one message, each with its own sending id inside it and each recorded; the check-ins planned for one
   moment go together the same way. One person's bringing up runs one at a time, so the wake-ups of one moment, which
@@ -515,10 +515,12 @@ class ReminderKeeper:
         if item.outcome == "nothing_yet":
             kept = store.apply_look(path, seen, "nothing_yet", next_look=_ahead(item.next_look, now, fallback=soon))
         elif item.outcome == "check_in":
-            kept = store.apply_look(
-                path, seen, "check_in", next_look=_ahead(item.next_look, now, fallback=None),
-                check_in_at=_ahead(item.check_in_at, now, fallback=now), check_in_note=item.check_in_note or item.why,
-            )
+            at = _ahead(item.check_in_at, now, fallback=now)
+            # With no next look from the agent, one the person asked for is read again after its check-in, and Hiro's
+            # own idea closes with it (``store.record_sending``). A fix: both stayed open, never read again
+            after = store.next_moment(parse_iso8601_utc(at)) if seen.asked_by == "person" else None
+            kept = store.apply_look(path, seen, "check_in", next_look=_ahead(item.next_look, now, fallback=after),
+                                    check_in_at=at, check_in_note=item.check_in_note or item.why)
         elif item.outcome == "changed" and item.reminder is not None:
             # Every outcome gives its next look in the item; one written inside the reminder still counts
             moment = item.next_look or item.reminder.next_look

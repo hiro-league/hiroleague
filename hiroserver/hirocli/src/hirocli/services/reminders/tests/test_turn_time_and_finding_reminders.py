@@ -39,6 +39,9 @@ def test_a_quiet_reminder_says_in_its_line_whose_idea_it_is(ws: Path) -> None:
     theirs = _add(ws, "Pill", today)
     assert "your own, the person never asked for it" in store.short_line(quiet, today)
     assert "never asked" not in store.short_line(theirs, today)
+    # Its time is never said, since nothing is sent at it (a fix: Hiro promised the person a nudge then)
+    assert store.short_line(quiet, today) == f"#{quiet.id} Results · open · your own, the person never asked for it"
+    assert store.short_line(theirs, today) == f"#{theirs.id} Pill · Today, 9:00 AM · open"
 
 
 def test_the_now_lines_words() -> None:
@@ -80,5 +83,8 @@ def test_a_find_gives_a_quiet_one_only_when_asked_and_gives_the_ones_closed_late
     # Hiro's own quiet ones come only when asked for
     mine = find_reminders(ws, get_default_user_id(ws), date_from=today.isoformat(), own=True)
     assert sorted(r["title"] for r in mine.reminders) == ["Pill", "Results"]
+    told = {r["title"]: r for r in mine.reminders}
+    assert told["Pill"]["time"] == "09:00" and not {"date", "time", "prompt", "aspects"} & set(told["Results"])
+    assert not any("9:00" in line for line in mine.lines if "Results" in line)
     # A search for closed ones is that search alone
     assert find_reminders(ws, get_default_user_id(ws), state="closed").closed_lately == []

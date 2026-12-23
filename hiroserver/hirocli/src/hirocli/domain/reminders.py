@@ -361,6 +361,8 @@ def plan_all_looks(workspace_path: Path) -> int:
 # The records that settle a moment, and the one that counts a failed try
 SETTLED = ("sent", "failed", "not_sent", "held")
 TRIED = "tried"
+# What ends a check-in: it was sent, or it never will be. One the gate holds isn't over: its review settles it
+_CHECK_IN_OVER = ("sent", "failed", "not_sent")
 # A repeating reminder's records: done for one of its times, moved to its next time, ended after its last
 DONE_ONCE = "done_once"
 NEXT_TIME = "next_time"
@@ -798,10 +800,28 @@ def check_ins_with(workspace_path: Path, user_id: int, at: datetime, now: dateti
     return found
 
 
+def _close_after_check_in(conn: sqlite3.Connection, reminder_id: int, what: str, at: str) -> None:
+    """Close Hiro's own idea once its check-in at ``at`` is over (:data:`_CHECK_IN_OVER`) and no next look is set for it,
+    inside the caller's transaction. A fix: it stayed open for good, since nothing read it again. One
+    the person asked for is never closed here: what they asked for may still be to do."""
+    if what not in _CHECK_IN_OVER:
+        return
+    r = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone())
+    if r.status != "open" or r.asked_by != "hiro" or r.next_look or not r.check_in_at \
+            or stamp(parse_iso8601_utc(r.check_in_at)) != at:
+        return
+    now = utc_iso(utc_now())
+    conn.execute("UPDATE reminders SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?",
+                 (now, now, reminder_id))
+    _record(conn, reminder_id, "done", "keeper")
+    log.info(f"Reminders: {_named(r)} closed — Hiro's own idea, and its check-in is over", reminder_id=reminder_id,
+             check_in=what)
+
+
 def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: datetime, detail: str = "") -> int:
     """Record what became of one of a reminder's moments (sent, failed, not_sent, held, or a failed try), then set its
-    sending wake-ups again. A second "sent" for the same moment is not kept (its sending id). Answers how many tries
-    that moment has had."""
+    sending wake-ups again. A second "sent" for the same moment is not kept (its sending id). Hiro's own idea closes
+    with its check-in (:func:`_close_after_check_in`). Answers how many tries that moment has had."""
     at = stamp(moment)
     with _connect(workspace_path) as conn:
         if conn.execute("SELECT 1 FROM reminders WHERE id = ?", (reminder_id,)).fetchone() is None:
@@ -812,6 +832,7 @@ def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: da
         )
         tries = conn.execute("SELECT COUNT(*) FROM reminder_records WHERE reminder_id = ? AND what = ? AND moment = ?",
                              (reminder_id, TRIED, at)).fetchone()[0]
+        _close_after_check_in(conn, reminder_id, what, at)
         _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
@@ -1178,14 +1199,17 @@ def when_words(r: ReminderFields, today: Date | None = None) -> str:
 
 
 def short_line(r: Reminder, today: Date | None = None) -> str:
-    """One reminder as one short line, for Hiro and the command line: "#12 Dentist · Tue, Dec 8, 3:00 PM · open"."""
-    bits = [f"#{r.id} {r.title}", when_words(r, today)]
+    """One reminder as one short line, for Hiro and the command line: "#12 Dentist · Tue, Dec 8, 3:00 PM · open". Hiro's
+    own idea says no time: nothing is ever sent at it (a fix: Hiro read it, and promised the person a nudge then)."""
+    bits = [f"#{r.id} {r.title}"]
+    if r.asked_by != "hiro":
+        bits.append(when_words(r, today))
     if r.about_person:
         bits.append(f"about {r.about_person}")
     if r.place:
         bits.append(f"at {r.place}")
     bits.append(r.status)
     if r.asked_by == "hiro":
-        # Says whose idea it is, nothing more: whether it is brought up stays Hiro's judgment.
+        # Says whose idea it is: Hiro keeps it quietly, and asks about it when it comes back
         bits.append("your own, the person never asked for it")
     return " · ".join(bits)

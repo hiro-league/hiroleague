@@ -254,6 +254,19 @@ def test_a_check_in_planned_is_kept_with_its_moment_and_words(ws: Path, model: _
     assert store.history_words(record) == "A check-in planned by the reminder agent, looking again"
 
 
+def test_a_check_in_with_no_next_look_has_one_after_it_only_when_the_person_asked(ws: Path, model: _FakeModel) -> None:
+    """A fix: with no next look, a reminder whose check-in went out was never read again and stayed open for good."""
+    asked, own = _due(ws, "Electricity bill"), _due(ws, "Jana's play", asked_by="hiro")
+    at = (utc_now() + timedelta(hours=30)).replace(second=0, microsecond=0)
+    model.answers.append(LookAnswer(reminders=[
+        LookItem(reminder_id=r.id, outcome="check_in", check_in_at=_house(at), check_in_note="How is it?")
+        for r in (asked, own)]))
+    _look(ws)
+    after, mine = store.get(ws, asked.id), store.get(ws, own.id)
+    assert after is not None and parse_iso8601_utc(after.next_look) == next_moment(at)  # after the check-in, not now
+    assert mine is not None and mine.next_look == "" and mine.status == "open"  # it closes with its check-in
+
+
 def test_a_reminders_fields_follow_what_time_changed_with_no_conversation_turn(ws: Path, model: _FakeModel) -> None:
     exam = _due(ws, "Mark's exam", prompt="Mark's maths exam on Monday morning; ask how it went after.",
                 date=(utc_now().astimezone().date() - timedelta(days=1)).isoformat(), about_person="Mark")

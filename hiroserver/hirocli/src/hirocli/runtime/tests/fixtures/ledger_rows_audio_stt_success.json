@@ -255,7 +255,7 @@
     "error_code": "",
     "row_kind": "node",
     "input_preview": "knowledge: 0 \u00b7 memories: 0 \u00b7 skills: 2, loaded: none",
-    "output_preview": "blocks: instructions,knowledge,memory,memory_grounding,skills \u00b7 chars=3418",
+    "output_preview": "blocks: instructions,knowledge,memory,memory_grounding,skills \u00b7 chars=3676",
     "story_id": ""
   },
   {

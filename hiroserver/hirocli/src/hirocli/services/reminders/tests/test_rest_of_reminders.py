@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from hiro_commons.logging_foundation.line import ATTRIBUTES
-from hiro_commons.timestamps import utc_iso, utc_now
+from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 
 from hirocli.domain import reminders as store
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
@@ -323,15 +323,58 @@ class _FakeModel:
 def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up_at_its_time(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tomorrow = (_today() + timedelta(days=1)).isoformat()
-    quiet = ReminderFields(title="Results", prompt="Worried about the results tomorrow.", date=tomorrow,
-                           time="10:00", asked_by="hiro")
+    quiet = ReminderFields(title="Results", prompt="Worried about the results tomorrow at 10 AM.", date=tomorrow,
+                           time="10:00", about_person="Jana", asked_by="hiro")
     fake = _FakeModel(AgentAnswer(outcome="added", reminder=quiet))
     monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model", ""))
     result = asyncio.run(service.add_note(ws, get_default_user_id(ws), person="Misho", note="My own idea",
                                           by_whom="hiro"))
-    assert result.outcome == "added" and result.message.startswith("Kept as your own idea") and "don't" not in result.message
-    assert result.reminder is not None and result.reminder["next_look"]  # it comes up only from a next look
-    assert _wake(ws, due_purpose(int(result.reminder["id"]))) is None
+    assert result.outcome == "added" and result.reminder is not None
+    rid = int(result.reminder["id"])
+    kept = store.get(ws, rid)
+    assert kept is not None and kept.next_look  # it comes up only from a next look
+    assert _wake(ws, due_purpose(rid)) is None
+    # Michel's words: Hiro is told when it comes back to it, and nowhere the time nothing is sent at
+    look = store.day_words(parse_iso8601_utc(kept.next_look))
+    assert result.message == (
+        f"Kept quietly, as a note to yourself. You look at it again on {look}, and can ask the person about it then: "
+        f"that is the first they hear of it. (#{rid} Results · about Jana · open · your own, the person never asked "
+        "for it)")
+    assert "10" not in str({k: v for k, v in result.reminder.items() if not k.endswith(("_at", "look"))})
+    assert not {"date", "time", "prompt", "aspects"} & set(result.reminder)
+    assert (kept.time, kept.prompt) == ("10:00", quiet.prompt)  # the reminder itself is whole
+
+
+def test_every_answer_about_hiros_own_idea_leaves_its_time_out(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    user, tomorrow = get_default_user_id(ws), (_today() + timedelta(days=1)).isoformat()
+    mine = _add(ws, "Results", prompt="Results at 10 AM.", date=tomorrow, time="10:00", asked_by="hiro")
+    rewritten = ReminderFields(title="Results", prompt="Results at 11 AM.", date=tomorrow, time="11:00", asked_by="hiro")
+
+    def note(answer: AgentAnswer, *, change: bool = False) -> service.NoteResult:
+        monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (_FakeModel(answer), "fake:model", ""))
+        return asyncio.run(service.change_note(ws, user, mine.id, person="Misho", note="n", by_whom="hiro") if change
+                           else service.add_note(ws, user, person="Misho", note="n", by_whom="hiro"))
+
+    unsure = AgentAnswer(outcome="not_sure", reminder_id=mine.id, question="Is it the same?")
+    changed = AgentAnswer(outcome="changed", reminder_id=mine.id, reminder=rewritten)
+    answers = [note(AgentAnswer(outcome="already_there", reminder_id=mine.id)), note(unsure), note(changed),
+               note(unsure, change=True), note(changed, change=True),
+               service.close_reminder(ws, user, mine.id, "done", by_whom="hiro")]
+    assert [a.outcome for a in answers] == ["already_there", "not_sure", "changed", "not_sure", "changed", "changed"]
+    for answer in answers:
+        assert answer.reminder is not None and not {"date", "time", "prompt", "aspects"} & set(answer.reminder)
+        assert ":00 AM" not in answer.message
+
+
+def test_the_keep_tool_says_what_hiros_own_idea_is() -> None:
+    """Michel's words (the real-AI week): Hiro told a person of its own idea, and promised a nudge that never came."""
+    from hirocli.tools.reminders import ReminderKeepTool
+
+    said = ReminderKeepTool.description
+    assert ("you may also add one on your own when something they said is worth coming back to later, and say so in the "
+            "note: it is a note to yourself, kept quietly, and it comes back to you as a moment to ask them about it. "
+            "action=change") in said
+    assert said.endswith("Speak of the result as the answer gives it: nothing kept is never said as set.")
 
 
 # -- the ones Hiro follows up ------------------------------------------------------------------------------------------
