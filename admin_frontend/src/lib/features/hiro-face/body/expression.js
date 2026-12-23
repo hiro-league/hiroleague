@@ -1,6 +1,6 @@
 // @ts-nocheck -- Hiro Row 1 - Body, phase 4A: typed when the face becomes its package.
 // Hiro's expression: every value an expression can set, grouped the way the expression editor shows them
-// (prototypes/expression-editor), with its starting value, its range and the words the editor labels it with; and
+// (DesignHiro's Expressions page), with its starting value, its range and the words the editor labels it with; and
 // how expressions.json is read: each expression's versions, and the one Hiro uses.
 //
 // An expression is a full set of these values; a version keeps only those that differ from the starting values.

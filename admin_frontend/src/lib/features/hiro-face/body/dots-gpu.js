@@ -1,4 +1,4 @@
-// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (prototypes/hiro-face), typed when the face becomes its package.
+// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (now DesignHiro's brand pages), typed when the face becomes its package.
 import { Color, DataTexture, Vector2 } from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, uv, vec2, vec3, vec4, float, floor, fract, sin, length, smoothstep, step, mix, exp, dot, texture, uniform } from 'three/tsl';

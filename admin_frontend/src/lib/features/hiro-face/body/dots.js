@@ -1,4 +1,4 @@
-// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (prototypes/hiro-face), typed when the face becomes its package.
+// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (now DesignHiro's brand pages), typed when the face becomes its package.
 import * as THREE from 'three';
 
 // A dot screen: a small image (one value per dot) drawn by a shader as glowing LED dots.

@@ -1,4 +1,4 @@
-// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (prototypes/hiro-face), typed when the face becomes its package.
+// @ts-nocheck -- mockup (Hiro Row 1 - Body, phase 2): copied from the proof (now DesignHiro's brand pages), typed when the face becomes its package.
 // A damped spring: every moving value on the face goes through one, so nothing jumps.
 // freq is how fast it follows (Hz); damping 1 settles without overshoot, below 1 overshoots a little.
 export class Spring {
