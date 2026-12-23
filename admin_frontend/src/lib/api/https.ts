@@ -34,14 +34,16 @@ export const CERTIFICATE_URL = `${base}/api/set-up-device/certificate`;
 
 /**
  * Whether this browser opens Hiro at https: it trusts the certificate and reaches the address. A browser never says
- * which of the two failed, and the answer itself can't be read from a page at http: that it came is all there is.
+ * which of the two failed. A fix: any answer counted, so an antivirus's block page (Bitdefender puts its own in place
+ * of a page whose certificate Windows doesn't trust) said the device was set up. Now the answer must be Hiro's.
  */
 export async function opensAtHttps(address: string, timeoutMs = 10_000): Promise<boolean> {
   try {
-    await fetch(`${address}/api/set-up-device`, {
-      mode: 'no-cors', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs)
+    const answer = await fetch(`${address}/api/set-up-device`, {
+      credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs)
     });
-    return true;
+    const setup = (await answer.json()) as Partial<DeviceSetup> | null;
+    return answer.ok && setup?.on === true && setup.address === address;
   } catch {
     return false;
   }

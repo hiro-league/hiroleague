@@ -61,7 +61,10 @@ async def remove_https(request: Request) -> HttpsOut:
 
 
 @https_router.get("/set-up-device")
-async def device_setup(request: Request) -> DeviceSetupOut:
+async def device_setup(request: Request, response: Response) -> DeviceSetupOut:
+    # "Check this device" asks this at https from the page at http, another origin to a browser, and must read the
+    # answer to know Hiro gave it. Any page may: it is what anybody on this network gets, and no sign-in goes with it.
+    response.headers["Access-Control-Allow-Origin"] = "*"
     now = await _run(request, HttpsStatusTool())
     return DeviceSetupOut(on=now.on, address=now.address)
 
