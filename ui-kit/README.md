@@ -58,5 +58,6 @@ need no backend).
   - `badge` (the `success` and `warning` variants), `button` (the `inline` size), `card` (`overflow-clip`, so a
     sticky table head pins to the page);
   - `dialog-content`, `alert-dialog-content`, `sheet-content` (`overlayClass`);
+  - `sidebar-trigger` (an arrow the way the menu will go; the menu icon on a phone);
   - `slider` (`aria-label` on the thumb), `switch` (`tone`), `table` (`compact`, `scroll`);
   - `utils.ts` (`cn` from `clsx` and `tailwind-merge`; the CLI swaps it for the `cn` package).

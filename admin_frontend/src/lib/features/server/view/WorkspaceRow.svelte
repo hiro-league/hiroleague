@@ -4,6 +4,7 @@
     ExternalLink,
     FolderOpen,
     KeyRound,
+    ListChecks,
     Play,
     RotateCw,
     Settings,
@@ -129,6 +130,10 @@
       <Button size="sm" variant="outline" onclick={() => workspace.openRestart(row)}><RotateCw size={13} /> Restart</Button>
     {/if}
     <Button size="sm" variant="outline" onclick={() => workspace.openEdit(row)}>Edit</Button>
+    <!-- The steps check the server this admin runs on, so they are its own workspace's alone -->
+    {#if row.is_current}
+      <Button size="sm" variant="outline" onclick={workspace.openInstallSteps}><ListChecks size={13} /> Install steps</Button>
+    {/if}
     <StderrLogButton
       exists={row.stderr_log_exists}
       recent={row.stderr_log_recent}

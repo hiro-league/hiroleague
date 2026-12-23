@@ -7,7 +7,7 @@
   import DevicesList from './view/DevicesList.svelte';
   import { DeviceOwners } from './state/device-owners.svelte';
 
-  // The family's paired phones. The channels they chat through are on the Extensions page.
+  // The family's paired phones. The channels they chat through are on Server & Extensions.
   const ctrl = createDevicesController(toast.show);
   // Permissions phase 3: whose each device is, and whose the next one will be
   const owners = new DeviceOwners(() => ctrl.load());

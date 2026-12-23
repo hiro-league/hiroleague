@@ -1,9 +1,6 @@
 import { redirect } from '@sveltejs/kit';
-import { approvalAddress } from '$lib/features/extensions/shared/approval-address';
+import { extensionsAddress } from '$lib/features/server/shared/old-addresses';
 import type { PageLoad } from './$types';
 
-/** The link the apps' Settings → HiroLeague pages have (`?show=approval`) opens the Needs approval tab. */
-export const load: PageLoad = ({ url }) => {
-  const to = approvalAddress(url);
-  if (to) redirect(307, to);
-};
+/** Extensions is a tab of Server & Extensions; this address stays, for the links that use it. */
+export const load: PageLoad = ({ url }) => redirect(307, extensionsAddress(url));

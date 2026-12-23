@@ -1,4 +1,8 @@
 <script lang="ts">
+	// The kit's own icons: an arrow the way the menu will go (left folds it to icons, right opens it). On a phone the
+	// button in the page's top bar opens the menu as a sheet, so it keeps the menu icon.
+	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import { Button } from "$kit/components/ui/button/index.js";
 	import { cn } from "$kit/utils.js";
@@ -15,6 +19,7 @@
 	} = $props();
 
 	const sidebar = useSidebar();
+	const Icon = $derived(sidebar.isMobile ? (sidebar.openMobile ? ArrowLeftIcon : PanelLeftIcon) : sidebar.open ? ArrowLeftIcon : ArrowRightIcon);
 </script>
 
 <Button
@@ -31,6 +36,6 @@
 	}}
 	{...restProps}
 >
-	<PanelLeftIcon class="cn-rtl-flip" />
+	<Icon class="cn-rtl-flip" />
 	<span class="sr-only">Toggle Sidebar</span>
 </Button>

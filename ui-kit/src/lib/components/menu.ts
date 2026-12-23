@@ -28,10 +28,12 @@ export type MenuPage = {
 	of?: MenuPage;
 };
 // title: the heading that folds the group away; "" for pages alone, with no heading (an app's Dashboard, its Settings)
-export type MenuGroup = { id: string; title: string; pages: MenuPage[] };
+// short: its two letters, which stand for the title in a menu collapsed to icons; the app picks them, each group's its own
+export type MenuGroup = { id: string; title: string; short: string; pages: MenuPage[] };
 
 // The app's groups, as menu.ts writes them; tabsOf: a page whose tabs are the group's pages, in place of `pages`
-type AppGroup = { id: string; title: string; pages: readonly string[]; tabsOf?: string };
+type AppGroup = { id: string; title: string; short: string; pages: readonly string[]; tabsOf?: string };
+const APP_GROUPS: readonly AppGroup[] = MENU_GROUPS; // typed, not cast: a group without its letters fails the app's check
 const APP_PAGES = MENU_PAGES as Record<string, MenuPage>;
 
 const allowed = (me: Me | null) => (t: MenuSub) => !t.shown || t.shown(me);
@@ -68,10 +70,11 @@ function tabRows(me: Me | null, key: string): MenuPage[] {
 /** The menu this user gets: only the pages in their menu and the tabs their role has; a group left empty is
  * dropped. */
 export function menuFor(me: Me | null): MenuGroup[] {
-	return (MENU_GROUPS as readonly AppGroup[])
+	return APP_GROUPS
 		.map((g) => ({
 			id: g.id,
 			title: g.title,
+			short: g.short,
 			pages: g.tabsOf
 				? tabRows(me, g.tabsOf)
 				: g.pages

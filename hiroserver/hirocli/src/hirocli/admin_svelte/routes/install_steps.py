@@ -1,4 +1,4 @@
-"""The Server page's Setup tab (Onboarding phase 2): the core's install steps, each checked now on this running server,
+"""The Install steps on the admin's Server tab (Onboarding phase 2): the core's install steps, each checked now on this running server,
 done or not with what to do. The same tool as `hiro service steps` (tools/service.py, InstallStepsTool)."""
 
 from __future__ import annotations

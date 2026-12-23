@@ -4,12 +4,14 @@ import { tabIds } from '$lib/shell/nav';
 
 // `gateways` and `metrics` are each only selectable while their feature is active — a hidden
 // `?tab=gateways`/`?tab=metrics` then fails validation in `normalise` and falls back to the
-// default (Workspaces) tab.
+// default (Server) tab.
 
 export function createServerPreferences(): TabPreferences<ServerTabPreference> {
   return createTabPreferences<ServerTabPreference>({
     storageKey: PREF_KEYS.serverActiveTab,
     defaultTab: 'workspaces',
-    allowed: tabIds('/server')
+    allowed: tabIds('/server'),
+    // The Extensions tab's own: its Needs approval filter, and the channel whose settings are open
+    urlParamsToReset: ['show', 'settings']
   });
 }

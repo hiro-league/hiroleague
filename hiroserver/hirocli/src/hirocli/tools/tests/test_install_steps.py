@@ -748,7 +748,7 @@ def test_the_install_command_prints_the_failed_steps_fix_and_exits_1(monkeypatch
 
 
 def test_the_admins_setup_tab_reads_the_steps_of_its_own_server(monkeypatch, tmp_path: Path) -> None:
-    """The Setup tab's route: every step checked on the running server, in the panel's shape. A core run from a
+    """The Install steps' route: every step checked on the running server, in the panel's shape. A core run from a
     terminal is no service: step 1 says so, with what to do."""
     from types import SimpleNamespace
 

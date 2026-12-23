@@ -344,7 +344,7 @@ AUTH_CODE_SECONDS: int = 60
 METHOD_EXTENSIONS_LIST: str = "extensions.list"
 CORE_REPO: str = "hiroleague"
 CORE_TITLE: str = "Hiro Core"  # the core's tile in the app switcher, in the admin and in every app
-CORE_EXTENSIONS_PATH: str = "/extensions"  # the admin's Extensions page, which the app switcher opens
+CORE_EXTENSIONS_PATH: str = "/extensions"  # the admin's Extensions: it forwards to the page that holds them
 
 # Phase 9b: extensions ask each other, through the core (never directly).
 #   An extension offers what it answers in ExtensionInfo.offers: `knows` (questions) and `can_do` (actions), each

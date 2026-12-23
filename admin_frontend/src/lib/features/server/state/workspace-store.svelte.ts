@@ -33,6 +33,7 @@ export type WorkspaceDialog =
   | 'setup'
   | 'setup-key'
   | 'public-key'
+  | 'install-steps'
   | null;
 
 export function createWorkspaceStore(notify: Notify) {
@@ -117,6 +118,10 @@ export function createWorkspaceStore(notify: Notify) {
   function openCreate() {
     createForm = { name: '', path: '' };
     dialog = 'create';
+  }
+
+  function openInstallSteps() {
+    dialog = 'install-steps';
   }
 
   function openEdit(row: WorkspaceRow) {
@@ -374,6 +379,7 @@ export function createWorkspaceStore(notify: Notify) {
     openFolder,
     openStderrLog,
     openPublicKey,
+    openInstallSteps,
     regenerateKey,
     copyText
   };

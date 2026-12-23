@@ -129,9 +129,12 @@ export const MENU_PAGES: Record<string, MenuPage> = Object.fromEntries(
 
 // The groups in menu order, as nav.ts lists them.
 const GROUP_ORDER = ['Core', 'Communication', 'Operations', 'Configuration'] as const;
+// Each group's letters in a menu collapsed to icons: three of them start with "Co"
+const SHORT = { Core: 'CR', Communication: 'CM', Operations: 'OP', Configuration: 'CF' } as const;
 
-export const MENU_GROUPS: { id: string; title: string; pages: string[] }[] = GROUP_ORDER.map((group) => ({
+export const MENU_GROUPS: { id: string; title: string; short: string; pages: string[] }[] = GROUP_ORDER.map((group) => ({
   id: group.toLowerCase(),
   title: group,
+  short: SHORT[group],
   pages: navItems.filter((item) => item.group === group).map((item) => item.path)
 }));

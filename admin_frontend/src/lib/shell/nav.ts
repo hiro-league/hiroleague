@@ -45,26 +45,16 @@ export const navItems: NavItem[] = [
   { group: 'Core', label: 'Dashboard', path: '/', icon: 'grid', features: ADMIN_FEATURES },
   {
     group: 'Core',
-    label: 'Server',
+    label: 'Server & Extensions',
     path: '/server',
     icon: 'server',
-    features: ['server'],
+    features: ['server', 'extensions'],
+    // Two features on one page: each tab names the one that opens it
     tabs: [
-      { id: 'workspaces', label: 'Workspaces', icon: 'layers' },
-      { id: 'setup', label: 'Setup', icon: 'jobs' },
-      { id: 'gateways', label: 'Gateways', icon: 'router', ledger: 'gateway' },
-      { id: 'metrics', label: 'Metrics', icon: 'gauge', ledger: 'metrics' }
-    ]
-  },
-  {
-    group: 'Core',
-    label: 'Extensions',
-    path: '/extensions',
-    icon: 'puzzle',
-    features: ['extensions'],
-    tabs: [
-      { id: 'all', label: 'All', icon: 'grid' },
-      { id: 'approval', label: 'Needs approval', icon: 'shield' }
+      { id: 'workspaces', label: 'Server', icon: 'layers', feature: 'server' },
+      { id: 'extensions', label: 'Extensions', icon: 'puzzle', feature: 'extensions' },
+      { id: 'gateways', label: 'Gateways', icon: 'router', feature: 'server', ledger: 'gateway' },
+      { id: 'metrics', label: 'Metrics', icon: 'gauge', feature: 'server', ledger: 'metrics' }
     ]
   },
   // Phase 6: the family list, its roles and admin sign-ins; people and roles are the owner's.

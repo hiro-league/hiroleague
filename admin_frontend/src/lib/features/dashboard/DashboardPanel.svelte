@@ -1,8 +1,7 @@
 <script lang="ts">
   import { base } from '$app/paths';
-  import { Cable, KeyRound, RefreshCw, Router, Server } from '@lucide/svelte';
+  import { Cable, KeyRound, Router, Server } from '@lucide/svelte';
   import StatTile from '$kit/ui/stat-tile.svelte';
-  import { Button } from '$kit/components/ui/button/index.js';
   import type { DashboardController } from '$lib/features/dashboard/state/dashboard-controller.svelte';
   import Notice from '$kit/ui/notice.svelte';
 
@@ -16,20 +15,11 @@
 </script>
 
 <div class="grid gap-5">
-  <div class="flex items-center justify-between gap-3">
-    {#if ctrl.error}
-      <Notice message={ctrl.error} class="flex-1 text-xs" />
-    {:else}
-      <span class="rounded-full border bg-muted px-3 py-1 font-sans text-xs font-semibold text-muted-foreground">
-        {ctrl.loading ? 'Loading dashboard status' : 'Live dashboard status'}
-      </span>
-    {/if}
-    <Button variant="outline" size="sm" disabled={ctrl.loading} onclick={() => void ctrl.load()}>
-      <RefreshCw size={14} /> Refresh
-    </Button>
-  </div>
+  {#if ctrl.error}
+    <Notice message={ctrl.error} class="text-xs" />
+  {/if}
 
-  <section class="grid gap-4 md:grid-cols-3">
+  <section class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-4">
     {#if ctrl.showProviders}
     <StatTile
       href={`${base}/catalog/?tab=providers`}

@@ -25,18 +25,18 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import {
   countKinds,
-  ofKinds,
+  ofKind,
   sortExtensions,
   statusOf,
-  type ExtensionKind,
+  type KindShown,
   type StatusLine
 } from '../shared/extension-rows';
 import { unpairedInstalls } from '../shared/installs';
 export type ExtensionsController = ReturnType<typeof createExtensionsController>;
 
 /**
- * The Extensions page: the one list of every extension (channel plugins and apps) with live status, its kind
- * filter, each one's switch, removing one, installing a channel, adding an app, the test call and the listen
+ * The Extensions tab: the one list of every extension (channel plugins and apps) with live status, its
+ * filters, each one's switch, removing one, installing a channel, adding an app, the test call and the listen
  * address. The row picked opens About or Settings (each its own panel).
  */
 export function createExtensionsController(notify: Notify) {
@@ -45,12 +45,12 @@ export function createExtensionsController(notify: Notify) {
   // Installing apps: an install with no extension behind it yet (not paired, or failed first) is a row too
   const all = $derived(sortExtensions([...(list.data?.extensions ?? []),
     ...unpairedInstalls(list.data?.installs ?? [], list.data?.extensions ?? [])]));
-  let kinds = $state<ExtensionKind[]>([]);
-  // Permissions phase 8: "Needs approval" shows only the apps that wait for the owner's yes; kept in the address
-  // (?tab=approval), so the top bar's mark opens the page there
-  const attention = $derived(page.url.searchParams.get('tab') === 'approval');
+  let kind = $state<KindShown>('all');
+  // Permissions phase 8: "Needs approval" leaves only the apps that wait for the owner's yes, of the kind shown;
+  // kept in the address (?show=approval), so the top bar's mark and the apps' links open the list with it on
+  const attention = $derived(page.url.searchParams.get('show') === 'approval');
   const waiting = $derived(all.filter((row) => row.kind === 'app' && row.waits));
-  const rows = $derived(attention ? waiting : ofKinds(all, kinds));
+  const rows = $derived(ofKind(attention ? waiting : all, kind));
   const counts = $derived(countKinds(all));
   const listen = $derived(list.data?.listen ?? null);
 
@@ -251,27 +251,29 @@ export function createExtensionsController(notify: Notify) {
   }
 
   return {
-    /** The rows the kind filter lets through. */
     /** The apps the core installed (Installing apps): joined to their rows by key. */
     get installs() {
       return list.data?.installs ?? [];
     },
+    /** The rows the filters let through. */
     get rows() {
       return rows;
     },
     get counts() {
       return counts;
     },
-    get kinds() {
-      return kinds;
+    /** One extension by its name, whatever the filters hide. */
+    rowNamed: (name: string) => all.find((row) => row.name === name),
+    get kind() {
+      return kind;
     },
-    setKinds: (next: ExtensionKind[]) => {
-      kinds = next;
+    setKind: (next: KindShown) => {
+      kind = next;
     },
     get connectedCount() {
       return rows.filter((row) => row.connected).length;
     },
-    /** Permissions phase 8: the Needs approval view, and how many apps wait. */
+    /** Permissions phase 8: whether Needs approval is on, and how many apps wait. */
     get attention() {
       return attention;
     },
@@ -283,7 +285,8 @@ export function createExtensionsController(notify: Notify) {
     reload: () => list.reload(),
     setAttention: (on: boolean) => {
       const url = new URL(page.url);
-      url.searchParams.set('tab', on ? 'approval' : 'all');
+      if (on) url.searchParams.set('show', 'approval');
+      else url.searchParams.delete('show');
       void goto(url, { replaceState: true, keepFocus: true, noScroll: true });
     },
     /** What the Status column says; an app never approved isn't working yet, whatever its link (phase 8). */

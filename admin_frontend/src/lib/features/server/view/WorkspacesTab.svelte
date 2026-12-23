@@ -10,6 +10,7 @@
   import type { Notify } from '$kit/ui/toast.svelte';
   import { createWorkspaceStore } from '../state/workspace-store.svelte';
   import WorkspaceRow from './WorkspaceRow.svelte';
+  import InstallStepsDialog from '../dialogs/InstallStepsDialog.svelte';
   import WorkspaceCreateDialog from '../dialogs/WorkspaceCreateDialog.svelte';
   import WorkspaceEditDialog from '../dialogs/WorkspaceEditDialog.svelte';
   import WorkspaceRemoveDialog from '../dialogs/WorkspaceRemoveDialog.svelte';
@@ -107,3 +108,4 @@
 <WorkspaceSetupDialog {workspace} />
 <WorkspaceSetupKeyDialog {workspace} />
 <WorkspacePublicKeyDialog {workspace} />
+{#if workspace.dialog === 'install-steps'}<InstallStepsDialog onclose={workspace.closeDialog} />{/if}

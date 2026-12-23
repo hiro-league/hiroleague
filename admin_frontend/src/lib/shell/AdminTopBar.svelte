@@ -99,13 +99,13 @@
     {/if}
   </Button>
   {/if}
-  <!-- Permissions phase 8: apps wait for the owner's approval; it opens Extensions showing only those. -->
+  <!-- Permissions phase 8: apps wait for the owner's approval; it opens the Extensions tab showing only those. -->
   {#if showChat && waitingCount > 0}
     <Button
       variant="outline"
       size="icon-lg"
       class="relative"
-      href={`${base}/extensions?tab=approval`}
+      href={`${base}/server?tab=extensions&show=approval`}
       aria-label="{waitingCount} {waitingCount === 1 ? 'app waits' : 'apps wait'} for your approval"
       title="{waitingCount} {waitingCount === 1 ? 'app waits' : 'apps wait'} for your approval"
     >
