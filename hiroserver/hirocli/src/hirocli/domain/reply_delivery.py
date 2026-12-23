@@ -11,8 +11,8 @@ past its trying time is ``expired``; one its speaker took back (a part's "down" 
 ``withdrawn``.
 
 A place is a detail of the row (``metadata.places.<channel>``): its state, its failures in a row, its next try, its
-trying time (``until``), its earliest time (the end of quiet hours), whether it waits, and for a WhatsApp copy its
-number (``to``) and its words when the row's body says more (``text``). Every change is one SQL statement
+trying time (``until``), its earliest time (the end of quiet hours, or a few seconds for its link's card), whether it
+waits, and for a WhatsApp copy its number (``to``) and its words when the row's body says more (``text``). Every change is one SQL statement
 (``json_set``), and taking a place is a compare-and-set, so two writers never lose one another's field. Each change
 takes the turn of the writes on a message's path (``data_store.writing``). A row with no places (every message from
 before phase 6) is never sent again.
@@ -72,9 +72,10 @@ def place(*, until: datetime, to: str = "", waits: bool = True, earliest: dateti
     return details
 
 
-def waiting(channel: str, *, until: datetime, to: str = "", waits: bool = True) -> dict[str, Any]:
+def waiting(channel: str, *, until: datetime, to: str = "", waits: bool = True,
+            earliest: datetime | None = None) -> dict[str, Any]:
     """The details a message with one place is saved with (a reply on the channel the person wrote on)."""
-    return {PLACES_KEY: {_checked(channel): place(until=until, to=to, waits=waits)}}
+    return {PLACES_KEY: {_checked(channel): place(until=until, to=to, waits=waits, earliest=earliest)}}
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,14 @@ def move(workspace_path: Path, row_id: int, channel: str, to_state: str, *, from
     with writing(workspace_path) as conn:
         moved = conn.execute(sql, params).rowcount
     return moved > 0
+
+
+def go_now(workspace_path: Path, row_id: int, channel: str) -> None:
+    """A waiting place has no earliest time any longer: what it waited for came, or isn't waited for (blocking)."""
+    state_path = _path(channel, "state")
+    with writing(workspace_path) as conn:
+        conn.execute("UPDATE messages SET metadata = json_remove(metadata, ?) WHERE id = ? "
+                     "AND json_extract(metadata, ?) = ?", (_path(channel, "earliest"), row_id, state_path, WAITING))
 
 
 def due_now(workspace_path: Path, channel: str, now: datetime) -> int:

@@ -31,7 +31,9 @@ DELIVER_NOT_SENT: str = "not_sent"
 DELIVER_REFUSED: str = "refused"
 
 # A plugin's own methods are requests too. The WhatsApp plugin's:
-WHATSAPP_CALL_SEND: str = "send"    # {to, text?, image_b64?, voice_b64?, voice_seconds?, waveform_b64?} → {"sent": true}
+# {to, text?, image_b64?, voice_b64?, voice_seconds?, waveform_b64?, card?} → {"sent": true}; card: the card of a link in
+# the text, {url, title, line, picture_b64?, width?, height?}
+WHATSAPP_CALL_SEND: str = "send"
 WHATSAPP_CALL_CHECK: str = "check"  # {numbers: [...]} → {"answers": [{query, on_whatsapp, jid}]}
 
 # The pairing code the core makes for an extension it starts, or for an app it installs (the service's environment,
@@ -441,7 +443,8 @@ EVENT_DATA_ANSWERING: str = "answering"
 EVENT_DATA_KEPT: str = "kept"
 EVENT_TYPE_MESSAGE_TRANSCRIBED: str = "message.transcribed"    # transcript is ready for a voice message (audio → text modality mirror)
 EVENT_TYPE_MESSAGE_VOICED: str = "message.voiced"              # spoken audio of a text reply (text → audio modality mirror)
-EVENT_TYPE_MESSAGE_CONTENT_ADDED: str = "message.content_added"  # new supplementary content attached to a message (photos, docs, etc.)
+# A piece of content joined a message already sent (a link's card): ref_id names it, data is the piece as history gives it
+EVENT_TYPE_MESSAGE_CONTENT_ADDED: str = "message.content_added"
 EVENT_TYPE_RESOURCE_CHANGED: str = "resource.changed"          # hint: named cache invalidated — pull via *.list / *.get (Tier 1+ sync substrate)
 # The one "read it again" note (unified communication, phase 4): one sender in the core and one list of resources for the
 # phones and the apps (hirocli runtime/resource_registry.py), each resource read by one kind of reader. Its data is
@@ -468,6 +471,10 @@ CONTENT_TYPE_AUDIO: str = "audio"
 CONTENT_TYPE_VIDEO: str = "video"
 CONTENT_TYPE_FILE: str = "file"
 CONTENT_TYPE_LOCATION: str = "location"
+# The card of a link in the message's words: metadata {url, title, line}, and its small picture as an attachment's
+# (blob_id, size, media_type, chunk_size, chunk_count, and its width and height), absent when it has none. In a frame handed to WhatsApp, which
+# sends the card as part of the message, the picture itself is inside instead (picture_b64).
+CONTENT_TYPE_LINK_CARD: str = "link_card"
 
 # ---------------------------------------------------------------------------
 # Reconnect / backoff policy

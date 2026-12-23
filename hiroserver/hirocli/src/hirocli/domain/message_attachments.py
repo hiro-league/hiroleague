@@ -4,18 +4,36 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
+from .blob_store import DEFAULT_CHUNK_SIZE, chunk_count_for_size
 from .data_store import data_db_path, data_dir, ensure_data_db, json_keys_set
 
 
 def attachment_ref(message_external_id: str, slot_index: int) -> str:
     """Return the deterministic logical ref for one message attachment slot."""
     return f"message_attachment:{message_external_id}:{slot_index}"
+
+
+def attachment_item(message_external_id: str, attachment: Mapping[str, Any]) -> dict[str, Any]:
+    """An attachment's row as the piece of its message's content it is, for every reader of the chat. One with no file
+    (a link's card with no picture) names none."""
+    metadata: dict[str, Any] = {}
+    if isinstance(attachment.get("metadata"), dict):
+        metadata.update(attachment["metadata"])
+    if attachment["blob_id"]:
+        size = int(attachment["size"])
+        metadata.update(blob_id=attachment["blob_id"], size=size, media_type=attachment["media_type"],
+                        chunk_size=DEFAULT_CHUNK_SIZE, chunk_count=chunk_count_for_size(size, DEFAULT_CHUNK_SIZE))
+    if attachment.get("duration_ms") is not None:
+        metadata["duration_ms"] = attachment["duration_ms"]
+    return {"content_type": attachment["content_type"],
+            "body": attachment_ref(message_external_id, int(attachment["slot_index"])), "metadata": metadata}
 
 
 def media_file_path(workspace_path: Path, media_path: str) -> Path:

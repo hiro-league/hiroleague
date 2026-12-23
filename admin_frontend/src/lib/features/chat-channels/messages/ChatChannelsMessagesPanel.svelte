@@ -117,7 +117,8 @@
   });
 
   // The box's height is set after the messages are drawn (the page fills the window), and it changes with the
-  // window or the face card: a conversation read at its bottom stays at its bottom.
+  // window or the face card: a conversation read at its bottom stays at its bottom. The messages themselves grow too,
+  // when a card joins one that is already shown.
   $effect(() => {
     const el = messagesScroller;
     if (!el) return;
@@ -125,6 +126,7 @@
       if (isPinnedToBottom) el.scrollTop = el.scrollHeight;
     });
     keep.observe(el);
+    if (el.firstElementChild) keep.observe(el.firstElementChild);
     return () => keep.disconnect();
   });
 

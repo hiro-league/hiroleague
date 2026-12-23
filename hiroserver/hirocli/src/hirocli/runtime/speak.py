@@ -91,6 +91,7 @@ from ..domain.said import (
     Kind,
 )
 from ..services.ai_ask.gate import spending
+from .link_cards import ToMake, to_make
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
@@ -151,6 +152,7 @@ class Spoken:
     # Why each part of it that doesn't show doesn't (Hiro Row 1 - Body, phase 12), kept with it; carried in no frame
     not_shown: dict[str, dict[str, Any]] = field(default_factory=dict)
     already: bool = False
+    waits_for_card: bool = False  # the WhatsApp copy goes in a few seconds, with its link's card
     name: str = ""
     number: str = ""
     error: str = ""
@@ -285,20 +287,27 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     until = now + timedelta(hours=int(_chat(ctx).trying_hours))
     text = out.words if body != out.words else ""
     places: dict[str, Any] = {}
+    card = await _card_to_make(ctx, kind, out.words, where.conversation_id)
+    # On WhatsApp the card is part of the message, which waits for it a few seconds (``runtime/link_cards.py``). A
+    # picture or a voice note carries none, and one that waits for quiet hours to end has it by then
+    held = card is not None and bool(number) and not saying.media and saying.whatsapp_from is None
+    earliest = card.place_waits(now) if card is not None and held else saying.whatsapp_from
     if number:
         places[_WHATSAPP_CHANNEL] = reply_delivery.place(until=max(until, saying.whatsapp_from or until), to=number,
-                                                         waits=kind.waits, earliest=saying.whatsapp_from, text=text,
-                                                         now=now)
+                                                         waits=kind.waits, earliest=earliest, text=text, now=now)
     if to_app:
         places[MANDATORY_CHANNEL_NAME] = reply_delivery.place(until=until, text=text, now=now)
     if where.conversation_id is not None and body:
         out.row_id = await _keep(path, where.conversation_id, body, saying, kind,
-                                 {reply_delivery.PLACES_KEY: places} if places else {}, out.expression,
-                                 out.not_shown)
+                                 {**({reply_delivery.PLACES_KEY: places} if places else {}),
+                                  **(card.details(now) if card is not None else {})}, out.expression, out.not_shown)
         out.kept = out.row_id is not None
+    if held and out.row_id is not None and where.conversation_id is not None:
+        ctx.send_lines.cards.hold(out.row_id, out.sending_id, where.conversation_id, _WHATSAPP_CHANNEL)
     if number:
         handed = await _hand(ctx, out, _WHATSAPP_CHANNEL, waits=kind.waits, to=number, media=saying.media)
         out.whatsapp, out.error, out.error_code = handed.state, handed.error, handed.reason
+        out.waits_for_card = held and out.whatsapp == reply_delivery.WAITING
         if out.whatsapp == reply_delivery.SENT:
             out.sent_to.append(WHATSAPP)
     elif WHATSAPP in kind.ways and kind.ways == (WHATSAPP,) and saying.whatsapp:
@@ -310,7 +319,16 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
             out.sent_to.append(APP)
     if out.row_id is not None:
         await _sent_to(path, out.row_id, where.conversation_id, out.sent_to)
+        if card is not None and where.conversation_id is not None:
+            ctx.send_lines.cards.make(card, out.row_id, out.sending_id, where.conversation_id)
     return out
+
+
+async def _card_to_make(ctx: ServerContext, kind: Kind, words: str, conversation_id: int | None) -> ToMake | None:
+    """The card the message's link is to have; None with no link that gets one, or no send lines to make it."""
+    if getattr(ctx, "send_lines", None) is None:
+        return None
+    return await to_make(Path(ctx.workspace_path), kind, words, conversation_id)
 
 
 def _prefs(ctx: ServerContext) -> Any:
@@ -513,6 +531,8 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
     if answers is None:
         raise ValueError(f"A {kind.name} names the message it answers")
     frame = _build_reply_envelope(answers, out.words, saying.sending_id, out.expression)
+    card: ToMake | None = None
+    held = False
     conversation_id = saying.conversation_id
     if conversation_id is None:
         from ..domain.conversation_channel import resolve_chat_channel_from_metadata
@@ -524,14 +544,24 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
             log.error(f"❌ Speak: the conversation of a {kind.name} couldn't be found — it goes out unkept",
                       sending_id=saying.sending_id, exc_info=True)
     if conversation_id is not None:
-        until = utc_now() + timedelta(minutes=int(_chat(ctx).answer_window_min))
-        states = reply_delivery.waiting(answers.routing.channel, until=until)
+        now = utc_now()
+        until = now + timedelta(minutes=int(_chat(ctx).answer_window_min))
+        card = await _card_to_make(ctx, kind, out.words, conversation_id)
+        # On WhatsApp the card is part of the message, which waits for it a few seconds (``runtime/link_cards.py``)
+        held = card is not None and answers.routing.channel == _WHATSAPP_CHANNEL
+        states = reply_delivery.waiting(answers.routing.channel, until=until,
+                                        earliest=card.place_waits(now) if card is not None and held else None)
         out.row_id = await _keep(Path(ctx.workspace_path), conversation_id, out.words, saying, kind,
-                                 {"in_reply_to": answers.routing.id, **states}, out.expression, out.not_shown)
+                                 {"in_reply_to": answers.routing.id, **states,
+                                  **(card.details(now) if card is not None else {})}, out.expression, out.not_shown)
         out.kept = out.row_id is not None
     if emit is not None:
+        if held and out.row_id is not None and conversation_id is not None:
+            ctx.send_lines.cards.hold(out.row_id, saying.sending_id, conversation_id, _WHATSAPP_CHANNEL, frame)
         await emit(frame)
         out.sent_to.append(answers.routing.channel)
+    if card is not None and out.row_id is not None and conversation_id is not None:
+        ctx.send_lines.cards.make(card, out.row_id, saying.sending_id, conversation_id)
     return out
 
 

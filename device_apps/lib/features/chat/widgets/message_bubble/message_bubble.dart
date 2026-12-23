@@ -20,6 +20,7 @@ class MessageBubble extends StatelessWidget {
           audio: c.voiceReply!,
           expandableText: c.text,
           expandableLabel: AppStrings.viewMessage,
+          card: c.card,
         ),
       final TextContent c => TextBubble(message: message, content: c),
       final AudioContent c => AudioMessageBubble(

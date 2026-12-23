@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -66,14 +67,12 @@ def test_an_answer_that_is_no_page_is_not_read(web: Web) -> None:
         assert why in refused.value.why and "a.example" not in refused.value.why
 
 
-def test_a_big_page_and_one_that_unpacks_to_a_big_one_stop_at_the_limit(
-    web: Web, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(fetch, "SIZE_LIMIT", 10_000)
+def test_a_big_page_and_one_that_unpacks_to_a_big_one_stop_at_the_limit(web: Web) -> None:
+    ten_kb = replace(fetch.PAGE, size_limit=10_000)
     web.page("/big", "a" * 50_000)
     web.packed("/packed", b"b" * 5_000_000)
     for path in ("/big", "/packed"):
-        got = _fetch(f"https://a.example{path}")
+        got = asyncio.run(fetch.fetch(f"https://a.example{path}", ten_kb))
         assert got.cut and len(got.body) == 10_000
 
 

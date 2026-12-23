@@ -28,6 +28,7 @@ logging.getLogger("trafilatura").setLevel(logging.CRITICAL)
 # How much of a page Hiro reads
 TEXT_CHARS = 12_000
 TITLE_CHARS = 200
+LINE_CHARS = 200  # what a page says of itself in one line, on a link's card
 FACTS = 40
 _FACT_CHARS = 200
 # Under this, almost nothing came out: a page that writes itself with scripts, or one that shows a notice instead
@@ -39,6 +40,10 @@ _META = ("article:", "book:", "event:", "music:", "og:description", "og:type", "
 _META_NAMES = ("author", "date", "description")
 # Other people's words on the page, not a fact it states
 _OTHERS_WORDS = frozenset({"comment", "review", "reviews"})
+# What a page states for a shared link, each in the order it is taken
+_TITLE_TAGS = ("og:title", "twitter:title")
+_LINE_TAGS = ("og:description", "twitter:description")
+_PICTURE_TAGS = ("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src")
 _DEEP = 4  # a fact's place in the page's data: "offers.priceSpecification.price"
 _OF_A_LIST = 5
 
@@ -59,6 +64,15 @@ class Page:
         return not self.text and not self.facts
 
 
+@dataclass(frozen=True)
+class Shared:
+    """What a page states about itself for where its link is shared; ``picture``: the picture's address."""
+
+    title: str = ""
+    line: str = ""
+    picture: str = ""
+
+
 def cut_text(text: str, cut: bool = False) -> tuple[str, bool]:
     """The text up to what Hiro reads of a page, ending at a whole word (never in the middle of an address), and
     whether any of it was left out."""
@@ -72,14 +86,38 @@ def cut_text(text: str, cut: bool = False) -> tuple[str, bool]:
 
 def read(fetched: Fetched) -> Page:
     """The page, from what was fetched. Blocking."""
-    written = UnicodeDammit(fetched.body, known_definite_encodings=[fetched.charset] if fetched.charset else [],
-                            is_html=fetched.kind.endswith(("html", "xml"))).unicode_markup or ""
+    written = _written(fetched)
     if fetched.kind.startswith("text/") and fetched.kind != "text/html":
         text, cut = cut_text(written, fetched.cut)
         return Page(title="", text=text, cut=cut)
     soup = BeautifulSoup(written, "lxml")
     text, cut = cut_text(_main_text(written, fetched.address), fetched.cut)
     return Page(title=_title(soup), text=text, facts=tuple(_facts(soup)), cut=cut)
+
+
+def shared(fetched: Fetched) -> Shared:
+    """What the page states for a shared link: its Open Graph tags, else the same ones named for X. A page that states
+    some of it but no title gives the title it carries. Blocking."""
+    if fetched.kind.startswith("text/") and fetched.kind != "text/html":
+        return Shared()
+    soup = BeautifulSoup(_written(fetched), "lxml")
+    states: dict[str, str] = {}
+    for meta in soup.find_all("meta"):
+        name = str(meta.get("property") or meta.get("name") or "").strip().lower()
+        value = str(meta.get("content") or "").strip()
+        if value and name.startswith(("og:", "twitter:")):
+            states.setdefault(name, value)
+    title, line, picture = (next((states[n] for n in names if n in states), "")
+                            for names in (_TITLE_TAGS, _LINE_TAGS, _PICTURE_TAGS))
+    if not title and (line or picture):
+        title = _title(soup)
+    return Shared(title=one_line(title, TITLE_CHARS), line=one_line(line, LINE_CHARS), picture=picture)
+
+
+def _written(fetched: Fetched) -> str:
+    """The page's text as it was written, by the letters it says it uses."""
+    return UnicodeDammit(fetched.body, known_definite_encodings=[fetched.charset] if fetched.charset else [],
+                         is_html=fetched.kind.endswith(("html", "xml"))).unicode_markup or ""
 
 
 def _main_text(html: str, address: str) -> str:

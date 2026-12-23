@@ -66,7 +66,8 @@ class Kind:
     history and memory show it (the house's notices don't); ``started`` whether it counts as something Hiro started
     (the permission gate's limits count those); ``write_as`` the wording asked of the character ("" = never worded);
     ``ways`` its ways out; ``whatsapp_to`` which number; ``waits`` whether a WhatsApp copy that couldn't go now waits
-    for WhatsApp to be back (else it ends not sent); ``feels`` whether its wording names a feeling beside the words
+    for WhatsApp to be back (else it ends not sent); ``cards`` whether the first link in its words arrives as a card
+    (what Hiro says himself); ``feels`` whether its wording names a feeling beside the words
     while the character's feelings are on (Hiro Row 1 - Body), and ``plain_ending`` the sentence that closes its
     wording when the character answers in plain words."""
 
@@ -82,20 +83,21 @@ class Kind:
     waits: bool = False
     feels: bool = False
     plain_ending: str = ""
+    cards: bool = False
 
 
-REPLY = Kind("reply", "", BY_TURN, in_history=True, ways=(WRITTEN_ON,))
+REPLY = Kind("reply", "", BY_TURN, in_history=True, ways=(WRITTEN_ON,), cards=True)
 NEVER_RAN = Kind("never_ran", "a reply that never ran", BY_HOUSE, in_history=False, ways=(WRITTEN_ON,))
 MISSED_NOTICE = Kind("missed_notice", "the missed-messages notice", BY_HOUSE, in_history=False, ways=(WRITTEN_ON,))
 REMINDER = Kind("reminder", "a reminder", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
                 write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True, feels=True,
-                plain_ending=_STARTED_PLAIN_ENDING)
+                plain_ending=_STARTED_PLAIN_ENDING, cards=True)
 CHECK_IN = Kind("check_in", "a check-in", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
                 write_as=_STARTED_WRITE_AS, use=USE_STARTED, whatsapp_to=TO_CHOSEN, waits=True, feels=True,
-                plain_ending=_STARTED_PLAIN_ENDING)
+                plain_ending=_STARTED_PLAIN_ENDING, cards=True)
 # Mind B: it arrives written, with its stamp
 STARTED = Kind("started", "I started this", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
-               whatsapp_to=TO_CHOSEN, waits=True)
+               whatsapp_to=TO_CHOSEN, waits=True, cards=True)
 PART_STATE = Kind("part_state", "a part's state", BY_HOUSE, in_history=False, ways=(APP, WHATSAPP))
 APP_MESSAGE = Kind("app_message", "sent for {by}", "", in_history=True, ways=(WHATSAPP,), write_as=_APP_WRITE_AS,
                    use=USE_NOTIFY)

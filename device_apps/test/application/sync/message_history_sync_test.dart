@@ -191,7 +191,7 @@ void main() {
     },
   );
 
-  test('syncChannel sends last server timestamp as after cursor', () async {
+  test('syncChannel reads on from a minute before its cursor', () async {
     await insertChannel();
     await db.channelsDao.updateLastHistorySyncedAt(
       'server-42',
@@ -217,7 +217,9 @@ void main() {
 
     await sync.syncChannel(syncedChannel);
 
-    expect(seenParams.single['after'], '2026-05-08T10:00:01Z');
+    // What joined a message just after it was read (a link's card) comes too
+    expect(seenParams.single['after'], '2026-05-08T09:59:01Z');
+    expect(seenParams.single.containsKey('after_id'), isFalse);
   });
 
   test('syncAllServerBackedChannels returns processed channel count', () async {

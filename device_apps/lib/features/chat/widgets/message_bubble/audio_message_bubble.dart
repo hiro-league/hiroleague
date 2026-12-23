@@ -5,11 +5,13 @@ import 'package:just_audio/just_audio.dart';
 import '../../../../application/audio/active_audio_notifier.dart';
 import '../../../../core/ui/theme/app_text_styles.dart';
 import '../../../../core/utils/message_formatters.dart';
-import '../../../../core/utils/text_direction.dart';
 import '../../../../domain/models/message/audio_attachment.dart';
+import '../../../../domain/models/message/link_card.dart';
 import '../../../../domain/models/message/message.dart';
 import '../../../../domain/models/message/message_status.dart';
 import 'delivery_indicator.dart';
+import 'link_card_view.dart';
+import 'linked_text.dart';
 
 /// Unified audio message bubble used for both user voice recordings
 /// (with optional expandable transcript) and bot voiced text replies
@@ -21,12 +23,16 @@ class AudioMessageBubble extends ConsumerStatefulWidget {
     required this.audio,
     this.expandableText,
     this.expandableLabel = '',
+    this.card,
   });
 
   final Message message;
   final AudioAttachment audio;
   final String? expandableText;
   final String expandableLabel;
+
+  /// The card of the voiced words' first link.
+  final LinkCard? card;
 
   @override
   ConsumerState<AudioMessageBubble> createState() =>
@@ -230,6 +236,10 @@ class _AudioMessageBubbleState extends ConsumerState<AudioMessageBubble>
                   onToggle: () =>
                       setState(() => _sectionExpanded = !_sectionExpanded),
                 ),
+              if (widget.card case final card?) ...[
+                const SizedBox(height: 6),
+                LinkCardView(card: card),
+              ],
             ],
           ),
         ),
@@ -441,18 +451,10 @@ class _ExpandableSection extends StatelessWidget {
             padding: const EdgeInsets.only(top: 6),
             // A transcript or a voiced reply in the direction it is written
             // in, starting at its own side of the bubble
-            child: SizedBox(
-              width: double.infinity,
-              child: Text(
-                text,
-                textDirection: textDirectionOf(
-                  text,
-                  fallback: Directionality.of(context),
-                ),
-                textAlign: TextAlign.start,
-                style: AppTextStyles.messageBody
-                    .copyWith(color: contentColor.withValues(alpha: 0.85)),
-              ),
+            child: LinkedText(
+              text,
+              style: AppTextStyles.messageBody
+                  .copyWith(color: contentColor.withValues(alpha: 0.85)),
             ),
           ),
           secondChild: const SizedBox.shrink(),

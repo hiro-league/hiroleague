@@ -24,6 +24,7 @@ VALID_FIXTURES = [
     "valid-message-received-event.json",
     "valid-message-transcribed-event.json",
     "valid-message-voiced-event.json",
+    "valid-message-content-added-event.json",
     "valid-request.json",
     "valid-response-ok.json",
     "valid-response-error.json",

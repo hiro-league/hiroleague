@@ -139,7 +139,7 @@ class Delivery:
                    ("Wording", "Asked of the character" if event.wants_wording else "None: plain words")]
         places = " and ".join(_PLACES.get(p, p) for p in reached)
         if spoken.whatsapp == reply_delivery.WAITING and not waits:
-            waits = "Waits for WhatsApp to be back"
+            waits = "Goes with its link's card" if spoken.waits_for_card else "Waits for WhatsApp to be back"
         log.info(f"⬆️ Delivery: {saying.why.lower() or 'a message'} sent to {spoken.name} — {' and '.join(reached)}",
                  sending_id=event.sending_id, worded=spoken.worded, chars=len(spoken.words), sent_to=reached)
         marked = "" if house else ", marked as started by Hiro"

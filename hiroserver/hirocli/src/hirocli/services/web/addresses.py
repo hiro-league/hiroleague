@@ -53,6 +53,14 @@ def one_form(address: str) -> str | None:
     return f"{scheme}://{where}{quote(parts.path, safe=_PATH) or '/'}{query}"
 
 
+def same_page(one: str, other: str) -> bool:
+    """Whether two addresses (in their one form) are one page written two ways: its scheme, a "www." or a last slash
+    may differ, nothing else."""
+    a, b = urlsplit(one), urlsplit(other)
+    return (a.netloc.removeprefix("www."), a.path.rstrip("/"), a.query) == (
+        b.netloc.removeprefix("www."), b.path.rstrip("/"), b.query)
+
+
 def host_of(address: str) -> str:
     return urlsplit(address).hostname or ""
 

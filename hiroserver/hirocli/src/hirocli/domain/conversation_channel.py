@@ -358,20 +358,10 @@ def clear_channel_messages(workspace_path: Path, channel_id: int) -> int:
         raise ValueError(f"No conversation channel with id {channel_id}.")
 
     ensure_data_db(workspace_path)
-    media_paths_to_unlink: list[str] = []
 
     with opened(str(data_db_path(workspace_path))) as conn:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            """
-            SELECT ma.media_path AS media_path
-            FROM message_attachments ma
-            INNER JOIN messages m ON ma.message_pk = m.id
-            WHERE m.channel_id = ?
-            """,
-            (channel_id,),
-        ).fetchall()
-        media_paths_to_unlink = [str(row["media_path"]) for row in rows]
+        media_paths_to_unlink = _attachment_files(conn, channel_id)
 
         conn.execute(
             """
@@ -411,16 +401,7 @@ def clear_channel_messages(workspace_path: Path, channel_id: int) -> int:
             raise RuntimeError(f"Channel id={channel_id} missing after bulk clear")
         new_epoch = int(lr["last_deleted"])
 
-    for rel_path in media_paths_to_unlink:
-        absolute = media_file_path(workspace_path, rel_path)
-        try:
-            absolute.unlink(missing_ok=True)
-        except OSError:
-            logger.warning(
-                "⚠️ Clear channel messages — media file unlink failed · %s",
-                rel_path,
-                exc_info=True,
-            )
+    _unlink_files(workspace_path, media_paths_to_unlink)
 
     # Reset LangGraph agent memory for this channel so the LLM doesn't keep
     # replaying the just-deleted conversation history on the next turn.
@@ -434,6 +415,33 @@ def clear_channel_messages(workspace_path: Path, channel_id: int) -> int:
     )
     _notify_channel_changed(workspace_path, channel_id, channel.user_id)
     return new_epoch
+
+
+def _attachment_files(conn: sqlite3.Connection, channel_id: int) -> list[str]:
+    """The files of the channel's attachments; one with no file (a link's card with no picture) names none."""
+    rows = conn.execute(
+        """
+        SELECT ma.media_path
+        FROM message_attachments ma
+        INNER JOIN messages m ON ma.message_pk = m.id
+        WHERE m.channel_id = ? AND ma.media_path != ''
+        """,
+        (channel_id,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def _unlink_files(workspace_path: Path, rel_paths: list[str]) -> None:
+    for rel_path in rel_paths:
+        absolute = media_file_path(workspace_path, rel_path)
+        try:
+            absolute.unlink(missing_ok=True)
+        except OSError:
+            logger.warning(
+                "⚠️ Delete channel messages — media file unlink failed · %s",
+                rel_path,
+                exc_info=True,
+            )
 
 
 def delete_channel(workspace_path: Path, channel_id: int) -> None:
@@ -451,6 +459,8 @@ def delete_channel(workspace_path: Path, channel_id: int) -> None:
 
     ensure_data_db(workspace_path)
     with opened(str(data_db_path(workspace_path))) as conn:
+        # A fix: only a clear removed them; a deleted channel's voices, and a link's card's picture, stayed on disk
+        media_paths_to_unlink = _attachment_files(conn, channel_id)
         conn.execute(
             """
             DELETE FROM message_attachments
@@ -471,6 +481,7 @@ def delete_channel(workspace_path: Path, channel_id: int) -> None:
         conn.execute("DELETE FROM memory_extraction_cursors WHERE channel_id = ?", (channel_id,))
         conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
         conn.commit()
+    _unlink_files(workspace_path, media_paths_to_unlink)
     remove_channel_photo_dir(workspace_path, channel_id)
     _notify_channel_changed(workspace_path, channel_id, deleted.user_id)
 

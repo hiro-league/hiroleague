@@ -13,6 +13,9 @@
   import AgentToolStack from '$lib/features/chat-channels/messages/AgentToolStack.svelte';
   import SkillMarks from '$lib/features/chat-channels/messages/SkillMarks.svelte';
   import { byHiro, endings, skillMarks } from '$lib/features/chat-channels/messages/skill-marks';
+  import LinkCard from '$lib/features/chat-channels/messages/LinkCard.svelte';
+  import { linkCard } from '$lib/features/chat-channels/messages/link-card';
+  import { messageParts } from '$lib/features/chat-channels/messages/message-links';
   import FeltLines from '$lib/features/chat-channels/messages/FeltLines.svelte';
   import { feltLines } from '$lib/features/chat-channels/messages/felt-lines';
   import {
@@ -62,6 +65,7 @@
   const marks = $derived(skillMarks(message));
   const skills = $derived(byHiro(marks));
   const ended = $derived(endings(marks));
+  const card = $derived(linkCard(message));
   const audioItem = $derived(historyMessageFirstAudio(message));
   const agentMeta = $derived(resolveAgentMetadata(message, isUser, inboundAgentMetaByReplyId));
   const showAgentMeta = $derived(shouldShowAgentTelemetry(message, agentMeta, isUser, messages));
@@ -83,7 +87,7 @@
 <div class={cn('flex w-full', isUser ? 'justify-end' : 'justify-start')} in:fly={{ y: 8, duration: 160 }}>
   <div
     class={cn(
-      'grid max-w-full gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
+      'grid max-w-full grid-cols-[minmax(0,1fr)] gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
       isUser
         ? 'bg-primary text-primary-foreground'
         : 'border border-border bg-secondary text-secondary-foreground dark:border-border dark:bg-secondary/40 dark:text-foreground dark:ring-1 dark:ring-border/80'
@@ -107,7 +111,12 @@
     {#if textBody}
       <div class="flex min-w-0 items-start gap-2">
         <p class="min-w-0 whitespace-pre-wrap break-words font-sans text-sm">
-          {textBody}
+          {#each messageParts(textBody) as part, i (i)}{#if part.href}<a
+                href={part.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                class={cn('underline underline-offset-2', !isUser && 'text-primary')}>{part.text}</a
+              >{:else}{part.text}{/if}{/each}
         </p>
         {#if !isUser && !audioItem && agentVoiceGeneratingMessageId === message.id}
           <Volume2
@@ -119,6 +128,9 @@
       </div>
     {:else if !audioItem}
       <p class="whitespace-pre-wrap break-words font-sans text-sm opacity-80">No text body</p>
+    {/if}
+    {#if card}
+      <LinkCard {card} />
     {/if}
     {#if audioItem && selectedChannelId}
       <ChatMessageAttachmentAudio

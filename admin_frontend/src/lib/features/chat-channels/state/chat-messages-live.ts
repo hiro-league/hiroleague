@@ -1,5 +1,5 @@
 import type { ChatHistoryMessage } from '$lib/api/chat-channels';
-import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
+import { AWAITING_CARD_K, BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
 
 /**
  * Pure decision helpers for the live-message engine — backoff intervals, agent
@@ -35,6 +35,15 @@ export function messageHasAudio(message: ChatHistoryMessage): boolean {
 
 export function messageHasText(message: ChatHistoryMessage): boolean {
   return message.content.some((item) => item.content_type === 'text' && item.body.trim() !== '');
+}
+
+/** The messages whose link's card is still being made (the core says until when it may come), the newest first. */
+export function awaitingCardPks(messages: ChatHistoryMessage[], now: number): number[] {
+  return messages
+    .filter((m) => m.message_pk > 0 && Date.parse(String(m.metadata?.link_card_until ?? '')) > now)
+    .map((m) => m.message_pk)
+    .reverse()
+    .slice(0, AWAITING_CARD_K);
 }
 
 /** The message a reply of Hiro's answers, as the core names it on the reply's row; null for anything else (a person's

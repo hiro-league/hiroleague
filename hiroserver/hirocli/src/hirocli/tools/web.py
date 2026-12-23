@@ -2,8 +2,8 @@
 question can need them, so they are in every reply while the owner has Hiro's tools on; a wake has neither.
 
 They answer in plain text, inside marks that say the words are the web's (``services/web/marks.py``). Beside the
-answer, the record keeps the addresses shown, so one can be opened another day, and what a later turn sees of the
-call: the words searched, or the page's title and address, never what was found.
+answer, the record keeps the addresses shown, so one can be opened another day, what a search said of each page, for a
+link's card, and what a later turn sees of the call: the words searched, or the page's title and address, never what was found.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from hiro_commons.log import Logger
 from ..services.web import marks, pages, shown
 from ..services.web import search as searching
 from ..services.web.addresses import one_form, written_in
-from ..services.web.page import Page
+from ..services.web.page import LINE_CHARS, Page
 from .base import Tool, ToolAnswer, ToolParam
 from .rights import ToolRight
 from .rights import current as acting_now
@@ -72,10 +72,11 @@ class WebSearchTool(Tool):
             return nothing
         text = "\n\n".join("\n".join(line for line in (f.title, f.address, f.lines) if line) for f in found)
         addresses = {f.address for f in found} | written_in(text)
+        said = {f.address: shown.Found(f.title, marks.one_line(f.lines, LINE_CHARS)) for f in found if f.title}
         if turn is not None:
-            turn.show(addresses, public=True)
+            turn.show(addresses, public=True, found=said)
         return ToolAnswer(f"<{marks.RESULTS}>\n{text}\n</{marks.RESULTS}>", later=asked,
-                          kept=shown.record(addresses, public=True))
+                          kept=shown.record(addresses, public=True, found=said))
 
 
 class WebOpenTool(Tool):

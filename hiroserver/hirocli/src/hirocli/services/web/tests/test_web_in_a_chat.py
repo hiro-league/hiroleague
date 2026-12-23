@@ -346,6 +346,7 @@ def test_the_record_on_the_persons_message_keeps_every_address_shown(chat: Chat,
     [row, _reply] = asyncio.run(list_messages(chat.path, chat.conversation))
     searched, opened = row["metadata"]["agent"]["tools"]
     assert searched["kept"] == {"addresses": ["http://c.example/more", "https://a.example/peak",
-                                              "https://c.example/more"]}
+                                              "https://c.example/more"],
+                                "found": {"https://a.example/peak": ["Peaks", "See c.example/more"]}}
     assert opened["kept"] == {"addresses": ["https://a.example/mine", "https://b.example/linked"],
                               "only_the_persons": True}
