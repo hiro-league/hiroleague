@@ -3,9 +3,13 @@ Hiro. Only Hiro uses them, by its own judgment: code never picks a skill, nor le
 
 - ``skill_read``, in a reply and a wake: every turn lists Hiro's skills; this reads one skill's text in full, when
   Hiro picks it. In a reply the skill is then in use until Hiro leaves it or the conversation goes quiet, and its text
-  stays in the history at the message where it was read. In a wake it is read for the message Hiro may write.
+  stays in the history at the message where it was read. What Hiro knows about the person for it comes with its text,
+  since that reply's context was built before it. In a wake it is read for the message Hiro may write, and every fact is
+  shown already.
 - ``skill_leave``, in a reply: a skill in use is over for now, with why and where it stopped, which its status keeps
   for coming back to it.
+
+What Hiro knows for a skill it isn't using is read with ``look_up`` (``tools/look_up.py``).
 
 They answer in plain text (the model reads their answer as it is), write nothing and make no AI call: they change the
 running turn's set (``services/skills/loaded.py``), which the reply's end writes down (``runtime/agent_manager.py``).
@@ -14,15 +18,18 @@ Nothing already sent to the model changes inside a reply: a leave shows from the
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from hiro_commons.log import Logger
 
 from ..domain.skill_uses import Leave
-from ..services.skills.loaded import LEAVE_TOOL_NAME, SKILL_PARAM, TOOL_NAME
+from ..services.skills.loaded import LEAVE_TOOL_NAME, SKILL_PARAM, TOOL_NAME, TurnLoads
+from ..services.skills.registry import Skill
 from .base import Tool, ToolParam
 from .rights import ToolRight
+from .rights import current as acting_now
 
 log = Logger.get("SKILLS")
 
@@ -57,7 +64,8 @@ class SkillReadTool(Tool):
         from ..services.skills import loaded, registry
 
         wanted = (skill or "").strip()
-        skills = _skills(workspace_path if workspace_path is not None else _resolve(workspace))
+        path = workspace_path if workspace_path is not None else _resolve(workspace)
+        skills = _skills(path)
         found = registry.find(skills, wanted)
         if found is None:
             log.info(f"Skills: Hiro asked for {wanted!r}, which is no skill", known=len(skills))
@@ -71,9 +79,11 @@ class SkillReadTool(Tool):
                     "where it was read.")
         if turn is not None:
             turn.add(found.id)
+        known = _known_for(path, found, turn)
         log.info(f"Skills: Hiro read {found.name}", skill=found.id)
         stays = _STAYS_IN_A_WAKE if turn is not None and turn.wake else _STAYS
-        return f"Skill: {found.name}. It stays with you {stays}.\n\n{found.text}"
+        return "\n\n".join(part for part in (f"Skill: {found.name}. It stays with you {stays}.", found.text, known)
+                           if part)
 
 
 class WakeSkillReadTool(SkillReadTool):
@@ -120,6 +130,21 @@ class SkillLeaveTool(Tool):
         log.info(f"Skills: Hiro left {found.name}", skill=found.id, why=why)
         return (f"{found.name} is left. Its text leaves the conversation from your next message, and where it stopped "
                 "is kept in its status.")
+
+
+def _known_for(workspace_path: Path, skill: Skill, turn: TurnLoads | None) -> str:
+    """What Hiro knows about the turn's person for a skill a reply just took up, as the replies after it show it (""
+    outside a reply, and with nothing known)."""
+    from ..domain import person_memory
+    from ..runtime.agent_graph.wake_prompt import about_section
+    from ..services.skills import facts
+
+    acting = acting_now()
+    if turn is None or turn.wake or acting is None or not acting.user_id or not turn.character_id:
+        return ""
+    known = facts.headings(person_memory.about(workspace_path, acting.user_id, turn.character_id), [skill],
+                           most=facts.IN_A_REPLY)
+    return about_section(acting.name, known, datetime.now().astimezone().date(), looks_up=turn.looks_up) or ""
 
 
 def _skills(workspace_path: Path) -> list:

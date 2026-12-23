@@ -22,7 +22,8 @@ from datetime import date, datetime
 
 from hiro_commons.timestamps import dated_datetime
 
-from ...domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, Voice, spoken_days
+from ...domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Item, Voice, spoken_days
+from ...services.skills.facts import Heading
 from .context_assembly import (
     KIND_WORDS,
     THE_PERSON,
@@ -47,6 +48,8 @@ _ABOUT = (
     "without listing it back."
 )
 _ABOUT_HEAD = "| Fact | {name} spoke of it | You spoke of it |\n|---|---|---|"
+# Under a heading that holds more than is shown (the approved text says where it goes, and gives no words for it)
+_MORE = "{more} more under this heading {are} shown{read}."
 _RECENT = (
     "## Recent events\n\n"
     "What {name} has going on these days: things that fade once they are over (an exam, a trip, a worry). The last "
@@ -141,16 +144,25 @@ def _days(thing: Fact | Item, voice: Voice, today: date) -> str:
     return spoken_days(thing, voice, today) or _NOT_YET
 
 
-def about_section(name: str, groups: Sequence[Group], today: date) -> str | None:
-    """What Hiro knows about the person, one table per group with who spoke of each fact; None while nothing is
-    known. Pure."""
+def _more(more: int, looks_up: bool) -> str:
+    """How many more facts a heading holds than it shows; "" when it shows them all."""
+    if not more:
+        return ""
+    read = f", and `look_up` reads {'it' if more == 1 else 'them'}" if looks_up else ""
+    return _MORE.format(more=more, are="isn't" if more == 1 else "aren't", read=read)
+
+
+def about_section(name: str, headings: Sequence[Heading], today: date, *, looks_up: bool = False) -> str | None:
+    """What Hiro knows about the person, one table per heading with who spoke of each fact, and how many more a long
+    heading holds (``looks_up``: the turn has the tool that reads them); None with nothing to show. Pure."""
     name = name or THE_PERSON
     parts = [_ABOUT.format(name=name)]
-    for group in groups:
-        if group.facts:
-            rows = [f"| {cell(f.fact)} | {_days(f, PERSON, today)} | {_days(f, CHARACTER, today)} |"
-                    for f in group.facts]
-            parts.append(f"### {cell(group.name)}\n\n" + "\n".join([_ABOUT_HEAD.format(name=name), *rows]))
+    for heading in headings:
+        rows = [f"| {cell(f.fact)} | {_days(f, PERSON, today)} | {_days(f, CHARACTER, today)} |"
+                for f in heading.facts]
+        under = ["\n".join([_ABOUT_HEAD.format(name=name), *rows]) if rows else "", _more(heading.more, looks_up)]
+        if any(under):
+            parts.append("\n\n".join([f"### {cell(heading.name)}", *(part for part in under if part)]))
     return "\n\n".join(parts) if len(parts) > 1 else None
 
 

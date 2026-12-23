@@ -775,7 +775,7 @@ def test_hiros_tools_are_the_same_in_every_turn(house: Path) -> None:
     on, off = tools_offered(registry_, owner, tools_enabled=True), tools_offered(registry_, owner, tools_enabled=False)
     # Only the owner's agent tools change them (the web is there with them on), never the turn or its conversation
     assert [name for name in on if name not in ("web_open", "web_search")] == off and {"web_open", "web_search"} <= {*on}
-    assert on[:2] == ["skill_read", "skill_leave"] and on[2:] == sorted(on[2:])
+    assert on[:3] == ["skill_read", "skill_leave", "look_up"] and on[3:] == sorted(on[3:])
     # the model is bound to the same tools, in the same order, whatever the conversation has loaded
     nodes = _nodes(house)
     assert nodes.bound_for(on) is nodes.bound_for(list(reversed(on)))

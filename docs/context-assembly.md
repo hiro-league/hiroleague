@@ -149,7 +149,8 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ```
 ## Objective                          ← chat.instructions pref (author-controlled markdown),
 ## Replying                             with {name} filled with the turn's person, the clock's line
-                                        ("Now (the house's time): …") first under "## Replying" and, while
+                                        ("Now (the house's time): …", then how much of this conversation
+                                        isn't shown, which `look_up` reads) first under "## Replying" and, while
                                         the conversation has a skill loaded, the rule naming the skill in
                                         use last there (a text with no such heading gets both at its end)
 ## Manners                            ← chat.manners pref, in the place the instructions hold for it
@@ -186,7 +187,10 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 
 {the citation line, when knowledge was found}
 
-## About {name}                       ← the wake prompt's section: one table per group
+## About {name}                       ← the wake prompt's section: one table per heading. A reply shows the
+                                        facts of the skills in use in the chat, up to a set size for each,
+                                        then how many more a heading holds; `look_up` reads any other. A
+                                        wake shows every skill's. Never those of a skill off or gone
 
 ## Recent events                      ← the wake prompt's section (a Note column says when an event
                                         weighs heavily, and when one that was coming has

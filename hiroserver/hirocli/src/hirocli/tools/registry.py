@@ -29,8 +29,8 @@ if TYPE_CHECKING:
     from ..runtime.communication_manager import CommunicationManager
 
 
-# Hiro's tools a turn offers before the others: taking a skill up, then leaving it
-_FIRST = ("skill_read", "skill_leave")
+# Hiro's tools a turn offers before the others: taking a skill up, leaving it, then reading what isn't in front of it
+_FIRST = ("skill_read", "skill_leave", "look_up")
 
 
 @dataclass(frozen=True)
@@ -198,7 +198,7 @@ class ToolRegistry:
         return [t for t in items if surface in type(t).surfaces]
 
     def hiro_tools(self) -> list[Tool]:
-        """Hiro's tools, the ones available to Hiro, when tools are on or always: the skills' own two first, as every
+        """Hiro's tools, the ones available to Hiro, when tools are on or always: the skills' three first, as every
         turn offers them, then the others in name order. The order a turn offers its tools in, the same every time."""
         mine = [t for t in self.tool_instances() if type(t).available_to_hiro != "never"]
         return sorted(mine, key=lambda t: _FIRST.index(t.name) if t.name in _FIRST else len(_FIRST))

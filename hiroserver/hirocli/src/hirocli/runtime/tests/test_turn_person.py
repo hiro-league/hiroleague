@@ -1,8 +1,8 @@
 """What a turn is shown of its person (Hiro Row 1 - Mind B, phase 3, "What Hiro sees").
 
-- Every turn of a person's shows what Hiro knows about them (About you) and their recent events (the live
-  short-term items and those whose outcome isn't known), kept for that person and that character, as the tables a
-  wake's prompt reads.
+- A turn whose conversation has a skill in use shows what Hiro knows about the person for it (the harness plan, phase
+  3: ``test_facts_when_needed.py``), and every turn their recent events (the live short-term items and those whose
+  outcome isn't known), kept for that person and that character, as the tables a wake's prompt reads.
 - A closed or expired item is never shown.
 - A person's memories are shown only in that person's turns.
 - The clock's line says how long ago the person last wrote; it is the first line under "## Replying".
@@ -25,13 +25,13 @@ from hiro_commons.timestamps import utc_iso
 from hiro_memory.testing import ScriptedChatModel, ai_text
 from langchain_core.messages import HumanMessage
 
-from hirocli.domain import person_memory
+from hirocli.domain import person_memory, skill_uses
 from hirocli.domain.conversation_channel import person_conversation
 from hirocli.domain.data_store import chat_user_id, data_db_path
 from hirocli.domain.message_store import patch_message_metadata, persist_inbound
 from hirocli.domain.people import add_person
 from hirocli.domain.person_memory import Edits, Fact, FactEdit, Item, ItemEdit
-from hirocli.runtime.agent_graph import ChatAgentGraph
+from hirocli.runtime.agent_graph import ChatAgentGraph, chat_history
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
 from hirocli.runtime.agent_graph.context_assembly import (
     fact_line,
@@ -103,6 +103,18 @@ def _shown(house: Path, user_id: int, conversation_id: int, current: str = "m-no
     return str(message.content)
 
 
+def _a_skill(house: Path, skill: str = "about_you", name: str = "About you") -> None:
+    (registry.house_dir(house) / skill).mkdir(parents=True)
+    (registry.house_dir(house) / skill / registry.SKILL_FILE).write_text(
+        f"name: {name}\nwhen: always\n\nText.", encoding="utf-8")
+
+
+def _using(house: Path, conversation_id: int, *skills: str) -> None:
+    """The person wrote five minutes ago, and Hiro's reply took ``skills`` up."""
+    _says(house, conversation_id, "m-using", NOW - timedelta(minutes=5))
+    assert skill_uses.write_reply(house, character_id="hiro", message_id="m-using", read=skills, left={})
+
+
 def _michel_known(house: Path) -> tuple[int, int]:
     user_id, conversation_id = _person(house, "Michel")
     _knows(house, user_id, facts=[("Work", "Builds his own software projects"), ("Family", "Married to Sara"),
@@ -116,8 +128,10 @@ def _michel_known(house: Path) -> tuple[int, int]:
 # -- what every turn of the person's shows ----------------------------------------------------------------------------
 
 
-def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(house: Path) -> None:
+def test_a_turn_with_the_skill_in_use_shows_what_hiro_knows_and_the_persons_recent_events(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id)
     head = "| Fact | Michel spoke of it | You spoke of it |\n|---|---|---|\n"
     spoken = "1 day (Dec 6) | not yet |"
@@ -134,16 +148,16 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
     assert shown.count("Now (the house's time)") == 1
 
 
-def test_a_turn_shows_every_skills_facts_and_each_skills_status_counts_its_own(house: Path) -> None:
-    for skill, name in (("about_you", "About you"), ("media", "Media")):
-        (registry.house_dir(house) / skill).mkdir(parents=True)
-        (registry.house_dir(house) / skill / registry.SKILL_FILE).write_text(
-            f"name: {name}\nwhen: always\n\nText.", encoding="utf-8")
+def test_a_turn_shows_the_facts_of_the_skill_in_use_and_each_skills_status_counts_its_own(house: Path) -> None:
+    _a_skill(house)
+    _a_skill(house, "media", "Media")
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "media")
     person_memory.apply(house, user_id, "hiro", Edits(facts=[FactEdit(skill="", group="Films", fact="Loved Severance")]),
                         fact_skill=lambda _named, _else: "media", day=TODAY, today=TODAY, size=30, most_new=10)
     shown = _shown(house, user_id, conversation_id)
-    assert "| Married to Sara |" in shown and "### Films" in shown and "| Loved Severance |" in shown
+    assert "### Films" in shown and "| Loved Severance |" in shown
+    assert "Married to Sara" not in shown and "### Family" not in shown  # About you isn't in use
     rows = {line.split(" | ")[0].removeprefix("| "): line for line in shown.splitlines() if line.startswith("| ")}
     assert "You know 3 things about them (Work, Family)." in rows["About you"]
     assert "You know 1 thing about them (Films)." in rows["Media"]
@@ -154,7 +168,9 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     phase 15: Michel's order and words)."""
     (registry.house_dir(house) / "wind_down").mkdir(parents=True)
     (registry.house_dir(house) / "wind_down" / registry.SKILL_FILE).write_text(WIND_DOWN, encoding="utf-8")
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id)
     marks = ["## Objective", "## Replying", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
              "- **Michel leads:**", "## Manners", "## Using what you are given", "## Last User Message",
@@ -162,10 +178,9 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
              "## Skills"]
     places = [shown.index(mark) for mark in marks]
     assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
-    # no skill is loaded in this conversation: "Michel leads" is the section's one rule
-    assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
-            "- **Michel leads:** when Michel asks something or chooses what to talk about, that is what matters to "
-            "Michel now: reply to it.\n\n## Manners\n\n") in shown
+    assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM. You last talked 5 minutes "
+            "ago.\n\n- **Michel leads:** when Michel asks something or chooses what to talk about, that is what "
+            "matters to Michel now: reply to it.\n- **A skill in use carries on:** About you is in use") in shown
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
@@ -189,7 +204,7 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
             "`skill_read` before you use it: it stays with you until you leave it with `skill_leave`. A skill you left "
             "says in its status where it stopped.\n\n"
-            "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| Evening wind-down |") in shown
+            "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| About you |") in shown
 
 
 def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_outcome_isnt_known(house: Path) -> None:
@@ -214,8 +229,11 @@ def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_o
 
 
 def test_a_persons_memories_are_shown_only_in_their_own_turns_with_their_own_character(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     kid_user, kid_conversation = _person(house, "Joe", role="kid")
+    assert "Sara" in _shown(house, user_id, conversation_id)
     for theirs in (_shown(house, kid_user, kid_conversation, name="Joe"),
                    _shown(house, user_id, conversation_id, character="mira")):  # another character's memories
         assert "## About" not in theirs and "## Recent events" not in theirs
@@ -241,7 +259,9 @@ def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
 
 
 def test_a_turn_with_no_name_for_its_person_still_shows_their_memories(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id, name="")
     assert "## About the person\n\nWhat you know about the person," in shown
     assert "What the person has going on these days" in shown and "You are the person's companion" in shown
@@ -377,8 +397,12 @@ class _Heard(ScriptedChatModel):
 
 
 @pytest.mark.asyncio
-async def test_in_a_whole_turn_the_model_reads_the_persons_memories_and_the_history_stays_clean(house: Path) -> None:
+async def test_in_a_whole_turn_the_model_reads_the_persons_memories_and_the_history_stays_clean(
+        house: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chat_history, "utc_now", lambda: NOW)  # the clock the conversation in use is told by
+    _a_skill(house)
     user_id, conversation_id = await asyncio.to_thread(_michel_known, house)
+    await asyncio.to_thread(_using, house, conversation_id, "about_you")
     model = _Heard(responses=[ai_text("How are you feeling about Tuesday's results?")], heard=[])
     services = make_agent_services(house, preferences=WorkspacePreferencesRuntime(house), memory=FakeMemory())
     compiled = ChatAgentGraph(services).build(ChatGraphConfig(model=model, tools=[], model_id="fake:model",

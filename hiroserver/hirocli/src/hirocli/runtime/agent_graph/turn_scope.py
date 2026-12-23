@@ -8,7 +8,8 @@ One place sets it up and takes it down, so the two ways into a turn can't drift 
 - **the clock its model calls share** (``backups.clock``): the turn's time limit, which every try takes its share of;
 - **the web addresses its chat holds** (``shown.begin``): what its web tools may open;
 - **the skills of its conversation** (``loaded.begin``): those in use before the turn, then what the turn reads and
-  leaves (``skills``), which a reply's end writes in the skills' record. A wake's (``wake``) are never written.
+  leaves (``skills``), which a reply's end writes in the skills' record. A wake's (``wake``) are never written. The
+  same set holds what a look up reads by: the turn's character, and the messages its history left out.
 
 ``begin`` and ``end`` bracket the turn; ``close_run`` writes the run's row and lets its ledger place go.
 """
@@ -46,7 +47,7 @@ class TurnScope:
         self._acting = acting
         self._deadline = deadline
         # The skills in use in the turn's conversation, and those the turn reads and leaves
-        self.skills = loaded.TurnLoads(wake=wake)
+        self.skills = loaded.TurnLoads(wake=wake, character_id=character_id)
         self._web = shown.TurnWeb(acting.workspace_path, chat_channel_id)
         self._tokens: tuple[Token[Any] | None, Token[str], Any, Token[Any], Token[Any], Token[Any]] | None = None
 
