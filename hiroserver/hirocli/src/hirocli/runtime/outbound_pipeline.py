@@ -49,7 +49,7 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
 from ..domain import link_cards, reply_delivery
-from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
+from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, wire_chat_channel_id
 from ..domain.reply_delivery import DeliveryRow
 from ..domain.expression import EXPRESSION_KEY
 from ..domain.said import SAID_KEY
@@ -590,7 +590,8 @@ def _app_frame(sending_id: str, conversation_id: int, words: str, said: Mapping[
                expression: Mapping[str, Any] | None = None) -> UnifiedMessage:
     """A message for the device app's chat: a frame for the conversation's person (the line finds their devices),
     with the feeling it carries when it has one (Hiro Row 1 - Body)."""
-    metadata: dict[str, Any] = {CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id), SAID_KEY: dict(said)}
+    metadata: dict[str, Any] = {CHAT_CHANNEL_ID_METADATA_KEY: wire_chat_channel_id(conversation_id),
+                                SAID_KEY: dict(said)}
     if expression:
         metadata[EXPRESSION_KEY] = dict(expression)
     return UnifiedMessage(

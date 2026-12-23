@@ -147,6 +147,12 @@ def _get_default_channel(
         return _row_to_channel(row) if row else None
 
 
+def wire_chat_channel_id(channel_id: int) -> str:
+    """The conversation as a message on the wire names it (``server-<id>``): the device app files a message under the
+    exact string, so a bare number put it in a chat the app doesn't have, and it never showed."""
+    return f"{CHAT_CHANNEL_LOCAL_ID_PREFIX}{channel_id}"
+
+
 def parse_chat_channel_id(value: Any) -> int:
     """Parse wire ``routing.metadata.chat_channel_id`` into a server DB id."""
     if isinstance(value, bool):

@@ -157,6 +157,7 @@ async def test_the_phone_has_the_words_at_once_and_is_told_the_card_that_history
     assert (told["event"]["type"], told["event"]["ref_id"], told["event"]["data"]) == (
         "message.content_added", "r-1", piece)
     assert told["routing"]["recipient_id"] == "phone-1"
+    assert told["routing"]["metadata"]["chat_channel_id"] == f"server-{house.conversation}"
     assert house.site.asked == 1
 
 

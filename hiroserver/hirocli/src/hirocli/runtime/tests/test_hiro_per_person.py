@@ -16,7 +16,7 @@ from hiro_memory.graph.group_scope import memory_group_id
 
 from hirocli.domain import pairing, people
 from hirocli.domain.access import set_rights
-from hirocli.domain.conversation_channel import _get_channel_by_id, _list_channels
+from hirocli.domain.conversation_channel import _get_channel_by_id, _list_channels, parse_chat_channel_id
 from hirocli.domain.data_store import chat_user_id, data_db_path, get_default_user_id, person_of_chat_user
 from hirocli.domain.db import _give_devices_to_owner, db_path, ensure_db
 from hirocli.domain.memory import speaker_name
@@ -151,7 +151,7 @@ def test_a_second_person_talks_in_a_conversation_of_their_own(family: SimpleName
     assert len(out.ran) == 1
     meta = out.ran[0].routing.metadata
     assert meta[PERSON_ID_METADATA_KEY] == family.mona.person_id
-    channel = _get_channel_by_id(family.path, int(meta["chat_channel_id"]))
+    channel = _get_channel_by_id(family.path, parse_chat_channel_id(meta["chat_channel_id"]))
     assert channel is not None
     assert channel.user_id == chat_user_id(family.path, family.mona.person_id, owner=False)
     assert channel.user_id != get_default_user_id(family.path)
@@ -160,7 +160,7 @@ def test_a_second_person_talks_in_a_conversation_of_their_own(family: SimpleName
 def test_the_owner_on_whatsapp_lands_in_their_general_as_before(family: SimpleNamespace) -> None:
     general = _list_channels(family.path)[0]
     out = _receive(family.path, _whatsapp(family.misho.whatsapp))
-    assert int(out.ran[0].routing.metadata["chat_channel_id"]) == general.id
+    assert out.ran[0].routing.metadata["chat_channel_id"] == f"server-{general.id}"
 
 
 def test_a_strangers_message_leaves_nothing(family: SimpleNamespace) -> None:

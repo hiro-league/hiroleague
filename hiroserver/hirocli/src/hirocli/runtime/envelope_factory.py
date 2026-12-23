@@ -46,7 +46,7 @@ from hiro_channel_sdk.models import (
 )
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 
-from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
+from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, wire_chat_channel_id
 
 
 _SERVER_SENDER_ID = "server"
@@ -166,7 +166,7 @@ class EnvelopeFactory:
                 direction="outbound",
                 sender_id=_SERVER_SENDER_ID,
                 metadata={
-                    CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id),
+                    CHAT_CHANNEL_ID_METADATA_KEY: wire_chat_channel_id(conversation_id),
                     METADATA_LOG_TRAFFIC_CLASS: TRAFFIC_CLASS_OUTBOUND_LIFECYCLE,
                     METADATA_LOG_TRAFFIC_SUBCLASS: EVENT_TYPE_MESSAGE_CONTENT_ADDED,
                 },
