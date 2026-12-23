@@ -49,7 +49,7 @@
   <div>
     <Field label="Wake frequency" help={every.hint}>
       <div class="flex flex-wrap items-center gap-3" data-pref-anchor="initiation.wake_every_min">
-        <Segmented label="Wake frequency" size="sm" options={FREQUENCIES} value={picked} onchange={pick} />
+        <Segmented label="Wake frequency" size="sm" class="max-md:flex-wrap" options={FREQUENCIES} value={picked} onchange={pick} />
         {#if picked === CUSTOM}
           <div class="flex items-center gap-1.5 text-sm">
             <span>Every</span>

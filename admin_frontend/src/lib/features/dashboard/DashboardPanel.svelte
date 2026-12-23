@@ -32,7 +32,7 @@
   <section class="grid gap-4 md:grid-cols-3">
     {#if ctrl.showProviders}
     <StatTile
-      href={`${base}/catalog/?tab=active-providers`}
+      href={`${base}/catalog/?tab=providers`}
       title="Active Providers"
       subtitle="Configured AI access"
       icon={KeyRound}

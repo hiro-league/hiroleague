@@ -20,7 +20,7 @@
 </script>
 
 <svelte:head>
-  <title>Dashboard - Hiro Admin</title>
+  <title>Dashboard - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W}>

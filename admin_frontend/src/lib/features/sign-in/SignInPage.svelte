@@ -47,7 +47,7 @@
   <div class="grid w-full max-w-sm gap-6 rounded-xl border bg-card p-8 shadow-sm">
     <div class="grid justify-items-center gap-2 text-center">
       <img src={`${base}/images/logo-only2.png`} alt="" class="size-12 object-contain" aria-hidden="true" />
-      <h1 class="accent-text-gradient font-sans text-2xl font-semibold">HiroLeague</h1>
+      <h1 class="accent-text-gradient font-sans text-2xl font-semibold">Hiro Core</h1>
       {#if appName}
         <p class="flex items-center gap-1.5 text-sm text-muted-foreground">
           <House size={14} /> Sign in to open <strong class="text-foreground">{appName}</strong>

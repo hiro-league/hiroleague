@@ -56,7 +56,7 @@
 </script>
 
 <svelte:head>
-  <title>Memories - Hiro Admin</title>
+  <title>Memories - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W_WIDE}>
@@ -99,11 +99,15 @@
   <!-- The table stays mounted while the Graph tab shows, so going back keeps its rows (it owns its controller). -->
   <MemoriesPanel source={adminMemorySource} hidden={tabPrefs.activeTab !== 'memories'} />
   {#if tabPrefs.activeTab === 'graph'}
-    <GraphPanel
-      {graph}
-      overlayOpen={chatOverlay.open}
-      emptyMessage="No graph yet — build it from the Add tab (enable “build entity graph”)."
-    />
+    <!-- On a phone the graph's bar (its filters, then what it shows and the search) wraps: on one line it ran past the
+         screen. The bar is the kit's; the rule stays here. -->
+    <div class="contents max-md:[&>div>div:first-child]:flex-wrap max-md:[&>div>div:first-child>div]:w-full max-md:[&>div>div:first-child>div]:flex-none max-md:[&>div>div:first-child>div]:flex-wrap">
+      <GraphPanel
+        {graph}
+        overlayOpen={chatOverlay.open}
+        emptyMessage="No graph yet — build it from the Add tab (enable “build entity graph”)."
+      />
+    </div>
   {:else if tabPrefs.activeTab === 'about'}
     <AboutYouTab c={knows} />
   {:else if tabPrefs.activeTab === 'short-term'}

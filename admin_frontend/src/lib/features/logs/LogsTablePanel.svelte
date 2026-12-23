@@ -90,8 +90,9 @@
 </script>
 
 <!-- Document-scroll layout: no overflow ancestor here so the table head can use
-     page-level sticky (pinned beneath the sticky header + filter toolbar). -->
-<div class="min-w-0 rounded-md border bg-card/70">
+     page-level sticky (pinned beneath the sticky header + filter toolbar). On a phone
+     the table scrolls sideways in its own box instead, so its head goes with it. -->
+<div class="min-w-0 rounded-md border bg-card/70 max-md:overflow-x-auto">
   {#if ctrl.loading}
     <div class="grid min-h-80 place-items-center">
       <Loading label="Loading logs…" />
@@ -114,7 +115,7 @@
         )}
       >
         <Table.Header
-          class="sticky z-10 border-b border-border/60 bg-muted/85 text-left text-foreground shadow-sm"
+          class="sticky z-10 max-md:static border-b border-border/60 bg-muted/85 text-left text-foreground shadow-sm"
           style="top: {stickyHeadTop}"
         >
           {#each table.getHeaderGroups() as headerGroup (headerGroup.id)}

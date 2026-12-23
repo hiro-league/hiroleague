@@ -13,7 +13,7 @@
   let { class: className = 'mb-3' }: Props = $props();
 
   const message =
-    'Live updates are disconnected — the browser may be out of connections. Close some other Hiro Admin browser tabs and they\'ll resume automatically.';
+    'Live updates are disconnected — the browser may be out of connections. Close some other Hiro Core browser tabs and they\'ll resume automatically.';
 </script>
 
 {#if knowledgeEventStream.degraded}

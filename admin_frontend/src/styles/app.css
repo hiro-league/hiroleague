@@ -42,6 +42,30 @@
   }
 }
 
+/* Phones: the page fits the screen (its column: ADMIN_PAGE_MAX_W), and what is wider scrolls in its own box.
+   - A strip of tabs that doesn't fit starts at its first tab: centred, its first tabs were cut off and out of reach.
+   - A card's title keeps room beside its buttons, which wrap.
+   - A table whose head sticks to the page (the kit's TableShell) can't scroll sideways in its own box, so it
+     made the page wide, or its card cut it off. There it scrolls in its box, and its head goes with it. */
+@media (max-width: 767px) {
+  [data-slot="tabs-list"] {
+    justify-content: safe center;
+  }
+  [data-slot="card-header"]:has(> [data-slot="card-action"]) {
+    grid-template-columns: minmax(7.5rem, 1fr) auto;
+  }
+  /* a card laid out as a grid holds its content to its own width, or the card cuts off a wide table inside it */
+  [data-slot="card"].grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-sticky-scope="page"] {
+    overflow-x: auto;
+  }
+  [data-sticky-scope="page"] :is(thead th, .table-grid-head) {
+    position: static !important; /* the shell's own rule says sticky, more specifically */
+  }
+}
+
 @layer base {
   /* Thin, arrow-less scrollbars app-wide (admin UI style). */
   * {

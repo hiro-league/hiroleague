@@ -39,7 +39,7 @@
   const statusLabel = $derived(liveStatus.payload?.workspace_status_label ?? 'Workspace status unavailable');
   const liveDegraded = $derived(liveStatus.degraded || knowledgeEventStream.degraded);
   const dotLabel = $derived(
-    liveDegraded ? 'Live updates disconnected — close extra Hiro Admin tabs or wait for reconnect.' : statusLabel
+    liveDegraded ? 'Live updates disconnected — close extra Hiro Core tabs or wait for reconnect.' : statusLabel
   );
   const DOT: Record<WorkspaceStatusState, DotTone> = {
     connected: 'ok',

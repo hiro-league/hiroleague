@@ -18,7 +18,7 @@
 </script>
 
 <svelte:head>
-  <title>Image Lab - Hiro Admin</title>
+  <title>Image Lab - Hiro Core</title>
 </svelte:head>
 
 <section class={ADMIN_PAGE_MAX_W}>

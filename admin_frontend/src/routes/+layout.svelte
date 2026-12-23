@@ -59,7 +59,7 @@
 </script>
 
 <svelte:head>
-  <title>Hiro Admin</title>
+  <title>Hiro Core</title>
 </svelte:head>
 
 {#if activePath === 'sign-in' && who.state === 'ok'}

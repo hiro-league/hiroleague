@@ -37,6 +37,7 @@
       variant="outline"
       size="sm"
       spacing={1}
+      class="max-md:flex-wrap"
       aria-label={label}
       bind:value={() => (on.length ? on : [ALL]), (next: string[]) => set(picked(on, next))}
     >
