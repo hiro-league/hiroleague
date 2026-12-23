@@ -38,6 +38,7 @@ from hirocli.runtime.ai_for_extensions import AI_REQUEST_HANDLERS
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.request_handler import CALLER_DEVICE, CALLER_EXTENSION, RequestHandler
+from hirocli.runtime.tests.links import links_of
 from hirocli.services.ai_ask import providers as providers_mod
 from hirocli.services.ai_ask import runner as runner_mod
 from hirocli.services.ai_ask import use_rows
@@ -89,6 +90,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler,
         workspace_path=workspace,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port),
+        channel_links=links_of(workspace),
         stop_event=asyncio.Event(),
         running_work=RunningWork(),
         preferences=WorkspacePreferencesRuntime(workspace, initial=prefs),

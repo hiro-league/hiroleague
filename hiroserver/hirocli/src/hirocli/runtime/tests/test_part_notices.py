@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from hiro_commons import switchboard
 from hiro_commons.logging_foundation.line import ATTRIBUTES
-from hiro_commons.timestamps import utc_now
+from hiro_commons.timestamps import human_datetime, utc_now
 
 from hirocli.domain import reply_delivery, wake_ups
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
@@ -32,7 +32,7 @@ from hirocli.domain.db import ensure_db
 from hirocli.domain.preferences.models_limits import LimitsPreferences
 from hirocli.runtime import speak as speak_module
 from hirocli.runtime.extension_manager import ChannelCallError
-from hirocli.runtime import outbound_pipeline, outbox, permission_gate
+from hirocli.runtime import outbound_pipeline, outbox, part_notices, permission_gate
 from hirocli.runtime.delivery import Delivery
 from hirocli.runtime.event_hub import DELIVERY, SENT, EventHub
 from hirocli.runtime.part_notices import PartNotices, notice_title
@@ -190,3 +190,37 @@ async def test_with_no_owner_nobody_is_told_and_it_says_so(
 async def test_the_title_says_the_part_and_its_state() -> None:
     assert notice_title("devices", "down", 60) == "The devices channel is down, trying every 60 s"
     assert notice_title("whatsapp", "back", 0) == "WhatsApp is back"
+
+
+async def test_a_connection_down_and_back_is_told_with_its_times(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(part_notices, "BACK_WAIT_S", 0.0)
+    _owner(ws)
+    notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
+    until = utc_now()
+    since = until - timedelta(days=2)
+
+    assert await notices.send_link("whatsapp", "down", since, None, "Update Hiro.") == SENT
+    assert await notices.send_link("whatsapp", "back", since, until, "") == SENT
+
+    # Kept in the app's chat; on WhatsApp only the return, since the first could arrive no sooner than it
+    assert [c["text"] for c in channels.calls if "WhatsApp has been down" in c["text"]] == []
+    down, back = [k["body"] for k in _kept(ws)]
+    assert down == f"WhatsApp has been down since {human_datetime(since)}. Update Hiro."
+    assert back == f"I'm back. I was off WhatsApp from {human_datetime(since)} until {human_datetime(until)}."
+    assert channels.calls[-1]["text"] == back
+
+
+async def test_a_return_the_missed_messages_notice_said_is_not_said_again(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(part_notices, "BACK_WAIT_S", 0.0)
+    _owner(ws)
+    notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
+    until = utc_now() - timedelta(seconds=5)
+    await notices.send_link("whatsapp", "down", until - timedelta(days=1), None, "Update Hiro.")
+    with sqlite3.connect(str(data_db_path(ws))) as conn:  # the owner's missed-messages notice, kept after the return
+        conn.execute("UPDATE messages SET metadata = json_set(metadata, '$.said.kind', 'missed_notice')")
+        conn.commit()
+    sent = len(channels.calls)
+
+    assert await notices.send_link("whatsapp", "back", until - timedelta(days=1), until, "") == "said already"
+    assert len(channels.calls) == sent

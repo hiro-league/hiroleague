@@ -32,9 +32,11 @@ from hiro_channel_sdk.runner import PluginRunner
 from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.config import Config
 from hirocli.domain.extensions import KIND_APP, KIND_CHANNEL, list_paired_extensions, start_extension_pairing
+from hirocli.runtime.channel_links import ChannelLinks
 from hirocli.runtime.extension_manager import ChannelCallError, ExtensionManager
 from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.request_handler import RequestHandler
+from hirocli.runtime.state_file import StateFile
 
 CHANNELS_ONLY = frozenset({KIND_CHANNEL})
 APPS_ONLY = frozenset({KIND_APP})
@@ -93,6 +95,7 @@ async def _wait_for(predicate: Any, timeout: float = 5.0) -> None:
 
 
 def _core(workspace: Path, port: int) -> tuple[ExtensionManager, list[dict[str, Any]]]:
+    health = PartHealth(workspace)
     ctx = SimpleNamespace(
         workspace_path=workspace,
         workspace_name="test",
@@ -100,7 +103,8 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, list[dict[str, 
         stop_event=asyncio.Event(),
         device_names=SimpleNamespace(resolve=lambda device_id: device_id),
         log_dir=workspace / "logs",
-        part_health=PartHealth(workspace),
+        part_health=health,
+        channel_links=ChannelLinks(workspace, StateFile(workspace), health),
     )
     manager = ExtensionManager(ctx, RequestHandler(ctx))  # type: ignore[arg-type]
     chat: list[dict[str, Any]] = []

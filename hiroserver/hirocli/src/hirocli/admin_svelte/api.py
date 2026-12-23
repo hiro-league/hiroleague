@@ -40,6 +40,7 @@ from hirocli.admin_svelte.routes.reminders import reminders_router
 from hirocli.admin_svelte.routes.metrics import metrics_router
 from hirocli.admin_svelte.routes.people import people_router
 from hirocli.admin_svelte.routes.preferences import preferences_router
+from hirocli.admin_svelte.routes.problems import problems_router
 from hirocli.admin_svelte.routes.providers import providers_router
 from hirocli.admin_svelte.routes.runtime import runtime_router
 from hirocli.admin_svelte.routes.sign_in_ways import sign_in_ways_router
@@ -98,6 +99,7 @@ if feature_active("devices"):
 # removal, the listen address and the core's test call. Always mounted.
 api_router.include_router(installs_router)  # before extensions': /extensions/setup isn't an id
 api_router.include_router(extensions_router)
+api_router.include_router(problems_router)  # the critical bar and the dashboard's Needs attention card
 # AI profiles, uses, Try it and local servers' models (Phase 7a: the Catalog's AI tabs). Always mounted.
 api_router.include_router(ai_router)
 api_router.include_router(voice_router)  # Phase 7b: voice profiles, voices, Try it

@@ -157,6 +157,7 @@ class InfraEventHandlers:
         # explain a terminal state instead of showing a bare status word.
         detail = {k: v for k, v in data.items() if k not in ("state", "account", "channel")}
         st["detail"] = detail
+        self._ctx.channel_links.status(channel, state, detail)
         # Once linked, the QR is stale — drop it so the UI stops showing it.
         if state in ("connected", "paired"):
             st.pop("qr", None)

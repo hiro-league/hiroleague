@@ -393,7 +393,7 @@ class ExtensionChannelUpgradeTool(Tool):
         manager = _channel_manager(self)
         cfg = await asyncio.to_thread(load_channel_config, _resolve_path(workspace), channel_name)
         if manager is not None and cfg is not None:
-            await manager.deactivate(channel_name)
+            await manager.deactivate(channel_name, again=cfg.enabled)
         try:
             return await asyncio.to_thread(self.execute, channel_name, version, workspace)
         finally:

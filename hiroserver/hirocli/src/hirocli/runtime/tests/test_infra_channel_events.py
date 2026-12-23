@@ -17,7 +17,8 @@ _NAMES = {"e-wa": "whatsapp", "e-tg": "telegram"}
 
 def _handlers(ready: list[str] | None = None) -> InfraEventHandlers:
     # The pairing/status handlers read/write ctx.channel_status, and tell the manager a channel connected is ready
-    ctx = SimpleNamespace(channel_status={})
+    links = SimpleNamespace(status=lambda channel, state, detail: None)
+    ctx = SimpleNamespace(channel_status={}, channel_links=links)
     handlers = InfraEventHandlers(ctx)  # type: ignore[arg-type]
     handlers._extensions = SimpleNamespace(  # type: ignore[assignment]
         name_of=lambda extension_id: _NAMES.get(extension_id, ""),

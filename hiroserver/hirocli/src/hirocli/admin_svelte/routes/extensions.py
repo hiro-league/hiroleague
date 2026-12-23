@@ -82,6 +82,9 @@ class ExtensionRow(BaseModel):
     # A channel's program, as the core keeps it going: restarting after it stopped, or stopped when the core gave up
     # (runtime/part_health.py); None while the core doesn't run it
     part: PartState | None = None
+    # A channel's connection to its service, while it is down (runtime/channel_links.py)
+    down_since: str | None = None
+    down_why: str = ""
     # Permissions phase 8: an app never answered (it gets nothing it asks for), and an app with something that waits
     pending: bool = False
     waits: bool = False
@@ -158,6 +161,7 @@ async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any
     manager = _live_manager(request, workspace_path)
     live = manager.snapshot(kind=None) if manager is not None else {}
     statuses = getattr(request.app.state.ctx, "channel_status", {}) if manager is not None else {}
+    links = getattr(request.app.state.ctx, "channel_links", None) if manager is not None else None
     ctx_parts = getattr(request.app.state.ctx, "part_health", None) if manager is not None else None
     extensions = []
     views = await run_in_threadpool(_approval_views, workspace_path, [e["extension_id"] for e in listed.data or []
@@ -165,6 +169,7 @@ async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any
     for ext in listed.data or []:
         conn = live.get(ext["extension_id"])
         approval = views.get(ext["extension_id"])
+        link = links.down(ext["name"]) if links is not None and ext["kind"] == KIND_CHANNEL else None
         status = statuses.get(ext["name"], {}) if ext["kind"] == KIND_CHANNEL else {}
         extensions.append(
             {
@@ -178,6 +183,8 @@ async def list_extensions(request: Request, workspace_id: WorkspaceIdDep) -> Any
                 "account": str(status.get("account") or ""),
                 "part": (ctx_parts.of(ext["name"]) if ctx_parts is not None and ext["kind"] == KIND_CHANNEL
                          else None),
+                "down_since": link.down_since if link is not None else None,
+                "down_why": link.why if link is not None else "",
                 "pending": bool(approval and approval.pending),
                 "waits": bool(approval and approval.waits),
                 "waiting_count": sum(1 for i in approval.items if i.waiting) if approval else 0,

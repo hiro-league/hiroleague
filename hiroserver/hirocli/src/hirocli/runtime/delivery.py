@@ -48,6 +48,7 @@ ABOUT = "about"  # what it is about, for the conversation's mark ("Dentist")
 WHY = "why"  # why Hiro started it, for the mark ("Due reminder", "Early alert", "Reminder check-in")
 PART = "part"  # a notice of the house: the part it is about ("devices"), so a newer notice replaces a waiting copy
 TURN = "turn"  # a notice of the house: the part's turn, down or back
+CONNECTION = "connection"  # a notice of a channel's connection: the channel, so one that is down gets no copy of it
 STAMP = "stamp"  # a conversation Hiro starts (Mind B): the skill or none, the intent, why now, kept with the message
 EXPRESSION = "expression"  # a conversation Hiro starts: the feeling its decision named (Hiro Row 1 - Body)
 WRITTEN = "written"  # a conversation Hiro starts: the character wrote its words (a decision model may pick its feeling)
@@ -171,9 +172,10 @@ class Delivery:
 
     async def _house_copy(self, event: Event, saying: Any) -> str:
         """A notice of the house: a newer notice for the same part withdraws the older one's waiting WhatsApp copy;
-        a part back before quiet hours end sends no copy of its own; else, in quiet hours, its copy waits for them to
-        end. Answers the words of that wait ("": the copy goes now)."""
-        from .part_health import CAME_BACK
+        that WhatsApp's own connection is down is never copied to it; a part back before quiet hours end sends no copy
+        of its own; else, in quiet hours, its copy waits for them to end. Answers the words of that wait ("": the copy
+        goes now)."""
+        from .part_health import CAME_BACK, WENT_DOWN
         from .speak import PART_STATE
 
         part = saying.code
@@ -182,6 +184,10 @@ class Delivery:
         if withdrawn:
             log.info(f"Delivery: a newer notice for {part} — the waiting WhatsApp copy is withdrawn",
                      sending_id=event.sending_id, replaced=withdrawn)
+        if event.carries.get(CONNECTION) == "whatsapp" and event.carries.get(TURN) == WENT_DOWN:
+            # A copy on WhatsApp could only arrive once it is back, just before the notice that says so
+            saying.whatsapp = False
+            return "Not sent: WhatsApp's own connection is down"
         if withdrawn and until is not None and event.carries.get(TURN) == CAME_BACK:
             log.info(f"Delivery: {part} is back before quiet hours end — neither WhatsApp copy is sent",
                      sending_id=event.sending_id)

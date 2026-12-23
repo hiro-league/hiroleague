@@ -194,8 +194,8 @@ class _Manager:
     def __init__(self) -> None:
         self.events: list[str] = []
 
-    async def deactivate(self, name: str) -> None:
-        self.events.append(f"stop {name}")
+    async def deactivate(self, name: str, *, again: bool = False) -> None:
+        self.events.append(f"stop {name}" + (" for now" if again else ""))
 
     async def activate(self, name: str) -> None:
         self.events.append(f"start {name}")
@@ -217,7 +217,8 @@ def test_the_running_core_stops_the_plugin_around_an_upgrade_and_starts_it_when_
     channel_tools.ChannelInstallTool().execute("whatsapp", "hiro-channel-whatsapp")
     manager = _Manager()
     asyncio.run(_runtime(tools.ExtensionChannelUpgradeTool(), manager).execute_async("whatsapp"))
-    assert manager.events == ["stop whatsapp", "start whatsapp"]
+    # "for now": an outage of its connection goes on through the update, so its end is told
+    assert manager.events == ["stop whatsapp for now", "start whatsapp"]
     save_channel_config(workspace, ChannelConfig(name="whatsapp", enabled=False))
     manager.events.clear()
     asyncio.run(_runtime(tools.ExtensionChannelUpgradeTool(), manager).execute_async("whatsapp"))

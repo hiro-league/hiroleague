@@ -38,6 +38,7 @@ from hirocli.domain.extensions import (
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.request_handler import ALL_CALLERS, DEVICES_ONLY, RequestHandler
 from hirocli.runtime.request_methods import handle_core_info
+from hirocli.runtime.tests.links import links_of
 
 
 def _free_port() -> int:
@@ -55,6 +56,7 @@ def _core(workspace: Path, port: int, core_name: str = "hiro") -> tuple[Extensio
         workspace_path=workspace,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port, core_name=core_name),
+        channel_links=links_of(workspace),
         stop_event=asyncio.Event(),
     )
     handler = RequestHandler(ctx)  # type: ignore[arg-type]

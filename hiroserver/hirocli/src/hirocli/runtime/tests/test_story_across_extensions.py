@@ -27,6 +27,7 @@ from hirocli.domain.extensions import start_extension_pairing
 from hirocli.runtime.asks_between_extensions import ASK_REQUEST_HANDLERS
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.request_handler import CALLER_EXTENSION, RequestHandler
+from hirocli.runtime.tests.links import links_of
 
 STORY = "4bf92f3577b34da6a3ce929d0e0e4736"
 PARENT = f"00-{STORY}-00f067aa0ba902b7-01"
@@ -72,6 +73,7 @@ def test_a_story_goes_from_an_app_through_the_core_to_another_app(tmp_path: Path
         workspace, port = tmp_path / "ws", _free_port()
         ctx = SimpleNamespace(workspace_path=workspace, workspace_name="test",
                               config=Config(extension_host="127.0.0.1", extension_port=port),
+                              channel_links=links_of(workspace),
                               stop_event=asyncio.Event(), extension_manager=None)
         handler = RequestHandler(ctx)  # type: ignore[arg-type]
         handler.register("core.info", core_info, callers=frozenset({CALLER_EXTENSION}))

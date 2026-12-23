@@ -266,6 +266,10 @@ def test_notice_words_say_how_many_and_when() -> None:
     several = notice_words([now - timedelta(hours=3), now - timedelta(hours=1, minutes=30)], now)
     assert several.startswith("I missed 2 messages you sent between Today, 3:00 PM and Today, 4:30 PM")
     assert "Send again what you still need." in several
+    # A long outage of the channel: from when until when, instead of "while I was away"
+    away = notice_words([now - timedelta(hours=2)], now, away="I was off WhatsApp from Yesterday until Today.")
+    assert away == ("I was off WhatsApp from Yesterday until Today. I missed your message from Today, 4:00 PM. "
+                    "Send it again if you still need it.")
 
 
 # -- the agent: answered while young, else reported ------------------------------------------------------------------

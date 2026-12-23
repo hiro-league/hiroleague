@@ -657,6 +657,7 @@ class ExtensionManager:
         (Michel, Dec 3, 2026). It never gives up: past the restarts the settings allow it counts as down, the owner is
         told, and it is tried at the longest wait (Ground B, phase 6). The core never exits for it."""
         restarts = self._restarts.setdefault(name, Restarts())
+        self._ctx.channel_links.dropped(name, "Its program stopped. Hiro is starting it again.")
         while True:
             waits = RestartWaits.of(self._channel_prefs(), slow=restarts_slowly(name))
             wait = restarts.after_stop(ran_s, waits)
@@ -695,9 +696,10 @@ class ExtensionManager:
         prefs = getattr(self._ctx, "preferences", None)
         return prefs.current.channels if prefs is not None else ChannelsPreferences()
 
-    async def deactivate(self, channel_name: str) -> None:
+    async def deactivate(self, channel_name: str, *, again: bool = False) -> None:
         """Stop a running channel plugin live: ``extension.stop``, then close its connection so nothing more it sends
-        reaches chat, then end its process (a tree kill by its recorded pid covers a previous server's process)."""
+        reaches chat, then end its process (a tree kill by its recorded pid covers a previous server's process).
+        ``again``: it is started again right after (an update), so an outage of its connection goes on."""
         # A new turn first: the plugin ends by itself on extension.stop, and its watch must not start it again.
         self._new_turn(channel_name)
         self._start_codes.pop(channel_name, None)
@@ -706,6 +708,10 @@ class ExtensionManager:
             await self._stop_connection(conn)
         self._starter.terminate(channel_name)
         self._ctx.part_health.gone(channel_name)
+        if again:
+            self._ctx.channel_links.dropped(channel_name, "Its program is being updated.")
+        else:
+            self._ctx.channel_links.gone(channel_name)
         log.info(f"🔌 Extension stopped — {channel_name}")
 
     async def _start_enabled(self) -> None:
@@ -713,6 +719,7 @@ class ExtensionManager:
         # second WhatsApp or devices client: end it before starting this run's.
         await asyncio.to_thread(self._starter.end_leftovers)
         channels = await asyncio.to_thread(list_enabled_channels, self._ctx.workspace_path)
+        self._ctx.channel_links.only(cfg.name for cfg in channels)
         if not channels:
             log.warning("No enabled channel plugins configured")
             return
