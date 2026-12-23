@@ -7,6 +7,10 @@ owner has a WhatsApp number, to WhatsApp (whose copy waits for quiet hours to en
 marked as started by Hiro, so it never uses up the owner's limits. When WhatsApp is the part that is down, the chat
 has the notice. It never waits as a row: a notice that couldn't be sent is in the logs and on the Events page.
 
+A channel's connection to its service (``channel_links.py``) is told the same way, once it has been down long enough:
+that it is down, with why and what helps, and that Hiro is back, with from when until when he was off it. A return
+the missed-messages notice already told the owner of isn't said twice.
+
 Each notice is the story ``core.part_state``, titled with the part and its state ("The devices channel is down,
 trying every 60 s").
 """
@@ -14,15 +18,19 @@ trying every 60 s").
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hiro_commons import tasks
 from hiro_commons.log import Logger
-from hiro_commons.timestamps import utc_iso, utc_now
+from hiro_commons.sqlite import opened
+from hiro_commons.timestamps import human_datetime, utc_iso, utc_now
 
+from ..domain.data_store import data_db_path
+from ..domain.said import MISSED_NOTICE
 from . import stories
-from .delivery import ABOUT, PART, TEXT, TURN, USER, WHY
+from .delivery import ABOUT, CONNECTION, PART, TEXT, TURN, USER, WHY
 from .event_hub import PART_STATE
 from .part_health import CAME_BACK, WENT_DOWN
 from .scheduler import NEVER, SKIP
@@ -34,6 +42,10 @@ if TYPE_CHECKING:
 
 log = Logger.get("PARTS")
 
+# After a channel is back, its held messages arrive in a burst and their notice waits a few seconds to gather them
+# (``missed_messages.NOTICE_QUIET_S``): the owner's own is looked for after this long
+BACK_WAIT_S = 20.0
+
 # A notice's turn when a job of a part has no tries left
 GAVE_UP = "gave up"
 
@@ -42,6 +54,7 @@ GAVE_UP = "gave up"
 CORE = "core"
 _NAMES = {"devices": "The devices channel", "whatsapp": "WhatsApp", "gateway": "The phones' gateway", CORE: "Hiro's core",
           # The core's own parts started again when they end with an error (server_process)
+          "channel connections": "The watch over the channels' connections",
           "scheduler": "Hiro's job runner", "AI background": "Hiro's AI background work", "metrics": "The metrics"}
 _WAITS = {
     "devices": "Phone chat and reminders on phones wait until it is back.",
@@ -70,6 +83,28 @@ def notice_words(part: str, turn: str, wait_s: float) -> str:
         return (f"{name} keeps stopping, so it is down. Hiro keeps trying to start it every {wait_s:.0f} s, and you "
                 f"can start it again on the Extensions page. {waits}")
     return f"{name} is back and working again."
+
+
+def away_words(channel: str, since: datetime, until: datetime, now: datetime | None = None) -> str:
+    """The time Hiro was off a channel: "I was off WhatsApp from Mon, Dec 21, 11:20 PM until Today, 4:01 PM."."""
+    return f"I was off {part_name(channel)} from {human_datetime(since, now)} until {human_datetime(until, now)}."
+
+
+def link_words(channel: str, turn: str, since: datetime, until: datetime | None, why: str,
+               now: datetime | None = None) -> str:
+    """What the owner reads when a channel's connection is down, or back."""
+    if turn == WENT_DOWN or until is None:
+        return f"{part_name(channel)} has been down since {human_datetime(since, now)}. {why}"
+    return f"I'm back. {away_words(channel, since, until, now)}"
+
+
+def _told_of_missed(workspace_path: Path, user_id: int, since: datetime) -> bool:
+    """Whether a person got a missed-messages notice since a time (blocking)."""
+    with opened(data_db_path(workspace_path)) as conn:
+        return conn.execute(
+            "SELECT 1 FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.user_id = ? AND m.created_at >= ? "
+            "AND m.sender_type = 'agent' AND json_valid(m.metadata) AND json_extract(m.metadata, '$.said.kind') = ? "
+            "LIMIT 1", (user_id, utc_iso(since), MISSED_NOTICE.name)).fetchone() is not None
 
 
 def _owner(workspace_path: Path) -> tuple[str, int] | None:
@@ -116,6 +151,34 @@ class PartNotices:
             )
             outcome = await self._hub.receive(event)
             log.info(f"Parts: the owner told — {title}: {outcome.what}", part=part, turn=turn, outcome=outcome.what)
+            return outcome.what
+
+    def tell_link(self, channel: str, turn: str, since: datetime, until: datetime | None, why: str) -> None:
+        """The channel connections' call, on the loop: the notice runs on its own."""
+        tasks.keep(self.send_link(channel, turn, since, until, why), name=f"link-notice-{channel}-{turn}")
+
+    async def send_link(self, channel: str, turn: str, since: datetime, until: datetime | None, why: str) -> str:
+        """Send one notice of a channel's connection; answers what became of it."""
+        title = f"{part_name(channel)}'s connection is {'down' if turn == WENT_DOWN else 'back'}"
+        if until is not None:
+            await asyncio.sleep(BACK_WAIT_S)
+        with stories.started(stories.PART_STATE, "parts.notice", title=title, area="PARTS", own=True, part=channel,
+                             turn=turn):
+            owner = await asyncio.to_thread(_owner, self._path)
+            if owner is None:
+                log.warning(f"⚠️ Parts: {title} — nobody told, the family list has no owner yet", part=channel)
+                return "no owner"
+            person_id, user_id = owner
+            if until is not None and await asyncio.to_thread(_told_of_missed, self._path, user_id, until):
+                log.info(f"Parts: {title} — the owner's missed-messages notice said it", part=channel, turn=turn)
+                return "said already"
+            event = PART_STATE.event(
+                for_person=person_id, sending_id=f"link:{channel}:{turn}:{utc_iso(since)}",
+                carries={USER: user_id, TEXT: link_words(channel, turn, since, until, why), ABOUT: part_name(channel),
+                         WHY: "A part's state", PART: channel, TURN: turn, CONNECTION: channel},
+            )
+            outcome = await self._hub.receive(event)
+            log.info(f"Parts: the owner told — {title}: {outcome.what}", part=channel, turn=turn, outcome=outcome.what)
             return outcome.what
 
     def tell_core_restarted(self, in_a_row: int) -> None:

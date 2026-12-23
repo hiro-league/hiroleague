@@ -51,6 +51,7 @@ from hirocli.domain.preferences import load_preferences
 from hirocli.domain.said import MISSED_NOTICE, SAID_KEY
 from hirocli.runtime import extension_manager as extension_manager_module
 from hirocli.runtime import part_health as part_health_module
+from hirocli.runtime.channel_links import ChannelLinks
 from hirocli.runtime.communication_manager import CommunicationManager
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.extension_manager import ExtensionManager
@@ -63,6 +64,7 @@ from hirocli.runtime.outbox import Outbox
 from hirocli.runtime.scheduler import NEVER, Scheduler
 from hirocli.runtime.part_health import PartHealth
 from hirocli.runtime.request_handler import RequestHandler
+from hirocli.runtime.state_file import StateFile
 
 pytestmark = pytest.mark.stress
 
@@ -147,7 +149,8 @@ class _Core:
             workspace_path=workspace, workspace_name="stress",
             config=Config(extension_host="127.0.0.1", extension_port=self.port, log_level="INFO"),
             stop_event=asyncio.Event(), device_names=SimpleNamespace(resolve=lambda device_id: device_id),
-            log_dir=workspace / "logs", part_health=PartHealth(workspace),
+            log_dir=workspace / "logs", part_health=(health := PartHealth(workspace)),
+            channel_links=ChannelLinks(workspace, StateFile(workspace), health),
             preferences=SimpleNamespace(current=prefs), device_targeting=DeviceTargeting(workspace),
         )
         self.ctx.part_health.on_turn(self._told)

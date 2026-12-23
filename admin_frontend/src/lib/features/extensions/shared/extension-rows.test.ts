@@ -68,6 +68,12 @@ describe('ofKinds and countKinds', () => {
 });
 
 describe('statusOf', () => {
+  it('says why a connection is down and since when, though its program runs', () => {
+    const down = { ...whatsapp, linked: false, down_since: '2026-12-21T22:15:00Z', down_why: 'Update Hiro.' };
+    expect(statusOf(down)).toEqual({ tone: 'error', text: 'Down: Update Hiro.' });
+    expect(statusTime(down)).toEqual({ words: 'since', at: '2026-12-21T22:15:00Z' });
+    expect(statusOf({ ...down, enabled: false }).text).toBe('Off');
+  });
   it('says off before anything else', () => {
     expect(statusOf({ ...whatsapp, enabled: false, connected: false })).toEqual({ tone: 'off', text: 'Off' });
   });

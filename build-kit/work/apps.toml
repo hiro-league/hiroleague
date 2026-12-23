@@ -116,3 +116,19 @@ settings_db = "evalhiro.db"
 site_key = "evalhiro_url"
 live_port = 8150
 copy_data = true
+
+[[app]]
+repo = "designhiro"
+name = "design"
+title = "DesignHiro"
+api_port = 19
+ui_port = 20
+backend = "backend"
+api = "uv run uvicorn designhiro.main:app --reload --reload-dir src --port {port} --timeout-graceful-shutdown 3"
+frontend = "frontend"
+ui_api_env = "DESIGNHIRO_API"
+data = "env"
+settings_db = "designhiro.db"
+site_key = "designhiro_url"
+live_port = 8160
+copy_data = true

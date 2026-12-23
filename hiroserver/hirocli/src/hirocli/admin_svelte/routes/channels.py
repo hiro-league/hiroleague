@@ -246,5 +246,7 @@ async def channel_action(name: str, action: str, request: Request) -> Any:
         declared = (d.capabilities or {}).get("actions") if d is not None and d.capabilities else None
         if declared is not None and action not in declared:
             return api_failure(f"Channel '{name}' does not support action '{action}'.")
+    if action == "logout" and ctx is not None:
+        ctx.channel_links.gone(name)  # unlinked on purpose: no outage to show or tell
     await cm.send_event_to_channel(name, f"channel.{action}", {})
     return {"requested": True, "action": action}

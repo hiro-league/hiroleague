@@ -30,11 +30,13 @@ from hirocli.domain.channel_config import ChannelConfig, save_channel_config
 from hirocli.domain.config import Config, State, load_state, save_state, workspace_state_file
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
 from hirocli.runtime import builtin_gateway, extension_manager as em, part_health
+from hirocli.runtime.channel_links import ChannelLinks
 from hirocli.runtime.extension_manager import ExtensionManager, _Connection
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
 from hirocli.runtime.part_health import PartHealth, RestartWaits
 from hirocli.runtime.request_handler import RequestHandler
 from hirocli.runtime.server_process import _logged_part
+from hirocli.runtime.state_file import StateFile
 
 QUICK = RestartWaits(first_s=0.01, longest_s=0.02, allowed=3)
 
@@ -108,7 +110,8 @@ def _ctx(workspace: Path, **prefs: Any) -> SimpleNamespace:
         stop_event=asyncio.Event(),
         device_names=SimpleNamespace(resolve=lambda device_id: device_id),
         log_dir=workspace / "logs",
-        part_health=PartHealth(workspace),
+        part_health=(health := PartHealth(workspace)),
+        channel_links=ChannelLinks(workspace, StateFile(workspace), health),
         preferences=SimpleNamespace(current=SimpleNamespace(channels=ChannelsPreferences(**prefs))),
     )
 

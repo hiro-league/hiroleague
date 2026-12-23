@@ -2,6 +2,34 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.42 · build 44 - Wed, Dec 23, 2026, 5:43 PM
+
+### Core
+
+#### Added
+
+- A bar at the top of every admin page says when WhatsApp is down: since when, why and what helps, with a button to its settings. It shows to people who may open Extensions, and goes away once WhatsApp is back.
+- The dashboard has a Needs attention card with what is wrong in the core, its apps and what NetHiro watches. It is hidden when nothing is wrong.
+- Hiro tells the owner when a channel such as WhatsApp has been down for 10 minutes, and again when it is back, with from when until when.
+
+#### Changed
+
+- The notice about messages Hiro missed says from when until when he was off WhatsApp, after a long outage.
+- The Extensions page shows a channel whose connection is down in red, with the reason and since when.
+
+#### Fixed
+
+- When WhatsApp refuses Hiro's version, its settings say that Hiro needs an update, instead of advising to pair again.
+- A WhatsApp account that is linked but offline shows as "Not connected", no longer as "Not linked".
+
+## Hiro League 0.3.41 · build 43 - Wed, Dec 23, 2026, 3:54 PM
+
+### Core
+
+#### Fixed
+
+- WhatsApp connects again: WhatsApp had started refusing the version Hiro announced, and the channel showed "Connection error (client_outdated)".
+
 ## Hiro League 0.3.40 · build 42 - Wed, Dec 23, 2026, 12:22 AM
 
 ### Core

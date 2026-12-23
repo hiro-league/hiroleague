@@ -12,7 +12,7 @@ import {
   setChannelConfig,
   type ChannelStatus
 } from '$lib/api/extensions';
-import { channelNeedsRepair, channelStatusMessage } from '../shared/channel-status-message';
+import { channelNeedsRepair, channelStatusMessage, channelStillLinked } from '../shared/channel-status-message';
 import { partLine } from '../shared/extension-rows';
 import { draftValue, fieldsFromSchema, parseDraftValue, secretIsSet, type FieldSpec } from '../shared/schema-form';
 
@@ -160,6 +160,10 @@ export function createChannelSettings(name: string, notify: Notify) {
     },
     get partDown() {
       return partDown;
+    },
+    /** Linked, but not connected now: a new link is not what it needs. */
+    get offline() {
+      return channelStillLinked(status?.state);
     },
     get needsRepair() {
       return channelNeedsRepair(status?.state);

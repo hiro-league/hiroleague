@@ -35,6 +35,7 @@ from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.request_handler import CALLER_DEVICE, CALLER_EXTENSION, RequestHandler
+from hirocli.runtime.tests.links import links_of
 from hirocli.runtime.tests.test_ai_for_extensions import _free_port, _Sink, _wait_for
 from hirocli.runtime.uses_for_extensions import USES_REQUEST_HANDLERS
 from hirocli.runtime.voice_for_extensions import VOICE_REQUEST_HANDLERS
@@ -56,6 +57,7 @@ def _core(workspace: Path, port: int) -> tuple[ExtensionManager, RequestHandler,
         workspace_path=workspace,
         workspace_name="test",
         config=Config(extension_host="127.0.0.1", extension_port=port),
+        channel_links=links_of(workspace),
         stop_event=asyncio.Event(),
         running_work=RunningWork(),
         preferences=WorkspacePreferencesRuntime(workspace, initial=prefs),

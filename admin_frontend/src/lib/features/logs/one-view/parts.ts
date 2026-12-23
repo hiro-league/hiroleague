@@ -9,6 +9,7 @@ const APPS: Record<string, string> = {
   net: 'NetHiro',
   train: 'TrainHiro',
   eval: 'EvalHiro',
+  design: 'DesignHiro',
   study: 'StudyHiro',
   reports: 'CodeHiro'
 };

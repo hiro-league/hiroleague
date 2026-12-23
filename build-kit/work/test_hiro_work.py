@@ -13,14 +13,14 @@ def task(id, env, repos, state="working"):
     return hw.Task(id=id, title=id, env=env, repos=repos, state=state)
 
 
-def test_each_environment_owns_its_first_19_ports_but_14():
+def test_each_environment_owns_its_first_21_ports_but_14():
     assert hw.ports(0)["core-admin"] == 7000
     assert hw.ports(2)["core-socket"] == 7201
     assert hw.ports(5)["codehiro-ui"] == 7512
     assert hw.ports(4)["evalhiro-ui"] == 7416
     assert hw.ports(4)["core-gateway"] == 7417
     # 14 was the channel plugins' own port: they sign in on the extension socket (01)
-    assert sorted(hw.ports(3).values()) == [p for p in range(7300, 7319) if p != 7314]
+    assert sorted(hw.ports(3).values()) == [p for p in range(7300, 7321) if p != 7314]
     # env9 is the last environment: its block is the last the 7N00 scheme holds
     assert list(hw.ENVS) == list(range(10))
     assert hw.ports(9)["core-admin"] == 7900
@@ -30,7 +30,7 @@ def test_each_environment_owns_its_first_19_ports_but_14():
 def test_reserves_keep_the_core_first_and_a_kit_change_reserves_the_apps():
     assert hw.expand(["homehiro", "hiroleague"], kit=False) == ["hiroleague", "homehiro"]
     assert hw.expand(["hiroleague"], kit=True) == ["hiroleague", "homehiro", "nethiro", "trainhiro", "studyhiro",
-                                                    "codehiro", "evalhiro"]
+                                                    "codehiro", "evalhiro", "designhiro"]
     with pytest.raises(hw.Stop):
         hw.expand(["nope"], kit=False)
 

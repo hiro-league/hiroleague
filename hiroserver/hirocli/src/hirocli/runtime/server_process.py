@@ -638,6 +638,7 @@ async def _main(
     if was_stuck:  # ended for a stuck loop last time: said in the log; the owner is told once for the row
         _after_stuck_end(ctx, part_notices)
     ctx.part_health.on_turn(part_notices.tell)
+    ctx.channel_links.on_turn(part_notices.tell_link)
     scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED, running_work=ctx.running_work)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
     scheduler.on_gave_up(part_notices.job_gave_up)
@@ -753,6 +754,7 @@ async def _main(
         # Hiro Row 1 - Mind A: the one timer; wakes the reminder keeper (next looks, reminders brought up) and the
         # gate's review
         ("scheduler", scheduler.run()),
+        ("channel connections", ctx.channel_links.watch(stop_event)),
     ]
     if knowledge_manager is not None:
         coros.append(("knowledge", knowledge_manager.serve()))
@@ -768,6 +770,7 @@ async def _main(
         "metrics": metrics_collector.run,
         "AI background": lambda: run_ai_background(ctx),
         "scheduler": scheduler.run,
+        "channel connections": lambda: ctx.channel_links.watch(stop_event),
     }
     parts = {name: asyncio.ensure_future(_logged_part(name, c, ctx, again.get(name))) for name, c in coros}
 
@@ -792,6 +795,7 @@ async def _main(
         log_store.stop()
         # No part runs any more (a restart under a service manager exits below)
         ctx.part_health.clear()
+        ctx.channel_links.stopping()
         # The state file has it before the server exits, and nothing writes it meanwhile (mark_disconnected below)
         await ctx.state_file.saved()
         # Last: each database's log is written back into it and removed, off the loop

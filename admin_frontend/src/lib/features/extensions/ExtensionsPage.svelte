@@ -2,6 +2,9 @@
   import { Download, Link2, PackagePlus } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import PageTabs from '$kit/ui/page-tabs.svelte';
+  import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
+  import { page } from '$app/state';
   import { who } from '$kit/state/who.svelte';
   import { shownTabWords } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
@@ -27,6 +30,20 @@
   // install and remove commands
   const inst = createInstalls(() => ctrl.installs, () => ctrl.load(), toast.show);
   const settingsRow = $derived(ctrl.panel === 'settings' ? ctrl.picked : null);
+  // The critical bar's Open lands on the channel's settings (?settings=whatsapp), once per address; closing them takes
+  // it out of the address, so Open works again
+  let openedFor = '';
+  $effect(() => {
+    const name = page.url.searchParams.get('settings') ?? '';
+    const row = ctrl.rows.find((r) => r.name === name);
+    if (name === openedFor || (name && !row)) return;
+    openedFor = name;
+    if (row) ctrl.openSettings(row);
+  });
+  function closeSettings() {
+    ctrl.closePanel();
+    if (page.url.searchParams.has('settings')) void goto(resolve('/extensions'), { replaceState: true, keepFocus: true, noScroll: true });
+  }
   // Onboarding, phase 5: an app's setup sheet (approve, its settings, who can use it)
   const setupRow = $derived(ctrl.panel === 'setup' && ctrl.picked?.kind === 'app' ? ctrl.picked : null);
   // mockup (Permissions phase 8)
@@ -103,6 +120,6 @@
 {/if}
 {#if settingsRow}
   {#key settingsRow.extension_id}
-    <ChannelSettingsPanel name={settingsRow.name} label={settingsRow.label} enabled={settingsRow.enabled === true} notify={toast.show} onclose={() => ctrl.closePanel()} />
+    <ChannelSettingsPanel name={settingsRow.name} label={settingsRow.label} enabled={settingsRow.enabled === true} notify={toast.show} onclose={closeSettings} />
   {/key}
 {/if}

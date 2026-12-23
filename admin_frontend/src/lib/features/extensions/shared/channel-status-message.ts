@@ -22,14 +22,22 @@ export function channelStatusMessage(status: ChannelStatusLike): string {
       return 'Another client took over this session. Re-pair to relink.';
     case 'error': {
       const msg = typeof detail.message === 'string' && detail.message ? `: ${detail.message}` : '';
-      return `Connection error${reason}${msg}. Retrying — re-pair if it persists.`;
+      // Nothing connects again by itself after an error. One with a code says in its own words what helps; for the
+      // rest, trying again is all there is.
+      const next = detail.code ? '' : ' Press Reconnect to try again.';
+      return `Connection error${reason}${msg}.${next}`;
     }
     default:
       return '';
   }
 }
 
-/** States that mean the link is broken and the user must re-pair (not just reconnect). */
+/** States the account is still linked in, though not connected now. */
+export function channelStillLinked(state: string | undefined): boolean {
+  return ['error', 'disconnected', 'reconnecting'].includes(state ?? '');
+}
+
+/** States a person has to act on: the message above says how. */
 export function channelNeedsRepair(state: string | undefined): boolean {
   return ['logged_out', 'banned', 'replaced', 'error'].includes(state ?? '');
 }

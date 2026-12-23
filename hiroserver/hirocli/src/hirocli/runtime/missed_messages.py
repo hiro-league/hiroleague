@@ -6,7 +6,8 @@ marked failed, and not run (no paid call). So is a message a stop cut off before
 sweep at the next start. Each conversation then gets one notice listing what was missed; the person sends again what
 they still need. A conversation's misses that arrive together (WhatsApp hands its held messages over in a burst) make
 one notice: each miss sets the conversation's notice job (Ground B phase 10) a few seconds later, so a burst ends in one
-notice, and a stop before it goes leaves the job for the next start.
+notice, and a stop before it goes leaves the job for the next start. When the channel had a long outage, the notice says
+from when until when Hiro was off it (``channel_links.py``).
 
 The notice is saved waiting on its channel (Ground B, phase 6: the start's sweep sent it when Hiro was ready, while
 WhatsApp, starting beside it, often wasn't, and it was lost): its channel's send line hands it over when the channel
@@ -77,17 +78,19 @@ def within_window(msg: UnifiedMessage, window_min: int, now: datetime | None = N
     return age_s(msg, now) < window_min * 60
 
 
-def notice_words(sent: list[datetime], now: datetime | None = None) -> str:
-    """The one notice for a conversation's missed messages, with when they were sent (12-hour, with the day)."""
+def notice_words(sent: list[datetime], now: datetime | None = None, *, away: str = "") -> str:
+    """The one notice for a conversation's missed messages, with when they were sent (12-hour, with the day).
+    ``away``: the sentence saying from when until when Hiro was off the channel, when that is known."""
     first, last = min(sent), max(sent)
+    before, while_away = (f"{away} ", "") if away else ("", ", while I was away")
     if len(sent) == 1:
         return (
-            f"I missed your message from {human_datetime(first, now)}, while I was away. "
+            f"{before}I missed your message from {human_datetime(first, now)}{while_away}. "
             "Send it again if you still need it."
         )
     return (
-        f"I missed {len(sent)} messages you sent between {human_datetime(first, now)} and "
-        f"{human_datetime(last, now)}, while I was away. Send again what you still need."
+        f"{before}I missed {len(sent)} messages you sent between {human_datetime(first, now)} and "
+        f"{human_datetime(last, now)}{while_away}. Send again what you still need."
     )
 
 
@@ -167,14 +170,21 @@ class MissedMessages:
             return
         await self._send_notice(_answers(run.data), sent, str(run.data.get("notice_id") or f"reply-{uuid.uuid4()}"))
 
+    def _away(self, channel: str, sent: datetime) -> str:
+        from .part_notices import away_words
+
+        links = getattr(self._ctx, "channel_links", None)
+        when = links.away_when(channel, sent) if links is not None else None
+        return away_words(channel, *when) if when is not None else ""
+
     async def _send_notice(self, last: UnifiedMessage, sent: list[datetime], notice_id: str) -> None:
         from .speak import MISSED_NOTICE, Saying, speak
 
         # Through the one way to speak: kept in the conversation, so a device that reloads its history reads it too,
         # waiting on its channel so its send line can send it again; not in Hiro's history (the missed messages never
         # reached Hiro either)
-        spoken = await speak(self._ctx, Saying(kind=MISSED_NOTICE.name, words=notice_words(sent), sending_id=notice_id,
-                                               answers=last, code=MISSED), self._emit)
+        spoken = await speak(self._ctx, Saying(kind=MISSED_NOTICE.name, words=notice_words(sent, away=self._away(last.routing.channel, max(sent))),
+                                               sending_id=notice_id, answers=last, code=MISSED), self._emit)
         if spoken.already:
             return
         log.info(

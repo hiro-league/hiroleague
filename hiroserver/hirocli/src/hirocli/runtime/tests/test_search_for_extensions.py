@@ -36,6 +36,7 @@ from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.request_handler import CALLER_DEVICE, RequestHandler
+from hirocli.runtime.tests.links import links_of
 from hirocli.runtime.search_for_extensions import SEARCH_REQUEST_HANDLERS
 from hirocli.services import search_profiles
 
@@ -118,6 +119,7 @@ def test_embed_rerank_and_memory_settings_answer_an_extension(tmp_path: Path, mo
             workspace_path=workspace,
             workspace_name="test",
             config=Config(extension_host="127.0.0.1", extension_port=port),
+            channel_links=links_of(workspace),
             stop_event=asyncio.Event(),
             preferences=WorkspacePreferencesRuntime(workspace, initial=WorkspacePreferences.model_validate(PREFS)),
             extension_manager=None,

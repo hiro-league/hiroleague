@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hirocli.admin.shared.result import Result
 from hirocli.admin_svelte.routes import extensions
+from hirocli.domain.config import ChannelLink
 from hirocli.domain.extensions import KIND_APP, KIND_CHANNEL, PairedExtension
 from hirocli.tools.extension import ExtensionAddressResult, ExtensionRemoveResult
 
@@ -91,6 +92,21 @@ def test_the_list_marks_both_kinds_connected_and_a_channels_link(service, monkey
     assert rows["whatsapp"]["version"] == "0.2.0"  # the live connection's version
     assert rows["whatsapp"]["linked"] is True and rows["whatsapp"]["account"] == "The family's WhatsApp"
     assert rows["home"]["linked"] is None  # an app links no account
+    extensions.ExtensionList.model_validate(answer)  # the declared answer
+
+
+def test_a_channel_whose_connection_is_down_says_since_when_and_why(service, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = _Manager({"id-whatsapp": _connected(KIND_CHANNEL)})  # its program runs
+    monkeypatch.setattr(extensions, "_live_manager", lambda request, path: manager)
+    request = _request({"whatsapp": {"state": "error"}})
+    link = ChannelLink(seen_at="2026-12-21T21:20:00Z", down_since="2026-12-21T22:15:00Z", why="Update Hiro.")
+    request.app.state.ctx.channel_links = SimpleNamespace(down={"whatsapp": link}.get)
+
+    answer = asyncio.run(extensions.list_extensions(request, workspace_id="w"))  # type: ignore[arg-type]
+
+    rows = {r["name"]: r for r in answer["extensions"]}
+    assert (rows["whatsapp"]["down_since"], rows["whatsapp"]["down_why"]) == ("2026-12-21T22:15:00Z", "Update Hiro.")
+    assert rows["home"]["down_since"] is None
     extensions.ExtensionList.model_validate(answer)  # the declared answer
 
 

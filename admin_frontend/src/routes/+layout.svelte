@@ -4,7 +4,7 @@
   // and frame of the admin's own; it is the same shell HomeHiro, NetHiro and TrainHiro use now, with
   //   - the admin's sign-in form where an app would send the browser to HiroLeague (signedOut),
   //   - its top bar (the page's name, workspace state, chat, Settings), and help in the menu's footer (menuActions),
-  //   - its "server is starting" banner,
+  //   - its "server is starting" banner, and the bar while something critical is down (WhatsApp),
   //   - the chat overlay and what else runs on every page (overlays),
   //   - the apps-only view for a role that doesn't open HiroLeague's settings (noPages).
   import { goto } from '$app/navigation';
@@ -18,6 +18,8 @@
   import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig } from '$lib/api/config';
   import { who } from '$kit/state/who.svelte';
   import AppsOnlyView from '$lib/features/apps/AppsOnlyView.svelte';
+  import CriticalBar from '$lib/features/problems/CriticalBar.svelte';
+  import { pageAllowed } from '$kit/state/pages';
   import SignInPage from '$lib/features/sign-in/SignInPage.svelte';
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import ServerStartingBanner from '$lib/runtime/ServerStartingBanner.svelte';
@@ -86,6 +88,7 @@
   {#snippet noPages()}{@render previewBar()}<AppsOnlyView />{/snippet}
   {#snippet topBar()}<AdminTopBar />{/snippet}
   {#snippet banners()}
+    {#if pageAllowed(who.me, '/extensions')}<CriticalBar />{/if}
     {@render previewBar()}
     {#if !serverReadiness.ready}
       <div class={cn('border-b border-warning/20 bg-warning/5', ADMIN_SHELL_HEADER_PADDING)}><ServerStartingBanner /></div>

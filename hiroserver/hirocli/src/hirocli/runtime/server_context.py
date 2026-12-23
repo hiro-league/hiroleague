@@ -20,6 +20,7 @@ from hiro_commons.log import Logger
 
 from hirocli.domain.config import Config, resolve_log_dir
 from hirocli.domain.pairing import get_device_name
+from hirocli.runtime.channel_links import ChannelLinks
 from hirocli.runtime.device_passes import DevicePasses
 from hirocli.runtime.device_targeting import DeviceTargeting
 from hirocli.runtime.part_health import PartHealth
@@ -118,6 +119,8 @@ class ServerContext:
     # status shows it (runtime/part_health.py).
     state_file: StateFile = field(init=False)
     part_health: PartHealth = field(init=False)
+    # Each channel's connection to its outside service, and since when it is down (runtime/channel_links.py)
+    channel_links: ChannelLinks = field(init=False)
 
     # Ground B, phase 12: the live long work running now, and whether the core is stopping (runtime/running_work.py);
     # ready once every part is launched
@@ -140,6 +143,7 @@ class ServerContext:
         # The state file `hiro status` reads: its one writer, off the loop (runtime/state_file.py)
         self.state_file = StateFile(self.workspace_path)
         self.part_health = PartHealth(self.workspace_path, self.state_file)
+        self.channel_links = ChannelLinks(self.workspace_path, self.state_file, self.part_health)
         self.running_work = RunningWork()
         self.preferences = WorkspacePreferencesRuntime(self.workspace_path)
         # Before any reaction subscribes: a save made around this copy is in it before a reaction reads it

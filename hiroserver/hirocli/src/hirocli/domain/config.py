@@ -147,6 +147,18 @@ class PartState(BaseModel):
     exit_code: Optional[int] = None
 
 
+class ChannelLink(BaseModel):
+    """A channel's connection to its outside service, once it has connected (runtime/channel_links.py). Times are ISO
+    8601."""
+
+    seen_at: str  # last known connected
+    down_since: Optional[str] = None  # when it dropped; None while it is connected
+    why: str = ""  # why it is down and what helps, in words
+    told: bool = False  # the owner was told it is down
+    last_from: str = ""  # its last long outage, for the notice of the messages missed during it
+    last_until: str = ""
+
+
 class State(BaseModel):
     ws_connected: bool = False
     last_connected: Optional[str] = None  # ISO 8601
@@ -158,6 +170,8 @@ class State(BaseModel):
     # its limit), and how many times in a row it ended for a stuck loop (each waits twice as long; a clean stop resets)
     last_end: str = ""
     stuck_in_a_row: int = 0
+    # Each channel's connection, kept across restarts: an outage goes on while the core is off
+    links: dict[str, ChannelLink] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +285,16 @@ def parts_are(parts: dict[str, PartState]) -> StateChange:
 
     def change(state: State) -> None:
         state.parts = dict(kept)
+
+    return change
+
+
+def links_are(links: dict[str, ChannelLink]) -> StateChange:
+    """Each channel's connection, as it is now."""
+    kept = {name: link.model_copy() for name, link in links.items()}
+
+    def change(state: State) -> None:
+        state.links = dict(kept)
 
     return change
 
