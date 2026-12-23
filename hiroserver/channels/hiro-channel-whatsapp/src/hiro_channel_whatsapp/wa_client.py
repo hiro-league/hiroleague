@@ -96,6 +96,10 @@ _STOPPED_IDLE_GRACE_S = 15.0
 # spells out the codec; bare "audio/ogg" (what libmagic sniffs) is dropped.
 _PTT_MIMETYPE = "audio/ogg; codecs=opus"
 
+# What a person reads when WhatsApp refuses this version of the library; the admin and the apps put their own words
+# before it ("Connection error: ...", "WhatsApp failed: ...").
+_OUTDATED_WORDS = "this version of Hiro is too old for WhatsApp. Update Hiro; linking again won't help"
+
 # Async callback aliases the plugin implements.
 QrCallback = Callable[[str], Awaitable[None]]
 StatusCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -652,8 +656,8 @@ class WhatsAppBridge:
         await self._safe_status("banned", {"code": code, "expire": expire})
 
     async def _on_connect_failure(self, _client: NewAClient, event: ConnectFailureEv) -> None:
-        # Handshake refused by WhatsApp (bad session, forced logout, etc.). Report as
-        # an error with the reason/message; the reconnect loop keeps retrying.
+        # Handshake refused by WhatsApp for a reason with no event of its own. whatsmeow doesn't connect again after
+        # it, and idle() doesn't return, so it stays down until someone presses Reconnect or the channel restarts.
         reason = str(getattr(event, "Reason", "") or "")
         message = str(getattr(event, "Message", "") or "")
         log.error("❌ WhatsApp connect failure", reason=reason, message=message)
@@ -666,9 +670,11 @@ class WhatsAppBridge:
         await self._safe_status("replaced", {})
 
     async def _on_client_outdated(self, _client: NewAClient, _event: ClientOutdatedEv) -> None:
-        # WhatsApp rejected the client version — the bundled whatsmeow needs updating.
+        # WhatsApp rejected the client version — the bundled whatsmeow needs updating. The page said "Retrying —
+        # re-pair if it persists" (Dec 22, 2026), and neither was true: nothing retries, and a new link is refused
+        # the same way. So the error says in words what helps; the admin and the apps show them as they are.
         log.error("❌ WhatsApp client outdated — neonize/whatsmeow needs an update")
-        await self._safe_status("error", {"reason": "client_outdated"})
+        await self._safe_status("error", {"code": "client_outdated", "message": _OUTDATED_WORDS})
 
     async def _on_message_event(self, _client: NewAClient, event: MessageEv) -> None:
         try:

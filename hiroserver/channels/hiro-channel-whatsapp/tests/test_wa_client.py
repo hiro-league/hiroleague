@@ -85,6 +85,26 @@ def test_pairing_cancels_the_qr_watchdog(wa_client, tmp_path, monkeypatch):
     assert client.calls == []
 
 
+def test_an_outdated_client_says_to_update_not_to_link_again(wa_client, tmp_path):
+    # Live, Dec 22, 2026: only the code reached the page, which then told the person to pair again.
+    said: list[tuple[str, dict[str, Any]]] = []
+
+    async def on_status(state: str, detail: dict[str, Any]) -> None:
+        said.append((state, detail))
+
+    async def scenario() -> None:
+        client = FakeClient()
+        bridge = _bridge(wa_client, tmp_path, client)
+        bridge._on_status = on_status
+        await bridge._on_client_outdated(client, None)
+
+    asyncio.run(scenario())
+    [(state, detail)] = said
+    assert state == "error" and detail["code"] == "client_outdated"
+    assert "Update Hiro" in detail["message"] and "won't help" in detail["message"]
+    assert "reason" not in detail  # the apps show a reason before the words: the bare code would hide them
+
+
 def test_client_is_stopped_only_once(wa_client, tmp_path):
     # Reconnect, then the plugin shutting down: the second must not Disconnect a
     # client neonize already deleted (that panics in Go).

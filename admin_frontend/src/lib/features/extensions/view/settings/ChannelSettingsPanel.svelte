@@ -75,7 +75,8 @@
           {:else if c.linked}
             Linked{c.status?.account ? `: ${c.status.account}` : ''}
           {:else}
-            Not linked <span class="text-muted-foreground">({c.status?.state ?? 'unknown'})</span>
+            {c.offline ? 'Not connected' : 'Not linked'}
+            <span class="text-muted-foreground">({c.status?.state ?? 'unknown'})</span>
           {/if}
         </span>
         {#if !c.partDown && c.needsRepair && c.repairMessage}<Notice message={c.repairMessage} />{/if}
@@ -84,7 +85,7 @@
             <img src={c.qrImage} alt="The QR code that links {label}" class="size-52 rounded-md bg-white p-2" />
             Open the app on the phone: Linked devices, Link a device, then scan this code.
           </div>
-        {:else if enabled && !c.linked && c.pairingKind === 'qr'}
+        {:else if enabled && !c.linked && !c.offline && c.pairingKind === 'qr'}
           <p class="text-xs text-muted-foreground">
             Its QR code shows here once the channel is on and asks to be linked.
           </p>
