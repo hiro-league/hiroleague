@@ -2,6 +2,14 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.43 · build 45 - Wed, Dec 23, 2026, 7:51 PM
+
+### Core
+
+#### Fixed
+
+- Set up this device no longer says "This device is set up" when an antivirus such as Bitdefender blocked the https page: it now needs an answer from Hiro itself.
+
 ## Hiro League 0.3.42 · build 44 - Wed, Dec 23, 2026, 5:43 PM
 
 ### Core
