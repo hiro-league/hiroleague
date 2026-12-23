@@ -2,6 +2,30 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.44 · build 46 - Wed, Dec 23, 2026, 9:28 PM
+
+### Core
+
+#### Changed
+
+- **Server & Extensions** is one page with a tab for each; the old Server and Extensions addresses open their new place.
+- The dashboard leads with your apps, with its other tiles under them on a wide screen.
+- The steps to install Hiro as a service open from the workspace's row, in place of the Setup tab.
+- The extensions list filters by one kind at a time, with Needs approval on or off beside it, and shows each extension's picture.
+- The admin is called Hiro Core in its tab titles, its messages and the sign-in page.
+
+#### Fixed
+
+- The admin's pages fit a phone: a wide table scrolls in its own box, and every tab of a page can be reached.
+- The settings on a phone are no longer covered by their tabs.
+- The dashboard's Active Providers tile opens the Catalog's Providers tab.
+
+### UI kit
+
+#### Changed
+
+- **Breaking:** Each menu group needs a `short`, the two letters shown for it when the menu is collapsed. Add one to each group in the app's `menu.ts`.
+
 ## Hiro League 0.3.43 · build 45 - Wed, Dec 23, 2026, 7:51 PM
 
 ### Core
