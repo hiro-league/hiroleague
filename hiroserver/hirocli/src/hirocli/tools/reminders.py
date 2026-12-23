@@ -25,8 +25,8 @@ _NOTE_HELP = (
     "when, for one that repeats; the place or person it should come back at, when there is one; why it matters, when "
     "the person said so; and whether the person asked for it, agreed to it, or it is your own idea. When the person "
     "names a day but no time, only a part of the day, or a stretch of time (\"Tuesday evening\", \"next week\"), "
-    "choose a suitable day and time from what you know of them and the conversation, put it in the note, and in your "
-    "reply say lightly that you chose it, so they can change it."
+    "choose a suitable day and time from what you know of them and the conversation, put it in the note, and when they "
+    "asked for the reminder, say lightly in your reply that you chose it, so they can change it."
 )
 
 
@@ -82,15 +82,16 @@ class ReminderKeepTool(Tool):
     shown_as = "Reminders: keep"
     shown_help = "Hiro adds, changes, closes or cancels the person's reminders."
     description = (
-        "Keep the person's reminders. action=add when they ask to be reminded of something or agree when you offer; "
-        "you may also add one on your own when something they said is worth coming back to later, and say so in the "
-        "note. action=change when one of theirs changes (a new day, a new time, more detail); action=done when they "
+        "Keep the person's reminders. action=add when they ask to be reminded of something; you may also add one on "
+        "your own when something they said is worth coming back to later, and say so in the note: it is a note "
+        "to yourself, kept quietly, and it comes back to you as a moment to ask them about it. "
+        "action=change when one of theirs changes (a new day, a new time, more detail); action=done when they "
         "say it is done (for one that repeats, this time only); action=cancel when they no longer want it. Change, "
         "done and cancel take its id: when they name it loosely, find it first, and ask which one when several match. "
         "Add and change hand a note to the reminder agent, who writes the reminder. The answer says what happened: "
         "added, already_there, changed, not_sure (nothing kept: ask the person its question) or not_kept (and why). "
-        "Speak of the result as the answer gives it: nothing kept is never said as set, and one kept as your own idea "
-        "comes up later as a check-in, not as a reminder at its time."
+        "When it is something they asked for, tell them the result as the answer gives it: nothing kept is never said "
+        "as set."
     )
     # Hiro forgot the tool when nothing named it ("took my pill" closed no reminder; Mind A review)
     in_instructions = (

@@ -505,3 +505,134 @@ async def test_identities_substitute_into_prompt() -> None:
         character_id="aria",
     )
     assert blank._seen[0][0].content == "user=the user · agent=the assistant"
+
+
+@pytest.mark.asyncio
+async def test_the_day_and_time_open_the_last_message_and_nothing_else() -> None:
+    """A search told no day worked out a wrong one. The question is searched and kept as it is."""
+    from langchain_core.messages import HumanMessage
+
+    graph = _SlowFakeGraph(hits=[])
+    model = _RecordingChatModel(responses=[ai_final("done")])
+    result = await run_retrieval(
+        question="What about tomorrow?", memory=_memory(graph=graph), limits=RetrievalAgentLimits(), prompt_text=_PROMPT,
+        model=model, user_id=1, character_id="aria", history=[HumanMessage(content="hi")],
+        now_line="Now (the house's time): Tuesday, December 22, 2026, 3:15 PM.")
+    assert [m.content for m in model._seen[0][1:]] == [
+        "hi", "Now (the house's time): Tuesday, December 22, 2026, 3:15 PM.\nWhat about tomorrow?"]
+    assert "Now (the house's time)" not in model._seen[0][0].content
+    # Nothing found by itself: the search made of the question holds no clock
+    assert graph.search_calls and "house's time" not in str(graph.search_calls)
+    assert "house's time" not in str(result.transcript)
+
+
+async def _pick(responses: list, *, hits: list[dict] | None = None, turns: int = 3) -> tuple[object, _RecordingChatModel]:
+    """A search that ends by picking the useful items, as the core's replies ask for it."""
+    model = _RecordingChatModel(responses=responses)
+    result = await run_retrieval(
+        question="Q?",
+        memory=_memory(graph=_SlowFakeGraph(hits=[_hit("e1", "Budget is $50"), _hit("e2", "Has a cat")]
+                                            if hits is None else hits)),
+        limits=RetrievalAgentLimits(max_agent_turns=turns),
+        prompt_text=_PROMPT,
+        model=model,
+        user_id=1,
+        character_id="aria",
+        allow_abstain=True,
+        pick_useful=True,
+    )
+    return result, model
+
+
+def _useful_facts(result) -> list[str]:
+    from hiro_memory.conversation.agent import present_accumulator
+
+    return [item.payload["memory"] for item in result.useful_items(present_accumulator(result.accumulator))]
+
+
+@pytest.mark.asyncio
+async def test_pick_useful_shows_numbers_and_reads_the_picked_ones() -> None:
+    result, model = await _pick([_search_call(_q("q1")), ai_text('{"useful": [2], "note": "They have a cat."}')])
+    shown = model._seen[1][-1].content
+    assert "- (1) Budget is $50" in shown and "- (2) Has a cat" in shown
+    assert (result.useful, result.note) == (frozenset({2}), "They have a cat.")
+    assert _useful_facts(result) == ["Has a cat"]
+    assert result.accumulator.size() == 2  # what was found stays whole
+
+
+@pytest.mark.asyncio
+async def test_pick_useful_numbers_carry_on_across_searches() -> None:
+    """The second search returns one item already shown: only the new one gets a line, with the next number."""
+    graph = _SlowFakeGraph(hits=[_hit("e1", "Budget is $50")])
+    model = _RecordingChatModel(responses=[_search_call(_q("q1")), _search_call(_q("q2"), call_id="c2"),
+                                           ai_text('{"useful": "1,2", "note": ""}')])
+    original = graph.search_chunk_ids
+
+    async def grows(query, **kwargs):
+        out = await original(query, **kwargs)
+        graph._hits.append(_hit("e2", "Has a cat"))
+        return out
+
+    graph.search_chunk_ids = grows
+    result = await run_retrieval(
+        question="Q?", memory=_memory(graph=graph), limits=RetrievalAgentLimits(), prompt_text=_PROMPT, model=model,
+        user_id=1, character_id="aria", allow_abstain=True, pick_useful=True)
+    second = model._seen[2][-1].content
+    assert "- (2) Has a cat" in second and "Budget" not in second
+    assert result.useful == frozenset({1, 2})
+
+
+@pytest.mark.asyncio
+async def test_pick_useful_out_of_searches_is_asked_for_its_form() -> None:
+    result, model = await _pick([_search_call(_q("q1")), ai_final('{"useful": [], "note": ""}')], turns=1)
+    assert model._seen[-1][-1].content == (
+        "You have finished searching. Using ONLY what the searches above returned, give your final turn, in its form.")
+    assert result.useful == frozenset() and _useful_facts(result) == []
+
+
+@pytest.mark.asyncio
+async def test_pick_useful_hands_over_everything_when_the_last_answer_cant_be_read(caplog) -> None:
+    result, _ = await _pick([_search_call(_q("q1")), ai_text("The budget is $50.")])
+    assert result.useful is None and result.note == ""
+    assert _useful_facts(result) == ["Budget is $50", "Has a cat"]
+    warned = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warned) == 1 and "last answer can't be read; all 2 item(s) handed over" in warned[0].getMessage()
+    assert "budget is" not in warned[0].getMessage().lower()  # the reason, never the family's words
+
+
+@pytest.mark.asyncio
+async def test_pick_useful_warns_once_when_the_final_call_fails(caplog) -> None:
+    class _FailsLast(_RecordingChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # type: ignore[override]
+            if self._seen:
+                raise RuntimeError("provider down")
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    result = await run_retrieval(
+        question="Q?", memory=_memory(graph=_SlowFakeGraph(hits=[_hit("e1", "Budget is $50")])),
+        limits=RetrievalAgentLimits(max_agent_turns=1), prompt_text=_PROMPT,
+        model=_FailsLast(responses=[_search_call(_q("q1"))]), user_id=1, character_id="aria", allow_abstain=True,
+        pick_useful=True)
+    assert result.useful is None and _useful_facts(result) == ["Budget is $50"]
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_without_pick_useful_a_search_gives_everything_and_its_answer_as_written() -> None:
+    """EvalHiro's runs: the question alone, no numbers shown, today's last message, and nothing read out of an answer in the form."""
+    from hiro_memory.conversation.agent import MemoryRetriever
+
+    form = '{"useful": [2], "note": "They have a cat."}'
+    model = _RecordingChatModel(responses=[_search_call(_q("q1")), ai_final(form)])
+    result = await MemoryRetriever.retrieve(
+        "Q?", memory=_memory(graph=_SlowFakeGraph(hits=[_hit("e1", "Budget is $50"), _hit("e2", "Has a cat")])),
+        limits=RetrievalAgentLimits(max_agent_turns=1), prompt_text=_PROMPT, model=model, user_id=1,
+        character_id="aria")
+    assert [m.content for m in model._seen[0][1:]] == ["Q?"]
+    assert model._seen[1][3].content == (
+        "## S1 -  (returned 2, new 2)\n#facts\n- Budget is $50\n- Has a cat\n\n(accumulated_total 2)")
+    assert model._seen[1][-1].content == (
+        "You have finished searching. Using ONLY what the searches above returned, give your final "
+        "answer — concise, or 'No information available.' if the searches don't support one.")
+    assert result.answer_text == form and result.useful is None and result.note == ""
+    assert _useful_facts(result) == ["Budget is $50", "Has a cat"]

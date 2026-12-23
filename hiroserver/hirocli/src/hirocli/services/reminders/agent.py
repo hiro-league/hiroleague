@@ -7,10 +7,12 @@ through the AI gate, with structured output. Its prompt is in three editable par
 
 - **add or change** (:func:`ask`): given the person, now, the note, what Hiro asks and the person's open reminders
   nearest the note; its answer is one of four outcomes (:class:`AgentAnswer`).
-- **a next look** (:func:`look`): given the person, now, and each reminder whose look has arrived with its words, its
-  fields and its record; its answer is one outcome per reminder (:class:`LookAnswer`).
+- **a next look** (:func:`look`): given the person, now, each reminder whose look has arrived with its words, its
+  fields and its record, and what the person and Hiro said since these reminders reached the person
+  (``said_since.py``); its answer is one outcome per reminder (:class:`LookAnswer`).
 
-It reads no memory and no conversation. What its answers mean for the store is ``service.py``'s and ``keeper.py``'s.
+It reads no memory, and of the conversation only that. What its answers mean for the store is ``service.py``'s and
+``keeper.py``'s.
 A call that can't be made (no profile, a limit used, the provider failing) or an answer that can't be read is a
 :class:`ReminderAgentError` with words for a person; nothing is kept.
 """
@@ -38,6 +40,7 @@ from ...domain.reminders import (
     utc_to_house,
 )
 from ..ai_ask import structured
+from .said_since import SaidSince
 
 log = Logger.get("REMINDERS.AGENT")
 
@@ -137,11 +140,28 @@ def _record_view(record: ReminderRecord) -> dict[str, str]:
 
 
 # What the agent reads of each reminder at a next look (``look_text``), as the Events page says it
-LOOK_READS = ("Its words and settings", "Its history", "The date and time now")
+LOOK_READS = ("Its words and settings", "Its history", "What was said since it was sent", "The date and time now")
 
 
-def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, list[ReminderRecord]]]) -> str:
-    """What the agent is told at a next look: who, when, and each reminder whose look has arrived, with its record."""
+def _day_and_time(at: datetime) -> str:
+    return at.strftime("%A %Y-%m-%d %H:%M")
+
+
+def said_lines(said: SaidSince, person: str) -> list[str]:
+    """What was said since the reminders reached the person: each message with its day, its time and who wrote it, or
+    the one line that says none was, or that none of the reminders has reached them. Pure."""
+    if said.since is None:
+        return [f"None of these reminders has reached {person} yet."]
+    if not said.lines:
+        return [f"Nothing has been said since these reminders reached {person}."]
+    return [f"What was said since {_day_and_time(said.since)}, when the oldest of these reminders reached {person}:",
+            *(f"[{_day_and_time(s.at)}] {s.who}: {s.words}" for s in said.lines)]
+
+
+def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, list[ReminderRecord]]],
+              said: SaidSince) -> str:
+    """What the agent is told at a next look: who, when, each reminder whose look has arrived, with its record, and
+    what was said since they reached the person, once for them all."""
     lines = [
         f"The person: {person}",
         f"Now: {now.strftime('%A %Y-%m-%d %H:%M')} (the house's time)",
@@ -154,7 +174,7 @@ def look_text(*, person: str, now: datetime, reminders: list[tuple[Reminder, lis
         view = _reminder_view(reminder, look=True)
         view["record"] = [_record_view(r) for r in records]
         lines.append(json.dumps(view, ensure_ascii=False))
-    return "\n".join(lines)
+    return "\n".join([*lines, "", *said_lines(said, person)])
 
 
 # Why the reminder agent has no model to run now, in words for a person (``services/ai_ask/structured.py``)
@@ -232,12 +252,12 @@ async def ask(workspace_path: Path, *, person: str, command: Command, note: str,
 
 
 async def look(workspace_path: Path, *, person: str, reminders: list[tuple[Reminder, list[ReminderRecord]]],
-               now: datetime) -> LookAnswer:
+               now: datetime, said: SaidSince) -> LookAnswer:
     """The agent's reading of the reminders whose next look has arrived; ReminderAgentError when there is none
     (logged here, once)."""
-    text = look_text(person=person, now=now, reminders=reminders)
+    text = look_text(person=person, now=now, reminders=reminders, said=said)
     answer, model_id, elapsed_ms = await _call(workspace_path, LookAnswer, text, person=person, command="look",
                                                count=len(reminders))
     log.info(f"Reminders: the reminder agent read {len(reminders)} reminder(s) again for {person}", command="look",
-             model=model_id, answered=len(answer.reminders), elapsed_ms=elapsed_ms)
+             model=model_id, answered=len(answer.reminders), messages_since=len(said.lines), elapsed_ms=elapsed_ms)
     return answer

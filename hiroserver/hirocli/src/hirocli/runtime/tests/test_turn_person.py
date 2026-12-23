@@ -1,8 +1,8 @@
 """What a turn is shown of its person (Hiro Row 1 - Mind B, phase 3, "What Hiro sees").
 
-- Every turn of a person's shows what Hiro knows about them (About you) and their recent events (the live
-  short-term items and those whose outcome isn't known), kept for that person and that character, as the tables a
-  wake's prompt reads.
+- A turn whose conversation has a skill in use shows what Hiro knows about the person for it (the harness plan, phase
+  3: ``test_facts_when_needed.py``), and every turn their recent events (the live short-term items and those whose
+  outcome isn't known), kept for that person and that character, as the tables a wake's prompt reads.
 - A closed or expired item is never shown.
 - A person's memories are shown only in that person's turns.
 - The clock's line says how long ago the person last wrote; it is the first line under "## Replying".
@@ -25,15 +25,21 @@ from hiro_commons.timestamps import utc_iso
 from hiro_memory.testing import ScriptedChatModel, ai_text
 from langchain_core.messages import HumanMessage
 
-from hirocli.domain import person_memory
+from hirocli.domain import person_memory, skill_uses
 from hirocli.domain.conversation_channel import person_conversation
 from hirocli.domain.data_store import chat_user_id, data_db_path
 from hirocli.domain.message_store import patch_message_metadata, persist_inbound
 from hirocli.domain.people import add_person
 from hirocli.domain.person_memory import Edits, Fact, FactEdit, Item, ItemEdit
-from hirocli.runtime.agent_graph import ChatAgentGraph
+from hirocli.runtime.agent_graph import ChatAgentGraph, chat_history
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import fact_line, item_line, now_line, with_clock
+from hirocli.runtime.agent_graph.context_assembly import (
+    fact_line,
+    item_line,
+    now_line,
+    with_clock,
+    with_manners,
+)
 from hirocli.runtime.agent_graph.nodes import context as context_node
 from hirocli.runtime.agent_graph.nodes.call_model_support import enrich_last_human
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes, last_talked
@@ -80,7 +86,7 @@ def _knows(house: Path, user_id: int, character: str = "hiro", *, facts: list[tu
            items: list[ItemEdit] | None = None, day: str = TODAY) -> None:
     """Memory extraction's write, the two memories' one writer."""
     person_memory.apply(house, user_id, character, Edits(
-        facts=[FactEdit(group=group, fact=fact) for group, fact in facts or []], items=items or []),
+        facts=[FactEdit(skill="About you", group=group, fact=fact) for group, fact in facts or []], items=items or []),
         day=day, today=day, size=30, most_new=10)
 
 
@@ -97,6 +103,18 @@ def _shown(house: Path, user_id: int, conversation_id: int, current: str = "m-no
     return str(message.content)
 
 
+def _a_skill(house: Path, skill: str = "about_you", name: str = "About you") -> None:
+    (registry.house_dir(house) / skill).mkdir(parents=True)
+    (registry.house_dir(house) / skill / registry.SKILL_FILE).write_text(
+        f"name: {name}\nwhen: always\n\nText.", encoding="utf-8")
+
+
+def _using(house: Path, conversation_id: int, *skills: str) -> None:
+    """The person wrote five minutes ago, and Hiro's reply took ``skills`` up."""
+    _says(house, conversation_id, "m-using", NOW - timedelta(minutes=5))
+    assert skill_uses.write_reply(house, character_id="hiro", message_id="m-using", read=skills, left={})
+
+
 def _michel_known(house: Path) -> tuple[int, int]:
     user_id, conversation_id = _person(house, "Michel")
     _knows(house, user_id, facts=[("Work", "Builds his own software projects"), ("Family", "Married to Sara"),
@@ -110,8 +128,10 @@ def _michel_known(house: Path) -> tuple[int, int]:
 # -- what every turn of the person's shows ----------------------------------------------------------------------------
 
 
-def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(house: Path) -> None:
+def test_a_turn_with_the_skill_in_use_shows_what_hiro_knows_and_the_persons_recent_events(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id)
     head = "| Fact | Michel spoke of it | You spoke of it |\n|---|---|---|\n"
     spoken = "1 day (Dec 6) | not yet |"
@@ -128,12 +148,29 @@ def test_a_turn_shows_what_hiro_knows_about_its_person_and_their_recent_events(h
     assert shown.count("Now (the house's time)") == 1
 
 
+def test_a_turn_shows_the_facts_of_the_skill_in_use_and_each_skills_status_counts_its_own(house: Path) -> None:
+    _a_skill(house)
+    _a_skill(house, "media", "Media")
+    user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "media")
+    person_memory.apply(house, user_id, "hiro", Edits(facts=[FactEdit(skill="", group="Films", fact="Loved Severance")]),
+                        fact_skill=lambda _named, _else: "media", day=TODAY, today=TODAY, size=30, most_new=10)
+    shown = _shown(house, user_id, conversation_id)
+    assert "### Films" in shown and "| Loved Severance |" in shown
+    assert "Married to Sara" not in shown and "### Family" not in shown  # About you isn't in use
+    rows = {line.split(" | ")[0].removeprefix("| "): line for line in shown.splitlines() if line.startswith("| ")}
+    assert "You know 3 things about them (Work, Family)." in rows["About you"]
+    assert "You know 1 thing about them (Films)." in rows["Media"]
+
+
 def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path) -> None:
     """The instructions, the person's message, what the searches found, then the person and the skills (Mind B,
     phase 15: Michel's order and words)."""
     (registry.house_dir(house) / "wind_down").mkdir(parents=True)
     (registry.house_dir(house) / "wind_down" / registry.SKILL_FILE).write_text(WIND_DOWN, encoding="utf-8")
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id)
     marks = ["## Objective", "## Replying", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
              "- **Michel leads:**", "## Manners", "## Using what you are given", "## Last User Message",
@@ -141,25 +178,36 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
              "## Skills"]
     places = [shown.index(mark) for mark in marks]
     assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
-    # no skill is loaded in this conversation: "Michel leads" is the section's one rule
-    assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
-            "- **Michel leads:** when Michel asks something or chooses what to talk about, that is what matters to "
-            "Michel now: reply to it.\n\n## Manners\n\n") in shown
+    assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM. You last talked 5 minutes "
+            "ago.\n\n- **Michel leads:** when Michel asks something or chooses what to talk about, that is what "
+            "matters to Michel now: reply to it.\n- **A skill in use carries on:** About you is in use") in shown
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
-        "- **A question or an offer Michel didn't answer is dropped:** when Michel's message leaves all or part of "
-        "what you asked or offered unanswered, don't ask or offer that again. Wait until Michel brings it up.\n"
+        "- **A question or an offer Michel didn't answer is dropped:** Michel wrote about something else, or didn't "
+        "write back. Go on with what Michel says or with something new, and don't ask or offer it again, in other words "
+        "either. What Michel was deciding or about to do is another matter: ask how it turned out.\n"
+        "- **A plan or a remark comes from you once:** one that keeps coming back wears thin. The conversation "
+        "shows what you said, and \"You spoke of it\" shows the days you took a thing up. Take it up again when Michel "
+        "does, or once its day has come: that day, or after it to hear how it went.\n"
+        "- **You joke about a thing once:** another joke about it feels like the same one, in new words too. The "
+        "conversation shows what you have joked about. When the thing comes up again, answer what Michel says about it, "
+        "and join in when Michel is the one joking.\n"
+        "- **What Michel doesn't feel like doing is Michel's to speak of:** a grumble is over once it is said, and a "
+        "question about it only brings the chore back.\n"
+        "- **Michel runs Michel's own day:** when to sleep, to rest or to end a talk is Michel's to say. The hour, and "
+        "what you know of Michel's routine, are for understanding Michel.\n"
         "- **A worry comes first:** when Michel is worried or having a hard day, stay with that. Unrelated questions "
         "and jokes wait.\n"
         "- **What each person tells you stays with that person:** you talk with the others in Michel's house too, "
         "each in a conversation of their own. When Michel asks what one of them told you, say that it is theirs to "
         "tell, the way you keep what Michel tells you.\n\n## Using what you are given\n\n"
     ) in shown
-    assert "{name}" not in shown
+    assert "{name}" not in shown and "{manners}" not in shown
     assert ("## Skills\n\nThis is a list of skills to help you in the conversation with Michel. Read a skill with "
-            "`skill_read` before you use it: it stays with you for the rest of the conversation.\n\n"
-            "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| Evening wind-down |") in shown
+            "`skill_read` before you use it: it stays with you until you leave it with `skill_leave`. A skill you left "
+            "says in its status where it stopped.\n\n"
+            "| Skill | When it applies | Status | Last used |\n|---|---|---|---|\n| About you |") in shown
 
 
 def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_outcome_isnt_known(house: Path) -> None:
@@ -184,8 +232,11 @@ def test_a_closed_or_expired_item_is_never_shown_and_one_past_its_day_says_its_o
 
 
 def test_a_persons_memories_are_shown_only_in_their_own_turns_with_their_own_character(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     kid_user, kid_conversation = _person(house, "Joe", role="kid")
+    assert "Sara" in _shown(house, user_id, conversation_id)
     for theirs in (_shown(house, kid_user, kid_conversation, name="Joe"),
                    _shown(house, user_id, conversation_id, character="mira")):  # another character's memories
         assert "## About" not in theirs and "## Recent events" not in theirs
@@ -211,7 +262,9 @@ def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
 
 
 def test_a_turn_with_no_name_for_its_person_still_shows_their_memories(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
+    _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id, name="")
     assert "## About the person\n\nWhat you know about the person," in shown
     assert "What the person has going on these days" in shown and "You are the person's companion" in shown
@@ -263,10 +316,33 @@ def test_an_owners_instructions_with_no_replying_section_still_get_the_time() ->
 def test_a_reply_on_an_owners_own_instructions_reads_the_time_at_their_end(house: Path) -> None:
     user_id, conversation_id = _person(house, "Michel")
     prefs = WorkspacePreferencesRuntime(house)
-    prefs.change(lambda p: setattr(p.chat, "instructions", "Be brief with {name}."))
+    prefs.change(lambda p: (setattr(p.chat, "instructions", "Be brief with {name}."),
+                            setattr(p.chat, "manners", "Be polite to {name}.")))
     shown = _shown(house, user_id, conversation_id, prefs=prefs)
-    assert shown.startswith("Be brief with Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
+    # It holds no place for the manners: they come at its end, then the time
+    assert shown.startswith("Be brief with Michel.\n\nBe polite to Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
                             "## Last User Message")
+
+
+def test_the_manners_take_the_place_a_prompt_holds_for_them_or_its_end() -> None:
+    prompt = "## Replying\n\n- one\n\n{manners}\n\n## Using\n\n- two"
+    assert with_manners(prompt, "## Manners\n\n- kind\n") == (
+        "## Replying\n\n- one\n\n## Manners\n\n- kind\n\n## Using\n\n- two")
+    # An owner's own text saved without the place keeps its words
+    assert with_manners("Be brief.\n", "- kind") == "Be brief.\n\n- kind"
+    # Manners the owner cleared: the place goes, and leaves no gap
+    assert with_manners(prompt, " ") == "## Replying\n\n- one\n\n## Using\n\n- two"
+    assert with_manners("Be brief.", "") == "Be brief." and with_manners("", "- kind") == "- kind"
+
+
+def test_an_event_that_happened_reads_with_no_outcome_to_ask_about(house: Path) -> None:
+    user_id, conversation_id = _person(house, "Michel")
+    _knows(house, user_id, day="2026-12-05", items=[
+        ItemEdit(kind="coming", what="The job interview", own_date="2026-12-05", matters_until="2026-12-10"),
+        ItemEdit(kind="happened", what="Dinner at Sara's parents", own_date="2026-12-04")])
+    shown = _shown(house, user_id, conversation_id)
+    assert "| The job interview | coming | Saturday, December 5 (yesterday) | outcome not known |" in shown
+    assert "| Dinner at Sara's parents | happened | Friday, December 4 (2 days ago) |  |" in shown
 
 
 # -- a turn's record: each thing on one line (pure) --------------------------------------------------------------------
@@ -276,7 +352,7 @@ def test_the_records_lines() -> None:
     today = date(2026, 12, 30)
     items = [
         Item(id=1, kind="coming", what="The trip to Paris", own_date="2027-01-02", matters_until="2027-01-10"),
-        Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-29",
+        Item(id=2, kind="coming", what="Dinner at Sara's parents", own_date="2026-12-29",
              matters_until="2027-01-02", state=person_memory.OUTCOME_NOT_KNOWN),
         Item(id=3, kind="coming", what="The dentist", weight="minor", own_date="2026-12-30",
              matters_until="2026-12-31"),
@@ -284,7 +360,7 @@ def test_the_records_lines() -> None:
     ]
     assert [item_line(item, "Michel", today) for item in items] == [
         "- coming · Saturday, January 2, 2027 (in 3 days): The trip to Paris",
-        "- happened · Tuesday, December 29 (yesterday) · outcome not known: Dinner at Sara's parents",
+        "- coming · Tuesday, December 29 (yesterday) · outcome not known: Dinner at Sara's parents",
         "- coming · Wednesday, December 30 (today): The dentist",
         "- coming · Thursday, December 31 (tomorrow): Maro's school play",
     ]
@@ -324,8 +400,12 @@ class _Heard(ScriptedChatModel):
 
 
 @pytest.mark.asyncio
-async def test_in_a_whole_turn_the_model_reads_the_persons_memories_and_the_history_stays_clean(house: Path) -> None:
+async def test_in_a_whole_turn_the_model_reads_the_persons_memories_and_the_history_stays_clean(
+        house: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(chat_history, "utc_now", lambda: NOW)  # the clock the conversation in use is told by
+    _a_skill(house)
     user_id, conversation_id = await asyncio.to_thread(_michel_known, house)
+    await asyncio.to_thread(_using, house, conversation_id, "about_you")
     model = _Heard(responses=[ai_text("How are you feeling about Tuesday's results?")], heard=[])
     services = make_agent_services(house, preferences=WorkspacePreferencesRuntime(house), memory=FakeMemory())
     compiled = ChatAgentGraph(services).build(ChatGraphConfig(model=model, tools=[], model_id="fake:model",

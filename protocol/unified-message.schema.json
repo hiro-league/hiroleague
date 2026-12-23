@@ -89,7 +89,7 @@
       "required": ["content_type"],
       "properties": {
         "content_type": {
-          "enum": ["text", "json", "image", "audio", "video", "file", "location"]
+          "enum": ["text", "json", "image", "audio", "video", "file", "location", "link_card"]
         },
         "body": { "type": "string" },
         "metadata": { "type": "object" }

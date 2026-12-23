@@ -43,6 +43,7 @@ from .db import db_path, ensure_db
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
 
 OWNER_ROLE = "owner"
+KID_ROLE = "kid"  # its id stays when the role is renamed
 
 log = Logger.get("PEOPLE")
 
@@ -50,7 +51,7 @@ log = Logger.get("PEOPLE")
 DEFAULT_ROLES: tuple[tuple[str, str, bool], ...] = (
     (OWNER_ROLE, "Owner", True),
     ("adult", "Adult", False),
-    ("kid", "Kid", False),
+    (KID_ROLE, "Kid", False),
 )
 
 NAME_MAX = 80

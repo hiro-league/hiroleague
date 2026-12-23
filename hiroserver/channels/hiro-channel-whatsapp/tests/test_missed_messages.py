@@ -35,7 +35,7 @@ class _Bridge:
         self.sent: list[str] = []
         self._offline = offline
 
-    async def deliver_text(self, jid: str, text: str) -> None:
+    async def deliver_text(self, jid: str, text: str, card: Any = None) -> None:
         if self._offline is not None:
             raise self._offline
         self.sent.append(text)

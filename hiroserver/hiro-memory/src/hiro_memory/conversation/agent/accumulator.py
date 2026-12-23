@@ -15,6 +15,7 @@ class AccumulatedItem:
     payload: dict[str, Any]
     search_id: int
     goal: str
+    number: int = 0  # its place in the order found, from 1: what the search agent names it by
 
 
 def _normalize_kind(raw: str) -> Kind:
@@ -62,6 +63,7 @@ class Accumulator:
                 payload=dict(hit),
                 search_id=search_id,
                 goal=goal,
+                number=len(self._by_key) + 1,
             )
             self._by_key[key] = item
             added.append(item)

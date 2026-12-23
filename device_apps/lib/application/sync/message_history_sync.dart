@@ -9,6 +9,7 @@ import '../../data/local/database/app_database.dart';
 import '../../data/local/database/daos/channels_dao.dart';
 import '../../data/local/database/daos/message_attachments_dao.dart';
 import '../../data/local/database/daos/messages_dao.dart';
+import '../../data/local/database/link_card_rows.dart';
 import '../../data/remote/gateway/gateway_contract.dart';
 import '../../domain/models/message/audio_attachment.dart';
 import '../../domain/models/message/message_status.dart';
@@ -29,6 +30,11 @@ final class MessageHistorySyncResult {
   final int attachments;
   final int pages;
 }
+
+/// Each sync reads the last minute before its cursor again: a link's card joins
+/// its message some seconds after it, and one that joined while this phone was
+/// away would never come otherwise. What is already here stays untouched.
+const _readAgain = Duration(minutes: 1);
 
 final class MessageHistorySync {
   MessageHistorySync({
@@ -68,9 +74,11 @@ final class MessageHistorySync {
 
     final started = DateTime.now();
     var afterIso = channel.lastHistorySyncedAt != null
-        ? _serverIsoFromMs(channel.lastHistorySyncedAt!)
+        ? _serverIsoFromMs(
+            channel.lastHistorySyncedAt! - _readAgain.inMilliseconds,
+          )
         : null;
-    var afterId = channel.lastHistorySyncedExternalId;
+    String? afterId;
     var maxCreatedAtMs = channel.lastHistorySyncedAt;
     var maxCreatedAtId = channel.lastHistorySyncedExternalId;
     var messagesCount = 0;
@@ -229,6 +237,13 @@ final class MessageHistorySync {
         audioItem,
       );
       if (inserted) attachmentCount += 1;
+    }
+
+    for (final item in content) {
+      final card = linkCardRow(messageId, item, createdAtMs: createdAtMs);
+      if (card == null) continue;
+      await _attachmentsDao.insertOrIgnore(card);
+      attachmentCount += 1;
     }
 
     return _AppliedMessage(attachments: attachmentCount);

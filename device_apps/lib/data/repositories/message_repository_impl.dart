@@ -22,6 +22,7 @@ import '../local/database/app_database.dart';
 import '../local/database/daos/channels_dao.dart';
 import '../local/database/daos/message_attachments_dao.dart';
 import '../local/database/daos/messages_dao.dart';
+import '../local/database/link_card_rows.dart';
 
 part 'message_repository_impl.g.dart';
 
@@ -310,6 +311,9 @@ class MessageRepositoryImpl implements MessageRepository {
       case EventWire.messageVoiced:
         await _handleMessageVoiced(refId, event.data);
 
+      case EventWire.messageContentAdded:
+        await _keepCard(refId, event.data);
+
       case EventWire.resourceChanged:
         _log.debug('Resource changed hint received');
 
@@ -318,6 +322,23 @@ class MessageRepositoryImpl implements MessageRepository {
           'Ignoring unknown event type',
           fields: {'event_type': event.type},
         );
+    }
+  }
+
+  /// A link's card, kept with its message; its picture is fetched as any file.
+  Future<void> _keepCard(String messageId, Map<String, dynamic> item) async {
+    final card = linkCardRow(
+      messageId,
+      item,
+      createdAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+    if (card == null) return;
+    // Its message may not be here yet: the history brings both
+    if (await _messagesDao.getById(messageId) == null) return;
+    await _attachmentsDao.insertOrIgnore(card);
+    _log.info('🔗 Link card — joined its message', fields: {'ref_id': messageId});
+    if (card.fetchStatus.value == AttachmentFetchStatus.pending.name) {
+      _onFileToFetch?.call();
     }
   }
 
@@ -654,6 +675,10 @@ class MessageRepositoryImpl implements MessageRepository {
         isOutbound: Value(isOutbound),
       ),
     );
+    // A message that waited for this phone brings its link's card with it
+    for (final item in msg.content) {
+      await _keepCard(id, item.toJson());
+    }
 
     await _touchChannelTimestamp(channelId, timestamp);
   }
@@ -763,6 +788,7 @@ class MessageRepositoryImpl implements MessageRepository {
       voiceReply: voiceAttachment != null
           ? _audioAttachmentFromRecord(voiceAttachment)
           : null,
+      card: linkCardAmong(attachments),
     );
   }
 

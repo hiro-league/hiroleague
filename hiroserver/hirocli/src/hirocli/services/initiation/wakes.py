@@ -56,7 +56,7 @@ from ...runtime.event_hub import DROPPED, FAILED, HELD, HIRO_WANTS_TO_TALK, SENT
 from ...runtime.permission_gate import PASS, PermissionGate
 from ...runtime.scheduler import JobRun
 from ..ai_ask.gate import noting_calls
-from ..skills import registry
+from ..skills import registry, uses
 from .turn import Answer, Ask, Decision, InitiationError
 
 log = Logger.get("SVC.INITIATION")
@@ -185,7 +185,8 @@ def start_event(*, person_id: str, user_id: int, decision: Decision, skill: regi
     felt = expression_of(decision.feeling, decision.strength, strip=decision.strip, action=decision.action,
                          action_when=decision.action_when)
     stamp = {"skill": skill.id if skill else "", "skill_name": skill.name if skill else "",
-             "intent": " ".join(decision.intent.split()), "why": " ".join(decision.why_now.split())}
+             "intent": " ".join(decision.intent.split()), "asks": " ".join(decision.asks.split()),
+             "why": " ".join(decision.why_now.split())}
     return HIRO_WANTS_TO_TALK.event(
         for_person=person_id, sending_id=sending_id, explicit=False, loses_value_at=now + worth(decision.worth_hours),
         carries={USER: user_id, TEXT: message, ABOUT: stamp["intent"] or mind_records.first_words(message),
@@ -216,6 +217,14 @@ class Initiation:
 
     def _every(self) -> timedelta:
         return timedelta(minutes=int(self._preferences().initiation.wake_every_min))
+
+    async def catch_up(self) -> None:
+        """At start-up, before the runner runs: what a first message sent just before a stop did for a skill is kept
+        now (a fix: its record was cut off, so its skill was in no use and its question unknown)."""
+        try:
+            await asyncio.to_thread(uses.keep_missed_starts, self._path, self._quiet())
+        except Exception:  # the server starts all the same
+            log.error("❌ Initiation: the first messages sent before the start couldn't be looked at", exc_info=True)
 
     async def prepare(self) -> None:
         """The wakes planned again from the people and the frequency, before the runner runs; none while the feature
@@ -390,22 +399,18 @@ class Initiation:
         if what == SENT:
             await self._sent(event)
 
-    async def _sent(self, event: Event) -> None:
-        """A first message left: the skill it follows keeps that it started this with the person."""
-        stamp = event.carries.get(STAMP) or {}
-        skill = str(stamp.get("skill") or "")
-        if not skill:
-            return
-        from ...domain import skill_records
+    def _quiet(self) -> timedelta:
+        """The silence after which a conversation is over: memory's own gap."""
+        return timedelta(minutes=int(self._preferences().memory.extraction.session_gap_minutes))
 
-        user_id = int(event.carries[USER])
+    async def _sent(self, event: Event) -> None:
+        """A first message left: the skill it follows is in use from it on, and what it asks waits for an answer
+        (``services/skills/uses.py``)."""
         try:
-            channel, _hiro = await asyncio.to_thread(_conversation, self._path, user_id)
-            await asyncio.to_thread(skill_records.start, self._path, user_id, channel.character_id, skill,
-                                    str(stamp.get("intent") or "") or str(event.carries.get(TEXT) or ""))
+            await asyncio.to_thread(uses.keep_start, self._path, event.sending_id, self._quiet())
         except Exception:  # the message went: a record that couldn't be kept never sends it again
-            log.error("❌ Initiation: the skill's record of a start couldn't be kept", skill=skill, user_id=user_id,
-                      exc_info=True)
+            log.error("❌ Initiation: what a first message did for a skill couldn't be kept — the next start keeps it",
+                      msg_id=event.sending_id, exc_info=True)
 
 
 __all__ = ["FEATURE", "PART", "Initiation", "describe", "people_to_wake", "plan", "purpose_of", "start_event",

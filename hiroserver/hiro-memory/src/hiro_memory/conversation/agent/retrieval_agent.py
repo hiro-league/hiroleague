@@ -28,8 +28,9 @@ from langchain_core.tools import StructuredTool
 
 from hiro_memory.settings import RetrievalAgentLimits
 from hiro_memory.replies import normalize_reply_content
-from hiro_memory.conversation.agent.accumulator import Accumulator
+from hiro_memory.conversation.agent.accumulator import AccumulatedItem, Accumulator
 from hiro_memory.conversation.agent.agent_trace import compact_recall_item
+from hiro_memory.conversation.agent.picks import UnreadablePicks, read_picks
 from hiro_memory.conversation.agent.search_tool import (
     SearchMemoryArgs,
     SearchMemoryQuery,
@@ -46,6 +47,10 @@ _FINAL_ANSWER_INSTRUCTION = (
     "You have finished searching. Using ONLY what the searches above returned, give your final "
     "answer — concise, or 'No information available.' if the searches don't support one."
 )
+# The same moment for a search that ends by picking the useful items (``pick_useful``): its prompt gives the form.
+_FINAL_PICKS_INSTRUCTION = (
+    "You have finished searching. Using ONLY what the searches above returned, give your final turn, in its form."
+)
 
 
 @dataclass
@@ -57,6 +62,14 @@ class RetrievalResult:
     # memory_recall ledger node — otherwise a recall that returned nothing because every search
     # errored is indistinguishable from one that genuinely found nothing.
     error_count: int = 0
+    # Only with ``pick_useful``: the numbers (``AccumulatedItem.number``) of the items the search judged useful, and
+    # its note on them. None when it wasn't asked, or when its last answer couldn't be read: everything found stands.
+    useful: frozenset[int] | None = None
+    note: str = ""
+
+    def useful_items(self, items: list[AccumulatedItem]) -> list[AccumulatedItem]:
+        """The ones among ``items`` the search judged useful, in their order; all of them when ``useful`` is None."""
+        return items if self.useful is None else [item for item in items if item.number in self.useful]
 
 
 def _tool_call_id(call: dict[str, Any]) -> str:
@@ -260,13 +273,14 @@ async def _final_answer_turn(
     *,
     model: BaseChatModel,
     messages: list[AnyMessage],
+    instruction: str = _FINAL_ANSWER_INSTRUCTION,
 ) -> tuple[str, Any]:
     """Exit B only: ONE tool-free call → a plain final answer over the accumulator. We invoke the
     tools-UNBOUND model (not ``search_model``) so it cannot search again and is forced to answer —
     provider-uniform, no structured-output schema needed. Never raises (degrades to empty answer).
 
     Returns ``(answer_text, raw_reply)`` — the raw reply carries ``usage_metadata`` for the ledger."""
-    final_messages = [*messages, HumanMessage(content=_FINAL_ANSWER_INSTRUCTION)]
+    final_messages = [*messages, HumanMessage(content=instruction)]
     try:
         reply = await model.ainvoke(final_messages, config={"run_name": "retrieval_final"})
     except Exception:
@@ -290,6 +304,8 @@ async def run_retrieval(
     user_name: str = "",
     agent_name: str = "",
     per_step_usage: bool = False,
+    pick_useful: bool = False,
+    now_line: str = "",
 ) -> RetrievalResult:
     """Drive the bounded retrieval loop; returns the populated accumulator + declared reduce/answer.
 
@@ -312,6 +328,14 @@ async def run_retrieval(
     into the transcript for ordered emission) instead of flushing it live. The parent still gets the
     aggregate LLM cost either way (the per-turn sub-rows are flushed ``no_fold`` so nothing is
     double-counted). Eval keeps the default (``False``) — live rerank flush, no per-turn sub-rows.
+
+    ``pick_useful`` (chat) ends the search by naming the items the reply needs: each item is shown with its number,
+    and the last answer, in the form ``prompt_text`` asks for, is read into the result's ``useful`` and ``note``. Eval
+    keeps the default (``False``): no numbers shown, everything found and the answer as written.
+
+    ``now_line`` (chat) says the day and time, in the caller's words: it opens the last message, on a line of its own
+    before the question (a fix: with no day given, a search worked out a wrong one). Only the message sent holds it:
+    the question itself, as it is searched and traced, doesn't. Eval keeps the default (""): the question alone.
     """
     started_ms = int(time.perf_counter() * 1000)
     acc = Accumulator()
@@ -324,6 +348,7 @@ async def run_retrieval(
         # Under per-step usage (chat/trace) each search defers its rerank ledger row so the loop can
         # emit it in order (search → its rerank) as a ``memory_recall/rerank`` sub-node.
         defer_rerank_ledger=per_step_usage,
+        show_numbers=pick_useful,
     )
     lc_tool = build_search_memory_langchain_tool(search_tool)
 
@@ -345,7 +370,7 @@ async def run_retrieval(
     messages: list[AnyMessage] = [SystemMessage(content=formatted_prompt)]
     if history:
         messages.extend(history)
-    messages.append(HumanMessage(content=question))
+    messages.append(HumanMessage(content=f"{now_line}\n{question}" if now_line else question))
     transcript: list[dict[str, Any]] = []
     # Accumulates the loop's own LLM token usage across every turn; written once to the
     # memory_recall ledger entry at the end (the refactor dropped this, so the node showed $0).
@@ -436,6 +461,7 @@ async def run_retrieval(
     # return content as a LIST of blocks ([{"type":"text","text":...}]), so a str-only check left
     # stop_text empty and forced the exit-B answer turn on EVERY question (duplicate answer call).
     stop_text = normalize_reply_content(last_stop.content).strip() if last_stop is not None else ""
+    final_failed = False  # the exit-B call raised, and said so in its own warning
     if acc.size() == 0 and allow_abstain:
         # Phase 0 abstain: the loop recalled nothing and this surface (chat) permits skipping — do
         # NOT run eval's verbatim fallback or a forced answer turn; return an empty draft so the
@@ -464,7 +490,12 @@ async def run_retrieval(
         # (changed 2026-07-03) — the loop's search budget stays == max_agent_turns and the trajectory
         # reads e.g. "4 / 4" instead of "5 / 4".
         t_ans = time.perf_counter()
-        answer_text, final_raw = await _final_answer_turn(model=model, messages=messages)
+        answer_text, final_raw = await _final_answer_turn(
+            model=model,
+            messages=messages,
+            instruction=_FINAL_PICKS_INSTRUCTION if pick_useful else _FINAL_ANSWER_INSTRUCTION,
+        )
+        final_failed = final_raw is None
         ans_dur_ms = int((time.perf_counter() - t_ans) * 1000)
         _accumulate_message_usage(usage_totals, final_raw)
         # Exit-B compose call = its own priced sub-node (memory/recall_answer) under per_step_usage.
@@ -480,6 +511,17 @@ async def run_retrieval(
                 **_message_usage(final_raw),
             }
         )
+    useful: frozenset[int] | None = None
+    note = ""
+    if pick_useful and acc.size() > 0:
+        try:
+            picks = read_picks(answer_text, found=acc.size())
+            useful, note = picks.useful, picks.note
+        except UnreadablePicks as exc:
+            # Too much is better than nothing: ``useful`` stays None, so everything found is handed over
+            if not final_failed:
+                log.warning("⚠️ retrieval — last answer can't be read; all %d item(s) handed over", acc.size(),
+                            error=str(exc))
     # Attribute the loop's total LLM cost to the parent memory_recall ledger node (like eval), so the
     # top recall row always reflects the recall's LLM cost. Under per_step_usage the per-turn/answer
     # sub-rows ALSO show their slice, but they're flushed ``no_fold`` (display-only) so the same
@@ -515,6 +557,8 @@ async def run_retrieval(
         answer_text=answer_text,
         transcript=transcript,
         error_count=error_count,
+        useful=useful,
+        note=note,
     )
 
 

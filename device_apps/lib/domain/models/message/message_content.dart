@@ -1,4 +1,5 @@
 import 'audio_attachment.dart';
+import 'link_card.dart';
 import 'message_type.dart';
 
 /// Sealed hierarchy of message content variants.
@@ -10,12 +11,15 @@ sealed class MessageContent {
 }
 
 final class TextContent extends MessageContent {
-  const TextContent(this.text, {this.voiceReply});
+  const TextContent(this.text, {this.voiceReply, this.card});
 
   final String text;
 
   /// Voice reply attached after receiving a message.voiced event from the server.
   final AudioAttachment? voiceReply;
+
+  /// The card of its first link, which joins after the words.
+  final LinkCard? card;
 
   bool get hasVoice => voiceReply != null;
 

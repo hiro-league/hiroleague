@@ -41,10 +41,12 @@ export type CustomFieldKey =
   | 'spokenClipsStats'
   | 'alwaysTools'
   | 'agentTools'
+  | 'skillSwitches' // Hiro Harness - What Hiro has in mind: the skills' switches
   | 'featureSwitches'
   // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
   | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
   | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
+  | 'webSearchKey' // the owner's own web search: its key, optional
   | 'https'; // the https switch and its certificate
 
 export type PrefFieldSpec =

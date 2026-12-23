@@ -76,6 +76,13 @@ class Acting:
     roles: Mapping[str, list[str]] = field(default_factory=dict)
     workspace_id: str | None = None  # its id in the registry, for a tool that takes a workspace's name
 
+    @property
+    def kid(self) -> bool:
+        """Whether they hold the Kid role, whatever other role they hold with it."""
+        from ..domain.people import KID_ROLE
+
+        return KID_ROLE in self.roles
+
     def reach(self, right: ToolRight) -> Reach:
         """How far this person reaches for a tool's right: "all", "own" (a grant for their own things) or "no"."""
         from ..runtime.preferences_runtime import switched_off

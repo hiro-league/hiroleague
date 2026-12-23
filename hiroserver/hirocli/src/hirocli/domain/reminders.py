@@ -302,16 +302,34 @@ def _moment(value: str) -> datetime | None:
     return parse_iso8601_utc(value) if value else None
 
 
+def _looks_in(conn: sqlite3.Connection, user_id: int) -> list[tuple[datetime, Reminder]]:
+    """The person's open reminders Hiro follows up that have a next look, each with when it comes
+    (:func:`_look_comes_in`), the earliest first."""
+    rows = conn.execute("SELECT * FROM reminders WHERE user_id = ? AND status = 'open' AND follow_up = 1 "
+                        "AND next_look != ''", (user_id,)).fetchall()
+    return sorted(((_look_comes_in(conn, r), r) for r in map(_from_row, rows)), key=lambda look: look[0])
+
+
+def _look_comes_in(conn: sqlite3.Connection, r: Reminder) -> datetime:
+    """When a reminder's next look comes: not while its check-in is on its way (planned, held by the gate, or tried
+    again). A fix: a look read it before the sending was recorded, and planned the same question again. What settles the
+    check-in moves the look (:func:`_after_check_in`). One that nothing ever settles is read all the same, at the first
+    look moment after the check-in lost its value, when it can't be sent any more."""
+    look = parse_iso8601_utc(r.next_look)
+    if not r.check_in_at:
+        return look
+    at = parse_iso8601_utc(r.check_in_at)
+    if _marks_in(conn, r.id).get(stamp(at), set()) & set(_CHECK_IN_OVER):
+        return look
+    return max(look, next_moment(at + CHECK_IN_KEEPS_VALUE))
+
+
 def _plan_look_in(conn: sqlite3.Connection, user_id: int) -> None:
-    """Set the person's next-look wake-up at their earliest next look (open reminders Hiro follows up), or remove it
-    when they have none. Inside the transaction that changed their reminders, so the two never disagree."""
-    rows = conn.execute(
-        "SELECT next_look FROM reminders WHERE user_id = ? AND status = 'open' AND follow_up = 1 AND next_look != ''",
-        (user_id,),
-    ).fetchall()
-    looks = [m for m in (_moment(r["next_look"]) for r in rows) if m is not None]
+    """Set the person's next-look wake-up at the earliest next look to come (:func:`_looks_in`), or remove it when they
+    have none. Inside the transaction that changed their reminders, so the two never disagree."""
+    looks = _looks_in(conn, user_id)
     if looks:
-        wake_ups.set_in(conn, KEEPER, look_purpose(user_id), min(looks))
+        wake_ups.set_in(conn, KEEPER, look_purpose(user_id), looks[0][0])
     else:
         wake_ups.remove_in(conn, KEEPER, look_purpose(user_id))
 
@@ -361,6 +379,8 @@ def plan_all_looks(workspace_path: Path) -> int:
 # The records that settle a moment, and the one that counts a failed try
 SETTLED = ("sent", "failed", "not_sent", "held")
 TRIED = "tried"
+# What ends a check-in: it was sent, or it never will be. One the gate holds isn't over: its review settles it
+_CHECK_IN_OVER = ("sent", "failed", "not_sent")
 # A repeating reminder's records: done for one of its times, moved to its next time, ended after its last
 DONE_ONCE = "done_once"
 NEXT_TIME = "next_time"
@@ -390,6 +410,20 @@ def sending_of(purpose: str) -> tuple[str, int] | None:
 def stamp(moment: datetime) -> str:
     """A moment as a sending's record keeps it (UTC, to the second): with the reminder, a sending's id."""
     return wake_ups.stamp(moment)
+
+
+def sending_id(prefix: str, ids: list[int], at: str) -> str:
+    """One sending id for a message about reminders: one reminder's (``reminder:12:<moment>``), or several at one
+    moment's (``reminder:12+15:<moment>``), so the same group sent again after a stop is the same message."""
+    return f"{prefix}:{'+'.join(str(i) for i in sorted(ids))}:{at}"
+
+
+def is_sending_of(sent: str, reminder_id: int, at: str) -> bool:
+    """Whether a message's sending id (:func:`sending_id`) is a reminder's own at its moment ``at``, alone or with
+    others."""
+    _, _, rest = sent.partition(":")
+    ids, _, moment = rest.partition(":")
+    return moment == at and str(reminder_id) in ids.split("+")
 
 
 class Moment(BaseModel):
@@ -429,6 +463,26 @@ def its_time(r: ReminderFields, parts: dict[str, str]) -> datetime | None:
     day = Date.fromisoformat(r.date)
     hour, minute = (int(x) for x in _clock(r, parts).split(":"))
     return datetime(day.year, day.month, day.day, hour, minute).astimezone().astimezone(UTC)
+
+
+def with_next_look(workspace_path: Path, fields: ReminderFields, now: datetime) -> ReminderFields:
+    """A reminder as the reminder agent wrote it, added or changed: one with no next look gets one when it needs one.
+
+    - One Hiro follows up: the first look moment after its time, or after now when it has none. A fix: the agent wrote
+      "Hiro follows up" with no next look, and nothing ever read that reminder again. Not one with no date that waits
+      for a person or a place: it comes up when the person says they are there.
+    - One Hiro kept on its own, always (it comes up only as a check-in planned there): the first look moment from its
+      day, or from now."""
+    if fields.next_look:
+        return fields
+    day = datetime.combine(Date.fromisoformat(fields.date), datetime.min.time()).astimezone() if fields.date else now
+    if fields.asked_by == "hiro":
+        start = day
+    elif not fields.follow_up or (not fields.date and (fields.about_person or fields.place)):
+        return fields
+    else:
+        start = its_time(fields, _parts_of_day(workspace_path)) or day
+    return fields.model_copy(update={"next_look": utc_iso(next_moment(max(now, start)))})
 
 
 def moments(r: ReminderFields, parts: dict[str, str]) -> list[Moment]:
@@ -764,10 +818,47 @@ def check_ins_with(workspace_path: Path, user_id: int, at: datetime, now: dateti
     return found
 
 
+def check_in_written(workspace_path: Path, reminder_ids: Iterable[int], at: datetime) -> datetime | None:
+    """When what to ask at the check-ins of one moment was written: the look that planned them, the earliest one when
+    they were planned at several. None when no record says."""
+    written = []
+    for rid in reminder_ids:
+        planned = [r for r in records(workspace_path, rid)
+                   if r.what == "check_in" and r.moment and stamp(parse_iso8601_utc(r.moment)) == stamp(at)]
+        written += [parse_iso8601_utc(r.created_at) for r in planned[-1:]]
+    return min(written, default=None)
+
+
+def _after_check_in(conn: sqlite3.Connection, reminder_id: int, what: str, at: str) -> None:
+    """What follows once a reminder's check-in at ``at`` is over (:data:`_CHECK_IN_OVER`), inside the caller's
+    transaction. A next look that waited for it comes at the first look moment from now. With none set, Hiro's own idea
+    closes. A fix: it stayed open for good, since nothing read it again. One the person asked for is never closed here:
+    what they asked for may still be to do."""
+    if what not in _CHECK_IN_OVER:
+        return
+    r = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone())
+    if r.status != "open" or not r.check_in_at or stamp(parse_iso8601_utc(r.check_in_at)) != at:
+        return
+    if r.next_look:
+        since = max(utc_now(), parse_iso8601_utc(at))
+        if parse_iso8601_utc(r.next_look) <= since:
+            conn.execute("UPDATE reminders SET next_look = ? WHERE id = ?", (utc_iso(next_moment(since)), reminder_id))
+        _plan_look_in(conn, r.user_id)
+        return
+    if r.asked_by != "hiro":
+        return
+    now = utc_iso(utc_now())
+    conn.execute("UPDATE reminders SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?",
+                 (now, now, reminder_id))
+    _record(conn, reminder_id, "done", "keeper")
+    log.info(f"Reminders: {_named(r)} closed — Hiro's own idea, and its check-in is over", reminder_id=reminder_id,
+             check_in=what)
+
+
 def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: datetime, detail: str = "") -> int:
     """Record what became of one of a reminder's moments (sent, failed, not_sent, held, or a failed try), then set its
-    sending wake-ups again. A second "sent" for the same moment is not kept (its sending id). Answers how many tries
-    that moment has had."""
+    sending wake-ups again. A second "sent" for the same moment is not kept (its sending id). What follows a
+    check-in that is over is done with it (:func:`_after_check_in`). Answers how many tries that moment has had."""
     at = stamp(moment)
     with _connect(workspace_path) as conn:
         if conn.execute("SELECT 1 FROM reminders WHERE id = ?", (reminder_id,)).fetchone() is None:
@@ -778,6 +869,7 @@ def record_sending(workspace_path: Path, reminder_id: int, what: str, moment: da
         )
         tries = conn.execute("SELECT COUNT(*) FROM reminder_records WHERE reminder_id = ? AND what = ? AND moment = ?",
                              (reminder_id, TRIED, at)).fetchone()[0]
+        _after_check_in(conn, reminder_id, what, at)
         _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
@@ -1021,10 +1113,10 @@ LookOutcome = Literal["nothing_yet", "check_in", "changed", "over"]
 
 
 def due_for_look(workspace_path: Path, user_id: int, now: datetime) -> list[Reminder]:
-    """The person's reminders whose next look has arrived, and no others: open, followed up, the earliest first."""
-    due = [r for r in of_user(workspace_path, user_id, ["open"])
-           if r.follow_up and r.next_look and parse_iso8601_utc(r.next_look) <= now]
-    return sorted(due, key=lambda r: r.next_look)
+    """The person's reminders whose next look has arrived, and no others: open, followed up, no check-in of theirs on
+    its way (:func:`_look_comes_in`), the earliest first."""
+    with _connect(workspace_path) as conn:
+        return [r for at, r in _looks_in(conn, user_id) if at <= now]
 
 
 def apply_look(workspace_path: Path, seen: Reminder, outcome: LookOutcome, *, next_look: str = "",
@@ -1144,14 +1236,17 @@ def when_words(r: ReminderFields, today: Date | None = None) -> str:
 
 
 def short_line(r: Reminder, today: Date | None = None) -> str:
-    """One reminder as one short line, for Hiro and the command line: "#12 Dentist · Tue, Dec 8, 3:00 PM · open"."""
-    bits = [f"#{r.id} {r.title}", when_words(r, today)]
+    """One reminder as one short line, for Hiro and the command line: "#12 Dentist · Tue, Dec 8, 3:00 PM · open". Hiro's
+    own idea says no time: nothing is ever sent at it (a fix: Hiro read it, and promised the person a nudge then)."""
+    bits = [f"#{r.id} {r.title}"]
+    if r.asked_by != "hiro":
+        bits.append(when_words(r, today))
     if r.about_person:
         bits.append(f"about {r.about_person}")
     if r.place:
         bits.append(f"at {r.place}")
     bits.append(r.status)
     if r.asked_by == "hiro":
-        # Says whose idea it is, nothing more: whether it is brought up stays Hiro's judgment.
+        # Says whose idea it is: Hiro keeps it quietly, and asks about it when it comes back
         bits.append("your own, the person never asked for it")
     return " · ".join(bits)

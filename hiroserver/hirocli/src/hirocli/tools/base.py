@@ -8,7 +8,7 @@ tool.execute() and render/forward the result.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -26,6 +26,17 @@ class ToolParam:
     type_: type
     description: str
     required: bool = True
+
+
+@dataclass(frozen=True)
+class ToolAnswer:
+    """One of Hiro's tools' answer with something beside it: ``text`` is all the model reads in its turn. The tool's
+    record, on the person's message, also holds what later turns read of the call in place of the answer (``later``;
+    "" for its first words, as for any tool) and what the tool itself reads again another day (``kept``)."""
+
+    text: str
+    later: str = ""
+    kept: dict[str, Any] = field(default_factory=dict)
 
 
 class Tool(ABC):

@@ -215,8 +215,8 @@ class MemoryRetrievalPreferences(BaseModel):
 
 
 class PersonMemoryPreferences(BaseModel):
-    """What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
-    knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+    """What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows
+    about them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a
     conversation, with its own AI profile and prompt; it runs while memory and remembering are on
     (``memory.enabled``, ``memory.extraction.enabled``)."""
 
@@ -251,7 +251,7 @@ class PersonMemoryPreferences(BaseModel):
             "for the longest time leave first."
         ),
     )
-    # Mind B, phase 10: an item that is over is kept a while to be seen, never read in a turn
+    # Mind B, phase 10: an item that is over is kept a while to be seen and updated, never read in a turn
     over_kept_days: int = Field(
         default=30,
         ge=1,
@@ -259,7 +259,8 @@ class PersonMemoryPreferences(BaseModel):
         title="Days to keep items that are over",
         description=(
             "How long a short-term item that is over (the person said so, its day passed, or it left when short-term "
-            "memory was full) stays on the Memories page before it is removed. Hiro never reads it."
+            "memory was full) stays on the Memories page before it is removed. Memory extraction reads it, to update it "
+            "when the person says more about it; Hiro's replies and first messages never do."
         ),
     )
     new_items_per_run: int = pref_field(
@@ -292,5 +293,5 @@ class MemoryPreferences(BaseModel):
     search: MemorySearchPreferences = Field(default_factory=MemorySearchPreferences)
     extraction: MemoryExtractionPreferences = Field(default_factory=MemoryExtractionPreferences)
     retrieval: MemoryRetrievalPreferences = Field(default_factory=MemoryRetrievalPreferences)
-    # About you and short-term memory, and the memory extraction that writes them (Hiro Row 1 - Mind B)
+    # The facts and short-term memory kept of each person, and the memory extraction that writes them (Hiro Row 1 - Mind B)
     person: PersonMemoryPreferences = Field(default_factory=PersonMemoryPreferences)

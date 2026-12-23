@@ -1,7 +1,8 @@
 """The two memories Hiro keeps of a person (Hiro Row 1 - Mind B): About you and short-term memory, in data.db.
 
-- **About you:** the lasting facts Hiro knows about a person, in groups with free names (``about_groups``,
-  ``about_facts``).
+- **What Hiro knows:** the lasting facts about a person, in groups with free names, each group under one skill
+  (``about_groups``, ``about_facts``). A fact is kept once, under the skill it fits, and under About you when it fits
+  no other. A skill whose file is taken away leaves its facts here, for the owner.
 - **Short-term memory:** what is on a person's mind (``short_term_items``): each item happened, is coming or is going
   on, has a weight, and fades by itself.
 
@@ -11,20 +12,22 @@ how many days (:func:`counted`). Days are counted, not messages, and neither voi
 both on the thing's own line (:func:`spoken_words`) and judges for itself: no counter or rule here decides what Hiro
 brings up. **Memory extraction is their one writer** (``services/memory/extraction.py``): it hands its edits to
 :func:`apply`, which checks each one, writes them and moves the conversation's bookmark in one transaction; a question
-of the About you skill's that the person answered or refused is ended there too (``domain/skill_records.py``). No turn
-of Hiro's writes here. **The owner corrects them**
-on the admin's Memories page (``tools/person_memory.py``): a fact's words or group, a group's name or a merge into
-another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
+a skill asked is kept or ended there too (``domain/skill_records.py``), and so is the line on where a skill's use
+stands (``domain/skill_uses.py``). No turn of Hiro's writes here. **The owner corrects them**
+on the admin's Memories page (``tools/person_memory.py``): a fact's words, skill or group, a group's name, skill or a
+merge into another, an item's fields, and a fact or an item removed. A correction is the owner's word, not the person's: it
 never moves either voice's days.
 
 **An item's life is code** (:func:`state_of`): the AI judges the day an item stops mattering, except for one that
 happened, which code settles from its weight (:func:`happened_until`); the dates settle the rest. An item is live
-until the person says it is over (closed) or the day it stops mattering passes (expired); one with a date of its own
-is "outcome not known" once that date has passed, until the person tells how it went or gives it a new date. Only
+until the person says it is over (closed) or the day it stops mattering passes (expired); one that was coming is
+"outcome not known" once its own date has passed, until the person tells how it went or gives it a new date. One that
+happened, or is going on, has no outcome to wait for: it stays live. Only
 ``closed`` (with its day) and ``left_on`` are stored. **An item that is over is kept, never read in a turn:** closed,
 expired, or left past the size limit, it is out of what Hiro has in mind (:func:`items`) and stays for the owner to
 see on the Memories page (:func:`over`), for the owner's ``memory.person.over_kept_days`` after its end; then the
-daily sweep removes it (:func:`sweep`). An item the owner deletes goes at once.
+daily sweep removes it (:func:`sweep`). **Memory extraction is shown it too, marked over:** when the person says more
+about it, its edit changes that item and puts it back on their mind. An item the owner deletes goes at once.
 
 **A person's short-term memory is held to a size** (:func:`leaving`): past it, the items the person has not spoken of
 for the longest time leave, the lightest first among those of one day. One that leaves is kept as left.
@@ -36,7 +39,7 @@ call it off the loop.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date as Date
@@ -49,6 +52,7 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from pydantic import BaseModel, Field
 
 from .data_store import data_db_path, ensure_data_db
+from .skill_records import ABOUT_YOU
 
 Kind = Literal["happened", "coming", "going_on"]
 Weight = Literal["minor", "normal", "major"]
@@ -57,7 +61,7 @@ WEIGHTS: tuple[str, ...] = ("minor", "normal", "major")
 KINDS: tuple[str, ...] = ("happened", "coming", "going_on")
 
 LIVE, OUTCOME_NOT_KNOWN, CLOSED, EXPIRED, LEFT = "live", "outcome_not_known", "closed", "expired", "left"
-# The states of an item that is over: out of Hiro's mind, kept for the owner to see
+# The states of an item that is over: out of Hiro's mind, kept for the owner to see and for memory extraction to update
 OVER = (CLOSED, EXPIRED, LEFT)
 
 # The longest a group's name, a fact and an item may be: a line each, never a paragraph
@@ -66,13 +70,16 @@ MOST_NAME, MOST_FACT, MOST_ITEM = 60, 300, 300
 # What became of an edit, as its extraction run keeps it
 FACT_ADDED, FACT_CHANGED = "fact_added", "fact_changed"
 ITEM_ADDED, ITEM_CHANGED, ITEM_CLOSED, ITEM_LEFT = "item_added", "item_changed", "item_closed", "item_left"
-# A question of the About you skill's, ended by what the person said (``domain/skill_records.py``)
-ASK_ANSWERED, ASK_REFUSED = "ask_answered", "ask_refused"
+# A question a skill asked: ended by what the person said, or kept as waiting (``domain/skill_records.py``)
+ASK_ANSWERED, ASK_REFUSED, ASK_WAITING = "ask_answered", "ask_refused", "ask_waiting"
+# The line on where a skill's use stands (``domain/skill_uses.py``)
+SKILL_STANDS = "skill_stands"
 # Who spoke of a thing the store holds, with nothing new to keep (Mind B, phase 9)
 PERSON_SPOKE_OF, CHARACTER_SPOKE_OF = "person_spoke_of", "character_spoke_of"
 NOT_APPLIED = "not_applied"
 SHORT_TERM = "Short-term"
 ASKED = "Questions asked"
+SKILLS = "Skills used"
 
 # The two voices on a remembered thing
 PERSON, CHARACTER = "person", "character"
@@ -106,10 +113,11 @@ class Fact(BaseModel):
 
 
 class Group(BaseModel):
-    """One group of a person's facts, in its place in their list."""
+    """One group of a person's facts, under one skill (its id), in its place in their list."""
 
     id: int
     name: str
+    skill: str = ABOUT_YOU
     facts: list[Fact] = Field(default_factory=list)
 
 
@@ -137,6 +145,7 @@ class FactEdit(BaseModel):
     """Memory extraction's edit of a fact: a new one (no id), or one that changes (its id)."""
 
     id: int | None = Field(default=None, description="The id of the fact this changes; null for a new fact")
+    skill: str = Field(description="The skill the fact belongs under, one of those listed")
     group: str = Field(description="The heading the fact belongs under: one that fits, or a new one")
     fact: str = Field(description="The fact, in one short line")
     character_too: bool = Field(default=False, description="True when the character spoke of it too in these "
@@ -158,14 +167,24 @@ class ItemEdit(BaseModel):
 
 
 class AskEdit(BaseModel):
-    """Memory extraction's edit of a question the character asked the person about themselves (an entry of the About
-    you skill's record): how it ended. One of the questions listed (its id), or one asked in the exchanges read
-    that isn't listed (no id, the question in a few words)."""
+    """Memory extraction's edit of a question the character asked the person about themselves (an entry of a skill's
+    record): how it stands. One of the questions listed (its id), answered or refused; or one asked in the exchanges
+    read that isn't listed (no id, the question in a few words and its skill)."""
 
     id: int | None = Field(default=None, description="The id of the question, when it is one of the questions "
                                                      "listed; null for a question asked in these exchanges")
+    skill: str = Field(default="", description="For a question with no id: the skill it was asked for, one of those "
+                                               "listed")
     question: str = Field(default="", description="For a question with no id: what was asked, in a few words")
-    ended: Literal["answered", "refused"] = Field(description="answered, or refused (they declined or dodged it)")
+    ended: Literal["answered", "refused", "waiting"] = Field(
+        description="answered or refused for a question listed; waiting or refused for one with no id")
+
+
+class Stands(BaseModel):
+    """Memory extraction's line on where a use of a skill stands, by the use's id."""
+
+    id: int = Field(description="The id it is listed with")
+    where: str = Field(description="One line: what the character was doing or asking, and what is left")
 
 
 class SpokeOf(BaseModel):
@@ -182,9 +201,14 @@ class Edits(BaseModel):
 
     facts: list[FactEdit] = Field(default_factory=list, description="Facts to add or change")
     items: list[ItemEdit] = Field(default_factory=list, description="Items to add or change")
-    closed_items: list[int] = Field(default_factory=list, description="The ids of the items the person says are over")
+    closed_items: list[int] = Field(default_factory=list, description="The ids of the items that are called off "
+                                                                        "or no longer matter to the person")
     asks: list[AskEdit] = Field(default_factory=list, description="Questions the character asked the person about "
-                                                                  "themselves that they answered or refused")
+                                                                  "themselves: listed ones they answered or refused, "
+                                                                  "and new ones that wait for an answer or that they "
+                                                                  "refused")
+    stands: list[Stands] = Field(default_factory=list, description="Where each skill used stands, for one that goes on "
+                                                                   "or went quiet")
     spoke_of: list[SpokeOf] = Field(default_factory=list, description="Who spoke of which fact or item, with nothing "
                                                                       "to add or change")
 
@@ -210,16 +234,17 @@ def a_day(value: str) -> str:
         return ""
 
 
-def state_of(*, closed: bool, own_date: str, matters_until: str, today: str, left: bool = False) -> str:
+def state_of(*, kind: str, closed: bool, own_date: str, matters_until: str, today: str, left: bool = False) -> str:
     """An item's state on ``today``. Closed stays closed; one that left past the size limit stays left; the day it
-    stops mattering passed, it is expired; its own date passed, its outcome isn't known; else it is live."""
+    stops mattering passed, it is expired; one that was coming and whose own date passed, its outcome isn't known; else
+    it is live. A fix: one the person told of as happened read "outcome not known" too, and Hiro asked how it went."""
     if closed:
         return CLOSED
     if left:
         return LEFT
     if matters_until and matters_until < today:
         return EXPIRED
-    if own_date and own_date < today:
+    if kind == "coming" and own_date and own_date < today:
         return OUTCOME_NOT_KNOWN
     return LIVE
 
@@ -293,6 +318,11 @@ def leaving(items: Sequence[Item], size: int) -> list[Item]:
     return order[:over]
 
 
+def placed(skill: str, group: str, names: Mapping[str, str]) -> str:
+    """Where a fact is, in words: "Media / Films"; the group alone for a skill whose name isn't among ``names``. Pure."""
+    return f"{names[skill]} / {group}" if skill in names else group
+
+
 def _one_line(text: str, most: int) -> str:
     return " ".join((text or "").split())[:most].strip()
 
@@ -310,8 +340,8 @@ def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def _about(conn: sqlite3.Connection, user_id: int, character_id: str) -> list[Group]:
-    groups = [Group(id=r["id"], name=r["name"]) for r in conn.execute(
-        "SELECT id, name FROM about_groups WHERE user_id = ? AND character_id = ? ORDER BY place, id",
+    groups = [Group(id=r["id"], name=r["name"], skill=r["skill"]) for r in conn.execute(
+        "SELECT id, name, skill FROM about_groups WHERE user_id = ? AND character_id = ? ORDER BY place, id",
         (user_id, character_id))]
     by_id = {g.id: g for g in groups}
     for r in conn.execute(
@@ -325,14 +355,14 @@ def _about(conn: sqlite3.Connection, user_id: int, character_id: str) -> list[Gr
 
 
 def about(workspace_path: Path, user_id: int, character_id: str) -> list[Group]:
-    """What Hiro knows about a person: their groups in order, each with its facts."""
+    """What Hiro knows about a person: their groups in order, whatever their skill, each with its facts."""
     with _connect(workspace_path) as conn:
         return _about(conn, int(user_id), character_id)
 
 
 def _row_state(row: sqlite3.Row, today: str) -> str:
-    return state_of(closed=bool(row["closed"]), own_date=row["own_date"], matters_until=row["matters_until"],
-                    today=today, left=bool(row["left_on"]))
+    return state_of(kind=row["kind"], closed=bool(row["closed"]), own_date=row["own_date"],
+                    matters_until=row["matters_until"], today=today, left=bool(row["left_on"]))
 
 
 def _ended_on(row: sqlite3.Row, state: str) -> str:
@@ -372,7 +402,7 @@ def items(workspace_path: Path, user_id: int, character_id: str, today: str) -> 
 
 def over(workspace_path: Path, user_id: int, character_id: str, today: str) -> list[Item]:
     """The person's items that are over on ``today`` (closed, expired or left past the size limit), the last ended
-    first: kept for the owner to see, never read in a turn."""
+    first: kept for the owner to see and for memory extraction to update, never read in a turn."""
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM short_term_items WHERE user_id = ? AND character_id = ?",
                             (int(user_id), character_id)).fetchall()
@@ -417,18 +447,19 @@ def count_old_days(conn: sqlite3.Connection) -> int:
     return int(facts) + int(items)
 
 
-def _group_id(conn: sqlite3.Connection, user_id: int, character_id: str, name: str, now: str) -> int:
-    """The person's group called ``name`` (whatever its case), made at the end of their list when they have none."""
+def _group_id(conn: sqlite3.Connection, user_id: int, character_id: str, skill: str, name: str, now: str) -> int:
+    """The person's group called ``name`` (whatever its case) under ``skill``, made at the end of their list when the
+    skill has none."""
     row = conn.execute(
-        "SELECT id FROM about_groups WHERE user_id = ? AND character_id = ? AND name = ? COLLATE NOCASE",
-        (user_id, character_id, name)).fetchone()
+        "SELECT id FROM about_groups WHERE user_id = ? AND character_id = ? AND skill = ? AND name = ? COLLATE NOCASE",
+        (user_id, character_id, skill, name)).fetchone()
     if row is not None:
         return int(row["id"])
     place = conn.execute("SELECT COALESCE(MAX(place), 0) + 1 FROM about_groups WHERE user_id = ? AND character_id = ?",
                          (user_id, character_id)).fetchone()[0]
     return int(conn.execute(
-        "INSERT INTO about_groups (user_id, character_id, name, place, created_at) VALUES (?,?,?,?,?)",
-        (user_id, character_id, name, place, now)).lastrowid or 0)
+        "INSERT INTO about_groups (user_id, character_id, skill, name, place, created_at) VALUES (?,?,?,?,?,?)",
+        (user_id, character_id, skill, name, place, now)).lastrowid or 0)
 
 
 def _drop_empty_groups(conn: sqlite3.Connection, user_id: int, character_id: str) -> None:
@@ -437,37 +468,49 @@ def _drop_empty_groups(conn: sqlite3.Connection, user_id: int, character_id: str
                  "(SELECT group_id FROM about_facts)", (user_id, character_id))
 
 
-def _apply_fact(conn: sqlite3.Connection, user_id: int, character_id: str, edit: FactEdit, day: str,
-                now: str) -> dict[str, str]:
+def _apply_fact(conn: sqlite3.Connection, user_id: int, character_id: str, edit: FactEdit, day: str, now: str, *,
+                fact_skill: Callable[[str, str], str], names: Mapping[str, str]) -> dict[str, str]:
+    """A fact added under the skill it fits, or changed by its id, moved to another skill or group included. One whose
+    skill is switched off isn't kept."""
     name, fact = _one_line(edit.group, MOST_NAME), _one_line(edit.fact, MOST_FACT)
     if not name or not fact:
         return _done(NOT_APPLIED, name, fact, why="a fact needs its words and a group")
+    off = "the skill it would be kept for is switched off"
     if edit.id is None:
-        group = _group_id(conn, user_id, character_id, name, now)
+        skill = fact_skill(edit.skill, ABOUT_YOU)
+        if not skill:
+            return _done(NOT_APPLIED, name, fact, why=off)
+        where = placed(skill, name, names)
+        group = _group_id(conn, user_id, character_id, skill, name, now)
         same = conn.execute("SELECT 1 FROM about_facts WHERE group_id = ? AND fact = ? COLLATE NOCASE",
                             (group, fact)).fetchone()
         if same is not None:
-            return _done(NOT_APPLIED, name, fact, why="already known")
+            return _done(NOT_APPLIED, where, fact, why="already known")
         new_id = int(conn.execute(
             "INSERT INTO about_facts (group_id, fact, said_on, last_spoken_of, person_days, created_at, updated_at) "
             "VALUES (?,?,?,?,?,?,?)", (group, fact, day, day, 1 if day else 0, now, now)).lastrowid or 0)
         if edit.character_too:
             _spoke(conn, "fact", new_id, CHARACTER, day)
-        return _done(FACT_ADDED, name, fact)
+        return _done(FACT_ADDED, where, fact)
     row = conn.execute(
-        "SELECT f.fact, g.name FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+        "SELECT f.fact, g.name, g.skill FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
         "WHERE f.id = ? AND g.user_id = ? AND g.character_id = ?", (edit.id, user_id, character_id)).fetchone()
     if row is None:
         return _done(NOT_APPLIED, name, fact, why=f"no fact {edit.id} of this person's")
-    group = _group_id(conn, user_id, character_id, name, now)
+    # A skill it doesn't name, or names wrongly, moves nothing: the fact stays under its own
+    skill = fact_skill(edit.skill, row["skill"])
+    if not skill:
+        return _done(NOT_APPLIED, name, fact, why=off)
+    group = _group_id(conn, user_id, character_id, skill, name, now)
     # The person spoke of it: their day is counted, and the first day it was said stays
     conn.execute("UPDATE about_facts SET group_id = ?, fact = ?, updated_at = ? WHERE id = ?",
                  (group, fact, now, edit.id))
     _spoke(conn, "fact", edit.id, PERSON, day)
     if edit.character_too:
         _spoke(conn, "fact", edit.id, CHARACTER, day)
-    before = row["fact"] if row["name"].lower() == name.lower() else f'{row["name"]}: {row["fact"]}'
-    return _done(FACT_CHANGED, name, fact, before=before)
+    stayed = (row["skill"], row["name"].lower()) == (skill, name.lower())
+    before = row["fact"] if stayed else f'{placed(row["skill"], row["name"], names)}: {row["fact"]}'
+    return _done(FACT_CHANGED, placed(skill, name, names), fact, before=before)
 
 
 def _item_line(kind: str, weight: str, what: str, own_date: str, matters_until: str) -> str:
@@ -506,12 +549,15 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
         return _done(ITEM_ADDED, SHORT_TERM, line)
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
                        (edit.id, user_id, character_id)).fetchone()
-    if row is None or _row_state(row, today) in OVER:
-        return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} on this person's mind")
+    if row is None:
+        return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} of this person's")
     # Changed in place: the same item with its new date, words, weight or last day. The person spoke of it that day.
+    # One that was over is back on their mind (a fix: a trip told about once it was over became a second item, dated
+    # the day it was told).
     conn.execute(
-        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, updated_at = ? "
-        "WHERE id = ?", (edit.kind, what, edit.weight, own, until, now, edit.id))
+        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, closed = 0, "
+        "closed_on = '', left_on = '', updated_at = ? WHERE id = ?",
+        (edit.kind, what, edit.weight, own, until, now, edit.id))
     _spoke(conn, "item", edit.id, PERSON, day)
     if edit.character_too:
         _spoke(conn, "item", edit.id, CHARACTER, day)
@@ -521,48 +567,76 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
 
 def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, today: str,
                 now: str) -> dict[str, str]:
-    row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ? "
-                       "AND closed = 0 AND left_on = ''", (item_id, user_id, character_id)).fetchone()
-    if row is None:
+    row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
+                       (item_id, user_id, character_id)).fetchone()
+    # One that is over keeps the day it ended: closed again, it would be kept, and shown, from today
+    if row is None or _row_state(row, today) in OVER:
         return _done(NOT_APPLIED, SHORT_TERM, f"close item {item_id}", why=f"no open item {item_id} of this person's")
     conn.execute("UPDATE short_term_items SET closed = 1, closed_on = ?, updated_at = ? WHERE id = ?",
                  (today, now, item_id))
     return _done(ITEM_CLOSED, SHORT_TERM, row["what"])
 
 
-def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: AskEdit, now: str) -> dict[str, str]:
-    """End a question of the About you skill's as the person answered or refused it: the open entry it names, or one
-    kept whole for a question asked and ended in the exchanges read."""
+def _own_or_about_you(_named: str, otherwise: str) -> str:
+    return otherwise
+
+
+def _apply_ask(conn: sqlite3.Connection, user_id: int, character_id: str, edit: AskEdit, now: str, *,
+               ask_skill: Callable[[str, str], str], asked_at: str) -> dict[str, str]:
+    """A question a skill asked: end the open entry it names, as the person answered or refused it, or keep one asked
+    in the exchanges read under the skill it names, ended or still waiting."""
     from . import skill_records
 
-    kind = ASK_ANSWERED if edit.ended == skill_records.ANSWERED else ASK_REFUSED
+    kinds = {skill_records.ANSWERED: ASK_ANSWERED, skill_records.REFUSED: ASK_REFUSED, skill_records.WAITING: ASK_WAITING}
     if edit.id is not None:
-        what = skill_records.end_in(conn, user_id, character_id, skill_records.ABOUT_YOU, int(edit.id), edit.ended, now)
+        if edit.ended == skill_records.WAITING:
+            return _done(NOT_APPLIED, ASKED, f"question {edit.id}", why="it waits already")
+        what = skill_records.end_in(conn, user_id, character_id, int(edit.id), edit.ended, now)
         if what is None:
             return _done(NOT_APPLIED, ASKED, f"close question {edit.id}",
                          why=f"no open question {edit.id} of this person's")
-        return _done(kind, ASKED, what)
+        return _done(kinds[edit.ended], ASKED, what)
     question = _one_line(edit.question, MOST_ITEM)
     if not question:
         return _done(NOT_APPLIED, ASKED, "a question with no id", why="it doesn't say what was asked")
-    if not skill_records.keep_ended_in(conn, user_id, character_id, skill_records.ABOUT_YOU, question, edit.ended, now):
+    skill = ask_skill(edit.skill, ABOUT_YOU)
+    if not skill:
+        return _done(NOT_APPLIED, ASKED, question, why="the skill it would be kept for is switched off")
+    if edit.ended == skill_records.WAITING:
+        kept = skill_records.keep_waiting_in(conn, user_id, character_id, skill, question, asked_at)
+    else:
+        kept = skill_records.keep_ended_in(conn, user_id, character_id, skill, question, edit.ended, now)
+    if not kept:
         return _done(NOT_APPLIED, ASKED, question, why="it is kept already")
-    return _done(kind, ASKED, question)
+    return _done(kinds[edit.ended], ASKED, question)
+
+
+def _apply_stands(conn: sqlite3.Connection, user_id: int, character_id: str, edit: Stands) -> dict[str, str]:
+    """Where a use of a skill stands. One Hiro left keeps Hiro's own note (a fix: a run that read the exchanges
+    before Hiro left the skill, and wrote after, would have put its line over it)."""
+    from . import skill_uses
+
+    where = " ".join(edit.where.split())
+    if not where:
+        return _done(NOT_APPLIED, SKILLS, f"use {edit.id}", why="it doesn't say where it stopped")
+    if skill_uses.stands_in(conn, user_id, character_id, edit.id, where) is None:
+        return _done(NOT_APPLIED, SKILLS, where, why=f"no use {edit.id} of this person's, or the character left it")
+    return _done(SKILL_STANDS, SKILLS, where)
 
 
 def _apply_spoke_of(conn: sqlite3.Connection, user_id: int, character_id: str, edit: SpokeOf, day: str,
-                    today: str) -> dict[str, str]:
+                    today: str, names: Mapping[str, str]) -> dict[str, str]:
     """Count the day one voice spoke of a fact or an item of this person's, with nothing new to keep."""
     kind = PERSON_SPOKE_OF if edit.who == PERSON else CHARACTER_SPOKE_OF
     if edit.thing == "fact":
         row = conn.execute(
-            "SELECT f.fact AS what, g.name AS place FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+            "SELECT f.fact AS what, g.name AS place, g.skill FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
             "WHERE f.id = ? AND g.user_id = ? AND g.character_id = ?", (edit.id, user_id, character_id)).fetchone()
         if row is None:
             return _done(NOT_APPLIED, "", f"fact {edit.id}", why=f"no fact {edit.id} of this person's")
-        where = row["place"]
+        where = placed(row["skill"], row["place"], names)
     else:
-        row = conn.execute("SELECT what, closed, left_on, own_date, matters_until FROM short_term_items "
+        row = conn.execute("SELECT kind, what, closed, left_on, own_date, matters_until FROM short_term_items "
                            "WHERE id = ? AND user_id = ? AND character_id = ?",
                            (edit.id, user_id, character_id)).fetchone()
         if row is None or _row_state(row, today) in OVER:
@@ -580,7 +654,10 @@ def spoken_on(on: str, *, since: str, day: str) -> str:
 
 
 def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *, day: str, today: str, size: int,
-          most_new: int, bookmark: Bookmark | None = None, since: str = "") -> list[dict[str, str]]:
+          most_new: int, bookmark: Bookmark | None = None, since: str = "",
+          fact_skill: Callable[[str, str], str] = _own_or_about_you,
+          ask_skill: Callable[[str, str], str] = _own_or_about_you, names: Mapping[str, str] | None = None,
+          asked_at: str = "") -> list[dict[str, str]]:
     """Write memory extraction's edits for one person and character, and move the conversation's ``bookmark``, in one
     transaction. Answers what became of each edit, for the run's record.
 
@@ -590,14 +667,19 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
     state. An edit that can't be applied (an id that isn't this person's, a day that isn't one) is left out with its
     reason, and the others are applied. A run's new items are held to ``most_new``, the heaviest kept; then the
     person's short-term memory is held to ``size``
-    (:func:`leaving`). A question of the About you skill's that the person answered or refused is ended in the same
-    transaction as the facts it gave (:func:`_apply_ask`)."""
+    (:func:`leaving`). A question a skill asked is kept or ended in the same transaction as the facts it gave
+    (:func:`_apply_ask`), and so is where a skill's use stands; ``asked_at`` is when a new one that waits was asked.
+
+    ``fact_skill`` (a fact) and ``ask_skill`` (a question) answer the id of the skill a name the run gave stands for,
+    else the one handed beside it (About you for something new, its own for a fact kept already), "" for one switched
+    off: nothing is kept under it. ``names`` are the skills' names by id, for the record of each edit."""
     user_id, now = int(user_id), utc_iso(utc_now())
+    names = names or {}
     done: list[dict[str, str]] = []
     with _connect(workspace_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         for fact in edits.facts:
-            done.append(_apply_fact(conn, user_id, character_id, fact, day, now))
+            done.append(_apply_fact(conn, user_id, character_id, fact, day, now, fact_skill=fact_skill, names=names))
         _drop_empty_groups(conn, user_id, character_id)
         # The new items a run may add: the heaviest, in the order given among equals
         new = sorted((i for i, e in enumerate(edits.items) if e.id is None),
@@ -612,13 +694,16 @@ def apply(workspace_path: Path, user_id: int, character_id: str, edits: Edits, *
         for item_id in edits.closed_items:
             done.append(_close_item(conn, user_id, character_id, int(item_id), today, now))
         for ask in edits.asks:
-            done.append(_apply_ask(conn, user_id, character_id, ask, now))
+            done.append(_apply_ask(conn, user_id, character_id, ask, now, ask_skill=ask_skill,
+                                   asked_at=asked_at or now))
+        for stands in edits.stands:
+            done.append(_apply_stands(conn, user_id, character_id, stands))
         # Before the size rule: the person speaking of an item again keeps it. Each mention counts on its own line's
         # day (a start on Monday and another on Tuesday are two days, read together on Thursday), the earliest first
         spoken = sorted(edits.spoke_of, key=lambda s: spoken_on(s.on, since=since, day=day))
         for spoke in spoken:
             done.append(_apply_spoke_of(conn, user_id, character_id, spoke, spoken_on(spoke.on, since=since, day=day),
-                                        today))
+                                        today, names))
         for gone in leaving(_items(conn, user_id, character_id, today), size):
             # Kept as left, out of Hiro's mind: the owner sees what the size limit took
             conn.execute("UPDATE short_term_items SET left_on = ?, updated_at = ? WHERE id = ?", (today, now, gone.id))
@@ -647,7 +732,7 @@ def _words(text: str, most: int, what: str) -> str:
 
 def _fact_of(conn: sqlite3.Connection, user_id: int, character_id: str, fact_id: int) -> sqlite3.Row:
     row = conn.execute(
-        "SELECT f.id, f.group_id, f.fact FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
+        "SELECT f.id, f.group_id, f.fact, g.skill FROM about_facts f JOIN about_groups g ON g.id = f.group_id "
         "WHERE f.id = ? AND g.user_id = ? AND g.character_id = ?", (fact_id, user_id, character_id)).fetchone()
     if row is None:
         raise NotThere("This fact is no longer there.")
@@ -655,7 +740,7 @@ def _fact_of(conn: sqlite3.Connection, user_id: int, character_id: str, fact_id:
 
 
 def _group_of(conn: sqlite3.Connection, user_id: int, character_id: str, group_id: int) -> sqlite3.Row:
-    row = conn.execute("SELECT id, name FROM about_groups WHERE id = ? AND user_id = ? AND character_id = ?",
+    row = conn.execute("SELECT id, name, skill FROM about_groups WHERE id = ? AND user_id = ? AND character_id = ?",
                        (group_id, user_id, character_id)).fetchone()
     if row is None:
         raise NotThere("This group is no longer there.")
@@ -663,15 +748,15 @@ def _group_of(conn: sqlite3.Connection, user_id: int, character_id: str, group_i
 
 
 def correct_fact(workspace_path: Path, user_id: int, character_id: str, fact_id: int, *, fact: str,
-                 group: str) -> None:
-    """The owner's correction of one fact: its words, and the group it belongs to (made when the person has none of
-    that name). The group it left goes when that emptied it."""
+                 group: str, skill: str = "") -> None:
+    """The owner's correction of one fact: its words, the skill it is under ("" keeps its own), and the group it
+    belongs to there (made when that skill has none of that name). The group it left goes when that emptied it."""
     user_id, now = int(user_id), utc_iso(utc_now())
     words, name = _words(fact, MOST_FACT, "A fact"), _words(group, MOST_NAME, "A group's name")
     with _connect(workspace_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _fact_of(conn, user_id, character_id, fact_id)
-        to = _group_id(conn, user_id, character_id, name, now)
+        kept = _fact_of(conn, user_id, character_id, fact_id)
+        to = _group_id(conn, user_id, character_id, skill or kept["skill"], name, now)
         same = conn.execute("SELECT 1 FROM about_facts WHERE group_id = ? AND fact = ? COLLATE NOCASE AND id != ?",
                             (to, words, fact_id)).fetchone()
         if same is not None:
@@ -693,23 +778,26 @@ def remove_fact(workspace_path: Path, user_id: int, character_id: str, fact_id: 
         conn.commit()
 
 
-def rename_group(workspace_path: Path, user_id: int, character_id: str, group_id: int, name: str) -> None:
-    """Give one of the person's groups another name. A name another group of theirs has is refused: that is a merge."""
+def rename_group(workspace_path: Path, user_id: int, character_id: str, group_id: int, name: str,
+                 skill: str = "") -> None:
+    """Give one of the person's groups another name, or move it whole to another skill ("" keeps its own). A name
+    another group of that skill has is refused: that is a merge."""
     user_id, name = int(user_id), _words(name, MOST_NAME, "A group's name")
     with _connect(workspace_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _group_of(conn, user_id, character_id, group_id)
+        kept = _group_of(conn, user_id, character_id, group_id)
+        skill = skill or kept["skill"]
         taken = conn.execute(
-            "SELECT 1 FROM about_groups WHERE user_id = ? AND character_id = ? AND name = ? COLLATE NOCASE AND id != ?",
-            (user_id, character_id, name, group_id)).fetchone()
+            "SELECT 1 FROM about_groups WHERE user_id = ? AND character_id = ? AND skill = ? AND name = ? COLLATE NOCASE "
+            "AND id != ?", (user_id, character_id, skill, name, group_id)).fetchone()
         if taken is not None:
             raise PersonMemoryError(f"There is already a group called {name}: merge into it instead.")
-        conn.execute("UPDATE about_groups SET name = ? WHERE id = ?", (name, group_id))
+        conn.execute("UPDATE about_groups SET name = ?, skill = ? WHERE id = ?", (name, skill, group_id))
         conn.commit()
 
 
 def merge_group(workspace_path: Path, user_id: int, character_id: str, group_id: int, into_id: int) -> None:
-    """Move every fact of one group into another of the person's, and remove the emptied group. A fact the other
+    """Move every fact of one group into another of the person's, under any skill, and remove the emptied group. A fact the other
     group already holds is kept once."""
     user_id, now = int(user_id), utc_iso(utc_now())
     if int(group_id) == int(into_id):
@@ -794,5 +882,5 @@ __all__ = [
     "CLOSED", "EXPIRED", "LEFT", "OVER", "FACT_ADDED", "FACT_CHANGED", "ITEM_ADDED", "ITEM_CHANGED", "ITEM_CLOSED", "ITEM_LEFT",
     "KINDS", "LIVE", "NOT_APPLIED", "OUTCOME_NOT_KNOWN", "WEIGHTS", "Bookmark", "Edits", "Fact", "FactEdit", "Group",
     "Item", "ItemEdit", "NotThere", "PersonMemoryError", "a_day", "about", "apply", "correct_fact", "correct_item",
-    "items", "leaving", "merge_group", "over", "remove_fact", "remove_item", "rename_group", "state_of", "sweep",
+    "items", "leaving", "merge_group", "over", "placed", "remove_fact", "remove_item", "rename_group", "state_of", "sweep",
 ]

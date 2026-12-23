@@ -33,6 +33,7 @@ from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text,
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 
+from hirocli.domain import skill_records, skill_uses
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.message_store import _sync_save
@@ -42,7 +43,7 @@ from hirocli.domain.preferences.resolvers import ResolvedModel
 from hirocli.domain.said import SAID_KEY, STARTED, USE_STARTED
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime.agent_graph import ChatAgentGraph, ChatGraphConfig
-from hirocli.runtime.agent_graph.context_assembly import now_words
+from hirocli.runtime.agent_graph.context_assembly import instructions_block, now_words
 from hirocli.runtime.agent_graph.nodes import context as context_nodes
 from hirocli.runtime.agent_graph.nodes import initiation as initiation_nodes
 from hirocli.runtime.agent_graph.nodes.initiation import (
@@ -59,7 +60,7 @@ from hirocli.services.ai_ask import backups
 from hirocli.services.ai_ask.gate import GateLimitReached, current_spender, usage_person
 from hirocli.services.initiation import wakes
 from hirocli.services.initiation.turn import Ask, InitiationError
-from hirocli.services.skills import registry
+from hirocli.services.skills import registry, uses
 from hirocli.tools import rights
 
 SKILL_TEXT = "Ask the one thing a friend would be curious about next."
@@ -200,16 +201,21 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
     assert sent[0].content == f"You are Hiro.\n\n## Reaching out\n{REACHING_OUT}"
     user = sent[1].content
     # None of the reply's text: no Last User Message, no reply instructions, no clock line, no search blocks
-    reply_instructions = load_preferences(ws).chat.instructions
-    assert "## Manners" in reply_instructions and "## Using what you are given" in reply_instructions
-    for absent in ("Last User Message", "## Replying", "## Manners", "## Using what you are given",
+    chat = load_preferences(ws).chat
+    assert "## Replying" in chat.instructions and "## Using what you are given" in chat.instructions
+    for absent in ("Last User Message", "## Replying", "## Using what you are given",
                    "Now (the house's time)", "## Knowledge", "## Memories"):
         assert absent not in user
+    # Hiro's manners, word for word the text a reply reads (the harness plan, phase 4)
+    manners = chat.manners.strip().replace("{name}", "Misho")
+    assert manners.startswith("## Manners\n\n") and user.count(manners) == 1 and "{manners}" not in user
+    reply = instructions_block(chat.instructions, "Misho", manners=chat.manners)
+    assert reply is not None and reply.body.count(manners) == 1
     # Its sections in the approved order
-    assert _in_order(user, "## Objective", "## Initiation", "## Topic selection", "## The message", "## Answer",
+    assert _in_order(user, "## Objective", "## Initiation", "## Manners", "## Topic selection", "## The message", "## Answer",
                      "## Conversation status", "## Conversation history")
-    # The answer's form, built from the model with the person's name: the seven fields, in order
-    assert _in_order(user, "Answer with this form only:\n\n{", '"speak":', '"message":', '"intent":', '"skill":',
+    # The answer's form, built from the model with the person's name: the eight fields, in order
+    assert _in_order(user, "Answer with this form only:\n\n{", '"speak":', '"message":', '"intent":', '"asks":', '"skill":',
                      '"why_now":', '"worth_hours":', '"silence_reason":')
     assert "Whether to write to Misho now" in user and "{name}" not in user and "{answer_form}" not in user
     # The status: now, the last message (Hiro's counts too), the house's limits with today's counts as the gate counts
@@ -229,7 +235,7 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
         f"- {dated_datetime(_at(60))} · you: [I started this] Good luck tomorrow")
     # The decision, and what the turn was shown, for the wake's record
     assert final["decision"] == {"speak": False, "silence_reason": "The last one has no answer yet", "message": "",
-                                 "intent": "", "why_now": "", "worth_hours": 0, "skill": ""}
+                                 "intent": "", "asks": "", "why_now": "", "worth_hours": 0, "skill": ""}
     assert [(s["words"], s["intent"], s["answered"]) for s in final["way_in_shown"]["starts"]] == [
         ("How was the dinner?", "Ask about the dinner", True), ("Good luck tomorrow", "", False)]
     assert final["way_in_shown"]["reaching_out"] == REACHING_OUT
@@ -313,12 +319,13 @@ async def test_a_skill_that_isnt_one_is_a_warning_and_the_decision_has_no_skill(
 
 
 @pytest.mark.asyncio
-async def test_a_skill_loaded_in_the_conversation_shows_its_text_in_the_transcript(ws: Path) -> None:
+async def test_a_skill_in_use_in_the_conversation_shows_its_text_in_the_transcript(ws: Path) -> None:
     about_you = registry.find(registry.load(ws), "About you")  # the built-in skill
     assert about_you is not None
     first_line = about_you.text.splitlines()[0]
     _said(ws, "s1", "What do you do on weekends?", by="agent", minutes_ago=20,
           start={"intent": "his weekends", "skill": "about_you", "skill_name": "About you"})
+    uses.keep_start(ws, "s1", timedelta(minutes=120))
     _said(ws, "u1", "Football, mostly", by="user", minutes_ago=10)
     model = RecordingChatModel(responses=[_decision(speak=False, silence_reason="We are talking")])
     compiled, _, _ = _build(ws, model)
@@ -326,14 +333,47 @@ async def test_a_skill_loaded_in_the_conversation_shows_its_text_in_the_transcri
     final = await compiled.ainvoke(_state(ws))
 
     user = model.sent[0][1].content
-    # The skill's whole text once, at the message that loaded it, inside Hiro's line
+    # The skill's whole text once, at the message where it was read, inside Hiro's line
     assert _in_order(user, f"- {dated_datetime(_at(20))} · you: [I read my skill \"About you\" here. It stays with me "
-                           "for the rest of this conversation. Its text:]", f"  {first_line}",
+                           "until I leave it. Its text:]", f"  {first_line}",
                      "  [The skill's text ends here.]", "  [I started this — to: his weekends] What do you do on "
                      "weekends?", f"- {dated_datetime(_at(10))} · Misho: Football, mostly")
     assert user.count(first_line) == 1
     # skill_read answers "already loaded" for it: the conversation's set holds it
     assert final["skills_loaded"] == ["about_you"]
+
+
+@pytest.mark.asyncio
+async def test_a_skill_read_in_a_wake_opens_no_use_and_a_wake_is_shown_every_question_that_waits(ws: Path) -> None:
+    _a_skill(ws)
+    user, character = get_default_user_id(ws), wakes._conversation(ws, get_default_user_id(ws))[0].character_id
+    for n in range(8):
+        skill_records.start(ws, user, character, "about_you", f"question {n}", at=_at(600 - n))
+    model = RecordingChatModel(responses=[ai_tool_call("skill_read", {"skill": "About you"}),
+                                          _decision(speak=False, silence_reason="He is busy")])
+    compiled, _, _ = _build(ws, model)
+
+    await compiled.ainvoke(_state(ws))
+
+    shown = model.sent[0][1].content
+    assert all(f"question {n} (" in shown for n in range(8)) and "older" not in shown
+    assert skill_uses.of_person(ws, user, character) == []
+
+
+@pytest.mark.asyncio
+async def test_a_wake_shows_nothing_of_a_skill_switched_off_and_cant_follow_it(ws: Path) -> None:
+    _a_skill(ws)
+    _said(ws, "s1", "What do you do on weekends?", by="agent", minutes_ago=20,
+          start={"intent": "his weekends", "skill": "about_you", "skill_name": "About you"})
+    uses.keep_start(ws, "s1", timedelta(minutes=120))
+    model = RecordingChatModel(responses=[_decision(speak=True, message="Hi", skill="About you", worth_hours=2)])
+    compiled, _, _ = _build(ws, model, prefs={"chat.skills_off": ["about_you"]})
+
+    final = await compiled.ainvoke(_state(ws))
+
+    user = model.sent[0][1].content
+    assert "What do you do on weekends?" in user and "About you" not in user and SKILL_TEXT not in user
+    assert final["decision"]["skill"] == "" and final["skills_loaded"] == []
 
 
 @pytest.mark.asyncio

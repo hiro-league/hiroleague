@@ -1,15 +1,13 @@
 """Skills (Hiro Row 1 - Mind B): what Hiro does on purpose, held as guidance it reads when it picks one.
 
-- ``registry.py``: finding the skills, their index lines, their status lines and their texts.
-- ``about_you.py``: the About you skill's status line, registered here.
-- ``loaded.py``: the skills a conversation has loaded, kept by code as marks on its messages, and each skill's last
-  use with a person.
+- ``registry.py``: finding the skills, their index lines and their texts, and which are switched off.
+- ``status.py``: a skill's status line for one person, the same code for every skill.
+- ``loaded.py``: the rules on a skill in use, and a running turn's own set.
+- ``facts.py``: which of the facts Hiro knows about a person a turn shows, and what each heading is called.
+- ``look_up.py``: what a look up answers: a heading outside its skill, or the earlier part of the conversation.
+- ``uses.py``: which skills are in use in a conversation, and which have gone quiet with it.
+- ``marks.py``: what Hiro did with its skills on a chat's messages, for the owner.
 
-Hiro reads a skill's text with one tool, ``skill_read`` (``tools/skills.py``); what a skill did with a person is in
-``domain/skill_records.py``.
+Hiro reads a skill's text with ``skill_read`` and leaves it with ``skill_leave`` (``tools/skills.py``); what a skill did
+with a person is its record: its uses (``domain/skill_uses.py``) and its questions (``domain/skill_records.py``).
 """
-
-from . import about_you, registry
-
-# Register, don't branch: a skill's file names the code that builds its status line
-registry.register_status(about_you.STATUS, about_you.status)

@@ -44,6 +44,7 @@ from ..graph_kit import (
 from hiro_memory.replies import llm_usage_payload, normalize_reply_content
 from hiro_memory.ledger import graph_logged, observe, record_child
 from ....services.ai_ask.backups import ANSWERED_BY
+from ....tools.base import ToolAnswer
 from ....tools.langchain_adapter import HIRO_TOOL
 from ....tools.rights import ToolRefused, not_offered
 from ..node_group import NodeGroup
@@ -338,6 +339,7 @@ class LLMNodes(NodeGroup):
             started = time.perf_counter()
             status = "completed"
             error: str | None = None
+            beside: dict[str, Any] = {}  # what the record keeps beside the answer (ToolAnswer)
             try:
                 if tool is None or tool_name not in offered:
                     # A name that isn't one of the turn's tools (a command Hiro can't use, or no command at all) is
@@ -346,6 +348,9 @@ class LLMNodes(NodeGroup):
                     source = (tool.metadata or {}).get(HIRO_TOOL) if tool is not None else None
                     raise not_offered(tool_name, source)
                 result = await tool.ainvoke(args)
+                if isinstance(result, ToolAnswer):
+                    beside = {k: v for k, v in (("later", result.later), ("kept", result.kept)) if v}
+                    result = result.text
                 content = _tool_result_content(result)
             except ToolRefused as exc:
                 # Expected: the turn's person may not do this (Permissions phase 4). The model passes the words on.
@@ -410,6 +415,7 @@ class LLMNodes(NodeGroup):
                     "result": tool_result_bounded(content)
                     if status == "completed"
                     else None,
+                    **beside,
                 },
                 identity_keys=IDENTITY_PEER_KEYS,
             )

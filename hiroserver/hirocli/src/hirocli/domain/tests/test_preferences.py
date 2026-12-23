@@ -141,7 +141,7 @@ def test_workspace_preferences_media_defaults() -> None:
     assert prefs.media.input.image is False
     assert prefs.media.output.file is False
     assert prefs.memory.enabled is True
-    assert prefs.chat.max_messages == 6
+    assert prefs.chat.max_messages == 25
     # Phase 7b step 5: no tuning profiles; every job's AI profile starts unset.
     assert prefs.llm.chat_profile is None
     assert prefs.voice.hiro_profile is None
@@ -189,7 +189,7 @@ def test_load_preferences_missing_file_persists_defaults(tmp_path: Path) -> None
     assert preferences_file(ws).is_file()
     assert prefs.version == 8
     assert prefs.media.input.voice is True
-    assert prefs.chat.max_messages == 6
+    assert prefs.chat.max_messages == 25
 
 
 def test_save_preferences_prunes_default_prompts(tmp_path: Path) -> None:

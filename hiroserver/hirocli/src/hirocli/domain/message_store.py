@@ -23,10 +23,9 @@ from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_iso, utc_now
 
-from .blob_store import DEFAULT_CHUNK_SIZE, chunk_count_for_size
 from .data_store import data_db_path, ensure_data_db, json_keys_set, writing
 from .media_store import audio_extension_for_media_type
-from .message_attachments import attachment_ref
+from .message_attachments import attachment_item
 
 log = Logger.get("MSG_STORE")
 
@@ -499,30 +498,7 @@ def _history_row(
     if body.strip():
         content.append({"content_type": CONTENT_TYPE_TEXT, "body": body})
 
-    for attachment in attachments:
-        metadata: dict[str, Any] = {}
-        existing_meta = attachment.get("metadata")
-        if isinstance(existing_meta, dict):
-            metadata.update(existing_meta)
-        metadata["blob_id"] = attachment["blob_id"]
-        metadata["size"] = attachment["size"]
-        metadata["media_type"] = attachment["media_type"]
-        metadata["chunk_size"] = DEFAULT_CHUNK_SIZE
-        metadata["chunk_count"] = chunk_count_for_size(
-            int(attachment["size"]),
-            DEFAULT_CHUNK_SIZE,
-        )
-        duration_ms = attachment.get("duration_ms")
-        if duration_ms is not None:
-            metadata["duration_ms"] = duration_ms
-
-        content.append(
-            {
-                "content_type": attachment["content_type"],
-                "body": attachment_ref(message_id, int(attachment["slot_index"])),
-                "metadata": metadata,
-            }
-        )
+    content += [attachment_item(message_id, attachment) for attachment in attachments]
 
     result = {
         "id": message_id,

@@ -16,7 +16,9 @@ import base64
 import hashlib
 import logging
 import random
+import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Coroutine
@@ -46,7 +48,7 @@ from neonize.aioze.events import (
 )
 from neonize.exc import SendMessageError
 from neonize.proto.waCompanionReg.WAWebProtobufsCompanionReg_pb2 import DeviceProps
-from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, Message
+from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, ExtendedTextMessage, Message
 from neonize.utils import Jid2String, JIDToNonAD, build_jid
 from neonize.utils.enum import ChatPresence, ChatPresenceMedia, MediaType, Presence, ReceiptType
 
@@ -71,6 +73,8 @@ _READ_RECEIPT_DELAY_S = (0.5, 1.0)   # lag before marking an inbound message rea
 # answers within moments; the oldest are let go past this many.
 _UNREAD_KEPT = 500
 _TYPING_DELAY_S = (1.0, 2.0)         # how long "typing…" shows before the reply
+# How long the upload of a link card's picture may hold its message
+_CARD_UPLOAD_S = 5.0
 
 # Reconnect backoff ceiling (base 1s, doubling). Mirrors hiro-channel-devices so a
 # dropped WhatsApp socket retries without hammering the WA servers.
@@ -108,6 +112,18 @@ MessageCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
 class WhatsAppNotConnected(Exception):
     """A send or check for an extension while WhatsApp isn't connected."""
+
+
+@dataclass(frozen=True)
+class LinkCard:
+    """The card of the link ``url`` in a message's words; ``picture``: a small JPEG, b"" for none."""
+
+    url: str
+    title: str
+    line: str = ""
+    picture: bytes = b""
+    width: int = 0
+    height: int = 0
 
 
 class WhatsAppBridge:
@@ -377,18 +393,41 @@ class WhatsAppBridge:
         await self._send_with_retry(lambda: client.send_message(jid, text), jid)
         await self._clear_typing(client, jid)
 
-    async def deliver_text(self, jid_str: str, text: str) -> None:
+    async def deliver_text(self, jid_str: str, text: str, card: LinkCard | None = None) -> None:
         """A reply the core hands over as a call: sent as ``send_text`` sends it, but raises when WhatsApp can't take it
         (Ground B, phase 6: ``send_text`` returned silently while offline, and the reply was counted as sent).
-        Raises ``WhatsAppNotConnected`` while offline, and the send's own error when WhatsApp refused it."""
+        Raises ``WhatsAppNotConnected`` while offline, and the send's own error when WhatsApp refused it. ``card``: its
+        link's, sent as part of it."""
         client = self.connected_client()
         jid = _parse_jid(jid_str)
         log.info(f"⬆️ WhatsApp send target — {jid_str}", server=jid.Server, user=jid.User)
         await self._type_before_send(client, jid)
         try:
-            await self._send_with_retry(lambda: client.send_message(jid, text), jid)
+            words = await self._with_card(client, text, card) if card is not None else text
+            await self._send_with_retry(lambda: client.send_message(jid, words), jid)
         finally:
             await self._clear_typing(client, jid)
+
+    async def _with_card(self, client: NewAClient, text: str, card: LinkCard) -> Message:
+        """The words with their link's card, as the core made it. Built by hand, never with neonize's own link
+        preview: that opens the page itself, from here, with none of the core's guard. The picture goes both inside the
+        message and as WhatsApp's own small upload, which phones show larger; when the upload fails, inside alone."""
+        shown = ExtendedTextMessage(text=text, matchedText=card.url, title=card.title, description=card.line,
+                                    previewType=ExtendedTextMessage.PreviewType.NONE)
+        if card.picture:
+            shown.JPEGThumbnail = card.picture
+            try:
+                async with asyncio.timeout(_CARD_UPLOAD_S):
+                    upload = await client.upload(card.picture, MediaType.MediaLinkThumbnail)
+            except Exception as exc:  # the message matters more than its picture's size; logged
+                log.warning("⚠️ WhatsApp: a link card's picture wasn't uploaded — it goes small, inside the message",
+                            error=str(exc))
+            else:
+                shown.MergeFrom(ExtendedTextMessage(
+                    thumbnailDirectPath=upload.DirectPath, thumbnailSHA256=upload.FileSHA256,
+                    thumbnailEncSHA256=upload.FileEncSHA256, mediaKey=upload.MediaKey,
+                    mediaKeyTimestamp=int(time.time()), thumbnailWidth=card.width, thumbnailHeight=card.height))
+        return Message(extendedTextMessage=shown)
 
     async def send_audio(self, jid_str: str, ogg_opus: bytes, *, ptt: bool = True) -> None:
         """Send a voice note (P7). ``ogg_opus`` must already be OGG/Opus bytes;
@@ -460,8 +499,9 @@ class WhatsAppBridge:
         voice: bytes | None = None,
         voice_seconds: float = 0,
         waveform: bytes = b"",
+        card: LinkCard | None = None,
     ) -> None:
-        """Send text, a picture (text = caption) or a ready OGG/Opus voice note."""
+        """Send text (with its link's ``card``), a picture (text = caption) or a ready OGG/Opus voice note."""
         client = self.connected_client()
         jid = _parse_jid(to)
         if image:
@@ -471,8 +511,9 @@ class WhatsAppBridge:
             kind = "voice"
             send = partial(self._send_voice_note_once, client, jid, voice, voice_seconds, waveform)
         elif text:
-            kind = "text"
-            send = partial(client.send_message, jid, text)
+            kind = "text" if card is None else "text with a link's card"
+            words = text if card is None else await self._with_card(client, text, card)
+            send = partial(client.send_message, jid, words)
         else:
             raise ValueError("nothing to send")
         log.info(f"⬆️ WhatsApp send for an extension — {to} · {kind}", server=jid.Server, user=jid.User)

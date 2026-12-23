@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from .defaults import DEFAULT_CHAT_INSTRUCTIONS, pref_field
+from .defaults import DEFAULT_CHAT_INSTRUCTIONS, DEFAULT_MANNERS_PROMPT, pref_field
 
 # Conversation-history window kept per turn (short-term context for trim_history), counted in the
 # person's messages and Hiro's replies only: tool calls and results don't count. Lives under
 # ``chat`` (it feeds the chat answer + memory/knowledge retrieval), not under ``memory``.
-DEFAULT_MAX_HISTORY_MESSAGES = 6
+DEFAULT_MAX_HISTORY_MESSAGES = 25
 # The limits on one turn of Hiro (ChatPreferences notes).
 DEFAULT_MAX_TOOL_ROUNDS = 10
 DEFAULT_TURN_TIME_LIMIT_S = 120
@@ -25,6 +25,9 @@ class ChatPreferences(BaseModel):
     # General answering instructions (Markdown), injected into the current user turn. Editable in
     # the Admin → Preferences → Agent tab. Broader than knowledge — may carry any answering guidance.
     instructions: str = Field(default=DEFAULT_CHAT_INSTRUCTIONS, title="Chat instructions")
+    # Hiro's manners (Markdown), the same words in a reply and in a conversation Hiro starts: each prompt holds a place
+    # for them (``{manners}``), and one saved without it gets them at its end (``context_assembly.with_manners``).
+    manners: str = Field(default=DEFAULT_MANNERS_PROMPT, title="Manners")
     # Conversation-history window kept per turn by trim_history (short-term context). Feeds the chat
     # answer + memory/knowledge retrieval — a chat-answering concern, not a long-term memory one.
     max_messages: int = Field(
@@ -55,6 +58,15 @@ class ChatPreferences(BaseModel):
         default_factory=list,
         title="Tools turned off",
         description="Hiro's tools switched off: Hiro never uses them.",
+    )
+    # The ids of the skills the owner switched off in Settings (Agent → Skills), for everyone: such a skill is out of
+    # Hiro's sight in every reply and wake until it is on again, and what Hiro knows for it is kept. Empty by default;
+    # an id that is no skill is ignored (``services/skills/registry.for_hiro``). Saved whole, as the tools' list is.
+    skills_off: list[str] = pref_field(
+        write_whole=True,
+        default_factory=list,
+        title="Skills turned off",
+        description="Hiro's skills switched off: Hiro doesn't see them.",
     )
     # The limits on one turn (advanced: the right values come from real use). A turn that keeps calling tools gets
     # one last answer without tools at the cap; a turn still without its reply at the time limit is stopped and the

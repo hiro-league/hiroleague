@@ -93,7 +93,7 @@ final class AttachmentFetchService {
     final slotIndex = row.slotIndex;
     try {
       _log.info(
-        '⬇️ Attachment fetch — queued · audio',
+        '⬇️ Attachment fetch — queued · ${row.contentType}',
         fields: {
           'size': row.size,
           'chunk_count': row.chunkCount,
@@ -126,7 +126,7 @@ final class AttachmentFetchService {
       );
       await _attachmentsDao.markReady(messageId, slotIndex, localPath);
       _log.info(
-        '✅ Attachment fetch — ready · audio',
+        '✅ Attachment fetch — ready · ${row.contentType}',
         fields: {
           'elapsed_ms': _nowMs() - started,
           'local_path_kind': localPath.startsWith('data:')
@@ -141,7 +141,7 @@ final class AttachmentFetchService {
     } catch (e) {
       await _attachmentsDao.markFailed(messageId, slotIndex, _nowMs());
       _log.warning(
-        '❌ Attachment fetch — failed · audio',
+        '❌ Attachment fetch — failed · ${row.contentType}',
         fields: {
           'reason': _failureReason(e),
           'attempt': 1,

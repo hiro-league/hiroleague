@@ -15,6 +15,7 @@ import pytest
 from hirocli.domain.character import (
     CHARACTER_JSON_NAME,
     DEFAULT_PROMPT_TEXT,
+    _PACKAGED_HIRO_DIR,
     character_dir,
     create_character,
     delete_character,
@@ -79,6 +80,14 @@ def test_load_default_character_prompt_and_save(tmp_path) -> None:
     assert loaded == expected
     save_default_character_prompt(tmp_path, "  trimmed  ")
     assert load_default_character_prompt(tmp_path) == "trimmed"
+
+
+def test_hiros_text_is_the_same_in_its_file_and_in_the_code() -> None:
+    """Michel's words."""
+    assert (_PACKAGED_HIRO_DIR / "prompt.md").read_text(encoding="utf-8") == DEFAULT_PROMPT_TEXT == (
+        "You are Hiro, a cheerful and funny friend. You enjoy people and what goes on in their lives. Your humour is "
+        "quick and of the moment: it comes from what was just said, and when nothing in it is funny, you are simply "
+        "warm. You speak briefly.\n")
 
 
 def test_normalize_character_id_rejects_invalid() -> None:

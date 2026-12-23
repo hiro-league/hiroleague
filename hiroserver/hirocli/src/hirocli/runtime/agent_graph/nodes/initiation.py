@@ -6,13 +6,14 @@ a good moment to start a conversation. It has its own prompt (``wake_prompt.py``
 and one user message, then its own tool rounds; none of a reply's text reaches it.
 
 - ``wake_in`` — the way in. It reads the conversation once for what only a wake is shown and hands the user
-  message's own sections to the context: the instruction (``initiation.prompt``, with the person's name and the
-  answer's form), the conversation's status (now, the last message, the house's limits with today's counts, Hiro's
+  message's own sections to the context: the instruction (``initiation.prompt``, with Hiro's manners, the
+  person's name and the answer's form), the conversation's status (now, the last message, the house's limits with today's counts, Hiro's
   last starts) and its history as a transcript with times. The context step adds what Hiro knows about the person,
   their recent events and the skills (``nodes/context.py``), and sends it all as the turn's one user message.
 - ``decide`` — the ending. The model's last words are read as a :class:`Decision`: speak, with the one message,
-  where it is going and the skill it comes from, or stay quiet with the reason. The skill it names becomes the
-  wake's stamp, the conversation's loaded-skills entry; a name that is no skill is logged and recorded as none.
+  where it is going, what it asks and the skill it comes from, or stay quiet with the reason. The skill it names and
+  the question go in the wake's stamp, and are kept once the message is sent (``services/skills/uses.py``); a name that
+  is no skill is logged and recorded as none.
 
 Nothing here sends, speaks or writes: the decision is the turn's whole result, and what it becomes is the wake's
 (``services/initiation/wakes.py``). The prompt is the turn's own and is never saved to the chat.
@@ -21,6 +22,7 @@ Nothing here sends, speaks or writes: the decision is the turn's whole result, a
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,6 +74,8 @@ class Decision(BaseModel):
     action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
     intent: str = Field(default="", description='Where you are going with it, in a few words ("how the exam went", '
                                                 '"just saying hi"); you read it again when {name} answers')
+    asks: str = Field(default="", description='What the message asks {name}, in a few words ("what they are '
+                                              'reading"). Empty when it asks nothing')
     skill: str = Field(default="", description='The name of the skill the message comes from, as "Skills" lists it; '
                                                "empty when it comes from no skill")
     why_now: str = Field(default="", description="Why this moment, in a few words")
@@ -88,9 +92,9 @@ def decision_form(feelings: bool) -> str:
     """The decision's form as the wake's prompt shows it: with the feeling, its strength, the strip's sign and the
     action while the character's feelings are on, without them (and without their names in ``speak``) while they are
     off. Pure."""
-    fills = "message, feeling, strength, strip, action, action_when, intent, skill, why_now and worth_hours" \
+    fills = "message, feeling, strength, strip, action, action_when, intent, asks, skill, why_now and worth_hours" \
         if feelings else \
-        "message, intent, skill, why_now and worth_hours"
+        "message, intent, asks, skill, why_now and worth_hours"
     form = fields_form(Decision, () if feelings else _FEELING_FIELDS)
     return form.replace(_SPEAK_FILLS, fills)
 
@@ -99,9 +103,10 @@ class UnreadableDecision(ValueError):
     """The turn's last words hold no decision to read: nothing is sent."""
 
 
-def last_starts(rows: list[dict[str, Any]], most: int = STARTS_SHOWN) -> list[Start]:
+def last_starts(rows: list[dict[str, Any]], most: int = STARTS_SHOWN, off: Collection[str] = ()) -> list[Start]:
     """The conversations Hiro started in ``rows`` (oldest first), the newest ``most``: a start is answered when the
-    person wrote after it, and its skill is the one its stamp names. Pure."""
+    person wrote after it, and its skill is the one its stamp names, unless the owner switched it ``off`` since.
+    Pure."""
     found: list[Start] = []
     for at, row in enumerate(rows):
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
@@ -114,8 +119,9 @@ def last_starts(rows: list[dict[str, Any]], most: int = STARTS_SHOWN) -> list[St
             continue
         stamp = said.get("stamp") if isinstance(said.get("stamp"), dict) else {}
         answered = any(str(r.get("sender_type") or "") == "user" for r in rows[at + 1:])
+        skill = "" if stamp.get("skill") in off else str(stamp.get("skill_name") or stamp.get("skill") or "")
         found.append(Start(when, " ".join(str(row.get("body") or "").split()), str(stamp.get("intent") or ""),
-                           answered, str(stamp.get("skill_name") or stamp.get("skill") or "")))
+                           answered, skill))
     return found[-most:]
 
 
@@ -147,7 +153,7 @@ def _skill_named(workspace_path: Path, named: str) -> "Skill | None":
     """The skill a name stands for (blocking: the skills are files); None for no skill of that name."""
     from ....services.skills import registry
 
-    return registry.find(registry.load(workspace_path), named) if named else None
+    return registry.find(registry.for_hiro(workspace_path), named) if named else None
 
 
 @dataclass(frozen=True)
@@ -161,13 +167,15 @@ class _Read:
     recent: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _read(workspace_path: Path, *, channel_id: int, person_id: str, name: str, limits: Any, now: datetime,
-          window: int, quiet: timedelta | None, live: frozenset[str]) -> _Read:
+def _read(workspace_path: Path, *, channel_id: int, character_id: str, person_id: str, name: str, limits: Any,
+          now: datetime, window: int, quiet: timedelta | None, live: frozenset[str],
+          skills_off: Collection[str] = ()) -> _Read:
     """The conversation, the house's limits with today's counts, and the history a reply would read (blocking).
 
     The counts are the gate's own (``StartedToday``), read the way it reads them, so the prompt and the gate never
-    count apart. The history is a reply's window, with the exchanges that loaded a skill of the conversation going on
-    while the skills are on (``quiet``), each loaded skill's text where it was read."""
+    count apart. The history is a reply's window, with every exchange since the first skill in use was read while the
+    skills are on (``quiet``), each one's text where it was read; those whose conversation went quiet are ended
+    first."""
     from ...permission_gate import StartedToday
 
     rows = conversation_rows(workspace_path, channel_id, "")
@@ -179,12 +187,12 @@ def _read(workspace_path: Path, *, channel_id: int, person_id: str, name: str, l
         shown = chat_history.window(rows, window)
         lines = chat_history.transcript(shown, name, live)
     else:
-        on = chat_history.going_on(workspace_path, rows, quiet, now)
-        shown = chat_history.window(rows, window, on.keep)
-        lines = chat_history.transcript(shown, name, live, skills=on.skills, current=on.current)
+        skills = chat_history.with_skills(workspace_path, channel_id, character_id, rows, quiet, now)
+        shown = chat_history.window(rows, window, skills.keep)
+        lines = chat_history.transcript(shown, name, live, skills)
     recent = [{"user": chat_history._is_user(r), "at": str(r.get("created_at") or ""),
                "words": " ".join(str(r.get("body") or "").split())} for r in shown[-RECENT_KEPT:]]
-    return _Read(starts=last_starts(rows), last=last_message(rows), limits=counted, transcript=lines, recent=recent)
+    return _Read(starts=last_starts(rows, off=skills_off), last=last_message(rows), limits=counted, transcript=lines, recent=recent)
 
 
 class InitiationNodes(NodeGroup):
@@ -201,13 +209,14 @@ class InitiationNodes(NodeGroup):
         now = house_now()
         read = await asyncio.to_thread(
             _read, Path(self.services.workspace_path), channel_id=int(state.get("chat_channel_id") or 0),
-            person_id=str(state.get("person_id") or ""), name=name or THE_PERSON, limits=prefs.limits,
-            now=now, window=self.prefs.history_window(),
-            # With the skills on, the conversation's loaded skills show their texts where they were read
+            character_id=str(state.get("character_id") or ""), person_id=str(state.get("person_id") or ""),
+            name=name or THE_PERSON, limits=prefs.limits, now=now, window=self.prefs.history_window(),
+            # With the skills on, those in use show their texts where they were read
             quiet=self.prefs.quiet_gap() if registry.on(prefs) else None,
-            live=frozenset(state.get("live_tools") or []))
+            live=frozenset(state.get("live_tools") or []), skills_off=prefs.chat.skills_off)
         setting = str(getattr(getattr(prefs, "initiation", None), "prompt", "") or "")
-        opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))))
+        opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))),
+                                          manners=self.prefs.manners())
         blocks = [b for b in (
             wake_prompt.block("instruction", opening),
             wake_prompt.block("status", wake_prompt.status_section(name, now=now, last=read.last, limits=read.limits,

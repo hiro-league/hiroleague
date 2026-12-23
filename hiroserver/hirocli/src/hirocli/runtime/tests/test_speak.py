@@ -131,6 +131,16 @@ def test_a_reminder_that_opens_an_empty_conversation_is_in_the_next_turn(workspa
     assert "[a reminder, Today" in str(history[0].content)
 
 
+def test_what_hiro_starts_names_its_chat_as_the_phone_app_files_it(workspace: Path) -> None:
+    """A fix: the frame named the chat "1", which the app doesn't have, so a reminder never showed on a connected
+    phone. A reply named it "server-1", as the phone's own message did."""
+    person_id, conversation_id = _child(workspace)
+    channels = FakeChannels()
+    asyncio.run(speak(_ctx(workspace, channels), Saying(kind=REMINDER.name, for_person=person_id,
+                                                        words="Dentist at 4 PM", why="Due reminder", about="Dentist")))
+    assert [f["routing"]["metadata"]["chat_channel_id"] for f in channels.handed] == [f"server-{conversation_id}"]
+
+
 async def _no_frames(frame: UnifiedMessage) -> None:
     return None
 

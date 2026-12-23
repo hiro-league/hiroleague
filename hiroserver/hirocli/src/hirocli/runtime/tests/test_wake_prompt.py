@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime
 from hiro_commons.timestamps import dated_datetime
 
 from hirocli.domain.expression import ACTION_WHEN_WORDS, ACTION_WORDS, FEELING_WORDS, STRIP_WORDS
-from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Group, Item, spoken_days
+from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
 from hirocli.runtime.agent_graph.context_assembly import SkillRow
@@ -37,6 +37,7 @@ from hirocli.runtime.agent_graph.wake_prompt import (
     status_section,
     wake_system,
 )
+from hirocli.services.skills.facts import Heading
 
 TODAY = date(2026, 12, 18)
 NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
@@ -57,15 +58,25 @@ def test_the_instruction_fills_the_name_and_the_answers_form() -> None:
     assert instruction("Write to {name}.", "", form).startswith("Write to the person.\n\n{\n")
 
 
-def test_the_answers_form_is_the_seven_fields_with_their_types_and_descriptions() -> None:
+def test_the_instruction_holds_hiros_manners_in_their_place_or_before_the_form_it_lacks() -> None:
+    manners = "## Manners\n\n- A worry of {name}'s comes first.\n"
+    assert instruction("Pick well.\n\n{manners}\n\n## Answer\n\n{answer_form}", "Sherif", "{}", manners=manners) == (
+        "Pick well.\n\n## Manners\n\n- A worry of Sherif's comes first.\n\n## Answer\n\n{}")
+    assert instruction("Pick well.", "Sherif", "{}", manners=manners) == (
+        "Pick well.\n\n## Manners\n\n- A worry of Sherif's comes first.\n\n{}")
+
+
+def test_the_answers_form_is_the_eight_fields_with_their_types_and_descriptions() -> None:
     # The character's feelings off: the wake's own form, with no feeling in it or in speak's line
     assert decision_form(False).splitlines() == [
         "{",
-        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, skill, why_now and '
+        '  "speak":          "boolean: Whether to write to {name} now. True: fill message, intent, asks, skill, why_now and '
         'worth_hours. False: fill silence_reason only",',
         '  "message":        "string: The one message, as you would text it",',
         '  "intent":         "string: Where you are going with it, in a few words (\\"how the exam went\\", \\"just '
         'saying hi\\"); you read it again when {name} answers",',
+        '  "asks":           "string: What the message asks {name}, in a few words (\\"what they are reading\\"). '
+        'Empty when it asks nothing",',
         '  "skill":          "string: The name of the skill the message comes from, as \\"Skills\\" lists it; empty '
         'when it comes from no skill",',
         '  "why_now":        "string: Why this moment, in a few words",',
@@ -80,10 +91,10 @@ def test_with_the_characters_feelings_on_the_form_asks_the_feeling_its_strength_
     lines = decision_form(True).splitlines()
     assert lines[1] == (
         '  "speak":          "boolean: Whether to write to {name} now. True: fill message, feeling, strength, strip, '
-        'action, action_when, intent, skill, why_now and worth_hours. False: fill silence_reason only",')
+        'action, action_when, intent, asks, skill, why_now and worth_hours. False: fill silence_reason only",')
     assert [line.split(":")[0].strip() for line in lines[1:-1]] == [
         '"speak"', '"message"', '"feeling"', '"strength"', '"strip"', '"action"', '"action_when"', '"intent"',
-        '"skill"', '"why_now"', '"worth_hours"', '"silence_reason"']
+        '"asks"', '"skill"', '"why_now"', '"worth_hours"', '"silence_reason"']
     # The feeling's line is the standard's own words (its names and meanings: domain/tests/test_expression.py)
     assert lines[3] == f'  "feeling":        {json.dumps("string: " + FEELING_WORDS)},'
     assert lines[4] == '  "strength":       "number: How strongly you feel it, from 0 (barely) to 1 (fully)",'
@@ -96,7 +107,7 @@ def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:
     wife = Fact(id=1, fact="Wife is Dina", said_on="2026-12-10", last_spoken_of="2026-12-17", person_days=2,
                 hiro_first="2026-12-13", hiro_last="2026-12-13", hiro_days=1)
     son = Fact(id=2, fact="Son | Youssef, 13")
-    text = about_section("Sherif", [Group(id=1, name="Work"), Group(id=2, name="Family", facts=[wife, son])], TODAY)
+    text = about_section("Sherif", [Heading(name="Family", facts=[wife, son])], TODAY)
     assert text == (
         "## About Sherif\n\n"
         "What you know about Sherif, from what Sherif told you, grouped by subject. Use it the way a friend would, "
@@ -106,7 +117,22 @@ def test_about_is_one_table_per_group_with_who_spoke_of_each_fact() -> None:
         "| Wife is Dina | 2 days, last Dec 17 | 1 day (Dec 13) |\n"
         "| Son \\| Youssef, 13 | not yet | not yet |"
     )
-    assert about_section("Sherif", [Group(id=1, name="Work")], TODAY) is None
+    assert about_section("Sherif", [], TODAY) is None
+
+
+def test_about_says_how_many_more_a_long_heading_holds_and_what_reads_them() -> None:
+    wife = Fact(id=1, fact="Wife is Dina")
+
+    def ends(more: int, **kw: bool) -> str:
+        return (about_section("Sherif", [Heading(name="Family", facts=[wife], more=more)], TODAY, **kw) or "")[-90:]
+
+    assert ends(3, looks_up=True).endswith(
+        "| not yet |\n\n3 more under this heading aren't shown, and `look_up` reads them.")
+    assert ends(1, looks_up=True).endswith("\n\n1 more under this heading isn't shown, and `look_up` reads it.")
+    assert ends(3).endswith("\n\n3 more under this heading aren't shown.")  # the owner switched the look up off
+    # A heading none of whose facts is among those shown still says what it holds
+    assert (about_section("Sherif", [Heading(name="Work", more=2)], TODAY) or "").endswith(
+        "### Work\n\n2 more under this heading aren't shown.")
 
 
 def test_recent_events_are_a_table_in_the_order_handed_in() -> None:
@@ -130,9 +156,9 @@ def test_an_events_note_says_that_it_weighs_heavily_and_that_its_outcome_isnt_kn
     """The marks a reply's line had, as a column (Mind B, phase 16): one, the other, both joined by a comma, or an
     empty cell. A wake's table and a reply's are the same one."""
     results = Item(id=1, kind="coming", what="Blood test results", weight="major", own_date="2026-12-20")
-    dinner = Item(id=2, kind="happened", what="Dinner at Sara's parents", own_date="2026-12-17",
+    dinner = Item(id=2, kind="coming", what="Dinner at Sara's parents", own_date="2026-12-17",
                   state=OUTCOME_NOT_KNOWN)
-    surgery = Item(id=3, kind="happened", what="His father's surgery", weight="major", own_date="2026-12-17",
+    surgery = Item(id=3, kind="coming", what="His father's surgery", weight="major", own_date="2026-12-17",
                    state=OUTCOME_NOT_KNOWN)
     cold = Item(id=4, kind="going_on", what="A cold", weight="minor")
     section = recent_events_section("Sherif", [results, dinner, surgery, cold], TODAY)

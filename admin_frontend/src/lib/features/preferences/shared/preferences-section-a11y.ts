@@ -8,6 +8,7 @@ export const PREFERENCES_SECTION_BODY_IDS = {
   agentChatSettings: 'preferences-section-agent-chat-settings',
   agentChatInstructions: 'preferences-section-agent-chat-instructions',
   agentTools: 'preferences-section-agent-tools',
+  agentSkills: 'preferences-section-agent-skills',
   features: 'preferences-section-features',
   face: 'preferences-section-face',
   agentReminders: 'preferences-section-agent-reminders',

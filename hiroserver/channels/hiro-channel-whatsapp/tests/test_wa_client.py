@@ -255,6 +255,90 @@ def test_extension_send_text_and_picture_once_connected(plain_jids, tmp_path):
     assert client.calls == ["text:201001234569:Joe is home", "image:201001234569:4:at the door"]
 
 
+class _Proto:
+    """Stands in for a protobuf message: keeps the fields it is given."""
+
+    class PreviewType:
+        NONE = 0
+
+    def __init__(self, **fields: Any) -> None:
+        self.__dict__.update(fields)
+
+    def MergeFrom(self, other: _Proto) -> None:
+        self.__dict__.update(other.__dict__)
+
+
+class CardClient(SendingClient):
+    """Takes what is sent whole, and the upload of a card's picture, which may fail."""
+
+    def __init__(self, upload_fails: bool = False) -> None:
+        super().__init__()
+        self.sent: list[Any] = []
+        self.uploads: list[bytes] = []
+        self.upload_fails = upload_fails
+
+    async def send_message(self, jid: Any, message: Any) -> None:
+        self.sent.append(message)
+
+    async def upload(self, data: bytes, _kind: Any) -> Any:
+        if self.upload_fails:
+            raise RuntimeError("upload refused")
+        self.uploads.append(data)
+        return types.SimpleNamespace(DirectPath="/v/1", FileSHA256=b"s", FileEncSHA256=b"e", MediaKey=b"k")
+
+
+def _sent_with_card(module, tmp_path, monkeypatch, client: CardClient, picture: bytes) -> list[dict[str, Any]]:
+    """What WhatsApp is handed for a copy to a number and for a reply, both with a card: each one's fields."""
+    monkeypatch.setattr(module, "ExtendedTextMessage", _Proto)
+    monkeypatch.setattr(module, "Message", _Proto)
+    monkeypatch.setattr(module, "_TYPING_DELAY_S", (0, 0))
+    card = module.LinkCard("https://films.example/a", "Arrival", "A film.", picture, 600, 315)
+
+    async def scenario() -> None:
+        bridge = _bridge(module, tmp_path, client)
+        monkeypatch.setattr(bridge, "_type_before_send", _noop)
+        monkeypatch.setattr(bridge, "_clear_typing", _noop)
+        await bridge._safe_status("connected", {})
+        await bridge.send_for_extension("201001234569", text="See https://films.example/a", card=card)
+        await bridge.deliver_text("201001234569@s.whatsapp.net", "See https://films.example/a", card)
+
+    asyncio.run(scenario())
+    return [vars(message.extendedTextMessage) for message in client.sent]
+
+
+def test_a_links_card_goes_as_part_of_the_message(plain_jids, tmp_path, monkeypatch):
+    client = CardClient()
+    sent = _sent_with_card(plain_jids, tmp_path, monkeypatch, client, b"jpeg")
+    assert len(sent) == 2 and client.uploads == [b"jpeg", b"jpeg"]
+    for one in sent:
+        assert (one["text"], one["matchedText"]) == ("See https://films.example/a", "https://films.example/a")
+        assert (one["title"], one["description"], one["JPEGThumbnail"]) == ("Arrival", "A film.", b"jpeg")
+        assert (one["thumbnailDirectPath"], one["thumbnailWidth"], one["thumbnailHeight"]) == ("/v/1", 600, 315)
+
+
+def test_a_card_whose_picture_isnt_uploaded_goes_with_the_small_one(plain_jids, tmp_path, monkeypatch, capsys):
+    sent = _sent_with_card(plain_jids, tmp_path, monkeypatch, CardClient(upload_fails=True), b"jpeg")
+    assert [("thumbnailDirectPath" in one, one["JPEGThumbnail"]) for one in sent] == [(False, b"jpeg")] * 2
+    said = [line for line in capsys.readouterr().out.splitlines() if "wasn't uploaded" in line]
+    assert len(said) == 2 and all("[warning" in line for line in said)
+
+
+def test_a_card_with_no_picture_uploads_nothing(plain_jids, tmp_path, monkeypatch):
+    client = CardClient()
+    sent = _sent_with_card(plain_jids, tmp_path, monkeypatch, client, b"")
+    assert client.uploads == [] and all("JPEGThumbnail" not in one for one in sent)
+
+
+def test_plugin_call_send_hands_the_card_on_and_sends_without_one_it_cant_read(plugin_module):
+    plugin = plugin_module.WhatsAppChannel()
+    bridge = plugin._bridge = FakeBridge()
+    card = {"url": "https://a.example/", "title": "A", "line": "", "picture_b64": "T2dnUw==", "width": 6, "height": 3}
+    for one in (card, {**card, "picture_b64": "%"}, {"line": "no title"}):
+        asyncio.run(plugin.on_call("send", {"to": "201001234569", "text": "hi", "card": one}))
+    assert [sent["card"] for sent in bridge.sent] == [
+        plugin_module.LinkCard("https://a.example/", "A", "", b"OggS", 6, 3), None, None]
+
+
 def test_number_check_answers_each_number(plain_jids, tmp_path):
     async def scenario() -> list[dict[str, Any]]:
         bridge = _bridge(plain_jids, tmp_path, SendingClient())
@@ -296,7 +380,8 @@ def test_plugin_call_send_decodes_and_answers(plugin_module):
     )
     assert result == {"sent": True}
     assert bridge.sent == [
-        {"to": "201001234569", "text": "", "image": None, "voice": b"OggS", "voice_seconds": 2.4, "waveform": b"ab"}
+        {"to": "201001234569", "text": "", "image": None, "voice": b"OggS", "voice_seconds": 2.4, "waveform": b"ab",
+         "card": None}
     ]
 
 

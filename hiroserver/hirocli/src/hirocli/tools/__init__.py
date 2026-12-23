@@ -149,6 +149,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderEditTool": ".reminders",
     # skills (Hiro Row 1 - Mind B)
     "SkillReadTool": ".skills",
+    "SkillLeaveTool": ".skills",
+    "LookUpTool": ".look_up",
+    # the web (Hiro Harness)
+    "WebSearchTool": ".web",
+    "WebOpenTool": ".web",
     # the Events page's reads (Hiro Row 1 - Mind A)
     "MindEventsTool": ".mind_events",
     "MindHeldTool": ".mind_events",
@@ -386,7 +391,9 @@ def all_tools() -> list[Tool]:
         PersonMemoryRemoveTool,
         PersonMemorySkillsTool,
     )
-    from .skills import SkillReadTool
+    from .look_up import LookUpTool
+    from .skills import SkillLeaveTool, SkillReadTool
+    from .web import WebOpenTool, WebSearchTool
     from .jobs import JobClearTool, JobRunAgainTool, JobsTool
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool
     from .https import HttpsCertificateTool, HttpsRemoveTool, HttpsSetTool, HttpsStatusTool
@@ -557,6 +564,11 @@ def all_tools() -> list[Tool]:
         ReminderListTool(),
         ReminderEditTool(),
         SkillReadTool(),
+        SkillLeaveTool(),
+        LookUpTool(),
+        # the web (Hiro Harness)
+        WebSearchTool(),
+        WebOpenTool(),
         MindEventsTool(),
         MindHeldTool(),
         MindLooksTool(),
@@ -741,7 +753,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from .sites import SitesAddTool, SitesListTool, SitesRemoveTool  # noqa: F401
     from .https import HttpsCertificateTool, HttpsRemoveTool, HttpsSetTool, HttpsStatusTool  # noqa: F401
     from .notify import NotifyTool  # noqa: F401
-    from .skills import SkillReadTool  # noqa: F401
+    from .look_up import LookUpTool  # noqa: F401
+    from .skills import SkillLeaveTool, SkillReadTool  # noqa: F401
+    from .web import WebOpenTool, WebSearchTool  # noqa: F401
     from .reminders import (  # noqa: F401
         ReminderKeepTool,
         ReminderEditTool,

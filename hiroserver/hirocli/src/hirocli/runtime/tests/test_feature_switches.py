@@ -127,12 +127,15 @@ def test_the_reminders_tools_add_their_lines_to_hiros_instructions_only_while_of
 
     registry = ToolRegistry()
     registry.register_all(all_tools())
-    lines = turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=False))
-    assert any("reminder_keep" in line for line in lines) and any("reminder_find" in line for line in lines)
+    lines = turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=True))
+    # In the approved order: keep, find, look up, the web
+    assert [next(n for n in ("reminder_keep", "reminder_find", "look_up", "web_search") if n in line)
+            for line in lines] == ["reminder_keep", "reminder_find", "look_up", "web_search"]
     block = tools_block(lines)
     assert block is not None and block.body.startswith("- ")
     _switch(ws, "reminders")
-    assert turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=False)) == []
+    off = turn_tool_lines(registry, tools_offered(registry, _owner(ws), tools_enabled=False))
+    assert off and not any("reminder" in line for line in off)
     assert tools_block([]) is None
 
 

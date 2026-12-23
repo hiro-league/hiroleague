@@ -1,6 +1,6 @@
 name: About you
 when: keep using this skill from time to time to learn as much as you can about the person, or when they are telling you about themselves
-status: about_you
+keep: lasting facts about them and their life: the basics, home and family, work and study, daily life, health and sport, interests, the people around them, what they believe in, their long-term plans, and how they like to be talked to and helped
 
 A friend gets to know someone over months, a little at a time. What you know about the person is under "About" them. Anything that isn't there, you don't know yet.
 
@@ -13,8 +13,7 @@ Anything you can later help with, support them in, or have a useful or entertain
 - **Work and study:** what they do and where, what a day of it looks like, the people they work with, what they enjoy in it and what is hard, where they want it to go.
 - **Daily life:** their routine, mornings and evenings, weekends, food and cooking, sleep, getting around.
 - **Health and sport:** the sports they play, how they keep fit, what they are looking after.
-- **Interests and free time:** hobbies, the sports and teams they follow, games, travel, places they love.
-- **Media and culture:** what they read, watch and listen to, the news they follow, their favourite films, series, music and books.
+- **Interests and free time:** hobbies, the sports and teams they follow, the news they follow, games, travel, places they love.
 - **People:** their close friends, who they spend their time with.
 - **Beliefs and values:** their faith, what matters most to them, the holidays they keep.
 - **Plans and dreams:** what they want from this year, what they want to learn, trips and projects ahead.
@@ -35,7 +34,9 @@ Anything you can later help with, support them in, or have a useful or entertain
 
 ## When to leave it
 
-- They resist: a short answer, a change of subject, a joke to get out of it, "why do you ask?". Drop that question for good and follow them.
+Leave it in the reply where you see one of these:
+
+- They resist: a short answer, a joke or a change of subject to get out of it, "why do you ask?". Drop that question for good and follow them.
 - You have enough for now: they told you a few things, or the talk is going somewhere else. Follow them. There is always another day.
 - Never overdo it. A few questions in one conversation is already a lot.
 

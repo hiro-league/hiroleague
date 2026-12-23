@@ -28,9 +28,9 @@ from typing import Any
 
 import pytest
 from hiro_commons.logging_foundation.line import ATTRIBUTES
-from hiro_commons.timestamps import utc_now
+from hiro_commons.timestamps import utc_iso, utc_now
 
-from hirocli.domain import mind_events, mind_records, skill_records, wake_ups
+from hirocli.domain import mind_events, mind_records, skill_records, skill_uses, wake_ups
 from hirocli.domain.data_store import ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.message_store import _sync_save
@@ -74,14 +74,26 @@ class _FakeTurn:
 
 
 class _Route:
-    """Delivery's stand-in: keeps each event and answers sent."""
+    """Delivery's stand-in: keeps each event and answers sent; with ``saves_in``, a workspace, it saves the message in
+    the person's chat as delivery does."""
 
     def __init__(self) -> None:
+        self.saves_in: Path | None = None
         self.events: list[Event] = []
 
     async def __call__(self, event: Event) -> str:
         self.events.append(event)
+        if self.saves_in is not None:
+            _saved(self.saves_in, event)
         return SENT
+
+
+def _saved(ws: Path, event: Event) -> None:
+    channel, _ = wakes._conversation(ws, get_default_user_id(ws))
+    _sync_save(ws, external_id=event.sending_id, channel_id=int(channel.id), user_id=None, sender_type="agent",
+               sender_id="hiro", content_type="text", body=event.carries[TEXT],
+               metadata={SAID_KEY: {"kind": STARTED.name, "by": "hiro", "stamp": event.carries[STAMP]}},
+               created_at=utc_iso(utc_now()))
 
 
 @pytest.fixture
@@ -204,7 +216,7 @@ def test_one_stamped_message_goes_to_the_hub_as_hiro_wants_to_talk(ws: Path, mod
     assert event.kind == HIRO_WANTS_TO_TALK.name and event.explicit is False
     assert event.carries[TEXT] == "How did the interview go?"
     assert event.carries[USER] == get_default_user_id(ws)
-    assert event.carries[STAMP] == {"skill": "", "skill_name": "", "intent": "Ask about the interview",
+    assert event.carries[STAMP] == {"skill": "", "skill_name": "", "intent": "Ask about the interview", "asks": "",
                                     "why": "It was this morning"}
     assert timedelta(hours=5) < event.loses_value_at - before < timedelta(hours=7)
     [kept] = _kept(ws)
@@ -229,21 +241,61 @@ def test_a_wake_run_again_sends_its_message_under_the_same_id(ws: Path, model: _
     assert len({e.sending_id for e in route.events}) == 1
 
 
-def test_a_message_written_with_a_skill_carries_it_and_the_skill_keeps_the_start(ws: Path, model: _FakeTurn) -> None:
+def test_a_message_written_with_a_skill_opens_its_use_and_keeps_its_question(ws: Path, model: _FakeTurn) -> None:
     model.answers.append(Answer(decision=_speak(message="What do you do on a free Saturday?",
-                                                intent="Ask about his weekends"),
+                                                intent="get to know him", asks="his  weekends"),
                                 skill=ABOUT_YOU, character="Hiro", shown=dict(NOTHING_SHOWN)))
     part, route = _part(ws, model)
+    route.saves_in = ws
     _wake(ws, part)
     [event] = route.events
     assert event.carries[STAMP]["skill"] == "about_you" and event.carries[STAMP]["skill_name"] == "About you"
     [kept] = _kept(ws)
     assert kept["words"] == "started a conversation (About you): sent" and kept["decision"]["skill"] == "About you"
-    # The skill keeps that it started this with the person
+    # From the message on the skill is in use, and what it asked waits for an answer
     user = get_default_user_id(ws)
     channel, _ = wakes._conversation(ws, user)
+    [use] = skill_uses.open_in(ws, int(channel.id))
+    assert (use.skill, use.by_hiro, use.read_at) == ("about_you", True, event.sending_id)
     [entry] = skill_records.entries(ws, user, channel.character_id, "about_you")
-    assert entry.what == "Ask about his weekends"
+    assert (entry.what, entry.open) == ("his weekends", True)
+
+
+def test_a_question_asked_with_no_skill_is_about_yous_and_opens_no_use(ws: Path, model: _FakeTurn) -> None:
+    model.answers += [_speak(asks="how the interview went")]
+    part, route = _part(ws, model)
+    route.saves_in = ws
+    _wake(ws, part)
+    user = get_default_user_id(ws)
+    channel, _ = wakes._conversation(ws, user)
+    assert [(e.skill, e.what) for e in skill_records.entries(ws, user, channel.character_id)] == [
+        ("about_you", "how the interview went")]
+    assert skill_uses.open_in(ws, int(channel.id)) == []
+
+
+def test_a_first_message_whose_record_a_stop_cut_off_has_it_kept_at_the_next_start(
+        ws: Path, model: _FakeTurn, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    model.answers.append(Answer(decision=_speak(asks="his weekends"), skill=ABOUT_YOU, character="Hiro",
+                                shown=dict(NOTHING_SHOWN)))
+    part, route = _part(ws, model)
+    keep = wakes.uses.keep_start
+
+    def cut(*_args: Any) -> None:
+        raise OSError("the core stopped")
+
+    monkeypatch.setattr(wakes.uses, "keep_start", cut)
+    route.saves_in = ws
+    _wake(ws, part)
+    monkeypatch.setattr(wakes.uses, "keep_start", keep)
+    assert any(r.levelno == logging.ERROR and "first message did for a skill" in r.getMessage() for r in caplog.records)
+    user = get_default_user_id(ws)
+    channel, _ = wakes._conversation(ws, user)
+    assert _kept(ws)[0]["words"].endswith(": sent") and skill_uses.open_in(ws, int(channel.id)) == []
+
+    for _start in range(2):  # a later start finds it kept and changes nothing
+        asyncio.run(part.catch_up())
+        assert [u.read_at for u in skill_uses.of_person(ws, user, channel.character_id)] == [route.events[0].sending_id]
+        assert [e.what for e in skill_records.entries(ws, user, channel.character_id)] == ["his weekends"]
 
 
 def test_switched_off_a_wake_does_nothing(ws: Path, model: _FakeTurn, monkeypatch: pytest.MonkeyPatch) -> None:

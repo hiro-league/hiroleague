@@ -341,8 +341,13 @@ class CredentialStore:
         )
 
     def list_configured(self) -> list[ProviderMetadata]:
+        """The AI providers configured. One that serves no models (a web search's key) isn't among them:
+        ``is_configured`` and ``get_api_key`` answer for it by its id."""
         self._ensure_doc_current()
-        return sorted(self._doc.providers, key=lambda p: p.provider_id)
+        catalog = get_model_catalog()
+        return sorted((p for p in self._doc.providers
+                       if (known := catalog.get_provider(p.provider_id)) is None or known.serves == "models"),
+                      key=lambda p: p.provider_id)
 
     def is_configured(self, provider_id: str) -> bool:
         return self._meta_for(provider_id) is not None

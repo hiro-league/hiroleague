@@ -109,7 +109,7 @@ export const navItems: NavItem[] = [
     tabs: [
       { id: 'memories', label: 'Memories', icon: 'brain' },
       { id: 'graph', label: 'Graph', icon: 'share' },
-      { id: 'about', label: 'About you', icon: 'person' },
+      { id: 'about', label: 'User data', icon: 'person' },
       { id: 'short-term', label: 'Short-term', icon: 'clock' },
       { id: 'skills', label: 'Skills', icon: 'sparkles' }
     ]

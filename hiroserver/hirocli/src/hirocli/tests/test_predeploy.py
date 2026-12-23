@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import kuzu
 import pytest
 
 from hirocli import predeploy
+from hirocli.domain.data_store import ensure_data_db
 
 
 def _old_workspace(tmp_path: Path) -> Path:
@@ -57,6 +60,39 @@ def test_an_older_data_db_gains_the_skill_records_table_and_keeps_its_rows(tmp_p
     indexes = {r[1] for r in con.execute("PRAGMA index_list(skill_record_entries)")}
     con.close()
     assert {"idx_skill_records_person", "idx_skill_records_open"} <= indexes
+
+
+def test_an_older_data_db_gains_the_skill_uses_with_their_first_rows_from_the_marks_once(tmp_path):
+    """The harness plan's new table: each skill a message was marked with, and each sent conversation Hiro started
+    with one, becomes a use that went quiet; nothing else of the chat changes, and a second start adds none."""
+    ws = _old_workspace(tmp_path)
+    started = {"kind": "started", "by": "hiro", "stamp": {"skill": "about_you", "intent": "x"}}
+    ensure_data_db(ws)
+    con = sqlite3.connect(ws / "db" / "data.db")
+    con.execute("DROP TABLE skill_uses")  # as an older release left it
+    con.execute("INSERT OR IGNORE INTO users (id, name, created_at) VALUES (1, 'owner', '')")
+    con.execute("INSERT INTO channels (id, name, character_id, user_id, created_at) VALUES (1, 'Chat', 'hiro', 1, '') "
+                "ON CONFLICT (id) DO UPDATE SET character_id = 'hiro', user_id = 1")
+    marks = [("m-1", "user", {"skills_loaded": ["about_you", "wind_down"]}), ("s-1", "agent", {"said": started}),
+             ("m-2", "user", {"agent": {"tools": []}}), ("m-3", "user", None)]  # no marks; marks nobody can read
+    con.executemany("INSERT INTO messages (external_id, channel_id, sender_type, sender_id, content_type, body, "
+                    "metadata, created_at) VALUES (?, 1, ?, 'x', 'text', 'hello', ?, '2026-12-10T18:00:00+00:00')",
+                    [(i, by, json.dumps(meta) if meta is not None else "not json") for i, by, meta in marks])
+    con.commit()
+    before = con.execute("SELECT * FROM messages ORDER BY id").fetchall()
+    con.close()
+    ws = Path(shutil.copytree(ws, tmp_path / "live"))  # a folder this process hasn't made the tables of yet
+
+    for _start in range(2):
+        _, problems = predeploy.trial(ws)
+        assert problems == []
+
+    con = sqlite3.connect(ws / "db" / "data.db")
+    assert con.execute("SELECT * FROM messages ORDER BY id").fetchall() == before
+    assert con.execute("SELECT skill, read_at, by_hiro, how, ended_in FROM skill_uses ORDER BY id").fetchall() == [
+        ("about_you", "m-1", 0, "quiet", ""), ("wind_down", "m-1", 0, "quiet", ""),
+        ("about_you", "s-1", 1, "quiet", "")]
+    con.close()
 
 
 def test_a_step_that_loses_rows_is_refused(tmp_path, monkeypatch):

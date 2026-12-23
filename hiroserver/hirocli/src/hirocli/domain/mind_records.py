@@ -342,8 +342,8 @@ def extraction_run(workspace_path: Path, *, at: datetime, user_id: int, characte
                    given: dict[str, Any] | None = None) -> None:
     """Keep one run of memory extraction: ``exchanges`` are the turns it read (who, when, the words), ``edits`` what
     became of each edit it returned (``domain/person_memory.py``: its kind, where, what it says now, what it said
-    before, and why when it wasn't applied), ``given`` what it was given beside the exchanges (About you and
-    short-term memory as they stood)."""
+    before, and why when it wasn't applied), ``given`` what it was given beside the exchanges (the facts,
+    each under its skill and group, and short-term memory as they stood)."""
     now = utc_now()
     with _connect(workspace_path) as conn:
         conn.execute(

@@ -62,7 +62,7 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           kind: 'grid',
           fields: [{ kind: 'number', path: 'chat.trying_hours' }]
         },
-        // Toggles stacked in the left column so chat instructions fills the right column.
+        // Toggles stacked in the left column so the prompts fill the right column.
         {
           kind: 'grid',
           fields: [
@@ -73,11 +73,23 @@ export const AGENT_MANIFEST: PrefTabManifest = {
               ]
             },
             {
-              kind: 'prompt',
-              path: 'chat.instructions',
-              hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
-              ariaLabel: 'Chat answering instructions (markdown)',
-              editorLabel: 'Instructions markdown editor'
+              kind: 'column',
+              fields: [
+                {
+                  kind: 'prompt',
+                  path: 'chat.instructions',
+                  hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
+                  ariaLabel: 'Chat answering instructions (markdown)',
+                  editorLabel: 'Instructions markdown editor'
+                },
+                // Hiro's manners: one text, read by a reply and by a conversation Hiro starts
+                {
+                  kind: 'prompt',
+                  path: 'chat.manners',
+                  ariaLabel: 'Manners (markdown)',
+                  editorLabel: 'Manners markdown editor'
+                }
+              ]
             }
           ]
         }
@@ -98,8 +110,18 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
             { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
           ]
-        }
+        },
+        { kind: 'custom', component: 'webSearchKey', paths: [] }
       ]
+    },
+    // Hiro's skills, beside the tools (What Hiro has in mind, phase 1): each one's switch, and its text to read
+    {
+      kind: 'card',
+      id: 'agentSkills',
+      title: 'Skills',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.agentSkills,
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'skillSwitches', paths: ['chat.skills_off'] }]
     },
     // The reminder agent (Hiro Row 1 - Mind A): its AI profile and its prompt, beside Hiro's other jobs. The rest of
     // the reminders' settings are the Reminders and limits tab's.
@@ -198,7 +220,7 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
-        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, About you and
+        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, the facts and
         // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
         {
           kind: 'grid',

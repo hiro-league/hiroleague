@@ -149,10 +149,13 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ```
 ## Objective                          ← chat.instructions pref (author-controlled markdown),
 ## Replying                             with {name} filled with the turn's person, the clock's line
-                                        ("Now (the house's time): …") first under "## Replying" and, while
+                                        ("Now (the house's time): …", then how much of this conversation
+                                        isn't shown, which `look_up` reads) first under "## Replying" and, while
                                         the conversation has a skill loaded, the rule naming the skill in
                                         use last there (a text with no such heading gets both at its end)
-## Manners
+## Manners                            ← chat.manners pref, in the place the instructions hold for it
+                                        ({manners}; a text with no such place gets it at its end). A wake's
+                                        prompt (initiation.prompt) holds the same place: one text for both
 ## Using what you are given
 
 - {one line per offered tool that adds one}
@@ -178,12 +181,20 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
 ### Relevant Facts
 - User's name is Andrew
 
-{the memory search conclusion, the grounding line and the citation line, when a search found something}
+{the memory search's note on those items, when it has one}
 
-## About {name}                       ← the wake prompt's section: one table per group
+{how to use the memories; or, when the search found nothing useful or couldn't run, to say so rather than guess}
+
+{the citation line, when knowledge was found}
+
+## About {name}                       ← the wake prompt's section: one table per heading. A reply shows the
+                                        facts of the skills in use in the chat, up to a set size for each,
+                                        then how many more a heading holds; `look_up` reads any other. A
+                                        wake shows every skill's. Never those of a skill off or gone
 
 ## Recent events                      ← the wake prompt's section (a Note column says when an event
-                                        weighs heavily and when its outcome isn't known)
+                                        weighs heavily, and when one that was coming has
+                                        passed its day with its outcome not known)
 
 ## Skills                             ← the skills list as a table
 ```
@@ -194,10 +205,13 @@ A reply's last message, in this order (`context_assembly.py`, the priorities; th
   thematic breaks (`---`/`***`/`___`) removed, inline emphasis + lists kept — so a chunk's own headers
   cannot read as new prompt sections, and the tag prevents bodies from bleeding into each other.
 - **Memory** renders through the memory library's `format_recall_context`: facts, entities and messages by kind,
-  with their validity.
+  with their validity. The search ends by naming the items the reply needs, and only those are shown, with its note
+  under them; when its last answer can't be read, everything it found is shown. With none, the section says why:
+  `(none for this message)` when no search was needed or memory is off, `(searched, nothing useful found)`, or
+  `(the search couldn't run)`.
 - **Instructions** are always present (general answering guidance, broader than knowledge); Knowledge
-  and Memories sections are always present too, showing `(none for this message)` when empty.
-- **`chat` preferences** (top-level): `chat.instructions` (markdown, editable), `chat.cite_sources`
+  and Memories sections are always present too, Knowledge showing `(none for this message)` when empty.
+- **`chat` preferences** (top-level): `chat.instructions` and `chat.manners` (markdown, editable), `chat.cite_sources`
   (adds the `[n]` citation instruction + the source-list bridge), `chat.preferred_answering_language`
   (placeholder). Moved here from `knowledge.chat` so general chat-answering knobs live in one place.
 

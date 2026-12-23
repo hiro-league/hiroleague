@@ -323,21 +323,126 @@ class _FakeModel:
 def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up_at_its_time(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tomorrow = (_today() + timedelta(days=1)).isoformat()
-    quiet = ReminderFields(title="Results", prompt="Worried about the results tomorrow.", date=tomorrow,
-                           time="10:00", asked_by="hiro")
+    quiet = ReminderFields(title="Results", prompt="Worried about the results tomorrow at 10 AM.", date=tomorrow,
+                           time="10:00", about_person="Jana", asked_by="hiro")
     fake = _FakeModel(AgentAnswer(outcome="added", reminder=quiet))
     monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (fake, "fake:model", ""))
     result = asyncio.run(service.add_note(ws, get_default_user_id(ws), person="Misho", note="My own idea",
                                           by_whom="hiro"))
-    assert result.outcome == "added" and result.message.startswith("Kept as your own idea") and "don't" not in result.message
-    assert result.reminder is not None and result.reminder["next_look"]  # it comes up only from a next look
-    assert _wake(ws, due_purpose(int(result.reminder["id"]))) is None
+    assert result.outcome == "added" and result.reminder is not None
+    rid = int(result.reminder["id"])
+    kept = store.get(ws, rid)
+    assert kept is not None and kept.next_look  # it comes up only from a next look
+    assert _wake(ws, due_purpose(rid)) is None
+    # Michel's words: nowhere the time nothing is sent at, nor when it comes back (Hiro announced both)
+    assert result.message == (f"Kept quietly, as a note to yourself. (#{rid} Results · about Jana · open · your own, the "
+                              "person never asked for it)")
+    assert "10" not in str({k: v for k, v in result.reminder.items() if not k.endswith("_at")})
+    assert not {"date", "time", "prompt", "aspects", "next_look"} & set(result.reminder)
+    assert (kept.time, kept.prompt) == ("10:00", quiet.prompt)  # the reminder itself is whole
+
+
+def test_every_answer_about_hiros_own_idea_leaves_its_time_out(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    user, tomorrow = get_default_user_id(ws), (_today() + timedelta(days=1)).isoformat()
+    mine = _add(ws, "Results", prompt="Results at 10 AM.", date=tomorrow, time="10:00", asked_by="hiro")
+    rewritten = ReminderFields(title="Results", prompt="Results at 11 AM.", date=tomorrow, time="11:00", asked_by="hiro")
+
+    def note(answer: AgentAnswer, *, change: bool = False) -> service.NoteResult:
+        monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (_FakeModel(answer), "fake:model", ""))
+        return asyncio.run(service.change_note(ws, user, mine.id, person="Misho", note="n", by_whom="hiro") if change
+                           else service.add_note(ws, user, person="Misho", note="n", by_whom="hiro"))
+
+    unsure = AgentAnswer(outcome="not_sure", reminder_id=mine.id, question="Is it the same?")
+    changed = AgentAnswer(outcome="changed", reminder_id=mine.id, reminder=rewritten)
+    answers = [note(AgentAnswer(outcome="already_there", reminder_id=mine.id)), note(unsure), note(changed),
+               note(unsure, change=True), note(changed, change=True),
+               service.close_reminder(ws, user, mine.id, "done", by_whom="hiro")]
+    assert [a.outcome for a in answers] == ["already_there", "not_sure", "changed", "not_sure", "changed", "changed"]
+    for answer in answers:
+        assert answer.reminder is not None
+        assert not {"date", "time", "prompt", "aspects", "next_look"} & set(answer.reminder)
+        assert ":00 AM" not in answer.message
+
+
+def test_the_keep_tool_says_what_hiros_own_idea_is() -> None:
+    """Michel's words (the real-AI week): Hiro told a person of its own idea, and promised a nudge that never came;
+    then it offered a reminder nobody asked for."""
+    from hirocli.tools.reminders import ReminderKeepTool
+
+    said = ReminderKeepTool.description
+    assert ("action=add when they ask to be reminded of something; you may also add one on your own when "
+            "something they said is worth coming back to later, and say so in the note: it is a "
+            "note to yourself, kept quietly, and it comes back to you as a moment to ask them about it. "
+            "action=change") in said
+    assert said.endswith("When it is something they asked for, tell them the result as the answer gives it: nothing kept "
+                         "is never said as set.")
+    assert ReminderKeepTool.params["note"].description.endswith(
+        "put it in the note, and when they asked for the reminder, say lightly in your reply that you chose it, so they "
+        "can change it.")
+
+
+# -- the ones Hiro follows up ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("fields", "day", "clock"), [
+    # The first look moment after its time: the same day, or the next morning
+    ({"date": 1, "time": "10:00"}, 1, "13:00"),
+    ({"date": 1, "time": "08:00"}, 1, "13:00"),
+    ({"date": 1, "time": "19:30"}, 2, "08:00"),
+    ({"date": 1, "part_of_day": "afternoon"}, 1, "13:00"),
+    ({"date": 1, "part_of_day": "evening"}, 1, "19:00"),
+    ({"date": 1, "time": "10:00", "repeat": Repeat(unit="week")}, 1, "13:00"),
+    # A date is a time to follow up after, whoever it is about (the case that failed)
+    ({"date": 1, "time": "10:00", "about_person": "Suzy"}, 1, "13:00"),
+    # One the agent gave stays; a plain one, and one with no date that waits for a person or a place, get none
+    ({"date": 1, "time": "10:00", "follow_up": False}, None, ""),
+    ({"about_person": "Karim"}, None, ""),
+    ({"place": "the pharmacy"}, None, ""),
+])
+def test_a_reminder_hiro_follows_up_is_read_again_after_its_time(ws: Path, fields: dict[str, Any], day: int | None,
+                                                                 clock: str) -> None:
+    """A fix: the agent kept a reminder to follow up with no next look, and nothing ever read it again."""
+    if "date" in fields:
+        fields = {**fields, "date": (_today() + timedelta(days=fields["date"])).isoformat()}
+    given = store.with_next_look(ws, ReminderFields(title="Cake", prompt="Order the cake.", **fields), utc_now())
+    assert given.next_look == ("" if day is None else utc_iso(_local(_today() + timedelta(days=day), clock)))
+
+
+def test_one_with_no_date_is_read_again_at_the_next_moment_and_a_look_the_agent_gave_stays(ws: Path) -> None:
+    now = utc_now()
+    someday = ReminderFields(title="Paint", prompt="Paint the kitchen someday.")
+    assert store.with_next_look(ws, someday, now).next_look == utc_iso(store.next_moment(now))
+    chosen = someday.model_copy(update={"next_look": "2030-01-02T06:00:00Z"})
+    assert store.with_next_look(ws, chosen, now) == chosen
+
+
+def test_added_or_changed_a_reminder_hiro_follows_up_has_its_look_planned(ws: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    user, tomorrow = get_default_user_id(ws), _today() + timedelta(days=1)
+    cake = ReminderFields(title="Cake", prompt="Order Suzy's cake.", about_person="Suzy", date=tomorrow.isoformat(),
+                          time="10:00")
+
+    def answers(answer: AgentAnswer) -> None:
+        monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (_FakeModel(answer), "fake:model", ""))
+
+    answers(AgentAnswer(outcome="added", reminder=cake))
+    added = asyncio.run(service.add_note(ws, user, person="Misho", note="Suzy's cake", by_whom="hiro"))
+    assert added.reminder is not None
+    kept = int(added.reminder["id"])
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow, "13:00")
+    # Changed, by its id or by a note the agent finds is about it
+    answers(AgentAnswer(outcome="changed", reminder_id=kept, reminder=cake.model_copy(update={"time": "14:00"})))
+    asyncio.run(service.change_note(ws, user, kept, person="Misho", note="At 2 PM", by_whom="hiro"))
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow, "19:00")
+    answers(AgentAnswer(outcome="changed", reminder_id=kept, reminder=cake.model_copy(update={"time": "20:00"})))
+    asyncio.run(service.add_note(ws, user, person="Misho", note="The cake is at 8 PM now", by_whom="hiro"))
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow + timedelta(days=1), "08:00")
 
 
 def test_a_check_in_about_hiros_own_idea_never_calls_it_a_reminder(ws: Path) -> None:
     tomorrow = (_today() + timedelta(days=1)).isoformat()
     r = _add(ws, "Results", date=tomorrow, asked_by="hiro")
-    event = check_in_event([r], utc_now(), person="", wording=True)
+    event = check_in_event([r], utc_now(), utc_now(), written=None, person="", wording=True)
     assert not event.explicit and "Never call it a reminder" in event.carries[INSTRUCTION]
 
 

@@ -18,20 +18,53 @@ class _MessageListState extends ConsumerState<MessageList> {
   final _scrollController = ScrollController();
   int _prevCount = 0;
 
-  void _scrollToBottom({bool animated = true}) {
+  /// The conversation is read at its bottom: it stays there when a message
+  /// already shown grows, as when its link's card joins it.
+  bool _atBottom = true;
+  bool _moving = false;
+
+  static const double _nearBottom = 40;
+
+  Future<void> _scrollToBottom({bool animated = true}) async {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
     if (!pos.hasContentDimensions) return;
 
+    _atBottom = true;
     if (animated) {
-      _scrollController.animateTo(
+      _moving = true;
+      await _scrollController.animateTo(
         pos.maxScrollExtent,
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
+      _moving = false;
+      _stayAtBottom(); // it may have grown on the way
     } else {
       _scrollController.jumpTo(pos.maxScrollExtent);
     }
+  }
+
+  void _stayAtBottom() {
+    if (!mounted || !_atBottom || _moving || !_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.pixels < pos.maxScrollExtent) {
+      _scrollController.jumpTo(pos.maxScrollExtent);
+    }
+  }
+
+  bool _onScroll(ScrollUpdateNotification scroll) {
+    if (!_moving) {
+      _atBottom = scroll.metrics.extentAfter < _nearBottom;
+    }
+    return false;
+  }
+
+  bool _onGrown(ScrollMetricsNotification _) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _stayAtBottom());
+    return false;
   }
 
   @override
@@ -80,13 +113,19 @@ class _MessageListState extends ConsumerState<MessageList> {
 
         return RefreshIndicator(
           onRefresh: widget.onRefresh ?? () async {},
-          child: ListView.builder(
-            controller: _scrollController,
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            itemCount: messages.length,
-            itemBuilder: (context, index) =>
-                MessageBubble(message: messages[index]),
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: _onGrown,
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: _onScroll,
+              child: ListView.builder(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                itemCount: messages.length,
+                itemBuilder: (context, index) =>
+                    MessageBubble(message: messages[index]),
+              ),
+            ),
           ),
         );
       },

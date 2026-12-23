@@ -29,6 +29,7 @@ from hiro_channel_sdk.capabilities import (
     ChannelCapabilities,
 )
 from hiro_channel_sdk.constants import (
+    CONTENT_TYPE_LINK_CARD,
     EVENT_DATA_ANSWERING,
     EVENT_DATA_KEPT,
     EVENT_TYPE_MESSAGE_RECEIVED,
@@ -54,7 +55,7 @@ from . import __version__
 from .audio import TranscodeError, ensure_ffmpeg_on_path, transcode_to_ogg_opus
 from .config import WhatsAppChannelConfig
 from .held import Held, HeldMessages
-from .wa_client import WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
+from .wa_client import LinkCard, WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
 
 # Onboarding lifecycle states (design §6.3) surfaced to the admin UI, ordered
 # most-preliminary → ready.
@@ -245,6 +246,7 @@ class WhatsAppChannel(ChannelPlugin):
         image = _b64_param(params, "image_b64")
         voice = _b64_param(params, "voice_b64")
         waveform = _b64_param(params, "waveform_b64") or b""
+        card = _link_card(params.get("card"))
         try:
             await bridge.send_for_extension(
                 to,
@@ -253,6 +255,7 @@ class WhatsAppChannel(ChannelPlugin):
                 voice=voice,
                 voice_seconds=float(params.get("voice_seconds") or 0),
                 waveform=waveform,
+                card=card,
             )
         except WhatsAppNotConnected as exc:
             raise ChannelCallRefused(WHATSAPP_ERROR_NOT_CONNECTED, str(exc)) from exc
@@ -315,7 +318,7 @@ class WhatsAppChannel(ChannelPlugin):
         if not jid or not text:
             raise ChannelRefused("no WhatsApp chat to reply to" if not jid else "no text to send")
         try:
-            await self._bridge.deliver_text(jid, text)
+            await self._bridge.deliver_text(jid, text, _card_in(message.content))
         except WhatsAppNotConnected as exc:
             raise ChannelNotSent(str(exc)) from exc
         except Exception as exc:  # WhatsApp refused it, after the send's own retry: for good, or for now
@@ -593,6 +596,25 @@ def _reply_jid(message: UnifiedMessage) -> str:
 def _normalize_number(raw: str) -> str:
     """Reduce a phone number / JID user part to bare digits for allow-list matching."""
     return "".join(ch for ch in raw if ch.isdigit())
+
+
+def _link_card(raw: Any) -> LinkCard | None:
+    """The card of a link in a message's words, as the core made it; None for none. One that can't be read never
+    holds back its message; logged."""
+    if raw is None:
+        return None
+    try:
+        return LinkCard(url=str(raw["url"]), title=str(raw["title"]), line=str(raw.get("line") or ""),
+                        picture=_b64_param(raw, "picture_b64") or b"", width=int(raw.get("width") or 0),
+                        height=int(raw.get("height") or 0))
+    except (ChannelCallRefused, AttributeError, KeyError, TypeError, ValueError):
+        log.warning("⚠️ WhatsApp: a link's card can't be read — its message goes without it", exc_info=True)
+        return None
+
+
+def _card_in(content: list[ContentItem]) -> LinkCard | None:
+    """The card a reply carries beside its words; None for none."""
+    return next((_link_card(item.metadata) for item in content if item.content_type == CONTENT_TYPE_LINK_CARD), None)
 
 
 def _first_text_body(content: list[ContentItem]) -> str:

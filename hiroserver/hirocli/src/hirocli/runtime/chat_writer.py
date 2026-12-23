@@ -28,6 +28,7 @@ from ..domain.conversation_channel import (
     ConversationChannel,
     _get_channel_by_id,
     parse_chat_channel_id,
+    wire_chat_channel_id,
     person_conversation,
 )
 from ..domain.pairing import device_person_id
@@ -120,4 +121,4 @@ def stamp(msg: UnifiedMessage, writer: Writer, conversation: ConversationChannel
     meta[PERSON_ID_METADATA_KEY] = writer.person_id
     meta[PERSON_NAME_METADATA_KEY] = writer.name
     meta[PERSON_OWNER_METADATA_KEY] = writer.owner
-    meta.setdefault(CHAT_CHANNEL_ID_METADATA_KEY, conversation.id)
+    meta.setdefault(CHAT_CHANNEL_ID_METADATA_KEY, wire_chat_channel_id(conversation.id))

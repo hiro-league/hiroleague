@@ -48,7 +48,7 @@ class AudioStorageService {
   }
 
   /// Saves raw bytes directly to persistent storage and returns the file path.
-  /// Used when receiving inbound audio from the server (decoded from base64).
+  /// Used for what the server gives a message: a voice, a link card's picture.
   Future<String> saveBytes({
     required String messageId,
     required Uint8List bytes,
@@ -71,6 +71,7 @@ class AudioStorageService {
         'audio/ogg' || 'audio/opus' => '.ogg',
         'audio/webm' => '.webm',
         'audio/wav' => '.wav',
+        'image/jpeg' => '.jpg', // a link's card
         _ => '.m4a',
       };
 

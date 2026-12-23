@@ -33,6 +33,7 @@ abstract final class ContentWire {
   static const video = 'video';
   static const file = 'file';
   static const location = 'location';
+  static const linkCard = 'link_card';
 }
 
 abstract final class EventWire {

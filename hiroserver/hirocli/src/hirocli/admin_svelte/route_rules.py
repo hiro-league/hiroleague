@@ -139,6 +139,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # Settings. Known limit: saving writes any section, so a profiles editor can write any setting
     R("/api/preferences/schema", "settings"),
     R("/api/preferences/hiro-tools", "settings"),
+    R("/api/web-search", "settings"),  # the web search's key, beside Hiro's tools
+    R("/api/preferences/hiro-skills", "settings"),
     R("/api/preferences", "settings", "assistant.characters", "memories", "ai.profiles", methods=GET),
     R("/api/preferences", "settings", "ai.profiles"),
     # Logs, apart from the graph runs (what Hiro recalled about people)

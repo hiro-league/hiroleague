@@ -2,12 +2,15 @@
 // to a screen reader (Ground B phase 3).
 
 import 'package:device_apps/core/constants/app_strings.dart';
+import 'package:device_apps/domain/models/message/link_card.dart';
 import 'package:device_apps/domain/models/message/message.dart';
 import 'package:device_apps/domain/models/message/message_content.dart';
 import 'package:device_apps/domain/models/message/message_status.dart';
 import 'package:device_apps/features/chat/widgets/message_bubble/delivery_indicator.dart';
 import 'package:device_apps/features/chat/widgets/message_bubble/text_bubble.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Message _message(String text) => Message(
@@ -41,6 +44,40 @@ void main() {
       final box = tester.getRect(find.ancestor(of: find.text(text), matching: find.byType(SizedBox)).first);
       expect(tester.getRect(find.text(text)).width, box.width, reason: text);
     }
+  });
+
+  testWidgets('a tapped link opens its page, and so does its card', (tester) async {
+    final opened = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async {
+        opened.add((call.arguments as Map)['url']);
+        return true;
+      },
+    );
+    const text = 'See https://films.example/a.';
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TextBubble(
+          message: _message(text),
+          content: const TextContent(
+            text,
+            card: LinkCard(url: 'https://films.example/a', title: 'Arrival', line: 'A film.'),
+          ),
+        ),
+      ),
+    ));
+
+    final links = <TextSpan>[];
+    tester.widget<Text>(find.text(text)).textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.recognizer != null) links.add(span);
+      return true;
+    });
+    expect(links.single.text, 'https://films.example/a');
+    (links.single.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.tap(find.text('Arrival'));
+    await tester.pumpAndSettle();
+    expect(opened, ['https://films.example/a', 'https://films.example/a']);
   });
 
   testWidgets('every tick has its label for a screen reader', (tester) async {

@@ -129,7 +129,7 @@ export type TurnsPerMemoryExtraction = number;
  */
 export type ShortTermMemorySize = number;
 /**
- * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Hiro never reads it.
+ * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Memory extraction reads it, to update it when the person says more about it; Hiro's replies and first messages never do.
  */
 export type DaysToKeepItemsThatAreOver = number;
 /**
@@ -256,6 +256,7 @@ export type MinRelevance = number;
  */
 export type LargeNodeTypeWarningThreshold = number;
 export type ChatInstructions = string;
+export type Manners = string;
 /**
  * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.
  */
@@ -266,6 +267,10 @@ export type EnableAgentToolsInChat = boolean;
  * Hiro's tools switched off: Hiro never uses them.
  */
 export type ToolsTurnedOff = string[];
+/**
+ * Hiro's skills switched off: Hiro doesn't see them.
+ */
+export type SkillsTurnedOff = string[];
 /**
  * How many times one answer may use tools before Hiro answers with what it has.
  */
@@ -648,8 +653,8 @@ export interface MemoryRetrievalRenderPreferences {
   max_summary_chars: MaxEntitySummaryChars;
 }
 /**
- * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): About you, the lasting facts it
- * knows about them, and short-term memory, what is on their mind. Memory extraction writes both after a
+ * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows
+ * about them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a
  * conversation, with its own AI profile and prompt; it runs while memory and remembering are on
  * (``memory.enabled``, ``memory.extraction.enabled``).
  */
@@ -761,10 +766,12 @@ export interface GraphViewPreferences {
  */
 export interface ChatPreferences {
   instructions: ChatInstructions;
+  manners: Manners;
   max_messages: ConversationMessagesKept;
   cite_sources: CiteKnowledgeSourcesInChatReplies;
   tools_enabled: EnableAgentToolsInChat;
   tools_off: ToolsTurnedOff;
+  skills_off: SkillsTurnedOff;
   max_tool_rounds: ToolRoundsPerTurn;
   turn_time_limit_s: TimeLimitPerAnswerS;
   answer_window_min: AnswerMessagesSentWithinMin;

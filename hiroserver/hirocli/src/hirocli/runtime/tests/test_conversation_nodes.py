@@ -8,6 +8,7 @@ each test needs, keeping the per-test surface narrow.
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -170,10 +171,14 @@ async def test_memory_recall_with_fake_memory(tmp_path: Path, monkeypatch: pytes
         goal="",
     )
 
-    async def _fake_retrieve(query, **_kw):
+    asked: dict = {}
+
+    async def _fake_retrieve(query, **kw):
+        asked.update(kw, query=query)
         return RetrievalResult(
             accumulator=acc,
             answer_text="draft",
+            note="a note",
             transcript=[{"event": "final", "cumulative_agent_turns": 1}],
         )
 
@@ -182,6 +187,8 @@ async def test_memory_recall_with_fake_memory(tmp_path: Path, monkeypatch: pytes
         lambda self, *a, **k: (object(), "fake:model"),
     )
     monkeypatch.setattr(MemoryRetriever, "retrieve", staticmethod(_fake_retrieve))
+    monkeypatch.setattr("hirocli.runtime.agent_graph.nodes.memory.house_now",
+                        lambda: datetime(2026, 12, 22, 15, 15).astimezone())
 
     memory = _memory(tmp_path, memory=FakeMemory(), prefs=runtime)
     result = await memory.memory_recall_node(
@@ -189,7 +196,9 @@ async def test_memory_recall_with_fake_memory(tmp_path: Path, monkeypatch: pytes
         lambda _e: None,
     )
     assert len(result.get("retrieved_memories") or []) >= 1
-    assert result.get("memory_draft") == "draft"
+    assert result.get("memory_note") == "a note"
+    assert asked["query"] == "hello"
+    assert asked["now_line"] == "Now (the house's time): Tuesday, December 22, 2026, 3:15 PM."
 
 
 @pytest.mark.asyncio

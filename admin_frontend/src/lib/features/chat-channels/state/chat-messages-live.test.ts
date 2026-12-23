@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatHistoryMessage } from '$lib/api/chat-channels';
-import { BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
+import { AWAITING_CARD_K, BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } from './chat-channels-poll-config';
 import {
   agentVoiceGeneratingId,
   answeredBy,
   answersOneOf,
+  awaitingCardPks,
   messageHasAudio,
   messageHasText,
   optimisticIsSuperseded,
@@ -44,6 +45,30 @@ describe('pollIntervalForStreak', () => {
 
   it('clamps to the last step beyond the configured streak length', () => {
     expect(pollIntervalForStreak(99)).toBe(BACKOFF_STEPS_MS[BACKOFF_STEPS_MS.length - 1]);
+  });
+});
+
+describe('awaitingCardPks', () => {
+  const now = Date.parse('2026-12-23T10:00:00.000Z');
+  const until = (at: string) => ({ link_card_until: at });
+
+  it('names the messages whose card may still come, the newest first', () => {
+    const messages = [
+      message({ message_pk: 1, metadata: until('2026-12-23T09:59:59.000Z') }),
+      message({ message_pk: 2, metadata: until('2026-12-23T10:00:30.000Z') }),
+      message({ message_pk: 3 }),
+      message({ message_pk: 4, metadata: until('2026-12-23T10:00:40.000Z') }),
+      message({ message_pk: -5, metadata: until('2026-12-23T10:00:40.000Z') }),
+      message({ message_pk: 6, metadata: until('not a time') })
+    ];
+    expect(awaitingCardPks(messages, now)).toEqual([4, 2]);
+  });
+
+  it('names no more than the server reads at once', () => {
+    const many = Array.from({ length: 30 }, (_, i) =>
+      message({ message_pk: i + 1, metadata: until('2026-12-23T10:00:30.000Z') })
+    );
+    expect(awaitingCardPks(many, now)).toHaveLength(AWAITING_CARD_K);
   });
 });
 

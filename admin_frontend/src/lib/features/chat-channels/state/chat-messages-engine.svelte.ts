@@ -18,6 +18,7 @@ import {
 import {
   agentVoiceGeneratingId,
   answersOneOf,
+  awaitingCardPks,
   optimisticIsSuperseded,
   pollIntervalForStreak,
   voicesStillPending,
@@ -216,7 +217,9 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
       }
 
       if (!liveUpdatesEligible) return;
-      const messagePks = recentMessagePks(messages, RECENT_RESYNC_K);
+      // The recent ones, and those whose link's card is still being made
+      const recent = recentMessagePks(messages, RECENT_RESYNC_K);
+      const messagePks = [...new Set([...recent, ...awaitingCardPks(messages, Date.now())])];
       if (messagePks.length > 0) {
         const resyncPayload = await listChatMessages(channelId, { messagePks });
         if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;

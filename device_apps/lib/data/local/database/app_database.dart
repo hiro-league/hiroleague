@@ -20,7 +20,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openExecutor());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   /// Removes every chat, message and attachment kept on this device (the
   /// person disconnected and chose to remove their chats).
@@ -48,7 +48,16 @@ class AppDatabase extends _$AppDatabase {
       // From version 9 on, every change keeps the rows: unsent messages, where
       // each chat's history stopped, and the attachments (Ground B phase 2).
       // Each new version adds its own step here, in order, with what it adds
-      // (for example `if (from < 10) await m.addColumn(messages, messages.x);`).
+      // (for example `if (from < 11) await m.addColumn(messages, messages.x);`).
+      if (from < 10) {
+        // What Hiro started (a reminder, a wake) came with its chat named by
+        // its bare number and was filed under a chat that isn't there, and the
+        // history never moves a message it finds: each goes back to its chat.
+        await customStatement(
+          "UPDATE messages SET channel_id = 'server-' || channel_id "
+          "WHERE channel_id <> '' AND channel_id NOT GLOB '*[^0-9]*'",
+        );
+      }
     },
   );
 }

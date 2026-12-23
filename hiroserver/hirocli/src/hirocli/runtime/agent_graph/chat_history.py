@@ -10,15 +10,20 @@ history is built from it:
    (``services/memory/windowed_ingest.ordered_turns``).
 3. The latest exchanges whose messages fit the window setting (``chat.max_messages``) are kept. An exchange runs from
    a person's message to the next one; a message Hiro sent on his own (a reminder, an app's message) is an exchange of
-   its own, and the newest exchange is always kept. With the skills on, the exchanges that loaded a skill of the
-   conversation going on are kept too, however old, until the conversation ends (Mind B, phase 12).
+   its own, and the newest exchange is always kept. While a skill is in use, every exchange from the one where the
+   first of them was read is kept too, however old (the harness plan, phase 1), and the read reaches back to it.
 4. Each row becomes the person's words or Hiro's. A message of Hiro's that wasn't a reply carries its kind's label and
    its time ("a reminder, Today 8:00 AM"); a wake's transcript adds where Hiro was going with a message he started
    (Mind B's stamp), a reply's history doesn't; a picture carries its description; a past turn's tools are one line
    each before its reply, and a tool its turn's end cut off reads :data:`history_repair.CUT_TOOL_RESULT`.
-5. A skill the conversation going on loaded shows its whole text once, inside Hiro's message where it was loaded:
+5. A skill in use (``services/skills/loaded.py``) shows its whole text once, inside Hiro's message where it was read:
    the reply of the turn that read it, in place of that read's line, or the message of a conversation Hiro started
-   with it. A skill read in a conversation that has ended shows nothing there: it is no longer loaded.
+   with it. Any other read of a skill shows nothing: Hiro left it since, its conversation went quiet, or it is switched
+   off. A skill Hiro left keeps the one line of that call, so the conversation says it was left.
+
+When the window leaves out the first messages of the conversation going on, the turn is told how many and when it began
+(``context_assembly.left_out_line``), and they are what ``look_up`` can read (:func:`left_out`, :func:`earlier_words`).
+Never those of a conversation that ended.
 
 A wake (Mind B, phase 12) reads the same window and the same words as a transcript inside its one message, each line
 with its day and time and who wrote it (:func:`transcript`), never as live turns.
@@ -32,7 +37,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -43,13 +48,16 @@ from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso860
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
 from ...domain.said import label_of, said_of
+from ...domain.skill_uses import SkillUse
 from ...services.skills import loaded
-from ...services.skills.registry import Skill
+from ...services.skills.look_up import Said
+from ...services.skills.registry import Skill, find
 from . import history_repair
 
 log = Logger.get("AGENT.HISTORY")
 
-# The rows read for one turn's history: far more than any window holds, so the window, not the read, decides
+# The rows read for one turn's history: far more than any window holds, so the window, not the read, decides. A skill
+# in use since longer reaches further back, to where it was read
 _ROWS_READ = 400
 # A past tool's result, as its line in the history shows it
 _RESULT_CHARS = 160
@@ -57,14 +65,14 @@ _RESULT_CHARS = 160
 PICTURES_KEY = "pictures"
 # A tool call the end of its turn cut off, in the person's message's tool record
 CUT = "cut"
-# A loaded skill's text, where it was loaded, inside Hiro's message
-_SKILL_TEXT_START = '[I read my skill "{name}" here. It stays with me for the rest of this conversation. Its text:]'
+# The text of a skill in use, where it was read, inside Hiro's message
+_SKILL_TEXT_START = '[I read my skill "{name}" here. It stays with me until I leave it. Its text:]'
 _SKILL_TEXT_END = "[The skill's text ends here.]"
 
 
-def read_rows(workspace_path: Path, channel_id: int, current_id: str) -> list[dict[str, Any]]:
-    """The conversation's latest rows before this turn, oldest first (blocking). A row whose marks can't be read is
-    left out with a WARNING."""
+def read_rows(workspace_path: Path, channel_id: int, current_id: str, most: int | None = None) -> list[dict[str, Any]]:
+    """The conversation's latest rows (``most``, or those a history needs) before this turn, oldest first, back at least
+    to where the first skill in use was read (blocking). A row whose marks can't be read is left out with a WARNING."""
     from ...domain.data_store import data_db_path, ensure_data_db
 
     ensure_data_db(workspace_path)
@@ -73,7 +81,13 @@ def read_rows(workspace_path: Path, channel_id: int, current_id: str) -> list[di
         current = conn.execute("SELECT id FROM messages WHERE channel_id = ? AND external_id = ? AND sender_type = "
                                "'user' ORDER BY id DESC LIMIT 1", (channel_id, current_id)).fetchone()
         rows = conn.execute("SELECT id, external_id, sender_type, body, created_at, metadata FROM messages "
-                            "WHERE channel_id = ? ORDER BY id DESC LIMIT ?", (channel_id, _ROWS_READ)).fetchall()
+                            "WHERE channel_id = ? ORDER BY id DESC LIMIT ?", (channel_id, most or _ROWS_READ)).fetchall()
+        first = conn.execute("SELECT min(m.id) FROM skill_uses u JOIN messages m ON m.external_id = u.read_at "
+                             "WHERE u.channel_id = ? AND u.ended = ''", (channel_id,)).fetchone()[0]
+        if first is not None and rows and first < rows[-1]["id"]:
+            rows += conn.execute("SELECT id, external_id, sender_type, body, created_at, metadata FROM messages "
+                                 "WHERE channel_id = ? AND id >= ? AND id < ? ORDER BY id DESC",
+                                 (channel_id, first, rows[-1]["id"])).fetchall()
     before = int(current["id"]) if current is not None else None
     out: list[dict[str, Any]] = []
     for row in reversed(rows):
@@ -113,8 +127,8 @@ def _id(row: dict[str, Any]) -> str:
 
 def window(rows: list[dict[str, Any]], limit: int, keep: Collection[str] = ()) -> list[dict[str, Any]]:
     """The latest whole exchanges whose messages fit in ``limit``; the newest exchange is always kept, and so is
-    any exchange holding a message whose id is in ``keep`` (one that loaded a skill of the conversation going on),
-    beyond the limit."""
+    any exchange holding a message whose id is in ``keep`` (those since the first skill in use was read), beyond the
+    limit."""
     exchanges = _exchanges(rows)
     kept: set[int] = set()
     seen = 0
@@ -136,34 +150,37 @@ def _when(created_at: str) -> str:
 
 
 def skill_text(skill: Skill) -> str:
-    """A loaded skill's whole text as the history shows it, once, inside Hiro's message where it was loaded."""
+    """The whole text of a skill in use as the history shows it, once, inside Hiro's message where it was read."""
     return "\n".join([_SKILL_TEXT_START.format(name=skill.name), skill.text, _SKILL_TEXT_END])
 
 
-def _tool_lines(record: dict[str, Any], live: frozenset[str], loaded_here: Sequence[Skill] = (),
-                skills: Sequence[Skill] = (), shown: bool = False) -> list[str]:
+def _tool_lines(record: dict[str, Any], live: frozenset[str], read_here: Sequence[Skill] = (),
+                skills: Sequence[Skill] = ()) -> list[str]:
     """A past turn's tools, one short line each, from the tool record its person's message keeps. A live tool's
-    result (Tool.agent_live: who is home) reads as out of date: the state may have changed since.
+    result (Tool.agent_live: who is home) reads as out of date: the state may have changed since. A tool that says what
+    later turns see of its call (a search its words, a page its title and address) shows that, never its answer.
 
-    A read of a skill the turn loaded (``loaded_here``, its message's mark) has no short line: with ``shown`` (the
-    conversation going on loaded it here) the skill's whole text takes its place, once; else it shows nothing, the
-    conversation that loaded it having ended."""
+    A read of a skill has no short line: the first of one in use since this turn (``read_here``) gives the skill's
+    whole text, once, and any other shows nothing. A leave keeps its line while its skill is one Hiro has (``skills``):
+    a skill switched off is named nowhere."""
     from .nodes.call_model_support import stale_note
 
     agent = record.get("agent") if isinstance(record.get("agent"), dict) else {}
     tools = agent.get("tools") if isinstance(agent.get("tools"), list) else []
     lines = []
-    texts_left = list(loaded_here)
+    texts_left = list(read_here)
     for tool in tools:
         if not isinstance(tool, dict) or not tool.get("name"):
             continue
-        read = loaded.find_named(skills, tool) if loaded_here else None
-        if read is not None and read in loaded_here:
+        if tool["name"] == loaded.TOOL_NAME:
             # A fix (Mind B, phase 12): a skill's text was cut to one 160-character line, so code added it again to
             # every turn. It sits whole here, where it was read, once.
-            if shown and read in texts_left:
+            read = loaded.find_named(texts_left, tool)
+            if read is not None:
                 lines.append(skill_text(read))
                 texts_left.remove(read)
+            continue
+        if tool["name"] == loaded.LEAVE_TOOL_NAME and find(skills, loaded.named_in(tool, loaded.LEAVE_TOOL_NAME)) is None:
             continue
         if tool.get("status") == CUT:
             outcome = history_repair.CUT_TOOL_RESULT
@@ -171,24 +188,27 @@ def _tool_lines(record: dict[str, Any], live: frozenset[str], loaded_here: Seque
             outcome = stale_note(str(tool["name"]))
         elif tool.get("error"):
             outcome = f"failed: {str(tool['error'])[:_RESULT_CHARS]}"
+        elif tool.get("later"):
+            outcome = str(tool["later"])  # the tool's own short line for later turns (ToolAnswer)
         else:
             result = " ".join(str(tool.get("result") or "done").split())
             outcome = result if len(result) <= _RESULT_CHARS else f"{result[:_RESULT_CHARS]}…"
         lines.append(f"[I used {tool['name']}: {outcome}]")
-    if shown:
-        # A mark whose read the tool record no longer holds: the text still sits here, once
-        lines += [skill_text(skill) for skill in texts_left]
-    return lines
+    # A use whose read the tool record no longer holds: the text still sits here, once
+    return lines + [skill_text(skill) for skill in texts_left]
 
 
-def _skills_marked(row: dict[str, Any], skills: Sequence[Skill]) -> list[Skill]:
-    return loaded.loaded_in([row], skills) if skills else []
+def person_words(row: dict[str, Any]) -> str:
+    """What a person's message says, its pictures by their descriptions. Pure."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    pictures = [str(p) for p in meta.get(PICTURES_KEY) or [] if p]
+    text = "\n".join([str(row.get("body") or ""), *(f"[A picture: {p}]" for p in pictures)]).strip()
+    return text or "(an empty message)"
 
 
-def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequence[Skill],
-             current: Collection[str], reply: bool) -> list[tuple[dict[str, Any], str]]:
+def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "SkillsShown", reply: bool) -> list[tuple[dict[str, Any], str]]:
     """Each row with the words a turn reads for it: the person's words with their pictures; Hiro's with the texts of
-    the skills loaded there, the tools of the turn it answers, and its kind's label. For a ``reply``'s history the
+    the skills in use read there, the tools of the turn it answers, and its kind's label. For a ``reply``'s history the
     label carries its time; for a wake's transcript, which gives every message its time on its own line, it carries
     where Hiro was going with a message he started."""
     out: list[tuple[dict[str, Any], str]] = []
@@ -196,15 +216,12 @@ def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequen
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         body = str(row.get("body") or "")
-        marked = _skills_marked(row, skills)
         if _is_user(row):
-            pictures = [str(p) for p in meta.get(PICTURES_KEY) or [] if p]
-            text = "\n".join([body, *(f"[A picture: {p}]" for p in pictures)]).strip()
-            tools_of[_id(row)] = _tool_lines(meta, live, marked, skills, _id(row) in current)
-            out.append((row, text or "(an empty message)"))
+            tools_of[_id(row)] = _tool_lines(meta, live, skills.read_at.get(_id(row), ()), skills.skills)
+            out.append((row, person_words(row)))
             continue
-        # A conversation Hiro started with a skill: its text sits inside his message, while that conversation goes on
-        texts = [skill_text(skill) for skill in marked] if _id(row) in current else []
+        # A conversation Hiro started with a skill: its text sits inside that message while the skill is in use
+        texts = [skill_text(skill) for skill in skills.read_at.get(_id(row), ())]
         label = label_of(meta)
         if label:
             when = _when(str(row.get("created_at") or "")) if reply else ""
@@ -220,12 +237,12 @@ def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: Sequen
     return out
 
 
-def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(), *, skills: Sequence[Skill] = (),
-                current: Collection[str] = ()) -> list[AnyMessage]:
-    """Each row as the person's words or Hiro's. ``skills``: the skills there are, whose texts show where the
-    conversation going on loaded them; ``current``: the ids of that conversation's messages."""
+def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(),
+                skills: "SkillsShown | None" = None) -> list[AnyMessage]:
+    """Each row as the person's words or Hiro's; ``skills``: the skills in use, whose texts show where each was
+    read."""
     return [HumanMessage(content=text) if _is_user(row) else AIMessage(content=text)
-            for row, text in _read_as(rows, live, skills=skills, current=current, reply=True)]
+            for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=True)]
 
 
 def _dated(row: dict[str, Any]) -> str:
@@ -235,13 +252,13 @@ def _dated(row: dict[str, Any]) -> str:
         return ""
 
 
-def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = frozenset(), *,
-               skills: Sequence[Skill] = (), current: Collection[str] = ()) -> list[str]:
+def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = frozenset(),
+               skills: "SkillsShown | None" = None) -> list[str]:
     """The rows as a wake's prompt reads them (Mind B, phase 12): one line per message, oldest first, with its day
     and time and who wrote it ("you", or ``name``), and the words a reply's history gives it; a message's further
-    lines (a loaded skill's text) sit indented under it. Pure."""
+    lines (the text of a skill in use) sit indented under it. Pure."""
     lines: list[str] = []
-    for row, text in _read_as(rows, live, skills=skills, current=current, reply=False):
+    for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=False):
         at = _dated(row)
         first, *rest = text.split("\n")
         head = f"- {at + ' · ' if at else ''}{name if _is_user(row) else 'you'}: {first}"
@@ -250,38 +267,89 @@ def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = fro
 
 
 @dataclass(frozen=True)
-class GoingOn:
-    """The skills there are, and of the conversation going on: its messages' ids (``current``), and those of its
-    messages that loaded a skill (``keep``: their exchanges stay in the window)."""
+class SkillsShown:
+    """The skills a turn's history shows: those Hiro has (``skills``), those in use by the id of the message where each
+    was read (``read_at``), and the ids of the messages kept in the window for them (``keep``: every one since the
+    first was read)."""
 
-    skills: list[Skill]
-    current: frozenset[str]
-    keep: frozenset[str]
+    skills: list[Skill] = field(default_factory=list)
+    read_at: dict[str, list[Skill]] = field(default_factory=dict)
+    keep: frozenset[str] = frozenset()
 
 
-def going_on(workspace_path: Path, rows: list[dict[str, Any]], quiet: timedelta, now: datetime) -> GoingOn:
-    """The conversation going on at ``now`` in ``rows`` (oldest first), with the skills it loaded (blocking: the
-    skills are files)."""
-    from ...services.skills import registry
+def skills_shown(rows: list[dict[str, Any]], uses: Sequence[SkillUse], skills: list[Skill]) -> SkillsShown:
+    """What the history in ``rows`` (oldest first) shows of the skills Hiro has, with the ``uses`` going on. A use of a
+    skill Hiro no longer has shows nothing. Pure."""
+    by_id = {s.id: s for s in skills}
+    read_at: dict[str, list[Skill]] = {}
+    for use in uses:
+        if use.skill in by_id:
+            read_at.setdefault(use.read_at, []).append(by_id[use.skill])
+    first = next((at for at, row in enumerate(rows) if _id(row) in read_at), len(rows))
+    return SkillsShown(skills=skills, read_at=read_at, keep=frozenset(_id(row) for row in rows[first:]))
 
-    skills = registry.load(workspace_path)
-    now_on = rows[loaded.conversation_start(rows, now, quiet):]
-    return GoingOn(skills=skills, current=frozenset(_id(row) for row in now_on),
-                   keep=frozenset(_id(row) for row in now_on if _skills_marked(row, skills)))
+
+def with_skills(workspace_path: Path, channel_id: int, character_id: str, rows: list[dict[str, Any]],
+                quiet: timedelta, now: datetime) -> SkillsShown:
+    """The skills in use in the conversation going on at ``now``, as its history shows them (blocking). A turn starts
+    here: the uses of a conversation that went quiet are ended first, before anything is shown."""
+    from ...services.skills import registry, uses
+
+    uses.settle(workspace_path, channel_id, rows, now, quiet)
+    return skills_shown(rows, uses.in_use(workspace_path, channel_id, character_id, rows, now, quiet),
+                        registry.for_hiro(workspace_path))
 
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
-            live: frozenset[str] = frozenset(), *, quiet: timedelta | None = None) -> list[AnyMessage]:
+            live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
+            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
     """The turn's history, from the chat (blocking). ``live``: the tools whose past results read as out of date;
-    ``quiet``: memory's quiet gap, with the skills on (None: off), so the skills the conversation going on loaded
-    show their texts where they were read, and their exchanges stay however old."""
+    ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
+    use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
+    the running turn, handed the messages of this conversation the history leaves out."""
     from ...services.memory.windowed_ingest import ordered_turns
 
-    rows = ordered_turns(read_rows(workspace_path, channel_id, current_id))
-    if quiet is None:
-        return to_messages(window(rows, limit), live)
-    on = going_on(workspace_path, rows, quiet, utc_now())
-    return to_messages(window(rows, limit, on.keep), live, skills=on.skills, current=on.current)
+    now = utc_now()
+    read = read_rows(workspace_path, channel_id, current_id)
+    rows = ordered_turns(read)
+    shown = (with_skills(workspace_path, channel_id, character_id, rows, quiet, now) if quiet is not None and skills_on
+             else SkillsShown())
+    kept = window(rows, limit, shown.keep)
+    if turn is not None and quiet is not None:
+        turn.earlier = left_out(workspace_path, channel_id, current_id, read, kept, now, quiet)
+    return to_messages(kept, live, shown)
+
+
+def left_out(workspace_path: Path, channel_id: int, current_id: str, read: list[dict[str, Any]],
+             kept: list[dict[str, Any]], now: datetime, quiet: timedelta) -> list[dict[str, Any]]:
+    """The messages of the conversation going on that come before ``kept``, the ones a turn shows, oldest first
+    (blocking). ``read``: the rows ``kept`` was chosen from. A conversation that may have begun before them is read
+    back until its start is found, or the chat's."""
+    from ...services.memory.windowed_ingest import ordered_turns
+
+    rows = ordered_turns(read)
+    start = loaded.conversation_start(rows, now, quiet)
+    while not start:
+        # Past what was read, which a skill taken up long ago may already have carried further than _ROWS_READ
+        found = read_rows(workspace_path, channel_id, current_id, 4 * max(len(read), _ROWS_READ))
+        if len(found) == len(read):  # the whole chat is read: the conversation is its first
+            break
+        read, rows = found, ordered_turns(found)
+        start = loaded.conversation_start(rows, now, quiet)
+    first = next((at for at, row in enumerate(rows) if kept and row["id"] == kept[0]["id"]), len(rows))
+    return rows[start:first]
+
+
+def earlier_words(rows: Sequence[dict[str, Any]], name: str) -> list[Said]:
+    """The messages of :func:`left_out` as a look up gives them: each with its day and time, who wrote it (``name``, or
+    "you") and its own words. Pure."""
+    return [Said(at=_dated(row), who=name if _is_user(row) else "you",
+                 words=person_words(row) if _is_user(row) else str(row.get("body") or "")) for row in rows]
+
+
+def began(rows: Sequence[dict[str, Any]]) -> str:
+    """When the first of ``rows`` was written, in words; "" with none. Pure."""
+    return _dated(rows[0]) if rows else ""
 
 
 def record_cut_tools(workspace_path: Path, message_id: str, calls: list[dict[str, Any]]) -> None:

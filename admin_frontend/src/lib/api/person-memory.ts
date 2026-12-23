@@ -1,4 +1,4 @@
-// What a character knows about a person (Hiro Row 1 - Mind B): About you and short-term memory, read and corrected
+// What a character knows about a person (Hiro Row 1 - Mind B): the facts, skill by skill, and short-term memory, read and corrected
 // on the Memories page. `who` names the person (their id in the family list) and the character (its id). Answered by the core (admin_svelte/routes/person_memory.py); the shapes follow its *Out models.
 // Every day is the house's, as YYYY-MM-DD.
 import { api } from '$kit/api/client';
@@ -19,8 +19,10 @@ export type SpokenData = {
 
 /** One lasting fact Hiro knows about a person. */
 export type AboutFactData = { id: number; fact: string } & SpokenData;
-/** One group of a person's facts, in its place in their list. */
-export type AboutGroupData = { id: number; name: string; facts: AboutFactData[] };
+/** One group of a person's facts, under one skill (its id), in its place in their list. */
+export type AboutGroupData = { id: number; name: string; skill: string; facts: AboutFactData[] };
+/** A skill facts are shown under. `off`: the owner switched it off. `gone`: its file was taken away, and its facts stay. */
+export type FactsSkillData = { id: string; name: string; state: 'on' | 'off' | 'gone' };
 
 export type ItemKind = 'happened' | 'coming' | 'going_on';
 export type ItemWeight = 'minor' | 'normal' | 'major';
@@ -50,6 +52,8 @@ export type PersonMemoryData = {
   character_id: string;
   /** The house's day the items' states were read on. */
   today: string;
+  /** Every skill there is, About you first, then those whose file is gone and that still hold facts. */
+  skills: FactsSkillData[];
   groups: AboutGroupData[];
   items: ShortItemData[];
   /** The items that are over, the last ended first: kept a while to be seen, never read in a turn. */
@@ -68,11 +72,14 @@ export const listMemoryPeople = (signal?: AbortSignal) => api<MemoryPeopleData>(
 export const getPersonMemory = (who: Who, signal?: AbortSignal) => api<PersonMemoryData>(`person-memory${of(who)}`, { signal });
 
 // Each change answers what Hiro knows after it
-export const correctFact = (who: Who, id: number, text: string, group: string) =>
-  api<PersonMemoryData>(`person-memory/facts/${id}`, { method: 'PUT', body: { ...who, text, group } });
+/** A fact's words, the skill it is under and its group there ('' for the skill keeps its own). */
+export type FactChange = { text: string; group: string; skill: string };
+export const correctFact = (who: Who, id: number, change: FactChange) =>
+  api<PersonMemoryData>(`person-memory/facts/${id}`, { method: 'PUT', body: { ...who, ...change } });
 export const removeFact = (who: Who, id: number) => api<PersonMemoryData>(`person-memory/facts/${id}${of(who)}`, { method: 'DELETE' });
-/** A group's new name, or with `into` the group it is merged into. */
-export const correctGroup = (who: Who, id: number, change: { name: string } | { into: number }) =>
+/** A group's name and skill ('' for the skill keeps its own), or with `into` the group it is merged into. */
+export type GroupChange = { name: string; skill: string } | { into: number };
+export const correctGroup = (who: Who, id: number, change: GroupChange) =>
   api<PersonMemoryData>(`person-memory/groups/${id}`, { method: 'PUT', body: { ...who, ...change } });
 export const correctItem = (who: Who, id: number, fields: ItemFields) =>
   api<PersonMemoryData>(`person-memory/items/${id}`, { method: 'PUT', body: { ...who, ...fields } });

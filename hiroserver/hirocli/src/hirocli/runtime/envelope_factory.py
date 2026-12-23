@@ -9,6 +9,7 @@ can route them back to the right device/conversation.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from hiro_channel_sdk.constants import (
@@ -16,6 +17,7 @@ from hiro_channel_sdk.constants import (
     CONTENT_TYPE_JSON,
     EVENT_DATA_ANSWERING,
     EVENT_DATA_KEPT,
+    EVENT_TYPE_MESSAGE_CONTENT_ADDED,
     EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_RESOURCE_CHANGED,
     EVENT_TYPE_MESSAGE_TRANSCRIBED,
@@ -42,6 +44,9 @@ from hiro_channel_sdk.models import (
     MessageRouting,
     UnifiedMessage,
 )
+from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
+
+from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, wire_chat_channel_id
 
 
 _SERVER_SENDER_ID = "server"
@@ -148,6 +153,25 @@ class EnvelopeFactory:
                 ref_id=origin.routing.id,
                 data={"transcript": transcript},
             ),
+        )
+
+    @staticmethod
+    def content_added_event(conversation_id: int, message_id: str, content: Mapping[str, Any]) -> UnifiedMessage:
+        """A ``message.content_added`` event: a piece of content (a link's card) joined a message already sent, as
+        the message's history gives it. It names no device: the send line finds the conversation's person's."""
+        return UnifiedMessage(
+            message_type=MESSAGE_TYPE_EVENT,
+            routing=MessageRouting(
+                channel=MANDATORY_CHANNEL_NAME,
+                direction="outbound",
+                sender_id=_SERVER_SENDER_ID,
+                metadata={
+                    CHAT_CHANNEL_ID_METADATA_KEY: wire_chat_channel_id(conversation_id),
+                    METADATA_LOG_TRAFFIC_CLASS: TRAFFIC_CLASS_OUTBOUND_LIFECYCLE,
+                    METADATA_LOG_TRAFFIC_SUBCLASS: EVENT_TYPE_MESSAGE_CONTENT_ADDED,
+                },
+            ),
+            event=EventPayload(type=EVENT_TYPE_MESSAGE_CONTENT_ADDED, ref_id=message_id, data=dict(content)),
         )
 
     @staticmethod

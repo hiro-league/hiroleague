@@ -9,7 +9,7 @@ from hirocli.runtime.preferences_runtime import PreferencePathError, WorkspacePr
 def test_runtime_reads_current_preferences_from_memory(tmp_path) -> None:
     runtime = WorkspacePreferencesRuntime(tmp_path)
 
-    assert runtime.chat.max_messages == 6
+    assert runtime.chat.max_messages == 25
     assert runtime.media.input.voice is True
 
 
@@ -92,8 +92,8 @@ def test_runtime_update_rejects_unknown_path(tmp_path) -> None:
     with pytest.raises(PreferencePathError):
         runtime.update("memory.not_real", 8)
 
-    assert runtime.chat.max_messages == 6
-    assert load_preferences(tmp_path).chat.max_messages == 6
+    assert runtime.chat.max_messages == 25
+    assert load_preferences(tmp_path).chat.max_messages == 25
 
 
 def test_runtime_update_rejects_invalid_value(tmp_path) -> None:
@@ -102,11 +102,11 @@ def test_runtime_update_rejects_invalid_value(tmp_path) -> None:
     with pytest.raises(PreferencePathError, match="greater than or equal to 1"):  # the writer's words
         runtime.update("chat.max_messages", 0)
 
-    assert runtime.chat.max_messages == 6
-    assert load_preferences(tmp_path).chat.max_messages == 6
+    assert runtime.chat.max_messages == 25
+    assert load_preferences(tmp_path).chat.max_messages == 25
 
 
-def test_existing_preferences_without_chat_max_messages_default_to_six(tmp_path) -> None:
+def test_existing_preferences_without_chat_max_messages_default_to_twenty_five(tmp_path) -> None:
     path = tmp_path / "preferences.json"
     path.write_text(
         '{"version":2,"llm":{},"media":{"input":{"voice":true},"output":{}},"memory":{}}',
@@ -115,7 +115,7 @@ def test_existing_preferences_without_chat_max_messages_default_to_six(tmp_path)
 
     runtime = WorkspacePreferencesRuntime(tmp_path)
 
-    assert runtime.chat.max_messages == 6
+    assert runtime.chat.max_messages == 25
 
 
 def test_runtime_update_migrates_saved_version_to_current_schema(tmp_path) -> None:

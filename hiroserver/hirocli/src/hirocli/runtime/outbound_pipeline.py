@@ -28,12 +28,17 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hiro_channel_sdk import message_story
-from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE, WHATSAPP_CALL_SEND, WHATSAPP_ERROR_NOT_CONNECTED
+from hiro_channel_sdk.constants import (
+    CONTENT_TYPE_LINK_CARD,
+    MESSAGE_TYPE_MESSAGE,
+    WHATSAPP_CALL_SEND,
+    WHATSAPP_ERROR_NOT_CONNECTED,
+)
 from hiro_channel_sdk.log_scope_fields import unified_message_log_scope
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons import switchboard, tasks
@@ -43,13 +48,14 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import utc_now
 
-from ..domain import reply_delivery
-from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY
+from ..domain import link_cards, reply_delivery
+from ..domain.conversation_channel import CHAT_CHANNEL_ID_METADATA_KEY, wire_chat_channel_id
 from ..domain.reply_delivery import DeliveryRow
 from ..domain.expression import EXPRESSION_KEY
 from ..domain.said import SAID_KEY
 from .comm_log import LOG_OUT, comm_extras, comm_kind, comm_peer_label
 from .face_on_whatsapp import FaceOnWhatsApp
+from .link_cards import LinkCards
 from .outbound_sink import NOT_CONNECTED, REFUSED, TAKEN, UNSURE
 
 if TYPE_CHECKING:
@@ -144,6 +150,8 @@ class OutboundPipeline:
         self._new_line = asyncio.Event()
         # Hiro's face after a WhatsApp message that carries a strong feeling (Hiro Row 1 - Body, phase 8)
         self._face = FaceOnWhatsApp(ctx, self._call_whatsapp)
+        # The card of a message's link, and the WhatsApp messages that wait for theirs (Hiro Harness, "The web")
+        self.cards = LinkCards(ctx, self.enqueue, self.hand_place)
 
     def _line(self, channel: str) -> _Line:
         """The channel's send line; its first frame makes it, and ``run`` starts its sender."""
@@ -229,6 +237,7 @@ class OutboundPipeline:
                     self._new_line.clear()
         finally:
             await self._face.stop()
+            await self.cards.stop()
 
     async def _send_line(self, line: _Line) -> None:
         """Drain one channel's line in order. One message that fails is logged and the next goes on: a failed send
@@ -285,8 +294,11 @@ class OutboundPipeline:
 
             row = await self._row_of(msg)
             if row is not None:
+                self.cards.on_its_line(msg.routing.id)
                 await self._hand_over(row, msg, targets)
                 return
+            if msg.event is not None and msg.event.ref_id:
+                await self.cards.go_before_its_voice(msg.event.ref_id, msg.routing.channel)
             # See ``enqueue`` — same rationale: avoid duplicate INFO per hop.
             log.fineinfo(
                 f"{LOG_OUT} Dispatching — {self._routing_tag(msg)}",
@@ -342,6 +354,7 @@ class OutboundPipeline:
         if row.earliest is not None and now < row.earliest:
             await self._wake(row.channel, row.earliest)
             return reply_delivery.WAITING
+        await self.cards.go_before(row)
         if not self._ready(row):
             log.info(f"{LOG_OUT} Waits — the ({row.channel}) channel isn't connected; it goes when it signs in",
                      channel=row.channel, msg_id=row.external_id)
@@ -391,6 +404,7 @@ class OutboundPipeline:
         state = await self._take(row)
         if state is not None:
             return state
+        msg = await self._with_card(row, msg)
         frames: list[dict[str, Any]] = []
         if targets is None:
             frames.append(msg.model_dump(mode="json"))
@@ -416,6 +430,28 @@ class OutboundPipeline:
         elif state == reply_delivery.WAITING and NOT_CONNECTED not in outcomes:
             log.info(f"{LOG_OUT} Waits — the ({row.channel}) channel couldn't send it now", **comm_extras(msg))
         return await self._not_now(row, state)
+
+    async def _with_card(self, row: DeliveryRow, msg: UnifiedMessage) -> UnifiedMessage:
+        """The frame with the card its message has by now: on WhatsApp the one its place waited for, picture and all;
+        for a device that was away, the one made meanwhile, whose picture it fetches."""
+        path = self._ctx.workspace_path
+        if row.channel == MANDATORY_CHANNEL_NAME:
+            piece = await self._card_of(row, link_cards.content_of, path, row.id, row.external_id)
+        else:
+            inside = await self._card_of(row, link_cards.with_picture, path, row.id)
+            piece = {"content_type": CONTENT_TYPE_LINK_CARD, "body": inside["url"], "metadata": inside} if inside else None
+        if piece is None:
+            return msg
+        return msg.model_copy(update={"content": [*msg.content, ContentItem(**piece)]})
+
+    async def _card_of(self, row: DeliveryRow, read: Callable[..., dict[str, Any] | None],
+                       *what: Any) -> dict[str, Any] | None:
+        try:
+            return await asyncio.to_thread(read, *what)
+        except Exception:  # the message is handed over already: it goes without its card, and never stays there; logged
+            log.error(f"❌ {LOG_OUT} A link's card couldn't be read — its message goes without it",
+                      msg_id=row.external_id, exc_info=True)
+            return None
 
     async def hand_place(self, row_id: int, channel: str, *,
                          media: Mapping[str, Any] | None = None) -> Handed:
@@ -453,6 +489,9 @@ class OutboundPipeline:
             return Handed(state, "WhatsApp isn't running in HiroLeague", "not_running")  # its asker hears why
         if state is not None:
             return Handed(state)
+        if not media:  # a picture or a voice note carries no card
+            card = await self._card_of(row, link_cards.with_picture, self._ctx.workspace_path, row.id)
+            media = {"card": card} if card is not None else None
         handed = await self._call_whatsapp(row.to, row.words, row.external_id, media)
         if handed.state == reply_delivery.SENT:
             self._face.after_sent(row.to, row.expression, row.external_id)
@@ -486,10 +525,11 @@ class OutboundPipeline:
         from .whatsapp_for_extensions import SEND_TIMEOUT_S, WHATSAPP_CHANNEL
 
         sent_media = {k: v for k, v in (media or {}).items() if k != "transcript"}
-        kind = "picture" if "image_b64" in sent_media else "voice" if "voice_b64" in sent_media else "text"
+        kind = ("picture" if "image_b64" in sent_media else "voice" if "voice_b64" in sent_media
+                else "text with a link's card" if "card" in sent_media else "text")
         if switchboard.mode("whatsapp") == switchboard.FAKE:
             log.info(f"{LOG_OUT} WhatsApp is a stand-in here — the message is only logged", sending_id=sending_id,
-                     chars=len(words))
+                     chars=len(words), kind=kind)
             return Handed(reply_delivery.SENT)
         call = getattr(self._sink, "call_channel", None)
         try:
@@ -550,7 +590,8 @@ def _app_frame(sending_id: str, conversation_id: int, words: str, said: Mapping[
                expression: Mapping[str, Any] | None = None) -> UnifiedMessage:
     """A message for the device app's chat: a frame for the conversation's person (the line finds their devices),
     with the feeling it carries when it has one (Hiro Row 1 - Body)."""
-    metadata: dict[str, Any] = {CHAT_CHANNEL_ID_METADATA_KEY: str(conversation_id), SAID_KEY: dict(said)}
+    metadata: dict[str, Any] = {CHAT_CHANNEL_ID_METADATA_KEY: wire_chat_channel_id(conversation_id),
+                                SAID_KEY: dict(said)}
     if expression:
         metadata[EXPRESSION_KEY] = dict(expression)
     return UnifiedMessage(

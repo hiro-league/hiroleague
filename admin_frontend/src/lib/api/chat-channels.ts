@@ -209,16 +209,19 @@ export async function clearChatMessages(channelId: number) {
   );
 }
 
+/** Where a message's attachment is served: a card's picture, a voice. */
+export function chatMessageAttachmentUrl(channelId: number, externalMessageId: string, slot: number): string {
+  const enc = encodeURIComponent(externalMessageId);
+  return `${apiBase}/chat-channels/${channelId}/messages/by-external/${enc}/attachments/${slot}/media`;
+}
+
 /** Load attachment bytes for `<audio>`, as a blob the element plays. */
 export async function fetchChatMessageAttachmentBlob(
   channelId: number,
   externalMessageId: string,
   slot: number
 ): Promise<Blob> {
-  const enc = encodeURIComponent(externalMessageId);
-  const response = await fetch(
-    `${apiBase}/chat-channels/${channelId}/messages/by-external/${enc}/attachments/${slot}/media`
-  );
+  const response = await fetch(chatMessageAttachmentUrl(channelId, externalMessageId, slot));
   if (!response.ok) {
     const err = await response.text().catch(() => '');
     throw new Error(err || `HTTP ${response.status}`);

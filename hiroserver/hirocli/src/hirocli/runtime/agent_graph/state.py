@@ -13,6 +13,12 @@ from langgraph.graph.message import add_messages
 from hiro_memory.knowledge.models import KnowledgeSource
 
 
+# How a turn's memory search ended when it gave the reply nothing (``GraphState.memory_ended``); "" is a search that
+# gave something, one the message didn't need, or memory switched off.
+MEMORY_NOTHING_USEFUL = "nothing_useful"
+MEMORY_COULD_NOT_RUN = "could_not_run"
+
+
 class AudioItem(TypedDict):
     """Audio content item carried into the STT fan-out branch only."""
 
@@ -169,19 +175,19 @@ class GraphState(TypedDict, total=False):
 
     # --- Retrieval scratch (parallel) ---
     user_text: str | None
+    # What memory_recall hands the reply's "Memories retrieved" section, all three written every turn: the items its
+    # search judged useful, the search's note on them ("" for none), and how it ended when it gives nothing
     retrieved_memories: list[dict[str, Any]]
-    # Draft grounding note from the agentic recall loop (Phase 2). Produced by memory_recall/recall;
-    # consumed by the persona prompt in Phase 4 (a `search_conclusion` block). None when the loop
-    # abstained or found nothing.
-    memory_draft: str | None
+    memory_note: str
+    memory_ended: str
     knowledge_enabled: bool
     knowledge_context: str | None
     knowledge_sources: list[KnowledgeSource]
     # A reply's context, assembled by compose_context: the sections before the person's message, and those after it
     turn_context: str | None
     turn_context_after: str | None
-    # The skills this conversation loaded before this turn, by id, in the order loaded (Mind B, phase 12: the marks
-    # on its messages, ``services/skills/loaded.py``)
+    # The skills in use in this conversation before this turn, by id, in the order read
+    # (``services/skills/loaded.py``)
     skills_loaded: list[str]
     # The sections the turn's way in adds to its context, each a ``ContextBlock``'s fields (a wake's instruction, its
     # conversation's status and history); none for a person's message

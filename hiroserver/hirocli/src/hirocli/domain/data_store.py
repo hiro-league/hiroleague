@@ -275,8 +275,9 @@ _DDL = [
     "CREATE INDEX IF NOT EXISTS idx_look_rounds_at ON look_rounds(at)",
     # Hiro Row 1 - Mind B, the two memories (``domain/person_memory.py``), each kept per person (their chat user) and
     # character, as long-term memory is. Memory extraction is their one writer (``services/memory/extraction.py``).
-    # About you: one group of facts about a person, with a free name ("Work", "Family"), unique for the person and
-    # character whatever its case, and its place in their list. Kept while it holds a fact.
+    # What Hiro knows: one group of facts about a person, under one skill (``skill``, its id: About you for a group that
+    # is no other's), with a free name ("Work", "Family"), unique within that skill for the person and character
+    # whatever its case (``_ABOUT_GROUPS_INDEX``), and its place in their list. Kept while it holds a fact.
     """
     CREATE TABLE IF NOT EXISTS about_groups (
         id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -284,10 +285,10 @@ _DDL = [
         character_id TEXT NOT NULL,
         name         TEXT NOT NULL,
         place        INTEGER NOT NULL DEFAULT 0,
-        created_at   TEXT NOT NULL DEFAULT ''
+        created_at   TEXT NOT NULL DEFAULT '',
+        skill        TEXT NOT NULL DEFAULT 'about_you'
     )
     """,
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name ON about_groups(user_id, character_id, name COLLATE NOCASE)",
     # One lasting fact Hiro knows about a person, in one group. Both voices, each day the house's: the person spoke of
     # it first on ``said_on``, last on ``last_spoken_of``, on ``person_days`` days; the character first on
     # ``hiro_first``, last on ``hiro_last``, on ``hiro_days`` days. Kept until it is changed or removed.
@@ -312,8 +313,8 @@ _DDL = [
     # the character's ``hiro_first``, ``hiro_last``, ``hiro_days``), its own date when it has one and the day it stops
     # mattering. Every day is the house's (YYYY-MM-DD). Two states are kept, each with its day: ``closed`` (the
     # person said it is over, ``closed_on``) and ``left_on`` (it left past the size limit); the others follow from the
-    # dates when the item is read. An item that is over stays a while for the owner to see, then the daily sweep
-    # removes it (the owner's ``memory.person.over_kept_days``).
+    # dates when the item is read. An item that is over stays a while, for the owner to see and memory extraction
+    # to update, then the daily sweep removes it (the owner's ``memory.person.over_kept_days``).
     """
     CREATE TABLE IF NOT EXISTS short_term_items (
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -419,6 +420,32 @@ _DDL = [
     "CREATE INDEX IF NOT EXISTS idx_skill_records_person ON skill_record_entries(user_id, character_id, skill)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_records_open ON skill_record_entries(user_id, character_id, skill, "
     "what COLLATE NOCASE) WHERE ended = ''",
+    # Each stretch of one skill with one person, in one conversation (``domain/skill_uses.py``): the message where Hiro
+    # read it, since when, where it stands, and how it ended ("" while in use; left by Hiro, its conversation went
+    # quiet, or its skill was switched off) and on which message. Kept as long as the person's memories
+    # (``skill_records.clear``), so a use outlives its chat: ``channel_id`` names no row by a foreign key.
+    """
+    CREATE TABLE IF NOT EXISTS skill_uses (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        character_id TEXT NOT NULL,
+        skill        TEXT NOT NULL,
+        channel_id   INTEGER NOT NULL,
+        read_at      TEXT NOT NULL,
+        by_hiro      INTEGER NOT NULL DEFAULT 0,
+        began        TEXT NOT NULL,
+        stands       TEXT NOT NULL DEFAULT '',
+        ended        TEXT NOT NULL DEFAULT '',
+        how          TEXT NOT NULL DEFAULT '',
+        why          TEXT NOT NULL DEFAULT '',
+        ended_in     TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_skill_uses_person ON skill_uses(user_id, character_id, skill)",
+    "CREATE INDEX IF NOT EXISTS idx_skill_uses_ended_in ON skill_uses(ended_in)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_uses_read_at ON skill_uses(read_at, skill)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_uses_open ON skill_uses(channel_id, character_id, skill) "
+    "WHERE ended = ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_held_events_sending ON held_events(sending_id)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_wake_ups_part_purpose ON wake_ups(part, purpose)",
     "CREATE INDEX IF NOT EXISTS idx_wake_ups_at ON wake_ups(at)",
@@ -501,7 +528,7 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("wake_up_runs", "added_at", "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "step",     "TEXT NOT NULL DEFAULT ''"),
     ("wake_up_runs", "error",    "TEXT NOT NULL DEFAULT ''"),
-    # extraction_runs (Hiro Row 1 - Mind B, the Events page): what the run was given beside the exchanges (About you
+    # extraction_runs (Hiro Row 1 - Mind B, the Events page): what the run was given beside the exchanges (the facts
     # and short-term memory as they stood, JSON), and the owner's note on it (right or wrong, a few words, when)
     ("extraction_runs", "given",        "TEXT NOT NULL DEFAULT ''"),
     ("extraction_runs", "note_verdict", "TEXT NOT NULL DEFAULT ''"),
@@ -521,9 +548,14 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     # short_term_items (Mind B, phase 10): an item that is over is kept to be seen, with the day it was closed or left
     ("short_term_items", "closed_on",   "TEXT NOT NULL DEFAULT ''"),
     ("short_term_items", "left_on",     "TEXT NOT NULL DEFAULT ''"),
+    # about_groups (Hiro Harness - What Hiro has in mind, phase 2): the skill a group belongs to. Every group kept
+    # before is About you's
+    ("about_groups", "skill", "TEXT NOT NULL DEFAULT 'about_you'"),
 ]
 
 _USERS_PERSON_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_person ON users(person_id) WHERE person_id != ''"
+_ABOUT_GROUPS_INDEX = ("CREATE UNIQUE INDEX IF NOT EXISTS idx_about_groups_name "
+                       "ON about_groups(user_id, character_id, skill, name COLLATE NOCASE)")
 
 # ---------------------------------------------------------------------------
 # Path helpers
@@ -561,6 +593,16 @@ def _migrate_channels_agent_id_to_character_id(conn: sqlite3.Connection) -> None
         conn.execute("ALTER TABLE channels RENAME COLUMN agent_id TO character_id")
 
 
+def _group_names_within_a_skill(conn: sqlite3.Connection) -> None:
+    """A group's name is used once within a skill: the index, made after the column. One made before the groups had a
+    skill is made anew. It keeps its name, so an older version finds it there and still opens the database when two
+    skills use one name."""
+    made = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_about_groups_name'").fetchone()
+    if made is not None and "skill" not in str(made[0]):
+        conn.execute("DROP INDEX IF EXISTS idx_about_groups_name")
+    conn.execute(_ABOUT_GROUPS_INDEX)
+
+
 def ensure_data_db(workspace_path: Path) -> None:
     """Create data.db, upgrade tables, seed defaults (sync, idempotent)."""
     key = str(workspace_path.resolve())
@@ -587,6 +629,9 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         # delete attachments manually rather than rely on the cascade so
         # they remain correct even without this pragma.
         conn.execute("PRAGMA foreign_keys = ON")
+        # The skill uses' first rows are made with the table, and only then (read before it is there)
+        uses_are_new = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'skill_uses'"
+                                    ).fetchone() is None
         for ddl in _DDL:
             conn.execute(ddl)
 
@@ -605,6 +650,7 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         add_missing_columns(conn, _EXPECTED_COLUMNS)
         # One chat user per person (Permissions phase 3); made after the column, which an old data.db lacks
         conn.execute(_USERS_PERSON_INDEX)
+        _group_names_within_a_skill(conn)
         # Ground B, phase 8: the marks from before move into the one mark of what Hiro says, once
         from .said import move_old_marks
 
@@ -631,6 +677,15 @@ def _set_up_data_db(workspace_path: Path, key: str) -> None:
         if counted:
             log.info(f"Memory: {counted} remembered thing(s) kept before days were counted get their count",
                      counted=counted)
+
+        # Each skill a message was marked with before the uses had a table becomes a use that went quiet, once: a
+        # skill's last use stays known. The marks stay on their messages, unread
+        if uses_are_new:
+            from .skill_uses import uses_from_marks
+
+            made = uses_from_marks(conn)
+            if made:
+                log.info(f"Skills: {made} use(s) marked on messages kept in the skills' record", made=made)
 
         conn.commit()
 

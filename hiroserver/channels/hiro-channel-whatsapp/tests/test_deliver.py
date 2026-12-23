@@ -29,11 +29,13 @@ class _Bridge:
     def __init__(self, fails: Exception | None = None) -> None:
         self.fails = fails
         self.sent: list[tuple[str, str]] = []
+        self.cards: list[Any] = []
 
-    async def deliver_text(self, jid: str, text: str) -> None:
+    async def deliver_text(self, jid: str, text: str, card: Any = None) -> None:
         if self.fails is not None:
             raise self.fails
         self.sent.append((jid, text))
+        self.cards.append(card)
 
 
 def _reply(jid: str = "201000000002@s.whatsapp.net") -> UnifiedMessage:
@@ -53,6 +55,16 @@ def test_taken_once_whatsapp_took_it(modules) -> None:
     bridge = _Bridge()
     asyncio.run(_channel(plugin_module, bridge).deliver(_reply()))
     assert bridge.sent == [("201000000002@s.whatsapp.net", "Hello!")]
+
+
+def test_a_replys_card_goes_with_its_words(modules) -> None:
+    wa, plugin_module = modules
+    bridge, reply = _Bridge(), _reply()
+    reply.content.append(ContentItem(content_type="link_card", body="https://a.example/", metadata={
+        "url": "https://a.example/", "title": "A", "line": "It says", "picture_b64": "anBlZw==", "width": 6, "height": 3}))
+    asyncio.run(_channel(plugin_module, bridge).deliver(reply))
+    assert bridge.sent == [("201000000002@s.whatsapp.net", "Hello!")]
+    assert bridge.cards == [wa.LinkCard("https://a.example/", "A", "It says", b"jpeg", 6, 3)]
 
 
 def test_offline_is_not_sent_now(modules) -> None:

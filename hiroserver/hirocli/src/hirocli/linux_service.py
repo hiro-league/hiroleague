@@ -138,7 +138,7 @@ def provider_env_sections() -> list[tuple[str, list[str]]]:
 
     keys: list[str] = []
     accounts: list[str] = []
-    for provider in get_model_catalog().list_providers():
+    for provider in get_model_catalog().key_holders():
         keys += [k for k in provider.credential_env_keys if k not in keys]
         accounts += [k for k in provider.account_env_keys if k not in accounts]
     return [
