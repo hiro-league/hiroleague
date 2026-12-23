@@ -291,6 +291,15 @@ def test_a_rewritten_reminder_takes_its_next_look_from_the_item_and_the_answer_f
     assert str(model.sent[-1][-1].content).endswith("THE FORM")
 
 
+def test_a_rewritten_reminder_with_no_next_look_is_read_again_at_the_next_moment(ws: Path, model: _FakeModel) -> None:
+    exam = _due(ws, "Mark's exam")
+    rewritten = ReminderFields(title="How did Mark's exam go?", prompt="Ask Mark how his exam went.")
+    model.answers.append(LookAnswer(reminders=[LookItem(reminder_id=exam.id, outcome="changed", reminder=rewritten)]))
+    _look(ws)
+    after = store.get(ws, exam.id)
+    assert after is not None and parse_iso8601_utc(after.next_look) == next_moment(utc_now())
+
+
 def test_a_reminder_that_is_over_is_closed(ws: Path, model: _FakeModel) -> None:
     sale = _due(ws, "Shoe sale")
     model.answers.append(LookAnswer(reminders=[LookItem(reminder_id=sale.id, outcome="over", closing="dropped",

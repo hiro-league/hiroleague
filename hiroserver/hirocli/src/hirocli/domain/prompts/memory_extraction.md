@@ -10,7 +10,7 @@ A **skill** is something the character does with the person, such as getting to 
 
 Return edits only. Nothing new means no edits.
 
-Write real dates in a fact or an item, so that it reads right on any later day. Work each one out from the day of the line that says it ("tomorrow", "on Thursday", "last week"): "the meeting tomorrow", said on March 3, is "the meeting on March 4".
+Write real dates in a fact or an item, so that it reads right on any later day. Anything that counts from the day it is said (a day, a length of time, an age) is worked out from the day of its line and written as a date, or as a year when that is as close as it gets: "the meeting tomorrow", said on March 3, is "the meeting on March 4".
 
 ## Facts
 
@@ -27,6 +27,7 @@ Write real dates in a fact or an item, so that it reads right on any later day. 
 - When they say more about an item the notes hold, change that item, by its id, and give it whole: a new day (the interview moved to Thursday), better words, another weight, another last day. Never add a second item for the same thing.
 - When they tell how an item went, change that item, by its id, to how it went (`happened`), so that the character can still speak of it.
 - An item marked "outcome not known" has passed its own day. When they give it a new day, change its day. When they speak of it without saying how it went, leave it as it is.
+- An item marked "over" is no longer on their mind. When they say more about it, change it like any other, by its id.
 - An item that is called off or no longer matters to them: close it, by its id.
 - Keep what a friend would remember and nothing else. Small talk, a passing mood and what was asked of the character are no items.
 

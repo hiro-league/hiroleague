@@ -313,8 +313,8 @@ _DDL = [
     # the character's ``hiro_first``, ``hiro_last``, ``hiro_days``), its own date when it has one and the day it stops
     # mattering. Every day is the house's (YYYY-MM-DD). Two states are kept, each with its day: ``closed`` (the
     # person said it is over, ``closed_on``) and ``left_on`` (it left past the size limit); the others follow from the
-    # dates when the item is read. An item that is over stays a while for the owner to see, then the daily sweep
-    # removes it (the owner's ``memory.person.over_kept_days``).
+    # dates when the item is read. An item that is over stays a while, for the owner to see and memory extraction
+    # to update, then the daily sweep removes it (the owner's ``memory.person.over_kept_days``).
     """
     CREATE TABLE IF NOT EXISTS short_term_items (
         id             INTEGER PRIMARY KEY AUTOINCREMENT,

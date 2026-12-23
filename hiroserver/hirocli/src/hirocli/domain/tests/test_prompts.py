@@ -78,9 +78,11 @@ def test_memory_extraction_keeps_how_an_item_went_and_closes_only_what_is_called
     lines = _lines_of("Items")
     at = lines.index("- When they tell how an item went, change that item, by its id, to how it went (`happened`), so that "
                      "the character can still speak of it.")
-    assert lines[at + 1:at + 3] == [
+    assert lines[at + 1:at + 4] == [
         '- An item marked "outcome not known" has passed its own day. When they give it a new day, change its day. When '
         "they speak of it without saying how it went, leave it as it is.",
+        '- An item marked "over" is no longer on their mind. When they say more about it, change it like any other, by '
+        "its id.",
         "- An item that is called off or no longer matters to them: close it, by its id."]
     assert Edits.model_fields["closed_items"].description == (
         "The ids of the items that are called off or no longer matter to the person")
@@ -104,10 +106,20 @@ def test_memory_extraction_writes_real_dates_in_both_notes() -> None:
     text = p.DEFAULT_PERSON_MEMORY_PROMPT.replace("\r\n", "\n")
     assert (
         "\n\nReturn edits only. Nothing new means no edits.\n\nWrite real dates in a fact or an item, so that it reads "
-        "right on any later day. Work each one out from the day of the line that says it (\"tomorrow\", \"on Thursday\", "
-        '"last week"): "the meeting tomorrow", said on March 3, is "the meeting on March 4".\n\n## Facts\n') in text
-    assert "Work every day out" not in text
+        "right on any later day. Anything that counts from the day it is said (a day, a length of time, an age) is "
+        "worked out from the day of its line and written as a date, or as a year when that is as close as it gets: "
+        '"the meeting tomorrow", said on March 3, is "the meeting on March 4".\n\n## Facts\n') in text
+    assert "Work each one out" not in text
     assert ItemEdit.model_fields["what"].description == "The item, in one short line"
+
+
+def test_the_reminder_agent_is_told_what_a_next_look_is_for() -> None:
+    """Michel's words (the real-AI tests' mixes): a reminder Hiro was to follow up was kept with no next look."""
+    text = load_prompt("reminder_agent").replace("\r\n", "\n")
+    assert text.rstrip().splitlines()[-1] == (
+        "- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change "
+        "something: the day before a deadline, the morning after an exam, a few weeks on for \"someday\". This is when "
+        "Hiro follows up. Empty for a plain reminder.")
 
 
 def test_the_memory_search_asks_for_its_last_answer_in_the_form_the_code_reads() -> None:

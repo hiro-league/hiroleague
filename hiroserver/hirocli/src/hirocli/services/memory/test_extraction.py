@@ -1,7 +1,7 @@
 """Memory extraction's AI call (Hiro Row 1 - Mind B): what it is told, and what a call that can't be made says.
 
-- It is given the person, the day, the two notes as they stand with their ids and who spoke of each thing, and the
-  new exchanges, dated.
+- It is given the person, the day, the two notes as they stand with their ids and who spoke of each thing (an item
+  that is over marked so, with the day it ended), and the new exchanges, dated.
 - A job with no model to run now, or at its AI limit, waits: its error says so, and no failure is counted.
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hirocli.domain.person_memory import OUTCOME_NOT_KNOWN, Fact, Group, Item
+from hirocli.domain.person_memory import CLOSED, OUTCOME_NOT_KNOWN, Fact, Group, Item
 from hirocli.domain.skill_records import Entry
 from hirocli.domain.skill_uses import LEFT, QUIET, SkillUse
 from hirocli.services.ai_ask import structured
@@ -36,7 +36,9 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
                 Group(id=2, name="Films", skill="media", facts=[Fact(id=13, fact="loved Severance")])],
         items=[Item(id=7, kind="coming", what="blood test results", weight="major", own_date="2026-12-08",
                     matters_until="2026-12-12", state=OUTCOME_NOT_KNOWN),
-               Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20")],
+               Item(id=8, kind="going_on", what="painting the kitchen", matters_until="2026-12-20"),
+               Item(id=5, kind="coming", what="the trip to Luxor", own_date="2026-12-04", matters_until="2026-12-12",
+                    state=CLOSED, ended_on="2026-12-05")],
         said=[Said("Michel", today, "The results came back fine"), Said("Hiro", today, "Good news!")],
         asks=[Entry(id=3, user_id=1, character_id="hiro", skill="about_you", what="his age",
                     started_at=today.isoformat(), ended="", ended_at="")],
@@ -65,6 +67,7 @@ def test_it_is_told_who_the_day_the_notes_with_their_ids_and_the_new_exchanges()
         "- [7] coming · major · its own day 2026-12-08 · matters until 2026-12-12 · outcome not known: "
         "blood test results",
         "- [8] going_on · normal · matters until 2026-12-20: painting the kitchen",
+        "- [5] coming · normal · its own day 2026-12-04 · over, ended 2026-12-05: the trip to Luxor",
         "",
         "QUESTIONS ASKED (what Hiro asked Michel about themselves, still waiting; each with its id and its "
         "skill):",

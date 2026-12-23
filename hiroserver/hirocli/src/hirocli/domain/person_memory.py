@@ -26,7 +26,8 @@ happened, or is going on, has no outcome to wait for: it stays live. Only
 ``closed`` (with its day) and ``left_on`` are stored. **An item that is over is kept, never read in a turn:** closed,
 expired, or left past the size limit, it is out of what Hiro has in mind (:func:`items`) and stays for the owner to
 see on the Memories page (:func:`over`), for the owner's ``memory.person.over_kept_days`` after its end; then the
-daily sweep removes it (:func:`sweep`). An item the owner deletes goes at once.
+daily sweep removes it (:func:`sweep`). **Memory extraction is shown it too, marked over:** when the person says more
+about it, its edit changes that item and puts it back on their mind. An item the owner deletes goes at once.
 
 **A person's short-term memory is held to a size** (:func:`leaving`): past it, the items the person has not spoken of
 for the longest time leave, the lightest first among those of one day. One that leaves is kept as left.
@@ -60,7 +61,7 @@ WEIGHTS: tuple[str, ...] = ("minor", "normal", "major")
 KINDS: tuple[str, ...] = ("happened", "coming", "going_on")
 
 LIVE, OUTCOME_NOT_KNOWN, CLOSED, EXPIRED, LEFT = "live", "outcome_not_known", "closed", "expired", "left"
-# The states of an item that is over: out of Hiro's mind, kept for the owner to see
+# The states of an item that is over: out of Hiro's mind, kept for the owner to see and for memory extraction to update
 OVER = (CLOSED, EXPIRED, LEFT)
 
 # The longest a group's name, a fact and an item may be: a line each, never a paragraph
@@ -401,7 +402,7 @@ def items(workspace_path: Path, user_id: int, character_id: str, today: str) -> 
 
 def over(workspace_path: Path, user_id: int, character_id: str, today: str) -> list[Item]:
     """The person's items that are over on ``today`` (closed, expired or left past the size limit), the last ended
-    first: kept for the owner to see, never read in a turn."""
+    first: kept for the owner to see and for memory extraction to update, never read in a turn."""
     with _connect(workspace_path) as conn:
         rows = conn.execute("SELECT * FROM short_term_items WHERE user_id = ? AND character_id = ?",
                             (int(user_id), character_id)).fetchall()
@@ -548,12 +549,15 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
         return _done(ITEM_ADDED, SHORT_TERM, line)
     row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
                        (edit.id, user_id, character_id)).fetchone()
-    if row is None or _row_state(row, today) in OVER:
-        return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} on this person's mind")
+    if row is None:
+        return _done(NOT_APPLIED, SHORT_TERM, line, why=f"no item {edit.id} of this person's")
     # Changed in place: the same item with its new date, words, weight or last day. The person spoke of it that day.
+    # One that was over is back on their mind (a fix: a trip told about once it was over became a second item, dated
+    # the day it was told).
     conn.execute(
-        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, updated_at = ? "
-        "WHERE id = ?", (edit.kind, what, edit.weight, own, until, now, edit.id))
+        "UPDATE short_term_items SET kind = ?, what = ?, weight = ?, own_date = ?, matters_until = ?, closed = 0, "
+        "closed_on = '', left_on = '', updated_at = ? WHERE id = ?",
+        (edit.kind, what, edit.weight, own, until, now, edit.id))
     _spoke(conn, "item", edit.id, PERSON, day)
     if edit.character_too:
         _spoke(conn, "item", edit.id, CHARACTER, day)
@@ -563,9 +567,10 @@ def _apply_item(conn: sqlite3.Connection, user_id: int, character_id: str, edit:
 
 def _close_item(conn: sqlite3.Connection, user_id: int, character_id: str, item_id: int, today: str,
                 now: str) -> dict[str, str]:
-    row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ? "
-                       "AND closed = 0 AND left_on = ''", (item_id, user_id, character_id)).fetchone()
-    if row is None:
+    row = conn.execute("SELECT * FROM short_term_items WHERE id = ? AND user_id = ? AND character_id = ?",
+                       (item_id, user_id, character_id)).fetchone()
+    # One that is over keeps the day it ended: closed again, it would be kept, and shown, from today
+    if row is None or _row_state(row, today) in OVER:
         return _done(NOT_APPLIED, SHORT_TERM, f"close item {item_id}", why=f"no open item {item_id} of this person's")
     conn.execute("UPDATE short_term_items SET closed = 1, closed_on = ?, updated_at = ? WHERE id = ?",
                  (today, now, item_id))

@@ -5,8 +5,9 @@
   quiet ``memory.extraction.idle_flush_hours``, so a conversation that stops is read whatever it holds.
 - **A run** (:meth:`MemoryExtractions.run`) reads the exchanges past the bookmark, asks memory extraction for its
   edits in one AI call (``extraction.py``), and hands them to ``person_memory.apply``, which writes them and moves the
-  bookmark in one transaction. It is given the skills with their keep lines, the facts under them, the skills'
-  questions that still wait and the uses that touch the exchanges: its edits file each fact under the skill it fits,
+  bookmark in one transaction. It is given the skills with their keep lines, the facts under them, the items on the
+  person's mind and those that are over and still kept, the skills' questions that still wait and the uses that touch
+  the exchanges: its edits file each fact under the skill it fits,
   whichever was in use, end the questions the person answered or refused, keep the new ones, and say where each use
   stands. A skill switched off, or one whose file is gone, is in none of it, nothing new is kept for it, and what is
   kept there already stays. It keeps the run for the
@@ -18,7 +19,7 @@
 - **A conversation's first bookmark** is set just before the turn that sets it: its older history isn't read.
 - **One run at a time per person and character,** so two conversations of one person never add the same thing twice.
 - **The daily sweep** (the part's own repeating job) removes the short-term items that have been over (closed, past
-  their day or left) for longer than the owner keeps them to be seen (``memory.person.over_kept_days``).
+  their day or left) for longer than the owner keeps them (``memory.person.over_kept_days``).
 
 It runs while memory and remembering are on (``memory.enabled``, ``memory.extraction.enabled``).
 """
@@ -288,7 +289,10 @@ class MemoryExtractions:
                                           str(last_read.get("created_at") or ""))
         said = _said(turns, person, character)
         today = _house_day(now)
-        items = await asyncio.to_thread(person_memory.items, path, user_id, channel.character_id, today)
+        # The items that are over and still kept come after the ones on the person's mind: what the person says of one
+        # changes it, where a run that didn't see it made a second item
+        items = [*await asyncio.to_thread(person_memory.items, path, user_id, channel.character_id, today),
+                 *await asyncio.to_thread(person_memory.over, path, user_id, channel.character_id, today)]
         # What the skills did with the person: the questions that still wait, and the uses in these exchanges
         skills, asks, uses = await asyncio.to_thread(
             _skills_did, path, channel_id=channel_id, user_id=user_id, character_id=channel.character_id,

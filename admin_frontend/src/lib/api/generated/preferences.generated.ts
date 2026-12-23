@@ -129,7 +129,7 @@ export type TurnsPerMemoryExtraction = number;
  */
 export type ShortTermMemorySize = number;
 /**
- * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Hiro never reads it.
+ * How long a short-term item that is over (the person said so, its day passed, or it left when short-term memory was full) stays on the Memories page before it is removed. Memory extraction reads it, to update it when the person says more about it; Hiro's replies and first messages never do.
  */
 export type DaysToKeepItemsThatAreOver = number;
 /**

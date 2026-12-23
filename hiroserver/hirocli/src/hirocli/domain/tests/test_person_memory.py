@@ -6,7 +6,8 @@
 - A changed item is the same item, and the day it was last spoken of is set by code.
 - An item that is over (closed, expired, or left past the size limit) is never read back for a turn: it is kept, with
   its state and the day it ended, for the owner to see, and the sweep removes it once it has been over for
-  the owner's days (``KEPT``). Nothing can change it any more.
+  the owner's days (``KEPT``). A change memory extraction gives it puts it back on the person's mind; it can't be
+  closed again, and a word about it with nothing new counts no day.
 - A person's short-term memory is held to its size: the longest not spoken of leave first, the lightest among equals.
 - A person's memories are their own: another person, or another character, reads none of them.
 - The owner corrects them: a fact's words and group, a group's name or its merge, an item's fields, a removal. A
@@ -185,15 +186,50 @@ def test_an_item_closed_before_its_day_was_kept_ends_on_its_last_change(ws: Path
     assert pm.sweep(ws, "2026-12-02", KEPT) == 1  # over since Nov 1: past the days it is kept
 
 
-def test_an_item_that_is_over_cant_be_changed_closed_or_spoken_of(ws: Path) -> None:
+@pytest.mark.parametrize("state", [pm.CLOSED, pm.EXPIRED, pm.LEFT])
+def test_a_change_to_an_item_that_is_over_puts_it_back_on_their_mind(ws: Path, state: str) -> None:
+    """A fix: a trip the person told about once it was off the list became a second item, dated the day it was told."""
+    _apply(ws, Edits(items=[_item("the trip to Luxor", own_date="2026-12-04",
+                                  matters_until="2026-12-05" if state == pm.EXPIRED else "2026-12-12")]),
+           day="2026-12-01", today="2026-12-01")
+    trip = _items(ws, "2026-12-01")[0]
+    if state == pm.CLOSED:
+        _apply(ws, Edits(closed_items=[trip.id]))
+    if state == pm.LEFT:
+        _apply(ws, Edits(items=[_item("the exam")]), size=1)
+    assert [i.state for i in pm.over(ws, get_default_user_id(ws), HIRO, TODAY)] == [state]
+    done = _apply(ws, Edits(items=[ItemEdit(id=trip.id, kind="happened", what="the trip to Luxor went well",
+                                            own_date="2026-12-04")]))
+    assert _kinds(done) == [pm.ITEM_CHANGED] and "the trip to Luxor" in done[0]["before"]
+    [back] = [i for i in _items(ws) if i.id == trip.id]
+    assert (back.what, back.state, back.own_date, back.ended_on) == ("the trip to Luxor went well", pm.LIVE,
+                                                                     "2026-12-04", "")
+    # The same item: the first day it was said stays, today counts, and it fades from today by its weight
+    assert (back.said_on, back.last_spoken_of, back.person_days) == ("2026-12-01", TODAY, 2)
+    assert back.matters_until == pm.happened_until(TODAY, "normal") and _over(ws) == []
+
+
+def test_an_item_that_is_over_keeps_the_day_it_ended_whatever_else_is_said_of_it(ws: Path) -> None:
+    _apply(ws, Edits(items=[_item("the car's service"), _item("the party", matters_until="2026-12-07")]))
+    car, party = sorted(_items(ws), key=lambda i: i.id)
+    _apply(ws, Edits(closed_items=[car.id]))
+    later = "2026-12-09"
+    was = _over(ws, later)
+    done = _apply(ws, Edits(closed_items=[car.id, party.id],
+                            items=[_item("the party", id=party.id, matters_until="2026-12-08")],  # still over
+                            spoke_of=[SpokeOf(thing="item", id=car.id, who="person")]), day=later, today=later)
+    assert _kinds(done) == [pm.NOT_APPLIED] * 4
+    assert _over(ws, later) == was == [("the party", pm.EXPIRED, "2026-12-07"), ("the car's service", pm.CLOSED, TODAY)]
+    with pytest.raises(pm.NotThere):  # nor is it the owner's to correct or remove as one on their mind
+        pm.remove_item(ws, get_default_user_id(ws), HIRO, car.id, later)
+
+
+def test_an_item_that_is_over_is_changed_only_by_its_own_person(ws: Path) -> None:
     _apply(ws, Edits(items=[_item("the car's service")]))
     car = _items(ws)[0]
     _apply(ws, Edits(closed_items=[car.id]))
-    done = _apply(ws, Edits(items=[_item("the car's service, again", id=car.id)], closed_items=[car.id],
-                            spoke_of=[SpokeOf(thing="item", id=car.id, who="person")]))
-    assert _kinds(done) == [pm.NOT_APPLIED] * 3
-    with pytest.raises(pm.NotThere):
-        pm.remove_item(ws, get_default_user_id(ws), HIRO, car.id, TODAY)
+    assert _kinds(_apply(ws, Edits(items=[_item("theirs", id=car.id)]), character="another")) == [pm.NOT_APPLIED]
+    assert _over(ws) == [("the car's service", pm.CLOSED, TODAY)]
 
 
 # -- the size --------------------------------------------------------------------------------------------------------

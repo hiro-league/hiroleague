@@ -9,6 +9,8 @@ done or cancel and find by code. The reminders tools call these, for Hiro, the p
   is kept, and Hiro says so.
 - **A reminder Hiro keeps on its own is kept quietly:** Hiro is told not to mention it, and it always has a next look,
   where the agent plans the check-in it comes up as.
+- **A reminder Hiro follows up gets a next look,** added or changed: one the agent wrote without is read again after its
+  time (``store.with_next_look``).
 - **Done for a repeating reminder is done for this time:** it stays open at its next time, until its last.
 """
 
@@ -17,7 +19,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import date as Date
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -104,17 +106,6 @@ def _past_words(fields: ReminderFields) -> str:
     return f"{store.when_words(fields)} has already passed, so no reminder was kept. Ask for another time."
 
 
-def _quietly(fields: ReminderFields, now: datetime) -> ReminderFields:
-    """A reminder Hiro kept on its own always gets a next look (it comes up only as a check-in planned there): the
-    first look moment from its day, or from now."""
-    if fields.asked_by != "hiro" or fields.next_look:
-        return fields
-    start = now
-    if fields.date:
-        start = max(now, datetime.combine(Date.fromisoformat(fields.date), time.min).astimezone())
-    return fields.model_copy(update={"next_look": utc_iso(store.next_moment(start))})
-
-
 # A fact, not an order: whether Hiro mentions its own idea stays its judgment (Michel, Mind A review)
 _QUIET_WORDS = "Kept as your own idea, which the person never asked for. It comes up later as a check-in."
 
@@ -157,13 +148,14 @@ def _apply_add(workspace_path: Path, user_id: int, answer: AgentAnswer, nearby: 
     if already_past(answer.reminder, now):
         log.info("Reminders: a time already past — nothing kept", date=answer.reminder.date, time=answer.reminder.time)
         return NoteResult("not_kept", _past_words(answer.reminder))
+    fields = store.with_next_look(workspace_path, answer.reminder, now)
     if answer.outcome == "changed":
         assert named is not None
-        changed = store.change(workspace_path, named.id, answer.reminder, by_whom=by_whom, detail=note)
+        changed = store.change(workspace_path, named.id, fields, by_whom=by_whom, detail=note)
         log.info(f"Reminders: \"{changed.title}\" changed", reminder_id=changed.id, by=by_whom)
         return NoteResult("changed", f"Changed the reminder the person had: {store.short_line(changed)}.",
                           changed.model_dump())
-    added = store.add(workspace_path, user_id, _quietly(answer.reminder, now), by_whom=by_whom, detail=note)
+    added = store.add(workspace_path, user_id, fields, by_whom=by_whom, detail=note)
     log.info(f"Reminders: \"{added.title}\" added", reminder_id=added.id, by=by_whom, asked_by=added.asked_by)
     if added.asked_by == "hiro":
         return NoteResult("added", f"{_QUIET_WORDS} ({store.short_line(added)})", added.model_dump())
@@ -198,8 +190,8 @@ async def change_note(workspace_path: Path, user_id: int, reminder_id: int, *, p
         return NoteResult("not_kept", "The reminder agent's answer couldn't be used, so nothing was changed.")
     if already_past(answer.reminder, now):
         return NoteResult("not_kept", _past_words(answer.reminder).replace("kept", "changed"))
-    changed = await asyncio.to_thread(store.change, workspace_path, target.id, answer.reminder, by_whom=by_whom,
-                                      detail=note)
+    fields = await asyncio.to_thread(store.with_next_look, workspace_path, answer.reminder, now)
+    changed = await asyncio.to_thread(store.change, workspace_path, target.id, fields, by_whom=by_whom, detail=note)
     log.info(f"Reminders: \"{changed.title}\" changed", reminder_id=changed.id, by=by_whom)
     return NoteResult("changed", f"Changed: {store.short_line(changed)}.", changed.model_dump())
 

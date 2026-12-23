@@ -24,4 +24,4 @@ The fields:
 - **asked_by:** `person` when they asked for it or agreed to it; `hiro` when it is Hiro's own idea. Hiro's own one is quiet: it is never said at its time and comes up only as a check-in planned at a next look. Give it no early alerts, and a `next_look` at the moment worth coming back.
 - **follow_up:** true when Hiro should keep an eye on it (ask how it went, notice it is overdue); false for a plain reminder the person wants only said at its time ("just remind me at 8").
 - **stays_worth:** about 15 minutes for the oven, 60 for a pickup or a meeting, 720 for most things of a day, 1440 or more for a bill or a birthday; 0 when you can't tell.
-- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change something: the day before a deadline, the morning after an exam, a few weeks on for "someday". Empty for a plain reminder.
+- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change something: the day before a deadline, the morning after an exam, a few weeks on for "someday". This is when Hiro follows up. Empty for a plain reminder.

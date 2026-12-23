@@ -236,6 +236,24 @@ def test_the_next_run_is_given_the_notes_with_their_ids_and_reads_only_what_is_n
     assert _held(ws) == (["his own software projects"], [])
 
 
+def test_what_the_person_says_of_an_item_that_is_over_changes_that_item(ws: Path, model: _FakeModel) -> None:
+    """A fix: a trip told about once it was over wasn't shown to the run, which kept a second one."""
+    cid = _two_exchanges(ws)
+    model.answers.append(_edits())
+    _run(ws, cid)
+    user, today = get_default_user_id(ws), utc_now().astimezone().date().isoformat()
+    item = pm.items(ws, user, CHARACTER, today)[0]
+    pm.apply(ws, user, CHARACTER, Edits(closed_items=[item.id]), day=today, today=today, size=30, most_new=5)
+    assert _held(ws)[1] == []
+    for n, said in ((3, "The results came back fine"), (4, "I'm relieved")):
+        _turn(ws, cid, _exchange(ws, cid, n, said, minutes_ago=3 - n * 0.5))
+    model.answers.append(Edits(items=[ItemEdit(id=item.id, kind="happened", what="the blood test came back fine")]))
+    _run(ws, cid)
+    assert f"- [{item.id}] coming · major · over, ended {today}: blood test results" in model.sent[1]
+    assert [(i.id, i.what) for i in pm.items(ws, user, CHARACTER, today)] == [(item.id, "the blood test came back fine")]
+    assert pm.over(ws, user, CHARACTER, today) == []
+
+
 def test_too_few_exchanges_wait_until_the_conversation_is_quiet(ws: Path, model: _FakeModel) -> None:
     cid = _conversation(ws)
     _turn(ws, cid, _exchange(ws, cid, 1, "hello", minutes_ago=5))
@@ -413,6 +431,17 @@ def test_a_run_keeps_what_it_was_given(ws: Path, model: _FakeModel) -> None:
     _run(ws, cid)
     given = json.loads(_runs(ws)[-1]["given"])
     assert given["items"] == [] and given["asks"] == [] and given["about"][0]["group"] == "About you / Family"
+    # The next run is given it, and once it is over, the same item marked so
+    [item] = pm.items(ws, get_default_user_id(ws), CHARACTER, utc_now().astimezone().date().isoformat())
+    today = utc_now().astimezone().date().isoformat()
+    pm.apply(ws, get_default_user_id(ws), CHARACTER, Edits(closed_items=[item.id]), day=today, today=today, size=30,
+             most_new=5)
+    for n in (3, 4):
+        _turn(ws, cid, _exchange(ws, cid, n, "hello again", minutes_ago=3 - n * 0.5))
+    model.answers.append(Edits())
+    _run(ws, cid)
+    [shown] = json.loads(_runs(ws)[-1]["given"])["items"]
+    assert shown.startswith("blood test results") and shown.endswith(f"over, ended {today}")
     # each fact as memory extraction read it, who spoke of it included
     fact = given["about"][0]["facts"][0]
     assert fact.startswith("two kids (Misho: 1 day (Jan 1") and fact.endswith("agent-a: not yet)")

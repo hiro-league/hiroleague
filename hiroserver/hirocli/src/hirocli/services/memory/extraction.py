@@ -4,7 +4,8 @@ and returns edits to the two memories Hiro keeps of a person (``domain/person_me
 One AI call each run, the "Memory extraction" job (``memory.person.profile``, else the default profile),
 through the AI gate, with structured output. Its prompt is the owner's (``memory.person.prompt``). It is given the
 person, the character, today's date, the skills with what is worth remembering for each (their keep lines), the facts
-under their skills and short-term memory as they stand (each fact and item with its id), the questions the character's
+under their skills and short-term memory as they stand (each fact and item with its id), the items that are over and
+still kept (marked so, for the person's news of one to change it), the questions the character's
 skills asked that still wait for an answer, the uses of a skill that touch the exchanges (each with its id and its
 skill), and the new exchanges with their times; its answer is :class:`~hirocli.domain.person_memory.Edits`.
 
@@ -28,7 +29,7 @@ from hiro_commons.logging_foundation import story
 from hiro_commons.timestamps import parse_iso8601_utc
 from pydantic import ValidationError
 
-from ...domain.person_memory import OUTCOME_NOT_KNOWN, Edits, Fact, Group, Item, placed, spoken_words
+from ...domain.person_memory import OUTCOME_NOT_KNOWN, OVER, Edits, Fact, Group, Item, placed, spoken_words
 from ...domain.skill_records import Entry
 from ...domain.skill_uses import LEFT, SkillUse
 from ..ai_ask import structured
@@ -73,11 +74,16 @@ def _spoken(thing: Fact | Item, person: str, character: str, today: datetime) ->
     return f" ({words})" if words else ""
 
 
+def _over_words(item: Item) -> str:
+    """The mark of an item that is over, with the day it ended; "" for one on the person's mind."""
+    return f"over, ended {item.ended_on}" if item.state in OVER else ""
+
+
 def _item_line(item: Item, person: str, character: str, today: datetime) -> str:
     parts = [f"[{item.id}] {item.kind}", item.weight]
     if item.own_date:
         parts.append(f"its own day {item.own_date}")
-    parts.append(f"matters until {item.matters_until}")
+    parts.append(_over_words(item) or f"matters until {item.matters_until}")
     if item.state == OUTCOME_NOT_KNOWN:
         parts.append("outcome not known")
     return "- " + " · ".join(parts) + f": {item.what}" + _spoken(item, person, character, today)
@@ -115,8 +121,8 @@ def context_text(*, person: str, character: str, today: datetime, groups: list[G
                  skills: Sequence[Skill] = ()) -> str:
     """What memory extraction is told, besides its prompt: who, the day, the character's ``skills`` with their keep
     lines, the two notes as they stand with their ids and who spoke of each thing (each fact under its skill and its
-    group), the questions the character asked that still wait and the uses of a skill in these exchanges, each with its
-    id and its skill, and the new exchanges, dated."""
+    group; the items that are over among ``items``, marked so), the questions the character asked that still wait and
+    the uses of a skill in these exchanges, each with its id and its skill, and the new exchanges, dated."""
     names = {s.id: s.name for s in skills}
     lines = [
         f"The person: {person}",
@@ -167,7 +173,7 @@ def given(groups: list[Group], items: list[Item], asks: list[Entry] | None = Non
         return _spoken(thing, person, character, today) if today is not None else ""
     names = {s.id: s.name for s in skills}
     return {"about": [{"group": placed(g.skill, g.name, names), "facts": [f.fact + spoken(f) for f in g.facts]} for g in groups if g.facts],
-            "items": [i.what + spoken(i) for i in items], "asks": [a.what for a in asks or []]}
+            "items": [i.what + spoken(i) + (f" · {_over_words(i)}" if i.state in OVER else "") for i in items], "asks": [a.what for a in asks or []]}
 
 
 def _model(workspace_path: Path) -> tuple[object, str, str]:

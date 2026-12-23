@@ -445,6 +445,26 @@ def its_time(r: ReminderFields, parts: dict[str, str]) -> datetime | None:
     return datetime(day.year, day.month, day.day, hour, minute).astimezone().astimezone(UTC)
 
 
+def with_next_look(workspace_path: Path, fields: ReminderFields, now: datetime) -> ReminderFields:
+    """A reminder as the reminder agent wrote it, added or changed: one with no next look gets one when it needs one.
+
+    - One Hiro follows up: the first look moment after its time, or after now when it has none. A fix: the agent wrote
+      "Hiro follows up" with no next look, and nothing ever read that reminder again. Not one with no date that waits
+      for a person or a place: it comes up when the person says they are there.
+    - One Hiro kept on its own, always (it comes up only as a check-in planned there): the first look moment from its
+      day, or from now."""
+    if fields.next_look:
+        return fields
+    day = datetime.combine(Date.fromisoformat(fields.date), datetime.min.time()).astimezone() if fields.date else now
+    if fields.asked_by == "hiro":
+        start = day
+    elif not fields.follow_up or (not fields.date and (fields.about_person or fields.place)):
+        return fields
+    else:
+        start = its_time(fields, _parts_of_day(workspace_path)) or day
+    return fields.model_copy(update={"next_look": utc_iso(next_moment(max(now, start)))})
+
+
 def moments(r: ReminderFields, parts: dict[str, str]) -> list[Moment]:
     """Every moment a reminder is brought up at, the earliest first: each early alert, then its time. None for a
     reminder Hiro kept on its own: it comes up only as a check-in."""

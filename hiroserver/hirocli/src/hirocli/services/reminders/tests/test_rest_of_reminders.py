@@ -334,6 +334,64 @@ def test_hiro_keeps_its_own_idea_quietly_with_a_next_look_and_never_brings_it_up
     assert _wake(ws, due_purpose(int(result.reminder["id"]))) is None
 
 
+# -- the ones Hiro follows up ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("fields", "day", "clock"), [
+    # The first look moment after its time: the same day, or the next morning
+    ({"date": 1, "time": "10:00"}, 1, "13:00"),
+    ({"date": 1, "time": "08:00"}, 1, "13:00"),
+    ({"date": 1, "time": "19:30"}, 2, "08:00"),
+    ({"date": 1, "part_of_day": "afternoon"}, 1, "13:00"),
+    ({"date": 1, "part_of_day": "evening"}, 1, "19:00"),
+    ({"date": 1, "time": "10:00", "repeat": Repeat(unit="week")}, 1, "13:00"),
+    # A date is a time to follow up after, whoever it is about (the case that failed)
+    ({"date": 1, "time": "10:00", "about_person": "Suzy"}, 1, "13:00"),
+    # One the agent gave stays; a plain one, and one with no date that waits for a person or a place, get none
+    ({"date": 1, "time": "10:00", "follow_up": False}, None, ""),
+    ({"about_person": "Karim"}, None, ""),
+    ({"place": "the pharmacy"}, None, ""),
+])
+def test_a_reminder_hiro_follows_up_is_read_again_after_its_time(ws: Path, fields: dict[str, Any], day: int | None,
+                                                                 clock: str) -> None:
+    """A fix: the agent kept a reminder to follow up with no next look, and nothing ever read it again."""
+    if "date" in fields:
+        fields = {**fields, "date": (_today() + timedelta(days=fields["date"])).isoformat()}
+    given = store.with_next_look(ws, ReminderFields(title="Cake", prompt="Order the cake.", **fields), utc_now())
+    assert given.next_look == ("" if day is None else utc_iso(_local(_today() + timedelta(days=day), clock)))
+
+
+def test_one_with_no_date_is_read_again_at_the_next_moment_and_a_look_the_agent_gave_stays(ws: Path) -> None:
+    now = utc_now()
+    someday = ReminderFields(title="Paint", prompt="Paint the kitchen someday.")
+    assert store.with_next_look(ws, someday, now).next_look == utc_iso(store.next_moment(now))
+    chosen = someday.model_copy(update={"next_look": "2030-01-02T06:00:00Z"})
+    assert store.with_next_look(ws, chosen, now) == chosen
+
+
+def test_added_or_changed_a_reminder_hiro_follows_up_has_its_look_planned(ws: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    user, tomorrow = get_default_user_id(ws), _today() + timedelta(days=1)
+    cake = ReminderFields(title="Cake", prompt="Order Suzy's cake.", about_person="Suzy", date=tomorrow.isoformat(),
+                          time="10:00")
+
+    def answers(answer: AgentAnswer) -> None:
+        monkeypatch.setattr(agent, "_structured_model", lambda _path, _schema: (_FakeModel(answer), "fake:model", ""))
+
+    answers(AgentAnswer(outcome="added", reminder=cake))
+    added = asyncio.run(service.add_note(ws, user, person="Misho", note="Suzy's cake", by_whom="hiro"))
+    assert added.reminder is not None
+    kept = int(added.reminder["id"])
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow, "13:00")
+    # Changed, by its id or by a note the agent finds is about it
+    answers(AgentAnswer(outcome="changed", reminder_id=kept, reminder=cake.model_copy(update={"time": "14:00"})))
+    asyncio.run(service.change_note(ws, user, kept, person="Misho", note="At 2 PM", by_whom="hiro"))
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow, "19:00")
+    answers(AgentAnswer(outcome="changed", reminder_id=kept, reminder=cake.model_copy(update={"time": "20:00"})))
+    asyncio.run(service.add_note(ws, user, person="Misho", note="The cake is at 8 PM now", by_whom="hiro"))
+    assert _wake(ws, store.look_purpose(user)) == _local(tomorrow + timedelta(days=1), "08:00")
+
+
 def test_a_check_in_about_hiros_own_idea_never_calls_it_a_reminder(ws: Path) -> None:
     tomorrow = (_today() + timedelta(days=1)).isoformat()
     r = _add(ws, "Results", date=tomorrow, asked_by="hiro")

@@ -523,6 +523,7 @@ class ReminderKeeper:
             # Every outcome gives its next look in the item; one written inside the reminder still counts
             moment = item.next_look or item.reminder.next_look
             fields = item.reminder.model_copy(update={"next_look": _ahead(moment, now, fallback=None)})
+            fields = store.with_next_look(path, fields, now)
             kept = store.apply_look(path, seen, "changed", fields=fields, why=item.why)
         elif item.outcome == "changed":
             log.warning("⚠️ Reminders: the reminder agent rewrote a reminder with nothing in it — read again at the next "
