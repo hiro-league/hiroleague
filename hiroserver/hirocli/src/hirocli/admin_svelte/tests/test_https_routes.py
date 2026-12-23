@@ -118,6 +118,18 @@ def test_a_phone_nobody_signed_in_on_gets_the_file_while_https_is_on(client: Tes
     assert client.get("/api/set-up-device-else").status_code == 401  # the opening is these two addresses, no more
 
 
+def test_only_the_device_check_can_be_read_from_a_page_at_http(client: TestClient, names: FakeNames) -> None:
+    names.on = True
+    at_http = {"Origin": "http://hiro.local"}
+    answer = client.get("/api/set-up-device", headers=at_http)
+    assert answer.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-credentials" not in answer.headers  # never with somebody's sign-in
+    _sign_in(client, "michel")
+    for path in ("/api/https", "/api/set-up-device/certificate"):
+        other = client.get(path, headers=at_http)
+        assert other.status_code == 200 and "access-control-allow-origin" not in other.headers, path
+
+
 def test_a_file_that_cant_be_read_or_a_core_still_starting_says_so(client: TestClient, names: FakeNames,
                                                                    monkeypatch) -> None:
     async def broken() -> bytes:
