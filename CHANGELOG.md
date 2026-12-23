@@ -2,6 +2,14 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.41 · build 43 - Wed, Dec 23, 2026, 3:54 PM
+
+### Core
+
+#### Fixed
+
+- WhatsApp connects again: WhatsApp had started refusing the version Hiro announced, and the channel showed "Connection error (client_outdated)".
+
 ## Hiro League 0.3.40 · build 42 - Wed, Dec 23, 2026, 12:22 AM
 
 ### Core
