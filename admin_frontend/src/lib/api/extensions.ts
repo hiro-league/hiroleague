@@ -46,6 +46,9 @@ export type ExtensionRow = {
   account: string;
   /** A channel's program as the core keeps it going (restarting, or stopped when it gave up); null while not run. */
   part?: PartHealth | null;
+  /** A channel whose connection to its service is down: since when, and why in words; null while it is up. */
+  down_since?: string | null;
+  down_why?: string;
   /** Permissions phase 8: an app never answered (it gets nothing it asks for). */
   pending: boolean;
   /** An app with something that waits for the owner's yes, and how many items. */

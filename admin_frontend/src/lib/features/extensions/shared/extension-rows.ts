@@ -27,12 +27,13 @@ export function countKinds(rows: ExtensionRow[]): Record<ExtensionKind, number> 
 export type StatusLine = { tone: 'ok' | 'off' | 'warn' | 'error'; text: string };
 
 /** What the Status column says: off, its program restarting or stopped (the core keeps a channel's program going),
- * not connected, connected but its account not linked, or connected. */
+ * not connected, its connection to its service down (why), connected but its account not linked, or connected. */
 export function statusOf(row: ExtensionRow): StatusLine {
   if (row.enabled === false) return { tone: 'off', text: 'Off' };
   const part = partLine(row.part);
   if (part) return part;
   if (!row.connected) return { tone: 'warn', text: 'Not connected' };
+  if (row.down_since) return { tone: 'error', text: `Down: ${row.down_why || 'not connected to its service'}` };
   if (row.linked === false) return { tone: 'warn', text: 'Connected, not linked' };
   return { tone: 'ok', text: 'Connected' };
 }
@@ -48,8 +49,9 @@ export function partLine(part: PartHealth | null | undefined): StatusLine | null
   return null;
 }
 
-/** The time under the status: since it connected, or when it was last seen. */
+/** The time under the status: since its connection went down, since it connected, or when it was last seen. */
 export function statusTime(row: ExtensionRow): { words: string; at: string } | null {
+  if (row.connected && row.down_since) return { words: 'since', at: row.down_since };
   if (row.connected && row.connected_at) return { words: 'since', at: row.connected_at };
   if (row.last_seen) return { words: 'last seen', at: row.last_seen };
   return null;

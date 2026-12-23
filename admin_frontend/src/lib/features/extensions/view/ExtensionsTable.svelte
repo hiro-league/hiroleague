@@ -84,9 +84,9 @@
                 {/if}
               </span>
               <span class="grid min-w-0 gap-0.5">
-                <span class="flex items-center gap-2 text-sm">
+                <span class="flex min-w-0 items-center gap-2 text-sm">
                   <StatusDot tone={status.tone} />
-                  {status.text}
+                  <span class="truncate" title={status.text}>{status.text}</span>
                 </span>
                 {#if installed}
                   <span class="truncate text-xs text-muted-foreground">Installed by the core, port {installed.port}</span>
