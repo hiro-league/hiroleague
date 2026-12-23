@@ -425,6 +425,18 @@ def test_a_packaged_app_simones_core_hasnt_installed_is_left_out_of_the_deploy(t
     assert tr.make_plan([f]).deploys == []
 
 
+def test_an_app_with_no_place_on_simone_yet_goes_to_github_only(tmp_path, monkeypatch):
+    app_repo(tmp_path, monkeypatch)
+    repo = tmp_path / "env0" / "homehiro"
+    hw.git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "third")
+    f = tr.read_facts("homehiro", {})  # no `server` remote: Simone was asked nothing about it
+    plan = tr.make_plan([f])
+    assert f.uninstalled and not f.live_lacks
+    assert plan.deploys == [] and plan.push == ["homehiro"] and not plan.stops
+    # Set up there, with nothing pushed yet: its first deploy goes
+    assert tr.make_plan([tr.read_facts("homehiro", {"homehiro": "none"})]).then == ["homehiro"]
+
+
 # ------------------------------------------------------------------------------------------- the releases
 
 

@@ -155,8 +155,9 @@ class Facts:
     last_failed: bool = False                   # it runs dev/main, but its last deploy failed: deployed again
     rebuild: bool = False                       # an app whose rebuild was asked (--rebuild): deployed again even
                                                 # when it runs its latest, its image built with Simone's kits
-    uninstalled: bool = False                   # a packaged app Simone's core hasn't installed: its first install is
-                                                # by hand (it moves its data in), never a deploy
+    uninstalled: bool = False                   # an app that isn't on Simone yet: a packaged one its core hasn't
+                                                # installed, or one with no `server` remote. Its first setup is by
+                                                # hand, never a deploy
     error: str = ""                             # couldn't be read
     tag: str = ""                               # the release tag head carries, pushed with it
     core: str = ""                              # a packaged app: the core's commit its package is built with, the
@@ -489,6 +490,11 @@ def read_facts(repo: str, server: dict[str, str], failed: bool = False) -> Facts
         f.github_lacks = lacks(d, f.github, head)
     if repo not in DEPLOY:
         return f
+    if DEPLOY[repo] == APP and repo not in server:
+        # No `server` remote (read_server asked nothing of it): the app is being built and has no place on Simone
+        # yet. Without this, every deploy tried to push it there and failed
+        f.uninstalled = True
+        return f
     bare = server.get(repo, "none").strip()
     f.server = None if bare == "none" else bare
     kind = DEPLOY[repo]
@@ -792,7 +798,9 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
             out("    ...")
         if f.uninstalled:
             out("  ! Simone's core hasn't installed it: its first install is by hand (it moves its data in), "
-                "then deploys upgrade it")
+                "then deploys upgrade it" if DEPLOY[f.repo] == PACKAGE else
+                "  ! not on Simone yet (no `server` remote): its first setup is by hand (hiro-docs "
+                "standards/new-extension.md, §4), then deploys put it live")
         if not (f.github_lacks or f.live_lacks or f.live_unknown or f.last_failed or f.rebuild
                 or plan.stops.get(f.repo)):
             out("  up to date")

@@ -20,6 +20,7 @@ def test_every_live_name_passes() -> None:
     # refused one would lock that app out at its next pairing
     for name in ("home", "net", "train", "study", "code", "eval", "whatsapp", "devices"):
         assert key_refusal(name) is None, name
+    assert key_refusal("design") is None  # DesignHiro, not live yet
 
 
 @pytest.mark.parametrize(

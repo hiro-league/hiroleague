@@ -59,7 +59,7 @@ HTTPS_KIT = (0, 3, 38)
 
 # The apps' order wherever they are listed (the app switcher in the admin and in every app, the Apps card), by their
 # names in the core; the core itself comes before them. An app not named here comes after these, by its title.
-APP_ORDER = ("code", "home", "net", "study", "train", "eval")
+APP_ORDER = ("code", "home", "net", "study", "train", "eval", "design")
 
 
 # ---------------------------------------------------------------------------
