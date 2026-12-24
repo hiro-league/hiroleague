@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from langchain_core.tools import StructuredTool
 
 from hiro_memory.settings import RetrievalAgentLimits
-from hiro_memory.replies import normalize_reply_content
+from hiro_memory.replies import answered_by, normalize_reply_content
 from hiro_memory.conversation.agent.accumulator import AccumulatedItem, Accumulator
 from hiro_memory.conversation.agent.agent_trace import compact_recall_item
 from hiro_memory.conversation.agent.picks import UnreadablePicks, read_picks
@@ -388,6 +388,7 @@ async def run_retrieval(
     # of ALL search turns — so a turns=1 recall could never search and always read as an abstain.
     max_search_turns = limits.max_agent_turns
     search_model = model.bind_tools([lc_tool])
+    ran_on = model_id  # the model that answered last: the recall's row names and prices it
     last_stop: AIMessage | None = None  # exit A: the no-tool stop turn whose content is the answer
 
     for turn in range(1, max_search_turns + 1):
@@ -397,6 +398,7 @@ async def run_retrieval(
         turn_dur_ms = int((time.perf_counter() - t_turn) * 1000)
         # Fold this search turn's tokens in before any coercion (usage rides on the raw reply).
         _accumulate_message_usage(usage_totals, response)
+        ran_on = answered_by(response, model_id)  # a backup's, when one answered
         turn_usage = _message_usage(response)
         if not isinstance(response, AIMessage):
             response = AIMessage(content=normalize_reply_content(response))
@@ -422,6 +424,7 @@ async def run_retrieval(
                 # Real wall-clock of THIS turn's own LLM decision call (the builder widens a search
                 # turn's displayed elapsed to also cover the searches it launched — see the builder).
                 "dur_ms": turn_dur_ms,
+                "model_id": ran_on,
                 # A stop turn's content IS the answer (exit A) — stamp a preview so the
                 # ``memory_recall/turn`` sub-row shows the real answer, not just "stopped".
                 "content_preview": normalize_reply_content(response.content)[:160]
@@ -503,6 +506,7 @@ async def run_retrieval(
         final_failed = final_raw is None
         ans_dur_ms = int((time.perf_counter() - t_ans) * 1000)
         _accumulate_message_usage(usage_totals, final_raw)
+        ran_on = answered_by(final_raw, ran_on)
         # Exit-B compose call = its own priced sub-node (memory/recall_answer) under per_step_usage.
         transcript.append(
             {
@@ -513,6 +517,7 @@ async def run_retrieval(
                 "answer_len_chars": len(answer_text),
                 "answer_preview": answer_text[:160],
                 "dur_ms": ans_dur_ms,
+                "model_id": ran_on,
                 **_message_usage(final_raw),
             }
         )
@@ -531,7 +536,7 @@ async def run_retrieval(
     # top recall row always reflects the recall's LLM cost. Under per_step_usage the per-turn/answer
     # sub-rows ALSO show their slice, but they're flushed ``no_fold`` (display-only) so the same
     # tokens aren't double-counted into the run total.
-    _write_recall_usage(model_id=model_id, totals=usage_totals)
+    _write_recall_usage(model_id=ran_on, totals=usage_totals)
     log.info(
         "✅ retrieval — agent · %d/%d turns · searches=%d · answer_chars=%d",
         cumulative_agent_turns,

@@ -102,6 +102,12 @@ class UsageMeter:
             self._seen[key] = _Seen(time.monotonic(), day, hour, usage)
         return usage
 
+    def held(self, profile_kind: str, profile_id: str, now: datetime) -> ProfileUsage | None:
+        """What is in memory of the profile's usage today, with no read; None when nothing is."""
+        with self._lock:
+            held = self._seen.get((profile_kind, profile_id))
+            return held.usage if held is not None and held.day == hour_key(local_day_start(now)) else None
+
     def add(self, profile_kind: str, call: UsageCall) -> None:
         """A call the gate counts, added to what its profile spent (read again later from ``ai_calls``)."""
         if not call.profile_id or call.result == "failed" or profile_kind not in PROFILE_KINDS:

@@ -69,7 +69,8 @@ class Kind:
     for WhatsApp to be back (else it ends not sent); ``cards`` whether the first link in its words arrives as a card
     (what Hiro says himself); ``feels`` whether its wording names a feeling beside the words
     while the character's feelings are on (Hiro Row 1 - Body), and ``plain_ending`` the sentence that closes its
-    wording when the character answers in plain words."""
+    wording when the character answers in plain words; ``whatsapp_mark`` what its WhatsApp copy starts with, where no
+    page can show who a message is from."""
 
     name: str
     label: str
@@ -84,6 +85,7 @@ class Kind:
     feels: bool = False
     plain_ending: str = ""
     cards: bool = False
+    whatsapp_mark: str = ""
 
 
 REPLY = Kind("reply", "", BY_TURN, in_history=True, ways=(WRITTEN_ON,), cards=True)
@@ -98,7 +100,8 @@ CHECK_IN = Kind("check_in", "a check-in", BY_HIRO, in_history=True, ways=(APP, W
 # Mind B: it arrives written, with its stamp
 STARTED = Kind("started", "I started this", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
                whatsapp_to=TO_CHOSEN, waits=True, cards=True)
-PART_STATE = Kind("part_state", "a part's state", BY_HOUSE, in_history=False, ways=(APP, WHATSAPP))
+PART_STATE = Kind("part_state", "a part's state", BY_HOUSE, in_history=False, ways=(APP, WHATSAPP),
+                  whatsapp_mark="System message: ")
 APP_MESSAGE = Kind("app_message", "sent for {by}", "", in_history=True, ways=(WHATSAPP,), write_as=_APP_WRITE_AS,
                    use=USE_NOTIFY)
 VOICE_TRY = Kind("voice_try", "the owner's voice try", BY_OWNER, in_history=False, ways=(WHATSAPP,))

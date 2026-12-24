@@ -9,6 +9,7 @@ turns one of these red is a regression, not a refactor.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -268,6 +269,37 @@ async def test_knowledge_toggle_off_skips_branch(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# An empty answer is asked again in the same turn (the live reply speed's fix list, 15)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", ["", '{"reply": "", "feeling": "happy", "strength": 0.5}'])
+async def test_an_empty_answer_is_asked_again_and_the_person_gets_the_reply(tmp_path: Path, empty: str) -> None:
+    from hirocli.runtime.agent_graph.events import GRAPH_ERROR, GRAPH_LLM_TRYING_AGAIN
+
+    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text(empty), ai_text("Here I am.")], memory=FakeMemory())
+    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="hi"), feelings=True))
+    assert result.final["reply_text"] == "Here I am."
+    names = result.event_names()
+    assert GRAPH_ERROR not in names and names.count(GRAPH_LLM_USAGE) == 2  # both answers were paid for
+    assert names.count(GRAPH_LLM_TRYING_AGAIN) == 1
+    assert sink.nodes().count("empty_answer") == 1
+    assert [m.content for m in result.final["messages"] if m.type == "ai"] == ["Here I am."]  # none kept in the history
+
+
+@pytest.mark.asyncio
+async def test_only_when_every_answer_is_empty_does_the_turn_say_it_couldnt(tmp_path: Path) -> None:
+    from hirocli.runtime.agent_graph.events import GRAPH_ERROR
+
+    form = '{"reply": "", "feeling": "happy", "strength": 0.5}'
+    compiled, _sink, _ = _build_chat(tmp_path, responses=[ai_text(form)], memory=FakeMemory())
+    result = await run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="hi"), feelings=True))
+    # The subscriber turns this into the fixed words; the empty form never reaches the person as text
+    assert result.event_payload(GRAPH_ERROR)["error"] == "empty_reply" and not result.final.get("reply_text")
+
+
+# ---------------------------------------------------------------------------
 # The reaction (Hiro Row 1 - Body, phase 10): a branch of the same turn, beside the reply
 # ---------------------------------------------------------------------------
 
@@ -296,6 +328,46 @@ async def test_the_reaction_is_picked_beside_the_turn_and_handed_on(tmp_path: Pa
     assert handed["not_shown"] == {"action": {"why": "off"}}
     assert result.final["reply_text"] == "I'm so sorry."  # the reply goes as it does without one
     assert sink.decisions()["react"][0] == "reacted"
+
+
+@pytest.mark.asyncio
+async def test_the_recall_and_the_reply_never_wait_for_the_reaction(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    # The recall starts one step after the reaction's: awaited in its step, the pick held it back. Here the pick ends
+    # only once the whole reply is made, which hung the turn on the old code
+    from hirocli.runtime.agent_graph.after_turn import after_turn, hand_on
+    from hirocli.runtime.agent_graph.events import GRAPH_REACTION_COMPLETED
+    from hirocli.services.feelings import picker
+
+    replied = asyncio.Event()
+
+    async def pick_reaction(*_: Any, **__: Any) -> picker.Picked:
+        await replied.wait()
+        return picker.Picked({"feeling": "heartbroken", "strength": 1.0, "by": "model"})
+
+    monkeypatch.setattr(picker, "pick_reaction", pick_reaction)
+    compiled, sink, _ = _build_chat(tmp_path, responses=[ai_text("I'm so sorry.")], memory=FakeMemory())
+    pending: list[asyncio.Task[Any]] = []
+    handed: list[tuple[str, dict[str, Any]]] = []
+
+    async def on(event: str, payload: dict[str, Any]) -> None:
+        handed.append((event, payload))
+
+    tokens = after_turn.set(pending), hand_on.set(on)
+    try:
+        result = await asyncio.wait_for(
+            run_graph(compiled, _state(tmp_path, make_inbound_envelope(text="My cat died."), reacts=True)), 20)
+    finally:
+        after_turn.reset(tokens[0])
+        hand_on.reset(tokens[1])
+    assert result.final["reply_text"] == "I'm so sorry." and "memory_recall" in sink.nodes()
+    assert handed == [] and "react" not in sink.nodes()
+
+    replied.set()
+    await asyncio.gather(*pending)
+    [(event, payload)] = handed
+    assert event == GRAPH_REACTION_COMPLETED and payload["reaction"]["feeling"] == "heartbroken"
+    assert sink.decisions()["react"][0] == "reacted"  # its row is written once it is picked
 
 
 @pytest.mark.asyncio

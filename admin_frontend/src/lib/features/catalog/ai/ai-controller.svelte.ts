@@ -100,7 +100,7 @@ function blankProfile(id: string): AiProfile {
     maxTokens: null,
     context: null,
     instructions: '',
-    budget: { costPerDay: DAILY_LIMIT_DEFAULT, perHour: null, atOnce: 1 },
+    budget: { costPerDay: DAILY_LIMIT_DEFAULT, perHour: null, atOnce: 1, warnNearLimit: false },
     fallbackId: null,
     usage: { todayAsks: 0, todayCost: 0, thisHour: 0 },
     preset: null,

@@ -7,6 +7,10 @@ owner has a WhatsApp number, to WhatsApp (whose copy waits for quiet hours to en
 marked as started by Hiro, so it never uses up the owner's limits. When WhatsApp is the part that is down, the chat
 has the notice. It never waits as a row: a notice that couldn't be sent is in the logs and on the Events page.
 
+An AI profile close to its daily limit (``services/ai_ask/limit_warning.py``) is told the same way, once a day: what is
+used, and what happens at the limit. Its WhatsApp copy isn't sent when quiet hours end after midnight, since the limit
+starts again then. No AI writes any of these, so none uses the limit it tells of.
+
 A channel's connection to its service (``channel_links.py``) is told the same way, once it has been down long enough:
 that it is down, with why and what helps, and that Hiro is back, with from when until when he was off it. A return
 the missed-messages notice already told the owner of isn't said twice.
@@ -29,6 +33,7 @@ from hiro_commons.timestamps import human_datetime, utc_iso, utc_now
 
 from ..domain.data_store import data_db_path
 from ..domain.said import MISSED_NOTICE
+from ..services.ai_ask.limit_warning import warning_for
 from . import stories
 from .delivery import ABOUT, CONNECTION, PART, TEXT, TURN, USER, WHY
 from .event_hub import PART_STATE
@@ -36,6 +41,7 @@ from .part_health import CAME_BACK, WENT_DOWN
 from .scheduler import NEVER, SKIP
 
 if TYPE_CHECKING:
+    from ..domain.events import DomainEvent
     from ..domain.wake_ups import Job
     from .event_hub import EventHub
     from .scheduler import Registration
@@ -48,6 +54,8 @@ BACK_WAIT_S = 20.0
 
 # A notice's turn when a job of a part has no tries left
 GAVE_UP = "gave up"
+# A notice's turn when an AI profile is close to its daily limit
+LIMIT_CLOSE = "limit close"
 
 # How the owner reads each part's name, and what waits while it is down
 # The core itself, as a notice names it when it was ended for a stuck main loop (Ground B, phase 12)
@@ -206,6 +214,34 @@ class PartNotices:
             outcome = await self._hub.receive(event)
             log.info(f"Parts: the owner told — {title}: {outcome.what}", part=CORE, in_a_row=in_a_row,
                      outcome=outcome.what)
+            return outcome.what
+
+    async def limit_close(self, event: DomainEvent) -> None:
+        """An AI profile came close to its daily limit (the bus)."""
+        if event.workspace_path == self._path:
+            await self.send_limit(str(event.payload["profile_id"]))
+
+    async def send_limit(self, profile_id: str) -> str:
+        """Tell the owner once that a profile is close to its daily limit; answers what became of it."""
+        warning = await asyncio.to_thread(warning_for, self._path, profile_id)
+        if warning is None:  # the limit was raised, or the warning switched off, since the call that found it
+            return "no longer close"
+        part = f"limit:{profile_id}"
+        with stories.started(stories.PART_STATE, "parts.notice", title=warning.title, area="PARTS", own=True, part=part,
+                             turn=LIMIT_CLOSE):
+            owner = await asyncio.to_thread(_owner, self._path)
+            if owner is None:
+                log.warning(f"⚠️ Parts: {warning.title} — nobody told, the family list has no owner yet", part=part)
+                return "no owner"
+            person_id, user_id = owner
+            event = PART_STATE.event(
+                for_person=person_id, sending_id=f"limit:{warning.key}", loses_value_at=warning.day_ends,
+                carries={USER: user_id, TEXT: f"{warning.title}: {warning.spending}. {warning.then}",
+                         ABOUT: warning.label, WHY: "An AI limit is close", PART: part, TURN: LIMIT_CLOSE},
+            )
+            outcome = await self._hub.receive(event)
+            log.info(f"Parts: the owner told — {warning.title}: {outcome.what}", part=part, outcome=outcome.what,
+                     spent_today=round(warning.spent, 4), limit=warning.limit, goes_on_with=warning.goes_on_with)
             return outcome.what
 
     async def job_gave_up(self, registration: Registration, job: Job, error: str) -> None:

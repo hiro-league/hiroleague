@@ -25,7 +25,7 @@ from langgraph.types import StreamWriter
 
 from hiro_memory.ledger import graph_logged, observe
 from hiro_memory.ledger.node_group import LedgerNodeGroup, LedgerSinkHolder
-from hiro_memory.replies import llm_usage_payload, normalize_reply_content
+from hiro_memory.replies import answered_by, llm_usage_payload, normalize_reply_content
 
 from .config import KnowledgeGraphConfig
 from .prompts import fallback_answer, system_prompt
@@ -129,6 +129,7 @@ class KnowledgeAnswerNodes(LedgerNodeGroup):
                 fail={"code": "model_call_failed", "message": str(exc)},
             )
             return {"answer": answer, "model_id": model_id, "usage": {}}
+        model_id = answered_by(response, model_id)  # a backup's, when one answered
         usage_payload = llm_usage_payload(
             response,
             inbound_id=str(state.get("inbound_id") or "knowledge.answer"),

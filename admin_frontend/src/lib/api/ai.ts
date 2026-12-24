@@ -24,7 +24,7 @@ export type AiProfileRow = {
   max_tokens: number | null;
   num_ctx: number | null;
   instructions: string;
-  budget: { max_cost_day: number | null; max_per_hour: number | null; at_once: number };
+  budget: { max_cost_day: number | null; max_per_hour: number | null; at_once: number; warn_near_limit: boolean };
   budget_hint: string;
   today: { asks: number; cost: number; this_hour: number };
   fallback: string | null;

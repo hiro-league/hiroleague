@@ -643,6 +643,8 @@ async def _main(
         _after_stuck_end(ctx, part_notices)
     ctx.part_health.on_turn(part_notices.tell)
     ctx.channel_links.on_turn(part_notices.tell_link)
+    # An AI profile close to its daily limit (Hiro's chat): the owner is told before the limit is used
+    get_domain_event_bus().subscribe(DomainEventType.AI_LIMIT_CLOSE, part_notices.limit_close)
     scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED, running_work=ctx.running_work)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
     scheduler.on_gave_up(part_notices.job_gave_up)

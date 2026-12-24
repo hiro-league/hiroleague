@@ -29,6 +29,7 @@ from hiro_commons.timestamps import human_datetime, utc_now
 from hirocli.domain import reply_delivery, wake_ups
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
+from hirocli.domain.events import DomainEvent, DomainEventType
 from hirocli.domain.preferences.models_limits import LimitsPreferences
 from hirocli.runtime import speak as speak_module
 from hirocli.runtime.extension_manager import ChannelCallError
@@ -38,6 +39,7 @@ from hirocli.runtime.event_hub import DELIVERY, SENT, EventHub
 from hirocli.runtime.part_notices import PartNotices, notice_title
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.scheduler import JobRun
+from hirocli.services.ai_ask.limit_warning import LimitWarning
 from hirocli.runtime.tests.send_lines import Channels, with_send_lines
 
 pytestmark = pytest.mark.asyncio
@@ -111,7 +113,7 @@ async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
                                         "why": "A part's state", "code": "devices"}
     assert "started" not in channels.handed[0]["routing"]["metadata"]["said"]  # the app's copy
     # To the owner's WhatsApp although they chose no reminders there: a part down must reach them
-    assert channels.calls == [{"to": "201000000000", "text": kept["body"]}]
+    assert channels.calls == [{"to": "201000000000", "text": f"System message: {kept['body']}"}]
     named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.part_state"]
     assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "The devices channel is down, trying every 60 s"
 
@@ -172,7 +174,7 @@ async def test_the_waiting_copy_goes_when_quiet_hours_end(ws: Path, monkeypatch:
     monkeypatch.setattr(outbound_pipeline, "utc_now", lambda: soon + timedelta(seconds=1))
     monkeypatch.setattr(reply_delivery, "utc_now", lambda: soon + timedelta(seconds=1))
     await outbox.Outbox(ws, ctx.send_lines).run_job(JobRun(ws, job))
-    assert len(channels.calls) == 1 and channels.calls[0]["text"].startswith("The phones' gateway keeps stopping")
+    assert len(channels.calls) == 1 and channels.calls[0]["text"].startswith("System message: The phones' gateway keeps stopping")
 
 
 async def test_with_no_owner_nobody_is_told_and_it_says_so(
@@ -207,7 +209,7 @@ async def test_a_connection_down_and_back_is_told_with_its_times(ws: Path, monke
     down, back = [k["body"] for k in _kept(ws)]
     assert down == f"WhatsApp has been down since {human_datetime(since)}. Update Hiro."
     assert back == f"I'm back. I was off WhatsApp from {human_datetime(since)} until {human_datetime(until)}."
-    assert channels.calls[-1]["text"] == back
+    assert channels.calls[-1]["text"] == f"System message: {back}"
 
 
 async def test_a_return_the_missed_messages_notice_said_is_not_said_again(
@@ -224,3 +226,49 @@ async def test_a_return_the_missed_messages_notice_said_is_not_said_again(
 
     assert await notices.send_link("whatsapp", "back", until - timedelta(days=1), until, "") == "said already"
     assert len(channels.calls) == sent
+
+
+# --- An AI profile close to its daily limit (the live reply speed's fix list, 7) ---
+
+
+def _close(monkeypatch: pytest.MonkeyPatch, day_ends_in: timedelta = timedelta(hours=8)) -> None:
+    warning = LimitWarning("hiro-chat", "Hiro's chat", 4.1, 5.0, False, "Neon", "hiro-chat:2026-12-24:5",
+                           utc_now() + day_ends_in)
+    monkeypatch.setattr(part_notices, "warning_for", lambda _path, profile_id: warning)
+
+
+async def test_a_limit_that_is_close_reaches_the_owners_chat_and_whatsapp_once(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    _owner(ws)
+    notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
+    _close(monkeypatch)
+    said = DomainEvent(DomainEventType.AI_LIMIT_CLOSE, ws, {"profile_id": "hiro-chat"})
+    await notices.limit_close(said)
+    await notices.limit_close(said)  # after a restart: the notice's id keeps it from going twice
+
+    words = ("Hiro's chat is close to its daily limit: $4.10 of $5 used today. Once it is used, it goes on with Neon "
+             "until midnight.")
+    [kept] = _kept(ws)
+    assert kept["body"] == words and [c["text"] for c in channels.calls] == [f"System message: {words}"]
+    assert kept["metadata"]["said"]["by"] == "house"  # the page marks it as the system's; no limit of Hiro's counts it
+    titles = {getattr(r, ATTRIBUTES).get("story.title") for r in caplog.records if hasattr(r, ATTRIBUTES)}
+    assert "Hiro's chat is close to its daily limit" in titles
+
+
+async def test_a_limit_that_starts_again_before_quiet_hours_end_sends_no_whatsapp_copy(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _owner(ws)
+    notices, channels, _ctx = _setup(ws, _quiet_now(), monkeypatch)
+    _close(monkeypatch, day_ends_in=timedelta(minutes=30))  # quiet hours end in an hour
+    assert await notices.send_limit("hiro-chat") == SENT
+    [kept] = _kept(ws)
+    assert "whatsapp" not in kept["metadata"]["places"] and channels.calls == []
+
+
+async def test_a_limit_raised_meanwhile_says_nothing(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _owner(ws)
+    notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
+    monkeypatch.setattr(part_notices, "warning_for", lambda _path, _profile_id: None)
+    assert await notices.send_limit("hiro-chat") == "no longer close"
+    assert _kept(ws) == [] and channels.calls == []

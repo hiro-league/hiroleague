@@ -7,6 +7,16 @@ from typing import Any
 
 from langchain_core.messages import AIMessage
 
+# Where the owner writes, on a reply (``response_metadata``), the model that gave it when it isn't the one asked first
+# (the core's fallbacks, ``services/ai_ask/backups.py``): the run's ledger then names and prices the right one.
+ANSWERED_BY = "hiro_answered_by"
+
+
+def answered_by(reply: Any, asked: str) -> str:
+    """The id of the model that gave ``reply``; ``asked``, the one it was asked of, when the reply names none."""
+    metadata = getattr(reply, "response_metadata", None)
+    return str(metadata.get(ANSWERED_BY) or asked) if isinstance(metadata, dict) else asked
+
 
 def normalize_reply_content(content: Any) -> str:
     """Convert LangChain/provider message content into Hiro's plain-text body."""

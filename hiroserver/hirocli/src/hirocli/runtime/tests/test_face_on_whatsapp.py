@@ -125,6 +125,18 @@ async def test_a_face_that_fails_to_draw_is_a_warning(
     assert any(r.levelno == logging.WARNING and "wasn't drawn" in r.getMessage() for r in caplog.records)
 
 
+def test_a_face_that_waits_and_never_comes_is_let_go() -> None:
+    faces = _faces(_WhatsApp())
+    for n in range(face_on_whatsapp._AWAITED_MOST + 5):  # noqa: SLF001
+        faces.awaits(f"m-{n}")
+    assert len(faces._awaited) == face_on_whatsapp._AWAITED_MOST  # noqa: SLF001
+    faces.picked("m-0", {"feeling": "happy", "strength": 1.0})  # let go: nothing is said of it
+    faces.awaits("none")
+    faces.after_sent("2010", {}, "none")
+    faces.picked("none", None)  # no feeling: no face, and it waits no longer
+    assert "none" not in faces._awaited and not faces._jobs  # noqa: SLF001
+
+
 @pytest.mark.asyncio
 async def test_the_owners_level_decides_which_faces_go(monkeypatch: pytest.MonkeyPatch) -> None:
     async def picture(*_: Any, **__: Any) -> bytes:

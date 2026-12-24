@@ -469,6 +469,14 @@ class PickerAgent(FakeAgent):
         return SimpleNamespace(emotions_enabled=self.feelings, name="Hiro")
 
 
+async def _felt(ctx: Any, saying: Saying, emit: Any = None) -> Any:
+    """``speak``, and then the feeling the decision model picks for it, which comes once the message has gone."""
+    spoken = await speak(ctx, saying, emit)
+    if spoken.feeling is not None:
+        await spoken.feeling
+    return spoken
+
+
 def _picker_ctx(workspace: Path, monkeypatch: pytest.MonkeyPatch, *, way: str = "model",
                 feelings: bool = True, **switches: Any) -> tuple[SimpleNamespace, list[dict[str, Any]]]:
     from hirocli.services.feelings import picker
@@ -494,7 +502,7 @@ def test_with_the_decision_model_a_reply_the_character_wrote_gets_the_feeling_it
     first = _message("I passed!", conversation_id, "m-1")
     asyncio.run(persist_inbound(workspace, first))
     ctx, asked = _picker_ctx(workspace, monkeypatch)
-    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1",
+    spoken = asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1",
                                            conversation_id=conversation_id, answers=first, by_character=True,
                                            answers_text="I passed!"), emit=_no_frames))
     assert spoken.expression == PICKED
@@ -509,16 +517,16 @@ def test_a_message_hiro_starts_is_picked_alone_and_words_it_didnt_write_are_not_
     first = _message("hi", conversation_id, "m-1")
     asyncio.run(persist_inbound(workspace, first))
     ctx, asked = _picker_ctx(workspace, monkeypatch)
-    asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
+    asyncio.run(_felt(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
                                   by_character=True), emit=_no_frames))
     # Who is who goes with it (phase 10); the picker reads no conversation for a message Hiro starts
     assert [{k: v for k, v in a.items() if k != "context"} for a in asked] == [
         {"words": "How was the match?", "answers": "", "person": "Joe", "hiro": "Hiro", "feeling": True, "strip": True,
          "action": True}]
     # A reply the model didn't write (a time limit's words) and an app's message carry none
-    asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="reply-2",
+    asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="reply-2",
                                   conversation_id=conversation_id, answers=first), emit=_no_frames))
-    asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
+    asyncio.run(_felt(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
                                   instruction="Feed the cat")))
     assert len(asked) == 1
 
@@ -528,7 +536,7 @@ def test_nothing_is_picked_when_the_mind_names_feelings_or_the_characters_are_of
         workspace: Path, monkeypatch: pytest.MonkeyPatch, way: str, feelings: bool) -> None:
     person_id, conversation_id = _child(workspace)
     ctx, asked = _picker_ctx(workspace, monkeypatch, way=way, feelings=feelings)
-    asyncio.run(speak(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
+    asyncio.run(_felt(ctx, Saying(kind=STARTED.name, for_person=person_id, words="How was the match?",
                                   by_character=True), emit=_no_frames))
     assert asked == []
     kept = _rows(workspace, conversation_id)[0]["metadata"]
@@ -601,7 +609,7 @@ def _picked_reply(workspace: Path, ctx: SimpleNamespace, conversation_id: int, n
         with opened(str(data_db_path(workspace))) as conn:
             conn.execute("UPDATE messages SET metadata = json_set(COALESCE(metadata, '{}'), ?, json(?)) "
                          "WHERE external_id = ?", (f"$.{REACTION_KEY}", json.dumps(reaction), f"p-{n}"))
-    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words=f"answer {n}", sending_id=f"picked-{n}",
+    spoken = asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words=f"answer {n}", sending_id=f"picked-{n}",
                                            conversation_id=conversation_id, answers=asked, by_character=True,
                                            answers_text=f"message {n}"), emit=_no_frames))
     return spoken.expression or {}
@@ -712,10 +720,71 @@ def test_what_the_picker_says_is_kept_as_it_is_and_never_travels(workspace: Path
     async def keep_frame(frame: Any) -> None:
         frames.append(frame)
 
-    spoken = asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="Hello.", sending_id="r-1", by_character=True,
+    spoken = asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words="Hello.", sending_id="r-1", by_character=True,
                                            conversation_id=conversation_id, answers=first), emit=keep_frame))
     assert spoken.expression is None and _why(workspace, conversation_id) == unsure
     assert len(frames) == 1 and NOT_SHOWN_KEY not in frames[0].model_dump_json()
+
+
+def test_the_reply_goes_out_before_its_feeling_is_picked(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.services.feelings import picker
+
+    _person_id, conversation_id = _child(workspace)
+    first = _message("I passed!", conversation_id, "m-1")
+    asyncio.run(persist_inbound(workspace, first))
+    ctx, _asked = _picker_ctx(workspace, monkeypatch)
+    frames: list[UnifiedMessage] = []
+
+    async def keep_frame(frame: UnifiedMessage) -> None:
+        frames.append(frame)
+
+    async def go() -> None:
+        may_pick = asyncio.Event()
+
+        async def pick_feeling(*_: Any, context: Any, **__: Any) -> picker.Picked:
+            await may_pick.wait()
+            assert "Well done!" not in [words for _mine, words in context.turns]  # its own row isn't its context
+            return picker.Picked(dict(PICKED))
+
+        monkeypatch.setattr(picker, "pick_feeling", pick_feeling)
+        spoken = await speak(ctx, Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1", answers=first,
+                                         conversation_id=conversation_id, by_character=True,
+                                         answers_text="I passed!"), emit=keep_frame)
+        # Sent and kept while the model still thinks; on the old code this waited for the pick
+        assert [f.routing.id for f in frames] == ["reply-1"] and spoken.kept and spoken.feeling is not None
+        reply = [r for r in await asyncio.to_thread(_rows, workspace, conversation_id) if r["sender_type"] == "agent"][0]
+        assert EXPRESSION_KEY not in reply["metadata"] and NOT_SHOWN_KEY not in reply["metadata"]
+        may_pick.set()
+        await spoken.feeling
+
+    asyncio.run(go())
+    reply = [r for r in _rows(workspace, conversation_id) if r["sender_type"] == "agent"][0]
+    assert reply["metadata"][EXPRESSION_KEY] == PICKED and reply["metadata"]["in_reply_to"] == "m-1"
+
+
+@pytest.mark.parametrize("sent_first", [True, False])
+def test_on_whatsapp_the_face_waits_for_the_message_and_its_feeling(workspace: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                    sent_first: bool) -> None:
+    _person_id, conversation_id = _child(workspace)
+    first = _message("I passed!", conversation_id, "m-1")
+    first.routing.channel = "whatsapp"
+    asyncio.run(persist_inbound(workspace, first))
+    ctx, _asked = _picker_ctx(workspace, monkeypatch)
+    ctx.preferences.current.feelings.whatsapp_face_strength = 0.5
+    face = ctx.send_lines._face  # noqa: SLF001 — what the send line tells once WhatsApp took the message
+    faces: list[tuple[str, Any]] = []
+    monkeypatch.setattr(face, "_decide", lambda to, expression, sending_id: faces.append((to, expression["feeling"])))
+
+    async def sent(_frame: UnifiedMessage) -> None:
+        if sent_first:
+            face.after_sent("2010", {}, "reply-1")
+
+    asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words="Well done!", sending_id="reply-1", answers=first,
+                                  conversation_id=conversation_id, by_character=True), emit=sent))
+    if not sent_first:
+        assert faces == []
+        face.after_sent("2010", {}, "reply-1")  # the send had read the row before the feeling was on it
+    assert faces == [("2010", "happy")]
 
 
 def test_a_bug_in_the_pick_and_words_hiro_didnt_write_say_so_and_an_apps_message_says_nothing(
@@ -730,9 +799,9 @@ def test_a_bug_in_the_pick_and_words_hiro_didnt_write_say_so_and_an_apps_message
     assert {w["why"] for w in _why(workspace, conversation_id).values()} == {"failed"}
     asked = _message("more", conversation_id, "m-9")
     asyncio.run(persist_inbound(workspace, asked))
-    asyncio.run(speak(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="r-9",
+    asyncio.run(_felt(ctx, Saying(kind=REPLY.name, words="That took too long.", sending_id="r-9",
                                   conversation_id=conversation_id, answers=asked), emit=_no_frames))
     assert {w["why"] for w in _why(workspace, conversation_id).values()} == {"plain"}
-    asyncio.run(speak(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
+    asyncio.run(_felt(ctx, Saying(kind=APP_MESSAGE.name, for_person=person_id, by="HomeHiro",
                                   words="The door is open")))
     assert _why(workspace, conversation_id) == {}

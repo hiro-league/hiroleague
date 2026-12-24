@@ -55,8 +55,8 @@ _FakeDeepSeek.__name__ = "ChatDeepSeek"
 def test_graph_structured_output_uses_the_core_compat_helper() -> None:
     """DeepSeek thinking mode 400s on the forced tool_choice; the graph's structured output goes
     through the core's compat helper, which falls back to json_mode."""
-    from hirocli.services.knowledge.graph_factory import _structured_output
+    from hirocli.services.ai_ask.structured import in_form
 
     model = _FakeDeepSeek()
-    _structured_output(model, dict)
+    in_form(model, dict)
     assert model.calls == [{"include_raw": True, "method": "json_mode"}]

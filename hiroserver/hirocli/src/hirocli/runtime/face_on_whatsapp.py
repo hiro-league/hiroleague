@@ -6,6 +6,9 @@ background (``services/face/recorder.py``) and sent as a picture to the same cha
 every message, so the switchboard and its limits apply. The words never wait for the face, and a face that can't be
 drawn or sent leaves the message as it went.
 
+A message whose feeling a decision model picks goes before it is picked: its face waits for whichever comes last, the
+send or the feeling (``awaits``, ``picked``).
+
 Drawing takes a browser's whole attention for some seconds: one face is drawn at a time.
 
 The browser is the core's own: at the core's start, where real WhatsApp is on, it is downloaded when missing
@@ -19,6 +22,7 @@ import asyncio
 import base64
 import os
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons import switchboard
@@ -53,6 +57,19 @@ def chat_of(to: str) -> str:
     return "".join(ch for ch in user if ch.isdigit()) or to
 
 
+# The messages whose face waits, at most: one that never goes out (refused, or waiting past a restart) is let go
+_AWAITED_MOST = 100
+
+
+@dataclass
+class _Awaited:
+    """A message whose feeling is being picked: the chat it was sent to, once it was, and the feeling, once picked."""
+
+    to: str = ""
+    picked: bool = False
+    expression: Mapping[str, Any] | None = None
+
+
 class FaceOnWhatsApp:
     """Sends Hiro's face after a WhatsApp message, when the rule says it goes."""
 
@@ -60,6 +77,7 @@ class FaceOnWhatsApp:
         self._ctx = ctx
         self._send = send
         self._last: dict[str, Sent] = {}
+        self._awaited: dict[str, _Awaited] = {}
         self._drawing = asyncio.Lock()
         self._jobs: set[asyncio.Task[None]] = set()
         self._browser: asyncio.Task[None] | None = None
@@ -90,9 +108,35 @@ class FaceOnWhatsApp:
             return
         log.info("🙂 Face: the browser that draws Hiro's face is ready")
 
+    def awaits(self, sending_id: str) -> None:
+        """This message goes out before its feeling is picked: its face waits for both. Called before it is sent."""
+        while len(self._awaited) >= _AWAITED_MOST:
+            self._awaited.pop(next(iter(self._awaited)))
+        self._awaited[sending_id] = _Awaited()
+
+    def picked(self, sending_id: str, expression: Mapping[str, Any] | None) -> None:
+        """The feeling of a message whose face waits for it (None for none): the face follows now when the message is
+        sent already, else once it is."""
+        awaited = self._awaited.get(sending_id)
+        if awaited is None:
+            return
+        if awaited.to:
+            del self._awaited[sending_id]
+            self.after_sent(awaited.to, expression, sending_id)
+        else:
+            awaited.picked, awaited.expression = True, expression
+
     def after_sent(self, to: str, expression: Mapping[str, Any] | None, sending_id: str) -> None:
-        """A WhatsApp message to ``to`` was sent: its face follows when the rule says so. Never raises: it runs on the
-        message's own send, which went whatever happens here."""
+        """A WhatsApp message to ``to`` was sent: its face follows when the rule says so, once its feeling is picked.
+        Never raises: it runs on the message's own send, which went whatever happens here."""
+        awaited = self._awaited.get(sending_id)
+        if awaited is not None:
+            if not awaited.picked:
+                awaited.to = to
+                return
+            # The send read its row before the feeling was on it: the one picked meanwhile is the message's
+            del self._awaited[sending_id]
+            expression = awaited.expression
         if not expression:
             return
         try:

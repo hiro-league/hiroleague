@@ -21,7 +21,6 @@ from hiro_memory.knowledge.graph_session import GraphitiSession, open_graphiti_s
 from hiro_memory.knowledge.settings import KnowledgeSettings
 
 from hirocli.domain.model_catalog import get_model_catalog
-from hirocli.domain.model_factory import with_structured_output_compat
 from hirocli.domain.preferences import (
     ResolvedModel,
     resolve_knowledge_answering_llm,
@@ -30,11 +29,15 @@ from hirocli.domain.preferences import (
     resolve_knowledge_rewrite_llm,
 )
 from hirocli.runtime.agent_graph.events import GRAPH_LLM_USAGE
-from hirocli.services.ai_ask.gate import chat_model_for, profile_payer
+from hirocli.services.ai_ask import backups
+from hirocli.services.ai_ask.gate import profile_payer
+from hirocli.services.ai_ask.structured import in_form
 from hirocli.services.ai_ask.usage import JobLimits
 from hirocli.runtime.agent_graph.graph_kit import emit
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hirocli.domain.preferences import WorkspacePreferences
 
 
@@ -55,12 +58,17 @@ def _knowledge_model(
     resolved: ResolvedModel,
     workspace_path: Path,
     workspace_id: str | None,
+    prefs: "WorkspacePreferences",
     *,
+    what: str,
     structured_output: bool = True,
+    usable: "Callable[[str], bool] | None" = None,
 ) -> KnowledgeModel:
     def build():
-        # Through the AI gate: each call counted under the profile that runs it (the knowledge's or the rewrite's).
-        return chat_model_for(workspace_path, resolved, "knowledge", workspace_id=workspace_id)
+        # Through the AI gate: each call counted under the profile that runs it (the knowledge's or the rewrite's),
+        # its backups behind it.
+        return backups.for_job(workspace_path, resolved, "knowledge", prefs=prefs, what=what,
+                               workspace_id=workspace_id, usable=usable)
 
     return KnowledgeModel(
         model_id=resolved.model_id,
@@ -91,11 +99,6 @@ def graphiti_session(
     )
 
 
-def _structured_output(model: Any, schema: Any) -> Any:
-    # The compat wrapper keeps DeepSeek thinking mode from 400ing on a forced tool_choice (json_mode fallback).
-    return with_structured_output_compat(model, schema, include_raw=True)
-
-
 def _emit_usage(writer: Any, payload: dict[str, Any]) -> None:
     emit(writer, GRAPH_LLM_USAGE, payload)
 
@@ -117,7 +120,9 @@ def knowledge_graph_config(
         resolved = resolve_knowledge_answering_llm(
             prefs, workspace_path, workspace_id=workspace_id, limits=JobLimits(workspace_path, "knowledge")
         )
-        return _knowledge_model(resolved, workspace_path, workspace_id) if resolved is not None else None
+        if resolved is None:
+            return None
+        return _knowledge_model(resolved, workspace_path, workspace_id, prefs, what="the knowledge answer")
 
     def rewrite_model() -> KnowledgeModel | None:
         resolved = resolve_knowledge_rewrite_llm(
@@ -129,7 +134,10 @@ def knowledge_graph_config(
             resolved,
             workspace_path,
             workspace_id,
+            prefs,
+            what="the knowledge query's rewrite",
             structured_output=_supports_structured_output(resolved.model_id),
+            usable=_supports_structured_output,
         )
 
     def reranker() -> KnowledgeReranker | None:
@@ -172,5 +180,5 @@ def knowledge_graph_config(
             query_timeout_s=query_timeout_s,
         ),
         emit_usage=_emit_usage,
-        structured_output=_structured_output,
+        structured_output=in_form,
     )

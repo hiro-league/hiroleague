@@ -58,7 +58,7 @@ from .running_work import CHAT_TURN, CORE
 from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph import chat_history, history_repair
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
-from .agent_graph.after_turn import after_turn
+from .agent_graph.after_turn import after_turn, hand_on
 from .agent_graph.turn_scope import TurnScope
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
@@ -144,15 +144,15 @@ def _close_run(accumulator: RunAccumulator, run_id: str, run_row: dict[str, str]
 
 async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAccumulator, run_id: str,
                            run_row: dict[str, str]) -> None:
-    """Close the turn's run record once the work it left (its memory step) has ended, however it ended."""
+    """Close the turn's run record once the work it left (its memory step, its reaction) has ended, however it ended."""
     await asyncio.gather(*pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
     _close_run(accumulator, run_id, run_row)
 
 
 async def _turn_ai_after(pending: list[asyncio.Task[Any]], recorded: asyncio.Task[Any], workspace_path: Path,
                          sending_id: str, accumulator: RunAccumulator) -> None:
-    """The turn's AI totals on its Events step, written again once the work it left (its memory step) has ended: the
-    step is kept when the reply goes out, before that step's calls are counted."""
+    """The turn's AI totals on its Events step, written again once the work it left (its memory step, its reaction)
+    has ended: the step is kept when the reply goes out, before that step's calls are counted."""
     from ..domain import mind_records
 
     await asyncio.gather(recorded, *pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
@@ -823,9 +823,15 @@ class AgentManager:
             deadline=deadline,
         ).begin()
         accumulator = scope.accumulator
-        # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
+        # The memory step hands its work here and it runs on after the turn; the reaction runs beside the turn and
+        # hands on what it picked (agent_graph/after_turn.py)
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
+
+        async def reacted(event: str, payload: dict[str, Any]) -> None:
+            await self._comm.graph_subscriber.dispatch(msg, event, {**payload, "inbound_msg_pk": inbound_pk})
+
+        hand_on_token = hand_on.set(reacted)
         t0 = time.perf_counter()
         started_at = utc_now()
         try:
@@ -936,6 +942,7 @@ class AgentManager:
                 )
         finally:
             after_turn.reset(after_token)
+            hand_on.reset(hand_on_token)
             if accumulator is not None:
                 run_row = {
                     "status": terminal_status,
@@ -1262,9 +1269,8 @@ class AgentManager:
 
     def _with_backups(self, llm_entry: Any, use: str, *, what: str) -> backups.WithBackups:
         """The model ``llm_entry`` names and its profile's usable backups, each through the AI gate for ``use``."""
-        tries = backups.job_tries(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(),
-                                  credential_store=self._credentials)
-        return backups.WithBackups(tries, limited=backups.limits_of(self._ctx.workspace_path, use), what=what)
+        return backups.for_job(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(), what=what,
+                               credential_store=self._credentials)
 
     def _load_character_for_channel(self, character_id: str):
         from ..domain.character import default_character_id, load_character_from_disk

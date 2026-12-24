@@ -422,6 +422,7 @@ export type Instructions = string;
  * USD a day; its calls stop until midnight once it is spent
  */
 export type DailyLimitUSD1 = number;
+export type WarnWhenTheDailyLimitIsClose = boolean;
 /**
  * Asks an hour (plan and local models)
  */
@@ -900,6 +901,7 @@ export interface AiProfile {
   num_ctx: NumCtx;
   instructions: Instructions;
   max_cost_day: DailyLimitUSD1;
+  warn_near_limit: WarnWhenTheDailyLimitIsClose;
   max_per_hour: MaxPerHour;
   at_once: AtOnce;
   fallback: Fallback;

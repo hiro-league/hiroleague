@@ -403,10 +403,12 @@ async def test_the_reaction_is_written_on_the_persons_message_and_sent_nowhere(t
     )
     sub = GraphEventSubscriber(ctx=_Ctx(workspace_path=tmp_path, device_names=_DeviceNames()),  # type: ignore[arg-type]
                                emit_outbound=emit)
-    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
+    row = await persist_inbound(tmp_path, inbound)
+    sub.begin_run(inbound, row)
     reaction = {"feeling": "heartbroken", "strength": 1.0, "by": "model"}
     await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED,
-                       {"inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "reaction": reaction,
+                       {"inbound_id": inbound.routing.id, "inbound_msg_pk": row, "chat_channel_id": channel.id,
+                        "reaction": reaction,
                         "not_shown": {"action": {"why": "none"}}})
 
     history = await list_message_history(tmp_path, channel.id, limit=None)
@@ -417,7 +419,8 @@ async def test_the_reaction_is_written_on_the_persons_message_and_sent_nowhere(t
 
 
 @pytest.mark.asyncio
-async def test_a_reaction_that_comes_once_the_reply_is_out_is_kept_as_a_reason_only(tmp_path) -> None:
+@pytest.mark.parametrize("turn_over", [False, True])  # the reply is out, or the whole turn has ended meanwhile
+async def test_a_reaction_that_comes_once_the_reply_is_out_is_kept_as_a_reason_only(tmp_path, turn_over: bool) -> None:
     # The face shows a reaction only while no reply has come: kept as one, it would count as an action that played
     from hirocli.domain.expression import NOT_SHOWN_KEY, REACTION_KEY
     from hirocli.runtime.agent_graph import GRAPH_REACTION_COMPLETED
@@ -435,13 +438,44 @@ async def test_a_reaction_that_comes_once_the_reply_is_out_is_kept_as_a_reason_o
     )
     sub = GraphEventSubscriber(ctx=_Ctx(workspace_path=tmp_path, device_names=_DeviceNames()),  # type: ignore[arg-type]
                                emit_outbound=emit)
-    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
+    saved = await persist_inbound(tmp_path, inbound)
+    sub.begin_run(inbound, saved)
     sub._run_state[inbound.routing.id]["reply_pk"] = 99  # the reply is out
+    if turn_over:
+        sub.end_run(inbound.routing.id)
     await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED, {
-        "inbound_id": inbound.routing.id, "chat_channel_id": channel.id, "not_shown": {},
+        "inbound_id": inbound.routing.id, "inbound_msg_pk": saved, "chat_channel_id": channel.id, "not_shown": {},
         "reaction": {"feeling": "amused", "strength": 1.0, "by": "model", "action": {"name": "laughing"}}})
 
     [row] = await list_message_history(tmp_path, channel.id, limit=None)
     assert REACTION_KEY not in row["metadata"]
     assert row["metadata"][NOT_SHOWN_KEY] == {"feeling": {"why": "late", "name": "amused"},
                                               "action": {"why": "late", "name": "laughing"}}
+
+
+@pytest.mark.asyncio
+async def test_while_hiro_tries_again_the_persons_message_says_so(tmp_path) -> None:
+    # The admin's chat page reads the step from the row and says it beside the typing dots; no frame is sent for it
+    from hirocli.runtime.agent_graph import GRAPH_LLM_TRYING_AGAIN
+
+    ensure_data_db(tmp_path)
+    channel = create_channel(tmp_path, name="again", character_id="hiro", user_id=1)
+
+    async def emit(msg: UnifiedMessage) -> None:
+        raise AssertionError("trying again is no message")
+
+    inbound = UnifiedMessage(
+        routing=MessageRouting(id="user-msg-again", channel="devices", direction="inbound", sender_id="admin",
+                               metadata={CHAT_CHANNEL_ID_METADATA_KEY: f"server-{channel.id}"}),
+        content=[ContentItem(content_type="text", body="hi")],
+    )
+    sub = GraphEventSubscriber(ctx=_Ctx(workspace_path=tmp_path, device_names=_DeviceNames()),  # type: ignore[arg-type]
+                               emit_outbound=emit)
+    sub.begin_run(inbound, await persist_inbound(tmp_path, inbound))
+    who = {"inbound_id": inbound.routing.id, "chat_channel_id": channel.id}
+    await sub.dispatch(inbound, GRAPH_LLM_TRYING_AGAIN, who)
+    [row] = await list_message_history(tmp_path, channel.id, limit=None)
+    assert row["metadata"]["agent"]["current_step"] == "trying_again"
+    await sub.dispatch(inbound, GRAPH_LLM_USAGE, {**who, "model_id": "fake:model", "usage_available": False})
+    [row] = await list_message_history(tmp_path, channel.id, limit=None)
+    assert row["metadata"]["agent"]["current_step"] == "thinking"

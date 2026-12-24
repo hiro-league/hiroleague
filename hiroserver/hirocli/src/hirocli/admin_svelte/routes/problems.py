@@ -26,7 +26,7 @@ class Problems(BaseModel):
 async def critical_problems(request: Request) -> Any:
     if request.app.state.ctx is None:
         return api_failure(NOT_RUNNING, 503)
-    return Problems(problems=critical(request.app.state.ctx))
+    return Problems(problems=await critical(request.app.state.ctx))
 
 
 @problems_router.get("/problems", response_model=Problems)

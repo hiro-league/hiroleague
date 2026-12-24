@@ -144,15 +144,17 @@ def test_a_graph_call_is_counted_under_the_profile_its_job_resolved_to(tmp_path,
         lambda wp: type("R", (), {"current": prefs})(),
     )
     payers: list[gate.Payer] = []
-    monkeypatch.setattr(graph_factory, "chat_model", lambda wp, model_id, payer, **kw: payers.append(payer))
+    monkeypatch.setattr(gate, "chat_model", lambda wp, model_id, payer, **kw: payers.append(payer))
     spec_for = graph_factory._limited_spec_source(tmp_path, None, None, {})
     build = graph_factory._model_builder(tmp_path, None, None)
 
-    build(spec_for(ModelSize.medium))
-    _spent(tmp_path, "main", 1.0)
-    build(spec_for(ModelSize.medium))
+    build(spec_for(ModelSize.medium))  # its profile, and its backup behind it
     assert [(p.use, p.profile_id, p.profile_name) for p in payers] == [("graph", "main", "Main"),
                                                                       ("graph", "spare", "Spare")]
+    payers.clear()
+    _spent(tmp_path, "main", 1.0)
+    build(spec_for(ModelSize.medium))
+    assert [(p.use, p.profile_id, p.profile_name) for p in payers] == [("graph", "spare", "Spare")]
 
 
 def test_the_graph_checks_its_limit_on_each_call(tmp_path, monkeypatch) -> None:

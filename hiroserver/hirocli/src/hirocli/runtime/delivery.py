@@ -195,6 +195,11 @@ class Delivery:
             return "Not sent: it came back before quiet hours ended, so no copy was needed"
         if until is None:
             return ""
+        if event.loses_value_at is not None and until >= event.loses_value_at:
+            log.info(f"Delivery: the notice for {part} is over before quiet hours end — no WhatsApp copy is sent",
+                     sending_id=event.sending_id)
+            saying.whatsapp = False
+            return "Not sent: it is over before quiet hours end"
         saying.whatsapp_from = until
         log.info("Delivery: the notice's WhatsApp copy waits for quiet hours to end", sending_id=event.sending_id,
                  until=until.isoformat())

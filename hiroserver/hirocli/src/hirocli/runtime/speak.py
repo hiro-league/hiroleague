@@ -9,7 +9,8 @@ Hiro says"), and names one of the declared :data:`KINDS`. This module then:
    spent under the kind's use for the person). When the character can't write, the plain words go; with none, nothing
    is kept or sent. **Its feeling** (Hiro Row 1 - Body) is the one the mind named beside the words, or, when the owner
    chose the decision model (``prefs.feelings.way``), the one the feeling picker picks from words the character wrote
-   (``services/feelings/picker.py``): within its time limit, never holding or failing the message. Either may name a
+   (``services/feelings/picker.py``): once the message has gone, within its time limit, then added to its row, so
+   it never holds or fails the message. Either may name a
    sign for the strip above the face, and an action on the face (laughing): each stays only when the chat's last few
    messages carried none of its kind, and the decision model isn't even asked for one that couldn't stay; a kept
    action brings its own sign (``services/face/rare.py``, ``prefs.feelings.strip_every`` and ``action_every``).
@@ -45,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from datetime import datetime, timedelta
 
 from hiro_channel_sdk.models import UnifiedMessage
-from hiro_commons import switchboard
+from hiro_commons import switchboard, tasks
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger
 from hiro_commons.sqlite import opened
@@ -90,6 +91,7 @@ from ..domain.said import (
     WRITTEN_ON,
     Kind,
 )
+from ..domain.preferences.models_feelings import WAY_MODEL
 from ..services.ai_ask.gate import spending
 from .link_cards import ToMake, to_make
 
@@ -148,7 +150,10 @@ class Spoken:
     whatsapp: str = ""
     words: str = ""
     worded: bool = False
-    expression: dict[str, Any] | None = None  # the feeling kept with it, and carried in its frames
+    # The feeling kept with it, and carried in its frames; one a decision model picks comes once the message is sent
+    # (``feeling``, the task that picks and keeps it), and no frame carries it
+    expression: dict[str, Any] | None = None
+    feeling: asyncio.Task[None] | None = None
     # Why each part of it that doesn't show doesn't (Hiro Row 1 - Body, phase 12), kept with it; carried in no frame
     not_shown: dict[str, dict[str, Any]] = field(default_factory=dict)
     already: bool = False
@@ -261,11 +266,41 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     out.words, out.worded, worded_feeling = await _words(ctx, saying, kind, where)
     felt = worded_feeling if out.worded else saying.expression
     reasons: dict[str, dict[str, Any]] = {}  # why a part doesn't show, for the words under the message (phase 12)
+    picked_after = False
     if felt is None and out.words and _carries_feeling(kind):
-        if out.worded or saying.by_character:
-            felt, reasons = await _picked(ctx, saying, kind, where, out.words)
-        else:
+        if not (out.worded or saying.by_character):
             reasons = _every_part(WHY_PLAIN)
+        elif _prefs(ctx).feelings.way == WAY_MODEL:
+            # A fix: the message waited for its feeling (about 0.7 s a reply). It goes first, and gets it after
+            picked_after = True
+        else:
+            felt, reasons = await _picked(ctx, saying, kind, where, out.words)
+    if not picked_after:
+        await _express(ctx, out, felt, reasons, saying.conversation_id or where.conversation_id)
+    if WRITTEN_ON not in kind.ways:
+        number = _whatsapp_here(number, where.name, saying.sending_id)
+    lines = getattr(ctx, "send_lines", None) if picked_after else None
+    if lines is not None and (number or _answers_whatsapp(saying, kind)):
+        lines.feeling_awaited(out.sending_id)  # the face follows its message on WhatsApp once both are there
+    if WRITTEN_ON in kind.ways:
+        await _reply(ctx, saying, kind, out, emit)
+    else:
+        await _send(ctx, saying, kind, where, out, number, to_app)
+    if picked_after:
+        out.feeling = tasks.keep(_feel_after(ctx, saying, kind, where, out), name=f"feeling-{out.sending_id}")
+    return out
+
+
+def _answers_whatsapp(saying: Saying, kind: Kind) -> bool:
+    """Whether this is a reply on WhatsApp. Pure."""
+    return WRITTEN_ON in kind.ways and saying.answers is not None \
+        and saying.answers.routing.channel == _WHATSAPP_CHANNEL
+
+
+async def _express(ctx: ServerContext, out: Spoken, felt: Mapping[str, Any] | None,
+                   reasons: dict[str, dict[str, Any]], conversation_id: int | None, before: int | None = None) -> None:
+    """What the message expresses and why a part of it doesn't show, written on ``out``: ``felt`` through the owner's
+    switches, its rare parts kept rare. ``before`` is the message's own row, when it is kept already."""
     by_model = bool(felt) and felt.get("by") == BY_MODEL
     if felt:
         # The owner's switches, an experiment (Hiro Row 1 - Body, phase 10): the reply's feeling and its action
@@ -274,13 +309,35 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         reasons = {**_switched_off(switches), **reasons}
     out.expression = dict(felt) if felt else None
     if out.expression and (out.expression.get("strip") or out.expression.get("action")):
-        reasons.update(await _kept_rare(ctx, out.expression, saying.conversation_id or where.conversation_id,
-                                        saying.sending_id))
+        reasons.update(await _kept_rare(ctx, out.expression, conversation_id, out.sending_id, before))
     if reasons or out.expression:
         out.not_shown = not_shown(out.expression, reasons, REPLY_PARTS, WHY_NONE if by_model else WHY_MIND_NONE)
-    if WRITTEN_ON in kind.ways:
-        return await _reply(ctx, saying, kind, out, emit)
-    number = _whatsapp_here(number, where.name, saying.sending_id)
+
+
+async def _feel_after(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, out: Spoken) -> None:
+    """The feeling of a message that has gone, picked and added to its row: the chat page reads it at its next poll,
+    and on WhatsApp the face follows. A message that couldn't be kept has nothing to add it to, and gets none."""
+    from ..domain.message_store import patch_message_metadata
+
+    try:
+        if out.row_id is None:
+            return
+        felt, reasons = await _picked(ctx, saying, kind, where, out.words, before=out.row_id)
+        await _express(ctx, out, felt, reasons, saying.conversation_id or where.conversation_id, out.row_id)
+        patch = {key: dict(value) for key, value in ((EXPRESSION_KEY, out.expression), (NOT_SHOWN_KEY, out.not_shown))
+                 if value}
+        await patch_message_metadata(Path(ctx.workspace_path), out.row_id, patch)
+    finally:  # whatever happened to its row, the face stops waiting; a failure is logged by tasks.keep
+        lines = getattr(ctx, "send_lines", None)
+        if lines is not None:
+            lines.feeling_picked(out.sending_id, out.expression)
+
+
+async def _send(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, out: Spoken, number: str,
+                to_app: bool) -> None:
+    """A message that isn't a reply: kept in the person's conversation, then handed to the send line of each place it
+    goes to. What came of it is written on ``out``."""
+    path = Path(ctx.workspace_path)
     out.number = number
     body = _kept_words(out.words, saying.media)
     now = utc_now()
@@ -293,8 +350,9 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
     held = card is not None and bool(number) and not saying.media and saying.whatsapp_from is None
     earliest = card.place_waits(now) if card is not None and held else saying.whatsapp_from
     if number:
+        marked = f"{kind.whatsapp_mark}{out.words}" if kind.whatsapp_mark else text
         places[_WHATSAPP_CHANNEL] = reply_delivery.place(until=max(until, saying.whatsapp_from or until), to=number,
-                                                         waits=kind.waits, earliest=earliest, text=text, now=now)
+                                                         waits=kind.waits, earliest=earliest, text=marked, now=now)
     if to_app:
         places[MANDATORY_CHANNEL_NAME] = reply_delivery.place(until=until, text=text, now=now)
     if where.conversation_id is not None and body:
@@ -321,7 +379,6 @@ async def speak(ctx: ServerContext, saying: Saying, emit: EmitOutbound | None = 
         await _sent_to(path, out.row_id, where.conversation_id, out.sent_to)
         if card is not None and where.conversation_id is not None:
             ctx.send_lines.cards.make(card, out.row_id, out.sending_id, where.conversation_id)
-    return out
 
 
 async def _card_to_make(ctx: ServerContext, kind: Kind, words: str, conversation_id: int | None) -> ToMake | None:
@@ -346,8 +403,10 @@ def _chat(ctx: ServerContext) -> Any:
     return _prefs(ctx).chat
 
 
-def _expressions_before(workspace_path: Path, conversation_id: int, most: int) -> list[dict[str, Any] | None]:
-    """The expressions of Hiro's last ``most`` messages in a conversation, newest first (blocking)."""
+def _expressions_before(workspace_path: Path, conversation_id: int, most: int, before: int | None = None
+                        ) -> list[dict[str, Any] | None]:
+    """The expressions of Hiro's last ``most`` messages in a conversation, newest first (blocking); before the row
+    ``before``, when it is given."""
     from ..domain.data_store import data_db_path, ensure_data_db
     from ..domain.expression import expression_in
 
@@ -356,8 +415,9 @@ def _expressions_before(workspace_path: Path, conversation_id: int, most: int) -
     ensure_data_db(workspace_path)
     with opened(str(data_db_path(workspace_path))) as conn:
         rows = conn.execute(
-            "SELECT metadata FROM messages WHERE channel_id = ? AND sender_type = 'agent' ORDER BY id DESC LIMIT ?",
-            (conversation_id, most),
+            "SELECT metadata FROM messages WHERE channel_id = ? AND sender_type = 'agent' "
+            "AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+            (conversation_id, before, before, most),
         ).fetchall()
     found: list[dict[str, Any] | None] = []
     for (metadata,) in rows:
@@ -368,9 +428,11 @@ def _expressions_before(workspace_path: Path, conversation_id: int, most: int) -
     return found
 
 
-def acted_before(workspace_path: Path, conversation_id: int, most: int) -> list[dict[str, Any] | None]:
+def acted_before(workspace_path: Path, conversation_id: int, most: int, before: int | None = None
+                 ) -> list[dict[str, Any] | None]:
     """The chat's last ``most`` rows of both sides, newest first, each as what can carry an action: a message of
-    Hiro's its expression, a person's message the reaction it got (blocking)."""
+    Hiro's its expression, a person's message the reaction it got (blocking); before the row ``before``, when it is
+    given."""
     from ..domain.data_store import data_db_path, ensure_data_db
     from ..domain.expression import REACTION_KEY, expression_in
 
@@ -379,8 +441,9 @@ def acted_before(workspace_path: Path, conversation_id: int, most: int) -> list[
     ensure_data_db(workspace_path)
     with opened(str(data_db_path(workspace_path))) as conn:
         rows = conn.execute(
-            "SELECT sender_type, metadata FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT ?",
-            (conversation_id, most),
+            "SELECT sender_type, metadata FROM messages WHERE channel_id = ? AND (? IS NULL OR id < ?) "
+            "ORDER BY id DESC LIMIT ?",
+            (conversation_id, before, before, most),
         ).fetchall()
     found: list[dict[str, Any] | None] = []
     for sender_type, metadata in rows:
@@ -392,7 +455,7 @@ def acted_before(workspace_path: Path, conversation_id: int, most: int) -> list[
     return found
 
 
-async def _lately(ctx: ServerContext, conversation_id: int | None, sending_id: str
+async def _lately(ctx: ServerContext, conversation_id: int | None, sending_id: str, before_row: int | None = None
                   ) -> tuple[list[dict[str, Any] | None], list[dict[str, Any] | None], dict[str, int]]:
     """What the rare parts are counted on: the expressions of Hiro's last messages in the chat, what its last rows of
     both sides carried (the reactions count with the replies' actions), and the window of each part. Never raises."""
@@ -402,10 +465,10 @@ async def _lately(ctx: ServerContext, conversation_id: int | None, sending_id: s
     every = {"strip": int(feelings.strip_every), "action": int(feelings.action_every)}
     try:
         before = [] if conversation_id is None else await asyncio.to_thread(
-            _expressions_before, Path(ctx.workspace_path), conversation_id, max(every.values()) - 1)
+            _expressions_before, Path(ctx.workspace_path), conversation_id, max(every.values()) - 1, before_row)
         # Actions are counted with the reactions to the person's messages: one count for both (phase 10)
         acted = [] if conversation_id is None else await asyncio.to_thread(
-            acted_before, Path(ctx.workspace_path), conversation_id, action_rows(every["action"]))
+            acted_before, Path(ctx.workspace_path), conversation_id, action_rows(every["action"]), before_row)
     except Exception:  # a failed read leaves both out, as the rarer choice; logged
         log.error("❌ Speak: the chat's last expressions couldn't be read — the strip's sign and the action are left "
                   "out", sending_id=sending_id, exc_info=True)
@@ -427,13 +490,13 @@ def _switched_off(switches: Any) -> dict[str, dict[str, Any]]:
 
 
 async def _kept_rare(ctx: ServerContext, expression: dict[str, Any], conversation_id: int | None,
-                     sending_id: str) -> dict[str, dict[str, Any]]:
+                     sending_id: str, before_row: int | None = None) -> dict[str, dict[str, Any]]:
     """Leaves the strip's sign and the action out of ``expression`` when one of its kind went with the chat's last
     few messages, and the sign when the action stays (it brings its own); returns why, by part. Never raises: the
     message goes either way, its feeling kept."""
     from ..services.face.rare import ACTION_HAS_ONE, kept_rare
 
-    before, acted, every = await _lately(ctx, conversation_id, sending_id)
+    before, acted, every = await _lately(ctx, conversation_id, sending_id, before_row)
     shown = {"strip": expression.get("strip"), "action": (expression.get("action") or {}).get("name")}
     reasons: dict[str, dict[str, Any]] = {}
     for key, why in kept_rare(expression, before, every, acted):
@@ -450,13 +513,13 @@ def _carries_feeling(kind: Kind) -> bool:
     return kind.name in (REPLY.name, STARTED.name) or kind.feels
 
 
-async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str
-                  ) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, words: str, *,
+                  before: int | None = None) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
     """What the decision model picks for words the character wrote, when the owner chose that way and the character's
     feelings are on (phase 5): the feeling, and the sign and the action (phase 11), each asked for only when its
     switch is on and none of its kind went lately. None otherwise; and why, for each part that doesn't show (phase
-    12). Never raises: the message goes either way."""
-    from ..domain.preferences.models_feelings import WAY_MODEL
+    12). ``before`` is the message's own row when it is kept already: the chat is read up to it. Never raises: the
+    message goes either way."""
     from ..services.face.rare import STRIP, acts, shows
     from ..services.feelings.context import context_of
     from ..services.feelings.picker import pick_feeling
@@ -472,8 +535,9 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
             return None, _every_part(WHY_CHARACTER_OFF)
         if prefs.feelings.way != WAY_MODEL:
             return None, {**_every_part(WHY_MIND_NONE), **reasons}
-        before, acted, every = await _lately(ctx, saying.conversation_id or where.conversation_id, saying.sending_id)
-        strip = feeling and shows(before, every["strip"], STRIP)  # the sign goes with the feeling's switch
+        said, acted, every = await _lately(ctx, saying.conversation_id or where.conversation_id, saying.sending_id,
+                                           before)
+        strip = feeling and shows(said, every["strip"], STRIP)  # the sign goes with the feeling's switch
         if feeling and not strip:
             reasons[SIGN_PART] = why_not(WHY_LATELY)
         if action and not acts(acted, every["action"]):
@@ -487,7 +551,7 @@ async def _picked(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where,
             context = await asyncio.to_thread(
                 context_of, Path(ctx.workspace_path), conversation_id=where.conversation_id, user_id=None,
                 character_id=str(getattr(character, "id", "") or ""),
-                leave_out=saying.answers.routing.id if saying.answers is not None else "",
+                leave_out=saying.answers.routing.id if saying.answers is not None else "", before=before,
                 user_name=str(getattr(getattr(prefs, "memory", None), "user_name", "") or ""))
         except Exception:  # the pick goes on without it, as the rarer loss; logged
             log.error("❌ Speak: the feeling's context couldn't be read — it is picked from the words alone",
@@ -522,7 +586,7 @@ async def _hand(ctx: ServerContext, out: Spoken, channel: str, *, waits: bool = 
                                  conversation_id=conversation_id, said=said, media=media, expression=expression)
 
 
-async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, emit: EmitOutbound | None) -> Spoken:
+async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, emit: EmitOutbound | None) -> None:
     """A reply: kept waiting on the channel the person wrote on, then handed to that channel's send line, which
     writes what came of it (Ground B, phase 6). A reply that couldn't be kept still goes out."""
     from .graph_event_subscriber import _build_reply_envelope
@@ -562,7 +626,6 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
         out.sent_to.append(answers.routing.channel)
     if card is not None and out.row_id is not None and conversation_id is not None:
         ctx.send_lines.cards.make(card, out.row_id, saying.sending_id, conversation_id)
-    return out
 
 
 async def _words(ctx: ServerContext, saying: Saying, kind: Kind,

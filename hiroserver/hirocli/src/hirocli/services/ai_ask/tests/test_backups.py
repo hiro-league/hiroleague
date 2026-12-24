@@ -68,7 +68,7 @@ async def test_a_first_model_that_hangs_moves_to_the_backup_inside_the_clock(cap
     assert reply.content == "from the backup"
     assert reply.response_metadata[ANSWERED_BY] == "fake:spare"
     assert 0.4 < took < 1.0  # the first try waited its share (half), the backup answered before the clock
-    assert any("Main took past its share" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
+    assert any("Main took too long" in r.getMessage() and r.levelno == logging.WARNING for r in caplog.records)
     assert any("answered by the backup Spare" in r.getMessage() for r in caplog.records)
 
 
@@ -136,6 +136,46 @@ async def test_every_model_at_its_limit_is_a_refusal_that_names_them() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_providers_own_timeout_moves_to_the_backup(caplog) -> None:
+    """Fixed: a provider that gives up by raising TimeoutError ended the work, its backups untried."""
+
+    class GivesUp:
+        async def ainvoke(self, inputs: Any, config: Any = None, **kwargs: Any) -> Any:
+            raise TimeoutError
+
+    model = WithBackups([_try("main", GivesUp()), _try("spare", Answers("ok"))])
+    assert (await model.ainvoke(["hi"])).content == "ok"  # with no clock
+    async with backups.within(30.0):
+        assert (await model.ainvoke(["hi"])).content == "ok"
+    assert sum("Main took too long" in r.getMessage() for r in caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_work_a_turn_leaves_running_is_off_its_clock() -> None:
+    """A task keeps the turn's context; a clock that has ended would give its first try 0 s."""
+    main = Answers("main")
+    model = WithBackups([_try("main", main), _try("spare", Answers("spare"))])
+
+    async def later() -> str:
+        await asyncio.sleep(0.05)
+        return (await model.ainvoke(["hi"])).content
+
+    async with backups.within(0.02):
+        task = asyncio.create_task(backups.off_the_clock(later()))
+    assert await task == "main" and main.left_when_called is None
+
+
+@pytest.mark.asyncio
+async def test_a_structured_answers_message_names_the_model_that_gave_it() -> None:
+    class InForm:
+        async def ainvoke(self, inputs: Any, config: Any = None, **kwargs: Any) -> Any:
+            return {"raw": AIMessage(content=""), "parsed": 1, "parsing_error": None}
+
+    reply = await WithBackups([_try("main", Fails()), _try("spare", InForm())]).ainvoke(["hi"])
+    assert reply["raw"].response_metadata[ANSWERED_BY] == "fake:spare"
+
+
+@pytest.mark.asyncio
 async def test_with_no_clock_a_failure_still_moves_to_the_backup() -> None:
     model = WithBackups([_try("main", Fails()), _try("spare", Answers("ok"))])
     assert (await model.ainvoke(["hi"])).content == "ok"
@@ -153,3 +193,71 @@ def test_binding_tools_binds_every_try() -> None:
     a, b = Binds(), Binds()
     bound = WithBackups([_try("main", a), _try("spare", b)]).bind_tools(["t"])
     assert [t.model for t in bound.tries] == ["bound", "bound"] and a.bound == b.bound == ["t"]
+
+
+# --- An empty answer (the live reply speed's fix list, 15): asked once more, then each backup ---
+
+
+class Says:
+    """A model that gives these answers in turn."""
+
+    def __init__(self, *texts: str) -> None:
+        self.texts = list(texts)
+        self.calls = 0
+
+    async def ainvoke(self, inputs: Any, config: Any = None, **kwargs: Any) -> Any:
+        self.calls += 1
+        return AIMessage(content=self.texts.pop(0))
+
+
+async def _until_words(model: WithBackups) -> tuple[Any, int, list[Any]]:
+    again: list[int] = []
+    empties: list[Any] = []
+    reply = await model.ask_until(["hi"], lambda r: bool(r.content), again=lambda: again.append(1), empties=empties)
+    return reply, len(again), empties
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_is_asked_once_more_and_no_backup_is_paid(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="AI.BACKUPS")
+    first, backup = Says("", "Hello!"), Says("never")
+    reply, again, empties = await _until_words(WithBackups([_try("main", first), _try("spare", backup)]))
+    assert reply.content == "Hello!" and again == 1 and len(empties) == 1
+    assert (first.calls, backup.calls) == (2, 0)
+    assert [r.getMessage() for r in caplog.records] == ["⚠️ AI: Main gave an empty answer — Hiro asks it once more"]
+
+
+@pytest.mark.asyncio
+async def test_a_second_empty_answer_moves_to_the_backups_each_asked_once(caplog) -> None:
+    caplog.set_level(logging.INFO, logger="AI.BACKUPS")
+    models = Says("", ""), Says(""), Says("Hello!")
+    reply, again, empties = await _until_words(
+        WithBackups([_try("main", models[0]), _try("spare", models[1]), _try("last", models[2])]))
+    assert reply.content == "Hello!" and reply.response_metadata[ANSWERED_BY] == "fake:last"
+    assert [m.calls for m in models] == [2, 1, 1] and again == 3 and len(empties) == 3
+    assert any("answered by the backup Last" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_when_every_answer_is_empty_the_last_one_comes_back() -> None:
+    reply, again, empties = await _until_words(WithBackups([_try("main", Says("", "")), _try("spare", Says(""))]))
+    assert reply.content == "" and again == 2 and len(empties) == 2  # the third is the reply itself, counted as one
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_whose_backups_are_at_their_limit_stays_an_empty_answer(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="AI.BACKUPS")
+    model = WithBackups([_try("main", Says("", "")), _try("spare", Says("never"))],
+                        limited=lambda t: "its $1 for today is used" if t.profile_id == "spare" else None)
+    reply, _again, empties = await _until_words(model)
+    assert reply.content == "" and len(empties) == 1
+    assert any("no backup can answer now" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_a_backup_that_fails_after_an_empty_answer_raises_and_the_paid_answers_are_told() -> None:
+    empties: list[Any] = []
+    model = WithBackups([_try("main", Says("", "")), _try("spare", Fails())])
+    with pytest.raises(ConnectionError):
+        await model.ask_until(["hi"], lambda r: bool(r.content), again=lambda: None, empties=empties)
+    assert len(empties) == 2

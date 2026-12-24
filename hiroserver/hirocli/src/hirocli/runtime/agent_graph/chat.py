@@ -129,7 +129,8 @@ class ChatAgentGraph:
         b.add_edge("vision", "gather")
         b.add_conditional_edges("gather", media.input_gate, ["trim_history", "media_failed"])
         # Hiro's reaction to the person's words, on a branch of its own beside the turn (Hiro Row 1 - Body): it ends
-        # at END, as memory_ingest does, so the reply never waits for it
+        # at END, as memory_ingest does. The node only starts it (after_turn.py): the graph moves in steps, so a node
+        # that waited for the pick held back the recall, one step later
         b.add_edge("gather", "react")
         b.add_edge("react", END)
         if knowledge_on:

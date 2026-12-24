@@ -171,18 +171,33 @@ class WordedForm(BaseModel):
     action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
 
 
+def _form_in(text: str) -> dict[str, Any] | None:
+    """The JSON object in a final answer, or None. Pure."""
+    first, last = text.find("{"), text.rfind("}")
+    if first < 0 or last <= first:
+        return None
+    try:
+        found = json.loads(text[first:last + 1])
+    except ValueError:  # not JSON after all: the model wrote plain words that hold braces
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def says_nothing(text: str) -> bool:
+    """Whether a final answer holds no words for the person: nothing at all, or the form of :class:`ReplyForm` with
+    an empty reply. Pure."""
+    if not text.strip():
+        return True
+    words = (_form_in(text) or {}).get("reply")
+    return isinstance(words, str) and not words.strip()
+
+
 def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
     """A reply's words and its expression, out of a final answer asked for in :class:`ReplyForm`: the JSON object in
     it (a model may put a code fence or a word of its own around it). An answer that can't be read as the form is
     plain words with no expression; one whose reply is empty is the whole text. Pure."""
-    first, last = text.find("{"), text.rfind("}")
-    if first < 0 or last <= first:
-        return text, None
-    try:
-        found = json.loads(text[first:last + 1])
-    except ValueError:  # not JSON after all: the model wrote plain words that hold braces
-        return text, None
-    if not isinstance(found, dict):
+    found = _form_in(text)
+    if found is None:
         return text, None
     words = found.get("reply")
     if not isinstance(words, str) or not words.strip():
