@@ -113,6 +113,12 @@ class Tool(ABC):
         connected); None keeps ``description``."""
         return None
 
+    def runs_beside(self, args: dict[str, Any]) -> bool:
+        """Whether this call of Hiro's may run at the same time as others like it that the model asked for in the same
+        answer. No by default: calls that change things run in the order the model gave them. A tool says yes only
+        for a call that waits on something slow and whose saves are safe beside each other."""
+        return False
+
     def attach_runtime(self, ctx: Any) -> None:
         """Inject registry runtime context — no-op unless a subclass overrides."""
         return

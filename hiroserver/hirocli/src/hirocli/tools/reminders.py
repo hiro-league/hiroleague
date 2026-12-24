@@ -106,6 +106,11 @@ class ReminderKeepTool(Tool):
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
+    def runs_beside(self, args: dict[str, Any]) -> bool:
+        # Two reminders asked for in one message each waited for the reminder agent in turn, about 5 s each. Only add:
+        # its save compares with what was saved meanwhile (``service.add_note``)
+        return str(args.get("action") or "").strip().lower() == "add"
+
     def execute(self, **kwargs: Any) -> ReminderNoteResult:
         return asyncio.run(self.execute_async(**kwargs))
 

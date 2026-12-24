@@ -20,8 +20,10 @@ tokens.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
@@ -61,6 +63,17 @@ log = Logger.get("AGENT.GRAPH")
 LAST_ANSWER_FALLBACK = (
     "I couldn't finish this in the steps I'm allowed for one answer. Please try again, or ask for less at once."
 )
+
+
+@dataclass(frozen=True)
+class _ToolRun:
+    """What became of one tool call: completed, refused or failed, and what the model reads of it."""
+
+    status: str
+    content: str
+    error: str | None
+    beside: dict[str, Any]  # what the record keeps beside the answer (ToolAnswer)
+    elapsed_ms: int
 
 
 def _llm_decision(message: AIMessage) -> tuple[str, str]:
@@ -321,6 +334,64 @@ class LLMNodes(NodeGroup):
         # One more round of tools in this turn (after_tools reads it against chat.max_tool_rounds)
         return {"messages": out, "tool_rounds": int(state.get("tool_rounds") or 0) + 1}
 
+    async def _run_calls(self, calls: list[Any], offered: frozenset[str]) -> list[_ToolRun]:
+        """Run the calls of one answer, in the order the model gave them; those side by side in it that may run
+        beside each other (``Tool.runs_beside``) run at the same time. Their results keep the model's order."""
+        ran: list[_ToolRun] = []
+        together: list[Any] = []
+        for call in calls:
+            if self._runs_beside(call, offered):
+                together.append(call)
+                continue
+            ran += await asyncio.gather(*(self._run_call(c, offered) for c in together))
+            together = []
+            ran.append(await self._run_call(call, offered))
+        return ran + await asyncio.gather(*(self._run_call(c, offered) for c in together))
+
+    def _runs_beside(self, call: Any, offered: frozenset[str]) -> bool:
+        name = tool_call_name(call)
+        tool = self._tools_by_name.get(name) if name in offered else None
+        source = (tool.metadata or {}).get(HIRO_TOOL) if tool is not None else None
+        return source is not None and source.runs_beside(tool_call_args(call))
+
+    async def _run_call(self, call: Any, offered: frozenset[str]) -> _ToolRun:
+        """Run one tool call; a refusal or a failure is an outcome the model reads, never raised."""
+        tool_name = tool_call_name(call)
+        tool = self._tools_by_name.get(tool_name)
+        started = time.perf_counter()
+        status = "completed"
+        error: str | None = None
+        beside: dict[str, Any] = {}
+        try:
+            if tool is None or tool_name not in offered:
+                # A name that isn't one of the turn's tools (a command Hiro can't use, or no command at all) is
+                # never run and is no failure: the model gets the refusal as words, like any refusal
+                # A tool of a feature the owner switched off says so, and that nothing was done
+                source = (tool.metadata or {}).get(HIRO_TOOL) if tool is not None else None
+                raise not_offered(tool_name, source)
+            result = await tool.ainvoke(tool_call_args(call))
+            if isinstance(result, ToolAnswer):
+                beside = {k: v for k, v in (("later", result.later), ("kept", result.kept)) if v}
+                result = result.text
+            content = _tool_result_content(result)
+        except ToolRefused as exc:
+            # Expected: the turn's person may not do this (Permissions phase 4). The model passes the words on.
+            log.info(
+                f"🚫 Tool refused — {tool_name}",
+                tool=tool_name,
+                reason=exc.reason,
+                words=exc.words,
+            )
+            status = "refused"
+            error = exc.words
+            content = f"Not allowed: {exc.words}"
+        except Exception as exc:
+            log.warning("A tool call failed — the model gets the error instead of a result", tool=tool_name, exc_info=True)
+            status = "failed"
+            error = str(exc)
+            content = f"Error: {error}"
+        return _ToolRun(status, content, error, beside, int((time.perf_counter() - started) * 1000))
+
     async def _run_tools(self, state: GraphState, writer: StreamWriter) -> list[ToolMessage] | None:
         messages: list[AnyMessage] = list(state.get("messages", []) or [])
         if not messages:
@@ -331,45 +402,12 @@ class LLMNodes(NodeGroup):
 
         out: list[ToolMessage] = []
         offered = frozenset(state.get("tools_offered") or ())
-        for idx, call in enumerate(last.tool_calls):
+        calls = list(last.tool_calls)
+        for idx, (call, ran) in enumerate(zip(calls, await self._run_calls(calls, offered), strict=True)):
             call_id = tool_call_id(call)
             tool_name = tool_call_name(call)
             args = tool_call_args(call)
-            tool = self._tools_by_name.get(tool_name)
-            started = time.perf_counter()
-            status = "completed"
-            error: str | None = None
-            beside: dict[str, Any] = {}  # what the record keeps beside the answer (ToolAnswer)
-            try:
-                if tool is None or tool_name not in offered:
-                    # A name that isn't one of the turn's tools (a command Hiro can't use, or no command at all) is
-                    # never run and is no failure: the model gets the refusal as words, like any refusal
-                    # A tool of a feature the owner switched off says so, and that nothing was done
-                    source = (tool.metadata or {}).get(HIRO_TOOL) if tool is not None else None
-                    raise not_offered(tool_name, source)
-                result = await tool.ainvoke(args)
-                if isinstance(result, ToolAnswer):
-                    beside = {k: v for k, v in (("later", result.later), ("kept", result.kept)) if v}
-                    result = result.text
-                content = _tool_result_content(result)
-            except ToolRefused as exc:
-                # Expected: the turn's person may not do this (Permissions phase 4). The model passes the words on.
-                log.info(
-                    f"🚫 Tool refused — {tool_name}",
-                    tool=tool_name,
-                    reason=exc.reason,
-                    words=exc.words,
-                )
-                status = "refused"
-                error = exc.words
-                content = f"Not allowed: {exc.words}"
-            except Exception as exc:
-                log.warning("A tool call failed — the model gets the error instead of a result", tool=tool_name, exc_info=True)
-                status = "failed"
-                error = str(exc)
-                content = f"Error: {error}"
-
-            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            status, content, error, beside, elapsed_ms = ran.status, ran.content, ran.error, ran.beside, ran.elapsed_ms
             if status == "refused":
                 # A refusal is an outcome, not a failure: the step ran and said no
                 record_child(
