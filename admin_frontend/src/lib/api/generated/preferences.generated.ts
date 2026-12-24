@@ -37,10 +37,10 @@ export type Voice = boolean;
 export type Image = boolean;
 export type Video = boolean;
 export type File = boolean;
-export type EnableAgentMemory = boolean;
+export type EnableLongTermMemory = boolean;
 export type YourName = string;
 export type RecallMemoriesBeforeEachReply = boolean;
-export type RememberNewFactsAfterEachReply = boolean;
+export type SaveMemoriesAfterEachReply = boolean;
 /**
  * Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.
  */
@@ -115,6 +115,7 @@ export type MaxMessageChars = number;
  * Per-entity summary cap (one sanitized line).
  */
 export type MaxEntitySummaryChars = number;
+export type RememberFactsAboutPeople = boolean;
 /**
  * The AI profile that reads a conversation and keeps what Hiro knows about the person and what is on their mind. Empty = the default profile.
  */
@@ -574,13 +575,14 @@ export interface ModalityFlags {
 /**
  * Agent memory settings — a thin feature layer over the shared Graphiti graph engine.
  *
- * Gated purely by ``enabled``; the engine (extraction model, embedder, search) comes from
+ * ``enabled`` is long-term memory's switch (the graph) and nothing else's: what is kept of each person
+ * (``person``) has its own. The engine (extraction model, embedder, search) comes from
  * the top-level ``graph`` preferences, and ``create_memory_service`` degrades to ``None``
  * when that engine can't be built. The mem0-legacy model / embedder / reranker fields are
  * gone (mem0 → Graphiti, Phase 5).
  */
 export interface MemoryPreferences {
-  enabled: EnableAgentMemory;
+  enabled: EnableLongTermMemory;
   user_name: YourName;
   search: MemorySearchPreferences;
   extraction: MemoryExtractionPreferences;
@@ -597,7 +599,7 @@ export interface MemorySearchPreferences {
  * Whether — and how — the agent stores new long-term memories after a reply (memory_out).
  */
 export interface MemoryExtractionPreferences {
-  enabled: RememberNewFactsAfterEachReply;
+  enabled: SaveMemoriesAfterEachReply;
   window_turns: TurnsPerMemoryBatch;
   chunk_min_tokens: MaxTokensPerMemoryEpisode;
   session_gap_minutes: NewSessionGapMinutes;
@@ -655,10 +657,11 @@ export interface MemoryRetrievalRenderPreferences {
 /**
  * What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows
  * about them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a
- * conversation, with its own AI profile and prompt; it runs while memory and remembering are on
- * (``memory.enabled``, ``memory.extraction.enabled``).
+ * conversation, with its own AI profile and prompt, while ``enabled``: neither needs the memory graph, so long-term
+ * memory's switch (``memory.enabled``) doesn't reach them.
  */
 export interface PersonMemoryPreferences {
+  enabled: RememberFactsAboutPeople;
   profile: MemoryExtraction;
   prompt: MemoryExtractionPrompt;
   extraction_turns: TurnsPerMemoryExtraction;

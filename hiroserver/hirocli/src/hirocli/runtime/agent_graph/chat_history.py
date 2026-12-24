@@ -302,9 +302,9 @@ def with_skills(workspace_path: Path, channel_id: int, character_id: str, rows: 
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
             live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
-            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
+            turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
     """The turn's history, from the chat (blocking). ``live``: the tools whose past results read as out of date;
-    ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
+    ``quiet``: memory's quiet gap, which tells one conversation from the next. With it, the skills in
     use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
     the running turn, handed the messages of this conversation the history leaves out."""
     from ...services.memory.windowed_ingest import ordered_turns
@@ -312,7 +312,7 @@ def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
     now = utc_now()
     read = read_rows(workspace_path, channel_id, current_id)
     rows = ordered_turns(read)
-    shown = (with_skills(workspace_path, channel_id, character_id, rows, quiet, now) if quiet is not None and skills_on
+    shown = (with_skills(workspace_path, channel_id, character_id, rows, quiet, now) if quiet is not None
              else SkillsShown())
     kept = window(rows, limit, shown.keep)
     if turn is not None and quiet is not None:

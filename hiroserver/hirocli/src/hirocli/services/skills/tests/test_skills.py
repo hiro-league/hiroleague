@@ -139,13 +139,12 @@ def test_hiro_has_every_skill_but_those_switched_off(tmp_path: Path, no_built_in
     assert [s.id for s in registry.load(tmp_path)] == ["about_you", "wind_down"]  # the owner still sees both
 
 
-def test_the_skills_follow_memorys_own_setting() -> None:
-    from hirocli.domain.preferences import WorkspacePreferences
+def test_long_term_memorys_switch_doesnt_reach_the_skills(tmp_path: Path, no_built_in: Path) -> None:
+    from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 
-    prefs = WorkspacePreferences()
-    assert registry.on(prefs) is prefs.memory.enabled
-    prefs.memory.enabled = False
-    assert registry.on(prefs) is False and registry.on(None) is False
+    _skill(no_built_in, "about_you", ABOUT_YOU)
+    WorkspacePreferencesRuntime(tmp_path).update_many({"memory.enabled": False})
+    assert [s.id for s in registry.for_hiro(tmp_path)] == ["about_you"]
 
 
 # -- a kept read ------------------------------------------------------------------------------------------------------

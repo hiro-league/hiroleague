@@ -13,7 +13,7 @@ harness plan, phase 1).
 - A use shows in its own chat only; the skills list says elsewhere when it was last used.
 - A skill switched off is in none of it: no row, no text, no line of its reads and leaves, no tool finds it.
 - Hiro's tools are the same in every turn, and a wake is offered ``skill_read`` in its own words, and no leaving.
-- With memory off, a turn shows no skill.
+- With long-term memory off, a turn shows the skills and the tool reads them: their switch is their own.
 - A reply whose conversation has a skill in use reads, under "## Replying", the rule that names it; a reply with none
   doesn't.
 """
@@ -209,14 +209,14 @@ def test_with_no_skill_a_turn_shows_none(tmp_path: Path, monkeypatch: pytest.Mon
     assert "Skills" not in shown["turn_context_after"] and shown["skills_loaded"] == []
 
 
-def test_with_memory_off_a_turn_shows_no_skill(house: Path) -> None:
+def test_with_long_term_memory_off_a_turn_shows_the_skills_and_those_in_use(house: Path) -> None:
     user_id, conversation_id = _michel(house)
     _says(house, conversation_id, "m-1", _read("About you"), minutes_ago=5, marked=("about_you",))
     _says(house, conversation_id, "m-2")
     prefs = WorkspacePreferencesRuntime(house)
     prefs.change(lambda p: setattr(p.memory, "enabled", False))
     shown = _shown(house, user_id, conversation_id, "m-2", prefs)
-    assert "Skill" not in shown["turn_context_after"] and shown["skills_loaded"] == []
+    assert "About you" in shown["turn_context_after"] and shown["skills_loaded"] == ["about_you"]
 
 
 # -- the skills in use in a conversation --------------------------------------------------------------------------------
@@ -750,9 +750,9 @@ def test_the_tools_write_nothing(house: Path) -> None:
     assert files() == before
 
 
-def test_with_memory_off_the_tool_has_no_skill_to_read(house: Path) -> None:
+def test_with_long_term_memory_off_the_tool_still_reads_a_skill(house: Path) -> None:
     WorkspacePreferencesRuntime(house).change(lambda p: setattr(p.memory, "enabled", False))
-    assert SkillReadTool().execute(skill="About you", workspace_path=house) == 'There is no skill named "About you".'
+    assert SkillReadTool().execute(skill="About you", workspace_path=house) == FIRST_READ
 
 
 def test_a_wake_reads_a_skill_in_its_own_words_and_has_no_leaving(house: Path) -> None:

@@ -330,7 +330,7 @@ def _reading_a_skill(tmp_path: Path, monkeypatch, *then: Any, time_limit_s: floa
     """A turn's parts where Hiro reads About you first, then does what ``then`` says; its message is in the chat."""
     model = ScriptedChatModel(responses=[ai_tool_call("skill_read", {"skill": "About you"}), *then])
     compiled, _, graph = _build(tmp_path, model, tools=(to_langchain(SkillReadTool()), hanging_tool),
-                                memory=FakeMemory())  # the skills follow memory's own setting
+                                memory=FakeMemory())
     mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
     monkeypatch.setattr(am, "tools_offered", lambda *a: ["skill_read", "hanging_tool"])
     user_id = get_default_user_id(tmp_path)

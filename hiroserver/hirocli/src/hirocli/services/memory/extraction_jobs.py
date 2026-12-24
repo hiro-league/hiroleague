@@ -15,13 +15,14 @@
 - **A failed AI call** leaves the bookmark where it is: the job counts the failure and reads the same exchanges
   again. It is allowed :data:`ALLOWED` failures: on its last try the exchanges are passed over, so the conversation's
   later ones are read. The long-term write is a job of its own and is never held back.
-- **No model to run now, an AI limit used, or memory switched off** is no failure: the job asks for a later time.
+- **No model to run now, an AI limit used, or remembering switched off** is no failure: the job asks for a later time.
 - **A conversation's first bookmark** is set just before the turn that sets it: its older history isn't read.
 - **One run at a time per person and character,** so two conversations of one person never add the same thing twice.
 - **The daily sweep** (the part's own repeating job) removes the short-term items that have been over (closed, past
   their day or left) for longer than the owner keeps them (``memory.person.over_kept_days``).
 
-It runs while memory and remembering are on (``memory.enabled``, ``memory.extraction.enabled``).
+It runs while remembering facts about people is on (``memory.person.enabled``). It writes the core's own tables and needs
+no memory graph, so long-term memory's switches (``memory.enabled``, ``memory.extraction.enabled``) don't reach it.
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ log = Logger.get("SVC.MEMORY.EXTRACTION_JOBS")
 PART = EXTRACTION_PART
 # The same exchanges are read this many times (each try pays its AI call), then passed over
 ALLOWED = 3
-# An AI limit used, no model to run now, or memory switched off: looked at again within the hour, as a memory save
+# An AI limit used, no model to run now, or remembering switched off: looked at again within the hour, as a memory save
 LIMIT_WAIT = timedelta(hours=1)
 OFF_WAIT = timedelta(hours=1)
 SWEEP_EVERY = timedelta(days=1)
@@ -83,9 +84,9 @@ def _idle(idle_hours: Any) -> timedelta:
 
 
 def _on(memory_prefs: Any) -> bool:
-    """Whether memory extraction runs: memory on, and remembering on."""
-    return bool(getattr(memory_prefs, "enabled", False)) and bool(
-        getattr(getattr(memory_prefs, "extraction", None), "enabled", True))
+    """Whether memory extraction runs: its own switch. A fix: it followed long-term memory's, so with that off Hiro
+    remembered nothing of anyone, though it needs no memory graph."""
+    return bool(getattr(getattr(memory_prefs, "person", None), "enabled", False))
 
 
 def _house_day(moment: datetime) -> str:
@@ -252,7 +253,7 @@ class MemoryExtractions:
             return None
         prefs = getattr(self._preferences(), "memory", None)
         if not _on(prefs):
-            log.info("Memory extraction: memory is switched off — the conversation waits", channel=channel_id)
+            log.info("Memory extraction: remembering facts about people is switched off — the conversation waits", channel=channel_id)
             return Later(now + OFF_WAIT)
 
         from ...domain.conversation_channel import _get_channel_by_id

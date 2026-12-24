@@ -150,11 +150,10 @@ def _known_for(workspace_path: Path, skill: Skill, turn: TurnLoads | None) -> st
 
 
 def _skills(workspace_path: Path) -> list:
-    """The skills Hiro has now: none while they are off."""
-    from ..runtime.preferences_runtime import preferences_runtime_for
+    """The skills Hiro has now: those the owner left on."""
     from ..services.skills import registry
 
-    return registry.for_hiro(workspace_path) if registry.on(preferences_runtime_for(workspace_path).current) else []
+    return registry.for_hiro(workspace_path)
 
 
 def _resolve(workspace: str | None) -> Path:

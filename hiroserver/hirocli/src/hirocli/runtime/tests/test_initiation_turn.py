@@ -126,7 +126,6 @@ def _a_skill(ws: Path) -> None:
 def _build(ws: Path, model: ScriptedChatModel, *, tools: tuple = (skill_read,),
            prefs: dict[str, Any] | None = None) -> tuple[Any, RecordingLedgerSink, Any]:
     runtime = WorkspacePreferencesRuntime(ws)
-    # the skills and the person's memories follow memory's setting
     runtime.update_many({"memory.enabled": True, **(prefs or {})})
     sink = RecordingLedgerSink(ws)
     graph = ChatAgentGraph(make_agent_services(ws, ledger_sink=sink, preferences=runtime))

@@ -8,7 +8,7 @@
 - The clock's line says how long ago the person last wrote; it is the first line under "## Replying".
 - A reply's message comes in the agreed order (Mind B, phase 15): Objective, Replying, Manners, Using what you are
   given, the person's message, what the searches found, About the person, Recent events, Skills.
-- With memory off, a turn shows none of it. Nothing known, nothing shown.
+- Nothing known, nothing shown. With long-term memory off, a turn shows all of it: none of it is in the memory graph.
 """
 
 from __future__ import annotations
@@ -251,14 +251,17 @@ def test_nothing_known_shows_nothing(house: Path) -> None:
     assert "## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n- **Michel leads:**" in shown
 
 
-def test_with_memory_off_a_turn_shows_none_of_it(house: Path) -> None:
+def test_with_long_term_memory_off_a_turn_shows_the_same(house: Path) -> None:
+    _a_skill(house)
     user_id, conversation_id = _michel_known(house)
-    _says(house, conversation_id, "m-1", NOW - timedelta(days=2))
+    _using(house, conversation_id, "about_you")
     prefs = WorkspacePreferencesRuntime(house)
+    prefs.change(lambda p: setattr(p.memory, "enabled", True))
+    on = _shown(house, user_id, conversation_id, prefs=prefs)
     prefs.change(lambda p: setattr(p.memory, "enabled", False))
-    shown = _shown(house, user_id, conversation_id, prefs=prefs)
-    assert "## About" not in shown and "## Recent events" not in shown and "last talked" not in shown
-    assert "Now (the house's time):" in shown
+    off = _shown(house, user_id, conversation_id, prefs=prefs)
+    assert "## About Michel" in off and "What Michel has going on these days" in off
+    assert off == on
 
 
 def test_a_turn_with_no_name_for_its_person_still_shows_their_memories(house: Path) -> None:

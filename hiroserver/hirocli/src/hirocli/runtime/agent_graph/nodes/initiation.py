@@ -202,8 +202,6 @@ class InitiationNodes(NodeGroup):
     async def wake_in_node(self, state: GraphState) -> dict[str, Any]:
         """The wake's way in: the user message's own sections (the instruction, the conversation's status, its
         history), for the context to send with what it adds."""
-        from ....services.skills import registry
-
         prefs = self.prefs.current
         name = str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
         now = house_now()
@@ -211,8 +209,7 @@ class InitiationNodes(NodeGroup):
             _read, Path(self.services.workspace_path), channel_id=int(state.get("chat_channel_id") or 0),
             character_id=str(state.get("character_id") or ""), person_id=str(state.get("person_id") or ""),
             name=name or THE_PERSON, limits=prefs.limits, now=now, window=self.prefs.history_window(),
-            # With the skills on, those in use show their texts where they were read
-            quiet=self.prefs.quiet_gap() if registry.on(prefs) else None,
+            quiet=self.prefs.quiet_gap(),
             live=frozenset(state.get("live_tools") or []), skills_off=prefs.chat.skills_off)
         setting = str(getattr(getattr(prefs, "initiation", None), "prompt", "") or "")
         opening = wake_prompt.instruction(setting, name, decision_form(bool(state.get("feelings"))),

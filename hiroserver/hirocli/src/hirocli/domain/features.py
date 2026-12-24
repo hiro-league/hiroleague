@@ -77,7 +77,7 @@ _FEATURES: tuple[FeatureSpec, ...] = (
         # Hiro starts a conversation by itself (Hiro Row 1 - Mind B): the wakes that decide it, each person's first
         # message, and their view on the Conversation journeys page. The owner switches it as a whole: off, no wake
         # is planned or run, no AI call is made and nothing Hiro started is sent. The two memories and the skills are
-        # not behind it: they follow memory's own setting.
+        # not behind it: each has its own switch.
         active=True,
         note="Hiro starts a conversation by itself: the wakes that decide it, and their view on the Conversation "
              "journeys page.",

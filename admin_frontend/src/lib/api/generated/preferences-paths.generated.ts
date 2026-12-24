@@ -122,6 +122,7 @@ export type PreferencePath =
   | 'memory.extraction.instructions'
   | 'memory.extraction.session_gap_minutes'
   | 'memory.extraction.window_turns'
+  | 'memory.person.enabled'
   | 'memory.person.extraction_turns'
   | 'memory.person.new_items_per_run'
   | 'memory.person.over_kept_days'

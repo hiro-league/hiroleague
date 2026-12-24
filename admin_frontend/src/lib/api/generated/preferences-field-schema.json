@@ -165,7 +165,7 @@
     "nullable": false,
     "type": "boolean",
     "default": true,
-    "title": "Enable agent memory"
+    "title": "Enable long-term memory"
   },
   "memory.user_name": {
     "path": "memory.user_name",
@@ -186,7 +186,7 @@
     "nullable": false,
     "type": "boolean",
     "default": true,
-    "title": "Remember new facts after each reply"
+    "title": "Save memories after each reply"
   },
   "memory.extraction.window_turns": {
     "path": "memory.extraction.window_turns",
@@ -388,6 +388,13 @@
     "advanced": true,
     "min": 40,
     "max": 4000
+  },
+  "memory.person.enabled": {
+    "path": "memory.person.enabled",
+    "nullable": false,
+    "type": "boolean",
+    "default": true,
+    "title": "Remember facts about people"
   },
   "memory.person.profile": {
     "path": "memory.person.profile",

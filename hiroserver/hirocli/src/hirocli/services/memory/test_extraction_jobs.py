@@ -3,7 +3,8 @@
 - A turn sets its conversation's job: due now once enough exchanges wait, else for when the conversation is quiet.
 - A run reads the exchanges past the bookmark, applies the edits and moves the bookmark, and keeps the run.
 - A failed AI call leaves the bookmark: the next run reads the same exchanges; on the last try they are passed over.
-- No model to run now, an AI limit used, or memory switched off asks for a later time: no failure counted.
+- No model to run now, an AI limit used, or remembering switched off asks for a later time: no failure counted.
+- Long-term memory's switches don't reach it: it needs no memory graph.
 - A conversation's older history isn't read: its first bookmark is set just before the turn that sets it.
 - The run is the story core.memory_extraction, titled with the person and what it changed.
 """
@@ -79,11 +80,11 @@ def model(monkeypatch: pytest.MonkeyPatch) -> _FakeModel:
 KEPT = 30
 
 
-def _prefs(*, enabled: bool = True, remembering: bool = True, turns: int = 2, size: int = 30) -> SimpleNamespace:
+def _prefs(*, enabled: bool = True, long_term: bool = True, turns: int = 2, size: int = 30) -> SimpleNamespace:
     return SimpleNamespace(memory=SimpleNamespace(
-        enabled=enabled, user_name="Misho",
-        extraction=SimpleNamespace(enabled=remembering, idle_flush_hours=12),
-        person=SimpleNamespace(extraction_turns=turns, short_term_size=size, new_items_per_run=5, over_kept_days=KEPT)))
+        enabled=long_term, user_name="Misho",
+        extraction=SimpleNamespace(enabled=long_term, idle_flush_hours=12),
+        person=SimpleNamespace(enabled=enabled, extraction_turns=turns, short_term_size=size, new_items_per_run=5, over_kept_days=KEPT)))
 
 
 def _at(minutes_ago: float) -> str:
@@ -194,12 +195,20 @@ def _read_at(ws: Path, external_id: str) -> str:
         return str(conn.execute("SELECT created_at FROM messages WHERE external_id = ?", (external_id,)).fetchone()[0])
 
 
-def test_nothing_is_set_while_memory_or_remembering_is_off(ws: Path) -> None:
+def test_nothing_is_set_while_remembering_is_off(ws: Path) -> None:
     cid = _conversation(ws)
     uid = _exchange(ws, cid, 1, "hello", minutes_ago=5)
     _turn(ws, cid, uid, _prefs(enabled=False))
-    _turn(ws, cid, uid, _prefs(remembering=False))
     assert wake_ups.get(ws, PART, save_purpose(cid)) is None
+
+
+def test_with_long_term_memory_off_a_turn_is_read_and_its_edits_kept(ws: Path, model: _FakeModel) -> None:
+    cid = _conversation(ws)
+    for n, said in enumerate(("I work on my own software projects", "My blood test results come on Tuesday"), 1):
+        _turn(ws, cid, _exchange(ws, cid, n, said, minutes_ago=10 - n), _prefs(long_term=False))
+    model.answers.append(_edits())
+    assert _run(ws, cid, prefs=_prefs(long_term=False)) is None
+    assert _held(ws) == (["his own software projects"], ["blood test results"])
 
 
 # -- a run ---------------------------------------------------------------------------------------------------------------
@@ -338,10 +347,9 @@ def test_no_model_or_a_used_limit_asks_for_a_later_time_with_no_failure(
     assert get_read_to(ws, cid) == before and _runs(ws) == []
 
 
-def test_memory_switched_off_asks_for_a_later_time(ws: Path, model: _FakeModel) -> None:
+def test_remembering_switched_off_asks_for_a_later_time(ws: Path, model: _FakeModel) -> None:
     cid = _two_exchanges(ws)
     assert isinstance(_run(ws, cid, _prefs(enabled=False)), Later)
-    assert isinstance(_run(ws, cid, _prefs(remembering=False)), Later)
     assert model.sent == []
 
 

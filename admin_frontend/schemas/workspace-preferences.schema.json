@@ -1559,7 +1559,7 @@
       "properties": {
         "enabled": {
           "default": true,
-          "title": "Remember new facts after each reply",
+          "title": "Save memories after each reply",
           "type": "boolean"
         },
         "window_turns": {
@@ -1618,11 +1618,11 @@
       ]
     },
     "MemoryPreferences": {
-      "description": "Agent memory settings \u2014 a thin feature layer over the shared Graphiti graph engine.\n\nGated purely by ``enabled``; the engine (extraction model, embedder, search) comes from\nthe top-level ``graph`` preferences, and ``create_memory_service`` degrades to ``None``\nwhen that engine can't be built. The mem0-legacy model / embedder / reranker fields are\ngone (mem0 \u2192 Graphiti, Phase 5).",
+      "description": "Agent memory settings \u2014 a thin feature layer over the shared Graphiti graph engine.\n\n``enabled`` is long-term memory's switch (the graph) and nothing else's: what is kept of each person\n(``person``) has its own. The engine (extraction model, embedder, search) comes from\nthe top-level ``graph`` preferences, and ``create_memory_service`` degrades to ``None``\nwhen that engine can't be built. The mem0-legacy model / embedder / reranker fields are\ngone (mem0 \u2192 Graphiti, Phase 5).",
       "properties": {
         "enabled": {
           "default": true,
-          "title": "Enable agent memory",
+          "title": "Enable long-term memory",
           "type": "boolean"
         },
         "user_name": {
@@ -1855,8 +1855,13 @@
       ]
     },
     "PersonMemoryPreferences": {
-      "description": "What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows\nabout them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a\nconversation, with its own AI profile and prompt; it runs while memory and remembering are on\n(``memory.enabled``, ``memory.extraction.enabled``).",
+      "description": "What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows\nabout them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a\nconversation, with its own AI profile and prompt, while ``enabled``: neither needs the memory graph, so long-term\nmemory's switch (``memory.enabled``) doesn't reach them.",
       "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Remember facts about people",
+          "type": "boolean"
+        },
         "profile": {
           "ai_profile_ref": true,
           "anyOf": [
@@ -1913,6 +1918,7 @@
       "title": "PersonMemoryPreferences",
       "type": "object",
       "required": [
+        "enabled",
         "profile",
         "prompt",
         "extraction_turns",

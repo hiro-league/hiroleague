@@ -40,7 +40,6 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from hiro_commons.constants.storage import SKILLS_DIR
 from hiro_commons.log import Logger
@@ -178,8 +177,3 @@ def index_line(skill: Skill, status: str = "") -> str:
     when = skill.when.rstrip(". ")
     return f"{skill.name}: {when}. {status}".strip() if status else f"{skill.name}: {when}."
 
-
-def on(prefs: Any) -> bool:
-    """Whether the skills are on: they follow memory's own setting (``memory.enabled``), as the memories they work
-    with do."""
-    return bool(getattr(getattr(prefs, "memory", None), "enabled", False))

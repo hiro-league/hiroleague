@@ -18,12 +18,17 @@ import {
 
 const memoryOff = (d: WorkspacePreferences) => !d.memory.enabled;
 
-// Each recall/remember field is its own grid cell, gated by the master "Enable agent memory" switch.
-const gatedMemoryField = (field: PrefFieldSpec): PrefFieldSpec => ({
+const factsOff = (d: WorkspacePreferences) => !d.memory.person.enabled;
+
+// Each field is its own grid cell, gated by the switch it belongs to: long-term memory's, or that of the facts Hiro
+// remembers about people. Neither switch reaches the other's fields, nor the skills.
+const gatedBy = (disabledWhen: (d: WorkspacePreferences) => boolean) => (field: PrefFieldSpec): PrefFieldSpec => ({
   kind: 'gated',
-  disabledWhen: memoryOff,
+  disabledWhen,
   fields: [field]
 });
+const gatedMemoryField = gatedBy(memoryOff);
+const gatedFactsField = gatedBy(factsOff);
 
 export const AGENT_MANIFEST: PrefTabManifest = {
   cards: [
@@ -209,36 +214,19 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'toggle', path: 'memory.search.enabled' })
           ]
         },
-        // Windowed batch ingestion knobs (memory.extraction.*) — gated by the memory master switch.
+        // Windowed batch ingestion knobs (memory.extraction.*), gated by long-term memory's switch.
         // How many turns batch into one memory episode and when a batch is closed/flushed.
         {
           kind: 'grid',
           fields: [
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.window_turns' }),
-            gatedMemoryField({ kind: 'number', path: 'memory.extraction.session_gap_minutes' }),
-            gatedMemoryField({ kind: 'number', path: 'memory.extraction.idle_flush_hours' }),
+            // Never gated: a skill in use ends with it too
+            { kind: 'number', path: 'memory.extraction.session_gap_minutes' },
+            // Both long-term memory and the facts wait it out
+            gatedBy((d) => memoryOff(d) && factsOff(d))({ kind: 'number', path: 'memory.extraction.idle_flush_hours' }),
             gatedMemoryField({ kind: 'number', path: 'memory.extraction.chunk_min_tokens' })
           ]
         },
-        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, the facts and
-        // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
-        {
-          kind: 'grid',
-          fields: [
-            gatedMemoryField({ kind: 'number', path: 'memory.person.extraction_turns' }),
-            gatedMemoryField({ kind: 'number', path: 'memory.person.short_term_size' }),
-            gatedMemoryField({ kind: 'number', path: 'memory.person.over_kept_days' }),
-            gatedMemoryField({ kind: 'number', path: 'memory.person.new_items_per_run' }),
-            gatedMemoryField({ kind: 'aiProfile', path: 'memory.person.profile' })
-          ]
-        },
-        gatedMemoryField({
-          kind: 'prompt',
-          path: 'memory.person.prompt',
-          hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
-          ariaLabel: 'Memory extraction prompt (markdown)',
-          editorLabel: 'Memory extraction prompt editor'
-        }),
         // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
         // window) — NOT the answer-time chat instructions, and applied to memory only.
         gatedMemoryField({
@@ -247,6 +235,26 @@ export const AGENT_MANIFEST: PrefTabManifest = {
           hint: 'Guidance appended to the graph fact-extractor when ingesting chat memory (a two-speaker window of user + assistant turns). By default it tells the extractor to record facts about the user only, using the assistant’s turns as context. This shapes WHICH facts are stored — it is separate from the answer-time chat instructions, and applies to conversation memory only (not knowledge documents).',
           ariaLabel: 'Memory extraction instructions',
           editorLabel: 'Memory extraction instructions editor'
+        }),
+        // Memory extraction (Hiro Row 1 - Mind B): what Hiro keeps of each person beside the graph, the facts and
+        // short-term memory: its own turns, the size short-term memory is held to, its AI profile and its prompt.
+        { kind: 'toggle', path: 'memory.person.enabled' },
+        {
+          kind: 'grid',
+          fields: [
+            gatedFactsField({ kind: 'number', path: 'memory.person.extraction_turns' }),
+            gatedFactsField({ kind: 'number', path: 'memory.person.short_term_size' }),
+            gatedFactsField({ kind: 'number', path: 'memory.person.over_kept_days' }),
+            gatedFactsField({ kind: 'number', path: 'memory.person.new_items_per_run' }),
+            gatedFactsField({ kind: 'aiProfile', path: 'memory.person.profile' })
+          ]
+        },
+        gatedFactsField({
+          kind: 'prompt',
+          path: 'memory.person.prompt',
+          hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
+          ariaLabel: 'Memory extraction prompt (markdown)',
+          editorLabel: 'Memory extraction prompt editor'
         })
       ]
     }

@@ -50,7 +50,7 @@ class MemoryExtractionPreferences(BaseModel):
 
     # When false, ``_store_turn_memory`` is skipped — memory becomes read-only (it stops growing)
     # while search may still inject existing memories. No-op unless ``memory.enabled``.
-    enabled: bool = Field(default=True, title="Remember new facts after each reply")
+    enabled: bool = Field(default=True, title="Save memories after each reply")
 
     # Windowed batch ingestion (docs/memory-eval-vs-chat-parity.md → "Ingestion — implementation
     # design"). Chat accumulates whole exchanges (user turn + agent reply) and ingests them as ONE
@@ -217,8 +217,11 @@ class MemoryRetrievalPreferences(BaseModel):
 class PersonMemoryPreferences(BaseModel):
     """What Hiro keeps of each person beside the memory graph (Hiro Row 1 - Mind B): the lasting facts it knows
     about them, each under one of its skills, and short-term memory, what is on their mind. Memory extraction writes both after a
-    conversation, with its own AI profile and prompt; it runs while memory and remembering are on
-    (``memory.enabled``, ``memory.extraction.enabled``)."""
+    conversation, with its own AI profile and prompt, while ``enabled``: neither needs the memory graph, so long-term
+    memory's switch (``memory.enabled``) doesn't reach them."""
+
+    # Off, nothing new is kept; what is kept stays, and Hiro still reads it
+    enabled: bool = Field(default=True, title="Remember facts about people")
 
     profile: str | None = pref_field(
         ai_profile_ref=True,
@@ -277,12 +280,13 @@ class PersonMemoryPreferences(BaseModel):
 class MemoryPreferences(BaseModel):
     """Agent memory settings — a thin feature layer over the shared Graphiti graph engine.
 
-    Gated purely by ``enabled``; the engine (extraction model, embedder, search) comes from
+    ``enabled`` is long-term memory's switch (the graph) and nothing else's: what is kept of each person
+    (``person``) has its own. The engine (extraction model, embedder, search) comes from
     the top-level ``graph`` preferences, and ``create_memory_service`` degrades to ``None``
     when that engine can't be built. The mem0-legacy model / embedder / reranker fields are
     gone (mem0 → Graphiti, Phase 5)."""
 
-    enabled: bool = Field(default=True, title="Enable agent memory")
+    enabled: bool = Field(default=True, title="Enable long-term memory")
     # A1 fix: the human's name, used as the Graphiti *speaker label* when ingesting the user's
     # turns. Graphiti extracts the speaker (the token before the ":") as the anchor entity, so a
     # real name produces a clean `Misho` Person hub instead of a generic `User` node, and every

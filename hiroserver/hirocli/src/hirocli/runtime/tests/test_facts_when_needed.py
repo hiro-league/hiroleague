@@ -374,12 +374,12 @@ def test_without_the_look_up_nothing_is_said_of_the_messages_left_out(michel: Ch
     assert "This conversation began" not in michel.turn().before
 
 
-def test_with_memory_off_no_fact_is_read_and_the_conversation_still_is(michel: Chat) -> None:
+def test_with_long_term_memory_off_the_facts_and_the_conversation_are_read(michel: Chat) -> None:
     WorkspacePreferencesRuntime(michel.house).change(lambda p: setattr(p.memory, "enabled", False))
     for n in range(4):
         michel.turn(says=f"Line {n}")
     turn = michel.turn(_look("About you: Family", "This conversation"))
-    assert turn.answers[0].startswith("You know nothing about them yet.\n\nThis conversation:\n[")
+    assert turn.answers[0].startswith("Family:\n- Married to Sara\n- Two kids\n\nThis conversation:\n[")
     assert "Line 0" in turn.answers[0] and "its first 4 messages aren't shown" in turn.before
 
 

@@ -58,8 +58,7 @@ class PersonMemoryResult:
 @dataclass
 class PersonSkillsResult:
     """Hiro's skills as they stand for one person: each with when it applies, its status for them (the line every
-    turn of theirs shows), its text, and its record with them, the newest first. None while memory is off: the skills
-    follow memory's own setting."""
+    turn of theirs shows), its text, and its record with them, the newest first."""
 
     person_id: str = ""
     name: str = ""
@@ -173,13 +172,10 @@ class PersonMemorySkillsTool(Tool):
                 workspace_path: Path | None = None) -> PersonSkillsResult:
         from ..domain import person_memory, skill_records, skill_uses
         from ..domain.mind_events import house_today
-        from ..runtime.preferences_runtime import preferences_runtime_for
         from ..services.skills import registry, status
 
         who = _whose(person, character, workspace, workspace_path)
         result = PersonSkillsResult(person_id=who.person_id, name=who.name, character_id=who.character_id)
-        if not registry.on(preferences_runtime_for(who.workspace_path).current):
-            return result
         known = who.user_id is not None
         about = person_memory.about(who.workspace_path, who.user_id, who.character_id) if known else []
         record = skill_records.entries(who.workspace_path, who.user_id, who.character_id) if known else []

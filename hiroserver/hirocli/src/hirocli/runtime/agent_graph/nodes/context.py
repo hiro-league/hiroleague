@@ -202,8 +202,6 @@ class ContextNodes(NodeGroup):
         A history that can't be read fails the turn, as a turn that never ran: the person reads that Hiro couldn't
         answer.
         """
-        from ....services.skills import registry
-
         channel_id = int(state.get("chat_channel_id") or 0)
         if not channel_id:
             return {}
@@ -211,9 +209,7 @@ class ContextNodes(NodeGroup):
                                           str(state.get("inbound_id") or ""), self.prefs.history_window(),
                                           frozenset(state.get("live_tools") or []),
                                           character_id=str(state.get("character_id") or ""),
-                                          quiet=self.prefs.quiet_gap(),
-                                          # With the skills on, those in use show their texts where they were read
-                                          skills_on=registry.on(self.prefs.current), turn=loaded.current())
+                                          quiet=self.prefs.quiet_gap(), turn=loaded.current())
         log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history]}
 
@@ -319,11 +315,8 @@ class ContextNodes(NodeGroup):
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:
         """What the turn is shown of its person and of the skills (Mind B), read off the loop with one read of the
-        conversation. Nothing while memory is off: the two memories and the skills follow memory's own setting."""
-        from ....services.skills import registry
-
-        if not registry.on(self.prefs.current):
-            return TurnPerson(), TurnSkills()
+        conversation. A fix: they need no memory graph, so long-term memory's switch (``memory.enabled``) doesn't
+        reach them; each skill has its own (``chat.skills_off``)."""
         person, skills = await asyncio.to_thread(
             _memories, Path(self.services.workspace_path), channel_id=int(state.get("chat_channel_id") or 0),
             current_id=str(state.get("inbound_id") or ""), user_id=int(state.get("data_user_id") or 0),
