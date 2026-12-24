@@ -79,6 +79,7 @@ class GatewayRequestClient {
       method == 'characters.list' ||
       method == 'messages.history' ||
       method == 'policy.get' ||
+      method == 'problems.list' ||
       method == 'files.head' ||
       method == 'files.get';
 

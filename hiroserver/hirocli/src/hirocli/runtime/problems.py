@@ -4,6 +4,9 @@
   can ask each half minute. Hiro's chat stopped by its daily limit is one, when no fallback can go on for it.
 - :func:`attention`: what can wait, the dashboard's card: the core's other parts and connections, the apps that aren't
   connected, the AI profiles close to their daily limit, and what the house's health app sees. Nothing the bar already says.
+- :func:`of_hiro`: what is wrong with Hiro itself, the warning on a chat page (the admin's, and the owner's phone): the
+  core's own parts and connections and the AI limits, never the apps nor the house. The notices of these are no messages
+  in any chat (``part_notices.py``), so this is where a chat says them.
 
 The health app is whichever connected app offers :data:`HEALTH_METHOD` (NetHiro). It is asked for the person looking, so
 it answers by their rights there.
@@ -122,6 +125,16 @@ async def critical(ctx: Any) -> list[Problem]:
 def _parts(ctx: Any) -> list[Problem]:
     names = sorted({*ctx.part_health.snapshot(), *ctx.channel_links.all_down()} - set(CRITICAL))
     return [p for name in names if (p := _part(ctx, name)) is not None]
+
+
+async def of_hiro(ctx: Any, *, with_critical: bool) -> list[Problem]:
+    """What is wrong with Hiro now, for a chat page. ``with_critical``: also what stops Hiro for everyone; the admin's
+    chat has it in the bar above it, a phone has no bar."""
+    stops_hiro, limits = await _limits(ctx)
+    waiting = _parts(ctx) + limits
+    if not with_critical:
+        return waiting
+    return [p for name in CRITICAL if (p := _part(ctx, name)) is not None] + stops_hiro + waiting
 
 
 def _apps(rows: list[dict[str, Any]], connected: set[str]) -> list[Problem]:

@@ -10,6 +10,7 @@ import {
   messageHasText,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  tryingAgain,
   voicesStillPending,
   watchBroke
 } from './chat-messages-live';
@@ -45,6 +46,18 @@ describe('pollIntervalForStreak', () => {
 
   it('clamps to the last step beyond the configured streak length', () => {
     expect(pollIntervalForStreak(99)).toBe(BACKOFF_STEPS_MS[BACKOFF_STEPS_MS.length - 1]);
+  });
+});
+
+describe('tryingAgain', () => {
+  const at = (id: string, step: string | null) => message({ id, metadata: { agent: { current_step: step } } });
+
+  it('is true only while the awaited message is being tried again', () => {
+    const messages = [at('old', 'trying_again'), at('ask', 'thinking')];
+    expect(tryingAgain(messages, 'ask')).toBe(false);
+    expect(tryingAgain(messages, null)).toBe(false);
+    expect(tryingAgain([...messages, at('now', 'trying_again')], 'now')).toBe(true);
+    expect(tryingAgain([message({ id: 'now' })], 'now')).toBe(false);
   });
 });
 

@@ -21,6 +21,10 @@ export type Problem = {
 export const listCritical = async (signal?: AbortSignal) =>
   (await apiRequest<{ problems: Problem[] }>('/problems/critical', { signal })).problems;
 
+/** What is wrong with Hiro itself and isn't in that bar: the warning on a chat page. */
+export const listOfHiro = async (signal?: AbortSignal) =>
+  (await apiRequest<{ problems: Problem[] }>('/problems/hiro', { signal })).problems;
+
 /** What can wait: the dashboard's Needs attention card. */
 export const listAttention = async (signal?: AbortSignal) =>
   (await apiRequest<{ problems: Problem[] }>('/problems', { signal })).problems;

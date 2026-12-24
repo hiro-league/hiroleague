@@ -21,6 +21,7 @@ import {
   awaitingCardPks,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  tryingAgain,
   voicesStillPending,
   watchBroke
 } from '$lib/features/chat-channels/state/chat-messages-live';
@@ -375,6 +376,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     },
     get agentTyping(): boolean {
       return awaitingReplyTo !== null;
+    },
+    /** Hiro is asking again for the awaited reply (an answer came back empty, or a model failed). */
+    get agentTryingAgain(): boolean {
+      return tryingAgain(messages, awaitingReplyTo);
     },
     get agentVoiceGeneratingMessageId(): string | null {
       return agentVoiceGeneratingMessageId;

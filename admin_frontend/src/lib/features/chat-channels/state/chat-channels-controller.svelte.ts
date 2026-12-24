@@ -449,6 +449,9 @@ export function createChatChannelsPageController() {
     get agentTyping(): boolean {
       return engine.agentTyping;
     },
+    get agentTryingAgain(): boolean {
+      return engine.agentTryingAgain;
+    },
     get agentVoiceGeneratingMessageId(): string | null {
       return engine.agentVoiceGeneratingMessageId;
     },

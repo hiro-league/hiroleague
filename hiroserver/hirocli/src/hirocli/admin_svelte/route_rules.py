@@ -74,7 +74,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/extensions/address", "owner"),
     R("/api/extensions", "extensions"),
     R("/api/channels", "extensions"),
-    # What is wrong now: the bar above every page and the dashboard's card, for those who can open Extensions
+    # What is wrong now: the bar above every page, the chat page's warning and the dashboard's card, for those who can open Extensions
     R("/api/problems", "extensions"),
     # Pairing a phone: each signed-in person pairs their own; only an owner names someone else (Ground B,
     # domain/device_rights.py)

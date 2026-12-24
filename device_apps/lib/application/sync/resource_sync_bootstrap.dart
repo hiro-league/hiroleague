@@ -7,6 +7,7 @@ import '../../data/remote/gateway/gateway_request_client.dart';
 import '../../domain/repositories/channel_repository.dart';
 import '../../domain/models/server_info/server_info.dart';
 import '../policy/policy_notifier.dart';
+import '../problems/hiro_problems_notifier.dart';
 import '../../platform/storage/audio_storage_service.dart';
 import 'attachment_fetch_service.dart';
 import 'character_photo_sync.dart';
@@ -40,12 +41,26 @@ void wireResourceSync({
   required ResourceSyncRegistry registry,
   required GatewayRequestClient? Function() getClient,
 }) {
+  ref.read(hiroProblemsProvider.notifier).clear();
   registry
     ..clear()
     ..register('channels', () => refreshChannels(ref, getClient()))
     ..register('characters', () => refreshCharacterPhotos(ref, getClient()))
     ..register('messages', () => refreshMessageHistory(ref, getClient()))
-    ..register('policy', () => refreshPolicy(ref, getClient()));
+    ..register('policy', () => refreshPolicy(ref, getClient()))
+    ..register('problems', () => refreshHiroProblems(ref, getClient()));
+}
+
+/// What is wrong with Hiro now, the warning on the owner's chat.
+Future<void> refreshHiroProblems(Ref ref, GatewayRequestClient? client) async {
+  if (client == null) return;
+  final read = await ref
+      .read(hiroProblemsProvider.notifier)
+      .refresh(client.request);
+  if (!read) return;
+  await ref
+      .read(resourceSyncVersionStoreProvider.notifier)
+      .markPullSucceeded('problems');
 }
 
 Future<void> refreshPolicy(Ref ref, GatewayRequestClient? client) async {

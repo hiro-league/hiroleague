@@ -1,8 +1,8 @@
 """The owner is told when a part goes down and when it is back (Ground B, phase 6).
 
 - A part's state is one event of the hub: it passes the gate as the house's own notice, even in quiet hours.
-- Delivery keeps it in the owner's chat, never marked as started by Hiro, and sends it to the owner's WhatsApp
-  whatever their reminders choice; in quiet hours that copy waits for them to end (Michel, Dec 7, 2026): its WhatsApp
+- Delivery sends it to the owner's WhatsApp whatever their reminders choice, never marked as started by Hiro, and no
+  chat lists it (Michel, Dec 25, 2026); in quiet hours it waits for them to end (Michel, Dec 7, 2026): its WhatsApp
   place's earliest time, which the outbox keeps across a restart (Ground B, phase 10); a part back before the end
   withdraws its waiting copy.
 - Each notice is the story ``core.part_state``, titled with the part and its state.
@@ -26,7 +26,7 @@ from hiro_commons import switchboard
 from hiro_commons.logging_foundation.line import ATTRIBUTES
 from hiro_commons.timestamps import human_datetime, utc_now
 
-from hirocli.domain import reply_delivery, wake_ups
+from hirocli.domain import message_store, reply_delivery, wake_ups
 from hirocli.domain.data_store import data_db_path, ensure_data_db, get_default_user_id
 from hirocli.domain.db import ensure_db
 from hirocli.domain.events import DomainEvent, DomainEventType
@@ -35,7 +35,7 @@ from hirocli.runtime import speak as speak_module
 from hirocli.runtime.extension_manager import ChannelCallError
 from hirocli.runtime import outbound_pipeline, outbox, part_notices, permission_gate
 from hirocli.runtime.delivery import Delivery
-from hirocli.runtime.event_hub import DELIVERY, SENT, EventHub
+from hirocli.runtime.event_hub import DELIVERY, NOT_SENT, SENT, EventHub
 from hirocli.runtime.part_notices import PartNotices, notice_title
 from hirocli.runtime.permission_gate import PermissionGate
 from hirocli.runtime.scheduler import JobRun
@@ -97,7 +97,14 @@ def _kept(ws: Path) -> list[dict[str, Any]]:
     return [{"id": r[0], "body": r[1], "metadata": json.loads(r[2])} for r in rows]
 
 
-async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
+def _on_pages(ws: Path) -> list[str]:
+    """What the admin's chat and the devices list of the owner's conversations."""
+    with sqlite3.connect(str(data_db_path(ws))) as conn:
+        channels = [r[0] for r in conn.execute("SELECT DISTINCT channel_id FROM messages")]
+    return [m["id"] for c in channels for m in message_store._sync_history(ws, c, limit=None)]
+
+
+async def test_a_part_down_reaches_the_owners_whatsapp_and_no_chat(
         ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
     _owner(ws)
@@ -111,14 +118,15 @@ async def test_a_part_down_reaches_the_owners_chat_and_whatsapp_unmarked(
     # finds the copy it withdraws
     assert kept["metadata"]["said"] == {"kind": "part_state", "by": "house", "about": kept["metadata"]["said"]["about"],
                                         "why": "A part's state", "code": "devices"}
-    assert "started" not in channels.handed[0]["routing"]["metadata"]["said"]  # the app's copy
+    # Hiro didn't say it: no page that shows the chat lists it, and no device is sent it
+    assert channels.handed == [] and _on_pages(ws) == []
     # To the owner's WhatsApp although they chose no reminders there: a part down must reach them
     assert channels.calls == [{"to": "201000000000", "text": f"System message: {kept['body']}"}]
     named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.part_state"]
     assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "The devices channel is down, trying every 60 s"
 
 
-async def test_with_whatsapp_away_its_copy_is_said_not_sent_never_waiting(
+async def test_with_whatsapp_away_it_is_said_not_sent_never_waiting(
         ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     # Live check, Dec 7, 2026: the line said the copy "waits" while a notice of the house is never kept to send later
     caplog.set_level(logging.INFO)
@@ -129,16 +137,18 @@ async def test_with_whatsapp_away_its_copy_is_said_not_sent_never_waiting(
         raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
 
     monkeypatch.setattr(channels, "call_channel", away)
-    assert await notices.send("devices", "down", 60) == SENT
+    assert await notices.send("devices", "down", 60) == NOT_SENT
 
     lines = [r.getMessage() for r in caplog.records if "WhatsApp copy" in r.getMessage()]
     assert lines and "isn't sent" in lines[0] and "waits" not in lines[0]
+    assert any(r.name == "DELIVERY" and r.levelno == logging.INFO and "not sent on WhatsApp" in r.getMessage()
+               for r in caplog.records)
     [kept] = _kept(ws)
     # Its row says the copy wasn't sent, for good: a notice of the house never waits (Ground B, phase 8)
     assert kept["metadata"]["places"]["whatsapp"]["state"] == "refused"
 
 
-async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(
+async def test_in_quiet_hours_it_waits_for_them_to_end(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _owner(ws)
     # Quiet hours, Hiro starts nothing, one a day: none of Hiro's limits holds the house's notice
@@ -151,11 +161,9 @@ async def test_in_quiet_hours_the_chat_has_it_at_once_and_whatsapp_waits(
         "whatsapp"]
 
     # Back before the end: neither copy is sent; the "down" notice's waiting copy is withdrawn
-    assert await notices.send("whatsapp", "back", 0) == SENT
-    down, back = _kept(ws)
-    assert back["body"] == "WhatsApp is back and working again."
-    assert down["metadata"]["places"]["whatsapp"]["state"] == "withdrawn" and "whatsapp" not in back["metadata"][
-        "places"]
+    assert await notices.send("whatsapp", "back", 0) == NOT_SENT
+    [down] = _kept(ws)
+    assert down["metadata"]["places"]["whatsapp"]["state"] == "withdrawn"
     assert channels.calls == []
 
 
@@ -201,15 +209,13 @@ async def test_a_connection_down_and_back_is_told_with_its_times(ws: Path, monke
     until = utc_now()
     since = until - timedelta(days=2)
 
-    assert await notices.send_link("whatsapp", "down", since, None, "Update Hiro.") == SENT
+    assert await notices.send_link("whatsapp", "down", since, None, "Update Hiro.") == NOT_SENT
     assert await notices.send_link("whatsapp", "back", since, until, "") == SENT
 
-    # Kept in the app's chat; on WhatsApp only the return, since the first could arrive no sooner than it
-    assert [c["text"] for c in channels.calls if "WhatsApp has been down" in c["text"]] == []
-    down, back = [k["body"] for k in _kept(ws)]
-    assert down == f"WhatsApp has been down since {human_datetime(since)}. Update Hiro."
+    # Only the return is sent, since the first could arrive no sooner than it: the pages' bar says WhatsApp is down
+    [back] = [k["body"] for k in _kept(ws)]
     assert back == f"I'm back. I was off WhatsApp from {human_datetime(since)} until {human_datetime(until)}."
-    assert channels.calls[-1]["text"] == f"System message: {back}"
+    assert [c["text"] for c in channels.calls] == [f"System message: {back}"]
 
 
 async def test_a_return_the_missed_messages_notice_said_is_not_said_again(
@@ -218,7 +224,7 @@ async def test_a_return_the_missed_messages_notice_said_is_not_said_again(
     _owner(ws)
     notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
     until = utc_now() - timedelta(seconds=5)
-    await notices.send_link("whatsapp", "down", until - timedelta(days=1), None, "Update Hiro.")
+    await notices.send("devices", "back", 0)  # any row of the owner's chat, made the missed-messages notice below
     with sqlite3.connect(str(data_db_path(ws))) as conn:  # the owner's missed-messages notice, kept after the return
         conn.execute("UPDATE messages SET metadata = json_set(metadata, '$.said.kind', 'missed_notice')")
         conn.commit()
@@ -237,7 +243,7 @@ def _close(monkeypatch: pytest.MonkeyPatch, day_ends_in: timedelta = timedelta(h
     monkeypatch.setattr(part_notices, "warning_for", lambda _path, profile_id: warning)
 
 
-async def test_a_limit_that_is_close_reaches_the_owners_chat_and_whatsapp_once(
+async def test_a_limit_that_is_close_reaches_the_owners_whatsapp_once(
         ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
     _owner(ws)
@@ -251,19 +257,30 @@ async def test_a_limit_that_is_close_reaches_the_owners_chat_and_whatsapp_once(
              "until midnight.")
     [kept] = _kept(ws)
     assert kept["body"] == words and [c["text"] for c in channels.calls] == [f"System message: {words}"]
-    assert kept["metadata"]["said"]["by"] == "house"  # the page marks it as the system's; no limit of Hiro's counts it
+    assert kept["metadata"]["said"]["by"] == "house" and _on_pages(ws) == []  # no limit of Hiro's counts it
     titles = {getattr(r, ATTRIBUTES).get("story.title") for r in caplog.records if hasattr(r, ATTRIBUTES)}
     assert "Hiro's chat is close to its daily limit" in titles
 
 
-async def test_a_limit_that_starts_again_before_quiet_hours_end_sends_no_whatsapp_copy(
+async def test_a_limit_that_starts_again_before_quiet_hours_end_sends_nothing(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _owner(ws)
     notices, channels, _ctx = _setup(ws, _quiet_now(), monkeypatch)
     _close(monkeypatch, day_ends_in=timedelta(minutes=30))  # quiet hours end in an hour
-    assert await notices.send_limit("hiro-chat") == SENT
-    [kept] = _kept(ws)
-    assert "whatsapp" not in kept["metadata"]["places"] and channels.calls == []
+    assert await notices.send_limit("hiro-chat") == NOT_SENT
+    assert _kept(ws) == [] and channels.calls == []
+
+
+async def test_an_owner_with_no_whatsapp_number_is_sent_nothing_and_it_says_why(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    from hirocli.domain.people import update_person
+
+    caplog.set_level(logging.INFO, logger="DELIVERY")
+    update_person(ws, _owner(ws), whatsapp="")
+    notices, channels, _ctx = _setup(ws, OPEN, monkeypatch)
+    assert await notices.send("devices", "down", 60) == NOT_SENT
+    assert _kept(ws) == [] and channels.calls == [] and channels.handed == []
+    assert any("has no WhatsApp number" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_limit_raised_meanwhile_says_nothing(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,3 +289,27 @@ async def test_a_limit_raised_meanwhile_says_nothing(ws: Path, monkeypatch: pyte
     monkeypatch.setattr(part_notices, "warning_for", lambda _path, _profile_id: None)
     assert await notices.send_limit("hiro-chat") == "no longer close"
     assert _kept(ws) == [] and channels.calls == []
+
+
+async def test_a_part_down_or_back_makes_the_phones_read_their_warning_again(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[DomainEvent] = []
+
+    class Bus:
+        def publish(self, event: DomainEvent) -> None:
+            said.append(event)
+
+    monkeypatch.setattr(part_notices, "get_domain_event_bus", Bus)
+    notices, _channels, _ctx = _setup(ws, OPEN, monkeypatch)
+
+    async def nothing(*_: Any) -> str:
+        return SENT
+
+    monkeypatch.setattr(notices, "send", nothing)
+    monkeypatch.setattr(notices, "send_link", nothing)
+    notices.tell("devices", "down", 60)
+    now = utc_now()
+    notices.tell_link("whatsapp", "down", now, now, "")
+    await asyncio.sleep(0)
+
+    assert [(e.type, e.workspace_path) for e in said] == [(DomainEventType.PROBLEMS_CHANGED, ws)] * 2

@@ -5,7 +5,7 @@ Every message Hiro sends goes through the one way to speak (``runtime/speak.py``
 conversation with one mark in its metadata (:data:`SAID_KEY`: its kind, who asked, what about, Mind B's stamp). A new
 kind of message is one entry in :data:`KINDS`: no code branches on a kind's name. The readers of the chat read the
 mark through the helpers below: the turn's history and memory (:func:`in_history`, :func:`label_of`), the permission
-gate's count of what Hiro started (:data:`STARTED_KINDS`), the admin's chat.
+gate's count of what Hiro started (:data:`STARTED_KINDS`), and the pages that show a chat (:data:`ON_PAGES_SQL`).
 """
 
 from __future__ import annotations
@@ -69,8 +69,9 @@ class Kind:
     for WhatsApp to be back (else it ends not sent); ``cards`` whether the first link in its words arrives as a card
     (what Hiro says himself); ``feels`` whether its wording names a feeling beside the words
     while the character's feelings are on (Hiro Row 1 - Body), and ``plain_ending`` the sentence that closes its
-    wording when the character answers in plain words; ``whatsapp_mark`` what its WhatsApp copy starts with, where no
-    page can show who a message is from."""
+    wording when the character answers in plain words; ``whatsapp_mark`` what its WhatsApp copy starts with, so nobody
+    takes it for Hiro's words; ``on_pages`` whether the pages that show the chat list it (its row is kept either way:
+    it holds the WhatsApp copy that waits)."""
 
     name: str
     label: str
@@ -86,6 +87,7 @@ class Kind:
     plain_ending: str = ""
     cards: bool = False
     whatsapp_mark: str = ""
+    on_pages: bool = True
 
 
 REPLY = Kind("reply", "", BY_TURN, in_history=True, ways=(WRITTEN_ON,), cards=True)
@@ -100,8 +102,10 @@ CHECK_IN = Kind("check_in", "a check-in", BY_HIRO, in_history=True, ways=(APP, W
 # Mind B: it arrives written, with its stamp
 STARTED = Kind("started", "I started this", BY_HIRO, in_history=True, ways=(APP, WHATSAPP), started=True,
                whatsapp_to=TO_CHOSEN, waits=True, cards=True)
-PART_STATE = Kind("part_state", "a part's state", BY_HOUSE, in_history=False, ways=(APP, WHATSAPP),
-                  whatsapp_mark="System message: ")
+# Hiro didn't say it, so it is no message in a chat: the pages show what is wrong as a warning (runtime/problems.py),
+# and WhatsApp, which has no page, gets the message (Michel, Dec 25, 2026; until there is a way to notify elsewhere)
+PART_STATE = Kind("part_state", "a part's state", BY_HOUSE, in_history=False, ways=(WHATSAPP,),
+                  whatsapp_mark="System message: ", on_pages=False)
 APP_MESSAGE = Kind("app_message", "sent for {by}", "", in_history=True, ways=(WHATSAPP,), write_as=_APP_WRITE_AS,
                    use=USE_NOTIFY)
 VOICE_TRY = Kind("voice_try", "the owner's voice try", BY_OWNER, in_history=False, ways=(WHATSAPP,))
@@ -109,6 +113,10 @@ VOICE_TRY = Kind("voice_try", "the owner's voice try", BY_OWNER, in_history=Fals
 KINDS: dict[str, Kind] = {k.name: k for k in (REPLY, NEVER_RAN, MISSED_NOTICE, REMINDER, CHECK_IN, STARTED,
                                                PART_STATE, APP_MESSAGE, VOICE_TRY)}
 STARTED_KINDS = tuple(k.name for k in KINDS.values() if k.started)
+
+# The rows of ``messages`` a page that shows a chat lists: all but the kinds kept off the pages
+ON_PAGES_SQL = ("coalesce(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.said.kind') END, '') NOT IN ("
+                + ", ".join(f"'{k.name}'" for k in KINDS.values() if not k.on_pages) + ")")
 
 
 def said_of(metadata: Mapping[str, Any] | None) -> dict[str, Any]:

@@ -376,7 +376,7 @@ async def _send(ctx: ServerContext, saying: Saying, kind: Kind, where: _Where, o
         if handed.state == reply_delivery.SENT:
             out.sent_to.append(APP)
     if out.row_id is not None:
-        await _sent_to(path, out.row_id, where.conversation_id, out.sent_to)
+        await _sent_to(path, out.row_id, where.conversation_id if kind.on_pages else None, out.sent_to)
         if card is not None and where.conversation_id is not None:
             ctx.send_lines.cards.make(card, out.row_id, out.sending_id, where.conversation_id)
 
@@ -687,7 +687,8 @@ async def _keep(workspace_path: Path, conversation_id: int, body: str, saying: S
 
 
 async def _sent_to(workspace_path: Path, row_id: int, conversation_id: int | None, sent_to: list[str]) -> None:
-    """Where it reached, on its row; open pages are told the conversation changed. Best effort: it went out."""
+    """Where it reached, on its row; open pages are told the conversation changed (``conversation_id``; None: no page
+    lists it). Best effort: it went out."""
     from ..domain.conversation_channel import notify_conversation_channel_changed, update_last_message_at
     from ..domain.message_store import patch_message_metadata
 

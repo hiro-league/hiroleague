@@ -15,7 +15,7 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from hirocli.domain.config import ChannelLink
 from hirocli.runtime import problems
 from hirocli.runtime.part_health import PartHealth
-from hirocli.runtime.problems import HEALTH_METHOD, attention, critical
+from hirocli.runtime.problems import HEALTH_METHOD, attention, critical, of_hiro
 from hirocli.services.ai_ask.limit_warning import LimitWarning
 
 pytestmark = pytest.mark.asyncio
@@ -123,6 +123,24 @@ async def test_the_chats_daily_limit_is_a_warning_until_it_stops_hiro(
     assert len(on_the_bar) + len(on_the_card) == 1
     assert shown.tone == ("error" if bar else "warn") and shown.path == "/catalog?tab=profiles"
     assert shown.title == chat.title and shown.fix == f"$4.10 of $5 used today. {chat.then}"
+
+
+async def test_a_chat_page_says_what_is_wrong_with_hiro_never_the_apps_or_the_house(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hirocli.runtime import preferences_runtime
+
+    used_up = LimitWarning("hiro-chat", "Hiro's chat", 5.1, 5.0, True, "", "key", utc_now())
+    close = LimitWarning("hiro-background", "Background", 1.7, 2.0, False, "", "key2", utc_now())
+    prefs = SimpleNamespace(llm=SimpleNamespace(chat_profile="hiro-chat"))
+    monkeypatch.setattr(problems, "warnings_now", lambda _path: [close, used_up])
+    monkeypatch.setattr(preferences_runtime, "preferences_runtime_for", lambda _path: SimpleNamespace(current=prefs))
+    manager = _Manager({"board": {"items": [_item(1, "down")]}})
+    ctx = _ctx(tmp_path, manager, {"whatsapp": ChannelLink(seen_at=AGO, down_since=AGO, why="Update Hiro.")})
+    ctx.part_health.stopped("site names", reason="it ended with an error")
+    waiting = ["part:site names", "limit:hiro-background"]
+    assert [p.id for p in await of_hiro(ctx, with_critical=False)] == waiting
+    assert [p.id for p in await of_hiro(ctx, with_critical=True)] == ["part:whatsapp", "limit:hiro-chat", *waiting]
+    assert manager.asked == []  # a chat page asks no app
 
 
 async def test_limits_that_cant_be_read_hide_no_other_problem(
