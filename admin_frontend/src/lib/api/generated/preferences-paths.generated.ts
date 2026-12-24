@@ -107,6 +107,7 @@ export type PreferencePath =
   | 'llm.vision_profile'
   | 'logs.folder_limit_mb'
   | 'logs.keep_conversation_text'
+  | 'logs.langsmith'
   | 'media.input.file'
   | 'media.input.image'
   | 'media.input.video'

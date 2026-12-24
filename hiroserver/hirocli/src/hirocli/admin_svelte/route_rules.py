@@ -140,6 +140,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/preferences/schema", "settings"),
     R("/api/preferences/hiro-tools", "settings"),
     R("/api/web-search", "settings"),  # the web search's key, beside Hiro's tools
+    R("/api/langsmith", "settings"),  # where the AI traces go, beside the logs' settings
     R("/api/preferences/hiro-skills", "settings"),
     R("/api/preferences", "settings", "assistant.characters", "memories", "ai.profiles", methods=GET),
     R("/api/preferences", "settings", "ai.profiles"),

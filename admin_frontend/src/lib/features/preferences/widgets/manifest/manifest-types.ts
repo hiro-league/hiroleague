@@ -47,6 +47,7 @@ export type CustomFieldKey =
   | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
   | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
   | 'webSearchKey' // the owner's own web search: its key, optional
+  | 'langSmith' // AI traces sent to the owner's LangSmith account, optional
   | 'https'; // the https switch and its certificate
 
 export type PrefFieldSpec =

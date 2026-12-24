@@ -19,7 +19,9 @@ from hirocli.admin.features.graph_runs.service import GraphLedgerService, langsm
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import _api_data
 from hirocli.admin_svelte.schemas import GraphRunsTailRequest
+from hirocli.domain.credential_store import CredentialStore
 from hirocli.domain.workspace import resolve_workspace
+from hirocli.services import langsmith
 
 graph_runs_router = APIRouter()
 
@@ -85,8 +87,9 @@ async def get_graph_run_langsmith_url(
     workspace_id: WorkspaceIdDep,
 ) -> Any:
     """Resolve LangSmith trace URL (may call LangSmith API — keep off the inspect path so node rows load fast)."""
-    _ = workspace_id
-    url = await run_in_threadpool(langsmith_url_for_run, run_id)
+    entry, _ = resolve_workspace(workspace_id)
+    key = await run_in_threadpool(langsmith.kept_key, CredentialStore(Path(entry.path), entry.id))
+    url = await run_in_threadpool(langsmith_url_for_run, run_id, key)
     return {"langsmith_url": url}
 
 

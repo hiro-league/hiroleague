@@ -57,8 +57,8 @@ def mac_as_root(monkeypatch, mac, tmp_path):
     monkeypatch.setattr(ms, "check_user_can_run", lambda user, exe: calls.append(("check", user.name, exe)))
     monkeypatch.setattr(ms, "prepare_logs", lambda user, workspace: calls.append(("logs", user.name)))
 
-    def fake_env(path, content, user, *, group=None, mode=0o600):
-        calls.append(("secrets", path, user.name, group, mode))
+    def fake_env(path, content, user):
+        calls.append(("secrets", path, user.name))
         return True
 
     monkeypatch.setattr(service_mac, "write_env_file", fake_env)
@@ -127,8 +127,8 @@ def test_install_as_root_sets_up_the_cores_account_then_loads_it(mac_as_root) ->
     assert [c[0] for c in mac_as_root] == ["release", "account", "admin", "current", "owners", "logs", "check",
                                            "secrets", "front_door", "sudoers", "install"]
     assert mac_as_root[0] == ("release", DATA)
-    # The secrets file is root's, read by the core's account through its group
-    assert mac_as_root[7][2:] == ("root", 401, 0o640)
+    # The secrets file is the core's account's: it reads it itself, and saves a key typed in the admin in it
+    assert mac_as_root[7][2:] == ("hiro",)
     assert "HIRO_ADMINS ALL=(hiro) NOPASSWD: /Library/Application\\ Support/HiroLeague/current/bin/hiro" in mac_as_root[9][1]
     spec = mac_as_root[-1][1]
     assert spec.environment["HIRO_FRONT_DOOR"] == "unix//Library/Application Support/HiroLeague/caddy/run/admin.sock"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from hiro_commons import log as core_log
 from hiro_commons import logging_foundation as foundation
 from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import daily
-from hiro_commons.env_file import EnvFileError, load_env_file, parse_env_text
+from hiro_commons.env_file import EnvFileError, load_env_file, parse_env_text, set_in_env_text, write_env_values
 from hiro_commons.systemd_service import render_env_file
 
 
@@ -84,3 +85,57 @@ def test_a_missing_file_says_what_to_do(tmp_path: Path) -> None:
     with pytest.raises(EnvFileError, match="is missing") as info:
         load_env_file(tmp_path / "gone.env", environ={})
     assert "hiro service install" in str(info.value)
+
+
+TEMPLATE = "# Secrets\n\n# Provider API keys\n# OPENAI_API_KEY=\n# GOOGLE_API_KEY=\nMINE=1\n"
+
+
+def test_a_key_takes_its_place_in_the_file_and_every_other_line_stays(tmp_path: Path) -> None:
+    path = tmp_path / "hiro.env"
+    path.write_bytes(TEMPLATE.encode())
+    write_env_values(path, {"OPENAI_API_KEY": "sk-1", "NEW_KEY": "n"})
+    assert path.read_bytes() == TEMPLATE.replace("# OPENAI_API_KEY=", "OPENAI_API_KEY=sk-1").encode() + b"NEW_KEY=n\n"
+    write_env_values(path, {"OPENAI_API_KEY": "sk-2"})
+    assert parse_env_text(path.read_text())[0] == {"OPENAI_API_KEY": "sk-2", "MINE": "1", "NEW_KEY": "n"}
+    write_env_values(path, {"OPENAI_API_KEY": None, "NEVER_SET": None, "NEW_KEY": None})
+    assert path.read_bytes() == TEMPLATE.encode() + b"# NEW_KEY=\n"
+
+
+def test_a_name_set_twice_is_left_with_the_new_value_alone() -> None:
+    assert set_in_env_text("A=1\nB=2\nA=3\n", {"A": "4"}) == "A=4\nB=2\n"
+    assert set_in_env_text("A=1\nB=2\nA=3", {"A": None}) == "# A=\nB=2\n"
+
+
+def test_a_file_saved_by_notepad_keeps_its_line_ends(tmp_path: Path) -> None:
+    path = tmp_path / "hiro.env"
+    path.write_bytes(b"\xef\xbb\xbfA=1\r\n# B=\r\n")
+    write_env_values(path, {"B": "2"})
+    assert path.read_bytes() == b"A=1\r\nB=2\r\n"
+
+
+@pytest.mark.parametrize("value", ["", "two words", 'a"b', "a'b", "a\\b", "a\nB=2", "a\n", "clé"])
+def test_a_value_the_file_could_not_give_back_is_refused_without_showing_it(tmp_path: Path, value: str) -> None:
+    path = tmp_path / "hiro.env"
+    path.write_text("A=1\n")
+    with pytest.raises(ValueError) as info:
+        write_env_values(path, {"A": value})
+    assert str(info.value) == "A can't be written to a secrets file" and path.read_text() == "A=1\n"
+
+
+def test_a_write_that_fails_leaves_the_file_as_it_was(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "hiro.env"
+    path.write_bytes(b"A=1\nB=2\n")
+    real, calls = os.write, []
+
+    def full_disk(fd: int, data) -> int:
+        calls.append(1)
+        if len(calls) == 1:
+            return real(fd, bytes(data)[:3])
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real(fd, data)
+
+    monkeypatch.setattr(os, "write", full_disk)
+    with pytest.raises(OSError):
+        write_env_values(path, {"A": "a-much-longer-key"})
+    assert path.read_bytes() == b"A=1\nB=2\n"

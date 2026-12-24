@@ -9,7 +9,6 @@ from hiro_commons.log import Logger
 from hiro_commons.systemd_service import (
     NeedsRootError,
     ServiceError,
-    ServiceUser,
     check_user_can_run,
     daemon_reload,
     env_file_path,
@@ -51,9 +50,6 @@ def require_install_rights(*, workspace: str | None = None, core_name: str | Non
             "Installing the HiroLeague service",
             ls.sudo_command(ls.hiro_executable(), "install", workspace=workspace, core_name=core_name),
         )
-
-
-ROOT = ServiceUser(name="root", uid=0, gid=0, group="root", home=Path("/root"))
 
 
 def install(*, workspace: str | None = None, core_name: str | None = None, **_: object) -> ServiceInstallResult:
@@ -102,7 +98,7 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         if front is not None:
             spec = dataclasses.replace(spec, environment={**spec.environment, ENV_FRONT_DOOR: front.admin})
         account.write_sudoers(account.sudoers_text("linux", account.admins(), ls.home(), unit))
-        env_created = install_service(spec, ROOT, ls.env_file_content(spec.name), start=False)
+        env_created = install_service(spec, core, ls.env_file_content(spec.name), start=False)
         apps_not_set = core_move.repair_apps(home, moved.apps) if moved is not None else []
         # A fix: `start` left a running core on its old release and unit when the install ran again (an upgrade)
         restart_service(name)

@@ -31,6 +31,7 @@ from hirocli.admin_svelte.routes.gateways import gateways_router
 from hirocli.admin_svelte.routes.graph_runs import graph_runs_router
 from hirocli.admin_svelte.routes.image_lab import image_lab_router
 from hirocli.admin_svelte.routes.knowledge import knowledge_router, knowledge_shared_router
+from hirocli.admin_svelte.routes.langsmith import langsmith_router
 from hirocli.admin_svelte.routes.logs import logs_router
 from hirocli.admin_svelte.routes.memory import memory_graph_router, memory_router
 from hirocli.admin_svelte.routes.jobs import jobs_router
@@ -81,6 +82,7 @@ api_router.include_router(config_router)
 api_router.include_router(catalog_router)
 api_router.include_router(providers_router)
 api_router.include_router(preferences_router)
+api_router.include_router(langsmith_router)  # Settings → General → Logs: the AI traces' switch and key
 api_router.include_router(web_search_router)  # Settings → Agent → Tools: the web search's key
 # Feature-gated: when Image Lab is hidden in the feature ledger, its endpoints are
 # not mounted at all, so the feature is genuinely unusable (not just hidden in the UI).

@@ -1187,6 +1187,15 @@
     "min": 50,
     "max": 1000000
   },
+  "logs.langsmith": {
+    "path": "logs.langsmith",
+    "nullable": false,
+    "type": "boolean",
+    "default": false,
+    "title": "Send AI traces to LangSmith",
+    "description": "Each AI call's prompt, answer and steps go to your own LangSmith account.",
+    "preferencesSaveSkip": true
+  },
   "image_profiles": {
     "path": "image_profiles",
     "nullable": false,

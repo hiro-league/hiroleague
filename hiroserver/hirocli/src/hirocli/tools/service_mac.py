@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import plistlib
-from pathlib import Path
 
 from hiro_commons.launchd_service import (
     install_service,
@@ -19,7 +18,7 @@ from hiro_commons.launchd_service import (
     uninstall_service,
 )
 from hiro_commons.log import Logger
-from hiro_commons.systemd_service import NeedsRootError, ServiceError, ServiceUser, write_env_file
+from hiro_commons.systemd_service import NeedsRootError, ServiceError, write_env_file
 
 from .. import core_account as account
 from .. import core_move
@@ -58,9 +57,6 @@ def require_install_rights(*, workspace: str | None = None, core_name: str | Non
         raise _needs_root("install", "Installing", workspace=workspace, core_name=core_name)
 
 
-ROOT = ServiceUser(name="root", uid=0, gid=0, group="wheel", home=Path("/var/root"))
-
-
 def install(*, workspace: str | None = None, core_name: str | None = None, **_: object) -> ServiceInstallResult:
     """The core as a LaunchDaemon under its own hidden account (the design's phase 13), as on Linux (service_linux):
     the program root's in the Hiro home's releases, the data the core's in ``<home>/data``; a core that ran under a
@@ -95,8 +91,8 @@ def install(*, workspace: str | None = None, core_name: str | None = None, **_: 
         # Fail before the service is changed when its account can't even start `hiro`
         ms.check_user_can_run(core, ms.program().as_posix())
         secrets = ms.secrets_file(workspace)
-        # Root's; the core's account reads it through its group (the server reads it itself: a plist is world-readable)
-        created = write_env_file(secrets, ms.env_file_content(name, workspace), ROOT, group=core.gid, mode=0o640)
+        # The core's account's own: it reads the file itself (a plist is world-readable) and saves the keys typed in the admin
+        created = write_env_file(secrets, ms.env_file_content(name, workspace), core)
         spec = ms.build_spec(user=core, workspace=workspace)
         if core_name:
             spec = dataclasses.replace(spec, environment={**spec.environment, ENV_CORE_NAME: core_name})

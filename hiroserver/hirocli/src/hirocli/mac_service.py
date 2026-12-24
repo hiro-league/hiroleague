@@ -100,7 +100,7 @@ def env_file_content(name: str, workspace: str | None) -> str:
         restart_command=f"sudo launchctl kickstart -k system/{label(workspace)}",
         sections=provider_env_sections(),
         reader_line=f"# Secrets for the HiroLeague service '{name}': the server reads this file each time it starts.",
-        access_line="# Only root and the core's account (its group, mode 0640) can read it. Keep it that way.",
+        access_line="# Only root and the core's account can read and change it (mode 0600): a key you type in Hiro is saved here.",
     )
 
 

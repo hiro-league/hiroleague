@@ -54,6 +54,11 @@ def check_key(provider_id: str, provider_name: str, api_key: str) -> str | None:
     check = CHECKS.get(provider_id)
     if check is None:
         return f"{provider_name}'s key can't be checked here yet: add it on the AI Models & Profiles page."
+    return run_check(check, provider_name, api_key)
+
+
+def run_check(check: KeyCheck, provider_name: str, api_key: str) -> str | None:
+    """`check_key` for a key that is no AI provider's too (LangSmith's): the same answers, in the same words."""
     try:
         mode = switchboard.check("ai", fakes=True)  # a test environment never calls a provider unasked
     except switchboard.Refused as refused:

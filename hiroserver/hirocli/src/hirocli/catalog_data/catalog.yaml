@@ -157,6 +157,16 @@ providers:
     docs_url: https://docs.tavily.com
     metadata_updated_at: "2026-12-22"
 
+  # The owner's own LangSmith account, optional: where Hiro's AI traces go when they are on (Settings > General > Logs).
+  # A key and no models, as the web search above.
+  - id: langsmith
+    display_name: LangSmith
+    hosting: cloud
+    serves: ai_traces
+    credential_env_keys: [LANGSMITH_API_KEY, LANGCHAIN_API_KEY]
+    docs_url: https://docs.langchain.com/langsmith
+    metadata_updated_at: "2026-12-24"
+
   # Rerank-only cloud providers (knowledge retrieval precision step). Local in-process
   # rerankers (FlashRank / FastEmbed / sentence-transformers) are NOT here — they live in the
   # services.knowledge local-reranker registry, mirroring the FastEmbed embedder fallback.

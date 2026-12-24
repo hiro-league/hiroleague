@@ -129,7 +129,7 @@ def test_env_file_lists_the_catalog_provider_variables() -> None:
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "DEEPSEEK_API_KEY"):
         assert f"# {name}=" in text
     assert "sudo systemctl restart hiro.service" in text
-    assert "Only root can read it" in text
+    assert "Only root and the core's account can read and change it (mode 0600)" in text
 
 
 def test_sudo_command_spells_out_the_path() -> None:
@@ -168,8 +168,8 @@ def test_install_as_root_runs_the_core_under_its_own_account(linux_as_root) -> N
     assert linux_as_root["layout"].data_dir.as_posix() == "/opt/hiroleague/data"
     assert linux_as_root["checked"] == ("hiro", [EXE, "--help"])
     assert linux_as_root["spec"].user == "hiro"
-    # The secrets file is root's: systemd hands its values to the service
-    assert linux_as_root["user"] == "root"
+    # The secrets file is the core's account's: a key typed in the admin is saved in it
+    assert linux_as_root["user"] == "hiro"
     assert linux_as_root["start"] is False
     assert "HIRO_ADMINS ALL=(hiro) NOPASSWD: /opt/hiroleague/current/bin/hiro" in linux_as_root["sudoers"]
     assert "# OPENAI_API_KEY=" in linux_as_root["env"]

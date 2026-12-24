@@ -329,7 +329,7 @@ name = "langsmith_api_key"
 what = "LangSmith's API key"
 when = "ai"
 env = "LANGSMITH_API_KEY"
-why = "the AI calls' traces in LangSmith, the one place each call's prompt, answer and thinking can be read: the blanking above takes the PC's own key, and LangSmith's free plan counts every trace, so a copy sends them only with real AI"
+why = "the AI calls' traces in LangSmith, the one place each call's prompt, answer and thinking can be read: the blanking above takes the PC's own key, and LangSmith's free plan counts every trace, so a copy sends them only with real AI, and with the setting on (Settings, General, Logs)"
 
 [[secret]]
 name = "plan_claude_code"

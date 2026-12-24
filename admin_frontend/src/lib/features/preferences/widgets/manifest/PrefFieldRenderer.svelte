@@ -35,6 +35,7 @@
   import SkillSwitches from '$lib/features/preferences/sections/SkillSwitches.svelte';
   import FaceRendererSetting from '$lib/features/preferences/sections/FaceRendererSetting.svelte';
   import WebSearchKey from '$lib/features/preferences/sections/WebSearchKey.svelte';
+  import LangSmithSetting from '$lib/features/preferences/sections/LangSmithSetting.svelte';
   import HttpsSetting from '$lib/features/https/HttpsSetting.svelte';
   import InitiationSettings from '$lib/features/preferences/sections/initiation/InitiationSettings.svelte';
 
@@ -49,6 +50,7 @@
     initiationSettings: InitiationSettings, // Hiro Row 1 - Mind B: the wake frequency
     faceRenderer: FaceRendererSetting, // mockup (Hiro Row 1 - Body): what draws Hiro's face
     webSearchKey: WebSearchKey, // the owner's own web search: its key, optional
+    langSmith: LangSmithSetting, // AI traces sent to the owner's LangSmith account, optional
     skillSwitches: SkillSwitches, // the skills' switches, and each one's text to read
     https: HttpsSetting
   };

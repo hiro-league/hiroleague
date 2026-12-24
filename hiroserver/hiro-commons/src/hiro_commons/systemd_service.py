@@ -404,10 +404,9 @@ def check_user_can_run(user: ServiceUser, exec_args: list[str]) -> None:
         )
 
 
-def write_env_file(path: Path, content: str, user: ServiceUser, *, group: int | None = None,
-                   mode: int = 0o600) -> bool:
-    """Create ``path`` (``mode``, owned by ``user`` and ``group``, its own group unless named) unless it exists; return
-    True when created.
+def write_env_file(path: Path, content: str, user: ServiceUser) -> bool:
+    """Create ``path`` (0600, owned by ``user``, the service's account: it saves the keys typed in its pages there)
+    unless it exists; return True when created.
 
     An existing file keeps its values; only its owner and mode are put right, since it holds
     secrets.
@@ -422,8 +421,8 @@ def write_env_file(path: Path, content: str, user: ServiceUser, *, group: int | 
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(content)
             created = True
-        os.chown(path, user.uid, user.gid if group is None else group)
-        os.chmod(path, mode)
+        os.chown(path, user.uid, user.gid)
+        os.chmod(path, 0o600)
         return created
     except OSError as exc:
         log.error("❌ Could not write the service environment file — HiroServer · service", path=str(path), error=str(exc))

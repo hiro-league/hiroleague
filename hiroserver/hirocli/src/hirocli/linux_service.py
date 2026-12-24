@@ -153,5 +153,5 @@ def env_file_content(name: str) -> str:
         user="root",
         restart_command=f"sudo systemctl restart {unit_file_name(name)}",
         sections=provider_env_sections(),
-        access_line="# Only root can read it (mode 0600): systemd hands its values to the service. Keep it that way.",
+        access_line="# Only root and the core's account can read and change it (mode 0600): a key you type in Hiro is saved here.",
     )

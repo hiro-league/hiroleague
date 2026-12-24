@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.service_keys import KeyNotKept
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.services.web.tavily import PROVIDER_ID
 from hirocli.tools.provider import ProviderAddApiKeyTool, ProviderRemoveTool
@@ -50,14 +51,17 @@ async def set_web_search_key(body: WebSearchKeyBody, workspace_id: WorkspaceIdDe
     try:
         await run_in_threadpool(ProviderAddApiKeyTool().execute, provider_id=PROVIDER_ID, api_key=key,
                                 workspace=workspace_id)
-    except RuntimeError as exc:  # no keyring: the store logged why
-        raise HTTPException(503, "The server couldn't keep the key: its password store didn't take it.") from exc
+    except KeyNotKept as exc:  # logged where it failed; its words are for people
+        raise HTTPException(503, str(exc)) from exc
     log.info("🔑 The web search's key was saved")
     return await run_in_threadpool(_now, workspace_id)
 
 
 @web_search_router.delete("/web-search")
 async def remove_web_search_key(workspace_id: WorkspaceIdDep) -> WebSearchKeyOut:
-    await run_in_threadpool(ProviderRemoveTool().execute, provider_id=PROVIDER_ID, workspace=workspace_id)
+    try:
+        await run_in_threadpool(ProviderRemoveTool().execute, provider_id=PROVIDER_ID, workspace=workspace_id)
+    except KeyNotKept as exc:
+        raise HTTPException(503, str(exc)) from exc
     log.info("🔑 The web search's key was removed")
     return await run_in_threadpool(_now, workspace_id)

@@ -343,14 +343,15 @@ def grant_change(path: Path, *, service_id: str) -> None:
 
 
 def lock_file(path: Path, *, service_id: str) -> None:
-    """A secrets file: SYSTEM and administrators in full, the service may read it, nobody else."""
+    """A secrets file: SYSTEM and administrators in full, the service may read and change it (it saves the keys typed
+    in its pages), nobody else."""
     account = f"{VIRTUAL_ACCOUNT_DOMAIN}\\{validate_id(service_id)}"
     _run_ok(
         [
             ICACLS, str(path), "/inheritance:r",
             "/grant:r", f"{SID_SYSTEM}:F",
             "/grant:r", f"{SID_ADMINISTRATORS}:F",
-            "/grant:r", f"{account}:R",
+            "/grant:r", f"{account}:M",
         ],
         f"Setting the permissions of {path}",
     )

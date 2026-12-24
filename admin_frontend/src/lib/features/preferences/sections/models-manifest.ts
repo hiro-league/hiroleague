@@ -137,7 +137,8 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [
         { kind: 'toggle', path: 'logs.keep_conversation_text' },
-        { kind: 'number', path: 'logs.folder_limit_mb' }
+        { kind: 'number', path: 'logs.folder_limit_mb' },
+        { kind: 'custom', component: 'langSmith', paths: [] } // saves at once by its own route
       ]
     },
     // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.

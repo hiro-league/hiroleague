@@ -512,6 +512,10 @@ async def _main(
              process_age_s=round(time.time() - psutil.Process().create_time(), 1))
     # Before anything reads a provider key: they come from the environment when the keyring is off (a service).
     _load_service_secrets()
+    # The AI calls' traces, to the owner's LangSmith when they turned it on; its key is among the secrets just loaded
+    from hirocli.runtime.ai_traces import AiTraces
+
+    await AiTraces(ctx).start()
     log.info(
         f"✅ Loaded workspace '{workspace_name}' config",
         http_port=ctx.config.http_port,

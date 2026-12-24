@@ -1529,13 +1529,21 @@
           "minimum": 50,
           "title": "Logs folder size limit (MB)",
           "type": "integer"
+        },
+        "langsmith": {
+          "default": false,
+          "description": "Each AI call's prompt, answer and steps go to your own LangSmith account.",
+          "preferencesSaveSkip": true,
+          "title": "Send AI traces to LangSmith",
+          "type": "boolean"
         }
       },
       "title": "LogsPreferences",
       "type": "object",
       "required": [
         "keep_conversation_text",
-        "folder_limit_mb"
+        "folder_limit_mb",
+        "langsmith"
       ]
     },
     "MediaPreferences": {

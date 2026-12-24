@@ -194,7 +194,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
   },
   "logs": {
     "keep_conversation_text": false,
-    "folder_limit_mb": 2048
+    "folder_limit_mb": 2048,
+    "langsmith": false
   },
   "image_profiles": {
     "image_playground": {

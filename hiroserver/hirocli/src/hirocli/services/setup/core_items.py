@@ -41,6 +41,7 @@ from ...domain.channel_config import load_channel_config
 from ...domain.config import load_config
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
+from ...domain.service_keys import KeyNotKept
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
 from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences
@@ -241,7 +242,10 @@ def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
         return refused(CHAT, f"Hiro's catalog has no chat model of {name}'s yet: pick another provider.")
     if (fix := check_key(pid, name, key)) is not None:
         return refused("api_key", fix)
-    CredentialStore(ctx.path, ctx.workspace_id).set_api_key(pid, key)
+    try:
+        CredentialStore(ctx.path, ctx.workspace_id).set_api_key(pid, key)
+    except KeyNotKept as exc:  # its words are for people
+        return refused("api_key", str(exc))
     # Empty: a job this provider has no model for, or memory that has its model already: left as it is.
     words = set_models(ctx, chat, listen or None, memory or None)
     log.info(f"✅ AI key added — {name} · chat {chat}{f', listening {listen}' if listen else ''}"

@@ -386,6 +386,10 @@ export type KeepConversationTextInLogsAndDiagnostics = boolean;
  * Past it, the oldest days of every part's logs are deleted first. Today's are always kept.
  */
 export type LogsFolderSizeLimitMB = number;
+/**
+ * Each AI call's prompt, answer and steps go to your own LangSmith account.
+ */
+export type SendAITracesToLangSmith = boolean;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -846,6 +850,7 @@ export interface LimitsPreferences {
 export interface LogsPreferences {
   keep_conversation_text: KeepConversationTextInLogsAndDiagnostics;
   folder_limit_mb: LogsFolderSizeLimitMB;
+  langsmith: SendAITracesToLangSmith;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;

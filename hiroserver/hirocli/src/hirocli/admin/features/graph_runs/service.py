@@ -465,14 +465,14 @@ def _float_or_blank(value: Any) -> float | str:
         return ""
 
 
-def langsmith_url_for_run(run_id: str) -> str | None:
+def langsmith_url_for_run(run_id: str, api_key: str | None) -> str | None:
     """Resolve the LangSmith **browser** URL for a ledger run via the official API (sync).
 
     The LangSmith run id is **UUID5(NAMESPACE_URL, ledger ``run_id``)** — the same value
     ``agent_manager`` passes as ``RunnableConfig["run_id"]`` so tracing and this lookup align.
 
-    Requires ``LANGCHAIN_API_KEY`` or ``LANGSMITH_API_KEY`` (same as LangSmith ``Client()``).
-    Returns ``None`` if the package is missing, credentials absent, or the run is not found yet.
+    ``api_key`` is the owner's LangSmith key (``services.langsmith.kept_key``). Returns ``None`` when there is none,
+    the package is missing or the run is not found yet.
 
     **Latency:** one ``read_run`` HTTP call (typically tens–hundreds of ms). Call from a worker
     thread (e.g. ``run_in_threadpool``) so the asyncio event loop is not blocked.
@@ -481,11 +481,6 @@ def langsmith_url_for_run(run_id: str) -> str | None:
     if not ledger_run_id:
         return None
 
-    api_key = (
-        os.environ.get("LANGCHAIN_API_KEY")
-        or os.environ.get("LANGSMITH_API_KEY")
-        or ""
-    ).strip()
     if not api_key:
         return None
 
@@ -498,7 +493,7 @@ def langsmith_url_for_run(run_id: str) -> str | None:
     trace_id = str(langsmith_run_id(ledger_run_id))
 
     try:
-        client = Client()
+        client = Client(api_key=api_key)
         run = client.read_run(trace_id, load_child_runs=False)
     except Exception as exc:
         # Run may not be ingested yet, or id mismatch — omit link rather than show a bad URL.
