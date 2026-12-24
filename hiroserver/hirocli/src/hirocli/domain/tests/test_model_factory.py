@@ -376,6 +376,26 @@ def test_anthropic_off_uses_model_specific_off_type(
     assert opus.effort == "low"
 
 
+@pytest.mark.parametrize("model_id", ["anthropic:claude-opus-5-6", "anthropic:claude-sonnet-5-6"])
+@pytest.mark.parametrize(("level", "effort"), [("off", "low"), ("low", "low"), ("high", "high"), (None, None)])
+def test_claude_5_6_is_sent_only_what_it_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_id: str, level: str | None, effort: str | None,
+) -> None:
+    """The bundled rows, through to the request: 5.6 answers 400 to thinking "disabled" or "between_tools", to a
+    temperature and to a forced tool choice, so "off" is its lowest effort."""
+    wid = _registry(monkeypatch, tmp_path)
+    store = CredentialStore(tmp_path, wid, _test_secrets={})
+    store.set_api_key("anthropic", "sk-ant-test")
+    model = create_chat_model(
+        model_id, workspace_path=tmp_path, credential_store=store, temperature=0.3, max_tokens=8192, thinking=level,
+    )
+    sent = model._get_request_payload("hi")
+    assert sent["model"] == model_id.split(":")[1] and sent["max_tokens"] == 8192
+    assert sent.get("thinking") in (None, {"type": "adaptive"})
+    assert (sent.get("output_config") or {}).get("effort") == effort
+    assert not {"temperature", "top_p", "top_k", "tool_choice"} & set(sent)
+
+
 def test_anthropic_no_thinking_level_sends_model_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

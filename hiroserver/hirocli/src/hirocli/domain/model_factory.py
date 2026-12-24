@@ -494,7 +494,7 @@ def _anthropic_thinking_kwargs(thinking: ThinkingLevel | None, spec: ModelSpec) 
     Every current Claude model (5.x) uses adaptive thinking; ``enabled`` + ``budget_tokens`` is a
     400 on them. Depth is steered with ``effort`` (low…max). ``off`` uses the model's
     ``thinking_off_type`` ("disabled" / "between_tools") where it has one; models that cannot turn
-    thinking off (Opus 5.5, Fable 5.1) get adaptive thinking at their lowest effort instead.
+    thinking off (Opus, Sonnet 5.6, Fable) get adaptive thinking at their lowest effort instead.
     ``None`` sends nothing, so the model applies its own default (adaptive, default effort).
     """
     if thinking is None or not spec.supports_reasoning():

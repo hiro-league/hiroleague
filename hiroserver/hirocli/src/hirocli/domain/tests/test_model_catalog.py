@@ -74,6 +74,16 @@ def test_bundled_catalog_loads() -> None:
     assert "max" in sonnet.reasoning_efforts
     opus = cat.get_model("anthropic:claude-opus-5-5")
     assert opus is not None and opus.thinking_off_type is None
+    # 5.6: neither can turn thinking off (Sonnet 5.6 refuses between_tools), at 5.5's prices.
+    for name, before in (("opus", opus), ("sonnet", sonnet)):
+        newer = cat.get_model(f"anthropic:claude-{name}-5-6")
+        assert newer is not None and newer.thinking_off_type is None
+        assert newer.model_class == before.model_class and newer.reasoning_efforts == before.reasoning_efforts
+        assert newer.pricing is not None and before.pricing is not None
+        assert newer.pricing.input_per_1m_tokens == before.pricing.input_per_1m_tokens
+        assert newer.pricing.output_per_1m_tokens == before.pricing.output_per_1m_tokens
+    anthropic = cat.get_provider("anthropic")
+    assert anthropic is not None and (anthropic.recommended_models or {})["chat"] == "anthropic:claude-sonnet-5-6"
 
     voyage_rr = cat.get_model("voyage:rerank-3")
     assert voyage_rr is not None and voyage_rr.pricing is not None

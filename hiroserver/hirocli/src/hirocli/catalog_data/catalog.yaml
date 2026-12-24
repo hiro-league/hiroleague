@@ -78,8 +78,8 @@ providers:
     credential_env_keys: [ANTHROPIC_API_KEY]
     docs_url: https://platform.claude.com/docs
     recommended_models:
-      chat: anthropic:claude-sonnet-5-5
-    metadata_updated_at: "2026-11-06"
+      chat: anthropic:claude-sonnet-5-6
+    metadata_updated_at: "2026-12-24"
 
   # DeepSeek V4 — OpenAI-compatible (api.deepseek.com). Unified dual-mode models
   # (thinking / non-thinking) toggled per-request; deepseek-chat/reasoner were retired 2026-07-24.
@@ -547,10 +547,12 @@ models:
       pricing_updated_at: "2026-11-06"
       pricing_source: https://aistudio.google.com/docs/pricing
 
-  # --- Anthropic Claude (platform.claude.com/docs/en/about-claude/models/overview; checked 2026-11-06) ---
-  # Current lineup only. All four: 1M context, 128K max output, adaptive thinking steered by
+  # --- Anthropic Claude (platform.claude.com/docs/en/about-claude/models/overview; 5.6 rows checked 2026-12-24, the others 2026-11-06) ---
+  # Opus 5.5 and Sonnet 5.5 stay while AI profiles name them (a profile on a model with no row is refused); their rows
+  # go once every profile is on 5.6. All: 1M context, 128K max output, adaptive thinking steered by
   # `effort` (low–max). None accepts temperature (and the 2.x SDK's API version rejects it on every
-  # model). thinking_off_type = how to switch up-front thinking off; Opus 5.5 / Fable 5.1 cannot.
+  # model). thinking_off_type = how to switch up-front thinking off; a row
+  # without it cannot (Opus, Sonnet 5.6, Fable).
   - id: anthropic:claude-fable-5-1
     provider_id: anthropic
     display_name: Claude Fable 5.1
@@ -569,6 +571,24 @@ models:
       pricing_updated_at: "2026-11-06"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
 
+  - id: anthropic:claude-opus-5-6
+    provider_id: anthropic
+    display_name: Claude Opus 5.6
+    released_at: "2026-12-21"
+    model_kind: chat
+    model_class: reasoning
+    context_window: 1000000
+    modalities: [text, image_in]
+    features: [tools, structured_output, streaming, reasoning]
+    reasoning_efforts: [low, medium, high, xhigh, max]
+    notes: Adaptive thinking always on (cannot be disabled; default effort medium). Rejects forced tool_choice. Needs 30-day data retention.
+    pricing:
+      input_per_1m_tokens: 4.00
+      cached_input_per_1m_tokens: 0.20
+      output_per_1m_tokens: 20.00
+      pricing_updated_at: "2026-12-24"
+      pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
+
   - id: anthropic:claude-opus-5-5
     provider_id: anthropic
     display_name: Claude Opus 5.5
@@ -585,6 +605,24 @@ models:
       cached_input_per_1m_tokens: 0.20
       output_per_1m_tokens: 20.00
       pricing_updated_at: "2026-11-06"
+      pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
+
+  - id: anthropic:claude-sonnet-5-6
+    provider_id: anthropic
+    display_name: Claude Sonnet 5.6
+    released_at: "2026-12-21"
+    model_kind: chat
+    model_class: agentic
+    context_window: 1000000
+    modalities: [text, image_in]
+    features: [tools, structured_output, streaming, reasoning]
+    reasoning_efforts: [low, medium, high, xhigh, max]
+    notes: Adaptive thinking always on (cannot be disabled; default effort medium). Rejects forced tool_choice.
+    pricing:
+      input_per_1m_tokens: 2.00
+      cached_input_per_1m_tokens: 0.10
+      output_per_1m_tokens: 10.00
+      pricing_updated_at: "2026-12-24"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
 
   - id: anthropic:claude-sonnet-5-5

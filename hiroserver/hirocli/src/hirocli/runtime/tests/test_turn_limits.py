@@ -141,6 +141,27 @@ async def test_a_turn_that_keeps_calling_tools_ends_at_the_cap_with_a_reply(tmp_
 
 
 @pytest.mark.asyncio
+async def test_each_call_of_a_turn_only_adds_to_what_the_one_before_was_sent(tmp_path: Path) -> None:
+    """Claude 5.6 refuses a turn whose earlier messages changed since the model thought (a 400), so a round of tools
+    is added after what was sent, the last answer's note included, and nothing before it moves."""
+    thought = [{"type": "thinking", "thinking": "", "signature": "s1"}]
+    first = ai_tool_call("echo_tool", {"text": "1"})
+    model = RecordingChatModel(responses=[
+        first.model_copy(update={"content": thought}), ai_tool_call("echo_tool", {"text": "2"}), ai_text("Done."),
+    ])
+    compiled, _, _ = _build(tmp_path, model)
+
+    await run_graph(compiled, _state(tmp_path, cap=2))
+
+    calls = [[(m.type, m.content) for m in sent] for sent in model.sent]
+    assert len(calls) == 3
+    for before, after in zip(calls, calls[1:], strict=False):
+        assert after[: len(before)] == before and len(after) > len(before)
+    # The thinking goes back exactly as it came
+    assert ("ai", thought) in calls[1] and ("ai", thought) in calls[2]
+
+
+@pytest.mark.asyncio
 async def test_a_last_answer_with_no_text_gives_the_person_words(tmp_path: Path, caplog) -> None:
     caplog.set_level(logging.DEBUG, logger="AGENT.GRAPH")
     model = ScriptedChatModel(responses=[ai_tool_call("echo_tool", {"text": "x"})])  # always a tool call, no text

@@ -7,7 +7,7 @@ decomposition; the tool runs the sub-queries concurrently). The loop ends two wa
 - **Exit A (natural stop)** — the model emits a turn with NO tool call; that turn's content IS its
   final answer, so we reuse it (no extra call).
 - **Exit B (budget exhausted)** — the loop hits the turn cap while still searching; there is no
-  answer turn yet, so we run ONE tool-free ``_final_answer_turn`` to compose an answer over the
+  answer turn yet, so we run ONE ``_final_answer_turn``, where no search runs, to compose an answer over the
   full accumulator.
 
 Reduce was removed (2026-06): the agent no longer declares a reduce op. The caller
@@ -275,9 +275,11 @@ async def _final_answer_turn(
     messages: list[AnyMessage],
     instruction: str = _FINAL_ANSWER_INSTRUCTION,
 ) -> tuple[str, Any]:
-    """Exit B only: ONE tool-free call → a plain final answer over the accumulator. We invoke the
-    tools-UNBOUND model (not ``search_model``) so it cannot search again and is forced to answer —
-    provider-uniform, no structured-output schema needed. Never raises (degrades to empty answer).
+    """Exit B only: ONE more call → a plain final answer over the accumulator. No search runs after it: a search it
+    still asks for is dropped. ``model`` is the search turns' own, its tool still bound, as the chat's last answer
+    (``runtime/agent_graph``): Claude 5.6 answers 400 when the tool list changes while its thinking from the search
+    turns is sent back, and the recall came back empty. Provider-uniform, no structured-output schema needed. Never
+    raises (degrades to empty answer).
 
     Returns ``(answer_text, raw_reply)`` — the raw reply carries ``usage_metadata`` for the ledger."""
     final_messages = [*messages, HumanMessage(content=instruction)]
@@ -286,7 +288,10 @@ async def _final_answer_turn(
     except Exception:
         log.warning("⚠️ retrieval — final answer turn failed; empty answer", exc_info=True)
         return "", None
-    return normalize_reply_content(getattr(reply, "content", "")).strip(), reply
+    answer = normalize_reply_content(getattr(reply, "content", "")).strip()
+    if not answer and getattr(reply, "tool_calls", None):
+        log.warning("⚠️ retrieval — final answer turn asked to search again; empty answer")
+    return answer, reply
 
 
 async def run_retrieval(
@@ -473,7 +478,7 @@ async def run_retrieval(
     else:
         # Exit B (budget exhausted) or an empty/groundless stop. Degenerate floor first (design §10):
         # if the loop found nothing, run one verbatim search so recall is never worse than the
-        # pre-agentic single-shot baseline; then ONE tool-free answer turn over the accumulator.
+        # pre-agentic single-shot baseline; then ONE answer turn over the accumulator.
         if acc.size() == 0:
             log.warning(
                 "⚠️ retrieval — empty accumulator after loop; running verbatim fallback · q='%s'",
@@ -491,7 +496,7 @@ async def run_retrieval(
         # reads e.g. "4 / 4" instead of "5 / 4".
         t_ans = time.perf_counter()
         answer_text, final_raw = await _final_answer_turn(
-            model=model,
+            model=search_model,
             messages=messages,
             instruction=_FINAL_PICKS_INSTRUCTION if pick_useful else _FINAL_ANSWER_INSTRUCTION,
         )
