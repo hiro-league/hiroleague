@@ -2,6 +2,23 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.47 · build 49 - Thu, Dec 24, 2026, 7:40 PM
+
+### Core
+
+#### Added
+
+- Settings › General › Logs has a switch, "Send AI traces to LangSmith", which sends each AI call's prompt, answer and steps to your own LangSmith account. It is off at first, asks for your key when you turn it on, and takes effect at once.
+
+#### Changed
+
+- `LANGSMITH_TRACING` and `LANGCHAIN_TRACING_V2` no longer turn LangSmith on: the switch in Settings does. If you sent traces that way, turn the switch on after the upgrade; a key already in the environment or in `hiro.env` is used.
+- Removing an AI provider's key in the admin also removes it from `hiro.env` when Hiro runs as a service.
+
+#### Fixed
+
+- A key typed in the admin is kept when Hiro runs as a service: it is saved in the service's `hiro.env` and used at once. On a service installed before this release, the admin shows the one command to run first.
+
 ## Hiro League 0.3.46 · build 48 - Thu, Dec 24, 2026, 3:02 AM
 
 ### Core
