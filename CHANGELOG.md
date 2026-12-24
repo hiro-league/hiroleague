@@ -2,6 +2,18 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.46 · build 48 - Thu, Dec 24, 2026, 3:02 AM
+
+### Core
+
+#### Added
+
+- AI Models & Profiles lists Claude Opus 5.6 and Claude Sonnet 5.6, at the same prices as 5.5. Neither can turn thinking off, so a profile set to off uses their lowest thinking level.
+
+#### Changed
+
+- Sonnet 5.6 is the model recommended for chat with Anthropic. A profile you already have keeps its model until you change it.
+
 ## Hiro League 0.3.45 · build 47 - Thu, Dec 24, 2026, 1:12 AM
 
 ### Core
