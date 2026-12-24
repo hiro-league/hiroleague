@@ -313,6 +313,21 @@ def test_google_thinking_maps_for_the_bundled_gemini_4_models(model: str) -> Non
     assert _google_thinking_kwargs(None, spec) == {}
 
 
+def test_google_thinking_maps_for_the_bundled_helium() -> None:
+    """Helium takes `minimal` as it is, and `off` goes to it, its lowest."""
+    from hirocli.domain.model_catalog import reload_model_catalog
+    from hirocli.domain.model_factory import _google_thinking_kwargs
+
+    spec = reload_model_catalog().get_model("google:gemini-helium")
+    assert spec is not None
+    sent = {level: _google_thinking_kwargs(level, spec) for level in ("off", "minimal", "low")}
+    assert sent == {
+        "off": {"thinking_level": "minimal"},
+        "minimal": {"thinking_level": "minimal"},
+        "low": {"thinking_level": "low"},
+    }
+
+
 def test_google_off_maps_to_lowest_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wid = _registry(monkeypatch, tmp_path)
     _patch_catalog(tmp_path, monkeypatch)

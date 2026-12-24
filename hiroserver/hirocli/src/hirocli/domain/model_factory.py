@@ -473,8 +473,9 @@ def _google_thinking_kwargs(thinking: ThinkingLevel | None, spec: ModelSpec) -> 
     """Map ThinkingLevel → Gemini ``thinking_level`` clamped to what the model accepts.
 
     Gemini 3.5+ only documents ``thinking_level`` (``thinking_budget`` is gone from the docs), and
-    the level set differs per model: ``minimal`` is an error on 3.8 Flash and every Gemini 4. These
-    models cannot turn thinking fully off, so ``off`` maps to the model's lowest level.
+    the level set differs per model: ``minimal`` is an error on 3.8 Flash and every ``gemini-4-*``,
+    while Helium takes it. These models cannot turn thinking fully off, so ``off`` maps to the
+    model's lowest level.
     """
     if thinking is None or not spec.supports_reasoning():
         return {}
