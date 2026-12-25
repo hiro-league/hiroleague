@@ -74,6 +74,12 @@ def test_k_hop_bounds() -> None:
         GraphPreferences(k_hop=4)
 
 
+def test_memory_search_reads_facts_and_people_by_default_and_a_saved_choice_stays() -> None:
+    assert WorkspacePreferences().graph.search_scope == "edges_and_nodes"
+    assert GraphPreferences().search_recipe == "rrf"  # it needs no reranker, which a new installation doesn't have
+    assert WorkspacePreferences.model_validate({"graph": {"search_scope": "edges"}}).graph.search_scope == "edges"
+
+
 def test_search_scope_accepts_edges_and_episodes() -> None:
     # New edges+episodes ablation scope (episodes WITHOUT entity nodes).
     prefs = GraphPreferences(search_scope="edges_and_episodes", search_recipe="rrf")

@@ -128,7 +128,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "temporal_default": "all",
     "k_hop": 2,
     "search_recipe": "rrf",
-    "search_scope": "edges",
+    "search_scope": "edges_and_nodes",
     "entity_ontology": "typed",
     "custom_extraction_instructions": "Capture first-person preferences, goals, habits and activities as facts even when only the speaker is named; treat the activity/topic/object as the second entity.",
     "sim_min_score": 0.4,

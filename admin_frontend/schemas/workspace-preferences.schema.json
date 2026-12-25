@@ -750,7 +750,7 @@
           "type": "string"
         },
         "search_scope": {
-          "default": "edges",
+          "default": "edges_and_nodes",
           "description": "Which graph elements memory recall and knowledge retrieval READ from (orthogonal to Search recipe above). Edges = facts between entities (relations). Nodes = per-entity summaries (attribute-style memories, e.g. age, role, mood). Episodes = the raw conversation text of each saved turn \u2014 BM25 keyword match only (paraphrases may miss), useful as last-resort recall. \"Edges + Episodes\" keeps the raw turns but drops entity summaries (to test whether entity summaries are redundant with episodes).",
           "enum": [
             "edges",

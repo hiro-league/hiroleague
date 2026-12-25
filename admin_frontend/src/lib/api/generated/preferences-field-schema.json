@@ -724,7 +724,7 @@
     "path": "graph.search_scope",
     "nullable": false,
     "type": "string",
-    "default": "edges",
+    "default": "edges_and_nodes",
     "enum": [
       "edges",
       "edges_and_nodes",
