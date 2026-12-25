@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/gateway/gateway_notifier.dart';
 import '../experiments/dot_matrix/dot_matrix_game.dart';
 import 'chat_app_bar.dart';
+import 'widgets/hiro_problems_banner.dart';
 import 'widgets/pair_again_banner.dart';
 import 'widgets/update_app_banner.dart';
 import 'widgets/input_bar/message_input_bar.dart';
@@ -58,6 +59,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         children: [
           const PairAgainBanner(),
           const UpdateAppBanner(),
+          const HiroProblemsBanner(),
           // --- Dot matrix panel: collapsible ---
           AnimatedSize(
             duration: const Duration(milliseconds: 300),

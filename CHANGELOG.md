@@ -2,6 +2,32 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.49 · build 51 - Fri, Dec 25, 2026, 1:08 AM
+
+### Core
+
+#### Added
+
+- An AI profile can warn the owner once 80% of its daily limit is used, on WhatsApp and as a warning in the admin. It is on for a new installation's chat profile; for any other profile, tick "Warn me when 80% of the daily limit is used" in its editor.
+- The admin's chat shows a warning bar when something is wrong with Hiro, such as a channel that is down or an AI limit that is close.
+- The admin's chat says "Hiro is having trouble answering, trying again" while Hiro retries an answer.
+
+#### Changed
+
+- Hiro answers sooner: searching its memory no longer waits for the face's reaction, and the reply is sent before its own feeling is picked.
+- An AI profile's fallback now answers in every job of Hiro's, memory and reading pictures included, when the model fails, is too slow or has used its daily limit.
+- System notices, such as a channel that went down, go to the owner's WhatsApp, starting with "System message:", and no longer appear as messages from Hiro in a chat.
+
+#### Fixed
+
+- Hiro no longer gives up after one empty answer from an AI model: it asks once more, then asks the profile's fallback.
+
+### Device app
+
+#### Added
+
+- The owner sees a warning bar in the chat when something is wrong with Hiro, such as an AI limit that is close. It needs this version of the app and of Hiro League.
+
 ## Hiro League 0.3.48 · build 50 - Thu, Dec 24, 2026, 8:41 PM
 
 ### Core

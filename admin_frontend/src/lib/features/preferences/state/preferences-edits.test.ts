@@ -100,6 +100,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
           max_cost_day: 1,
           max_per_hour: null,
           at_once: 1,
+          warn_near_limit: true,
           fallback: null,
           preset: 'chat'
         }

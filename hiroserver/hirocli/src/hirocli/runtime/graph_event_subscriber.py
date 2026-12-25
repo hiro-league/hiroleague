@@ -50,6 +50,7 @@ from hiro_commons.log import Logger
 from .agent_graph import (
     GRAPH_ERROR,
     GRAPH_INGEST_COMPLETED,
+    GRAPH_LLM_TRYING_AGAIN,
     GRAPH_LLM_USAGE,
     GRAPH_MEMORY_RETRIEVED,
     GRAPH_MEMORY_STORED,
@@ -95,6 +96,7 @@ _CURRENT_STEP_BY_EVENT: dict[str, str | None] = {
     GRAPH_STT_COMPLETED: "transcribed",
     GRAPH_VISION_COMPLETED: "image_read",
     GRAPH_LLM_USAGE: "thinking",
+    GRAPH_LLM_TRYING_AGAIN: "trying_again",
     GRAPH_TOOL_COMPLETED: "tool_used",
     GRAPH_MEMORY_RETRIEVED: "memory_retrieved",
     GRAPH_MEMORY_STORED: "memory_stored",
@@ -587,15 +589,15 @@ class GraphEventSubscriber:
     ) -> None:
         """Write Hiro's reaction on the person's message, under its own key (Hiro Row 1 - Body, phase 10): the chat
         page reads it at its next poll, while Hiro still thinks; and beside it, why each part that doesn't show doesn't
-        (phase 12). One that comes once the reply is out never shows, so it is kept as a reason only: the face and the
-        actions' count don't take it for one that played. No frame carries it. A message whose save failed has no row,
-        and its reaction is dropped."""
+        (phase 12). One that comes once the reply is out, or the turn has ended (it is picked beside the turn), never
+        shows, so it is kept as a reason only: the face and the actions' count don't take it for one that played. No
+        frame carries it. A message whose save failed has no row, and its reaction is dropped."""
         reaction, reasons = payload.get("reaction"), dict(payload.get("not_shown") or {})
-        run = self._run_state.get(str(payload.get("inbound_id") or inbound.routing.id), {})
-        msg_pk = run.get("inbound_msg_pk")
+        run = self._run_state.get(str(payload.get("inbound_id") or inbound.routing.id))
+        msg_pk = payload.get("inbound_msg_pk")  # the message's row, from the turn: its own state may have gone
         if not isinstance(msg_pk, int):
             return
-        if isinstance(reaction, dict) and isinstance(run.get("reply_pk"), int):
+        if isinstance(reaction, dict) and (run is None or isinstance(run.get("reply_pk"), int)):
             if reaction.get("feeling"):
                 reasons["feeling"] = why_not(WHY_LATE, name=reaction["feeling"])
             if reaction.get("action"):

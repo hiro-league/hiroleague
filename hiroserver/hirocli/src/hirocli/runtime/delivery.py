@@ -33,7 +33,7 @@ from hiro_commons.timestamps import human_datetime, utc_now
 
 from ..domain import mind_records, reply_delivery
 from ..services.ai_ask.gate import noting_calls
-from .event_hub import CHOSEN_BY_HOUSE, FAILED, SENT, Event
+from .event_hub import CHOSEN_BY_HOUSE, FAILED, NOT_SENT, SENT, Event
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
@@ -97,7 +97,8 @@ class Delivery:
         return Path(self._ctx.workspace_path)
 
     async def deliver(self, event: Event) -> str:
-        """Say one event through the one way to speak; answers sent or failed."""
+        """Say one event through the one way to speak; answers sent, failed, or not sent (a notice of the house with no
+        WhatsApp to go to now)."""
         from .speak import NotWorded, Saying, speak
 
         path = self._path
@@ -123,6 +124,14 @@ class Delivery:
                 spoken = await speak(self._ctx, saying, self._emit)
             except NotWorded:  # never: a reminder always has its plain words
                 spoken = None
+        if house and spoken is not None and not spoken.sent:
+            # A notice of the house goes on WhatsApp only, and is never kept to go later: the pages show what is wrong
+            ended = waits or f"Not sent on WhatsApp: {spoken.error or 'it is off here'}"
+            log.info(f"Delivery: {saying.why.lower() or 'a notice'} — {ended[:1].lower()}{ended[1:]}",
+                     sending_id=event.sending_id)
+            await self._record(event, at, started, [("About", saying.about), ("To", spoken.name)],
+                               [("Text", saying.words), ("Sent", ended)], None, ended)
+            return NOT_SENT
         if spoken is None or (not spoken.already and not spoken.kept and "whatsapp" not in spoken.sent_to):
             name = spoken.name if spoken else ""
             log.warning(f"⚠️ Delivery: not sent to {name or 'them'} — the core's chat couldn't keep it",
@@ -143,8 +152,8 @@ class Delivery:
             waits = "Goes with its link's card" if spoken.waits_for_card else "Waits for WhatsApp to be back"
         log.info(f"⬆️ Delivery: {saying.why.lower() or 'a message'} sent to {spoken.name} — {' and '.join(reached)}",
                  sending_id=event.sending_id, worded=spoken.worded, chars=len(spoken.words), sent_to=reached)
-        marked = "" if house else ", marked as started by Hiro"
-        saved = f"In {spoken.name}'s conversation{marked}" if spoken.kept else "Not kept in the conversation"
+        saved = ("In no chat: the pages show it as a warning" if house else
+                 f"In {spoken.name}'s conversation, marked as started by Hiro" if spoken.kept else "Not kept in the conversation")
         gave_out = [("Text", spoken.words), ("Sent", places or "Nowhere yet"), ("Saved", saved)]
         outcome = f"Sent to {places}, {how}" if places else f"Kept, {how}"
         if waits:
@@ -195,6 +204,11 @@ class Delivery:
             return "Not sent: it came back before quiet hours ended, so no copy was needed"
         if until is None:
             return ""
+        if event.loses_value_at is not None and until >= event.loses_value_at:
+            log.info(f"Delivery: the notice for {part} is over before quiet hours end — no WhatsApp copy is sent",
+                     sending_id=event.sending_id)
+            saying.whatsapp = False
+            return "Not sent: it is over before quiet hours end"
         saying.whatsapp_from = until
         log.info("Delivery: the notice's WhatsApp copy waits for quiet hours to end", sending_id=event.sending_id,
                  until=until.isoformat())

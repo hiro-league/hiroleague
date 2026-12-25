@@ -77,6 +77,7 @@ def profile_rows(
                     "max_cost_day": profile.max_cost_day,
                     "max_per_hour": profile.max_per_hour,
                     "at_once": profile.at_once,
+                    "warn_near_limit": profile.warn_near_limit,
                 },
                 "budget_hint": budget_hint(profile, kind),
                 "today": {

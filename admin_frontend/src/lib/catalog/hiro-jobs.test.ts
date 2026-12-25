@@ -25,6 +25,7 @@ const profile = (label: string, model: string, extra: Partial<AiProfile> = {}): 
   max_cost_day: 1,
   max_per_hour: null,
   at_once: 1,
+  warn_near_limit: false,
   fallback: null,
   preset: null,
   ...extra

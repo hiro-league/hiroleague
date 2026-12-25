@@ -20,6 +20,8 @@ GRAPH_INGEST_COMPLETED = "graph.ingest.completed"
 GRAPH_STT_COMPLETED = "graph.stt.completed"
 GRAPH_VISION_COMPLETED = "graph.vision.completed"
 GRAPH_LLM_USAGE = "graph.llm.usage"
+# The model's answer was empty and it, or a backup, is asked again: the chat page says so beside the typing dots
+GRAPH_LLM_TRYING_AGAIN = "graph.llm.trying_again"
 GRAPH_TOOL_COMPLETED = "graph.tool.completed"
 GRAPH_MEMORY_RETRIEVED = "graph.memory.retrieved"
 GRAPH_MEMORY_STORED = "graph.memory.stored"
@@ -71,6 +73,11 @@ class LlmUsagePayload(TypedDict, total=False):
     reasoning_tokens: int
     estimated_input_tokens: int
     usage_available: bool
+
+
+class LlmTryingAgainPayload(TypedDict):
+    inbound_id: str
+    chat_channel_id: int
 
 
 class ToolCompletedPayload(TypedDict):

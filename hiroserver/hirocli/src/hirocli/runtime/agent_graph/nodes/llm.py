@@ -32,7 +32,7 @@ from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.types import StreamWriter
 
 from ..config import ChatGraphConfig
-from ..events import GRAPH_LLM_USAGE, GRAPH_TOOL_COMPLETED
+from ..events import GRAPH_LLM_TRYING_AGAIN, GRAPH_LLM_USAGE, GRAPH_TOOL_COMPLETED
 from ..graph_kit import (
     IDENTITY_PEER_KEYS,
     emit,
@@ -43,9 +43,10 @@ from ..graph_kit import (
     tool_call_name,
     tool_result_bounded,
 )
-from hiro_memory.replies import llm_usage_payload, normalize_reply_content
+from hiro_memory.replies import answered_by, llm_usage_payload, normalize_reply_content
 from hiro_memory.ledger import graph_logged, observe, record_child
-from ....services.ai_ask.backups import ANSWERED_BY
+from ....domain.expression import says_nothing
+from ....services.ai_ask.backups import WithBackups
 from ....tools.base import ToolAnswer
 from ....tools.langchain_adapter import HIRO_TOOL
 from ....tools.rights import ToolRefused, not_offered
@@ -84,6 +85,11 @@ def _llm_decision(message: AIMessage) -> tuple[str, str]:
     if content.strip():
         return "text_reply", "ok"
     return "empty", "no_content"
+
+
+def _has_words_or_calls(message: AIMessage) -> bool:
+    """Whether an answer is one: words for the person, or a tool to run. Pure."""
+    return bool(getattr(message, "tool_calls", None)) or not says_nothing(normalize_reply_content(message.content))
 
 
 def _without_tool_calls(response: AIMessage) -> AIMessage:
@@ -279,9 +285,15 @@ class LLMNodes(NodeGroup):
         # Only the tools this turn is offered: the ones its person may use (the always-on ones alone when tools are
         # off for the turn), so the model never asks for what it would be refused.
         active = self.bound_for(state.get("tools_offered"), state.get("tool_descriptions"))
+        empties: list[AIMessage] = []
         try:
-            response = await active.ainvoke(inputs)
+            # A fix: an empty answer ended the turn with the fixed "please try again" words. Hiro asks once more, then
+            # its backups, and those words go only when every one came back empty
+            response = await WithBackups.of(active, effective_model).ask_until(
+                inputs, _has_words_or_calls, again=lambda: emit_for(writer, state, GRAPH_LLM_TRYING_AGAIN, {}),
+                empties=empties)
         except Exception as exc:
+            self._count_empties(empties, state, writer, effective_model, input_estimate)
             # Record which model failed (the wrapper can't), then fail() adds decision + message;
             # re-raise so failure semantics are unchanged.
             observe(
@@ -289,10 +301,13 @@ class LLMNodes(NodeGroup):
                 fail={"code": _error_slug(exc), "message": str(exc)},
             )
             raise
+        self._count_empties(empties, state, writer, effective_model, input_estimate)
+        if not _has_words_or_calls(response):
+            response = response.model_copy(update={"content": ""})  # the form around no words is no answer either
         # A backup may have answered (Ground B): the ledger names the model that did
-        answered_by = (getattr(response, "response_metadata", None) or {}).get(ANSWERED_BY)
-        if answered_by:
-            effective_model = str(answered_by)
+        ran_on = answered_by(response, effective_model)
+        if ran_on != effective_model:
+            effective_model = ran_on
             provider = effective_model.split(":", 1)[0] if ":" in effective_model else ""
         usage_payload = llm_usage_payload(
             response,
@@ -325,6 +340,32 @@ class LLMNodes(NodeGroup):
         )
         emit(writer, GRAPH_LLM_USAGE, usage_payload)
         return {"messages": [response]}
+
+    @staticmethod
+    def _count_empties(empties: list[AIMessage], state: GraphState, writer: StreamWriter, model_id: str,
+                       input_estimate: int) -> None:
+        """The empty answers Hiro asked again after: each was paid for, so each has its row under the call's and
+        counts in the turn's tokens and cost."""
+        for reply in empties:
+            ran_on = answered_by(reply, model_id)
+            usage = llm_usage_payload(reply, inbound_id=state.get("inbound_id", ""),
+                                      chat_channel_id=int(state.get("chat_channel_id") or 0), model_id=ran_on,
+                                      estimated_input_tokens=input_estimate)
+            record_child(
+                node="empty_answer",
+                captures={"usage", "decision"},
+                usage={
+                    "provider": ran_on.split(":", 1)[0] if ":" in ran_on else "",
+                    "model": ran_on,
+                    "input_tokens": int(usage.get("input_tokens") or input_estimate or 0),
+                    "output_tokens": int(usage.get("output_tokens") or 0),
+                    "cached_input_tokens": int(usage.get("cached_input_tokens") or 0),
+                    "reasoning_tokens": int(usage.get("reasoning_tokens") or 0),
+                },
+                decision=("empty", "asked_again"),
+                output="reply: <empty>",
+            )
+            emit(writer, GRAPH_LLM_USAGE, usage)
 
     @graph_logged(captures={"decision"}, flush=False, on_error="degrade")
     async def tools_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:

@@ -50,6 +50,8 @@ _EVENT_TO_SIGNAL: dict[str, str] = {
     DomainEventType.CHANNEL_CHANGED: "channel_changed",
     DomainEventType.PEOPLE_CHANGED: "people_changed",
     DomainEventType.PROVIDERS_CHANGED: "providers_changed",
+    DomainEventType.AI_LIMIT_CLOSE: "ai_limit_close",
+    DomainEventType.PROBLEMS_CHANGED: "problems_changed",
 }
 
 

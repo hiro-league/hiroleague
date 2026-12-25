@@ -59,6 +59,13 @@ export function answersOneOf(message: ChatHistoryMessage, ids: ReadonlySet<strin
   return to !== null && ids.has(to);
 }
 
+/** True while Hiro asks again for this message's reply, after an answer came back empty or a model failed: the core
+ *  keeps the turn's step on the row of the message it answers. */
+export function tryingAgain(messages: ChatHistoryMessage[], awaiting: string | null): boolean {
+  const asked = awaiting === null ? undefined : messages.findLast((m) => m.id === awaiting);
+  return asked?.metadata?.agent?.current_step === 'trying_again';
+}
+
 /** The sent messages (`pending`) whose reply's voice hasn't come yet, once these arrived; the same set when none did. */
 export function voicesStillPending(
   pending: ReadonlySet<string>,

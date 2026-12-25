@@ -22,6 +22,7 @@ Model ids are catalog ids (``provider:model``):
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -50,6 +51,9 @@ class AiProfile(BaseModel):
     num_ctx: int | None = Field(default=None, ge=256, description="Local models only")
     instructions: str = Field(default="", max_length=8000, description="Appended to every question")
     max_cost_day: float = daily_limit_field()  # a plan tool's calls at its plan's price (PlanPrice)
+    # Tell the owner when most of the daily limit is used (services/ai_ask/limit_warning.py). Hiro's chat warns unless
+    # it is switched off there; any other profile only when it is switched on
+    warn_near_limit: bool = Field(default=False, title="Warn when the daily limit is close")
     max_per_hour: int | None = Field(default=None, ge=1, description="Asks an hour (plan and local models)")
     # Any whole number from 1: the owner sets how many asks a profile may run together.
     at_once: int = Field(default=1, ge=1)
@@ -58,6 +62,14 @@ class AiProfile(BaseModel):
     # profile) this profile was made for as its default, so the admin shows "Default", hides Delete and offers Restore default (which
     # resets the tuning to the job's preset). None = a profile the owner made.
     preset: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _chat_warns(cls, data: Any) -> Any:
+        # A profile saved before the option, or made by onboarding or Restore default, says nothing about it
+        if isinstance(data, dict) and "warn_near_limit" not in data and data.get("preset") == "chat":
+            return {**data, "warn_near_limit": True}
+        return data
 
     @field_validator("model")
     @classmethod

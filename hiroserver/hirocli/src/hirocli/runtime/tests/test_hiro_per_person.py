@@ -36,7 +36,14 @@ from hirocli.runtime.request_handler import (
     device_caller,
     RequestRefused,
 )
-from hirocli.runtime.request_methods import DEVICE_RIGHTS, handle_channels_list, handle_messages_history
+from hirocli.runtime import request_methods
+from hirocli.runtime.problems import Problem
+from hirocli.runtime.request_methods import (
+    DEVICE_RIGHTS,
+    handle_channels_list,
+    handle_messages_history,
+    handle_problems_list,
+)
 from hirocli.runtime.running_work import RunningWork
 
 # The locked map: Adult and Kid talk, and see their own conversations
@@ -237,6 +244,19 @@ def test_a_device_lists_only_its_persons_conversations(family: SimpleNamespace, 
     seen = asyncio.run(handle_channels_list({}, _device_request(family.path, "dev-mona", "channels.list")))
     mona = chat_user_id(family.path, family.mona.person_id, owner=False)
     assert seen["channels"] and {c["user_id"] for c in seen["channels"]} == {mona}
+
+
+def test_only_the_owners_phone_is_told_what_is_wrong_with_hiro(
+        family: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def down(_ctx: object, *, with_critical: bool) -> list[Problem]:
+        assert with_critical  # a phone has no bar above its pages
+        return [Problem(id="part:whatsapp", title="WhatsApp is down", fix="Update Hiro.", tone="error", path="/extensions")]
+
+    monkeypatch.setattr(request_methods, "of_hiro", down)
+    told = {d: asyncio.run(handle_problems_list({}, _device_request(family.path, d, "problems.list")))["problems"]
+            for d in ("dev-misho", "dev-mona")}
+    assert told == {"dev-mona": [], "dev-misho": [
+        {"id": "part:whatsapp", "title": "WhatsApp is down", "fix": "Update Hiro.", "since": None, "tone": "error"}]}
 
 
 def test_another_persons_history_answers_as_not_found(family: SimpleNamespace) -> None:

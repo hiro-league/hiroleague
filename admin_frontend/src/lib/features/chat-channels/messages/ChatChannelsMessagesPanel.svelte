@@ -1,11 +1,13 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { fly } from 'svelte/transition';
   import { ArrowDown, MessageCircle, MessagesSquare } from '@lucide/svelte';
   import ChatMessageBubble from '$lib/features/chat-channels/messages/ChatMessageBubble.svelte';
   // Hiro Row 1 - Mind A: how a message Hiro started is marked.
   import ChatComposerOptions from '$lib/features/chat-channels/messages/ChatComposerOptions.svelte';
   import ChatMessageComposer from '$lib/features/chat-channels/messages/ChatMessageComposer.svelte';
+  import TypingBubble from '$lib/features/chat-channels/messages/TypingBubble.svelte';
+  import HiroWarnings from '$lib/features/problems/HiroWarnings.svelte';
+  import { can } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
   import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
   import ChatMessagesToolbar from '$lib/features/chat-channels/messages/ChatMessagesToolbar.svelte';
@@ -192,6 +194,7 @@
         {#if liveUpdatesPaused}
           <Notice tone="warning" message="Live updates paused - retrying" class="shrink-0" />
         {/if}
+        {#if can(who.me, 'extensions')}<HiroWarnings {dense} />{/if}
         {#if messages.length === 0}
           <div class="flex min-h-0 min-w-0 flex-1 items-center justify-center">
             <EmptyState
@@ -225,23 +228,7 @@
                   />
                 {/each}
                 {#if agentTyping}
-                  <div
-                    class="flex w-full justify-start"
-                    in:fly={{ y: 8, duration: 160 }}
-                    aria-label="Agent is typing"
-                  >
-                    <div
-                      class="flex items-center gap-1.5 rounded-2xl border border-border bg-secondary px-4 py-3 text-secondary-foreground shadow-sm dark:border-border dark:bg-secondary/40 dark:text-foreground dark:ring-1 dark:ring-border/80"
-                    >
-                      <span class="size-1.5 animate-bounce rounded-full bg-current opacity-55"></span>
-                      <span
-                        class="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:120ms]"
-                      ></span>
-                      <span
-                        class="size-1.5 animate-bounce rounded-full bg-current opacity-85 [animation-delay:240ms]"
-                      ></span>
-                    </div>
-                  </div>
+                  <TypingBubble tryingAgain={ctrl.agentTryingAgain} />
                 {/if}
               </div>
             </div>

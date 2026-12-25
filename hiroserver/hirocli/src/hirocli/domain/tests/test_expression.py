@@ -27,6 +27,7 @@ from hirocli.domain.expression import (
     expression_in,
     expression_of,
     read_reply,
+    says_nothing,
     switched,
 )
 
@@ -216,3 +217,9 @@ def test_sleeping_and_playing_dead_come_after_the_words_and_a_reactions_while_hi
         assert reaction is not None and reaction["action"]["when"] == "before"
     sung = expression_of("happy", 1.0, action="singing", action_when="during")
     assert sung is not None and sung["action"]["when"] == "during"
+
+
+def test_an_answer_with_no_words_for_the_person_is_told_from_one_with_some() -> None:
+    assert says_nothing("") and says_nothing("  \n") and says_nothing('{"reply": " ", "feeling": "happy"}')
+    assert not says_nothing("Hello") and not says_nothing('{"reply": "Hello", "feeling": "happy"}')
+    assert not says_nothing('{"speak": false}')  # a wake's decision to stay quiet is an answer

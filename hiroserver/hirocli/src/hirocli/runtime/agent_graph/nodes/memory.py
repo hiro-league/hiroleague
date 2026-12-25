@@ -23,6 +23,7 @@ from langgraph.types import RetryPolicy, StreamWriter
 
 from ....domain.expression import read_reply
 from ....domain.memory import resolve_memory_user_id, speaker_name
+from ....services.ai_ask.backups import off_the_clock
 from ..events import (
     GRAPH_ERROR,
     GRAPH_MEMORY_RETRIEVED,
@@ -423,8 +424,9 @@ class MemoryNodes(NodeGroup):
         # this step's ledger place (the task copies the context), so Graphiti's rows still nest under it; its outcome
         # is its log line, as no stream reads its events once the run has ended.
         observe(decision=("stored", "after_turn"), output="stored after the turn")
+        # The turn's clock has ended by then: the graph's calls take no share of it (backups.off_the_clock)
         pending.append(tasks.keep(
-            self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id),
+            off_the_clock(self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id)),
             name=f"memory-after-turn-{state.get('inbound_id', '')}",
         ))
         return {}

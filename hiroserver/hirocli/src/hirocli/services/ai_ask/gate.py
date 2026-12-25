@@ -53,6 +53,7 @@ from pydantic import ConfigDict, PrivateAttr
 from ...domain.credential_store import providers_generation
 from ..ai_usage import store
 from ..ai_usage.store import HIRO_SOURCE, UsageCall
+from . import limit_warning
 from .usage import PROFILE_KINDS, meter_for, settle_counts_before_reads, why_limited
 
 if TYPE_CHECKING:
@@ -264,6 +265,7 @@ _WRITES_LOCK = threading.Lock()
 def count(workspace_path: Path, call: UsageCall, profile_kind: str = "ai") -> Future[None]:
     """Count ``call`` in AI usage and in its profile's meter. Never raises (``store.record`` logs a failure)."""
     meter_for(workspace_path).add(profile_kind, call)
+    limit_warning.after_call(workspace_path, call, profile_kind)
     future = _WRITER.submit(store.record, workspace_path, call)
     with _WRITES_LOCK:
         _WRITES.add(future)

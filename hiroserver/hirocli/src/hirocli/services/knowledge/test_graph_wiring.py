@@ -11,6 +11,7 @@ from hiro_memory.testing import FakeKnowledgeRetriever, knowledge_hit
 
 import hirocli.services.knowledge.graph_wiring as graph_wiring_module
 from hirocli.domain.preferences import ResolvedModel, WorkspacePreferences
+from hirocli.services.ai_ask import gate
 from hirocli.services.ai_ask.gate import Payer
 from hirocli.services.knowledge.graph_wiring import knowledge_graph_config, knowledge_settings
 
@@ -84,14 +85,14 @@ def test_answering_model_builds_through_the_gate(tmp_path: Path, monkeypatch: py
     resolved = _resolved()
     monkeypatch.setattr(graph_wiring_module, "resolve_knowledge_answering_llm", lambda *_a, **_k: resolved)
     monkeypatch.setattr(
-        graph_wiring_module,
+        gate,
         "chat_model_for",
         lambda ws, spec, use, **kwargs: calls.append((ws, spec, use, kwargs)) or "m",
     )
     config = knowledge_graph_config(FakeKnowledgeRetriever(), WorkspacePreferences(), tmp_path, workspace_id="ws")
     model = config.answering_model()
-    assert model is not None and model.build() == "m"
-    assert calls == [(tmp_path, resolved, "knowledge", {"workspace_id": "ws"})]
+    assert model is not None and [t.model for t in model.build().tries] == ["m"]
+    assert calls == [(tmp_path, resolved, "knowledge", {"workspace_id": "ws", "credential_store": None})]
 
 
 @pytest.mark.asyncio

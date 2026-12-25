@@ -134,6 +134,10 @@ def test_apply_sets_chat_default_only(
     assert prefs.llm.chat_profile == "hiro-chat"
     profile = prefs.ai.profiles["hiro-chat"]
     assert (profile.model, profile.preset, profile.temperature, profile.max_tokens) == ("a:chat1", "chat", 0.3, 8192)
+    # Only Hiro's chat starts with the warning before its daily limit, and no profile starts with a fallback: a person
+    # may have one provider only
+    assert [pid for pid, p in prefs.ai.profiles.items() if p.warn_near_limit] == ["hiro-chat"]
+    assert [pid for pid, p in prefs.ai.profiles.items() if p.fallback] == []
     # With it, the background jobs' profiles on the same model: the default profile, and the three jobs it doesn't
     # fit with their own (Michel's settings). The other jobs are left empty: they run on the default profile.
     made = {

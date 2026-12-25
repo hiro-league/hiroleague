@@ -4,9 +4,9 @@ Model: the "Reading pictures" job's AI profile (``llm.vision_profile``, Phase 7b
 the ``IMAGE_VISION_MODEL`` env var and the hard-coded 0.7 / 4096 tuning). No profile → vision is off
 (logged once). Default prompt: generic description (override with ``IMAGE_ANALYSIS_PROMPT`` env var).
 
-The model is made by the AI gate (``ai_ask.gate.chat_model_for``) from the resolved profile (its fallback chain
-walked, first available model wins), so each call is counted under it; it is rebuilt when the resolved profile
-changes.
+The model is made by the AI gate from the resolved profile, with that profile's backups (``ai_ask.backups``): one that
+fails, takes too long or is at its limit moves to the next. Each call is counted under the profile that ran it. It is
+rebuilt when a profile of the chain changes.
 
 Two interfaces:
   - async describe(source, prompt?)  — for the adapter pipeline and async callers
@@ -161,17 +161,20 @@ class VisionService:
                 "Reading pictures is off: pick an AI profile for it (Preferences, llm.vision_profile) "
                 "whose provider is set up."
             )
-        key = (resolved.profile_id, resolved.model_id, resolved.temperature, resolved.max_tokens,
-               resolved.thinking, resolved.num_ctx)
-        if self._model is None or key != self._model_key:
-            from .ai_ask.gate import chat_model_for
+        from ..runtime.preferences_runtime import preferences_runtime_for
+        from .ai_ask import backups
 
+        prefs = preferences_runtime_for(self._workspace_path).current  # type: ignore[arg-type]
+        key = backups.chain_key(prefs, resolved)
+        if self._model is None or key != self._model_key:
             store, wid = self._workspace_credential_store()  # type: ignore[misc]  # _resolved checked it
             try:
-                self._model = chat_model_for(
+                self._model = backups.for_job(
                     self._workspace_path,  # type: ignore[arg-type]
                     resolved,
                     "vision",
+                    prefs=prefs,
+                    what="reading pictures",
                     workspace_id=wid,
                     credential_store=store,
                 )

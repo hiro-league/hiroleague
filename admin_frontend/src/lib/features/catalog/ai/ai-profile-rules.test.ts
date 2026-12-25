@@ -30,7 +30,7 @@ function profile(id: string, fallbackId: string | null = null): AiProfile {
     maxTokens: null,
     context: null,
     instructions: '',
-    budget: { costPerDay: 1, perHour: null, atOnce: 1 },
+    budget: { costPerDay: 1, perHour: null, atOnce: 1, warnNearLimit: false },
     fallbackId,
     usage: { todayAsks: 41, todayCost: 0.34, thisHour: 0 },
     preset: null,
@@ -130,7 +130,7 @@ describe('notes', () => {
   it('writes usage against the budget', () => {
     expect(usageLabel(profile('a'), 'api')).toBe('$0.34 of $1.00 today · 41 asks');
     // A plan's day is in real dollars, at its plan's price (Ground B, phase 5); its hourly limit shows beside it
-    const plan = { ...profile('a'), budget: { costPerDay: 5, perHour: 10, atOnce: 1 }, usage: { todayAsks: 1, todayCost: 0.5, thisHour: 3 } };
+    const plan = { ...profile('a'), budget: { costPerDay: 5, perHour: 10, atOnce: 1, warnNearLimit: false }, usage: { todayAsks: 1, todayCost: 0.5, thisHour: 3 } };
     expect(usageLabel(plan, 'plan')).toBe('$0.50 of $5.00 today · 1 ask · 3 of 10 this hour');
   });
 

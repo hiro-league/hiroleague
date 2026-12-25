@@ -1,4 +1,4 @@
-"""The admin's two problem routes: the bar's and the dashboard card's (admin_svelte/routes/problems.py)."""
+"""The admin's problem routes: the bar's, the chat page's and the dashboard card's (admin_svelte/routes/problems.py)."""
 
 from __future__ import annotations
 
@@ -47,6 +47,8 @@ def test_the_bar_and_the_card_never_say_the_same(ctx: Any) -> None:
         "id": "part:whatsapp", "title": "WhatsApp is down", "fix": "Update Hiro.", "since": SINCE,
         "source": "Hiro Core", "tone": "error", "path": "/extensions?settings=whatsapp", "app": ""}]}
     assert [p["id"] for p in client.get("/problems").json()["problems"]] == ["part:site names"]
+    # The chat page sits under the bar: it says only what the bar doesn't
+    assert [p["id"] for p in client.get("/problems/hiro").json()["problems"]] == ["part:site names"]
 
 
 def test_what_cannot_be_read_is_said_never_nothing_wrong(ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,3 +56,4 @@ def test_what_cannot_be_read_is_said_never_nothing_wrong(ctx: Any, monkeypatch: 
     answer = _client(ctx).get("/problems")
     assert answer.status_code >= 400 and answer.json() == {"detail": "The list is broken."}
     assert _client(None).get("/problems/critical").status_code == 503
+    assert _client(None).get("/problems/hiro").status_code == 503

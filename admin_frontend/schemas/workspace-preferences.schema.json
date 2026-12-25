@@ -153,6 +153,11 @@
           "title": "Daily limit (USD)",
           "type": "number"
         },
+        "warn_near_limit": {
+          "default": false,
+          "title": "Warn when the daily limit is close",
+          "type": "boolean"
+        },
         "max_per_hour": {
           "anyOf": [
             {
@@ -207,6 +212,7 @@
         "num_ctx",
         "instructions",
         "max_cost_day",
+        "warn_near_limit",
         "max_per_hour",
         "at_once",
         "fallback",

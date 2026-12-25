@@ -1,9 +1,12 @@
 """What is wrong with Hiro now, for the admin (Michel, Dec 23, 2026).
 
 - :func:`critical`: what stops Hiro for everyone, the bar above every admin page. Read from memory, so every open page
-  can ask each half minute.
+  can ask each half minute. Hiro's chat stopped by its daily limit is one, when no fallback can go on for it.
 - :func:`attention`: what can wait, the dashboard's card: the core's other parts and connections, the apps that aren't
-  connected, and what the house's health app sees. Nothing the bar already says.
+  connected, the AI profiles close to their daily limit, and what the house's health app sees. Nothing the bar already says.
+- :func:`of_hiro`: what is wrong with Hiro itself, the warning on a chat page (the admin's, and the owner's phone): the
+  core's own parts and connections and the AI limits, never the apps nor the house. The notices of these are no messages
+  in any chat (``part_notices.py``), so this is where a chat says them.
 
 The health app is whichever connected app offers :data:`HEALTH_METHOD` (NetHiro). It is asked for the person looking, so
 it answers by their rights there.
@@ -11,6 +14,7 @@ it answers by their rights there.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -21,6 +25,8 @@ from hiro_commons.log import Logger
 from hiro_commons.timestamps import parse_iso8601_utc, utc_now
 from pydantic import BaseModel, ValidationError
 
+from ..domain.preferences.jobs import job_profile_ref
+from ..services.ai_ask.limit_warning import LimitWarning, warnings_now
 from .asks_between_extensions import offered_methods
 from .channel_links import SHOWN_AFTER_S, TRYING
 from .part_health import DOWN, STOPPED
@@ -30,6 +36,8 @@ log = Logger.get("PROBLEMS")
 
 # The channels people reach Hiro through: one of them down is critical
 CRITICAL = ("whatsapp",)
+
+PROFILES_PAGE = "/catalog?tab=profiles"
 
 HEALTH_METHOD = "net.summary"
 HEALTH_PAGE = "/health"  # that app's page of it
@@ -86,13 +94,47 @@ def _part(ctx: Any, name: str) -> Problem | None:
                    path=f"/extensions?settings={name}" if link is not None else "/extensions")
 
 
-def critical(ctx: Any) -> list[Problem]:
-    return [p for name in CRITICAL if (p := _part(ctx, name)) is not None]
+async def _limits(ctx: Any) -> tuple[list[Problem], list[Problem]]:
+    """The AI profiles close to their daily limit: the one that stops Hiro's chat, and the others."""
+    from .preferences_runtime import preferences_runtime_for
+
+    try:
+        warnings = await asyncio.to_thread(warnings_now, ctx.workspace_path)
+        chat = job_profile_ref(preferences_runtime_for(ctx.workspace_path).current, "chat")
+    except Exception as exc:  # the other problems are still shown
+        log.error("❌ Problems: the AI profiles' daily limits couldn't be read", error=str(exc), exc_info=True)
+        return [], []
+    stops_hiro, others = [], []
+    for w in warnings:
+        stopped = w.used_up and not w.goes_on_with
+        (stops_hiro if stopped and w.profile_id == chat else others).append(_limit(w, stopped))
+    return stops_hiro, others
+
+
+def _limit(warning: LimitWarning, stopped: bool) -> Problem:
+    return Problem(id=f"limit:{warning.profile_id}", title=warning.title, fix=f"{warning.spending}. {warning.then}",
+                   tone="error" if stopped else "warn", path=PROFILES_PAGE)
+
+
+async def critical(ctx: Any) -> list[Problem]:
+    down = [p for name in CRITICAL if (p := _part(ctx, name)) is not None]
+    stops_hiro, _others = await _limits(ctx)
+    return down + stops_hiro
 
 
 def _parts(ctx: Any) -> list[Problem]:
     names = sorted({*ctx.part_health.snapshot(), *ctx.channel_links.all_down()} - set(CRITICAL))
     return [p for name in names if (p := _part(ctx, name)) is not None]
+
+
+async def of_hiro(ctx: Any, *, with_critical: bool) -> list[Problem]:
+    """What is wrong with Hiro now, for a chat page. ``with_critical``: also what stops Hiro for everyone; the admin's
+    chat has it in the bar above it, a phone has no bar."""
+    stops_hiro, limits = await _limits(ctx)
+    waiting = _parts(ctx) + limits
+    if not with_critical:
+        return waiting
+    return [p for name in CRITICAL if (p := _part(ctx, name)) is not None] + stops_hiro + waiting
 
 
 def _apps(rows: list[dict[str, Any]], connected: set[str]) -> list[Problem]:
@@ -148,7 +190,8 @@ async def _health(manager: Any, rows: list[dict[str, Any]], person_id: str) -> l
 async def attention(ctx: Any, rows: list[dict[str, Any]], person_id: str) -> list[Problem]:
     """``rows``: the list of extensions (``ExtensionListTool``). Down first, then the newest."""
     manager = ctx.extension_manager
-    found = _parts(ctx)
+    _stops_hiro, limits = await _limits(ctx)
+    found = _parts(ctx) + limits
     if manager is not None:
         found += _apps(rows, set(manager.snapshot()))
         found += await _health(manager, rows, person_id)

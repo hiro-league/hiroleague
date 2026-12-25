@@ -1,13 +1,14 @@
 """The reaction (Hiro Row 1 - Body, phase 10): how Hiro feels on reading the person's message, before it answers.
 
 A step of the reply's own graph, on a branch of its own once the person's words are known (``gather``: a voice note's
-after its transcription), beside the turn's other steps, as memory's write is: it ends at the graph's end and never
-holds the reply. The decision model picks the feeling and its strength, and an action that plays while Hiro thinks
+after its transcription), beside the turn's other steps. The step only starts the pick and goes on
+(``after_turn.py``): the memory's recall, one step later, starts at once, and the face changes when the pick is ready.
+The decision model picks the feeling and its strength, and an action that plays while Hiro thinks
 (``services/feelings/picker.pick_reaction``), each only when its switch is on (``prefs.feelings.react_feeling``,
 ``react_action``, an experiment). The action is kept rare with the replies' own: one count for both
 (``services/face/rare.py``), the reaction first.
 
-It hands the reaction on as ``graph.reaction.completed``; the conversation writes it on the person's message, under
+The pick hands the reaction on as ``graph.reaction.completed``; the conversation writes it on the person's message, under
 its own key (``domain/expression.REACTION_KEY``), where the chat page reads it at its next poll. A part that doesn't
 show (switched off, unsure, kept rare, no answer in time...) goes with it as its reason (``not_shown``), kept apart
 from what the face reads: the page says it in words, and the face goes on thinking.
@@ -19,10 +20,12 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from hiro_commons import tasks
 from hiro_commons.log import Logger
-from hiro_memory.ledger import graph_logged, observe
+from hiro_memory.ledger import graph_logged, observe, starts_only
 from langgraph.types import StreamWriter
 
+from ..after_turn import HandOn, after_turn, hand_on
 from ..events import GRAPH_REACTION_COMPLETED
 from ..graph_kit import emit
 from ..node_group import NodeGroup
@@ -34,9 +37,26 @@ log = Logger.get("FEELINGS")
 class ReactionNodes(NodeGroup):
     """The reaction's one step: constructed from ``AgentServices`` only."""
 
-    @graph_logged(captures={"decision"}, on_error="degrade")
+    @starts_only
     async def react_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
-        """Pick Hiro's reaction to the person's words and hand it on (module notes). Writes nothing to the state."""
+        """Start picking Hiro's reaction beside the turn (module notes). Writes nothing to the state.
+
+        It has no ledger row of its own: the pick writes the step's row once it ends, with the time it took."""
+        # A fix: the pick was awaited here, and the recall, a step later, waited for it (about half a second a reply)
+        pick = self._wrap_dynamic_node("react", self._react)
+        pending, on = after_turn.get(), hand_on.get()
+        if pending is None or on is None:  # no agent manager runs this turn (a test): picked in the step itself
+            async def to_stream(event: str, payload: dict[str, Any]) -> None:
+                emit(writer, event, payload)
+
+            await pick(state, to_stream)
+            return {}
+        pending.append(tasks.keep(pick(dict(state), on), name=f"reaction-{state.get('inbound_id', '')}"))
+        return {}
+
+    @graph_logged(captures={"decision"}, on_error="degrade")
+    async def _react(self, state: GraphState, on: HandOn) -> None:
+        """Pick Hiro's reaction to the person's words and hand it on."""
         from ...speak import acted_before
         from ....services.face.rare import action_rows
         from ....domain.expression import (
@@ -58,8 +78,8 @@ class ReactionNodes(NodeGroup):
         prefs = self.prefs.current
         conversation_id = int(state.get("chat_channel_id") or 0)
 
-        def hand_on(reaction: dict[str, Any] | None, reasons: dict[str, dict[str, Any]], otherwise: str) -> None:
-            emit(writer, GRAPH_REACTION_COMPLETED, {
+        async def reacted(reaction: dict[str, Any] | None, reasons: dict[str, dict[str, Any]], otherwise: str) -> None:
+            await on(GRAPH_REACTION_COMPLETED, {
                 "inbound_id": state.get("inbound_id", ""),
                 "chat_channel_id": conversation_id,
                 "reaction": reaction,
@@ -68,15 +88,15 @@ class ReactionNodes(NodeGroup):
 
         if prefs is None:
             observe(decision=("skipped", "no_preferences"))
-            return {}
+            return
         switches = prefs.feelings
         feeling, action = bool(switches.react_feeling), bool(switches.react_action)
         if not state.get("reacts") or not words:
             # "reacts" is the character's feelings and the two switches together
             why = WHY_NO_WORDS if state.get("reacts") else WHY_CHARACTER_OFF if feeling or action else WHY_OFF
             observe(decision=("skipped", why))
-            hand_on(None, {}, why)
-            return {}
+            await reacted(None, {}, why)
+            return
         reasons = {part: why_not(WHY_OFF) for part, on in ((FEELING_PART, feeling), (ACTION_PART, action)) if not on}
         if action and conversation_id:
             # Kept rare with the replies' actions (one count): not even asked when one went lately
@@ -87,8 +107,8 @@ class ReactionNodes(NodeGroup):
                 reasons[ACTION_PART] = why_not(WHY_LATELY)
         if not feeling and not action:
             observe(decision=("skipped", "action_lately"))
-            hand_on(None, reasons, WHY_OFF)
-            return {}
+            await reacted(None, reasons, WHY_OFF)
+            return
         # Who Hiro and the person are, and the conversation before this message (Michel, Dec 18, 2026)
         user_id = state.get("data_user_id")
         try:
@@ -103,12 +123,11 @@ class ReactionNodes(NodeGroup):
         picked = await picker.pick_reaction(Path(self.services.workspace_path), prefs, words, context,
                                             feeling=feeling, action=action)
         reaction = picked.shown
-        hand_on(reaction, {**reasons, **picked.reasons}, WHY_NONE)
+        await reacted(reaction, {**reasons, **picked.reasons}, WHY_NONE)
         if reaction is None:
             observe(decision=("none", "not_picked"))
-            return {}
+            return
         observe(decision=("reacted", reaction.get("feeling") or "action"), output=str(reaction))
-        return {}
 
 
 __all__ = ["ReactionNodes"]

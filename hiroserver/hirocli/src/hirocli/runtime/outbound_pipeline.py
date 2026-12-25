@@ -220,6 +220,14 @@ class OutboundPipeline:
                 ),
             )
 
+    def feeling_awaited(self, sending_id: str) -> None:
+        """This WhatsApp message goes before its feeling is picked: its face waits for it."""
+        self._face.awaits(sending_id)
+
+    def feeling_picked(self, sending_id: str, expression: Mapping[str, Any] | None) -> None:
+        """The feeling of a message that went, or goes, without it (None for none)."""
+        self._face.picked(sending_id, expression)
+
     async def run(self) -> None:
         """Keep one sender per channel, started with the channel's first frame; stopping this stops them all. A
         single sender for every channel let a stuck WhatsApp hold every reply, tick and reminder for up to its send

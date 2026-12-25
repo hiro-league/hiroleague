@@ -55,6 +55,12 @@ class DomainEventType:
     # The scheduler's wake-up list changed (domain/wake_ups.py, Hiro Row 1 - Mind A): the running scheduler reads its
     # earliest time again.
     WAKE_UPS_CHANGED = "wake_ups.changed"
+    # An AI profile that warns came close to its daily limit (services/ai_ask/limit_warning.py), said once a day for
+    # each limit: payload {profile_id}. The running core tells the owner.
+    AI_LIMIT_CLOSE = "ai.limit_close"
+    # A part of the core, or a channel's connection, went down or is back (runtime/part_notices.py): the owner's phones
+    # read what is wrong with Hiro again.
+    PROBLEMS_CHANGED = "problems.changed"
 
 
 @dataclass(frozen=True)
