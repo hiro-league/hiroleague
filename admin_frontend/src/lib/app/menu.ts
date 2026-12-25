@@ -54,7 +54,7 @@ import {
 } from '@lucide/svelte';
 import { can } from '$kit/state/pages';
 import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
-import { navItems, type NavTab } from '$lib/shell/nav';
+import { navItems, tabIds, type NavItem, type NavTab } from '$lib/shell/nav';
 
 // nav.ts names its icons in words (it is read by tests and other tools); here they become pictures.
 const ICONS: Record<string, Component> = {
@@ -120,10 +120,13 @@ const menuTab = (t: NavTab): MenuTab => ({
   subs: t.subs?.map(menuTab)
 });
 
+// A page left with one tab in this build has nothing to pick: neither the menu nor the page shows a tab.
+const menuTabs = (item: NavItem): MenuTab[] | undefined => (tabIds(item.path).length > 1 ? item.tabs?.map(menuTab) : undefined);
+
 export const MENU_PAGES: Record<string, MenuPage> = Object.fromEntries(
   navItems.map((item) => [
     item.path,
-    { route: item.path, title: item.label, icon: icon(item.icon), tabs: item.tabs?.map(menuTab), pref: item.pref }
+    { route: item.path, title: item.label, icon: icon(item.icon), tabs: menuTabs(item), pref: item.pref }
   ])
 );
 

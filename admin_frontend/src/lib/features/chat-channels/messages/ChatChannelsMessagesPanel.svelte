@@ -165,13 +165,13 @@
 
   <div class={cn('flex min-h-0 flex-1 flex-col overflow-hidden', dense ? 'gap-2' : 'gap-4')}>
     {#if channelsLoading}
-      <Loading label="Loading chat channels…" class="shrink-0" />
+      <Loading label="Loading chats…" class="shrink-0" />
     {:else if channelsError}
-      <Notice class="shrink-0" title="Could not load chat channels" message={channelsError} />
+      <Notice class="shrink-0" title="Could not load chats" message={channelsError} />
     {:else if channels.length === 0}
       <EmptyState
-        message="No conversation channels yet."
-        hint="Create one on the Channels tab to start chatting."
+        message="No chats yet."
+        hint="A person's chat appears here once they write to Hiro."
         class="shrink-0"
       >
         {#snippet icon()}<MessagesSquare size={22} />{/snippet}
@@ -198,7 +198,7 @@
         {#if messages.length === 0}
           <div class="flex min-h-0 min-w-0 flex-1 items-center justify-center">
             <EmptyState
-              message="No messages in this channel yet."
+              message="No messages in this chat yet."
               hint="Send a message below to get started."
               class="w-full max-w-sm"
             >

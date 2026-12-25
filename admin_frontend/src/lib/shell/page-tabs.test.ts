@@ -19,7 +19,7 @@ afterEach(() => setFeaturesOff([]));
 
 describe('the menu and the page show the same tabs', () => {
   it('on every page, for the owner', () => {
-    for (const item of navItems.filter((i) => i.tabs && row(owner, i.path))) expect(icons(owner, item.path), item.path).toEqual(ids(owner, item.path));
+    for (const item of navItems.filter((i) => tabIds(i.path).length > 1 && row(owner, i.path))) expect(icons(owner, item.path), item.path).toEqual(ids(owner, item.path));
   });
 
   it('only the tabs whose core feature the person has', () => {
@@ -52,6 +52,13 @@ describe('the menu and the page show the same tabs', () => {
     expect(ids(owner, '/events')).toEqual(['events', 'held']);
   });
 
+  it('shows no tab where this build leaves the page only one: Chats is its messages', () => {
+    expect(tabIds('/chats')).toEqual(['messages']);
+    expect(row(owner, '/chats')?.title).toBe('Chats');
+    expect(icons(owner, '/chats')).toBeUndefined();
+    expect(ids(owner, '/chats')).toEqual([]);
+  });
+
   it('leaves out the tabs of a feature this build does not have', () => {
     expect(ids(owner, '/server')).toEqual(['workspaces', 'extensions']);
     expect(tabIds('/server')).toEqual(['workspaces', 'extensions']);
@@ -61,7 +68,7 @@ describe('the menu and the page show the same tabs', () => {
 
 describe('what a menu link opens', () => {
   it("is a tab the address can name, and a page's first link its first tab", () => {
-    for (const item of navItems.filter((i) => i.tabs)) {
+    for (const item of navItems.filter((i) => tabIds(i.path).length > 1)) {
       const tabs = pageTabs(owner, item.path);
       for (const t of tabs) expect(tabIds(item.path), item.path).toContain(firstLeaf(t));
       expect(firstLeaf(tabs[0]), item.path).toBe(tabIds(item.path)[0]);

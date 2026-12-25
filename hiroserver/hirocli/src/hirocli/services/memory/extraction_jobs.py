@@ -370,7 +370,7 @@ class MemoryExtractions:
 
 
 def describe(workspace_path: Path) -> Callable[[Job], JobDetails]:
-    """How the Background work page shows the part's jobs: a conversation's with a link to Chat channels."""
+    """How the Background work page shows the part's jobs: a conversation's with a link to Chats."""
 
     def details(job: Job) -> JobDetails:
         from ...domain.conversation_channel import _get_channel_by_id

@@ -17,7 +17,7 @@
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
-  title="Clear all messages in this channel?"
+  title="Clear all messages in this chat?"
   confirmLabel="Clear messages"
   pending={busy}
   disableCancelWhenPending={true}
@@ -27,7 +27,7 @@
     <p class="font-sans text-sm text-muted-foreground">
       This removes every message and attachment in
       <strong class="text-foreground">{channelName}</strong>
-      on the server. The channel itself stays. Hiro devices pick this up on the next
+      on the server. The chat itself stays. Hiro devices pick this up on the next
       <span class="font-mono text-xs">channels.list</span> sync.
     </p>
   {/snippet}

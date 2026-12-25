@@ -1,4 +1,10 @@
 {
+  "chat_channels": {
+    "label": "Chat channels",
+    "active": false,
+    "note": "Several chats with the same character: the Chats page's Channels tab.",
+    "owner_switch": false
+  },
   "devices": {
     "label": "Devices",
     "active": true,

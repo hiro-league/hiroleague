@@ -78,12 +78,13 @@ export const navItems: NavItem[] = [
   { group: 'Communication', label: 'Characters', path: '/characters', icon: 'user', features: ['assistant.characters'] },
   {
     group: 'Communication',
-    label: 'Chat channels',
+    // While the Channels tab is hidden, the page is its messages alone, with no tabs (menu.ts).
+    label: 'Chats',
     path: '/chats',
     icon: 'message',
     features: ['conversations'],
     tabs: [
-      { id: 'channels', label: 'Channels', icon: 'hash' },
+      { id: 'channels', label: 'Channels', icon: 'hash', ledger: 'chat_channels' },
       { id: 'messages', label: 'Messages', icon: 'messages' }
     ]
   },
