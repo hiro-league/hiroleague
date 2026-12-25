@@ -117,6 +117,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ExtensionApprovalTool": ".extension",
     "ExtensionApproveTool": ".extension",
     "ExtensionPairAgainTool": ".extension",
+    "ExtensionSignInTool": ".extension",
     "ExtensionStateTool": ".extension_state",
     # an app installed, started, stopped and removed by the core (Installing apps, phase 5)
     "ExtensionInstallSheetTool": ".extension_install",
@@ -352,6 +353,7 @@ def all_tools() -> list[Tool]:
         ExtensionApprovalTool,
         ExtensionApproveTool,
         ExtensionPairAgainTool,
+        ExtensionSignInTool,
         ExtensionRemoveTool,
     )
     from .extension_install import (
@@ -504,6 +506,7 @@ def all_tools() -> list[Tool]:
         ExtensionListTool(),
         ExtensionRemoveTool(),
         ExtensionPairAgainTool(),
+        ExtensionSignInTool(),
         ExtensionAddressTool(),
         ExtensionNamesTool(),
         ExtensionApprovalTool(),
@@ -733,6 +736,7 @@ if TYPE_CHECKING:  # pragma: no cover
         ExtensionApprovalTool,
         ExtensionApproveTool,
         ExtensionPairAgainTool,
+        ExtensionSignInTool,
         ExtensionRemoveTool,
     )
     from .extension_install import (  # noqa: F401

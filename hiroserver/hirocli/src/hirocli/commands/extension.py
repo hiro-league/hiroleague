@@ -174,6 +174,32 @@ def register(extension_app: typer.Typer, console: Console) -> None:
         console.print(f"  expires : [bold]{_human(result.expires_at)}[/bold]")
         console.print(f"Type both into {result.pairs_again}'s settings. It keeps its rights, AI picks and name.")
 
+    @extension_app.command("sign-in")
+    def extension_sign_in(
+        extension: str = typer.Argument(..., help="The app: its name (home, study) or its extension ID."),
+        person: str = typer.Option(..., "--as", help="The account the program uses: id or name."),
+        workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
+        as_json: bool = typer.Option(False, "--json", help="Print the code and its address as JSON."),
+    ) -> None:
+        """A one-time code that signs a program in to an app, as an account that has no password and isn't an owner."""
+        import json
+        from dataclasses import asdict
+
+        from ..tools.extension import ExtensionSignInTool
+
+        log.info("hiro extension sign-in", extension=extension)
+        try:
+            result = run_tool(ExtensionSignInTool(), extension=extension, person=person, workspace=workspace)
+        except (WorkspaceError, ValueError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+        if as_json:
+            typer.echo(json.dumps(asdict(result)))
+            return
+        console.print(f"[bold cyan]{result.person} signs in to {result.app}[/bold cyan] with this address, once, "
+                      f"within {result.seconds} seconds:")
+        typer.echo(result.url)
+
     @extension_app.command("list")
     def extension_list(
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),

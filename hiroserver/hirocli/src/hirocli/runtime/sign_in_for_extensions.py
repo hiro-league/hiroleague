@@ -41,7 +41,7 @@ from hiro_commons.log import Logger
 from ..domain import app_pictures, approvals, person_tokens
 from ..domain.extensions import list_paired_extensions, switched_off
 from ..domain.access import admin_access
-from ..domain.people import get_person, get_role
+from ..domain.people import Person, get_person, get_role
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
 from .whatsapp_for_extensions import sender_label
 
@@ -184,6 +184,23 @@ def find_site(manager: ExtensionManager | None, workspace_path: Path, extension:
         if extension in (site.extension, site.extension_id):
             return site
     return None
+
+
+class AppNotOpen(ValueError):
+    """An app a person can't be signed in to: nobody's site, or their roles don't open it. Its words are for people."""
+
+
+def site_open_to(manager: ExtensionManager | None, workspace_path: Path, person: Person, extension: str) -> Site:
+    """The one gate every sign-in code passes (a signed-in browser's, ``hiro extension sign-in``'s): the app's site,
+    when the person's roles open it, as the Apps card shows it."""
+    site = find_site(manager, workspace_path, extension)
+    if site is None:
+        log.warning("⚠️ Sign-in for an unknown site", extension=extension)
+        raise AppNotOpen(f"No app called {extension} has a site to go back to.")
+    if not sites_for_roles([site], person.role_ids):
+        log.warning(f"⚠️ Sign-in for an app their roles don't open — {person.name} · {site.title}", extension=extension)
+        raise AppNotOpen(f"Your roles don't open {site.title}: ask the owner.")
+    return site
 
 
 def back_url(site: Site, code: str, next_path: str, https: bool = False) -> str:
