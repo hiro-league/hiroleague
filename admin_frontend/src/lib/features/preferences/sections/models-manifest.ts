@@ -91,7 +91,7 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       id: 'modelsDefault',
       title: 'Default models',
       description:
-        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, what its background jobs use, and the workspace's other models.",
+        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, and what its background jobs use.",
       bodyId: PREFERENCES_SECTION_BODY_IDS.modelsChat,
       collapsible: true,
       // Each picker is its own titled cell so the 2-column grid packs (no half-empty rows).
@@ -104,24 +104,10 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'aiProfile', path: 'llm.chat_profile' },
             // Beside chat: the profile every background job with none of its own runs on.
             { kind: 'aiProfile', path: 'llm.background_profile' },
-            { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
-            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
-            { kind: 'number', path: 'llm.stt_max_cost_day' },
             { kind: 'aiProfile', path: 'llm.vision_profile' },
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.
             { kind: 'voiceProfile', path: 'voice.hiro_profile' }
-          ]
-        },
-        // What the voice message model is told to expect, and exactly what it gets
-        {
-          kind: 'custom',
-          component: 'voiceHints',
-          paths: [
-            'llm.voice_hints.languages',
-            'llm.voice_hints.names_off',
-            'llm.voice_hints.words',
-            'llm.voice_hints.free_text'
           ]
         },
         // Workspace-wide provider HTTP settings: connection keepalive, plus the response timeout and
@@ -134,6 +120,35 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'number', path: 'llm.http_keepalive_s' },
             { kind: 'number', path: 'llm.request_timeout_s' },
             { kind: 'number', path: 'llm.max_retries' }
+          ]
+        }
+      ]
+    },
+    // Listening to voice messages: the model, its daily limit and what it is told to expect
+    {
+      kind: 'card',
+      id: 'voiceMessages',
+      title: 'Voice messages',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.modelsStt,
+      collapsible: true,
+      body: [
+        {
+          kind: 'grid',
+          fields: [
+            { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
+            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
+            { kind: 'number', path: 'llm.stt_max_cost_day' },
+          ]
+        },
+        // What the voice message model is told to expect, and exactly what it gets
+        {
+          kind: 'custom',
+          component: 'voiceHints',
+          paths: [
+            'llm.voice_hints.languages',
+            'llm.voice_hints.names_off',
+            'llm.voice_hints.words',
+            'llm.voice_hints.free_text'
           ]
         }
       ]

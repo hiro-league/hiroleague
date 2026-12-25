@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Settings → General → Default models: the voice hints (`llm.voice_hints`): the languages, the names Hiro knows, the
+   * Settings → General → Voice messages: the voice hints (`llm.voice_hints`): the languages, the names Hiro knows, the
    * person's own words, free text. Each edit goes to the page's draft, saved with the page's Save. "What is sent" is the
    * core's own answer for the picked voice message model, from the draft: the same function builds the request.
    *
