@@ -942,12 +942,28 @@ def core_python() -> Path:
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def passed_already(f: Facts) -> set[str]:
+    """The folders of a packaged app ("backend", "frontend") whose every check passed already on exactly what the deploy
+    ships: the app's commit beside the core it is built with. The repo's own check says it, from what each environment's
+    last passes were on. No answer is no: the deploy then runs the check itself."""
+    d = hw.repo_dir(0, f.repo)
+    if not (d / "scripts" / "check.sh").exists():
+        return set()
+    asked = subprocess.run([hw.bash(), "-lc", f"./scripts/check.sh --passed={f.head}:{f.core}"], cwd=d,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if asked.returncode != 0:
+        return set()
+    said = [line.split("\t") for line in asked.stdout.splitlines() if line.count("\t") == 2]
+    return {folder for _, folder, _ in said} - {folder for how, folder, _ in said if how != "passed"}
+
+
 def build_package(out: Out, f: Facts, log: Path) -> tuple[list[Path], str]:
-    """A packaged app's wheels, built on the PC from the commit the deploy ships, its checks run on that same tree
-    first (as its image build ran them): the dashboard's check, ruff and the tests. Returns the wheels (the app's
-    first) and its version. The app's tree is a copy, and beside it a checkout of the core it is built with (f.core:
-    the core that runs once the deploy ends), so its paths to ../../hiroleague (the kits, the UI kit, the shared ruff
-    rules) find that core, never env0's checkout, which another task's merge can move while the deploy runs."""
+    """A packaged app's wheels, built on the PC from the commit the deploy ships. Its checks (ruff, the tests, the
+    dashboard's check) run on that same tree first, but for those that passed on exactly it (passed_already). Returns
+    the wheels (the app's first) and its version. The app's tree is a copy, and beside it a checkout of the core it is
+    built with (f.core: the core that runs once the deploy ends), so its paths to ../../hiroleague (the kits, the UI
+    kit, the shared ruff rules) find that core, never env0's checkout, which another task's merge can move while the
+    deploy runs."""
     import tarfile
 
     if not f.core:
@@ -976,6 +992,7 @@ def _build_package(out: Out, f: Facts, log: Path, app: Path, core: Path, dist: P
     pyproject = app / "backend" / "pyproject.toml"
     project = pyproject.read_text(encoding="utf-8")
     version = release_of(d, version_rule.APP, f.head)
+    passed = passed_already(f)
 
     def run(what: str, args: list[str], cwd: Path | None, env: dict[str, str] | None = None) -> None:
         out(f"  {f.repo:10} | {what}")
@@ -983,16 +1000,22 @@ def _build_package(out: Out, f: Facts, log: Path, app: Path, core: Path, dist: P
         if code != 0:
             raise hw.Stop(f"{what} failed: nothing was sent to Simone ({said[-300:]})")
 
+    def check(what: str, args: list[str], folder: str) -> None:
+        if folder in passed:
+            out(f"  {f.repo:10} | {what}: skipped, it already passed on exactly this code")
+        else:
+            run(what, args, app / folder)
+
     # The commit as it is: its tests pin the version pyproject.toml says, so they run before the stamp
-    run("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], app / "backend")
-    run("the tests", ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"], app / "backend")
+    check("ruff", ["uv", "run", "--frozen", "ruff", "check", "src", "tests"], "backend")
+    check("the tests", ["uv", "run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider"], "backend")
     pyproject.write_text(version_rule.stamp(project, version), encoding="utf-8", newline="")
     # env0's Python, with the pinned core's SDK and commons ahead of env0's (the manifest it writes is the one the
     # core that runs reads)
     pinned = os.pathsep.join(str(core / "hiroserver" / p / "src") for p in ("hiro-channel-sdk", "hiro-commons"))
     run("the package", [str(core_python()), str(core / "build-kit" / "package.py"), str(app), "--out", str(dist)],
         None, {**os.environ, "PYTHONPATH": pinned})
-    run("the dashboard's check", [shutil.which("npm") or "npm", "run", "check"], app / "frontend")  # after npm ci
+    check("the dashboard's check", [shutil.which("npm") or "npm", "run", "check"], "frontend")  # after npm ci
     wheels = sorted(dist.glob("*.whl"), key=lambda w: not w.name.startswith(f"{f.repo}-"))
     return wheels, version
 
