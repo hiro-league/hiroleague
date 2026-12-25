@@ -186,11 +186,12 @@ def of(repo: Path, piece: str | None = None, rev: str = "HEAD", git_dir: Path | 
 
 
 # The core repo's paths an app is built with: the SDK, commons, the backend kit, the UI kit and the build kit (an app's
-# image and package come from them). The build kit's PC tooling is left out (hiro-work, the fresh-install test, the git
-# hooks, the test app): it is built into no app, so a change there leaves every app as it was.
+# image and package come from them). The build kit's PC tooling is left out (hiro-work, the check command's engine, the
+# fresh-install test, the git hooks, the test app): it is built into no app, so a change there leaves every app as it was.
 KIT_PATHS = ("hiroserver/hiro-extension-kit", "hiroserver/hiro-channel-sdk", "hiroserver/hiro-commons", "ui-kit",
              "build-kit")
-PC_TOOLING = ("build-kit/work", "build-kit/fresh-install", "build-kit/git-hooks", "build-kit/test-app")
+PC_TOOLING = ("build-kit/work", "build-kit/check-engine.sh", "build-kit/fresh-install", "build-kit/git-hooks",
+              "build-kit/test-app")
 KIT_SPEC = (*KIT_PATHS, *(f":(exclude){p}" for p in PC_TOOLING))
 
 
