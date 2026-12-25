@@ -70,6 +70,8 @@ class LedgerProbeGraph(NodeGroup):
             input_tokens=100,
             output_tokens=20,
             cached_input_tokens=10,
+            cache_write_5m_tokens=30,
+            cache_write_1h_tokens=40,
             reasoning_tokens=3,
         )
         entry.set_decision("text_reply", "ok")
@@ -398,6 +400,7 @@ async def test_run_accumulator_writes_aggregate_and_evicts_run(tmp_path: Path) -
     assert run_row["input_tokens"] == "100"
     assert run_row["output_tokens"] == "20"
     assert run_row["cached_input_tokens"] == "10"
+    assert (run_row["cache_write_5m_tokens"], run_row["cache_write_1h_tokens"]) == ("30", "40")
     assert run_row["reasoning_tokens"] == "3"
     assert run_row["model"] == "openai:gpt-6.1-sol"
     assert run_row["cost_usd"] == node_row["cost_usd"]

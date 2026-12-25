@@ -37,7 +37,8 @@ class ChatPreferences(BaseModel):
         title="Conversation messages kept",
         description=(
             "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply "
-            "and for memory and knowledge. Tool steps don't count, and whole exchanges are kept."
+            "and for memory and knowledge. While you keep writing, with pauses under 5 minutes, the reply's grow to "
+            "twice as many before they are cut back. Tool steps don't count, and whole exchanges are kept."
         ),
     )
     # When on, chat instructs the model to cite knowledge inline as [n] AND surfaces the source list

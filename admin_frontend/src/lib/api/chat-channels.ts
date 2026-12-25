@@ -29,7 +29,11 @@ export type AgentUsageTotals = {
   input_tokens?: number;
   output_tokens?: number;
   total_tokens?: number;
+  /** Read from what the provider kept of an earlier call; part of `input_tokens`. */
   cached_input_tokens?: number;
+  /** Claude was asked to keep them for 5 minutes, and for an hour; part of `input_tokens`. */
+  cache_write_5m_tokens?: number;
+  cache_write_1h_tokens?: number;
   reasoning_tokens?: number;
 };
 

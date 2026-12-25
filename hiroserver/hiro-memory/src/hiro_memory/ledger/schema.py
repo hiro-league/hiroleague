@@ -47,8 +47,12 @@ GRAPH_LEDGER_COLUMNS = [
     "input_preview",
     "output_preview",
     # The story the row belongs to (W3C TraceId, 32 hex digits): the id every log line of that story carries, and
-    # LLM requests' column of the same name. Last, so an older file's header grows by one column, its rows kept.
+    # LLM requests' column of the same name.
     "story_id",
+    # The input tokens Claude was asked to keep for a later call, for 5 minutes and for an hour (part of input_tokens,
+    # at their own prices). A new column goes last, so an older file's header grows and its rows are kept.
+    "cache_write_5m_tokens",
+    "cache_write_1h_tokens",
 ]
 
 LEDGER_LOGGER_PREFIX = "AGENT.GRAPH.LEDGER"
@@ -124,6 +128,8 @@ class RunAccumulator:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_input_tokens: int = 0
+    cache_write_5m_tokens: int = 0
+    cache_write_1h_tokens: int = 0
     reasoning_tokens: int = 0
     tts_chars: int = 0
     tts_text_tokens: int = 0
@@ -149,6 +155,8 @@ class RunAccumulator:
         self.input_tokens += to_int(row.get("input_tokens"))
         self.output_tokens += to_int(row.get("output_tokens"))
         self.cached_input_tokens += to_int(row.get("cached_input_tokens"))
+        self.cache_write_5m_tokens += to_int(row.get("cache_write_5m_tokens"))
+        self.cache_write_1h_tokens += to_int(row.get("cache_write_1h_tokens"))
         self.reasoning_tokens += to_int(row.get("reasoning_tokens"))
         self.tts_chars += to_int(row.get("tts_chars"))
         self.tts_text_tokens += to_int(row.get("tts_text_tokens"))
@@ -184,6 +192,8 @@ class LedgerEntry:
     input_tokens: int | str = ""
     output_tokens: int | str = ""
     cached_input_tokens: int | str = ""
+    cache_write_5m_tokens: int | str = ""
+    cache_write_1h_tokens: int | str = ""
     reasoning_tokens: int | str = ""
     tts_chars: int | str = ""
     tts_text_tokens: int | str = ""
@@ -214,6 +224,8 @@ class LedgerEntry:
         input_tokens: int | None = None,
         output_tokens: int | None = None,
         cached_input_tokens: int | None = None,
+        cache_write_5m_tokens: int | None = None,
+        cache_write_1h_tokens: int | None = None,
         reasoning_tokens: int | None = None,
         tts_chars: int | None = None,
         tts_text_tokens: int | None = None,
@@ -232,6 +244,10 @@ class LedgerEntry:
             self.output_tokens = max(0, int(output_tokens))
         if cached_input_tokens is not None:
             self.cached_input_tokens = max(0, int(cached_input_tokens))
+        if cache_write_5m_tokens is not None:
+            self.cache_write_5m_tokens = max(0, int(cache_write_5m_tokens))
+        if cache_write_1h_tokens is not None:
+            self.cache_write_1h_tokens = max(0, int(cache_write_1h_tokens))
         if reasoning_tokens is not None:
             self.reasoning_tokens = max(0, int(reasoning_tokens))
         if tts_chars is not None:
@@ -347,6 +363,8 @@ class LedgerEntry:
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "cached_input_tokens": self.cached_input_tokens,
+            "cache_write_5m_tokens": self.cache_write_5m_tokens,
+            "cache_write_1h_tokens": self.cache_write_1h_tokens,
             "reasoning_tokens": self.reasoning_tokens,
             "tts_chars": self.tts_chars,
             "tts_text_tokens": self.tts_text_tokens,
@@ -369,6 +387,8 @@ class LedgerEntry:
                 "input_tokens",
                 "output_tokens",
                 "cached_input_tokens",
+                "cache_write_5m_tokens",
+                "cache_write_1h_tokens",
                 "reasoning_tokens",
                 "tts_chars",
                 "tts_text_tokens",

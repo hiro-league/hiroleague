@@ -379,6 +379,8 @@ def _shape_row(raw: dict[str, Any]) -> dict[str, Any] | None:
         "input_tokens",
         "output_tokens",
         "cached_input_tokens",
+        "cache_write_5m_tokens",
+        "cache_write_1h_tokens",
         "reasoning_tokens",
         "tts_chars",
         "tts_text_tokens",

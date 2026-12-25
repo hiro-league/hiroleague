@@ -34,7 +34,9 @@
     "row_kind": "node",
     "input_preview": "user: what is hiro? \u00b7 assistant: answer with knowledge",
     "output_preview": "",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -71,7 +73,9 @@
     "row_kind": "node",
     "input_preview": "reply_id: reply-<uuid> \u00b7 reply: answer with knowledge",
     "output_preview": "run: completed",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -108,7 +112,9 @@
     "row_kind": "node",
     "input_preview": "",
     "output_preview": "stored: 0",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -145,7 +151,9 @@
     "row_kind": "node",
     "input_preview": "",
     "output_preview": "",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -182,7 +190,9 @@
     "row_kind": "node",
     "input_preview": "query: what is hiro?",
     "output_preview": "1 src \u00b7 [1] 0.90 Hiro Overview :: Hiro is a local-first assistant.",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -219,7 +229,9 @@
     "row_kind": "node",
     "input_preview": "q: what is hiro?",
     "output_preview": "results: 0; no retrieval model",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -256,7 +268,9 @@
     "row_kind": "node",
     "input_preview": "knowledge: 1 \u00b7 memories: 0 \u00b7 skills: 2, loaded: none",
     "output_preview": "blocks: instructions,knowledge,memory,memory_grounding,skills \u00b7 chars=3762",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -293,6 +307,8 @@
     "row_kind": "node",
     "input_preview": "text: what is hiro?",
     "output_preview": "reply: answer with knowledge",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "0",
+    "cache_write_1h_tokens": "0"
   }
 ]

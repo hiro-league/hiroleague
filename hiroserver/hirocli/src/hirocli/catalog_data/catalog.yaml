@@ -615,6 +615,8 @@ models:
     pricing:
       input_per_1m_tokens: 10.00
       cached_input_per_1m_tokens: 0.25
+      cache_write_5m_per_1m_tokens: 12.50
+      cache_write_1h_per_1m_tokens: 20.00
       output_per_1m_tokens: 50.00
       pricing_updated_at: "2026-11-06"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -633,6 +635,8 @@ models:
     pricing:
       input_per_1m_tokens: 4.00
       cached_input_per_1m_tokens: 0.20
+      cache_write_5m_per_1m_tokens: 5.00
+      cache_write_1h_per_1m_tokens: 8.00
       output_per_1m_tokens: 20.00
       pricing_updated_at: "2026-12-24"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -651,6 +655,8 @@ models:
     pricing:
       input_per_1m_tokens: 4.00
       cached_input_per_1m_tokens: 0.20
+      cache_write_5m_per_1m_tokens: 5.00
+      cache_write_1h_per_1m_tokens: 8.00
       output_per_1m_tokens: 20.00
       pricing_updated_at: "2026-11-06"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -669,6 +675,8 @@ models:
     pricing:
       input_per_1m_tokens: 2.00
       cached_input_per_1m_tokens: 0.10
+      cache_write_5m_per_1m_tokens: 2.50
+      cache_write_1h_per_1m_tokens: 4.00
       output_per_1m_tokens: 10.00
       pricing_updated_at: "2026-12-24"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -689,6 +697,8 @@ models:
     pricing:
       input_per_1m_tokens: 2.00
       cached_input_per_1m_tokens: 0.10
+      cache_write_5m_per_1m_tokens: 2.50
+      cache_write_1h_per_1m_tokens: 4.00
       output_per_1m_tokens: 10.00
       pricing_updated_at: "2026-11-06"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing
@@ -704,10 +714,12 @@ models:
     features: [tools, structured_output, streaming, reasoning]
     reasoning_efforts: [low, medium, high, xhigh, max]
     thinking_off_type: disabled
-    notes: Fastest Claude (default effort medium). Prices below are for prompts up to 100K tokens; above that $0.50 / $0.05 / $2.50.
+    notes: Fastest Claude (default effort medium). Prices below are for prompts up to 100K tokens; above that $0.50 / $0.05 / $2.50, and $0.625 / $1.00 to keep input for 5 minutes / an hour.
     pricing:
       input_per_1m_tokens: 0.10
       cached_input_per_1m_tokens: 0.01
+      cache_write_5m_per_1m_tokens: 0.125
+      cache_write_1h_per_1m_tokens: 0.20
       output_per_1m_tokens: 0.50
       pricing_updated_at: "2026-11-06"
       pricing_source: https://platform.claude.com/docs/en/about-claude/pricing

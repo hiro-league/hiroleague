@@ -395,6 +395,35 @@ def test_gemini_flash_cost_uses_cached_input_rate() -> None:
     assert first.estimated_total + second.estimated_total == pytest.approx(0.0040089)
 
 
+def test_claude_input_is_priced_by_what_was_read_kept_5_minutes_and_kept_an_hour() -> None:
+    cat = get_model_catalog()
+
+    def cost(**tokens: int) -> float:
+        return cat.estimate_token_usage_cost(model_id="anthropic:claude-sonnet-5-6", **tokens).estimated_total
+
+    # A million tokens of each kind: $2 plain, $0.10 read, $2.50 kept 5 minutes, $4 kept an hour, $10 written
+    million = 1_000_000
+    assert cost(input_tokens=million) == pytest.approx(2.0)
+    assert cost(input_tokens=million, cached_input_tokens=million) == pytest.approx(0.10)
+    assert cost(input_tokens=million, cache_write_5m_tokens=million) == pytest.approx(2.50)
+    assert cost(input_tokens=million, cache_write_1h_tokens=million) == pytest.approx(4.0)
+    assert cost(output_tokens=million) == pytest.approx(10.0)
+    # One call of every kind: input_tokens is the whole input, 1,000 of it plain
+    assert cost(input_tokens=10_000, cached_input_tokens=5_000, cache_write_5m_tokens=3_000,
+                cache_write_1h_tokens=1_000, output_tokens=100) == pytest.approx(
+        (1_000 * 2 + 5_000 * 0.10 + 3_000 * 2.50 + 1_000 * 4 + 100 * 10) / million)
+
+
+def test_every_claude_model_has_its_own_price_for_what_it_keeps() -> None:
+    claude = [m for m in get_model_catalog().list_models(provider_id="anthropic") if m.pricing is not None]
+    assert claude
+    for model in claude:
+        price = model.pricing
+        assert price.cached_input_per_1m_tokens is not None, model.id
+        assert price.cache_write_5m_per_1m_tokens == pytest.approx(price.input_per_1m_tokens * 1.25), model.id
+        assert price.cache_write_1h_per_1m_tokens == pytest.approx(price.input_per_1m_tokens * 2), model.id
+
+
 def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
     cat = get_model_catalog()
 

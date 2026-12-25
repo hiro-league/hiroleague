@@ -70,6 +70,8 @@ class LlmUsagePayload(TypedDict, total=False):
     output_tokens: int
     total_tokens: int
     cached_input_tokens: int
+    cache_write_5m_tokens: int
+    cache_write_1h_tokens: int
     reasoning_tokens: int
     estimated_input_tokens: int
     usage_available: bool

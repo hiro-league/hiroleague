@@ -7,8 +7,9 @@ A wake is sent a system message and one user message, then its own tool rounds; 
 - **The user message:** the instruction, the owner's setting (``initiation.prompt``: Objective, Initiation, Topic
   selection, The message, Answer), with Hiro's manners (``chat.manners``, the same words a reply reads), the person's
   name and the answer's form filled in (:func:`instruction`);
-  then the inputs code builds, in this order: Recent events, Skills, Conversation status, Conversation history,
-  About {name}.
+  then the inputs code builds, in this order: Skills, About {name}, Recent events, Conversation history, Conversation
+  status. What changes least comes first and the status, with the time, last, so Claude can reuse the last wake's
+  prompt up to where the two differ (:func:`kept_ends`).
 
 Every section here is pure: the wake's nodes read what it shows (``nodes/initiation.py``, ``nodes/context.py``) and
 hand it in. The texts are Michel's approved ones (the Mind B design, "Draft prompts").
@@ -16,7 +17,7 @@ hand it in. The texts are Michel's approved ones (the Mind B design, "Draft prom
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -128,8 +129,10 @@ def instruction(setting: str, name: str, form: str, *, manners: str = "") -> str
     return text.replace(NAME, name or THE_PERSON)
 
 
-# The user message's sections, in their order
-_ORDER = ("instruction", "recent_events", "skills", "status", "history", "about")
+# The user message's sections, in their order: from what changes least to what every wake changes
+_ORDER = ("instruction", "skills", "about", "recent_events", "history", "status")
+# The sections Claude's marks come after, each closing a part that changes more often than the one before it
+_KEPT_AFTER = ("instruction", "about", "history")
 
 
 def block(source: str, text: str | None) -> ContextBlock | None:
@@ -138,6 +141,14 @@ def block(source: str, text: str | None) -> ContextBlock | None:
     if not text:
         return None
     return ContextBlock(source=source, heading="", body=text, priority=_ORDER.index(source) + 1)
+
+
+def kept_ends(blocks: Sequence[ContextBlock], assemble: Callable[..., str]) -> list[int]:
+    """Where each part of the wake's message Claude is asked to keep ends, in characters (``cache_marks.for_wake``).
+    ``assemble`` is what joined ``blocks`` into the message. A part with no section shown adds no end. Pure."""
+    ends = [len(assemble(blocks=[b for b in blocks if b.priority <= _ORDER.index(source) + 1]))
+            for source in _KEPT_AFTER]
+    return sorted({end for end in ends if end})
 
 
 def _days(thing: Fact | Item, voice: Voice, today: date) -> str:

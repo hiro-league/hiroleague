@@ -3,7 +3,8 @@
 Split out of the old monolithic ``ConversationNodes`` (review §1.5). Owns the three
 stateless nodes that prepare the chat-history side of the turn:
 
-- ``trim_history`` — the turn's history from the chat: the latest whole exchanges within ``chat.max_messages``
+- ``trim_history`` — the turn's history from the chat: the latest whole exchanges, from ``chat.max_messages`` up to
+  twice that while the person keeps writing
 - ``context_build`` — append the new user turn to the trimmed history
 - ``compose_context`` — assemble the ephemeral context ``call_model`` puts around the person's message:
   ``turn_context`` before it (the instructions with the clock, the tools' lines) and ``turn_context_after`` after
@@ -12,7 +13,8 @@ stateless nodes that prepare the chat-history side of the turn:
   ``wake_prompt.py``)
 
 Reads ``messages``, ``retrieved_memories``, ``knowledge_sources``, ``user_text`` from state.
-Writes ``messages`` (RemoveAll + the history from the chat), ``turn_context`` and ``turn_context_after``.
+Writes ``messages`` (RemoveAll + the history from the chat), ``history_latest``, ``turn_context``,
+``turn_context_after`` and ``cache_marks`` (what Claude is asked to keep of the prompt).
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from langchain_core.messages import HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import StreamWriter
 
-from .. import chat_history, wake_prompt
+from .. import cache_marks, chat_history, wake_prompt
 from ..context_assembly import (
     ContextAssembler,
     ContextBlock,
@@ -193,12 +195,12 @@ class ContextNodes(NodeGroup):
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """The turn's history, from the chat (Ground B, phase 8: ``chat_history.py``): the conversation's latest
-        whole exchanges within ``chat.max_messages``, Hiro's own messages labelled, past tools one line each, and every
-        exchange since the first skill in use was read, with its text. The skills whose conversation went quiet are
-        ended first (the harness plan, phase 1).
+        whole exchanges, within ``chat.max_messages`` after a pause and up to twice that while the person keeps writing,
+        Hiro's own messages labelled, past tools one line each, and every exchange since the first skill in use was
+        read, with its text. The skills whose conversation went quiet are ended first (the harness plan, phase 1).
 
-        Runs *before* the parallel memory + knowledge branches so both consume the same
-        window (knowledge's history-aware query rewrite must see exactly what memory sees).
+        Runs *before* the parallel memory + knowledge branches: both read this history's latest messages, memory
+        ``history_latest`` of them (``chat.max_messages``) and knowledge's query rewrite the last few.
         A history that can't be read fails the turn, as a turn that never ran: the person reads that Hiro couldn't
         answer.
         """
@@ -214,8 +216,8 @@ class ContextNodes(NodeGroup):
                                           quiet=self.prefs.quiet_gap(),
                                           # With the skills on, those in use show their texts where they were read
                                           skills_on=registry.on(self.prefs.current), turn=loaded.current())
-        log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
-        return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history]}
+        log.info("history from the chat - messages=%d", len(history.messages), chat_channel_id=channel_id)
+        return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history.messages], "history_latest": history.latest}
 
     async def context_build_node(self, state: GraphState) -> dict[str, Any]:
         """Append the new user turn — and ONLY the user turn — to the (trimmed) history.
@@ -292,7 +294,8 @@ class ContextNodes(NodeGroup):
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context) + len(after)}",
         )
-        return {"turn_context": turn_context, "turn_context_after": after, "skills_loaded": skills.loaded_ids}
+        return {"turn_context": turn_context, "turn_context_after": after, "skills_loaded": skills.loaded_ids,
+                "cache_marks": cache_marks.for_reply()}
 
     def _wake_message(self, state: GraphState, person: TurnPerson, skills: TurnSkills, *, name: str,
                       today: date) -> dict[str, Any]:
@@ -310,11 +313,13 @@ class ContextNodes(NodeGroup):
             if block is not None
         ]
         message = self._assembler.assemble(blocks=blocks)
+        marks = cache_marks.for_wake(wake_prompt.kept_ends(blocks, self._assembler.assemble),
+                                     self.prefs.wake_every_min())
         source_names = ",".join(block.source for block in sorted(blocks, key=lambda b: b.priority)) or "none"
         observe(input=f"wake{_shown_counts(person, skills)}", decision=("composed", source_names),
                 output=f"blocks: {source_names} · chars={len(message)}")
         return {"messages": [HumanMessage(content=message)], "turn_context": "", "turn_context_after": "",
-                "skills_loaded": skills.loaded_ids,
+                "cache_marks": marks, "skills_loaded": skills.loaded_ids,
                 "turn_shown": shown_of(person, skills, name=name, today=today)}
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:

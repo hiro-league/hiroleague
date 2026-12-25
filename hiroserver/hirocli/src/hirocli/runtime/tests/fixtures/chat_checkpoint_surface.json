@@ -1,10 +1,12 @@
 {
   "channel_keys": [
     "audio_items",
+    "cache_marks",
     "character_id",
     "chat_channel_id",
     "data_user_id",
     "errors",
+    "history_latest",
     "image_items",
     "inbound_envelope",
     "inbound_id",

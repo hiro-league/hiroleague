@@ -323,7 +323,7 @@
         },
         "max_messages": {
           "default": 25,
-          "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.",
+          "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. While you keep writing, with pauses under 5 minutes, the reply's grow to twice as many before they are cut back. Tool steps don't count, and whole exchanges are kept.",
           "maximum": 100,
           "minimum": 1,
           "title": "Conversation messages kept",
@@ -949,7 +949,7 @@
       "properties": {
         "wake_every_min": {
           "default": 60,
-          "description": "How often Hiro wakes for each person to decide whether to start a conversation, in minutes.",
+          "description": "How often Hiro wakes for each person to decide whether to start a conversation, in minutes. Under 1 hour, Claude can reuse the last wake, which costs less.",
           "maximum": 2880,
           "minimum": 5,
           "title": "Wake frequency",

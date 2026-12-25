@@ -124,26 +124,26 @@ def _a_skill(ws: Path) -> None:
 
 
 def _build(ws: Path, model: ScriptedChatModel, *, tools: tuple = (skill_read,),
-           prefs: dict[str, Any] | None = None) -> tuple[Any, RecordingLedgerSink, Any]:
+           prefs: dict[str, Any] | None = None, model_id: str = "fake:model") -> tuple[Any, RecordingLedgerSink, Any]:
     runtime = WorkspacePreferencesRuntime(ws)
     # the skills and the person's memories follow memory's setting
     runtime.update_many({"memory.enabled": True, **(prefs or {})})
     sink = RecordingLedgerSink(ws)
     graph = ChatAgentGraph(make_agent_services(ws, ledger_sink=sink, preferences=runtime))
     compiled = graph.build_initiation(
-        ChatGraphConfig(model=model, tools=list(tools), model_id="fake:model",
+        ChatGraphConfig(model=model, tools=list(tools), model_id=model_id,
                         system_prompt=f"You are Hiro.\n\n## Reaching out\n{REACHING_OUT}"))
     return compiled, sink, graph
 
 
-def _state(ws: Path, *, offered: tuple[str, ...] = ("skill_read",)) -> dict[str, Any]:
+def _state(ws: Path, *, offered: tuple[str, ...] = ("skill_read",), model_id: str = "fake:model") -> dict[str, Any]:
     return {
         "inbound_id": "",
         "chat_channel_id": _channel(ws),
         "character_id": "hiro",
         "data_user_id": get_default_user_id(ws),
         "person_id": "",
-        "model_id": "fake:model",
+        "model_id": model_id,
         "tools_enabled": bool(offered),
         "tools_offered": list(offered),
         "max_tool_rounds": 5,
@@ -213,7 +213,7 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
     assert reply is not None and reply.body.count(manners) == 1
     # Its sections in the approved order
     assert _in_order(user, "## Objective", "## Initiation", "## Manners", "## Topic selection", "## The message", "## Answer",
-                     "## Conversation status", "## Conversation history")
+                     "## Conversation history", "## Conversation status")
     # The answer's form, built from the model with the person's name: the eight fields, in order
     assert _in_order(user, "Answer with this form only:\n\n{", '"speak":', '"message":', '"intent":', '"asks":', '"skill":',
                      '"why_now":', '"worth_hours":', '"silence_reason":')
@@ -247,7 +247,37 @@ async def test_the_wake_is_sent_a_system_message_and_one_user_message_of_its_own
 
 
 @pytest.mark.asyncio
-async def test_the_events_and_the_skills_are_tables_before_the_status_and_about_comes_last(
+@pytest.mark.parametrize("every_min, model_id, marked", [
+    (30, "anthropic:claude-sonnet-5-6", True), (55, "anthropic:claude-sonnet-5-6", True),
+    (60, "anthropic:claude-sonnet-5-6", False), (30, "google:gemini-4-neon", False)])
+async def test_the_next_wake_starts_with_what_claude_kept_of_the_last_one(
+        ws: Path, monkeypatch: pytest.MonkeyPatch, every_min: int, model_id: str, marked: bool) -> None:
+    _a_skill(ws)
+    _said(ws, "u1", "Lovely, thanks", by="user", minutes_ago=290)
+    sent = []
+    for later in (0, every_min):
+        now = NOW + timedelta(minutes=later)
+        monkeypatch.setattr(initiation_nodes, "house_now", lambda now=now: now)
+        monkeypatch.setattr(context_nodes, "house_now", lambda now=now: now)
+        model = RecordingChatModel(responses=[_decision(speak=False, silence_reason="Quiet")])
+        compiled, _, _ = _build(ws, model, prefs={"initiation.wake_every_min": every_min}, model_id=model_id)
+        await compiled.ainvoke(_state(ws, model_id=model_id))
+        sent.append(model.sent[0])
+
+    if not marked:
+        assert all(isinstance(m.content, str) for wake in sent for m in wake)
+        return
+    (first_system, first), (second_system, second) = sent
+    assert first_system.content == second_system.content  # a string: the first mark of the message covers it
+    # An hour's mark after the instruction, the skills (nothing is known about the person) and the history: the same,
+    # byte for byte, in both wakes; then the status, with the time, alone and unmarked
+    assert [p.get("cache_control") for p in first.content] == [{"type": "ephemeral", "ttl": "1h"}] * 3 + [None]
+    assert first.content[:-1] == second.content[:-1] and first.content[-1] != second.content[-1]
+    assert "Lovely, thanks" in first.content[2]["text"] and "## Conversation status" in first.content[3]["text"]
+
+
+@pytest.mark.asyncio
+async def test_the_skills_the_person_and_their_events_are_tables_in_order_and_the_status_comes_last(
         ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _a_skill(ws)
     wife = Fact(id=1, fact="Wife is Dina", said_on="2026-01-10", last_spoken_of="2026-01-17", person_days=2)
@@ -261,7 +291,7 @@ async def test_the_events_and_the_skills_are_tables_before_the_status_and_about_
     await compiled.ainvoke(_state(ws))
 
     user = model.sent[0][1].content
-    assert _in_order(user, "## Answer", "## Recent events", "## Skills", "## Conversation status", "## About Misho")
+    assert _in_order(user, "## Answer", "## Skills", "## About Misho", "## Recent events", "## Conversation status")
     assert ("### Family\n\n| Fact | Misho spoke of it | You spoke of it |\n|---|---|---|\n"
             "| Wife is Dina | 2 days, last Jan 17 | not yet |") in user
     assert ("| Event | Kind | Its day | Note | Misho spoke of it | You spoke of it |\n|---|---|---|---|---|---|\n"

@@ -73,6 +73,14 @@ class PricingBlock(BaseModel):
     input_per_1m_tokens: float | None = None
     output_per_1m_tokens: float | None = None
     cached_input_per_1m_tokens: float | None = None
+    cache_write_5m_per_1m_tokens: float | None = Field(
+        default=None,
+        description="USD per 1M input tokens the provider is asked to keep for 5 minutes (Claude); null: the input rate.",
+    )
+    cache_write_1h_per_1m_tokens: float | None = Field(
+        default=None,
+        description="USD per 1M input tokens the provider is asked to keep for an hour (Claude); null: the input rate.",
+    )
     audio_input_per_1m_tokens: float | None = Field(
         default=None,
         description=(
@@ -486,8 +494,12 @@ class ModelCatalog:
         input_tokens: int = 0,
         output_tokens: int = 0,
         cached_input_tokens: int = 0,
+        cache_write_5m_tokens: int = 0,
+        cache_write_1h_tokens: int = 0,
     ) -> CostEstimate:
-        """Estimate token cost using this catalog's PricingBlock."""
+        """Estimate token cost using this catalog's PricingBlock. ``input_tokens`` is the whole input: the tokens read
+        from what the provider kept (cached) and those it was asked to keep (written) are part of it, each at its own
+        rate; a kind with no rate of its own costs the input rate."""
         spec = self.get_model(model_id)
         if spec is None:
             return CostEstimate(
@@ -508,7 +520,9 @@ class ModelCatalog:
         input_n = max(0, int(input_tokens))
         output_n = max(0, int(output_tokens))
         cached_n = min(max(0, int(cached_input_tokens)), input_n)
-        uncached_input_n = input_n - cached_n
+        wrote_5m_n = min(max(0, int(cache_write_5m_tokens)), input_n - cached_n)
+        wrote_1h_n = min(max(0, int(cache_write_1h_tokens)), input_n - cached_n - wrote_5m_n)
+        plain_input_n = input_n - cached_n - wrote_5m_n - wrote_1h_n
 
         total = 0.0
         if input_n > 0:
@@ -520,12 +534,13 @@ class ModelCatalog:
                     pricing_available=False,
                     reason="input_pricing_missing",
                 )
-            cached_rate = pricing.cached_input_per_1m_tokens
-            total += uncached_input_n * input_rate / 1_000_000
-            effective_cached_rate = (
-                cached_rate if cached_rate is not None else input_rate
-            )
-            total += cached_n * effective_cached_rate / 1_000_000
+            for tokens, rate in (
+                (plain_input_n, input_rate),
+                (cached_n, pricing.cached_input_per_1m_tokens),
+                (wrote_5m_n, pricing.cache_write_5m_per_1m_tokens),
+                (wrote_1h_n, pricing.cache_write_1h_per_1m_tokens),
+            ):
+                total += tokens * (rate if rate is not None else input_rate) / 1_000_000
         if output_n > 0:
             output_rate = pricing.output_per_1m_tokens
             if output_rate is None:

@@ -410,7 +410,7 @@ export type LargeNodeTypeWarningThreshold = number;
 export type ChatInstructions = string;
 export type Manners = string;
 /**
- * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.
+ * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. While you keep writing, with pauses under 5 minutes, the reply's grow to twice as many before they are cut back. Tool steps don't count, and whole exchanges are kept.
  */
 export type ConversationMessagesKept = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
@@ -486,7 +486,7 @@ export type NightStarts = string;
  */
 export type DueRemindersInTheCharacterSWords = boolean;
 /**
- * How often Hiro wakes for each person to decide whether to start a conversation, in minutes.
+ * How often Hiro wakes for each person to decide whether to start a conversation, in minutes. Under 1 hour, Claude can reuse the last wake, which costs less.
  */
 export type WakeFrequency = number;
 /**

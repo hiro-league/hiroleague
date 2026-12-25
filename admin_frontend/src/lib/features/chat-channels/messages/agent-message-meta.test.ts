@@ -52,8 +52,8 @@ describe('agent message metadata display', () => {
     ).toBe(
       [
         'Cached: 25',
-        'Input: 100',
-        'Total Input: 125',
+        'Input: 75',
+        'Total Input: 100',
         'Reasoning: 7',
         'Output: 35',
         'Total Output: 42'

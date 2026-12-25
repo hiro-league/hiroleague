@@ -65,7 +65,7 @@ def _lines(caplog: pytest.LogCaptureFixture, logger: str, words: str) -> list[lo
 
 
 def _build(tmp_path: Path, model: ScriptedChatModel, *, tools: tuple = (echo_tool,), memory: Any = None,
-           checkpointer: Any = None) -> tuple[Any, RecordingLedgerSink, Any]:
+           checkpointer: Any = None, model_id: str = "fake:model") -> tuple[Any, RecordingLedgerSink, Any]:
     ensure_data_db(tmp_path)
     runtime = WorkspacePreferencesRuntime(tmp_path)
     runtime.update_many({"memory.enabled": memory is not None})
@@ -75,7 +75,7 @@ def _build(tmp_path: Path, model: ScriptedChatModel, *, tools: tuple = (echo_too
     )
     graph = ChatAgentGraph(services)
     compiled = graph.build(
-        ChatGraphConfig(model=model, tools=list(tools), model_id="fake:model", system_prompt="You are Hiro.")
+        ChatGraphConfig(model=model, tools=list(tools), model_id=model_id, system_prompt="You are Hiro.")
     )
     return compiled, sink, graph
 
@@ -99,6 +99,23 @@ def _state(tmp_path: Path, *, cap: int, text: str = "use the echo tool") -> dict
         "routing_metadata": {},
         "messages": [],
     }
+
+
+@pytest.mark.asyncio
+async def test_every_round_of_a_claude_reply_is_sent_the_same_start_marked_to_be_kept(tmp_path: Path) -> None:
+    model = RecordingChatModel(responses=[ai_tool_call("echo_tool", {"text": "1"}), ai_tool_call("echo_tool", {"text": "2"}),
+                                          ai_text("Done.")])
+    claude = "anthropic:claude-sonnet-5-6"
+    compiled, _, _ = _build(tmp_path, model, model_id=claude)
+
+    result = await run_graph(compiled, {**_state(tmp_path, cap=2), "model_id": claude})
+
+    first, second, last = model.sent  # the last one is told no more tools can run
+    character = [{"type": "text", "text": "You are Hiro.", "cache_control": {"type": "ephemeral", "ttl": "5m"}}]
+    assert first[0].content == character
+    assert second[:len(first)] == first and last[:len(second)] == second
+    # The marks are the call's alone: the turn keeps its messages as they were written
+    assert all(isinstance(m.content, str) for m in result.final["messages"])
 
 
 # ---------------------------------------------------------------------------

@@ -133,12 +133,14 @@ class WithBackups:
         return (await self._from(0, [], inputs, config, **kwargs))[1]
 
     async def ask_until(self, inputs: Any, good: Callable[[Any], bool], *, again: Callable[[], None],
-                        empties: list[Any]) -> Any:
-        """The first answer that is ``good``; else the last one that came (module notes, "An empty answer").
+                        empties: list[Any], fit: Callable[[Any, str], Any] | None = None) -> Any:
+        """The first answer that is ``good``; else the last one that came (module notes, "An empty answer"). ``fit``
+        gives the inputs as one model takes them, from the inputs and its id: what only one provider reads never
+        reaches a backup of another.
 
         ``again`` is called each time another ask starts, and ``empties`` gets each answer that was passed over: it
         was paid for."""
-        index, reply = await self._from(0, [], inputs)
+        index, reply = await self._from(0, [], inputs, fit=fit)
         asked_again = False
         while not good(reply):
             start, asked_again = (index + 1 if asked_again else index), True
@@ -151,7 +153,7 @@ class WithBackups:
             again()
             try:
                 index, following = await self._from(start, [] if start == index else [f"{label}: an empty answer"],
-                                                    inputs)
+                                                    inputs, fit=fit)
             except GateLimitReached as exc:
                 if start == index:
                     empties.append(reply)
@@ -166,8 +168,8 @@ class WithBackups:
             reply = following
         return reply
 
-    async def _from(self, start: int, passed: list[str], inputs: Any, config: Any = None,
-                    **kwargs: Any) -> tuple[int, Any]:
+    async def _from(self, start: int, passed: list[str], inputs: Any, config: Any = None, *,
+                    fit: Callable[[Any, str], Any] | None = None, **kwargs: Any) -> tuple[int, Any]:
         """The first answer from the try ``start`` on, and which try gave it. ``passed``: the ones already passed
         over, and why."""
         last_error: BaseException | None = None
@@ -182,7 +184,8 @@ class WithBackups:
             started = time.perf_counter()
             try:
                 async with asyncio.timeout(share) as limit:
-                    reply = await attempt.model.ainvoke(inputs, config, **kwargs)
+                    reply = await attempt.model.ainvoke(fit(inputs, attempt.model_id) if fit else inputs, config,
+                                                        **kwargs)
             except TimeoutError as exc:
                 if tries_after == 0:
                     raise  # the clock itself, or the provider's own timeout on the last try

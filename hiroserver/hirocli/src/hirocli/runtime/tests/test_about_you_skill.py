@@ -139,7 +139,7 @@ def test_a_question_hiro_asked_is_kept_answered_and_never_comes_back(house: Path
     answering = _shown(house, user_id, conversation_id, "m-1")
     # The turn that receives the answer has the skill in use: its text is in the history, at Hiro's start
     assert answering["skills_loaded"] == [ABOUT_YOU]
-    history = chat_history.history(house, conversation_id, "m-1", 6, character_id="hiro", quiet=timedelta(minutes=120))
+    history = chat_history.history(house, conversation_id, "m-1", 6, character_id="hiro", quiet=timedelta(minutes=120)).messages
     [started] = [m for m in history if "how old are you?" in str(m.content)]
     assert '[I read my skill "About you" here.' in str(started.content)
     assert "A friend gets to know someone over months" in str(started.content)

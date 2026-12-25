@@ -340,12 +340,15 @@ def record(
     )
 
 
-def token_cost(model_id: str, tokens_in: int, tokens_out: int, cached: int = 0) -> float | None:
-    """A token-priced call's dollars from the catalog; None when the catalog has no price for it."""
+def token_cost(model_id: str, tokens_in: int, tokens_out: int, cached: int = 0, *, wrote_5m: int = 0,
+               wrote_1h: int = 0) -> float | None:
+    """A token-priced call's dollars from the catalog; None when the catalog has no price for it. ``cached``: the
+    input tokens read from what the provider kept; ``wrote_5m`` and ``wrote_1h``: those it was asked to keep."""
     from ...domain.model_catalog import get_model_catalog
 
     estimate = get_model_catalog().estimate_token_usage_cost(
-        model_id=model_id, input_tokens=tokens_in, output_tokens=tokens_out, cached_input_tokens=cached
+        model_id=model_id, input_tokens=tokens_in, output_tokens=tokens_out, cached_input_tokens=cached,
+        cache_write_5m_tokens=wrote_5m, cache_write_1h_tokens=wrote_1h,
     )
     return estimate.estimated_total if estimate.pricing_available else None
 
@@ -366,20 +369,18 @@ def _elapsed_ms(started: float) -> int:
 # ------------------------------------------------------------------------------------------------- chat models
 
 
-def _reply_usage(response: "LLMResult") -> tuple[int, int, int, str]:
-    """(tokens in, tokens out, cached tokens in, the model's own name) of one call's reply."""
+def _reply_usage(response: "LLMResult") -> dict[str, int]:
+    """The tokens of one call's reply, by kind (``hiro_memory.replies.usage_from_metadata``)."""
     from hiro_memory.replies import usage_from_metadata
 
     for generations in response.generations:
         for generation in generations:
-            message = getattr(generation, "message", None)
-            meta = getattr(message, "usage_metadata", None)
+            meta = getattr(getattr(generation, "message", None), "usage_metadata", None)
             if meta:
-                usage = usage_from_metadata(dict(meta))
-                name = str((getattr(message, "response_metadata", None) or {}).get("model_name") or "")
-                return usage.get("input_tokens", 0), usage.get("output_tokens", 0), usage.get("cached_input_tokens", 0), name
+                return usage_from_metadata(dict(meta))
     token_usage = (response.llm_output or {}).get("token_usage") or {}
-    return int(token_usage.get("prompt_tokens") or 0), int(token_usage.get("completion_tokens") or 0), 0, ""
+    return {"input_tokens": int(token_usage.get("prompt_tokens") or 0),
+            "output_tokens": int(token_usage.get("completion_tokens") or 0)}
 
 
 class GateCallback(BaseCallbackHandler):
@@ -410,8 +411,11 @@ class GateCallback(BaseCallbackHandler):
 
     def on_llm_end(self, response: "LLMResult", *, run_id: UUID, **kwargs: Any) -> None:
         started = self._started.pop(run_id, None)
-        tokens_in, tokens_out, cached, _name = _reply_usage(response)
-        cost = token_cost(self._model_id, tokens_in, tokens_out, cached) if self._billing == "api" else 0.0
+        usage = _reply_usage(response)
+        tokens_in, tokens_out = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+        cost = token_cost(self._model_id, tokens_in, tokens_out, usage.get("cached_input_tokens", 0),
+                          wrote_5m=usage.get("cache_write_5m_tokens", 0),
+                          wrote_1h=usage.get("cache_write_1h_tokens", 0)) if self._billing == "api" else 0.0
         record(
             self._workspace_path, self._payer, kind="question", model_id=self._model_id, billing=self._billing,
             tokens_in=tokens_in, tokens_out=tokens_out, ms=_elapsed_ms(started) if started else 0, cost=cost,

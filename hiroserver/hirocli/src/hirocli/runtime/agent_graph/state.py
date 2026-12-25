@@ -12,6 +12,8 @@ from langgraph.graph.message import add_messages
 # must resolve at runtime even though ``from __future__ import annotations`` is on.
 from hiro_memory.knowledge.models import KnowledgeSource
 
+from .cache_marks import Marks
+
 
 # How a turn's memory search ended when it gave the reply nothing (``GraphState.memory_ended``); "" is a search that
 # gave something, one the message didn't need, or memory switched off.
@@ -186,6 +188,8 @@ class GraphState(TypedDict, total=False):
     # A reply's context, assembled by compose_context: the sections before the person's message, and those after it
     turn_context: str | None
     turn_context_after: str | None
+    # What this turn asks Claude to keep of its prompt for the next call (None: nothing), set by compose_context
+    cache_marks: Marks | None
     # The skills in use in this conversation before this turn, by id, in the order read
     # (``services/skills/loaded.py``)
     skills_loaded: list[str]
@@ -209,6 +213,9 @@ class GraphState(TypedDict, total=False):
 
     # --- Reply / voice ---
     messages: Annotated[list[BaseMessage], add_messages]
+    # How many of the history's latest messages the memory search reads (chat.max_messages): a reply's own history may
+    # hold more (trim_history)
+    history_latest: int
     reply_text: str | None
     # Set by memory_out_node; consumed by tts_node to address the persisted reply row.
     reply_id: str | None

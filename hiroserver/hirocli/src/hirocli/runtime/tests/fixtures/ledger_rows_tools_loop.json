@@ -34,7 +34,9 @@
     "row_kind": "node",
     "input_preview": "text: use the echo tool",
     "output_preview": "reply: final reply",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "0",
+    "cache_write_1h_tokens": "0"
   },
   {
     "ts": "",
@@ -71,7 +73,9 @@
     "row_kind": "node",
     "input_preview": "user: use the echo tool \u00b7 assistant: final reply",
     "output_preview": "",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -108,7 +112,9 @@
     "row_kind": "node",
     "input_preview": "reply_id: reply-<uuid> \u00b7 reply: final reply",
     "output_preview": "run: completed",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -145,7 +151,9 @@
     "row_kind": "node",
     "input_preview": "",
     "output_preview": "stored: 0",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -182,7 +190,9 @@
     "row_kind": "node",
     "input_preview": "",
     "output_preview": "",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -219,7 +229,9 @@
     "row_kind": "node",
     "input_preview": "q: use the echo tool",
     "output_preview": "results: 0; no retrieval model",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -256,7 +268,9 @@
     "row_kind": "node",
     "input_preview": "knowledge: 0 \u00b7 memories: 0 \u00b7 skills: 2, loaded: none",
     "output_preview": "blocks: instructions,knowledge,memory,memory_grounding,skills \u00b7 chars=3676",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   },
   {
     "ts": "",
@@ -293,7 +307,9 @@
     "row_kind": "node",
     "input_preview": "text: use the echo tool",
     "output_preview": "tool_calls: 1; echo_tool",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "0",
+    "cache_write_1h_tokens": "0"
   },
   {
     "ts": "",
@@ -330,6 +346,8 @@
     "row_kind": "node",
     "input_preview": "echo_tool args: {\"text\": \"ping\"}",
     "output_preview": "result: echo: ping",
-    "story_id": ""
+    "story_id": "",
+    "cache_write_5m_tokens": "",
+    "cache_write_1h_tokens": ""
   }
 ]

@@ -21,6 +21,7 @@
   const CUSTOM = 'custom';
   const FREQUENCIES = [
     { value: '30', label: '30 minutes' },
+    { value: '55', label: '55 minutes' },
     { value: '60', label: '1 hour' },
     { value: '120', label: '2 hours' },
     { value: '240', label: '4 hours' },

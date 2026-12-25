@@ -388,6 +388,8 @@ class GraphEventSubscriber:
             "output_tokens",
             "total_tokens",
             "cached_input_tokens",
+            "cache_write_5m_tokens",
+            "cache_write_1h_tokens",
             "reasoning_tokens",
         ):
             value = payload.get(key)
@@ -410,6 +412,8 @@ class GraphEventSubscriber:
                 input_tokens=_int_payload(payload, "input_tokens"),
                 output_tokens=_int_payload(payload, "output_tokens"),
                 cached_input_tokens=_int_payload(payload, "cached_input_tokens"),
+                cache_write_5m_tokens=_int_payload(payload, "cache_write_5m_tokens"),
+                cache_write_1h_tokens=_int_payload(payload, "cache_write_1h_tokens"),
             )
         except Exception as exc:
             log.warning(

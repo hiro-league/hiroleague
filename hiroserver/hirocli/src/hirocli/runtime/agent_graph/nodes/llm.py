@@ -24,6 +24,7 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hiro_commons.log import Logger
@@ -53,6 +54,7 @@ from ....tools.rights import ToolRefused, not_offered
 from ..node_group import NodeGroup
 from ..state import GraphState
 from ._helpers import _error_slug
+from ..cache_marks import fitted, turn_message
 from .call_model_support import inject_turn_context, retire_live_results, with_closing_note
 
 if TYPE_CHECKING:
@@ -263,6 +265,9 @@ class LLMNodes(NodeGroup):
             retire_live_results(messages, self._live_tool_names), turn_context, self._system_prompt,
             after=state.get("turn_context_after") or "",
         )
+        # Claude is asked to keep the parts the next call will start with too (``cache_marks.py``); a backup of another
+        # provider gets the same messages without the marks
+        fit = partial(fitted, marks=state.get("cache_marks"), turn_at=turn_message(inputs))
         if closing:
             inputs = with_closing_note(inputs, int(state.get("tool_rounds") or 0))
         # Preview the clean stored turn (not the enriched copy) + the tuning that ran. Model
@@ -291,7 +296,7 @@ class LLMNodes(NodeGroup):
             # its backups, and those words go only when every one came back empty
             response = await WithBackups.of(active, effective_model).ask_until(
                 inputs, _has_words_or_calls, again=lambda: emit_for(writer, state, GRAPH_LLM_TRYING_AGAIN, {}),
-                empties=empties)
+                empties=empties, fit=fit)
         except Exception as exc:
             self._count_empties(empties, state, writer, effective_model, input_estimate)
             # Record which model failed (the wrapper can't), then fail() adds decision + message;
@@ -329,6 +334,8 @@ class LLMNodes(NodeGroup):
                 "input_tokens": int(usage_payload.get("input_tokens") or input_estimate or 0),
                 "output_tokens": int(usage_payload.get("output_tokens") or 0),
                 "cached_input_tokens": int(usage_payload.get("cached_input_tokens") or 0),
+                "cache_write_5m_tokens": int(usage_payload.get("cache_write_5m_tokens") or 0),
+                "cache_write_1h_tokens": int(usage_payload.get("cache_write_1h_tokens") or 0),
                 "reasoning_tokens": int(usage_payload.get("reasoning_tokens") or 0),
             },
             decision=(decision_kind, decision_detail),
@@ -360,6 +367,8 @@ class LLMNodes(NodeGroup):
                     "input_tokens": int(usage.get("input_tokens") or input_estimate or 0),
                     "output_tokens": int(usage.get("output_tokens") or 0),
                     "cached_input_tokens": int(usage.get("cached_input_tokens") or 0),
+                    "cache_write_5m_tokens": int(usage.get("cache_write_5m_tokens") or 0),
+                    "cache_write_1h_tokens": int(usage.get("cache_write_1h_tokens") or 0),
                     "reasoning_tokens": int(usage.get("reasoning_tokens") or 0),
                 },
                 decision=("empty", "asked_again"),

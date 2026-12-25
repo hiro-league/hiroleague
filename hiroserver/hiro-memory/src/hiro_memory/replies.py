@@ -58,6 +58,13 @@ def usage_from_metadata(raw: dict[str, Any]) -> dict[str, int]:
         cached = _int_token(input_details.get("cache_read"))
         if cached is not None:
             out["cached_input_tokens"] = cached
+        # What the provider kept for a later call, by how long (Claude's marks: runtime/agent_graph/cache_marks.py).
+        # Each is part of input_tokens, as the cached ones are. A write with no length is Claude's default, 5 minutes
+        for key, sources in (("cache_write_5m_tokens", ("ephemeral_5m_input_tokens", "cache_creation")),
+                             ("cache_write_1h_tokens", ("ephemeral_1h_input_tokens",))):
+            wrote = sum(_int_token(input_details.get(source)) or 0 for source in sources)
+            if wrote:
+                out[key] = wrote
 
     output_details = raw.get("output_token_details")
     if isinstance(output_details, dict):

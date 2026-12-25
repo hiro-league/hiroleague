@@ -10,8 +10,11 @@ history is built from it:
    (``services/memory/windowed_ingest.ordered_turns``).
 3. The latest exchanges whose messages fit the window setting (``chat.max_messages``) are kept. An exchange runs from
    a person's message to the next one; a message Hiro sent on his own (a reminder, an app's message) is an exchange of
-   its own, and the newest exchange is always kept. While a skill is in use, every exchange from the one where the
-   first of them was read is kept too, however old (the harness plan, phase 1), and the read reaches back to it.
+   its own, and the newest exchange is always kept. While the person keeps writing, a reply's history keeps its first
+   message and grows to twice the setting before it is cut back (:func:`growing_window`), so Claude can reuse the
+   conversation it was sent a moment ago; memory's search still reads the setting's own (``TurnHistory.latest``).
+   While a skill is in use, every exchange from the one where the first of them was read is kept too, however old (the
+   harness plan, phase 1), and the read reaches back to it.
 4. Each row becomes the person's words or Hiro's. A message of Hiro's that wasn't a reply carries its kind's label and
    its time ("a reminder, Today 8:00 AM"); a wake's transcript adds where Hiro was going with a message he started
    (Mind B's stamp), a reply's history doesn't; a picture carries its description; a past turn's tools are one line
@@ -25,8 +28,8 @@ When the window leaves out the first messages of the conversation going on, the 
 (``context_assembly.left_out_line``), and they are what ``look_up`` can read (:func:`left_out`, :func:`earlier_words`).
 Never those of a conversation that ended.
 
-A wake (Mind B, phase 12) reads the same window and the same words as a transcript inside its one message, each line
-with its day and time and who wrote it (:func:`transcript`), never as live turns.
+A wake (Mind B, phase 12) reads the setting's window and the same words as a transcript inside its one message, each
+line with its day and time and who wrote it (:func:`transcript`), never as live turns.
 
 Hiro's copy (the LangGraph checkpointer) holds only the turn in progress: it starts with this history and the new
 message, holds the tool rounds while the turn runs, and is removed when the turn ends (``agent_manager``).
@@ -53,12 +56,15 @@ from ...services.skills import loaded
 from ...services.skills.look_up import Said
 from ...services.skills.registry import Skill, find
 from . import history_repair
+from .cache_marks import CHAT_KEPT_FOR
 
 log = Logger.get("AGENT.HISTORY")
 
 # The rows read for one turn's history: far more than any window holds, so the window, not the read, decides. A skill
 # in use since longer reaches further back, to where it was read
 _ROWS_READ = 400
+# How far a reply's history grows while the person keeps writing, in times the window setting (25 grows to 50)
+_GROWS_TO = 2
 # A past tool's result, as its line in the history shows it
 _RESULT_CHARS = 160
 # What a picture's description is kept under, on the person's message
@@ -130,16 +136,50 @@ def window(rows: list[dict[str, Any]], limit: int, keep: Collection[str] = ()) -
     any exchange holding a message whose id is in ``keep`` (those since the first skill in use was read), beyond the
     limit."""
     exchanges = _exchanges(rows)
-    kept: set[int] = set()
-    seen = 0
-    for at in range(len(exchanges) - 1, -1, -1):
-        if kept and seen + len(exchanges[at]) > limit:
-            break
-        kept.add(at)
-        seen += len(exchanges[at])
-    if keep:
-        kept.update(at for at, exchange in enumerate(exchanges) if any(_id(row) in keep for row in exchange))
-    return [row for at in sorted(kept) for row in exchanges[at]]
+    return _rows_from(exchanges, _latest(exchanges, limit), keep)
+
+
+def _latest(exchanges: list[list[dict[str, Any]]], limit: int) -> int:
+    """Where the latest whole exchanges whose messages fit in ``limit`` start; the newest always fits."""
+    first = max(len(exchanges) - 1, 0)
+    seen = sum(len(exchange) for exchange in exchanges[first:])
+    while first > 0 and seen + len(exchanges[first - 1]) <= limit:
+        first -= 1
+        seen += len(exchanges[first])
+    return first
+
+
+def _rows_from(exchanges: list[list[dict[str, Any]]], first: int, keep: Collection[str]) -> list[dict[str, Any]]:
+    """The rows of the exchanges from ``first`` on, and of any before it holding a message whose id is in ``keep``."""
+    return [row for at, exchange in enumerate(exchanges)
+            if at >= first or (keep and any(_id(row) in keep for row in exchange)) for row in exchange]
+
+
+def _written(row: dict[str, Any]) -> datetime | None:
+    try:
+        return parse_iso8601_utc(str(row.get("created_at") or ""))
+    except ValueError:
+        return None
+
+
+def growing_window(rows: list[dict[str, Any]], limit: int, asked: datetime,
+                   keep: Collection[str] = ()) -> list[dict[str, Any]]:
+    """A reply's history for the person's message written at ``asked``: :func:`window` after a pause of more than
+    :data:`CHAT_KEPT_FOR` since their message before it; with no such pause, from the same first message as that turn's,
+    until it would hold more than twice ``limit``, when it is cut back to :func:`window`. Pure.
+
+    Nothing is stored: where each of the person's earlier turns started is worked out again from the messages' times, so
+    every turn of a conversation agrees on it. The pause is counted from message to message, since Claude's time starts
+    at a call, and what Hiro sends on his own makes none."""
+    exchanges = _exchanges(rows)
+    first, last = 0, None
+    turns = [(at, _written(exchange[0])) for at, exchange in enumerate(exchanges) if _is_user(exchange[0])]
+    for at, written in [*turns, (len(exchanges), asked)]:
+        paused = last is None or written is None or written - last > CHAT_KEPT_FOR
+        if paused or sum(len(exchange) for exchange in exchanges[first:at]) > _GROWS_TO * limit:
+            first = _latest(exchanges[:at], limit)
+        last = written
+    return _rows_from(exchanges, first, keep)
 
 
 def _when(created_at: str) -> str:
@@ -300,9 +340,28 @@ def with_skills(workspace_path: Path, channel_id: int, character_id: str, rows: 
                         registry.for_hiro(workspace_path))
 
 
+@dataclass(frozen=True)
+class TurnHistory:
+    """A reply's history: its ``messages``, oldest first, and how many of the ``latest`` the window setting holds,
+    which is what memory's search reads."""
+
+    messages: list[AnyMessage]
+    latest: int
+
+
+def _asked_at(workspace_path: Path, channel_id: int, current_id: str) -> datetime:
+    """When the turn's message was written (blocking); now, for one the chat doesn't hold."""
+    from ...domain.data_store import data_db_path
+
+    with opened(str(data_db_path(workspace_path))) as conn:
+        found = conn.execute("SELECT created_at FROM messages WHERE channel_id = ? AND external_id = ? AND "
+                             "sender_type = 'user' ORDER BY id DESC LIMIT 1", (channel_id, current_id)).fetchone()
+    return (_written({"created_at": found[0]}) if found else None) or utc_now()
+
+
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
             live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
-            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
+            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> TurnHistory:
     """The turn's history, from the chat (blocking). ``live``: the tools whose past results read as out of date;
     ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
     use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
@@ -314,10 +373,10 @@ def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
     rows = ordered_turns(read)
     shown = (with_skills(workspace_path, channel_id, character_id, rows, quiet, now) if quiet is not None and skills_on
              else SkillsShown())
-    kept = window(rows, limit, shown.keep)
+    kept = growing_window(rows, limit, _asked_at(workspace_path, channel_id, current_id), shown.keep)
     if turn is not None and quiet is not None:
         turn.earlier = left_out(workspace_path, channel_id, current_id, read, kept, now, quiet)
-    return to_messages(kept, live, shown)
+    return TurnHistory(to_messages(kept, live, shown), latest=len(window(rows, limit, shown.keep)))
 
 
 def left_out(workspace_path: Path, channel_id: int, current_id: str, read: list[dict[str, Any]],
