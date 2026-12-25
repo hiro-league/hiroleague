@@ -284,6 +284,23 @@ def counts(con):
     names = [r[0] for r in con.execute("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name")]
     return {t: con.execute("select count(*) from [%s]" % t).fetchone()[0] for t in names}
 
+def in_wal(src):
+    # Rows a -wal file holds that the database's own file may not
+    return os.path.exists(src + "-wal") and os.path.getsize(src + "-wal") > 0
+
+def reader(src):
+    # A database in WAL mode that nothing has open has no -wal or -shm beside it, and reading it makes them: a fix, the
+    # copy failed where this login may only read. With nothing in a -wal the file holds everything: read as it stands
+    con = sqlite3.connect("file:" + src + "?mode=ro", uri=True)
+    try:
+        con.execute("select count(*) from sqlite_master")
+        return con, False
+    except sqlite3.OperationalError:
+        con.close()
+        if in_wal(src):
+            raise
+        return sqlite3.connect("file:" + src + "?mode=ro&immutable=1", uri=True), True
+
 for group, (folder, dbs) in spec["live"].items():
     place = set(spec["keys"][group])
     for name in dbs:
@@ -294,11 +311,13 @@ for group, (folder, dbs) in spec["live"].items():
             continue
         dst = os.path.join(spec["out"], group, name)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        a = sqlite3.connect("file:" + src + "?mode=ro", uri=True)
+        a, as_it_stood = reader(src)
         b = sqlite3.connect(dst)
         live = counts(a)
         a.backup(b)
         a.close()
+        if as_it_stood and in_wal(src):
+            raise SystemExit(key + " was opened by its app while it was copied: run the copy again")
         b.execute("pragma secure_delete = on")  # what is scrubbed is overwritten, not only unlinked
         tables = {r[0] for r in b.execute("select name from sqlite_master where type = 'table'")}
         scrubbed = {}

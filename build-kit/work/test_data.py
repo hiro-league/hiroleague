@@ -445,6 +445,19 @@ def test_a_live_copy_is_scrubbed_before_it_leaves_simone(tmp_path, lists):
     assert rows(out / "homehiro" / "homehiro.db", "select key from setting") == [("status_home_tz",)]
 
 
+def test_a_live_database_nothing_has_open_is_copied_by_a_login_that_can_only_read(tmp_path, lists):
+    src = live_home(tmp_path) / "homehiro" / "homehiro.db"
+    Path(f"{src}-shm").mkdir()  # SQLite can't make its own file beside it, as in a folder the login can't write to
+    out = tmp_path / "copy"
+    script = data.scrub_script(str(out), lists)
+    run = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["homehiro/homehiro.db"]["copy"]["person"] == 3
+    # Rows not yet in the file itself: never read as it stands, which would leave them out
+    Path(f"{src}-wal").write_bytes(b"rows still to come")
+    assert subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True).returncode != 0
+
+
 def test_env0_keeps_its_own_settings_sessions_and_pairings_when_a_live_copy_takes_its_place(tmp_path, lists):
     live = db(tmp_path / "copy" / "homehiro.db", SETTING + "insert into setting values ('status_home_tz','live-tz');"
               "create table websession(id text, user_id text, device text);"
