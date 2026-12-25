@@ -17,6 +17,7 @@ function makeDraft(): WorkspacePreferences {
       vision_profile: null,
       stt_max_cost_day: 1,
       default_stt: null,
+      voice_hints: { languages: [], names_off: [], words: [], free_text: '' },
       http_keepalive_s: 300,
       request_timeout_s: 180,
       max_retries: 2,
@@ -61,7 +62,7 @@ function makeDraft(): WorkspacePreferences {
           max_summary_chars: 400
         }
       },
-      person: { profile: null, prompt: '', extraction_turns: 3, short_term_size: 30, over_kept_days: 30, new_items_per_run: 5 }
+      person: { profile: null, prompt: '', extraction_turns: 8, short_term_size: 30, over_kept_days: 30, new_items_per_run: 5 }
     },
     knowledge: {
       ...DEFAULT_KNOWLEDGE,

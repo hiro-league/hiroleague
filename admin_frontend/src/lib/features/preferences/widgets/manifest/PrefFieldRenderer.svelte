@@ -36,6 +36,7 @@
   import FaceRendererSetting from '$lib/features/preferences/sections/FaceRendererSetting.svelte';
   import WebSearchKey from '$lib/features/preferences/sections/WebSearchKey.svelte';
   import LangSmithSetting from '$lib/features/preferences/sections/LangSmithSetting.svelte';
+  import VoiceHints from '$lib/features/preferences/sections/VoiceHints.svelte';
   import HttpsSetting from '$lib/features/https/HttpsSetting.svelte';
   import InitiationSettings from '$lib/features/preferences/sections/initiation/InitiationSettings.svelte';
 
@@ -52,6 +53,7 @@
     webSearchKey: WebSearchKey, // the owner's own web search: its key, optional
     langSmith: LangSmithSetting, // AI traces sent to the owner's LangSmith account, optional
     skillSwitches: SkillSwitches, // the skills' switches, and each one's text to read
+    voiceHints: VoiceHints, // what the voice message model is told to expect
     https: HttpsSetting
   };
 

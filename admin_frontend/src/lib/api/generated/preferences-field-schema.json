@@ -51,6 +51,38 @@
     "title": "Speech to text: daily limit (USD)",
     "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight."
   },
+  "llm.voice_hints.languages": {
+    "path": "llm.voice_hints.languages",
+    "nullable": false,
+    "type": "array",
+    "title": "Languages",
+    "description": "The languages spoken in voice messages.",
+    "writeWhole": true
+  },
+  "llm.voice_hints.names_off": {
+    "path": "llm.voice_hints.names_off",
+    "nullable": false,
+    "type": "array",
+    "title": "Names Hiro knows",
+    "description": "Hiro's name, the people's and the apps'. A name taken out is not sent.",
+    "writeWhole": true
+  },
+  "llm.voice_hints.words": {
+    "path": "llm.voice_hints.words",
+    "nullable": false,
+    "type": "array",
+    "title": "Your words",
+    "description": "Words that come up in voice messages: places, brands, nicknames.",
+    "writeWhole": true
+  },
+  "llm.voice_hints.free_text": {
+    "path": "llm.voice_hints.free_text",
+    "nullable": false,
+    "type": "string",
+    "default": "",
+    "title": "Free text",
+    "description": "Anything else that helps the model hear you well."
+  },
   "llm.http_keepalive_s": {
     "path": "llm.http_keepalive_s",
     "nullable": false,
@@ -409,7 +441,7 @@
     "path": "memory.person.extraction_turns",
     "nullable": false,
     "type": "integer",
-    "default": 3,
+    "default": 8,
     "title": "Turns per memory extraction",
     "description": "Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.",
     "min": 1,

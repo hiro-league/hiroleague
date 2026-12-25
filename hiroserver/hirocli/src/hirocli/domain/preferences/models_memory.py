@@ -232,7 +232,7 @@ class PersonMemoryPreferences(BaseModel):
     prompt: str = Field(default=DEFAULT_PERSON_MEMORY_PROMPT, title="Memory extraction prompt")
     # Its own pace, beside the long-term write's ``memory.extraction.window_turns``: each is tuned apart
     extraction_turns: int = Field(
-        default=3,
+        default=8,
         ge=1,
         le=50,
         title="Turns per memory extraction",

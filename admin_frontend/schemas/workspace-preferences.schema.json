@@ -1350,6 +1350,9 @@
           "title": "Speech to text: daily limit (USD)",
           "type": "number"
         },
+        "voice_hints": {
+          "$ref": "#/$defs/VoiceHintsPreferences"
+        },
         "http_keepalive_s": {
           "advanced": true,
           "default": 300,
@@ -1409,6 +1412,7 @@
         "vision_profile",
         "default_stt",
         "stt_max_cost_day",
+        "voice_hints",
         "http_keepalive_s",
         "request_timeout_s",
         "max_retries",
@@ -1891,7 +1895,7 @@
           "type": "string"
         },
         "extraction_turns": {
-          "default": 3,
+          "default": 8,
           "description": "Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.",
           "maximum": 50,
           "minimum": 1,
@@ -2186,6 +2190,56 @@
         "limit_min",
         "limit_max",
         "hops_max"
+      ]
+    },
+    "VoiceHintsPreferences": {
+      "description": "What Hiro tells the voice message model to expect (``services/stt/hints.py``). Read at each voice message, so a\nsave counts from the next one.",
+      "properties": {
+        "languages": {
+          "description": "The languages spoken in voice messages.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Languages",
+          "type": "array",
+          "writeWhole": true
+        },
+        "names_off": {
+          "description": "Hiro's name, the people's and the apps'. A name taken out is not sent.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Names Hiro knows",
+          "type": "array",
+          "writeWhole": true
+        },
+        "words": {
+          "description": "Words that come up in voice messages: places, brands, nicknames.",
+          "items": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "maxItems": 300,
+          "title": "Your words",
+          "type": "array",
+          "writeWhole": true
+        },
+        "free_text": {
+          "default": "",
+          "description": "Anything else that helps the model hear you well.",
+          "maxLength": 1000,
+          "title": "Free text",
+          "type": "string"
+        }
+      },
+      "title": "VoiceHintsPreferences",
+      "type": "object",
+      "required": [
+        "languages",
+        "names_off",
+        "words",
+        "free_text"
       ]
     },
     "VoicePreferences": {

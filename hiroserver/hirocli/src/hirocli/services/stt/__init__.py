@@ -46,6 +46,13 @@ _PROVIDER_MAP: dict[str, type[STTProvider]] = {
 }
 
 
+def provider_class(model_id: str) -> tuple[type[STTProvider], str] | None:
+    """Who transcribes with this catalog model, and the model's name there; None for one no provider here speaks for."""
+    provider_id, _, model = model_id.partition(":")
+    cls = _PROVIDER_MAP.get(provider_id)
+    return (cls, model) if cls is not None else None
+
+
 def create_stt_service(
     workspace_path: Path,
     *,
@@ -61,6 +68,8 @@ def create_stt_service(
     from hirocli.domain.model_http import ProviderCallPolicy
     from hirocli.domain.preferences import load_preferences, resolve_stt_model
     from hirocli.domain.workspace import workspace_id_for_path
+
+    from . import hints
 
     prefs = prefs or load_preferences(workspace_path)
     wid = workspace_id_for_path(workspace_path)
@@ -94,4 +103,5 @@ def create_stt_service(
         default_model=default_model,
         workspace_path=workspace_path,
         catalog_providers=catalog_providers,
+        hints=lambda: hints.current(workspace_path),
     )

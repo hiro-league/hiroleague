@@ -529,6 +529,20 @@ models:
       pricing_updated_at: "2026-11-06"
       pricing_source: https://aistudio.google.com/docs/pricing
 
+  # Billed by tokens: 25 audio tokens a second, so about $0.003 a minute with its words.
+  - id: google:gemini-transcribe-1
+    provider_id: google
+    display_name: Gemini Transcribe 1
+    model_kind: stt
+    modalities: [audio_in, text]
+    features: []
+    notes: Google's speech model; takes languages and expected words as hints, no free text.
+    pricing:
+      input_per_1m_tokens: 1.25
+      output_per_1m_tokens: 7.50
+      pricing_updated_at: "2026-12-25"
+      pricing_source: https://aistudio.google.com/docs/pricing
+
   - id: google:gemini-embedding-001
     provider_id: google
     display_name: Gemini Embedding 001

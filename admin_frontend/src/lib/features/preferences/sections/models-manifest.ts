@@ -113,6 +113,17 @@ export const MODELS_MANIFEST: PrefTabManifest = {
             { kind: 'voiceProfile', path: 'voice.hiro_profile' }
           ]
         },
+        // What the voice message model is told to expect, and exactly what it gets
+        {
+          kind: 'custom',
+          component: 'voiceHints',
+          paths: [
+            'llm.voice_hints.languages',
+            'llm.voice_hints.names_off',
+            'llm.voice_hints.words',
+            'llm.voice_hints.free_text'
+          ]
+        },
         // Workspace-wide provider HTTP settings: connection keepalive, plus the response timeout and
         // retry count every cloud chat/STT/TTS call uses. Their own row below the model pickers —
         // shared settings, not per-model choices. Bounds/step come from the schema; all take effect

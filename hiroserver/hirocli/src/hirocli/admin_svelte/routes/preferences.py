@@ -18,6 +18,7 @@ from hirocli.domain.preferences import (
     PREFERENCE_SECTIONS,
     PROMPT_DEFAULTS,
 )
+from hirocli.domain.preferences.models_llm import VoiceHintsPreferences
 from hirocli.domain.preferences.computed_fields import COMPUTED_PREFERENCE_FIELDS
 from hirocli.domain.preferences_schema import workspace_preferences_schema_payload
 from hirocli.domain.workspace import resolve_workspace
@@ -159,6 +160,72 @@ async def get_hiro_skills(request: Request, workspace_id: WorkspaceIdDep) -> Any
         off = set(runtime.current.chat.skills_off)
         skills = await run_in_threadpool(registry.load, runtime._workspace_path)
         return [HiroSkillView(id=s.id, name=s.name, when=s.when, text=s.text, on=s.id not in off) for s in skills]
+    except PreferencePathError as exc:
+        return api_failure(str(exc))
+
+
+class SpeechLanguage(BaseModel):
+    code: str
+    name: str
+
+
+class VoiceHintChoices(BaseModel):
+    """What the voice hints are picked from: every language, and the names Hiro knows (the ones taken out too)."""
+
+    languages: list[SpeechLanguage]
+    names: list[str]
+
+
+class VoiceHintsDraft(VoiceHintsPreferences):
+    """The hints as the page holds them, saved or not, and the voice message model picked there."""
+
+    model: str | None = None
+
+
+class SentField(BaseModel):
+    name: str
+    value: list[str] | str
+
+
+class VoiceHintsSent(BaseModel):
+    """What the model gets with a voice message, beside the audio."""
+
+    model: str  # its name, "" = no model is picked
+    fields: list[SentField]
+    not_sent: list[str]  # what this model can't take, in words
+
+
+@preferences_router.get("/preferences/voice-hints", response_model=VoiceHintChoices)
+async def get_voice_hint_choices(request: Request, workspace_id: WorkspaceIdDep) -> Any:
+    from hirocli.services.stt.hints import known_names
+    from hirocli.services.stt.languages import LANGUAGES
+
+    try:
+        workspace_path = _preferences_runtime(request, workspace_id)._workspace_path
+        names = await run_in_threadpool(known_names, workspace_path)
+        return VoiceHintChoices(languages=[SpeechLanguage(code=x.code, name=x.name) for x in LANGUAGES], names=names)
+    except PreferencePathError as exc:
+        return api_failure(str(exc))
+
+
+@preferences_router.post("/preferences/voice-hints/sent", response_model=VoiceHintsSent)
+async def voice_hints_sent(body: VoiceHintsDraft, request: Request, workspace_id: WorkspaceIdDep) -> Any:
+    """What would be sent with these hints, from the same function the transcription uses. It sends and saves nothing."""
+    from hirocli.domain.model_catalog import get_model_catalog
+    from hirocli.services.stt import provider_class
+    from hirocli.services.stt.hints import gather, known_names
+
+    try:
+        workspace_path = _preferences_runtime(request, workspace_id)._workspace_path
+        spec = get_model_catalog().get_model(body.model) if body.model else None
+        speaks = provider_class(spec.id) if spec is not None and spec.supports_kind("stt") else None
+        if spec is None or speaks is None:
+            return VoiceHintsSent(model="", fields=[], not_sent=[])
+        names = await run_in_threadpool(known_names, workspace_path)
+        provider, model = speaks
+        sent = provider.hint_fields(model, gather(body, names))
+        return VoiceHintsSent(model=spec.display_name, not_sent=list(sent.not_sent),
+                              fields=[SentField(name=k, value=v) for k, v in sent.fields.items()])
     except PreferencePathError as exc:
         return api_failure(str(exc))
 

@@ -48,6 +48,7 @@ def test_bundled_catalog_loads() -> None:
         "google:gemini-helium",
         "google:gemini-3.8-flash",
         "google:gemini-3.5-flash-lite",
+        "google:gemini-transcribe-1",
         "google:gemini-3.8-flash-tts",
         "google:gemini-3.8-flash-lite-tts",
     ):

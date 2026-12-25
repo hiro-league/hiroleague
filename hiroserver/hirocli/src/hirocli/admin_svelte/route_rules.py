@@ -142,6 +142,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/web-search", "settings"),  # the web search's key, beside Hiro's tools
     R("/api/langsmith", "settings"),  # where the AI traces go, beside the logs' settings
     R("/api/preferences/hiro-skills", "settings"),
+    # The voice hints: the names Hiro knows, and what the picked model would get (it changes nothing)
+    R("/api/preferences/voice-hints", "settings", action="see"),
     R("/api/preferences", "settings", "assistant.characters", "memories", "ai.profiles", methods=GET),
     R("/api/preferences", "settings", "ai.profiles"),
     # Logs, apart from the graph runs (what Hiro recalled about people)

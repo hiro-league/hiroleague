@@ -48,6 +48,7 @@ export type CustomFieldKey =
   | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
   | 'webSearchKey' // the owner's own web search: its key, optional
   | 'langSmith' // AI traces sent to the owner's LangSmith account, optional
+  | 'voiceHints' // what the voice message model is told to expect
   | 'https'; // the https switch and its certificate
 
 export type PrefFieldSpec =

@@ -20,6 +20,158 @@ export type DefaultSpeechToTextModel = string | null;
  */
 export type SpeechToTextDailyLimitUSD = number;
 /**
+ * The languages spoken in voice messages.
+ *
+ * @maxItems 20
+ */
+export type Languages =
+  | []
+  | [string]
+  | [string, string]
+  | [string, string, string]
+  | [string, string, string, string]
+  | [string, string, string, string, string]
+  | [string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ];
+/**
+ * Hiro's name, the people's and the apps'. A name taken out is not sent.
+ */
+export type NamesHiroKnows = string[];
+/**
+ * Words that come up in voice messages: places, brands, nicknames.
+ *
+ * @maxItems 300
+ */
+export type YourWords = string[];
+/**
+ * Anything else that helps the model hear you well.
+ */
+export type FreeText = string;
+/**
  * How long idle HTTPS connections to model providers (OpenAI, DeepSeek) are kept warm before closing. Larger avoids a TLS handshake on the first call of each chat turn (~1s). Effective ceiling is the provider's own idle timeout (~60-240s). Takes effect on server restart.
  */
 export type ProviderConnectionKeepaliveSeconds = number;
@@ -560,11 +712,22 @@ export interface LLMPreferences {
   vision_profile: ReadingPictures;
   default_stt: DefaultSpeechToTextModel;
   stt_max_cost_day: SpeechToTextDailyLimitUSD;
+  voice_hints: VoiceHintsPreferences;
   http_keepalive_s: ProviderConnectionKeepaliveSeconds;
   request_timeout_s: ProviderResponseTimeoutSeconds;
   max_retries: ProviderRetries;
   default_image_gen: DefaultImageGen;
   default_image_profile: DefaultImageProfile;
+}
+/**
+ * What Hiro tells the voice message model to expect (``services/stt/hints.py``). Read at each voice message, so a
+ * save counts from the next one.
+ */
+export interface VoiceHintsPreferences {
+  languages: Languages;
+  names_off: NamesHiroKnows;
+  words: YourWords;
+  free_text: FreeText;
 }
 export interface MediaPreferences {
   input: ModalityFlags;

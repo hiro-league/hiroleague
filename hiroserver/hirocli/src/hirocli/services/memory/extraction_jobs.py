@@ -172,7 +172,7 @@ def after_turn(workspace_path: Path, channel_id: int, memory_prefs: Any, *, mess
         rows = _pending(workspace_path, channel_id) or []
     reading = to_read(rows, quiet=False)
     waiting = exchanges_in(reading)
-    turns = int(getattr(getattr(memory_prefs, "person", None), "extraction_turns", 3))
+    turns = int(getattr(getattr(memory_prefs, "person", None), "extraction_turns", 8))
     now = utc_now()
     # An answer to a conversation Hiro started is read at once: what the person said to it is what it was for
     at_once = waiting >= turns or answers_a_start(reading)

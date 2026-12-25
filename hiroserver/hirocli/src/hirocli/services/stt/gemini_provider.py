@@ -1,13 +1,14 @@
 """Gemini STT provider — audio transcription via Google GenAI SDK.
 
-Models offered (chat models that accept audio input; must match catalog ``extra_kinds: [stt]``):
+Models offered (must match the catalog's STT rows, ``model_kind: stt`` or ``extra_kinds: [stt]``):
   • gemini-3.8-flash       (default) — current Flash; 2.5 Flash auto-routes to newer models Dec 1, 2026
   • gemini-3.5-flash-lite  — cost-efficient, high-volume
+  • gemini-transcribe-1    — Google's speech model
 
-Gemini does not expose a dedicated transcription endpoint. Instead we pass the
-audio bytes as a multimodal Part alongside a verbatim-transcription instruction
-via generate_content(). The prompt is tuned to suppress summarisation and return
-only the spoken text.
+The Flash models are chat models that accept audio: we pass the audio bytes as a multimodal Part
+alongside a verbatim-transcription instruction via generate_content(). The prompt is tuned to
+suppress summarisation and return only the spoken text; the voice hints follow it. Gemini Transcribe 1
+takes no instruction, only languages and a vocabulary, through the Interactions API.
 
 The google-genai SDK is imported lazily inside methods so this module can be
 imported even when the SDK is not installed (provider will report unavailable).
@@ -17,12 +18,14 @@ API key is injected by ``create_stt_service`` (credential store).
 
 from __future__ import annotations
 
+import base64
 from typing import Any
 
 from hiro_commons.llm_usage import modality_token_count
 from hiro_commons.log import Logger
 from hirocli.domain.model_http import ProviderCallPolicy, gemini_single_attempt_http_options
 
+from .hints import HintFields, Hints
 from .provider import ModelInfo, STTProvider, TranscriptionResult
 
 log = Logger.get("STT.GEMINI")
@@ -71,6 +74,22 @@ def _gemini_stt_usage(usage_metadata: Any) -> dict[str, int] | None:
         return None
     return {"audio_tokens": audio_tokens, "output_tokens": output_tokens}
 
+
+def _interaction_usage(usage: Any) -> dict[str, int] | None:
+    """The same for the Interactions API: a transcription's input is its audio, and its hints at the same price."""
+    data = _usage_dict(usage) or {}
+    audio_tokens, output_tokens = int(data.get("total_input_tokens") or 0), int(data.get("total_output_tokens") or 0)
+    if not audio_tokens and not output_tokens:
+        return None
+    return {"audio_tokens": audio_tokens, "output_tokens": output_tokens}
+
+
+def _interaction_audio_type(mime_type: str) -> str:
+    """The audio type as the Interactions API lists it: no codec after it, and an MP4 recording is ``audio/m4a``."""
+    base = mime_type.split(";", 1)[0].strip().lower()
+    return "audio/m4a" if base in ("audio/mp4", "audio/x-m4a") else base
+
+
 _TRANSCRIPTION_PROMPT = (
     "Transcribe the following audio clip verbatim. "
     "Return only the spoken words — no summaries, no commentary, no timestamps. "
@@ -90,11 +109,19 @@ _MODELS: list[ModelInfo] = [
         provider="gemini",
         display_name="Gemini 3.5 Flash-Lite",
     ),
+    ModelInfo(
+        model_id="gemini-transcribe-1",
+        provider="gemini",
+        display_name="Gemini Transcribe 1",
+    ),
 ]
+
+# The speech models, asked through the Interactions API; the others are chat models (module notes).
+_SPEECH_MODELS = frozenset({"gemini-transcribe-1"})
 
 
 class GeminiSTTProvider(STTProvider):
-    """Speech-to-text via Google Gemini multimodal generate_content().
+    """Speech-to-text via Google Gemini: generate_content(), or the Interactions API for a speech model.
 
     Uses the async google-genai client directly.
     Retries on transient errors with exponential backoff.
@@ -124,16 +151,37 @@ class GeminiSTTProvider(STTProvider):
     def supported_models(self) -> list[ModelInfo]:
         return list(_MODELS)
 
+    @classmethod
+    def hint_fields(cls, model: str, hints: Hints) -> HintFields:
+        """A speech model's own fields, or, for a chat model, the whole instruction with the hints after it."""
+        if model in _SPEECH_MODELS:
+            fields: dict[str, list[str] | str] = {
+                "language_codes": [lang.code for lang in hints.languages],
+                "custom_vocabulary": list(hints.terms),
+            }
+            return HintFields(
+                fields={name: value for name, value in fields.items() if value},
+                not_sent=("Free text is not sent: Gemini Transcribe 1 takes none.",) if hints.free_text else (),
+            )
+        lines = [_TRANSCRIPTION_PROMPT]
+        if hints.languages:
+            lines.append(f"Languages: {', '.join(lang.name for lang in hints.languages)}.")
+        if hints.terms:
+            lines.append(f"Names and words that may come up: {', '.join(hints.terms)}.")
+        if hints.free_text:
+            lines.append(hints.free_text)
+        return HintFields(fields={"prompt": "\n".join(lines)})
+
     async def transcribe(
         self,
         audio_bytes: bytes,
         *,
         model: str | None = None,
         mime_type: str = "audio/mp4",
-        prompt: str | None = None,
+        hints: Hints = Hints(),
         **kwargs: object,
     ) -> str:
-        """Transcribe audio bytes using Gemini generate_content().
+        """Transcribe audio bytes using Gemini.
 
         Args:
             audio_bytes: Raw audio data.
@@ -141,21 +189,21 @@ class GeminiSTTProvider(STTProvider):
                          gemini-3.8-flash.
             mime_type:   MIME type of the audio data (e.g. "audio/mp4",
                          "audio/webm"). Passed to Gemini's Part.from_bytes().
-            prompt:      Custom transcription instruction. Defaults to the built-in
-                         verbatim transcription prompt.
+            hints:       What to expect in the audio (``hint_fields``).
         """
         from google import genai
         from google.genai import types
         from tenacity import retry, stop_after_attempt, wait_exponential
 
         effective_model = model or _DEFAULT_MODEL
-        effective_prompt = prompt or _TRANSCRIPTION_PROMPT
+        hinted = self.hint_fields(effective_model, hints).fields
+        speech = effective_model in _SPEECH_MODELS
 
         # Policy timeout; the SDK's own retry is off — the tenacity wrapper below is the one layer.
-        client = genai.Client(
-            api_key=self._api_key,
-            http_options=gemini_single_attempt_http_options(self._policy),
-        )
+        http_options = gemini_single_attempt_http_options(self._policy)
+        if speech:
+            http_options.retry_options.attempts = 0  # the Interactions API reads it as retries, not attempts
+        client = genai.Client(api_key=self._api_key, http_options=http_options)
 
         log.info(
             "Transcribing via Gemini",
@@ -170,20 +218,35 @@ class GeminiSTTProvider(STTProvider):
             stop=stop_after_attempt(self._policy.attempts),
         )
         async def _call():
+            if speech:
+                return await client.aio.interactions.create(
+                    model=effective_model,
+                    input=[{
+                        "type": "audio",
+                        "data": base64.b64encode(audio_bytes).decode(),
+                        "mime_type": _interaction_audio_type(mime_type),
+                    }],
+                    **({"generation_config": {"transcription_config": hinted}} if hinted else {}),
+                    store=False,  # Google keeps an interaction for weeks otherwise: a voice message is the family's
+                )
             return await client.aio.models.generate_content(
                 model=effective_model,
                 contents=[
-                    effective_prompt,
+                    hinted["prompt"],
                     types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
                 ],
             )
 
         response = await _call()
-        transcript = (response.text or "").strip()
+        transcript = ((response.output_text if speech else response.text) or "").strip()
         log.info("Transcription complete", model=effective_model, chars=len(transcript))
         return TranscriptionResult(
             text=transcript,
             model=effective_model,
             provider="gemini",
-            usage_metadata=_gemini_stt_usage(getattr(response, "usage_metadata", None)),
+            usage_metadata=(
+                _interaction_usage(getattr(response, "usage", None))
+                if speech
+                else _gemini_stt_usage(getattr(response, "usage_metadata", None))
+            ),
         )
