@@ -246,6 +246,9 @@ def describe(real: list[str]) -> str:
 
 LIVE_HOST = "simone"
 KEEP_COPIES = 3  # live copies kept on the PC; older ones are pruned
+# An app the core installs keeps its data to its own account and the core's. aicam's helper, run as the core's account,
+# hands Michel's what the nightly backup keeps of it, as a tar (aicam's host/usr/local/sbin/hiro-app-data; it only reads)
+APP_DATA = ["sudo", "-n", "-u", "hiro", "/usr/local/sbin/hiro-app-data", "backup"]
 
 
 def live_spec(lists: Lists) -> dict:
@@ -257,6 +260,7 @@ def live_spec(lists: Lists) -> dict:
         "keys": {g: sorted({*every.place_keys, *(s.key for s in lst.settings)}) for g, lst in lists.items()},
         "pattern": every.place_key_pattern,
         "tables": {f"{g}/{i.path}": list(i.place_tables) for g, lst in lists.items() for i in lst.databases("live")},
+        "app_data": APP_DATA,
     }
 
 
@@ -275,7 +279,7 @@ def counts(con: sqlite3.Connection, schema: str = "main") -> dict[str, int]:
 # Runs on Simone (python3 -, the spec filled in): copies, scrubs and counts. Nothing on Simone is changed but the
 # copies in its own /tmp folder.
 SCRUB = r'''
-import json, os, re, sqlite3
+import atexit, json, os, re, shutil, sqlite3, subprocess, tarfile, tempfile
 spec = json.loads(__SPEC__)
 pattern = re.compile(spec["pattern"])
 out = {}
@@ -301,12 +305,60 @@ def reader(src):
             raise
         return sqlite3.connect("file:" + src + "?mode=ro&immutable=1", uri=True), True
 
+def there(src):
+    # Whether src exists; None when this login may not look. A fix: os.path.exists says False for both, so a folder
+    # closed to Michel's account (CodeHiro's) read as "not on Simone", and env0 kept its old data without a word
+    try:
+        os.stat(src)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except PermissionError:
+        return None
+
+def handed(wanted, into):
+    # The closed databases, as the helper hands them (SQLite's own copies): {(app, name): file}
+    got = {}
+    helper = subprocess.Popen(spec["app_data"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        with tarfile.open(fileobj=helper.stdout, mode="r|") as tar:
+            for member in tar:
+                app, _, name = member.name.partition("/")
+                if (app, name) in wanted and member.isfile():
+                    got[app, name] = os.path.join(into, "%d.db" % len(got))
+                    with open(got[app, name], "wb") as f:
+                        shutil.copyfileobj(tar.extractfile(member), f)
+    except tarfile.TarError:
+        pass  # no tar, or half of one: the helper's exit and its words, below, say why
+    said = helper.communicate()[1].decode(errors="replace").strip()
+    if helper.returncode != 0 or not got:
+        raise SystemExit("closed to this login, and hiro-app-data did not hand it over (" + (said[-300:] or "it sent "
+                         "nothing") + "): " + ", ".join(sorted(a + "/" + n for a, n in wanted))
+                         + ". On Simone: sudo ~/aicam/host/install.sh")
+    return got
+
+sources, closed = {}, {}
+for group, (folder, dbs) in spec["live"].items():
+    for name in dbs:
+        src = os.path.join(os.path.expanduser(folder), name)
+        found = there(src)
+        if found is None:  # an installed app's folder: <home>/apps/<app>/data
+            closed[os.path.basename(os.path.dirname(folder.rstrip("/"))), name] = group + "/" + name
+        elif found:
+            sources[group + "/" + name] = src
+private = tempfile.mkdtemp()  # this login's alone: what comes here isn't scrubbed yet
+atexit.register(shutil.rmtree, private, ignore_errors=True)
+if closed:
+    sources.update({closed[k]: path for k, path in handed(closed, private).items()})
+
 for group, (folder, dbs) in spec["live"].items():
     place = set(spec["keys"][group])
     for name in dbs:
         key = group + "/" + name
-        src = os.path.join(os.path.expanduser(folder), name)
-        if not os.path.exists(src):
+        src = sources.get(key)
+        if src is None:
+            if key in closed.values():
+                raise SystemExit(key + " is closed to this login, and hiro-app-data does not hand it over")
             out[key] = {"missing": True}
             continue
         dst = os.path.join(spec["out"], group, name)

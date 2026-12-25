@@ -446,6 +446,42 @@ def test_a_live_copy_is_scrubbed_before_it_leaves_simone(tmp_path, lists):
     assert rows(out / "homehiro" / "homehiro.db", "select key from setting") == [("status_home_tz",)]
 
 
+def closed_script(tmp_path, lists, monkeypatch, helper):
+    """The script for a Simone whose HomeHiro folder this login may not open, as an app the core installs keeps its
+    own; `helper`: what stands in for hiro-app-data. (Refused in the script itself: Windows has no such folder.)"""
+    monkeypatch.setattr(data, "APP_DATA", [sys.executable, "-c", helper])
+    refuse = (
+        "import os\nreal_stat = os.stat\n"
+        "def stat(p, *a, **k):\n"
+        "    if str(p).endswith('homehiro.db') and 'live' in str(p):\n        raise PermissionError(13, 'closed', p)\n"
+        "    return real_stat(p, *a, **k)\nos.stat = stat\n")
+    return refuse + data.scrub_script(str(tmp_path / "copy"), lists)
+
+
+def run_script(script):
+    return subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True)
+
+
+def test_an_installed_apps_closed_data_comes_through_the_helper_scrubbed(tmp_path, lists, monkeypatch):
+    src = live_home(tmp_path) / "homehiro" / "homehiro.db"
+    app = Path(lists["homehiro"].live).parent.name  # the helper names an app by its folder: apps/<app>/data
+    helper = (f"import sys, tarfile\nwith tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as t:\n"
+              f"    t.add({str(src)!r}, {app + '/homehiro.db'!r})")
+    run = run_script(closed_script(tmp_path, lists, monkeypatch, helper))
+    assert run.returncode == 0, run.stderr
+    hh = json.loads(run.stdout)["homehiro/homehiro.db"]
+    assert hh["copy"]["person"] == 3 and hh["scrubbed"]["setting"] == ["ha_token", "ha_url", "tv_cast"]
+    assert b"live-secret-token" not in (tmp_path / "copy" / "homehiro" / "homehiro.db").read_bytes()
+
+
+@pytest.mark.parametrize("helper", ["import sys; sys.exit('sudo: a password is required')", "pass"])
+def test_a_closed_database_nobody_hands_over_stops_the_copy(tmp_path, lists, monkeypatch, helper):
+    """A fix: it read as "not on Simone", and env0 kept its old data while its card said it was live's."""
+    live_home(tmp_path)
+    run = run_script(closed_script(tmp_path, lists, monkeypatch, helper))
+    assert run.returncode != 0 and "homehiro.db" in run.stderr and "closed to this login" in run.stderr
+
+
 @contextmanager
 def only_readable(src):
     """SQLite can't make its own files beside `src`, as in a folder the login may not write to. Windows has no such
