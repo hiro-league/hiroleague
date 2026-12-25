@@ -224,7 +224,7 @@
     "path": "memory.extraction.window_turns",
     "nullable": false,
     "type": "integer",
-    "default": 3,
+    "default": 8,
     "title": "Turns per memory batch",
     "description": "Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.",
     "min": 1,

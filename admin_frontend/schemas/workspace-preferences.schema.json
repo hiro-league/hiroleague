@@ -1581,7 +1581,7 @@
           "type": "boolean"
         },
         "window_turns": {
-          "default": 3,
+          "default": 8,
           "description": "Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.",
           "maximum": 50,
           "minimum": 1,

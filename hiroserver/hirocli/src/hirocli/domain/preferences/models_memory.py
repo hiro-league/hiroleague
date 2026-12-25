@@ -58,8 +58,10 @@ class MemoryExtractionPreferences(BaseModel):
     # coreference context. The batching controller reads these fresh every turn, so changing them
     # mid-conversation is safe — the ingest watermark stores a position, not N. (P1: fields only;
     # the controller that consumes them lands in P2.)
+    # 8: groups of 3, 5 and 8 turns of one real chat answered the same 18 questions from memory, and 8 cost
+    # about 40% less per turn than 3.
     window_turns: int = Field(
-        default=3,
+        default=8,
         ge=1,
         le=50,
         title="Turns per memory batch",

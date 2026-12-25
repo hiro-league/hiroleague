@@ -44,7 +44,7 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     },
     "extraction": {
       "enabled": true,
-      "window_turns": 3,
+      "window_turns": 8,
       "chunk_min_tokens": 1000,
       "session_gap_minutes": 120,
       "idle_flush_hours": 12,
