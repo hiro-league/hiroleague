@@ -2,6 +2,20 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.54 · build 56 - Fri, Dec 25, 2026, 8:09 PM
+
+### Core
+
+#### Changed
+
+- The Chat channels page is now Chats, and shows the messages alone.
+- Chats and the small chat window open on your own chat, not on whichever one was used last.
+- The chat list names the person each chat belongs to, and so does the question asked before clearing a chat.
+
+#### Removed
+
+- The Channels tab, where chats were added, renamed and deleted, is hidden for now. Chats that already exist stay in the chat list.
+
 ## Hiro League 0.3.53 · build 55 - Fri, Dec 25, 2026, 7:12 PM
 
 ### Core
