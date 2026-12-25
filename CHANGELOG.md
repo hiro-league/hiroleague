@@ -2,6 +2,23 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.50 · build 52 - Fri, Dec 25, 2026, 4:16 AM
+
+### Core
+
+#### Added
+
+- Settings › General › Voice messages has voice hints, which tell the voice message model what to expect: the languages spoken, the names Hiro knows, your own words and free text. It also shows exactly what the picked model is sent.
+- Gemini Transcribe 1, Google's speech model, can be picked for voice messages. Pick the languages in the voice hints with it; it takes no free text.
+
+#### Changed
+
+- The names Hiro knows (its own, the people's and the apps') are now sent to the voice message model with each voice message. Tap a name in Settings › General › Voice messages to leave it out.
+- The voice message model and its daily limit moved from Default models to Settings › General › Voice messages.
+- Several reminders asked for in one message are saved at the same time, so Hiro answers sooner.
+- A new installation saves memories every 8 turns instead of 3, for about 40% less per turn, and its memory search reads what Hiro knows about each person as well as single facts. An installation you already have keeps its saved settings.
+- A new installation gives the memory graph AI profiles of its own that think at medium, lets most background jobs think at low, and searches memory with Gemini Helium when a Google key is set. "Restore default" on an AI profile uses these new settings too.
+
 ## Hiro League 0.3.49 · build 51 - Fri, Dec 25, 2026, 1:08 AM
 
 ### Core
