@@ -117,7 +117,7 @@ def test_an_apps_message_to_a_child_is_in_the_childs_next_turn(workspace: Path) 
     assert kept[0]["metadata"]["sent_to"] == ["whatsapp"]
     # The child answers: that turn's history holds what Hiro told them, labelled with the app
     asyncio.run(persist_inbound(workspace, _message("done!", conversation_id, "m-1")))
-    history = chat_history.history(workspace, conversation_id, "m-1", limit=6).messages
+    history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
     assert len(history) == 1 and isinstance(history[0], AIMessage)
     assert str(history[0].content).startswith("[sent for HomeHiro, Today")
     assert str(history[0].content).endswith("Time to feed the cat 🐱")
@@ -129,7 +129,7 @@ def test_a_reminder_that_opens_an_empty_conversation_is_in_the_next_turn(workspa
                                               why="Due reminder", about="Dentist"),
                       emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("ok thanks", conversation_id, "m-1")))
-    history = chat_history.history(workspace, conversation_id, "m-1", limit=6).messages
+    history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
     assert [type(m) for m in history] == [AIMessage]
     assert "[a reminder, Today" in str(history[0].content)
 
@@ -155,7 +155,7 @@ def test_mind_bs_stamp_reaches_the_next_wake_and_not_the_turn_that_answers(works
                                               stamp={"intent": "check in", "why": "the test was today"}),
                       emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("fine", conversation_id, "m-1")))
-    history = chat_history.history(workspace, conversation_id, "m-1", limit=6).messages
+    history = chat_history.history(workspace, conversation_id, "m-1", limit=6)
     started = str(history[0].content)
     assert started.startswith("[I started this, ") and started.endswith("] How did the test go?")
     assert "check in" not in started
@@ -170,7 +170,7 @@ def test_what_the_house_says_is_left_out_and_the_persons_message_stays(workspace
     asyncio.run(speak(_ctx(workspace), Saying(kind=MISSED_NOTICE.name, words="I missed 1 message.", answers=first,
                                               code="missed"), emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("hello?", conversation_id, "m-2")))
-    history = chat_history.history(workspace, conversation_id, "m-2", limit=6).messages
+    history = chat_history.history(workspace, conversation_id, "m-2", limit=6)
     assert [str(m.content) for m in history] == ["are you there?"]
 
 
@@ -188,7 +188,7 @@ def test_a_reply_follows_its_message_with_its_tools_a_picture_and_a_cut_call(wor
     asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words="Cute cat!", sending_id="reply-1",
                                               conversation_id=conversation_id, answers=first), emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("thanks", conversation_id, "m-2")))
-    history = chat_history.history(workspace, conversation_id, "m-2", limit=6).messages
+    history = chat_history.history(workspace, conversation_id, "m-2", limit=6)
     assert isinstance(history[0], HumanMessage) and "[A picture: a cat on a sofa]" in str(history[0].content)
     reply = str(history[1].content)
     assert "[I used reminder_keep: Saved: feed]" in reply
@@ -207,7 +207,7 @@ def test_the_window_keeps_whole_exchanges_and_the_newest_one(workspace: Path) ->
         conn.execute("UPDATE messages SET created_at = ?", (utc_iso(utc_now() - timedelta(minutes=6)),))
         conn.commit()
     asyncio.run(persist_inbound(workspace, _message("q4", conversation_id, "m-4")))
-    history = chat_history.history(workspace, conversation_id, "m-4", limit=4).messages
+    history = chat_history.history(workspace, conversation_id, "m-4", limit=4)
     assert [str(m.content) for m in history] == ["q2", "a2", "q3", "a3"]
 
 
@@ -281,7 +281,7 @@ def test_a_past_live_read_reads_as_out_of_date(workspace: Path) -> None:
     asyncio.run(speak(_ctx(workspace), Saying(kind=REPLY.name, words="Michel and Maro.", sending_id="reply-1",
                                               conversation_id=conversation_id, answers=first), emit=_no_frames))
     asyncio.run(persist_inbound(workspace, _message("and now?", conversation_id, "m-2")))
-    history = chat_history.history(workspace, conversation_id, "m-2", limit=6, live=frozenset({"extension_state"})).messages
+    history = chat_history.history(workspace, conversation_id, "m-2", limit=6, live=frozenset({"extension_state"}))
     reply = str(history[1].content)
     assert stale_note("extension_state") in reply and "Michel, Maro" not in reply
 

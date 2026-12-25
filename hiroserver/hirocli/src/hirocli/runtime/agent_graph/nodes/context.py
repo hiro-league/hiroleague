@@ -13,7 +13,7 @@ stateless nodes that prepare the chat-history side of the turn:
   ``wake_prompt.py``)
 
 Reads ``messages``, ``retrieved_memories``, ``knowledge_sources``, ``user_text`` from state.
-Writes ``messages`` (RemoveAll + the history from the chat), ``history_latest``, ``turn_context``,
+Writes ``messages`` (RemoveAll + the history from the chat), ``turn_context``,
 ``turn_context_after`` and ``cache_marks`` (what Claude is asked to keep of the prompt).
 """
 
@@ -199,8 +199,8 @@ class ContextNodes(NodeGroup):
         Hiro's own messages labelled, past tools one line each, and every exchange since the first skill in use was
         read, with its text. The skills whose conversation went quiet are ended first (the harness plan, phase 1).
 
-        Runs *before* the parallel memory + knowledge branches: both read this history's latest messages, memory
-        ``history_latest`` of them (``chat.max_messages``) and knowledge's query rewrite the last few.
+        Runs *before* the parallel memory + knowledge branches: memory's search reads this whole history, and
+        knowledge's query rewrite its last few messages.
         A history that can't be read fails the turn, as a turn that never ran: the person reads that Hiro couldn't
         answer.
         """
@@ -216,8 +216,8 @@ class ContextNodes(NodeGroup):
                                           quiet=self.prefs.quiet_gap(),
                                           # With the skills on, those in use show their texts where they were read
                                           skills_on=registry.on(self.prefs.current), turn=loaded.current())
-        log.info("history from the chat - messages=%d", len(history.messages), chat_channel_id=channel_id)
-        return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history.messages], "history_latest": history.latest}
+        log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
+        return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history]}
 
     async def context_build_node(self, state: GraphState) -> dict[str, Any]:
         """Append the new user turn — and ONLY the user turn — to the (trimmed) history.

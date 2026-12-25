@@ -114,7 +114,7 @@ class MemoryNodes(NodeGroup):
         items and the search's note on them, or, with none, how the search ended (``memory_ended``): it found
         nothing useful, it couldn't run, or no search was needed. When the search's last answer can't be read, the
         reply gets everything found. Runs after ``trim_history``, and
-        reads that history's latest ``chat.max_messages`` (``history_latest``), so its cost doesn't grow with the reply's.
+        reads the reply's whole history.
         """
         text = state.get("user_text") or ""
         observe(input=f"q: {text[:160]}" if text.strip() else "q: <empty>")
@@ -200,11 +200,12 @@ class MemoryNodes(NodeGroup):
         )
         agent_name = await asyncio.to_thread(get_character_name, self.services.workspace_path,
                                              state.get("character_id", ""))
-        # History = the latest prior turns, chat.max_messages of them (trim_history counts them: the reply's own
-        # history may hold more). The current user turn isn't in ``messages`` yet (it's ``user_text``, appended later by
-        # context_build) — so this is exactly the anaphora context the loop's turn 1 resolves against.
+        # History = the prior turns, the same ones the reply reads. They keep their first message while the person keeps
+        # writing (chat_history.growing_window), so the provider can reuse the last search's prompt: cutting them to
+        # the latest few here changed that first message every turn. The current user turn isn't in ``messages`` yet
+        # (it's ``user_text``, appended later by context_build) — so this is exactly the anaphora context the loop's
+        # turn 1 resolves against.
         history = list(state.get("messages") or [])
-        history = history[max(len(history) - state.get("history_latest", len(history)), 0):]
 
         t0 = time.perf_counter()
         try:

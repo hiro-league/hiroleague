@@ -132,6 +132,7 @@ async def test_maps_episode_params() -> None:
     assert call["source"] == EpisodeType.text
     assert call["group_id"] == "grp"
     assert call["entity_types"] == types
+    assert call["previous_episode_uuids"] is None  # a document keeps Graphiti's own look at the earlier parts
     assert stats.episodes_processed == 1
     assert stats.entities_total == 3
     assert stats.edges_total == 2

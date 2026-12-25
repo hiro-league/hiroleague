@@ -115,7 +115,7 @@ class Chat:
     def history(self) -> str:
         """What the next turn reads of the chat."""
         asyncio.run(persist_inbound(self.path, _message(self.conversation, "next", "and now?")))
-        return "\n".join(str(m.content) for m in chat_history.history(self.path, self.conversation, "next", 20).messages)
+        return "\n".join(str(m.content) for m in chat_history.history(self.path, self.conversation, "next", 20))
 
 
 async def _nowhere(_msg: UnifiedMessage) -> None:

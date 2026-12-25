@@ -11,8 +11,8 @@ history is built from it:
 3. The latest exchanges whose messages fit the window setting (``chat.max_messages``) are kept. An exchange runs from
    a person's message to the next one; a message Hiro sent on his own (a reminder, an app's message) is an exchange of
    its own, and the newest exchange is always kept. While the person keeps writing, a reply's history keeps its first
-   message and grows to twice the setting before it is cut back (:func:`growing_window`), so Claude can reuse the
-   conversation it was sent a moment ago; memory's search still reads the setting's own (``TurnHistory.latest``).
+   message and grows to twice the setting before it is cut back (:func:`growing_window`), so the model
+   can reuse the conversation it was sent a moment ago. Memory's search reads the same history.
    While a skill is in use, every exchange from the one where the first of them was read is kept too, however old (the
    harness plan, phase 1), and the read reaches back to it.
 4. Each row becomes the person's words or Hiro's. A message of Hiro's that wasn't a reply carries its kind's label and
@@ -340,15 +340,6 @@ def with_skills(workspace_path: Path, channel_id: int, character_id: str, rows: 
                         registry.for_hiro(workspace_path))
 
 
-@dataclass(frozen=True)
-class TurnHistory:
-    """A reply's history: its ``messages``, oldest first, and how many of the ``latest`` the window setting holds,
-    which is what memory's search reads."""
-
-    messages: list[AnyMessage]
-    latest: int
-
-
 def _asked_at(workspace_path: Path, channel_id: int, current_id: str) -> datetime:
     """When the turn's message was written (blocking); now, for one the chat doesn't hold."""
     from ...domain.data_store import data_db_path
@@ -361,8 +352,8 @@ def _asked_at(workspace_path: Path, channel_id: int, current_id: str) -> datetim
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
             live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
-            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> TurnHistory:
-    """The turn's history, from the chat (blocking). ``live``: the tools whose past results read as out of date;
+            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
+    """The turn's history, from the chat, oldest first (blocking). ``live``: the tools whose past results read as out of date;
     ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
     use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
     the running turn, handed the messages of this conversation the history leaves out."""
@@ -376,7 +367,7 @@ def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
     kept = growing_window(rows, limit, _asked_at(workspace_path, channel_id, current_id), shown.keep)
     if turn is not None and quiet is not None:
         turn.earlier = left_out(workspace_path, channel_id, current_id, read, kept, now, quiet)
-    return TurnHistory(to_messages(kept, live, shown), latest=len(window(rows, limit, shown.keep)))
+    return to_messages(kept, live, shown)
 
 
 def left_out(workspace_path: Path, channel_id: int, current_id: str, read: list[dict[str, Any]],

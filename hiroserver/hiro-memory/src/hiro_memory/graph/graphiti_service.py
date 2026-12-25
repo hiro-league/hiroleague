@@ -485,6 +485,7 @@ class GraphitiMemoryService:
         trace_label: str | None = None,
         extra_extraction_instructions: str | None = None,
         rebuild_fts: bool = True,
+        show_previous: bool = True,
     ) -> GraphitiIngestStats:
         """Ingest document chunks as Graphiti episodes (F7 write-gated, sequential).
 
@@ -504,7 +505,9 @@ class GraphitiMemoryService:
 
         ``ledger_sink`` records a ``graph_ingest`` run (one priced roll-up row per episode)
         in Graph Runs; ``None`` = no ledger (tests/CLI). At ``observability=off`` the sink is
-        dropped here so no episode rows are written at all."""
+        dropped here so no episode rows are written at all.
+
+        ``show_previous=False`` sends the model each episode's own text only, without the group's earlier ones."""
         await self.initialize()
         # Mint-or-default, then validate: bans the empty/unknown group that leaked
         # conversation memory into knowledge search (docs §2).
@@ -545,6 +548,7 @@ class GraphitiMemoryService:
             # Callers looping single-episode ingests (memory remember batch) pass False to defer
             # the per-episode Kuzu FTS checkpoint and call ``rebuild_search_index`` once at the end.
             rebuild_fts=rebuild_fts,
+            show_previous=show_previous,
         )
 
     async def rebuild_search_index(self, *, attempts: int = 2, backoff_s: float = 1.0) -> None:

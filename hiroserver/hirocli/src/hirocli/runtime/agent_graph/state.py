@@ -213,9 +213,6 @@ class GraphState(TypedDict, total=False):
 
     # --- Reply / voice ---
     messages: Annotated[list[BaseMessage], add_messages]
-    # How many of the history's latest messages the memory search reads (chat.max_messages): a reply's own history may
-    # hold more (trim_history)
-    history_latest: int
     reply_text: str | None
     # Set by memory_out_node; consumed by tts_node to address the persisted reply row.
     reply_id: str | None

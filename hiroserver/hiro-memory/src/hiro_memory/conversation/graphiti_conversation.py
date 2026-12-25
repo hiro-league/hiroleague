@@ -242,6 +242,9 @@ class GraphitiConversationMemory:
             # names bound above; "" ⇒ None ⇒ no change. Blank on the eval facade (corpus stays two-sided).
             extra_extraction_instructions=instructions or None,
             rebuild_fts=rebuild_fts,  # bulk remember defers this → one rebuild at batch end
+            # Fix: a save sent up to ten earlier saves with its own turns, and those same turns twice. It now sends
+            # the turns its setting says (memory.extraction.window_turns) and nothing older.
+            show_previous=False,
         )
         stored = int(getattr(stats, "edges_total", 0) or 0)
         log.info(

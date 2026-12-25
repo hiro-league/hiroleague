@@ -124,13 +124,13 @@ async def test_the_history_window_is_the_runtime_chat_max_messages(tmp_path, mon
 
     def history(_path, channel_id, current_id, limit, _live=frozenset(), **_kw):
         asked.append((channel_id, current_id, limit))
-        return chat_history.TurnHistory([HumanMessage(content="m4")], latest=1)
+        return [HumanMessage(content="m4")]
 
     monkeypatch.setattr(chat_history, "history", history)
     result = await graph.trim_history_node({"chat_channel_id": 7, "inbound_id": "m-5"})
 
     assert asked == [(7, "m-5", 3)]
-    assert [msg.content for msg in result["messages"][1:]] == ["m4"] and result["history_latest"] == 1
+    assert [msg.content for msg in result["messages"][1:]] == ["m4"]
 
 
 def test_llm_usage_payload_uses_langchain_usage_metadata_only() -> None:
@@ -176,7 +176,8 @@ def test_llm_usage_payload_uses_langchain_usage_metadata_only() -> None:
 
 
 @pytest.mark.asyncio
-async def test_memory_recall_reads_only_the_latest_messages_of_a_history_that_grew(tmp_path, monkeypatch) -> None:
+async def test_memory_recall_reads_the_replys_whole_history(tmp_path, monkeypatch) -> None:
+    """The search was cut to the latest 25, so its prompt began at another message every turn and none was reused."""
     runtime = WorkspacePreferencesRuntime(tmp_path)
     _enable_memory(runtime)
     _canned_recall(monkeypatch)
@@ -189,9 +190,9 @@ async def test_memory_recall_reads_only_the_latest_messages_of_a_history_that_gr
     monkeypatch.setattr(MemoryRetriever, "retrieve", staticmethod(_retrieve))
     group = MemoryNodes(make_agent_services(tmp_path, memory=_MemoryService(), preferences=runtime))
     grown = [HumanMessage(content=str(n)) for n in range(50)]
-    await group.memory_recall_node({"user_text": "and?", "character_id": "hiro", "messages": grown,
-                                    "history_latest": 25}, lambda _event: None)
-    assert read["history"] == grown[25:]
+    await group.memory_recall_node({"user_text": "and?", "character_id": "hiro", "messages": grown},
+                                   lambda _event: None)
+    assert read["history"] == grown
 
 
 @pytest.mark.asyncio

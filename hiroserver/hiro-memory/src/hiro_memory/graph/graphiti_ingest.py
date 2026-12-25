@@ -379,6 +379,7 @@ async def ingest_episodes(
     workspace_path: Path | None = None,
     trace_name: str = "graph_ingest",
     rebuild_fts: bool = True,
+    show_previous: bool = True,
 ) -> GraphitiIngestStats:
     """Ingest chunks as Graphiti episodes — sequential, chronological, write-gated.
 
@@ -397,6 +398,9 @@ async def ingest_episodes(
 
     ``trace_name`` is the LangSmith span name for this ingest unit (default ``graph_ingest``).
     The memory-eval remember loop passes ``graph_ingest_{n}`` so each turn's tree is numbered.
+
+    ``show_previous=False`` sends the model each episode's own text only: Graphiti otherwise adds the group's last
+    ten episodes to its extraction and matching prompts.
     """
     stats = GraphitiIngestStats(episodes_received=len(episodes))
     # Run row groups all episodes from this call (== one document for the per-doc
@@ -574,6 +578,10 @@ async def ingest_episodes(
                                         edge_type_map=edge_type_map,
                                         # graphiti's extraction-prompt slot (node + edge); None ⇒ "".
                                         custom_extraction_instructions=custom_extraction_instructions,
+                                        # None: Graphiti looks up the last ten itself; an empty list: none are
+                                        # sent. Its own lookup also returns the episode being saved, since the
+                                        # pre-seed above has already written it.
+                                        previous_episode_uuids=None if show_previous else [],
                                     )
                             except Exception:
                                 # External model + DB call — log + re-raise (general-coding-rule).

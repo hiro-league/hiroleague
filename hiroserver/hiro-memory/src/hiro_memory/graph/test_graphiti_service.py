@@ -62,6 +62,64 @@ async def test_bootstrap_initializes_against_real_kuzu(tmp_path) -> None:
     await svc.close()
 
 
+class _SavingLLM(_StubLLM):
+    """Answers a save's calls with two people and one fact, and keeps every prompt it was sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.prompts: list[tuple[str, str]] = []
+
+    async def _generate_response(self, messages, response_model=None, max_tokens=1024, model_size=ModelSize.medium):
+        name = response_model.__name__ if response_model else ""
+        self.prompts.append((name, "\n".join(m.content for m in messages)))
+        return {
+            "ExtractedEntities": {"extracted_entities": [{"name": "Maro", "entity_type_id": 0},
+                                                         {"name": "Judo", "entity_type_id": 0}]},
+            "NodeResolutions": {"entity_resolutions": []},
+            "ExtractedEdges": {"edges": [{"source_entity_name": "Maro", "target_entity_name": "Judo",
+                                          "relation_type": "PRACTISES", "fact": "Maro practises judo"}]},
+            "SummarizedEntities": {"summaries": []},
+            "EdgeDuplicate": {"duplicate_facts": [], "contradicted_facts": []},
+        }.get(name, {})
+
+
+class _FlatEmbedder(EmbedderClient):
+    async def create(self, input_data: typing.Any) -> list[float]:
+        return [1.0] * 1024
+
+    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+        return [[1.0] * 1024 for _ in input_data_list]
+
+
+@pytest.mark.asyncio
+async def test_a_memory_save_sends_only_its_own_turns_and_sends_them_once(tmp_path) -> None:
+    """Fixed: Graphiti added the ten latest saves to a save's big prompts, the one being saved among them, so a save
+    of 8 turns sent those 8 twice and up to nine older saves beside them. The real Graphiti and Kuzu, a scripted LLM."""
+    from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
+
+    llm = _SavingLLM()
+    svc = GraphitiMemoryService(db_path=graphiti_db_path(tmp_path), llm_client=llm, embedder=_FlatEmbedder())
+    memory = GraphitiConversationMemory(svc)
+
+    async def save(message_id: str, text: str, day: int) -> list[tuple[str, str]]:
+        llm.prompts.clear()
+        await memory.add(text, user_id=1, run_id="7", character_id="hiro", metadata={
+            "message_id": message_id, "prerendered": True, "timestamp": f"2026-01-0{day}T09:00:00+00:00"})
+        return list(llm.prompts)
+
+    try:
+        first = await save("m1", "Maro: judo starts Monday-one", 1)
+        second = await save("m2", "Maro: judo moved to Friday-two", 2)
+    finally:
+        await svc.close()
+
+    for prompts, own in ((first, "Monday-one"), (second, "Friday-two")):
+        extraction = {name: text for name, text in prompts if name in ("ExtractedEntities", "ExtractedEdges")}
+        assert set(extraction) == {"ExtractedEntities", "ExtractedEdges"}
+        assert [text.count(own) for text in extraction.values()] == [1, 1]
+    assert not [name for name, text in second if "Monday-one" in text]
+
+
 @pytest.mark.asyncio
 async def test_snapshot_empty_when_no_db(tmp_path) -> None:
     # No graph built → empty, and no DB file created (read must not have side effects).

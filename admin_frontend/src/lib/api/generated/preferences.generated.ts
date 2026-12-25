@@ -194,7 +194,7 @@ export type YourName = string;
 export type RecallMemoriesBeforeEachReply = boolean;
 export type RememberNewFactsAfterEachReply = boolean;
 /**
- * Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.
+ * How many turns (a person's message and Hiro's reply) one memory save waits for and reads. Only these turns are sent, nothing older. 1 = save after every turn.
  */
 export type TurnsPerMemoryBatch = number;
 /**

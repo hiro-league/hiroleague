@@ -446,7 +446,7 @@ def test_a_reply_on_an_owners_own_instructions_reads_the_skill_in_use_after_the_
 
 
 def _history(house: Path, conversation_id: int, current: str, limit: int = 6) -> list[Any]:
-    return chat_history.history(house, conversation_id, current, limit, character_id="hiro", quiet=QUIET).messages
+    return chat_history.history(house, conversation_id, current, limit, character_id="hiro", quiet=QUIET)
 
 
 def test_the_history_shows_a_loaded_skills_text_once_inside_hiros_reply(house: Path) -> None:
@@ -506,7 +506,7 @@ def test_the_window_keeps_every_exchange_since_a_skill_in_use_was_read(house: Pa
     assert [str(m.content) for m in kept] == ["hello", f"{LOADED_HERE}\nSo, what do you do?", "hello",
                                               "Reply to m-2", "hello", "Reply to m-3"]
     # with the skills off, the window is the window
-    plain = chat_history.history(house, conversation_id, "m-4", 2).messages
+    plain = chat_history.history(house, conversation_id, "m-4", 2)
     assert [str(m.content) for m in plain] == ["hello", "Reply to m-3"]
 
 
