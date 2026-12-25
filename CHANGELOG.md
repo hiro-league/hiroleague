@@ -2,7 +2,21 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
-## Hiro League 0.3.51 · build 53 - Fri, Dec 25, 2026, 5:11 AM
+## Hiro League 0.3.52 · build 54 - Fri, Dec 25, 2026, 5:22 AM
+
+### Core
+
+#### Added
+
+- Claude reuses the unchanged part of what Hiro sends it, so replies and the moments Hiro decides whether to start a chat cost less. It applies only when a Claude model answers; other models work as before.
+- "Wake frequency" can be set to 55 minutes. Under 1 hour, Claude can reuse the last wake, which costs less.
+- The details of a step in Logs › Graph runs show how many tokens Claude kept for 5 minutes and for 1 hour, and costs count them at their own prices.
+
+#### Changed
+
+- While a chat keeps going, Hiro reads up to twice the number of messages set to be kept, then goes back to that number. After a pause of more than 5 minutes it starts again from that number.
+
+## Hiro League 0.3.51 · build 53 - Fri, Dec 25, 2026, 5:11 AM [FAILED]
 
 ### Core
 
