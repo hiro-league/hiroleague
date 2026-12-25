@@ -2,6 +2,16 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.53 · build 55 - Fri, Dec 25, 2026, 7:12 PM
+
+### Core
+
+#### Changed
+
+- Saving a chat to long-term memory costs less: each save sends its own messages once instead of twice, with about 24 turns before them so Hiro still knows who "he" or "she" is.
+- Searching long-term memory costs less while a chat keeps going: the search reads the same messages as the reply, so the model can reuse the last search.
+- The help of "Turns per memory batch" says what the number means and what else a save sees.
+
 ## Hiro League 0.3.52 · build 54 - Fri, Dec 25, 2026, 5:22 AM
 
 ### Core
