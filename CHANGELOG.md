@@ -2,6 +2,14 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.55 · build 57 - Fri, Dec 25, 2026, 9:13 PM
+
+### Core
+
+#### Added
+
+- `hiro extension sign-in <app> --as <account>` makes a one-time code that signs a program on this machine in to an app, with the rights of an account you add for programs; it is refused for an Owner and for anyone who signs in by themselves.
+
 ## Hiro League 0.3.54 · build 56 - Fri, Dec 25, 2026, 8:09 PM
 
 ### Core
