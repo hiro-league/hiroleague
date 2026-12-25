@@ -116,11 +116,15 @@ async def test_a_memory_save_sends_its_own_turns_once_and_the_turns_just_before_
 
     try:
         first = await save("judo", 1, 8)
-        await save("chess", 2, 7)
-        await save("piano", 3, 1)  # a pause closed this one after a single turn
-        await save("aria", 4, 8, character_id="aria")
-        last = await save("swim", 5, 8)
-        again = await save("swim", 5, 8)  # a save tried again finds what its first try wrote
+        await save("chess", 2, 8)
+        await save("rowing", 3, 15)
+        await save("piano", 4, 1)  # a pause closed this one after a single turn
+        await save("aria", 5, 8, character_id="aria")
+        last = await save("swim", 6, 8)
+        again = await save("swim", 6, 8)  # a save tried again finds what its first try wrote
+        for day in range(7, 19):
+            await save(f"day{day}", day, 1)
+        short = await save("late", 19, 1)
     finally:
         await svc.close()
 
@@ -130,8 +134,11 @@ async def test_a_memory_save_sends_its_own_turns_once_and_the_turns_just_before_
     for text in (*last.values(), *again.values()):
         before, own = text.split("MESSAGES>", 2)[1], text.split("MESSAGES>", 2)[2]
         assert (own.count("swim-0"), before.count("swim-0")) == (1, 0)
-        assert (before.count("piano-0"), before.count("chess-0")) == (1, 1)  # 1 + 7 turns
+        # 8 + 15 + 1 turns, the oldest first
+        assert 0 < before.index("chess-0") < before.index("rowing-0") < before.index("piano-0")
         assert "judo-0" not in text and "aria-0" not in text  # older turns, and another character's
+    for text in short.values():  # single turns: never more than Graphiti's own ten saves
+        assert [day for day in range(7, 19) if f"day{day}-0" in text] == list(range(9, 19))
 
 
 @pytest.mark.asyncio

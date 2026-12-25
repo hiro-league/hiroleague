@@ -63,7 +63,7 @@ log = Logger.get("SVC.KNOWLEDGE.GRAPH.GRAPHITI.INGEST")
 # Live-viz event sink: ``(event_type, payload) -> None``. None = no-op (CLI/tests).
 GraphEventSink = Callable[[str, dict[str, Any]], None]
 
-# How many earlier episodes the prompts get: their texts, the latest first -> a count.
+# How many earlier episodes the prompts get: their texts, the latest first (Graphiti's own ten at most) -> a count.
 PreviousChooser = Callable[[Sequence[str]], int]
 
 # (table, index_name) of every Kuzu FTS index — mirrors graphiti's CREATE DDL in
@@ -281,6 +281,19 @@ async def _preseed_episode_node(
         raise
 
 
+_any_order = EpisodicNode.get_by_uuids
+
+
+async def _in_the_order_asked(driver: Any, uuids: list[str]) -> list[EpisodicNode]:
+    place = {uuid: n for n, uuid in enumerate(uuids)}
+    return sorted(await _any_order(driver, uuids), key=lambda episode: place[episode.uuid])
+
+
+# WHY: graphiti's query has no ORDER BY, so ``add_episode`` put the earlier episodes in its prompts shuffled, the
+# oldest day after a newer one, and it has no setting for it.
+EpisodicNode.get_by_uuids = _in_the_order_asked  # type: ignore[method-assign, assignment]
+
+
 async def _previous_uuids(
     graphiti: Any,
     ep: GraphitiEpisodeInput,
@@ -298,7 +311,7 @@ async def _previous_uuids(
     found = await graphiti.retrieve_episodes(
         ref, last_n=RELEVANT_SCHEMA_LIMIT + 1, group_ids=[group_id], source=source
     )
-    earlier = [e for e in found if e.uuid != ep.chunk_id]
+    earlier = [e for e in found if e.uuid != ep.chunk_id][-RELEVANT_SCHEMA_LIMIT:]
     count = choose([e.content for e in reversed(earlier)])
     return [e.uuid for e in earlier[len(earlier) - count:]]
 

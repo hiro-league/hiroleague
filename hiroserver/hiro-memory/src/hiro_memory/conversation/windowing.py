@@ -32,7 +32,8 @@ log = Logger.get("SVC.MEMORY.WINDOWING")
 
 # The turns before a save that its prompts also get, for context only. A save often starts in the middle of a story:
 # with its own turns alone, "I called him, he said yes" became a second person beside Emil, named in the save before.
-BACKGROUND_TURNS = 8
+# 24: with 8, a child last named two saves back was saved again as "Ingrid's son". Each 8 turns cost about 0.6 cents a save.
+BACKGROUND_TURNS = 24
 
 # A message's first line as ``_render_body`` writes it: its stamp, then who said it
 _MESSAGE = re.compile(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d\] ([^:\n]+): ", re.MULTILINE)

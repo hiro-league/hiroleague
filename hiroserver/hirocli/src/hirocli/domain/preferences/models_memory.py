@@ -67,7 +67,7 @@ class MemoryExtractionPreferences(BaseModel):
         title="Turns per memory batch",
         description=(
             "How many turns (a person's message and Hiro's reply) one memory save waits for and reads. It also "
-            "sees at least the 8 turns before them, only to know who or what they refer to. 1 = save after every "
+            "sees about 24 turns before them, only to know who or what they refer to. 1 = save after every "
             "turn."
         ),
     )

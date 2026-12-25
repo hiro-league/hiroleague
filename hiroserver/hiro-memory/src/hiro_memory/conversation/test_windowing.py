@@ -150,6 +150,6 @@ def test_a_saves_text_says_how_many_turns_it_holds() -> None:
 def test_the_background_is_counted_in_turns_not_saves() -> None:
     eight, three, one = (_plan(_exchanges(n), n=n)[0].body for n in (8, 3, 1))
     assert saves_for_background([]) == 0
-    assert saves_for_background([eight, eight, eight]) == 1
-    assert saves_for_background([one, three, eight, eight]) == 3  # short saves: until 8 turns are reached
+    assert saves_for_background([eight] * 5) == 3
+    assert saves_for_background([one, three, eight, eight, eight, eight]) == 5  # short saves: until 24 turns are reached
     assert saves_for_background([one, one]) == 2
