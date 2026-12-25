@@ -42,6 +42,17 @@ class FeatureSpec:
 # ---------------------------------------------------------------------------
 _FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
+        id="chat_channels",
+        label="Chat channels",
+        # Several chats of one person with the same character (one per topic) — the
+        # Chats page's Channels tab, where they are added, renamed and removed. Hidden
+        # until Hiro knows its channels apart: today it isn't told which one it is in.
+        # Purely a surface gate: each person's own chat, the chats' routes (the Chats
+        # page's messages read them) and Hiro's channel tools don't depend on it.
+        active=False,
+        note="Several chats with the same character: the Chats page's Channels tab.",
+    ),
+    FeatureSpec(
         id="devices",
         label="Devices",
         # Device pairing + the mandatory "devices" channel: phones and the device web

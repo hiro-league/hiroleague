@@ -7,6 +7,7 @@
     chatAudioPlaybackRate
   } from '$lib/features/chat-channels/chat-audio-coordinator';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
+  import { chatLabel } from '$lib/features/chat-channels/shared/chat-label';
   import PickSelect from '$kit/ui/pick-select.svelte';
   import { cn } from '$lib/utils';
 
@@ -67,7 +68,7 @@
             {/if}
           </p>
         {:else}
-          <span class={cn('block font-sans text-sm text-muted-foreground', !inline && 'mt-0.5')}>No channel selected</span>
+          <span class={cn('block font-sans text-sm text-muted-foreground', !inline && 'mt-0.5')}>No chat selected</span>
         {/if}
       </div>
     </div>
@@ -76,9 +77,9 @@
     {#if ctrl.channels.length > 0}
       <PickSelect
         class={cn('h-8 text-sm', dense ? 'w-full' : inline ? 'w-auto min-w-32 sm:min-w-40' : 'w-auto min-w-56')}
-        label="Message channel"
+        label="Chat"
         value={ctrl.selectedChannelId ?? ''}
-        options={ctrl.channels.map((channel) => ({ value: String(channel.id), label: `${channel.name} (id ${channel.id})` }))}
+        options={ctrl.channels.map((channel) => ({ value: String(channel.id), label: chatLabel(channel) }))}
         onchange={(v) => {
           ctrl.selectedChannelId = v;
           onChannelChange();
@@ -91,8 +92,8 @@
       class="size-8"
       disabled={ctrl.busy || !ctrl.selectedChannelId || ctrl.channelsLoading}
       onclick={() => ctrl.openClearMessagesModal()}
-      aria-label="Clear channel"
-      title="Remove all messages in this channel"
+      aria-label="Clear chat"
+      title="Remove all messages in this chat"
     >
       <FileX2 size={15} />
     </Button>

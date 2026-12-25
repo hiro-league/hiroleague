@@ -22,7 +22,7 @@ from hirocli.domain.conversation_channel_photo import (
     read_channel_thumbnail_bytes,
     write_channel_thumbnail_from_file,
 )
-from hirocli.domain.data_store import data_db_path, ensure_data_db
+from hirocli.domain.data_store import chat_user_of, data_db_path, ensure_data_db
 from hirocli.domain.files_resolver import resolve_ref
 from hirocli.domain.message_attachments import attachment_ref
 from hirocli.domain.message_store import (
@@ -31,6 +31,8 @@ from hirocli.domain.message_store import (
     _row_to_dict,
     _sync_history,
 )
+from hirocli.domain.people import list_people
+from hirocli.domain.talkers import chat_user_names, owner_person
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.domain.workspace_server_client import post_invoke_sync
 from hirocli.services.skills.marks import with_marks
@@ -163,7 +165,9 @@ class ChatChannelsService:
         entry, _ = resolve_workspace(workspace_id)
         return Path(entry.path)
 
-    def list_channels(self, workspace_id: str | None) -> Result[list[dict[str, Any]]]:
+    def list_channels(self, workspace_id: str | None, *, person_id: str = "") -> Result[list[dict[str, Any]]]:
+        """Everyone's chats, the last used first; ``mine`` marks those of ``person_id``, the signed-in person ("" with
+        no family list yet: the owner)."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
         try:
@@ -172,9 +176,15 @@ class ChatChannelsService:
             if wp is None:
                 return Result.failure("Workspace path could not be resolved.")
             anchor = min_channel_id(wp)
+            # Each person's own chat is named General: the list says whose each one is
+            names = chat_user_names(wp, (int(row["user_id"]) for row in out.channels))
+            owner = owner_person(list_people(wp))
+            me = chat_user_of(wp, person_id, owner=owner is not None and owner.person_id == person_id)
             rows: list[dict[str, Any]] = []
             for row in list(out.channels):
                 d = dict(row)
+                d["person_name"] = names.get(int(d["user_id"]), "")
+                d["mine"] = int(d["user_id"]) == me
                 cid = int(d["id"])
                 d["is_lowest_id_channel"] = anchor is not None and cid == anchor
                 thumb = read_channel_thumbnail_bytes(wp, cid)

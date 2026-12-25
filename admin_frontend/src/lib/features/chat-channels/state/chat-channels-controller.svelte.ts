@@ -8,6 +8,8 @@ import {
 } from '$lib/api/chat-channels';
 import { listCharacters, type CharacterRow } from '$lib/api/characters';
 import type { ChatChannelFormFields } from '$lib/features/chat-channels/shared/chat-channel-form';
+import { chatLabel } from '$lib/features/chat-channels/shared/chat-label';
+import { openingChat } from '$lib/features/chat-channels/shared/opening-chat';
 import { createChatChannelsPreferences } from '$lib/preferences/chat-channels-preferences.svelte';
 import { Action } from '$kit/state/action.svelte';
 import { toast } from '$kit/ui/toast.svelte';
@@ -117,7 +119,7 @@ export function createChatChannelsPageController() {
     nav.initialize();
     // Only override the channel when the URL pins one. Otherwise keep whatever the
     // shared engine already has (e.g. the overlay picked a channel before /chats was
-    // ever visited) and let `ensureSelectedChannel()` fall back to the first channel.
+    // ever visited) and let `ensureSelectedChannel()` open the person's own chat.
     const fromUrl = nav.readChannelIdFromLocation();
     if (fromUrl) selectedChannelId = fromUrl;
   }
@@ -143,7 +145,8 @@ export function createChatChannelsPageController() {
     if (selectedChannelId && channels.some((channel) => String(channel.id) === selectedChannelId)) {
       return selectedChannelId;
     }
-    const nextChannelId = channels.length > 0 ? String(channels[0].id) : null;
+    const opening = openingChat(channels);
+    const nextChannelId = opening ? String(opening.id) : null;
     if (selectedChannelId !== nextChannelId) {
       engine.resetConversation();
     }
@@ -479,7 +482,7 @@ export function createChatChannelsPageController() {
     /** ``Clear messages`` confirmation copy matches previous ``selectedChannel?.name`` fallback. */
     get clearMessagesChannelDisplayName(): string {
       const ch = selectedChannel;
-      return ch?.name ?? 'this channel';
+      return ch ? chatLabel(ch) : 'this chat';
     },
 
     /** Why the microphone can't be used at this address (http); null: nothing to say. */

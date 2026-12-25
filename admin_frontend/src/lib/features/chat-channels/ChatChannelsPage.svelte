@@ -50,18 +50,20 @@
       ariaControls: CHAT_CHANNELS_PANEL_IDS[t.id]
     }))
   );
+  /** Only the messages while the Channels tab is hidden (the feature ledger's chat_channels). */
+  const hasTabs = $derived(tabsShown.length > 1);
 </script>
 
 <section class="flex min-h-0 max-w-[1420px] flex-col">
-  <PageHeader title="Chat channels">
-    {#snippet tabs()}
+  {#snippet tabStrip()}
     <PageTabs
       label={CHAT_CHANNELS_TABLIST_LABEL}
       tabs={tabsShown}
       value={ctrl.activeTab}
       onchange={(id) => void ctrl.setActiveTab(id)}
     />
-    {/snippet}
+  {/snippet}
+  <PageHeader title="Chats" tabs={hasTabs ? tabStrip : undefined}>
     {#snippet actions()}
       {#if ctrl.activeTab === 'messages' && !ctrl.channelsLoading && !ctrl.channelsError}
         <ChatMessagesToolbar
@@ -75,6 +77,7 @@
     {/snippet}
   </PageHeader>
 
+  {#if hasTabs}
   <div
     id={CHAT_CHANNELS_PANEL_IDS.channels}
     class="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -93,14 +96,15 @@
       onDeleteChannel={(row) => (ctrl.deleteTarget = row)}
     />
   </div>
+  {/if}
   <!-- The conversation fills the window down to its bottom: only the messages scroll, so the tabs,
        the composer and Hiro's face stay where they are. -->
   <div
     id={CHAT_CHANNELS_PANEL_IDS.messages}
     use:fillHeight={24}
     class="flex min-h-0 min-w-0 flex-col"
-    role="tabpanel"
-    aria-labelledby={CHAT_CHANNELS_TAB_IDS.messages}
+    role={hasTabs ? 'tabpanel' : undefined}
+    aria-labelledby={hasTabs ? CHAT_CHANNELS_TAB_IDS.messages : undefined}
     hidden={ctrl.activeTab !== 'messages'}
   >
     <ChatChannelsMessagesPanel

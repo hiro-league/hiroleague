@@ -7,6 +7,10 @@ export type ChatChannelRow = {
   type: string;
   character_id: string;
   user_id: number;
+  /** Whose chat it is; empty when they are no longer in the family list. */
+  person_name?: string;
+  /** The signed-in person's own. */
+  mine?: boolean;
   description?: string;
   created_at: string;
   last_message_at: string | null;

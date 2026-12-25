@@ -23,10 +23,9 @@ _MAX_MESSAGE_PK_RESYNC = 16
 
 
 @chat_channels_router.get("/chat-channels")
-async def list_chat_channels(workspace_id: WorkspaceIdDep) -> Any:
+async def list_chat_channels(workspace_id: WorkspaceIdDep, request: Request) -> Any:
     result = await run_in_threadpool(
-        ChatChannelsService().list_channels,
-        workspace_id,
+        partial(ChatChannelsService().list_channels, workspace_id, person_id=request.state.admin_person.person_id)
     )
     return _api_list(result)
 
