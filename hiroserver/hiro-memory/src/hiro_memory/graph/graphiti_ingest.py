@@ -29,6 +29,7 @@ from typing import Any
 from graphiti_core.driver.driver import GraphProvider
 from graphiti_core.graph_queries import get_fulltext_indices
 from graphiti_core.nodes import EpisodeType, EpisodicNode
+from graphiti_core.search.search_utils import RELEVANT_SCHEMA_LIMIT
 from hiro_commons.log import Logger
 from pydantic import BaseModel
 
@@ -61,6 +62,9 @@ log = Logger.get("SVC.KNOWLEDGE.GRAPH.GRAPHITI.INGEST")
 
 # Live-viz event sink: ``(event_type, payload) -> None``. None = no-op (CLI/tests).
 GraphEventSink = Callable[[str, dict[str, Any]], None]
+
+# How many earlier episodes the prompts get: their texts, the latest first -> a count.
+PreviousChooser = Callable[[Sequence[str]], int]
 
 # (table, index_name) of every Kuzu FTS index — mirrors graphiti's CREATE DDL in
 # ``graph_queries.get_fulltext_indices(KUZU)`` (kept in lockstep; the CREATE side reuses
@@ -277,6 +281,28 @@ async def _preseed_episode_node(
         raise
 
 
+async def _previous_uuids(
+    graphiti: Any,
+    ep: GraphitiEpisodeInput,
+    choose: PreviousChooser | None,
+    *,
+    source: EpisodeType,
+    group_id: str,
+    ref: dt.datetime,
+) -> list[str] | None:
+    """The earlier episodes ``add_episode`` puts in its prompts, oldest first. ``None`` leaves it to Graphiti: the
+    group's last ten, which include the episode being saved, since the pre-seed has written it by then."""
+    if choose is None:
+        return None
+    # One more than Graphiti's own limit: a save tried again finds the episode its first try wrote
+    found = await graphiti.retrieve_episodes(
+        ref, last_n=RELEVANT_SCHEMA_LIMIT + 1, group_ids=[group_id], source=source
+    )
+    earlier = [e for e in found if e.uuid != ep.chunk_id]
+    count = choose([e.content for e in reversed(earlier)])
+    return [e.uuid for e in earlier[len(earlier) - count:]]
+
+
 def _safe_emit(
     event_sink: GraphEventSink | None, event_type: str, payload: dict[str, Any]
 ) -> None:
@@ -379,7 +405,7 @@ async def ingest_episodes(
     workspace_path: Path | None = None,
     trace_name: str = "graph_ingest",
     rebuild_fts: bool = True,
-    show_previous: bool = True,
+    choose_previous: PreviousChooser | None = None,
 ) -> GraphitiIngestStats:
     """Ingest chunks as Graphiti episodes — sequential, chronological, write-gated.
 
@@ -399,8 +425,8 @@ async def ingest_episodes(
     ``trace_name`` is the LangSmith span name for this ingest unit (default ``graph_ingest``).
     The memory-eval remember loop passes ``graph_ingest_{n}`` so each turn's tree is numbered.
 
-    ``show_previous=False`` sends the model each episode's own text only: Graphiti otherwise adds the group's last
-    ten episodes to its extraction and matching prompts.
+    ``choose_previous`` says how many of the group's earlier episodes the extraction, matching and summary prompts get
+    as context; ``None`` leaves it to Graphiti (``_previous_uuids``).
     """
     stats = GraphitiIngestStats(episodes_received=len(episodes))
     # Run row groups all episodes from this call (== one document for the per-doc
@@ -555,6 +581,9 @@ async def ingest_episodes(
                                     # re-sets the value it was seeded with → a no-op there.
                                     if driver is not None and group_id:
                                         driver._database = group_id
+                                    previous = await _previous_uuids(
+                                        graphiti, ep, choose_previous, source=source, group_id=group_id, ref=ref
+                                    )
                                     if driver is not None and ep.chunk_id:
                                         await _preseed_episode_node(
                                             driver,
@@ -578,10 +607,7 @@ async def ingest_episodes(
                                         edge_type_map=edge_type_map,
                                         # graphiti's extraction-prompt slot (node + edge); None ⇒ "".
                                         custom_extraction_instructions=custom_extraction_instructions,
-                                        # None: Graphiti looks up the last ten itself; an empty list: none are
-                                        # sent. Its own lookup also returns the episode being saved, since the
-                                        # pre-seed above has already written it.
-                                        previous_episode_uuids=None if show_previous else [],
+                                        previous_episode_uuids=previous,
                                     )
                             except Exception:
                                 # External model + DB call — log + re-raise (general-coding-rule).
@@ -737,5 +763,6 @@ __all__ = [
     "GraphEventSink",
     "GraphitiEpisodeInput",
     "GraphitiIngestStats",
+    "PreviousChooser",
     "ingest_episodes",
 ]

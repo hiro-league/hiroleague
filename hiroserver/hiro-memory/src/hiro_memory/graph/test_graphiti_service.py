@@ -91,33 +91,47 @@ class _FlatEmbedder(EmbedderClient):
         return [[1.0] * 1024 for _ in input_data_list]
 
 
+def _turns(word: str, day: int, count: int) -> str:
+    """A save's text as the chat writes it: ``count`` turns, each a message and its reply."""
+    return "\n".join(f"[2026-01-{day:02d} 09:{n:02d}] Maro: {word}-{n}\n[2026-01-{day:02d} 09:{n:02d}] Hiro (AI): Noted."
+                     for n in range(count))
+
+
 @pytest.mark.asyncio
-async def test_a_memory_save_sends_only_its_own_turns_and_sends_them_once(tmp_path) -> None:
+async def test_a_memory_save_sends_its_own_turns_once_and_the_turns_just_before_them(tmp_path) -> None:
     """Fixed: Graphiti added the ten latest saves to a save's big prompts, the one being saved among them, so a save
-    of 8 turns sent those 8 twice and up to nine older saves beside them. The real Graphiti and Kuzu, a scripted LLM."""
+    sent its own turns twice and up to nine older saves beside them. With no earlier turn at all, "he" lost who he is.
+    The real Graphiti and Kuzu, a scripted LLM."""
     from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
 
     llm = _SavingLLM()
     svc = GraphitiMemoryService(db_path=graphiti_db_path(tmp_path), llm_client=llm, embedder=_FlatEmbedder())
     memory = GraphitiConversationMemory(svc)
 
-    async def save(message_id: str, text: str, day: int) -> list[tuple[str, str]]:
+    async def save(word: str, day: int, count: int, character_id: str = "hiro") -> dict[str, str]:
         llm.prompts.clear()
-        await memory.add(text, user_id=1, run_id="7", character_id="hiro", metadata={
-            "message_id": message_id, "prerendered": True, "timestamp": f"2026-01-0{day}T09:00:00+00:00"})
-        return list(llm.prompts)
+        await memory.add(_turns(word, day, count), user_id=1, run_id="7", character_id=character_id, metadata={
+            "message_id": word, "prerendered": True, "timestamp": f"2026-01-{day:02d}T09:30:00+00:00"})
+        return {name: text for name, text in llm.prompts if name in ("ExtractedEntities", "ExtractedEdges")}
 
     try:
-        first = await save("m1", "Maro: judo starts Monday-one", 1)
-        second = await save("m2", "Maro: judo moved to Friday-two", 2)
+        first = await save("judo", 1, 8)
+        await save("chess", 2, 7)
+        await save("piano", 3, 1)  # a pause closed this one after a single turn
+        await save("aria", 4, 8, character_id="aria")
+        last = await save("swim", 5, 8)
+        again = await save("swim", 5, 8)  # a save tried again finds what its first try wrote
     finally:
         await svc.close()
 
-    for prompts, own in ((first, "Monday-one"), (second, "Friday-two")):
-        extraction = {name: text for name, text in prompts if name in ("ExtractedEntities", "ExtractedEdges")}
-        assert set(extraction) == {"ExtractedEntities", "ExtractedEdges"}
-        assert [text.count(own) for text in extraction.values()] == [1, 1]
-    assert not [name for name, text in second if "Monday-one" in text]
+    assert set(first) == set(last) == {"ExtractedEntities", "ExtractedEdges"}
+    for text in first.values():
+        assert text.count("judo-0") == 1
+    for text in (*last.values(), *again.values()):
+        before, own = text.split("MESSAGES>", 2)[1], text.split("MESSAGES>", 2)[2]
+        assert (own.count("swim-0"), before.count("swim-0")) == (1, 0)
+        assert (before.count("piano-0"), before.count("chess-0")) == (1, 1)  # 1 + 7 turns
+        assert "judo-0" not in text and "aria-0" not in text  # older turns, and another character's
 
 
 @pytest.mark.asyncio

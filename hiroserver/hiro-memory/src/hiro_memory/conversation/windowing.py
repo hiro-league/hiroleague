@@ -22,12 +22,20 @@ excludes both that user turn and its reply on the next read — no turn is ever 
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from hiro_commons.log import Logger
 
 log = Logger.get("SVC.MEMORY.WINDOWING")
+
+# The turns before a save that its prompts also get, for context only. A save often starts in the middle of a story:
+# with its own turns alone, "I called him, he said yes" became a second person beside Emil, named in the save before.
+BACKGROUND_TURNS = 8
+
+# A message's first line as ``_render_body`` writes it: its stamp, then who said it
+_MESSAGE = re.compile(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d\] ([^:\n]+): ", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -133,6 +141,25 @@ def _render_body(exchanges: list[_Exchange], *, user_name: str, character_name: 
             prefix = f"[{stamp}] " if stamp else ""
             lines.append(f"{prefix}{label}: {t.text}".rstrip())
     return "\n".join(lines)
+
+
+def count_turns(body: str) -> int:
+    """The turns in a save's text (``_render_body``): its lines said by the person. A text written another way (one
+    message with no stamp) is one turn."""
+    said_by = _MESSAGE.findall(body)
+    return max(1, sum(1 for name in said_by if name != "AI assistant" and not name.endswith(" (AI)")))
+
+
+def saves_for_background(bodies: Iterable[str]) -> int:
+    """How many earlier saves (their texts, the latest first) hold the ``BACKGROUND_TURNS`` turns before this one. A
+    pause closes a save early, so one save can be a single turn: turns are counted, not saves."""
+    saves = turns = 0
+    for body in bodies:
+        if turns >= BACKGROUND_TURNS:
+            break
+        turns += count_turns(body)
+        saves += 1
+    return saves
 
 
 def _trim_exchange_to_budget(
@@ -255,4 +282,4 @@ def plan_windows(
     return windows
 
 
-__all__ = ["PlannedWindow", "WinTurn", "plan_windows"]
+__all__ = ["BACKGROUND_TURNS", "PlannedWindow", "WinTurn", "count_turns", "plan_windows", "saves_for_background"]

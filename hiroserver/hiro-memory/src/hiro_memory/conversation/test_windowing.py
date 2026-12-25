@@ -7,7 +7,7 @@ watermark advance.
 
 from __future__ import annotations
 
-from hiro_memory.conversation.windowing import WinTurn, plan_windows
+from hiro_memory.conversation.windowing import WinTurn, count_turns, plan_windows, saves_for_background
 
 # token≈char estimator so chunk tests are easy to reason about; big budget disables the size trigger.
 _EST = len
@@ -138,3 +138,18 @@ def test_n_change_safety_and_no_reingest_across_advance() -> None:
     assert all(w.episode_uuid not in {"u1", "u2"} for w in second)
     # With only 2 remaining exchanges and N=3, nothing flushes yet (stays pending).
     assert second == []
+
+
+def test_a_saves_text_says_how_many_turns_it_holds() -> None:
+    assert [count_turns(w.body) for w in _plan(_exchanges(6), n=3)] == [3, 3]
+    # A message of several lines is one message, whatever its lines look like
+    assert count_turns(_plan(_exchanges(2, text="a list:\nMilk: two\n[x] Eggs: six"), n=2)[0].body) == 2
+    assert count_turns("Maro: one message, with no stamp") == 1
+
+
+def test_the_background_is_counted_in_turns_not_saves() -> None:
+    eight, three, one = (_plan(_exchanges(n), n=n)[0].body for n in (8, 3, 1))
+    assert saves_for_background([]) == 0
+    assert saves_for_background([eight, eight, eight]) == 1
+    assert saves_for_background([one, three, eight, eight]) == 3  # short saves: until 8 turns are reached
+    assert saves_for_background([one, one]) == 2

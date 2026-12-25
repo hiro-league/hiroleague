@@ -66,8 +66,9 @@ class MemoryExtractionPreferences(BaseModel):
         le=50,
         title="Turns per memory batch",
         description=(
-            "How many turns (a person's message and Hiro's reply) one memory save waits for and reads. Only "
-            "these turns are sent, nothing older. 1 = save after every turn."
+            "How many turns (a person's message and Hiro's reply) one memory save waits for and reads. It also "
+            "sees at least the 8 turns before them, only to know who or what they refer to. 1 = save after every "
+            "turn."
         ),
     )
     # Guard so a batched episode never trips Graphiti's internal chunker (episode == chunk ==

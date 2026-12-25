@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from hiro_commons.log import Logger
 
 from hiro_memory.conversation.results import MemoryAddResult, MemoryClosed
+from hiro_memory.conversation.windowing import saves_for_background
 
 # Conversation-memory partition helpers live in the shared group-ID policy module so every
 # vertical mints/validates group_ids through one closed grammar (docs/graph-group-policy-design.md).
@@ -242,9 +243,9 @@ class GraphitiConversationMemory:
             # names bound above; "" ⇒ None ⇒ no change. Blank on the eval facade (corpus stays two-sided).
             extra_extraction_instructions=instructions or None,
             rebuild_fts=rebuild_fts,  # bulk remember defers this → one rebuild at batch end
-            # Fix: a save sent up to ten earlier saves with its own turns, and those same turns twice. It now sends
-            # the turns its setting says (memory.extraction.window_turns) and nothing older.
-            show_previous=False,
+            # Fix: a save sent up to nine earlier saves, and its own turns twice. It sends its own turns once, and as
+            # background only the turns just before them: without those, "he" and "that trip" lost who and what they are.
+            choose_previous=saves_for_background,
         )
         stored = int(getattr(stats, "edges_total", 0) or 0)
         log.info(
