@@ -7,7 +7,8 @@ available always; and the web (``web_search``, ``web_open``: the harness plan), 
 The contract: the set below is the one Michel agreed, and a command it doesn't name is never available to Hiro; the
 owner's switch for a tool takes it out of every turn; App status names each app connected, approved to tell Hiro and
 usable by the turn's person, with the line the owner approved, quoted and short, and no other; a name that isn't one
-of the turn's tools is refused in words, not counted as a failure.
+of the turn's tools is refused in words, not counted as a failure; of one answer's calls, only those that may run
+beside each other do.
 """
 
 from __future__ import annotations
@@ -28,10 +29,12 @@ from hirocli.runtime.agent_graph.config import ChatGraphConfig
 from hirocli.runtime.agent_graph.nodes.llm import LLMNodes
 from hirocli.runtime.agent_manager import tools_offered, turn_descriptions
 from hirocli.tools import all_tools
+from hirocli.tools.base import Tool, ToolParam
 from hirocli.tools.extension_state import LINE_MAX_CHARS, ExtensionStateTool, describe_apps, quoted
 from hirocli.tools.langchain_adapter import to_langchain
 from hirocli.tools.registry import ToolRegistry
-from hirocli.tools.rights import Acting
+from hirocli.tools.reminders import ReminderKeepTool
+from hirocli.tools.rights import OWNER_ONLY, Acting, acting_as
 
 # Hiro's tools, and when each is available: the set the code and this test agree on (the design's "Hiro's tools")
 HIROS_TOOLS: dict[str, str] = {
@@ -292,3 +295,59 @@ def test_a_name_that_isnt_one_of_the_turns_tools_is_refused_in_words_with_no_pro
     refused = [r for r in caplog.records if "Tool refused" in r.getMessage()]
     assert len(refused) == 1 and refused[0].levelno == logging.INFO
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# -- calls of one answer that run at the same time -----------------------------------------------------------------------
+
+
+class _Step(Tool):
+    """A tool whose calls marked ``slow`` may run beside each other, each waiting until two of them are here."""
+
+    name, description, right = "step", "A step", OWNER_ONLY
+    params = {"what": ToolParam(str, "Which"), "slow": ToolParam(bool, "Waits for another", required=False)}
+
+    def __init__(self) -> None:
+        self.log: list[str] = []
+        self.waiting = 0
+        self.two_here = asyncio.Event()
+
+    def runs_beside(self, args: dict[str, Any]) -> bool:
+        return bool(args.get("slow"))
+
+    def execute(self, **_: Any) -> str:
+        raise NotImplementedError
+
+    async def execute_async(self, what: str, slow: bool | None = None) -> str:
+        self.log.append(f"{what} in")
+        if slow:
+            self.waiting += 1
+            if self.waiting == 2:
+                self.two_here.set()
+            await self.two_here.wait()
+        if what == "c":
+            raise RuntimeError("no")
+        self.log.append(f"{what} out")
+        return what
+
+
+def test_calls_that_may_run_beside_each_other_do_and_the_others_keep_their_turn(tmp_path: Path) -> None:
+    step = _Step()
+    nodes = _nodes([to_langchain(step)])
+    calls = [{"name": "step", "args": {"what": w, "slow": s}, "id": w}
+             for w, s in (("a", False), ("b", True), ("c", True), ("d", False))]
+
+    async def run() -> list[Any]:
+        async with asyncio.timeout(20):
+            with acting_as(_owner(tmp_path)):
+                state = {"messages": [AIMessage(content="", tool_calls=calls)], "tools_offered": ["step"]}
+                return (await nodes.tools_node(state, lambda *_: None))["messages"]
+
+    answers = asyncio.run(run())
+    assert [(m.tool_call_id, m.content) for m in answers] == [("a", "a"), ("b", "b"), ("c", "Error: no"), ("d", "d")]
+    assert step.log == ["a in", "a out", "b in", "c in", "b out", "d in", "d out"]
+
+
+def test_of_hiros_tools_only_adding_a_reminder_runs_beside_others() -> None:
+    args = {"action": "add", "note": "n"}
+    assert [t.name for t in _registry().hiro_tools() if t.runs_beside(args)] == ["reminder_keep"]
+    assert not any(ReminderKeepTool().runs_beside({"action": a}) for a in ("change", "done", "cancel", ""))

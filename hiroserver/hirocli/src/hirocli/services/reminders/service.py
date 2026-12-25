@@ -5,6 +5,9 @@ done or cancel and find by code. The reminders tools call these, for Hiro, the p
   else answers as missing.
 - **Add and change wait for the agent's answer,** so Hiro says what really happened: added, already there, changed,
   or not sure (nothing is written, and Hiro asks). When the agent fails, nothing is written.
+- **Two notes of one message are judged at the same time** (``ReminderKeepTool.runs_beside``), and saved one at a time
+  per person: a note's answer that meets a reminder saved while the agent was thinking (:func:`_met`) is asked again,
+  with that one in view, so the same reminder is never kept twice.
 - **A time already past is refused by code,** for a reminder that happens once (or a repeat that has ended): nothing
   is kept, and Hiro says so.
 - **A reminder Hiro keeps on its own is kept quietly:** Hiro is told only that it was kept, as a note to itself. It
@@ -25,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from hiro_commons.log import Logger
+from hiro_commons.one_at_a_time import OneAtATime
 from hiro_commons.timestamps import utc_iso
 
 from ...domain import reminders as store
@@ -33,6 +37,9 @@ from . import agent
 from .agent import AgentAnswer, ReminderAgentError
 
 log = Logger.get("REMINDERS")
+
+# One save of a new reminder at a time, per workspace and person
+_saving = OneAtATime()
 
 # What became of a note: the agent's four outcomes, and "not_kept" when nothing could be (the agent failed, a time
 # already past, an answer that names a reminder that isn't theirs)
@@ -119,20 +126,48 @@ def _given(r: Reminder) -> dict[str, Any]:
     return r.model_dump(exclude=_NEVER_USED if r.asked_by == "hiro" else None)
 
 
+def _met(answer: AgentAnswer, meanwhile: list[Reminder]) -> list[Reminder]:
+    """Of the reminders saved or changed while the agent was thinking, those its answer may be about: the one it
+    names, or, for a new one, those that come at the same moment (a day with no time meets any time of it). Pure."""
+    if answer.outcome != "added":
+        return [r for r in meanwhile if r.id == answer.reminder_id]
+    new = answer.reminder
+    if new is None:
+        return []
+    return [r for r in meanwhile if r.date == new.date
+            and (not r.time or not new.time or r.time == new.time)]
+
+
+def _open_now(workspace_path: Path, user_id: int) -> list[Reminder]:
+    return store.of_user(workspace_path, user_id, ["open", "paused"])
+
+
 async def add_note(workspace_path: Path, user_id: int, *, person: str, note: str, date_hint: str | None = None,
                    by_whom: str) -> NoteResult:
-    """Hiro's note for a new reminder, judged by the agent against the person's open reminders nearest its day."""
+    """Hiro's note for a new reminder, judged by the agent against the person's open reminders nearest its day; asked
+    again when another note's reminder, saved meanwhile, may be the same one."""
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     now = _now()
     around, dated = _note_day(date_hint, now)
     count = preferences_runtime_for(workspace_path).current.reminders.compare_count
+    before = {(r.id, r.updated_at) for r in await asyncio.to_thread(_open_now, workspace_path, user_id)}
     nearby = await asyncio.to_thread(store.nearest_open, workspace_path, user_id, around, count, dated=dated)
     try:
         answer = await agent.ask(workspace_path, person=person, command="add", note=note, reminders=nearby, now=now)
+        async with _saving.hold((str(workspace_path), user_id)):
+            now_open = await asyncio.to_thread(_open_now, workspace_path, user_id)
+            met = _met(answer, [r for r in now_open if (r.id, r.updated_at) not in before])
+            if met:
+                log.info("Reminders: another reminder was saved meanwhile for the same moment — the agent is asked again",
+                         reminder_ids=[r.id for r in met])
+                nearest = await asyncio.to_thread(store.nearest_open, workspace_path, user_id, around, count, dated=dated)
+                nearby = [*met, *(r for r in nearest if r.id not in {m.id for m in met})][:max(count, len(met))]
+                answer = await agent.ask(workspace_path, person=person, command="add", note=note, reminders=nearby,
+                                         now=now)
+            return await asyncio.to_thread(_apply_add, workspace_path, user_id, answer, nearby, note, by_whom, now)
     except ReminderAgentError as exc:
         return NoteResult("not_kept", exc.words)
-    return await asyncio.to_thread(_apply_add, workspace_path, user_id, answer, nearby, note, by_whom, now)
 
 
 def _apply_add(workspace_path: Path, user_id: int, answer: AgentAnswer, nearby: list[Reminder], note: str,
