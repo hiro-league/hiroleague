@@ -9,10 +9,14 @@ live = "/opt/hiroleague/data/workspaces/default"
 
 # What every app's setting table holds that is per-place, written by the backend kit: never copied from live, and
 # env0's own rows are kept. A key matching the pattern is per-place too (a token, a password, a login, a key, an
-# address). Each app's own copy list adds its own keys.
+# address). Each app's own copy list adds its own keys. The kit's tables that are per-place are left out of every app's
+# own database the same way: websession, the sign-in sessions, with each person's proof for the core. A column named like
+# secret_columns, in any database, stops a copy from live until its list decides it: a per-place table, or copied_columns.
 [every_app]
 place_key_pattern = "token|password|secret|login|_key$|_url$"
 place_keys = ["hiroleague_url", "hiroleague_admin_url", "core_ai_profiles", "core_voice_profiles"]
+place_tables = ["websession"]
+secret_columns = "(^|_)(token|secret|password|passwd|cookie|credential|private_key|api_key)(_|$)"
 
 [[item]]
 path = "db/workspace.db"
@@ -24,11 +28,13 @@ envs = "copy"
 # and the owner's other sites (each points at this machine's address and ports), characters (their folders are the
 # place's own), local model servers, "Sign in with Home Assistant" (its address, its token and who is who), and the
 # extensions the core installed (installs: services and folders of this machine only), the setup link (the code
-# that makes this place's owner), what's new (the core's version whose notes this place's owner last saw) and the
-# apps' pictures (one for each of this place's paired apps, asked of it again when it connects)
+# that makes this place's owner), what's new (the core's version whose notes this place's owner last saw), the
+# apps' pictures (one for each of this place's paired apps, asked of it again when it connects) and the proofs this
+# place's core gave its apps at each sign-in (person_tokens: with live's, env0's apps would be told "Sign in again")
 place_tables = ["admin_sessions", "extension_records", "extensions", "devices", "channel_plugins", "site_names",
                 "other_sites", "characters", "local_models", "ha_sign_in", "ha_logins", "installs", "setup_link",
-                "whats_new", "app_pictures"]
+                "whats_new", "app_pictures", "person_tokens"]
+copied_columns = { "people.password_hash" = "the family signs in to a copy's core with the same passwords" }
 why = "the family list, roles, rights and the AI usage log"
 
 [[item]]
@@ -43,6 +49,7 @@ path = "db/knowledge.db"
 kind = "database"
 live = "copy"
 envs = "copy"
+copied_columns = { "knowledge_ingestion_jobs.owner_token" = "which run holds a job, no secret" }
 why = "the knowledge base's catalog: documents, categories, tags and ingestion jobs"
 
 [[item]]

@@ -88,6 +88,22 @@ def test_env0s_unlisted_files_are_said_when_they_change_and_its_sizes_every_hour
     assert len(sent) == 1  # the hour's sizes
 
 
+def test_a_column_named_like_a_secret_in_env0_is_said_as_soon_as_it_shows(monkeypatch):
+    found = {}
+    monkeypatch.setattr(relay.hw.data, "load", lambda root: {})
+    monkeypatch.setattr(relay.hw.data, "survey", lambda hw, lists, place, measure=True: {
+        "unlisted": [], "sizes": {}, **({"undecided": dict(found)} if found else {})})
+    monkeypatch.setattr(relay.time, "monotonic", lambda: 10_000.0)
+    sent = []
+    monkeypatch.setattr(relay.hw, "event", lambda **e: sent.append(e.get("undecided")))
+    said, at = relay.drift(None, 0.0)
+    said, at = relay.drift(said, at)
+    assert sent == [None]
+    found["codehiro/reports.db"] = ["websession.core_token"]
+    relay.drift(said, at)
+    assert sent == [None, {"codehiro/reports.db": ["websession.core_token"]}]
+
+
 @pytest.mark.parametrize("ask, want", [
     ({"verb": "refresh"}, ("refresh", 0, ["refresh-data", "--now"])),
     ({"verb": "fetch", "env": 3}, ("fetch", 0, ["refresh-data"])),  # always env0's: a stray env is ignored

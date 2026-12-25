@@ -24,6 +24,7 @@ Standard library only: it runs on the system Python, beside hiro_work.py.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -47,8 +48,11 @@ Lists = dict[str, CopyList]
 
 
 def load(root: Path) -> Lists:
-    """Every copy list, from the repos under root (hiro-work: env0's, main's)."""
-    return copylist.load_all(root, APPS)
+    """Every copy list, from the repos under root (hiro-work: env0's, main's), the kit's tables on each app's own
+    database."""
+    lists = copylist.load_all(root, APPS)
+    every = lists[CORE].every_app
+    return {g: lst if g == CORE else copylist.with_kits_tables(lst, every, settings_db(g)) for g, lst in lists.items()}
 
 
 def group_dir(data: Path, group: str) -> Path:
@@ -249,6 +253,7 @@ KEEP_COPIES = 3  # live copies kept on the PC; older ones are pruned
 # An app the core installs keeps its data to its own account and the core's. aicam's helper, run as the core's account,
 # hands Michel's what the nightly backup keeps of it, as a tar (aicam's host/usr/local/sbin/hiro-app-data; it only reads)
 APP_DATA = ["sudo", "-n", "-u", "hiro", "/usr/local/sbin/hiro-app-data", "backup"]
+APP_LIST = [*APP_DATA[:-1], "list"]  # each one's file and folder names and sizes only (live_closed)
 
 
 def live_spec(lists: Lists) -> dict:
@@ -261,6 +266,8 @@ def live_spec(lists: Lists) -> dict:
         "pattern": every.place_key_pattern,
         "tables": {f"{g}/{i.path}": list(i.place_tables) for g, lst in lists.items() for i in lst.databases("live")},
         "app_data": APP_DATA,
+        "secret_columns": every.secret_columns,
+        "decided": {f"{g}/{i.path}": i.decided for g, lst in lists.items() for i in lst.databases("live")},
     }
 
 
@@ -274,6 +281,20 @@ def counts(con: sqlite3.Connection, schema: str = "main") -> dict[str, int]:
     names = [r[0] for r in con.execute(
         f"select name from {schema}.sqlite_master where type = 'table' and name not like 'sqlite_%' order by name")]
     return {t: con.execute(f"select count(*) from {schema}.[{t}]").fetchone()[0] for t in names}
+
+
+def secret_columns(con: sqlite3.Connection, pattern: str, decided: list[str]) -> list[str]:
+    """A database's columns named like a secret that its copy list says nothing about ("table.column"); `decided`: its
+    per-place tables and the columns it copies (Item.decided). A number is no secret. Its own source also runs on
+    Simone, inside SCRUB: only sqlite3 and re."""
+    found = []
+    tables = con.execute("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' order by name")
+    for (table,) in tables.fetchall() if pattern else []:
+        for col in con.execute(f"pragma table_info([{table}])").fetchall() if table not in decided else []:
+            name = f"{table}.{col[1]}"
+            if re.search(pattern, col[1], re.IGNORECASE) and "INT" not in col[2].upper() and name not in decided:
+                found.append(name)
+    return found
 
 
 # Runs on Simone (python3 -, the spec filled in): copies, scrubs and counts. Nothing on Simone is changed but the
@@ -305,6 +326,7 @@ def reader(src):
             raise
         return sqlite3.connect("file:" + src + "?mode=ro&immutable=1", uri=True), True
 
+__SECRET_COLUMNS__
 def there(src):
     # Whether src exists; None when this login may not look. A fix: os.path.exists says False for both, so a folder
     # closed to Michel's account (CodeHiro's) read as "not on Simone", and env0 kept its old data without a word
@@ -351,6 +373,18 @@ atexit.register(shutil.rmtree, private, ignore_errors=True)
 if closed:
     sources.update({closed[k]: path for k, path in handed(closed, private).items()})
 
+# Before anything is copied: a column named like a secret that no list decides stops it all
+undecided = {}
+for key, src in sources.items():
+    con = reader(src)[0]
+    left = secret_columns(con, spec["secret_columns"], spec["decided"][key])
+    con.close()
+    if left:
+        undecided[key] = left
+if undecided:
+    print(json.dumps({"undecided": undecided}))
+    raise SystemExit(0)
+
 for group, (folder, dbs) in spec["live"].items():
     place = set(spec["keys"][group])
     for name in dbs:
@@ -393,7 +427,14 @@ print(json.dumps(out))
 
 
 def scrub_script(out: str, lists: Lists) -> str:
-    return SCRUB.replace("__SPEC__", repr(json.dumps({"out": out, **live_spec(lists)})))
+    return (SCRUB.replace("__SECRET_COLUMNS__", inspect.getsource(secret_columns))
+            .replace("__SPEC__", repr(json.dumps({"out": out, **live_spec(lists)}))))
+
+
+def said_undecided(found: dict[str, list[str]]) -> list[str]:
+    """The columns no list decides, a line per database: {"<group>/<path>": ["table.column"]}."""
+    return [f"  {key}: {', '.join(columns)} (in {copylist.repo_of(key.split('/', 1)[0])}/{copylist.FILE})"
+            for key, columns in found.items()]
 
 
 def live_copies(hw: ModuleType) -> Path:
@@ -430,6 +471,11 @@ def fetch(hw: ModuleType, lists: Lists) -> Path:
     try:
         with hw.step(None, 0, "live copy on Simone"):
             meta = json.loads(ssh(["python3", "-"], stdin=scrub_script(remote, lists)).strip().splitlines()[-1])
+            if "undecided" in meta:
+                raise hw.Stop("Nothing was copied: these columns are named like a secret, and no copy list says what "
+                              "to do with them. Add the table to place_tables (never copied), or the column to "
+                              "copied_columns with why (Michel's to approve):\n"
+                              + "\n".join(said_undecided(meta["undecided"])))
         with hw.step(None, 0, "bring the copies"):
             # Run from the copies' folder with a relative target: a Windows "C:" path reads as a host to scp
             hw.run(["scp", "-q", "-r", "-o", "BatchMode=yes", f"{LIVE_HOST}:{remote}", "."], cwd=live_copies(hw))
@@ -712,6 +758,7 @@ def show(lists: Lists) -> str:
         out.append(f"\n{group}  (live: {lst.live}; list: {copylist.repo_of(group)}/{copylist.FILE})")
         for i in lst.items:
             extra = f"; per place (env0 keeps its own): {', '.join(i.place_tables)}" if i.place_tables else ""
+            extra += "".join(f"; copies {c}: {why}" for c, why in i.copied_columns)
             out.append(f"  {i.path:24} {i.kind:8} live: {i.live:4}  envs: {i.envs:4}  {i.why}{extra}")
         for s in lst.settings:
             out.append(f"  setting {s.key:16} per place{f', needs real {s.needs}' if s.needs else ''}: {s.why}")
@@ -747,6 +794,37 @@ def live_listing(lst: CopyList, group: str) -> list[str]:
                     f"{sub}/{n}" for n in ssh(["ls", "-1A", f"{folder}/{sub}"], timeout=60).split()
                 ]
     return sorted(names)
+
+
+def app_key(lst: CopyList) -> str:
+    """The name of an app the core installs, as its folder on Simone says it: <home>/apps/<app>/data."""
+    return Path(lst.live).parent.name
+
+
+def live_closed() -> dict[str, dict]:
+    """The data folders of the apps the core installs, closed to Michel's account, as aicam's helper lists them:
+    {app: {"sizes": {name: bytes}, "partial": [names it read only in part]}}. Empty while Simone's sudo doesn't allow
+    it (aicam's host/install.sh not run there yet)."""
+    try:
+        return json.loads(ssh(APP_LIST, timeout=300))
+    except RuntimeError as e:
+        if "sudo: " in str(e):
+            return {}
+        raise
+
+
+def undecided(hw: ModuleType, lists: Lists) -> dict[str, list[str]]:
+    """env0's databases against their lists: the columns that would stop the next copy from live (secret_columns)."""
+    out = {}
+    for group, lst in lists.items():
+        for item in lst.databases("live"):
+            path = env0_group(hw, group) / item.path
+            if not path.exists():
+                continue
+            with contextlib.closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as con:
+                if left := secret_columns(con, lists[CORE].every_app.secret_columns, item.decided):
+                    out[f"{group}/{item.path}"] = left
+    return out
 
 
 PLACES = ("env0", "live")
@@ -795,10 +873,12 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
     """One place's data folders (env0's or live's) against the copy lists: what no list covers (`unlisted`, copied
     nowhere until it is listed: [{group, names}]) and, when measured, each listed item's size there (`sizes`:
     {group: {path: bytes}}, a pattern's files added up; `partial`: [{group, names}] live's names read only in part;
-    `unread`: [group] whose live folder Michel's account may not open, compared nowhere)."""
+    `unread`: [group] whose live folder neither Michel's account nor aicam's helper could read, compared nowhere).
+    env0's also says what in its databases would stop the next copy from live (`undecided`)."""
     unlisted, sizes, partial, unread = [], {}, [], []
+    closed: dict[str, dict] | None = None
     for group, lst in lists.items():
-        folder = env0_group(hw, group)
+        folder, handed = env0_group(hw, group), None
         if place == "env0":
             names = listing(folder, group)
         else:
@@ -806,8 +886,12 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
             try:
                 names = live_listing(lst, group)
             except Unreadable:
-                unread.append(group)
-                continue
+                closed = live_closed() if closed is None else closed
+                handed = closed.get(app_key(lst))
+                if handed is None:
+                    unread.append(group)
+                    continue
+                names = sorted(handed["sizes"])
         left = copylist.unlisted(lst, names)
         if left:
             unlisted.append({"group": group, "names": left})
@@ -816,7 +900,7 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
         if place == "env0":
             measured = {n: tree_bytes(folder / n) for n in names}
         else:
-            measured, in_part = live_bytes(lst, names)
+            measured, in_part = (handed["sizes"], handed["partial"]) if handed else live_bytes(lst, names)
             if in_part:
                 partial.append({"group": group, "names": in_part})
         per: dict[str, int] = {}
@@ -826,7 +910,8 @@ def survey(hw: ModuleType, lists: Lists, place: str, measure: bool = True) -> di
                 per[item.path] = per.get(item.path, 0) + size
         sizes[group] = per
     return {"unlisted": unlisted, "sizes": sizes, **({"partial": partial} if partial else {}),
-            **({"unread": unread} if unread else {})}
+            **({"unread": unread} if unread else {}),
+            **({"undecided": found} if place == "env0" and (found := undecided(hw, lists)) else {})}
 
 
 def drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES) -> list[dict]:
@@ -838,8 +923,8 @@ def report_drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES,
                  limits: dict | None = None) -> list[dict]:
     """Each place surveyed and measured, and a "copy-lists" event per place: CodeHiro's Work › Sweep and Work › Data
     show the latest of each (run by copy-list --check, the PC's helper for env0, the deploy for live). What no
-    list covers, as drift() says it; what live's survey could read only in part (`partial`) or not at all (`unread`)
-    is added to `limits`, when given."""
+    list covers, as drift() says it; what live's survey could read only in part (`partial`) or not at all (`unread`),
+    and what no list decides in env0's databases (`undecided`), is added to `limits`, when given."""
     found = []
     for place in places:
         s = survey(hw, lists, place)
@@ -848,6 +933,7 @@ def report_drift(hw: ModuleType, lists: Lists, places: tuple[str, ...] = PLACES,
         if limits is not None:
             for key in ("partial", "unread"):
                 limits.setdefault(key, []).extend(s.get(key, []))
+            limits.setdefault("undecided", {}).update(s.get("undecided", {}))
     return found
 
 
@@ -857,13 +943,18 @@ def said_drift(found: list[dict]) -> list[str]:
 
 
 def said_limits(limits: dict) -> list[str]:
-    """The lines naming what live's survey couldn't read: whole folders, then sizes counted in part."""
+    """The lines naming what live's survey couldn't read: whole folders, then sizes counted in part; then what no list
+    decides in env0's databases."""
     lines = []
     if limits.get("unread"):
-        lines.append("Not compared, as Michel's account can't open their live folder: " + ", ".join(limits["unread"]))
+        lines.append("Not compared, as Michel's account can't open their live folder: " + ", ".join(limits["unread"])
+                     + ". On Simone: sudo ~/aicam/host/install.sh")
     if limits.get("partial"):
         lines.append("Live's sizes count only what Michel's account can read in: " + "; ".join(
             f"{p['group']}: {', '.join(p['names'])}" for p in limits["partial"]))
+    if limits.get("undecided"):
+        lines += ["Named like a secret, and in no list, so the next copy from live stops:",
+                  *said_undecided(limits["undecided"])]
     return lines
 
 

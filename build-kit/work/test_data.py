@@ -39,12 +39,15 @@ live = "LIVE/core"
 [every_app]
 place_key_pattern = "token|password|secret|login|_key$|_url$"
 place_keys = ["hiroleague_url", "core_ai_profiles"]
+place_tables = ["websession"]
+secret_columns = "(^|_)(token|password)(_|$)"
 [[item]]
 path = "db/workspace.db"
 kind = "database"
 live = "copy"
 envs = "copy"
 place_tables = ["extensions", "channel_plugins"]
+copied_columns = { "people.password_hash" = "the same passwords" }
 why = "the family"
 [[item]]
 path = "db/data.db"
@@ -233,6 +236,12 @@ def test_the_cores_own_copy_list_reads_and_says_why_for_every_item():
     assert {"db/workspace.db", "db/data.db", "db/knowledge.db"} == {i.path for i in lst.databases("live")}
     assert all(i.why for i in lst.items)
     assert lst.item("channels").envs == "none" and lst.item("plans").envs == "none"
+    assert lst.every_app.place_tables == ("websession",)
+    with closing(sqlite3.connect(":memory:")) as con:  # what the pattern takes for a secret, and what it doesn't
+        con.executescript("create table t(core_token text, api_key text, token_hash text, tokens_in integer, "
+                          "token_count integer, tokenizer text, setting_key text)")
+        assert data.secret_columns(con, lst.every_app.secret_columns, []) == [
+            "t.core_token", "t.api_key", "t.token_hash"]
 
 
 @pytest.mark.parametrize("bad, says", [
@@ -255,6 +264,10 @@ def test_the_cores_own_copy_list_reads_and_says_why_for_every_item():
      '[[setting]]\nkey = "k"\nwhy = "w"\n[[setting]]\nkey = "k"\nwhy = "again"\n', "listed twice"),
     ('[[item]]\npath = "a"\nkind = "folder"\nlive = "own"\nenvs = "none"\nwhy = "w"\n'
      '[[env]]\nname = "X"\ndrop = true\nwhy = "w"\n[[env]]\nname = "X"\nvalue = "1"\nwhy = "again"\n', "listed twice"),
+    ('[[item]]\npath = "a.db"\nkind = "database"\nlive = "copy"\nenvs = "copy"\nwhy = "w"\n'
+     'copied_columns = { "t.token" = "" }\n', "with why it is copied"),
+    ('[[item]]\npath = "a.db"\nkind = "database"\nlive = "copy"\nenvs = "copy"\nwhy = "w"\nplace_tables = ["t"]\n'
+     'copied_columns = { "t.token" = "w" }\n', "never copied"),
 ])
 def test_a_wrong_copy_list_stops_with_the_file_and_the_reason(bad, says):
     with pytest.raises(copylist.ListError, match=says):
@@ -482,6 +495,43 @@ def test_a_closed_database_nobody_hands_over_stops_the_copy(tmp_path, lists, mon
     assert run.returncode != 0 and "homehiro.db" in run.stderr and "closed to this login" in run.stderr
 
 
+def test_every_apps_own_database_leaves_the_kits_sessions_behind_whatever_its_list_names(tmp_path, lists):
+    """A fix: CodeHiro took the kit's sign-in, its list named only its older table, and live's sessions, each with a
+    person's proof for the core, would have been copied. NetHiro's list here names none."""
+    assert lists["nethiro"].item("nethiro.db").place_tables == ("websession",)
+    db(tmp_path / "live" / "nethiro" / "nethiro.db", "create table websession(id text, core_token text);"
+       "insert into websession values ('s', 'live-proof');")
+    run = run_script(data.scrub_script(str(tmp_path / "copy"), lists))
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout)["nethiro/nethiro.db"]["copy"]["websession"] == 0
+    assert b"live-proof" not in (tmp_path / "copy" / "nethiro" / "nethiro.db").read_bytes()
+
+
+def test_a_column_named_like_a_secret_that_no_list_decides_stops_the_copy_before_it_starts(tmp_path, lists, monkeypatch):
+    live = live_home(tmp_path)  # its people.password_hash is decided: copied, with why
+    db(live / "studyhiro" / "studyhiro.db", "create table shared(id integer, access_token text, tokens_in integer);")
+    script = data.scrub_script(str(tmp_path / "copy"), lists)
+    run = run_script(script)
+    assert json.loads(run.stdout) == {"undecided": {"studyhiro/studyhiro.db": ["shared.access_token"]}}
+    assert not (tmp_path / "copy").exists()
+
+    hw, asked = FakeHw(tmp_path), []
+    hw.step = lambda *a, **_: contextmanager(lambda: (yield))()
+    monkeypatch.setattr(data, "ssh", lambda args, **_: asked.append(args[0]) or run.stdout)
+    with pytest.raises(FakeHw.Stop, match=r"(?s)Nothing was copied.*shared.access_token \(in studyhiro/data.toml\)"):
+        data.fetch(hw, lists)
+    assert asked == ["python3", "rm"]  # nothing brought here
+
+
+def test_env0s_databases_say_what_would_stop_the_next_copy(tmp_path, lists):
+    hw = FakeHw(tmp_path)
+    db(hw.data_dir(0) / "homehiro" / "homehiro.db", "create table websession(core_token text); create table a(token text);")
+    db(hw.data_dir(0) / "core" / "default" / "db" / "workspace.db", "create table people(password_hash text);")
+    s = data.survey(hw, lists, "env0")
+    assert s["undecided"] == {"homehiro/homehiro.db": ["a.token"]}
+    assert data.said_limits({"undecided": s["undecided"]})[1] == "  homehiro/homehiro.db: a.token (in homehiro/data.toml)"
+
+
 @contextmanager
 def only_readable(src):
     """SQLite can't make its own files beside `src`, as in a folder the login may not write to. Windows has no such
@@ -674,7 +724,13 @@ def test_a_live_folder_michels_account_cant_open_is_skipped_named_and_the_rest_c
         def event(**e):
             sent.append(e)
 
+    allowed = []  # what aicam's helper lists, once Simone's sudo lets it
+
     def ssh(args, **_):
+        if args == data.APP_LIST:
+            if allowed:
+                return json.dumps(allowed[0])
+            raise RuntimeError("ssh simone sudo -n -u hiro failed: sudo: a password is required")
         if args[-1] == lists["studyhiro"].live:
             raise RuntimeError(f"ssh simone ls -1A {args[-1]} failed: ls: cannot open directory '{args[-1]}': "
                                "Permission denied")
@@ -686,7 +742,16 @@ def test_a_live_folder_michels_account_cant_open_is_skipped_named_and_the_rest_c
     found = data.report_drift(Hw, lists, ("live",), limits=limits)
     assert found == [{"group": "homehiro", "place": "live", "names": ["new-uploads"]}]
     assert limits["unread"] == ["studyhiro"] and sent[0]["unread"] == ["studyhiro"]
-    assert data.said_limits(limits) == ["Not compared, as Michel's account can't open their live folder: studyhiro"]
+    assert data.said_limits(limits) == ["Not compared, as Michel's account can't open their live folder: studyhiro. "
+                                        "On Simone: sudo ~/aicam/host/install.sh"]
+
+    # The helper lists it: compared and measured as the rest
+    app = Path(lists["studyhiro"].live).parent.name
+    allowed.append({app: {"sizes": {"studyhiro.db": 5, "files": 9, "new-cache": 2}, "partial": ["files"]}})
+    s = data.survey(Hw, lists, "live")
+    assert "unread" not in s and {"group": "studyhiro", "names": ["new-cache"]} in s["unlisted"]
+    assert s["sizes"]["studyhiro"] == {"studyhiro.db": 5, "files": 9}
+    assert s["partial"] == [{"group": "studyhiro", "names": ["files"]}]
 
     # ssh itself refused is no folder closed to Michel: the whole comparison still fails
     monkeypatch.setattr(data, "ssh", lambda args, **_: (_ for _ in ()).throw(
@@ -731,6 +796,10 @@ def test_a_lists_changes_are_said_and_what_widens_what_live_gives_is_marked():
         ("+ setting memo_state: per place", False),
         ("- setting tv_cast: no longer per place", True),
     ]
+    copies = copylist.parse(head + '[[item]]\npath = "a.db"\nkind = "database"\nlive = "copy"\nenvs = "copy"\n'
+                            'place_tables = ["websession"]\ncopied_columns = { "t.token" = "w" }\nwhy = "w"\n',
+                            copylist.CORE)
+    assert ("~ a.db: copies t.token, named like a secret", True) in copylist.changes(old, copies)
     assert all(w for _, w in copylist.changes(None, new) if _.startswith("+ ") and "from live copy" in _)
 
 

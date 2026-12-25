@@ -61,6 +61,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -84,6 +85,7 @@ URL = ship.URL.rsplit("/events", 1)[0] + "/asks/next"  # http://code.hiro.local/
 EVERY_S = 3
 CHANGES_EVERY_S = 60  # how often each environment's changed repos are looked at
 DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists, and the daily usage looked at
+DRIFT = ("unlisted", "undecided")  # what of env0's survey is said as soon as it changes
 SIZES_EVERY_S = 3600  # how often env0's sizes are said when nothing else changed
 REVIVE_EVERY_MIN = 10  # how often the scheduled task starts a helper that stopped
 NAME = "Hiro League work relay"
@@ -270,15 +272,17 @@ def changes(said: dict[int, dict]) -> dict[int, dict]:
     return now
 
 
-def drift(said: list[dict] | None, said_at: float) -> tuple[list[dict], float]:
-    """env0's files no copy list covers; a "copy-lists" event, measured, when that differs from what was said or the
-    last one is an hour old. (what is said now, when it was said)"""
+def drift(said: dict | None, said_at: float) -> tuple[dict, float]:
+    """env0's files no copy list covers, and its databases' columns named like a secret that none decides; a
+    "copy-lists" event, measured, when that differs from what was said or the last one is an hour old. (what is said
+    now, when it was said)"""
     lists = hw.data.load(hw.env_dir(0))
-    now = hw.data.survey(hw, lists, "env0", measure=False)["unlisted"]
+    now = hw.data.survey(hw, lists, "env0", measure=False)
+    now = {k: now.get(k) for k in DRIFT}
     if now != said or time.monotonic() - said_at >= SIZES_EVERY_S:
         measured = hw.data.survey(hw, lists, "env0")
         hw.event(task=None, env=None, step="copy-lists", phase="end", ok=True, place="env0", **measured)
-        return measured["unlisted"], time.monotonic()
+        return {k: measured.get(k) for k in DRIFT}, time.monotonic()
     return now, said_at
 
 
@@ -373,7 +377,8 @@ class Helper:
     def look_drift(self) -> None:
         try:
             self.said_drift, self.said_drift_at = drift(self.said_drift, self.said_drift_at)
-        except (OSError, ValueError) as exc:  # a list hiro-work can't read (ListError is one): said, tried later
+        # A list hiro-work can't read (ListError is one), a database locked for a moment: said, tried later
+        except (OSError, ValueError, sqlite3.Error) as exc:
             log(f"copy lists not compared: {exc}")
 
     def look_usage(self) -> None:
