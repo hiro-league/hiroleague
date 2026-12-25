@@ -3,10 +3,11 @@ none and call no AI unless asked; a live copy is scrubbed before it leaves Simon
 live copy takes its place."""
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
 
@@ -445,17 +446,39 @@ def test_a_live_copy_is_scrubbed_before_it_leaves_simone(tmp_path, lists):
     assert rows(out / "homehiro" / "homehiro.db", "select key from setting") == [("status_home_tz",)]
 
 
+@contextmanager
+def only_readable(src):
+    """SQLite can't make its own files beside `src`, as in a folder the login may not write to. Windows has no such
+    folder for its owner, so a folder stands where the -shm file goes; Linux reads past that one (a fix: the test
+    failed on Simone)."""
+    if os.name == "nt":
+        shm = Path(f"{src}-shm")
+        shm.mkdir()
+        try:
+            yield
+        finally:
+            shm.rmdir()
+    else:
+        src.parent.chmod(0o555)
+        try:
+            yield
+        finally:
+            src.parent.chmod(0o755)
+
+
 def test_a_live_database_nothing_has_open_is_copied_by_a_login_that_can_only_read(tmp_path, lists):
     src = live_home(tmp_path) / "homehiro" / "homehiro.db"
-    Path(f"{src}-shm").mkdir()  # SQLite can't make its own file beside it, as in a folder the login can't write to
     out = tmp_path / "copy"
     script = data.scrub_script(str(out), lists)
-    run = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True)
+    with only_readable(src):
+        run = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout)["homehiro/homehiro.db"]["copy"]["person"] == 3
     # Rows not yet in the file itself: never read as it stands, which would leave them out
     Path(f"{src}-wal").write_bytes(b"rows still to come")
-    assert subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True).returncode != 0
+    with only_readable(src):
+        run = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True)
+    assert run.returncode != 0
 
 
 def test_env0_keeps_its_own_settings_sessions_and_pairings_when_a_live_copy_takes_its_place(tmp_path, lists):
