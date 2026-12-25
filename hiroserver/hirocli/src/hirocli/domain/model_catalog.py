@@ -134,6 +134,9 @@ class Provider(BaseModel):
     default_base_url: str | None = None
     # Phase 3c: editorial defaults per model kind for onboarding (kind -> canonical id).
     recommended_models: dict[str, str] | None = None
+    # A chat model better than Hiro's chat's for one of Hiro's background jobs (job id of ``jobs.JOB_PRESETS`` ->
+    # canonical id): onboarding makes the job's profile on it when this provider is set up.
+    recommended_job_models: dict[str, str] = Field(default_factory=dict)
     # Curated preset voices for this vendor's integrated TTS APIs (same list for all catalog TTS models).
     tts_voices: list[TtsVoicePreset] = Field(default_factory=list)
     # Editorial free-tier / trial notes surfaced in admin provider tables.
@@ -274,6 +277,12 @@ class CatalogDocument(BaseModel):
                     )
         models_by_id = {m.id: m for m in self.models}
         for prov in self.providers:
+            for job, mid in prov.recommended_job_models.items():
+                spec = models_by_id.get(mid)
+                if spec is None or spec.provider_id != prov.id or not spec.supports_kind("chat"):
+                    raise ValueError(
+                        f"provider {prov.id!r} recommended_job_models[{job!r}] = {mid!r} is not a chat model of its own"
+                    )
             if not prov.recommended_models:
                 continue
             for kind, mid in prov.recommended_models.items():

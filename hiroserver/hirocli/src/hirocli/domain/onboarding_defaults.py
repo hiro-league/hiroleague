@@ -5,7 +5,8 @@ image_gen recommendations are ignored — no matching preference slots yet.
 
 Phase 7b step 5: the chat slot is Hiro's chat AI profile (``llm.chat_profile``: a ``hiro-chat``
 profile with the chat preset tuning is made for the model), and with it the background jobs' profiles on the same
-model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``). The speech-to-text
+model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``); a job for which a
+provider that is set up recommends a model of its own runs on that one (``recommended_job_models``). The speech-to-text
 slot is still the model field ``llm.default_stt``.
 
 A key never picks Hiro's voice (``voice.hiro_profile``): spoken replies wait until the person sets
@@ -15,6 +16,7 @@ reply a paid call nobody asked for.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,6 +90,17 @@ def compute_suggested_defaults(
     return out
 
 
+def recommended_job_models(catalog: ModelCatalog, available: AvailableModelsService) -> dict[str, str]:
+    """The model for each background job that has one of its own: the first provider, in the catalog's order, that is
+    set up and recommends one."""
+    picks: dict[str, str] = {}
+    for prov in catalog.list_providers():
+        for job, model in prov.recommended_job_models.items():
+            if job not in picks and available.is_model_available(model):
+                picks[job] = model
+    return picks
+
+
 def _slot_filled(prefs: WorkspacePreferences, kind: str) -> bool:
     if kind == "chat":
         return prefs.llm.chat_profile is not None
@@ -97,9 +110,10 @@ def _slot_filled(prefs: WorkspacePreferences, kind: str) -> bool:
 def apply_suggested_defaults(
     prefs: WorkspacePreferences,
     suggestions: list[DefaultSuggestion],
+    job_models: Mapping[str, str],
 ) -> list[DefaultSuggestion]:
-    """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, stt →
-    ``llm.default_stt``)."""
+    """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, those in
+    ``job_models`` on their own model; stt → ``llm.default_stt``)."""
     applied: list[DefaultSuggestion] = []
     for s in suggestions:
         if s.catalog_kind not in PICKED_KINDS or _slot_filled(prefs, s.catalog_kind):
@@ -108,7 +122,7 @@ def apply_suggested_defaults(
             pid = unique_profile_id(prefs.ai.profiles, "hiro-chat")
             prefs.ai.profiles[pid] = preset_profile("chat", s.model_id)
             prefs.llm.chat_profile = pid
-            set_background_profiles(prefs, s.model_id)
+            set_background_profiles(prefs, s.model_id, job_models=job_models)
         else:
             prefs.llm.default_stt = s.model_id
         applied.append(s)
@@ -132,4 +146,4 @@ def fill_onboarding_defaults(
     )
     if not suggestions:
         return []
-    return apply_suggested_defaults(prefs, suggestions)
+    return apply_suggested_defaults(prefs, suggestions, recommended_job_models(cat, ams))

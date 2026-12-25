@@ -90,7 +90,7 @@ def test_v3_preferences_and_character_convert_to_profiles(tmp_path: Path) -> Non
     # Graph: extraction's own model; small borrows it (old chain) with its own preset.
     assert profiles[prefs.graph.extraction_profile].model == "openai:gpt-6.1-sol"
     small = profiles[prefs.graph.small_profile]
-    assert (small.model, small.max_tokens, small.thinking) == ("openai:gpt-6.1-sol", 2048, "off")
+    assert (small.model, small.max_tokens, small.thinking) == ("openai:gpt-6.1-sol", 16000, "medium")
     # Reading pictures: no IMAGE_VISION_MODEL, so it follows Hiro's chat model (with its own preset tuning).
     assert prefs.llm.vision_profile == "hiro-vision"
     assert profiles["hiro-vision"].model == chat.model and profiles["hiro-vision"].max_tokens == 4096

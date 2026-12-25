@@ -16,7 +16,8 @@ background job uses when its own field is empty (``llm.background_profile``):
   and limits; never mixed with this table's tuning), or ``off`` (Hiro's chat, reading pictures, which needs a model
   that reads pictures, and the default profile itself);
 - ``temperature`` / ``max_tokens`` / ``thinking`` — the preset tuning (the old tuning presets' values),
-  used for a default profile and for Restore default.
+  used for a default profile and for Restore default;
+- ``least_a_day`` — the least daily limit (USD) onboarding gives the job's own profile (``None`` = Hiro's chat's).
 
 An AI profile's limits (``max_cost_day`` / ``max_per_hour``) hold for these jobs as they hold for an app's asks:
 each call is counted under the profile that answered it, and a profile at its limit is passed over for its fallback;
@@ -26,6 +27,7 @@ profile has a daily limit (``defaults.daily_limit_field``).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -64,6 +66,7 @@ class JobPreset:
     temperature: float
     max_tokens: int
     thinking: ThinkingLevel | None
+    least_a_day: float | None = None
 
 
 # The old tuning presets' values, kept per job (balanced_chat, memory_extraction, knowledge_answering,
@@ -78,10 +81,13 @@ JOB_PRESETS: dict[str, JobPreset] = {
     for p in (
         JobPreset("chat", "llm.chat_profile", "hiro-chat", "Hiro's chat", "off", 0.3, 8192, "high"),
         # The default profile: the settings most background jobs share, so chat's higher ones aren't used everywhere
-        # (Michel's call). Reasoning off, as the jobs that answer with structured JSON.
-        JobPreset("background", "llm.background_profile", "hiro-background", "Default profile", "off", 0.0, 4096, "off"),
+        # (Michel's call). It thinks at low, as the reminder agent, memory extraction and the initiation turn do: the
+        # settings live was tuned to (Michel's call).
+        JobPreset("background", "llm.background_profile", "hiro-background", "Default profile", "off", 0.0, 4096, "low"),
+        # It searches before every reply, so a day of talking passes a limit of $1 (Michel's call: $2)
         JobPreset(
-            "memory", "memory.retrieval.profile", "hiro-memory", "Memory retrieval", "background", 0.0, 8192, "low"
+            "memory", "memory.retrieval.profile", "hiro-memory", "Memory retrieval", "background", 0.0, 8192, "low",
+            least_a_day=2.0,
         ),
         # Onboarding's settings, so Restore default puts back what onboarding made (Michel's call): reasoning off
         JobPreset(
@@ -100,38 +106,38 @@ JOB_PRESETS: dict[str, JobPreset] = {
             1024,
             "off",
         ),
+        # The memory graph thinks at medium, in both steps: tested on real chats, it kept the same facts as high with
+        # none false, for less. 16,000 tokens: thinking counts in them, and a group of turns gives a long list of facts.
         JobPreset(
             "graph_extraction", "graph.extraction_profile", "hiro-graph-extraction", "Graph extraction", "background",
-            0.0, 4096, "off",
+            0.0, 16000, "medium",
         ),
         JobPreset(
             "graph_small", "graph.small_profile", "hiro-graph-small", "Graph small steps", "background", 0.0,
-            2048, "off",
+            16000, "medium",
         ),
         # Off when empty: it needs a model that reads pictures, which the default profile's may not.
         JobPreset("vision", "llm.vision_profile", "hiro-vision", "Reading pictures", "off", 0.7, 4096, None),
-        # Reasoning off, as the rewrite: the agent answers with structured JSON (Hiro Row 1 - Mind A).
         JobPreset(
-            "reminders", "reminders.agent_profile", "hiro-reminders", "Reminder agent", "background", 0.0, 4096, "off"
+            "reminders", "reminders.agent_profile", "hiro-reminders", "Reminder agent", "background", 0.0, 4096, "low"
         ),
-        # Reasoning off, as the reminder agent: it answers with structured JSON (Hiro Row 1 - Mind B).
         JobPreset(
             "memory_extraction", "memory.person.profile", "hiro-memory-extraction", "Memory extraction", "background",
-            0.0, 4096, "off",
+            0.0, 4096, "low",
         ),
         # The initiation turn (Hiro Row 1 - Mind B): the character deciding whether to write first, and the message.
-        # Reasoning off, as the other jobs that answer with structured JSON; its temperature is chat's, for the voice;
-        # the default profile's token limit, as onboarding makes it.
+        # Its temperature is chat's, for the voice; the rest is the default profile's.
         JobPreset(
-            "initiation", "initiation.profile", "hiro-initiation", "Initiation turn", "background", 0.3, 4096, "off"
+            "initiation", "initiation.profile", "hiro-initiation", "Initiation turn", "background", 0.3, 4096, "low"
         ),
     )
 }
 
 # The jobs the default profile doesn't fit: onboarding makes each a profile of its own, from Hiro's chat model with
-# its preset's settings (Michel's call): memory search plans several searches (8,192 tokens, thinking low), the
-# initiation turn takes chat's temperature for the character's voice (0.3), knowledge answering writes prose (0.2).
-OWN_PROFILE_JOBS: tuple[str, ...] = ("memory", "initiation", "knowledge")
+# its preset's settings (Michel's call): memory search plans several searches (8,192 tokens), the initiation turn
+# takes chat's temperature for the character's voice (0.3), knowledge answering writes prose (0.2), the memory graph's
+# two steps think more and answer longer.
+OWN_PROFILE_JOBS: tuple[str, ...] = ("memory", "initiation", "knowledge", "graph_extraction", "graph_small")
 
 
 def job_preset(job: str) -> JobPreset:
@@ -203,27 +209,43 @@ def restore_preset_tuning(profile: "AiProfile") -> "AiProfile":
     )
 
 
-def set_background_profiles(prefs: Any, model: str, *, chat_was: str | None = None) -> None:
+def set_background_profiles(prefs: Any, model: str, *, chat_was: str | None = None,
+                            job_models: Mapping[str, str] | None = None) -> None:
     """Onboarding's profiles for the background jobs, made from Hiro's chat ``model``: the default profile
     (``llm.background_profile``) and a profile of its own for each job in ``OWN_PROFILE_JOBS``, each with its
-    preset's settings. Each takes Hiro's chat profile's backups, context window and daily limit: background jobs
-    used to share chat's budget, so none stops sooner than it did (Michel's call). A field that names a profile
-    keeps it; when Hiro's chat moved from ``chat_was``, a job's default profile still on that model moves with it
-    (made from chat's model, never changed since)."""
+    preset's settings. ``job_models`` names another model for a job, where a provider that is set up recommends one
+    (``onboarding_defaults.recommended_job_models``). Each takes Hiro's chat profile's backups, context window and
+    daily limit (its preset's ``least_a_day`` when that is more): background jobs used to share chat's budget, so none
+    stops sooner than it did (Michel's call). A field that names a profile keeps it; when Hiro's chat moved from
+    ``chat_was``, a job's default profile still on the model it was made with moves too."""
+    picks = job_models or {}
     chat = prefs.ai.profiles.get(job_profile_ref(prefs, "chat") or "")
+    moved = chat_was is not None and chat_was != model
     for job in ("background", *OWN_PROFILE_JOBS):
         preset = job_preset(job)
+        job_model = picks.get(job, model)
         kept = prefs.ai.profiles.get(job_profile_ref(prefs, job) or "")
         if kept is not None:
-            if chat_was is not None and kept.preset == job and kept.model == chat_was:
-                kept.model = model
+            if moved and kept.preset == job and kept.model in (chat_was, *_recommended_anywhere(job)):
+                kept.model = job_model
             continue
-        update: dict[str, Any] = {"fallback": chat.fallback, "num_ctx": chat.num_ctx,
-                                  "max_cost_day": chat.max_cost_day} if chat is not None else {}
-        profile = preset_profile(job, model, label=preset.label).model_copy(update=update)
+        update: dict[str, Any] = {}
+        if chat is not None:
+            update = {"fallback": chat.fallback, "num_ctx": chat.num_ctx if job_model == chat.model else None,
+                      "max_cost_day": max(chat.max_cost_day, preset.least_a_day or 0.0)}
+        profile = preset_profile(job, job_model, label=preset.label).model_copy(update=update)
         profile_id = unique_profile_id(prefs.ai.profiles, preset.profile_id)
         prefs.ai.profiles[profile_id] = profile
         _set_field(prefs, preset.path, profile_id)
+
+
+def _recommended_anywhere(job: str) -> list[str]:
+    """Every model a provider of the catalog recommends for ``job``, its provider set up or not: the models a job's
+    default profile may have been made with, beside Hiro's chat's."""
+    from ..model_catalog import get_model_catalog  # lazy, as models_ai: the catalog reads no preferences
+
+    providers = get_model_catalog().list_providers()
+    return [p.recommended_job_models[job] for p in providers if job in p.recommended_job_models]
 
 
 def _set_field(prefs: Any, path: str, value: str | None) -> None:

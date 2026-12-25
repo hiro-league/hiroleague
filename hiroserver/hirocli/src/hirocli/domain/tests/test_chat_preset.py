@@ -16,7 +16,7 @@ def test_a_chat_profile_made_by_default_thinks_at_high_and_a_wakes_keeps_its_own
     # Restore default puts it back on a profile the owner changed
     assert restore_preset_tuning(profile.model_copy(update={"thinking": "low"})).thinking == "high"
     # The initiation turn has a preset of its own, and never chat's
-    assert JOB_PRESETS["initiation"].thinking == "off" and JOB_PRESETS["initiation"].when_empty == "background"
+    assert JOB_PRESETS["initiation"].thinking == "low" and JOB_PRESETS["initiation"].when_empty == "background"
 
 
 def test_high_reaches_claude_as_adaptive_thinking_at_effort_high() -> None:

@@ -37,6 +37,9 @@ providers:
       tts: google:gemini-3.8-flash-tts
       embedding: google:gemini-embedding-001
       decision: google:gemini-decision-2
+    # Hiro's search of his memories before a reply: picked from tests on Hiro's own recall (Michel, Dec 24).
+    recommended_job_models:
+      memory: google:gemini-helium
     # Gemini speech generation — PrebuiltVoiceConfig.voice_name (aistudio.google.com/docs/speech-generation).
     # Same 30 prebuilt voices on the 3.8 TTS models.
     tts_voices:

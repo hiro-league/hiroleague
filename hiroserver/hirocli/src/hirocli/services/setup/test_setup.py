@@ -160,13 +160,14 @@ def test_another_model_than_the_recommended_one_is_picked(ctx: Context, provider
 
 
 def test_picking_hiros_chat_makes_the_background_jobs_profiles_and_they_follow_it(ctx: Context, provider: list) -> None:
-    # The default profile and the three jobs it doesn't fit get profiles of their own, made from chat's model. When
+    # The default profile and the five jobs it doesn't fit get profiles of their own, made from chat's model. When
     # setup moves chat to another model, those still on chat's old one move with it; one the owner changed stays.
     fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY})
     prefs = load_preferences(ctx.path)
     first = prefs.ai.profiles[prefs.llm.chat_profile or ""].model
     made = {"background": prefs.llm.background_profile, "memory": prefs.memory.retrieval.profile,
-            "initiation": prefs.initiation.profile, "knowledge": prefs.knowledge.answering.profile}
+            "initiation": prefs.initiation.profile, "knowledge": prefs.knowledge.answering.profile,
+            "graph_extraction": prefs.graph.extraction_profile, "graph_small": prefs.graph.small_profile}
     assert all(pid and (prefs.ai.profiles[pid].model, prefs.ai.profiles[pid].preset) == (first, job)
                for job, pid in made.items())
     chat = next(f for f in by_id(ctx)["ai"].fields if f.key == "chat_model")
@@ -178,8 +179,9 @@ def test_picking_hiros_chat_makes_the_background_jobs_profiles_and_they_follow_i
 
     prefs = load_preferences(ctx.path)
     models = {job: prefs.ai.profiles[pid or ""].model for job, pid in made.items()}
-    assert models == {"background": other, "memory": other, "initiation": other, "knowledge": owners}
-    assert len(prefs.ai.profiles) == 5  # chat's and the four: none made twice
+    assert models == {"background": other, "memory": other, "initiation": other, "knowledge": owners,
+                      "graph_extraction": other, "graph_small": other}
+    assert len(prefs.ai.profiles) == 7  # chat's and the six: none made twice
 
 
 def test_another_providers_model_is_refused_before_the_key_is_checked(ctx: Context, provider: list) -> None:

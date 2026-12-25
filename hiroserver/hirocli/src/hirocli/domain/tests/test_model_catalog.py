@@ -691,3 +691,25 @@ def test_extra_kinds_must_not_repeat_primary(tmp_path: Path) -> None:
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     with pytest.raises(ValueError, match="extra_kinds must not repeat"):
         ModelCatalog.load_from_path(path)
+
+
+def test_a_jobs_recommended_model_is_a_chat_model_of_its_own_provider(tmp_path: Path) -> None:
+    def load(job_model: str) -> ModelCatalog:
+        provider = {"display_name": "P", "hosting": "cloud", "credential_env_keys": [], "metadata_updated_at": "2026-01-01"}
+        doc = {
+            "catalog_version": "1.0.0",
+            "providers": [{"id": "other", **provider}, {"id": "p", **provider, "recommended_job_models": {"memory": job_model}}],
+            "models": [
+                {"id": "other:x", "provider_id": "other", "display_name": "X", "model_kind": "chat"},
+                {"id": "p:y", "provider_id": "p", "display_name": "Y", "model_kind": "chat"},
+                {"id": "p:voice", "provider_id": "p", "display_name": "V", "model_kind": "tts"},
+            ],
+        }
+        path = tmp_path / "jobs.yaml"
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        return ModelCatalog.load_from_path(path)
+
+    assert load("p:y").list_providers()[1].recommended_job_models == {"memory": "p:y"}
+    for wrong in ("other:x", "p:voice", "p:missing"):
+        with pytest.raises(ValueError, match="not a chat model of its own"):
+            load(wrong)

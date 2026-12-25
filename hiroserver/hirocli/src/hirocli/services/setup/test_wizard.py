@@ -115,6 +115,20 @@ def test_the_picks_are_saved_and_shown_again(ctx: Context) -> None:
     assert core_items.read_items(ctx)[1].done  # the AI item is done
 
 
+def test_with_claude_and_a_google_key_recall_runs_on_geminis_fast_model_and_the_rest_on_claude(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="anthropic", api_key=GOOD),
+                             providers.Added(provider_id="google", api_key=GOOD)])
+    picks = models.suggested(ctx)
+    models.save(ctx, picks.chat, picks.memory, picks.listen)
+    prefs = load_preferences(ctx.path)
+    recall = prefs.ai.profiles[prefs.memory.retrieval.profile or ""]
+    assert (recall.model, recall.thinking, recall.max_cost_day) == ("google:gemini-helium", "low", 2.0)
+    others = (prefs.llm.background_profile, prefs.initiation.profile, prefs.graph.extraction_profile,
+              prefs.graph.small_profile)
+    assert picks.chat.startswith("anthropic:")
+    assert {prefs.ai.profiles[pid or ""].model for pid in others} == {picks.chat}
+
+
 def test_a_model_of_a_provider_not_kept_is_refused(ctx: Context) -> None:
     providers.save(ctx, [], [providers.Added(provider_id="anthropic", api_key=GOOD)])
     with pytest.raises(models.ModelsError, match="isn't one you use"):

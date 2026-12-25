@@ -34,13 +34,11 @@ def test_default_prefs_have_graph_section_off() -> None:
     assert prefs.graph.small_profile is None
 
 
-def test_graph_job_presets_are_deterministic() -> None:
-    # The old graphiti_extraction / graphiti_small presets live on as the jobs' preset tuning.
+def test_the_graphs_two_steps_think_at_medium_with_room_for_a_long_answer() -> None:
     for job in ("graph_extraction", "graph_small"):
-        assert JOB_PRESETS[job].thinking == "off"
-        assert JOB_PRESETS[job].temperature == 0.0
-    # Extraction tier gets the larger budget; unset, both run on the default profile.
-    assert JOB_PRESETS["graph_extraction"].max_tokens > JOB_PRESETS["graph_small"].max_tokens
+        preset = JOB_PRESETS[job]
+        assert (preset.thinking, preset.temperature, preset.max_tokens) == ("medium", 0.0, 16000)
+    # Unset, both run on the default profile.
     assert JOB_PRESETS["graph_small"].when_empty == JOB_PRESETS["graph_extraction"].when_empty == "background"
 
 

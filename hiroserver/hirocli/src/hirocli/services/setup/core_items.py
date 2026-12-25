@@ -28,7 +28,7 @@ long-term memory (the graph, which needs one to search) is left off until one is
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,10 +37,12 @@ from hiro_channel_sdk.offers import (FIELD_AI, FIELD_CHOICE, FIELD_SECRET, SETUP
                                      recommended, refused)
 from hiro_commons.log import Logger
 
+from ...domain.available_models import AvailableModelsService
 from ...domain.channel_config import load_channel_config
 from ...domain.config import load_config
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
+from ...domain.onboarding_defaults import recommended_job_models
 from ...domain.service_keys import KeyNotKept
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
@@ -216,18 +218,18 @@ def _model_name(model_id: str) -> str:
     return spec.display_name if spec is not None else model_id
 
 
-def _pick_chat(prefs: WorkspacePreferences, model: str) -> None:
+def _pick_chat(prefs: WorkspacePreferences, model: str, job_models: Mapping[str, str]) -> None:
     """Hiro's chat profile on `model`: the one it has (keeping its tuning), or a new one with the chat preset's; then
-    the background jobs' profiles made from it (``set_background_profiles``)."""
+    the background jobs' profiles made from it, those in `job_models` on their own model (``set_background_profiles``)."""
     profile = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
     if profile is not None:
         was, profile.model = profile.model, model
-        set_background_profiles(prefs, model, chat_was=was)
+        set_background_profiles(prefs, model, chat_was=was, job_models=job_models)
         return
     profile_id = unique_profile_id(prefs.ai.profiles, "hiro-chat")
     prefs.ai.profiles[profile_id] = preset_profile("chat", model)
     prefs.llm.chat_profile = profile_id
-    set_background_profiles(prefs, model)
+    set_background_profiles(prefs, model, job_models=job_models)
 
 
 def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
@@ -259,10 +261,13 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
     stays off, an optional item; memory itself stays on). None leaves that one as it is. The one save for the AI
     item (``hiro setup``) and the welcome wizard's models screen. Memory's model is picked once: a memory that has one
     keeps it (the caller checks first, ``memory_locked``)."""
+    catalog = get_model_catalog()
+    job_models = recommended_job_models(
+        catalog, AvailableModelsService(catalog, CredentialStore(ctx.path, ctx.workspace_id)))
     # One change through the preferences' one writer (the running core's copy, under its lock): a save made between
     # this read and this write is kept.
     said, listen, memory_on = preferences_runtime_for(ctx.path).change(
-        lambda prefs: _set_models_on(prefs, chat, listen, memory))
+        lambda prefs: _set_models_on(prefs, chat, listen, memory, job_models))
     words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
     words += "."
     if not listen:
@@ -273,10 +278,10 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
 
 
 def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
-                   memory: str | None) -> tuple[list[str], str, bool]:
+                   memory: str | None, job_models: Mapping[str, str]) -> tuple[list[str], str, bool]:
     """``set_models``' change, made on ``prefs``: (what was set, in words; the listening model now, '' = off;
     long-term memory on)."""
-    _pick_chat(prefs, chat)
+    _pick_chat(prefs, chat, job_models)
     said = [f"Hiro chats with {_model_name(chat)}"]
     if listen is not None:
         prefs.llm.default_stt = listen or None
