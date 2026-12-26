@@ -92,7 +92,7 @@
         {:else}
           <span
             class="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wide text-foreground"
-            title="Hiro's own (Settings → General) — used when no profile of the character can."
+            title="Hiro's own (Settings → Hiro) — used when no profile of the character can."
           >
             Hiro
           </span>
@@ -189,7 +189,7 @@
         })}
       {:else}
         <p class="text-sm text-destructive">
-          No chat model resolved. Check the profiles' keys, and Hiro's chat profile in Settings → General.
+          No chat model resolved. Check the profiles' keys, and Hiro's chat profile in Settings → Hiro.
         </p>
       {/if}
     </div>
@@ -242,7 +242,7 @@
           })}
         {:else}
           <p class="text-sm text-destructive">
-            No voice resolved. Pick Hiro's voice in Settings → General, and set the speech provider's key.
+            No voice resolved. Pick Hiro's voice in Settings → Hiro, and set the speech provider's key.
           </p>
         {/if}
       {/if}

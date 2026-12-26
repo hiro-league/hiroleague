@@ -50,7 +50,7 @@ export function reasonWords(reason: NotShown): string {
     case 'off':
       return 'switched off';
     case 'character_off':
-      return "this character's feelings are off";
+      return "the character's feelings are off";
     case 'unsure':
       return name && chance ? `${name}, only ${chance} sure` : 'too unsure';
     case 'lately':

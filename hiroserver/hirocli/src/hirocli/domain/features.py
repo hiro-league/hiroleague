@@ -42,6 +42,17 @@ class FeatureSpec:
 # ---------------------------------------------------------------------------
 _FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec(
+        id="characters",
+        label="Characters",
+        # Several characters beside Hiro: the Characters page, where they are added, changed and removed, and every
+        # place of the admin that picks or names one (Graph runs, Memories, a channel's default character). While
+        # hidden, Hiro is the only character and is edited in Settings, Hiro. Purely a surface gate: the characters'
+        # routes (Settings and the pages that show Hiro's name and photo read them) and the `hiro character` commands
+        # don't depend on it, and nothing stored changes.
+        active=False,
+        note="Several characters beside Hiro: the Characters page and the places that pick one.",
+    ),
+    FeatureSpec(
         id="chat_channels",
         label="Chat channels",
         # Several chats of one person with the same character (one per topic) — the

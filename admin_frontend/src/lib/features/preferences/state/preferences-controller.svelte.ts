@@ -28,7 +28,10 @@ import type { ToastKind } from '$kit/ui/toast.svelte';
 
 type Notify = (kind: ToastKind, message: string) => void;
 
-export function createPreferencesController(notify: Notify) {
+/** Edits the page keeps beside the preferences (the Hiro tab's), so one question covers both. */
+export type EditsBeside = { readonly dirty: boolean; undo: () => void };
+
+export function createPreferencesController(notify: Notify, beside: EditsBeside) {
   // Composed stores: the model catalog (picker options + providers + active-providers + reload) and
   // the local-model download lifecycle. The controller re-exposes them through its public API.
   const catalog = createModelCatalog(notify);
@@ -64,7 +67,7 @@ export function createPreferencesController(notify: Notify) {
   const canSave = $derived(dirty && !busy && !loading && !hasSectionErrors);
 
   const unsaved = createUnsavedGuard(
-    () => dirty,
+    () => dirty || beside.dirty,
     () => true,
     (next) => {
       forceClean = !next;
@@ -176,12 +179,12 @@ export function createPreferencesController(notify: Notify) {
   }
 
   async function resetDraft() {
-    if (!baseline) return;
     if (!(await unsaved.confirmDiscard())) return;
     abandonDraft();
   }
 
   function abandonDraft() {
+    beside.undo();
     if (!baseline) return;
     draft = cloneWorkspacePreferences(baseline);
     forceClean = false;

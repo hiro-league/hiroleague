@@ -113,7 +113,7 @@
     const voice = picked ? voiceProfiles[picked] : undefined;
     if (voice) return voiceProfileLine(voice, namer);
     if (picked) return `No voice profile "${picked}": pick another.`;
-    return "Not set: Hiro doesn't speak its replies (a character's own voice profiles still do).";
+    return "Not set: Hiro doesn't speak its replies.";
   });
 
   const editHref = $derived.by(() => {

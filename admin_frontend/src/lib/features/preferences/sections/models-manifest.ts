@@ -1,7 +1,7 @@
 /**
  * Declarative manifest for the General (models) tab (manifest rollout). Replaces `ModelsSection`'s
- * two cards: Default models (Hiro's chat / default / reading-pictures AI profiles, Hiro's voice profile and the
- * workspace model picks, with inline embedder/reranker downloads) and Modalities (input/output toggle
+ * two cards: Default models (the default and reading-pictures AI profiles; Hiro's chat and voice are on the Hiro tab,
+ * hiro/hiro-manifest.ts) and Modalities (input/output toggle
  * panels). The tab's field order derives from this manifest (`MODELS_FIELD_ORDER`).
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
@@ -32,66 +32,12 @@ export const MODELS_MANIFEST: PrefTabManifest = {
       collapsible: true,
       body: [{ kind: 'custom', component: 'https', paths: [] }]
     },
-    // Hiro Row 1 - Body: what draws Hiro's face (a mockup, kept in this browser until the real build), and how its
-    // feeling is picked: the mind names it while writing, or a decision model picks it from the words (phase 5)
-    {
-      kind: 'card',
-      id: 'face',
-      title: "Hiro's face",
-      bodyId: PREFERENCES_SECTION_BODY_IDS.face,
-      collapsible: true,
-      body: [
-        { kind: 'custom', component: 'faceRenderer', paths: [] },
-        {
-          kind: 'select',
-          path: 'feelings.way',
-          options: { mind: 'Hiro names it while writing', model: 'A decision model picks it from the words' }
-        },
-        // Phase 6: how rare the strip's sign is (code keeps it to one message in this many)
-        { kind: 'number', path: 'feelings.strip_every' },
-        // How rare an action on the face is (laughing): code keeps it to one message in this many
-        { kind: 'number', path: 'feelings.action_every' },
-        // How strong a feeling must be for Hiro's face to follow its WhatsApp message (advanced: tuned on real chats)
-        { kind: 'number', path: 'feelings.whatsapp_face_strength' },
-        // Phase 10, an experiment: the reaction to the person's message and the reply's own feeling, each with its
-        // action, switched on or off here and from the chat page's message options
-        {
-          kind: 'grid',
-          cols: 2,
-          fields: [
-            { kind: 'toggle', path: 'feelings.react_feeling' },
-            { kind: 'toggle', path: 'feelings.react_action' },
-            { kind: 'toggle', path: 'feelings.reply_feeling' },
-            { kind: 'toggle', path: 'feelings.reply_action' }
-          ]
-        },
-        {
-          kind: 'gated',
-          // The reaction always asks the decision model, whichever way picks the reply's feeling
-          disabledWhen: (d) =>
-            d.feelings.way !== 'model' && !d.feelings.react_feeling && !d.feelings.react_action,
-          banner: 'Used when a decision model picks the feeling, and for the reaction.',
-          fields: [
-            {
-              kind: 'grid',
-              cols: 2,
-              fields: [
-                { kind: 'searchProfile', profileKind: 'decision', path: 'feelings.profile' },
-                { kind: 'number', path: 'feelings.time_limit_s' },
-                { kind: 'number', path: 'feelings.min_probability' },
-                { kind: 'number', path: 'feelings.min_probability_extras' }
-              ]
-            }
-          ]
-        }
-      ]
-    },
     {
       kind: 'card',
       id: 'modelsDefault',
       title: 'Default models',
       description:
-        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, and what its background jobs use.",
+        "What Hiro's background jobs use, and what it reads pictures with.",
       bodyId: PREFERENCES_SECTION_BODY_IDS.modelsChat,
       collapsible: true,
       // Each picker is its own titled cell so the 2-column grid packs (no half-empty rows).
@@ -99,15 +45,11 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         {
           kind: 'grid',
           fields: [
-            // Phase 7b step 5: Hiro's chat, reading pictures and Hiro's voice are profiles (Catalog →
-            // Profiles), replacing the default chat / TTS models and the default tuning profile.
-            { kind: 'aiProfile', path: 'llm.chat_profile' },
-            // Beside chat: the profile every background job with none of its own runs on.
+            // The profile every background job with none of its own runs on.
             { kind: 'aiProfile', path: 'llm.background_profile' },
-            { kind: 'aiProfile', path: 'llm.vision_profile' },
+            { kind: 'aiProfile', path: 'llm.vision_profile' }
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.
-            { kind: 'voiceProfile', path: 'voice.hiro_profile' }
           ]
         },
         // Workspace-wide provider HTTP settings: connection keepalive, plus the response timeout and

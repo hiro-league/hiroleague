@@ -6,6 +6,7 @@
  *
  * Pure helpers only (unit-tested); no Svelte, no side effects.
  */
+import { isFeatureActive } from '$lib/shell/features';
 
 export type FieldType = 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'enum';
 
@@ -83,7 +84,8 @@ export function fieldsFromSchema(schema: unknown): FieldSpec[] {
   const fields: FieldSpec[] = [];
   for (const [key, rawSpec] of Object.entries(props)) {
     const spec = asRecord(rawSpec);
-    if (!spec) continue;
+    // A setting of a feature this build hides (the core's feature ledger): its value stays as saved
+    if (!spec || (typeof spec.feature === 'string' && !isFeatureActive(spec.feature))) continue;
     const type = fieldType(spec);
     fields.push({
       key,

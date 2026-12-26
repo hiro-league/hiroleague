@@ -3,7 +3,8 @@
   import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import { who } from '$kit/state/who.svelte';
   import { shownTabWords } from '$lib/shell/page-tabs';
-  import { onMount, setContext, tick } from 'svelte';
+  import { can } from '$kit/state/pages';
+  import { onMount, setContext, tick, untrack } from 'svelte';
   import { ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, Palette, RotateCcw, Save } from '@lucide/svelte';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
@@ -15,6 +16,8 @@
   } from '$kit/ui/collapsible-registry.svelte';
   import type { SubtabDescriptor } from '$kit/ui/subtabs-types';
   import { Button } from '$kit/components/ui/button/index.js';
+  import HiroTab from '$lib/features/preferences/hiro/HiroTab.svelte';
+  import { HiroEditor } from '$lib/features/preferences/hiro/hiro-editor.svelte';
   import PrefManifestTab from '$lib/features/preferences/widgets/manifest/PrefManifestTab.svelte';
   import {
     PREFERENCE_TAB_IDS,
@@ -38,11 +41,30 @@
   import UnsavedPreferencesDialog from '$lib/features/preferences/widgets/UnsavedPreferencesDialog.svelte';
   import { toast } from '$kit/ui/toast.svelte';
 
-  const ctrl = createPreferencesController(toast.show);
+  const tabPrefs = createPreferencesTabPreferences();
+  // Two rights on one page: the Hiro tab is for those who have either (each sees their part), the others for those who
+  // have the settings. A tab this person may not open falls back to the first they may.
+  const tabsShown = $derived(shownTabWords<PreferenceTabId>(who.me, '/preferences'));
+  const active = $derived(tabsShown.some((t) => t.id === tabPrefs.activeTab) ? tabPrefs.activeTab : tabsShown[0].id);
+  $effect(() => {
+    if (active !== tabPrefs.activeTab) untrack(() => void tabPrefs.setActiveTab(active));
+  });
+  const hiroShown = $derived(active === 'hiro');
+  const hasSettings = $derived(can(who.me, 'settings'));
+
+  const hiro = new HiroEditor(() => hiroShown && can(who.me, 'assistant.characters'), toast.show);
+  const ctrl = createPreferencesController(toast.show, hiro);
+  // One Save and Reset for the page: the Hiro tab edits both the character and preferences, so Save saves what changed
+  const dirty = $derived(ctrl.dirty || hiro.dirty);
+  const busy = $derived(hiro.busy || ctrl.busy);
+  const canSave = $derived(dirty && !busy && (!hiro.dirty || hiro.canSave) && (!ctrl.dirty || ctrl.canSave));
+  async function save() {
+    if (hiro.dirty) await hiro.save();
+    if (ctrl.dirty) await ctrl.savePreferences();
+  }
   // Global "show advanced" toggle, shared with every field gate via context (session-persisted).
   const advancedVis = createAdvancedVisibility();
   provideAdvancedVisibility(advancedVis);
-  const tabPrefs = createPreferencesTabPreferences();
   const sectionRegistry = createCollapsibleSectionRegistry();
   setContext(COLLAPSIBLE_SECTION_REGISTRY, sectionRegistry);
   // Settings search — data-driven (schema titles + tab map), so per-tab counts cover every tab while
@@ -69,7 +91,7 @@
 
   // Per-tab result counts appear in the tab strip while a search is active (e.g. "Memory (3)").
   const subtabDescriptors = $derived<readonly SubtabDescriptor<PreferenceTabId>[]>([
-    ...shownTabWords<PreferenceTabId>(who.me, '/preferences').map((tab) => ({
+    ...tabsShown.map((tab) => ({
       id: tab.id,
       label: tab.label,
       htmlId: PREFERENCE_TAB_IDS[tab.id],
@@ -83,12 +105,12 @@
   // The active tab's registry descriptor (every tab is manifest-driven, rendered via PrefManifestTab).
   // Only the active tab mounts, so this resolves to at most one descriptor.
   const activeManifestTab = $derived(
-    PREFERENCE_TAB_REGISTRY.find((tab) => tab.id === tabPrefs.activeTab)
+    PREFERENCE_TAB_REGISTRY.find((tab) => tab.id === active)
   );
 
   async function switchTab(tab: PreferenceTabId) {
-    if (tab === tabPrefs.activeTab) return;
-    if (ctrl.dirty) {
+    if (tab === active) return;
+    if (dirty) {
       if (!(await ctrl.unsaved.confirmDiscard())) return;
       ctrl.abandonDraft();
     }
@@ -101,12 +123,12 @@
   }
 
   onMount(() => {
-    void ctrl.loadAll();
+    if (hasSettings) void ctrl.loadAll();
   });
 
   // Search is clean-only: drop the query the moment edits make the page dirty (the box also disables).
   $effect(() => {
-    if (ctrl.dirty && search.query) search.clear();
+    if (dirty && search.query) search.clear();
   });
 
   // Jump to the active match whenever it changes (typing picks the first match; arrows step through).
@@ -182,39 +204,42 @@
 </script>
 
 
-<section class={ADMIN_PAGE_MAX_W}>
+<!-- One bounded column at every width: the tabs' row and its search box made the page wider than the window -->
+<section class="{ADMIN_PAGE_MAX_W} grid-cols-1">
   <!-- UI kit: the look of HiroLeague and its apps is designed on the UI kit page; linked from Settings, where people look for it. -->
   <PageHeader title="Settings" description="Runtime settings are held in memory and persisted to preferences.json when saved.">
     {#snippet actions()}
-      <Button variant="outline" size="sm" href="/ui-kit?tab=theme"><Palette />Look and theme</Button>
+      {#if hasSettings}
+        <Button variant="outline" size="sm" href="/ui-kit?tab=theme"><Palette />Look and theme</Button>
+      {/if}
     {/snippet}
   </PageHeader>
-  {#if !ctrl.error}
+  {#if !ctrl.error || hiroShown}
     <StickyBar class="-mx-4 border-b bg-background/85 px-4 backdrop-blur md:-mx-6 md:px-6">
       <Subtabs
         ariaLabel={PREFERENCE_TABLIST_LABEL}
         scrollable
         class={PHONE_TABS}
         tabs={subtabDescriptors}
-        active={tabPrefs.activeTab}
+        {active}
         onSelect={(id) => {
           void switchTab(id);
         }}
       >
         {#snippet toolbar()}
           <div class="flex flex-wrap items-center gap-2 pb-1">
-            {#if ctrl.dirty}
-              <Button variant="outline" disabled={ctrl.busy} onclick={() => void ctrl.resetDraft()}>
+            {#if dirty}
+              <Button variant="outline" disabled={busy} onclick={() => void ctrl.resetDraft()}>
                 <RotateCcw size={16} /> Reset
               </Button>
-              <Button disabled={!ctrl.canSave} onclick={() => void ctrl.savePreferences()}>
-                <Save size={16} /> {ctrl.busy ? 'Saving...' : 'Save'}
+              <Button disabled={!canSave} onclick={() => void save()}>
+                <Save size={16} /> {busy ? 'Saving...' : 'Save'}
               </Button>
             {/if}
             {#if ctrl.draft && !ctrl.loading}
               <PrefSearchBox
                 query={search.query}
-                disabled={ctrl.dirty}
+                disabled={dirty}
                 position={search.position}
                 total={search.total}
                 matches={search.matches}
@@ -226,6 +251,8 @@
                 onPick={(index) => search.select(index)}
                 onClear={search.clear}
               />
+            {/if}
+            {#if ctrl.draft && !ctrl.loading}
               <Button
                 variant="ghost"
                 size="icon"
@@ -244,6 +271,8 @@
                   <EyeOff size={17} strokeWidth={2} aria-hidden="true" />
                 {/if}
               </Button>
+            {/if}
+            {#if hiroShown || (ctrl.draft && !ctrl.loading)}
               <Button
                 variant="ghost"
                 size="icon"
@@ -270,7 +299,9 @@
     </StickyBar>
   {/if}
 
-  {#if ctrl.loading}
+  {#if hiroShown}
+    <HiroTab {hiro} {ctrl} />
+  {:else if ctrl.loading}
     <Loading label="Loading preferences…" />
   {:else if ctrl.error}
     <Notice message={ctrl.error} class="p-4 text-sm" />

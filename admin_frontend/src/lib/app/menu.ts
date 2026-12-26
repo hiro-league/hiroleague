@@ -116,7 +116,7 @@ const menuTab = (t: NavTab): MenuTab => ({
   value: t.id,
   title: t.label,
   icon: icon(t.icon),
-  shown: (me) => (!t.feature || can(me, t.feature)) && (!t.ledger || isFeatureOn(t.ledger)),
+  shown: (me) => (!t.feature || [t.feature].flat().some((f) => can(me, f))) && (!t.ledger || isFeatureOn(t.ledger)),
   subs: t.subs?.map(menuTab)
 });
 

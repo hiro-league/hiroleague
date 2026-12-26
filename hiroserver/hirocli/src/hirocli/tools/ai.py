@@ -37,6 +37,7 @@ from hiro_channel_sdk import ExtensionRequestError
 from hiro_commons.log import Logger
 from pydantic import ValidationError
 
+from ..domain.character import default_character_own_profiles
 from ..domain.credential_store import CredentialStore
 from ..domain.discovered_models import (
     DISCOVERABLE_LOCAL_PROVIDERS,
@@ -88,6 +89,9 @@ class AiProfilesListResult:
     uses: dict[str, str | None] = field(default_factory=dict)
     # Phase 7b step 5: Hiro's own jobs (services/ai_ask.job_rows).
     jobs: list[dict[str, Any]] = field(default_factory=list)
+    # The profiles Hiro holds itself ("ai", "voice"): while there are any, they come before the picks for its chat
+    # and its voice (domain/character.default_character_own_profiles)
+    hiro_own: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -203,7 +207,12 @@ class AiProfilesListTool(Tool):
         prefs = _prefs(path)
         store = CredentialStore(path, wid)
         rows = profile_rows(path, prefs, store)
-        return AiProfilesListResult(profiles=rows, uses=dict(prefs.ai.uses), jobs=job_rows(path, prefs, store))
+        return AiProfilesListResult(
+            profiles=rows,
+            uses=dict(prefs.ai.uses),
+            jobs=job_rows(path, prefs, store),
+            hiro_own=default_character_own_profiles(path),
+        )
 
 
 class AiProfileRestoreDefaultTool(Tool):

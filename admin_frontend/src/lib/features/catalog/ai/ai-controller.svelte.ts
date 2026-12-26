@@ -126,6 +126,8 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   let profilesError = $state<string | null>(null);
   /** Phase 7b step 5: Hiro's own jobs, each pointing at one profile (from the profiles list). */
   let jobs = $state<AiJob[]>([]);
+  /** The profiles Hiro holds itself: they come before the picks for its chat and its voice. */
+  let hiroOwn = $state<{ ai: string[]; voice: string[] }>({ ai: [], voice: [] });
   /** One job's profile being changed. */
   const jobAction = new KeyedAction();
 
@@ -242,6 +244,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
       profiles = payload.profiles.map(profileFromRow);
       rawUses = payload.uses ?? {};
       jobs = (payload.jobs ?? []).map(jobFromRow);
+      hiroOwn = payload.hiro_own;
       profilesError = null;
     } catch (err) {
       profilesError = errorMessage(err);
@@ -788,6 +791,9 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     },
     get jobs() {
       return jobs;
+    },
+    get hiroOwn() {
+      return hiroOwn;
     },
     /** Is this job's profile being changed? */
     jobBusy: jobAction.busy,

@@ -18,16 +18,16 @@
   import { Button } from '$kit/components/ui/button/index.js';
   import { cn } from '$kit/utils';
   import StatusDot, { type DotTone } from '$kit/ui/status-dot.svelte';
-  import { can } from '$kit/state/pages';
+  import { pageAllowed } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
   import { APP } from '$lib/app/app';
   import { pageName } from '$kit/components/page-name';
 
   const chatEngine = getChatEngine();
   // Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3);
-  // Settings needs its feature
+  // Settings needs one of its features (its tabs' own rights)
   const showChat = $derived(!!who.me?.owner);
-  const showSettings = $derived(can(who.me, 'settings'));
+  const showSettings = $derived(pageAllowed(who.me, '/preferences'));
   // Permissions phase 8: how many apps wait for the owner's approval (the owner's alone), read every 30 s
   const waiting = new Resource(
     async (signal) =>

@@ -89,4 +89,4 @@ export type KnowledgeTabPreference = 'ingest' | 'browse' | 'ask';
 export type MemoriesTabPreference = 'memories' | 'graph' | 'about' | 'short-term' | 'skills';
 export type GraphPanelSidePreference = 'auto' | 'left' | 'right';
 export type LogsPrimaryTabPreference = 'logs' | 'stories' | 'runs' | 'usage';
-export type PreferencesTabPreference = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
+export type PreferencesTabPreference = 'models' | 'hiro' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';

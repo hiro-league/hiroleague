@@ -72,7 +72,7 @@ from hirocli.domain.control_token import new_token, remove_token
 from hirocli.domain.workspace import service_group_reads
 from hirocli.domain.crypto import load_or_create_master_key
 from hirocli.domain.workspace_layout import drop_old_copies
-from hirocli.domain.character import seed_default_characters
+from hirocli.domain.character import renew_shipped_hiro_photo, seed_default_characters
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.db import db_path, ensure_db, kept_open
 from hirocli.domain.events import DomainEventType, get_domain_event_bus
@@ -532,6 +532,7 @@ async def _main(
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
+    renew_shipped_hiro_photo(workspace_path)
     ensure_data_db(workspace_path)
     # One connection to each stays open until the stop, so no call's close is the last one (db.kept_open)
     databases = ExitStack()

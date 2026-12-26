@@ -157,3 +157,7 @@ export function jobFallbackLine(prefs: PrefsWithProfiles, id: HiroJobId, namer: 
   const line = resolved.profile ? `: ${namer(resolved.profile.model).model}` : '';
   return `Not set: uses the default profile — ${name}${line}.`;
 }
+
+/** Profiles by name, in order; an id with no profile stands as it is. */
+export const profileNames = (ids: readonly string[], known: readonly { id: string; name: string | null }[]): string =>
+  ids.map((id) => known.find((p) => p.id === id)?.name || id).join(', ');

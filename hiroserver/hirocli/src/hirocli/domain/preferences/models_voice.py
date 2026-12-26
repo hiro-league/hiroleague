@@ -108,10 +108,7 @@ class VoicePreferences(BaseModel):
         voice_profile_ref=True,
         default=None,
         title="Hiro's voice",
-        description=(
-            "The voice profile Hiro speaks its voice replies with when the character has no voice "
-            "profile of its own with a key set. Empty = no voice replies."
-        ),
+        description="The voice profile Hiro speaks its voice replies with. Empty = no voice replies.",
     )
     clip_cache_mb: int = pref_field(
         default=200,

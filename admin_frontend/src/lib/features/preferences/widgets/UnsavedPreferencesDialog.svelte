@@ -19,10 +19,10 @@
 >
   <Dialog.Content class="sm:max-w-md">
     <Dialog.Header>
-      <Dialog.Title>Discard unsaved preferences?</Dialog.Title>
+      <Dialog.Title>Discard unsaved changes?</Dialog.Title>
     </Dialog.Header>
     <p class="text-sm text-muted-foreground">
-      You have unsaved workspace preference changes. Discard them and leave, or keep editing.
+      You have unsaved changes. Discard them and leave, or keep editing.
     </p>
     <Dialog.Footer>
       <Button variant="outline" onclick={unsaved.closeUnsavedModalContinueEditing}>

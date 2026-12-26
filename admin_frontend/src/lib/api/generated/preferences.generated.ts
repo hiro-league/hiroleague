@@ -3,7 +3,7 @@
 
 export type Version = number;
 /**
- * The AI profile Hiro chats with. A character's own AI profiles come first.
+ * The AI profile Hiro chats with.
  */
 export type HiroSChat = string | null;
 /**
@@ -597,7 +597,7 @@ export type Style = string;
  */
 export type DailyLimitUSD2 = number;
 /**
- * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
+ * The voice profile Hiro speaks its voice replies with. Empty = no voice replies.
  */
 export type HiroSVoice = string | null;
 /**

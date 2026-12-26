@@ -258,7 +258,8 @@ export interface MemorySource {
 	/** Answers how many were deleted. */
 	deleteMemories(ids: string[]): Promise<number>;
 	clearGroup(groupId: string): Promise<number>;
-	/** Names for the character and channel ids memory rows carry; left out, the ids show. */
+	/** Names for the character and channel ids memory rows carry. The memories table has a Character filter and
+	 *  column only when `characters` names more than one. */
 	characters?(): Promise<NamedItem[]>;
 	channels?(): Promise<NamedItem[]>;
 	/** Live graph updates; answers a function that stops them. Left out, the viewer reloads by hand only. */

@@ -66,6 +66,9 @@ export type AiProfilesPayload = {
   profiles: AiProfileRow[];
   uses: Record<string, string | null>;
   jobs: AiJobRow[];
+  /** The profiles Hiro holds itself, in order: while there are any, they come before the picks for its chat and its
+   *  voice (`domain/character.default_character_own_profiles`). */
+  hiro_own: { ai: string[]; voice: string[] };
 };
 
 /** A model a local server last reported (`domain/discovered_models.DiscoveredModel`). */

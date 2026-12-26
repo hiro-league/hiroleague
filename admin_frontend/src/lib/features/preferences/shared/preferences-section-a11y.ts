@@ -1,5 +1,10 @@
 /** Stable `bodyId` values for collapsible `<Section>` regions in preferences. */
 export const PREFERENCES_SECTION_BODY_IDS = {
+  hiroProfile: 'preferences-section-hiro-profile',
+  hiroModels: 'preferences-section-hiro-models',
+  hiroInstructions: 'preferences-section-hiro-instructions',
+  hiroBackstory: 'preferences-section-hiro-backstory',
+  hiroReachingOut: 'preferences-section-hiro-reaching-out',
   modelsChat: 'preferences-section-models-chat',
   modelsStt: 'preferences-section-models-stt',
   modelsTts: 'preferences-section-models-tts',

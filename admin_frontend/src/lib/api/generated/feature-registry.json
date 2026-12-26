@@ -1,4 +1,10 @@
 {
+  "characters": {
+    "label": "Characters",
+    "active": false,
+    "note": "Several characters beside Hiro: the Characters page and the places that pick one.",
+    "owner_switch": false
+  },
   "chat_channels": {
     "label": "Chat channels",
     "active": false,

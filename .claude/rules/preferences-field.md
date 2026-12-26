@@ -20,7 +20,7 @@ must **persist on Save**. Do the whole round trip, in order:
    (e.g. `*_resolved`) go in `preferences-types.ts`, not the generated file.
 3. **The UI control:** add the field's spec (`{ kind: 'number', path: '<section>.<field>' }`; the kinds are in
    `widgets/manifest/manifest-types.ts`) to the right card of its tab's manifest,
-   `admin_frontend/src/lib/features/preferences/sections/**/*-manifest.ts`. The manifest's test fails for an editable
+   `admin_frontend/src/lib/features/preferences/sections/**/*-manifest.ts` (the Hiro tab's: `hiro/hiro-manifest.ts`). The manifest's test fails for an editable
    field of its tab that is in neither the manifest nor the test's `UNEXPOSED` list. Its tab follows its path's prefix
    (`shared/preferences-tabs.ts`). **If you're unsure which card it belongs in, ask Michel; don't guess.**
 4. **The save:** `editsForSave` diffs the saved copy against the draft using the `/preferences/schema` field metadata

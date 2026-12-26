@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
 
@@ -12,18 +13,22 @@ from hiro_commons.logging_foundation.line import ATTRIBUTES
 
 import pytest
 
+from hirocli.domain import character as character_module
 from hirocli.domain.character import (
     CHARACTER_JSON_NAME,
     DEFAULT_PROMPT_TEXT,
     _PACKAGED_HIRO_DIR,
     character_dir,
     create_character,
+    default_character_own_profiles,
     delete_character,
     get_character_detail,
     load_character_from_disk,
     load_default_character_prompt,
     list_character_dirs,
     normalize_character_id,
+    packaged_default_character_photo_path,
+    renew_shipped_hiro_photo,
     replace_character_photo,
     save_character_to_disk,
     save_default_character_prompt,
@@ -153,3 +158,50 @@ def test_every_change_logs_its_line_with_info_on(tmp_path, caplog, monkeypatch) 
     assert lines["Seeded default character row in workspace.db"]["character_id"] == DEFAULT_CHARACTER_ID
     for message in ("Created character", "Updated character", "Updated character photo", "Deleted character"):
         assert lines[message]["character_id"] == "coach-1"
+
+
+def test_hiros_own_profiles_are_said_in_order_and_a_file_it_cant_read_says_none(tmp_path, caplog) -> None:
+    seed_default_characters(tmp_path)
+    assert default_character_own_profiles(tmp_path) == {"ai": [], "voice": []}
+    update_character(tmp_path, DEFAULT_CHARACTER_ID, ai_profiles=["slow", "fast"], voice_profiles=["warm"])
+    assert default_character_own_profiles(tmp_path) == {"ai": ["slow", "fast"], "voice": ["warm"]}
+
+    (character_dir(tmp_path, DEFAULT_CHARACTER_ID) / CHARACTER_JSON_NAME).write_text("{torn", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert default_character_own_profiles(tmp_path) == {"ai": [], "voice": []}
+    line = next(r for r in caplog.records if "own profiles couldn't be read" in r.getMessage())
+    assert line.levelno == logging.WARNING
+
+
+def test_a_photo_an_earlier_version_shipped_is_renewed_and_a_chosen_one_stays(tmp_path, monkeypatch) -> None:
+    seed_default_characters(tmp_path)
+    stored = character_dir(tmp_path, DEFAULT_CHARACTER_ID) / "photo.png"
+    today = packaged_default_character_photo_path().read_bytes()
+    monkeypatch.setattr(character_module, "_EARLIER_HIRO_PHOTOS", frozenset({hashlib.sha256(b"earlier").hexdigest()}))
+    assert renew_shipped_hiro_photo(tmp_path) is False  # today's own
+
+    stored.write_bytes(b"chosen")
+    assert renew_shipped_hiro_photo(tmp_path) is False
+    assert stored.read_bytes() == b"chosen"
+
+    stored.write_bytes(b"earlier")
+    assert renew_shipped_hiro_photo(tmp_path) is True
+    assert stored.read_bytes() == today
+
+
+def test_a_photo_that_cant_be_renewed_doesnt_stop_the_start(tmp_path, monkeypatch, caplog) -> None:
+    seed_default_characters(tmp_path)
+    stored = character_dir(tmp_path, DEFAULT_CHARACTER_ID) / "photo.png"
+    stored.write_bytes(b"earlier")
+    monkeypatch.setattr(character_module, "_EARLIER_HIRO_PHOTOS", frozenset({hashlib.sha256(b"earlier").hexdigest()}))
+
+    def refuse(*_args) -> str:
+        raise PermissionError("read only")
+
+    monkeypatch.setattr(character_module, "replace_character_photo", refuse)
+    with caplog.at_level(logging.WARNING):
+        assert renew_shipped_hiro_photo(tmp_path) is False
+    assert stored.read_bytes() == b"earlier"
+    line = next(r for r in caplog.records if "photo couldn't be renewed" in r.getMessage())
+    assert line.levelno == logging.WARNING
+    assert getattr(line, ATTRIBUTES, {})["character_id"] == DEFAULT_CHARACTER_ID

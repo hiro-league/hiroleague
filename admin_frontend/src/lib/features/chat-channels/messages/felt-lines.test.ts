@@ -62,7 +62,7 @@ describe('the words under a message', () => {
   // Every reason the core keeps (domain/expression.py, WHY_...)
   it.each([
     [{ why: 'off' }, 'switched off'],
-    [{ why: 'character_off' }, "this character's feelings are off"],
+    [{ why: 'character_off' }, "the character's feelings are off"],
     [{ why: 'unsure', name: 'laughing', chance: 0.15 }, 'laughing, only 15% sure'],
     [{ why: 'lately' }, 'one showed lately'],
     [{ why: 'lately', name: 'haha' }, 'ha ha left out, one showed lately'],

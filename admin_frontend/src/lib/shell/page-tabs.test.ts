@@ -40,6 +40,14 @@ describe('the menu and the page show the same tabs', () => {
     expect(row(me({ logs: 'see' }), '/server')).toBeUndefined();
   });
 
+  it("gives Settings to someone with either right: Hiro's tab for both, the others for the settings", () => {
+    const character = me({ 'assistant.characters': 'see' });
+    expect(icons(character, '/preferences')).toEqual(['hiro']);
+    expect(ids(character, '/preferences')).toEqual(['hiro']);
+    expect(ids(me({ settings: 'see' }), '/preferences')).toEqual(['models', 'hiro', 'agent', 'graph-engine', 'reminders']);
+    expect(row(me({ logs: 'see' }), '/preferences')).toBeUndefined();
+  });
+
   it('keeps every tab on the page when none is open (the page itself is refused)', () => {
     expect(ids(me({}), '/logs')).toEqual(['logs', 'stories', 'runs', 'usage']);
     expect(shownTabs(null, '/logs')).toHaveLength(4);
@@ -62,7 +70,8 @@ describe('the menu and the page show the same tabs', () => {
   it('leaves out the tabs of a feature this build does not have', () => {
     expect(ids(owner, '/server')).toEqual(['workspaces', 'extensions']);
     expect(tabIds('/server')).toEqual(['workspaces', 'extensions']);
-    expect(ids(owner, '/preferences')).toEqual(['models', 'agent', 'graph-engine', 'reminders']);
+    expect(ids(owner, '/preferences')).toEqual(['models', 'hiro', 'agent', 'graph-engine', 'reminders']);
+    expect(row(owner, '/characters')).toBeUndefined();
   });
 });
 

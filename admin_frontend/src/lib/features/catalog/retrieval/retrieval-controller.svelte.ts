@@ -148,7 +148,7 @@ export class RetrievalController {
         note:
           p.feelings.way === 'model'
             ? undefined
-            : "Asked only when a decision model picks the feeling (Settings → General → Hiro's face)."
+            : "Asked only when a decision model picks the feeling (Settings → Hiro → Hiro's face)."
       }
     ];
     const extensions = this.groups.flatMap((g) => [

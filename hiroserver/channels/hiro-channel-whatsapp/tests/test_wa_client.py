@@ -431,3 +431,11 @@ def test_the_library_log_level_reaches_neonize_and_whatsmeow(wa_client) -> None:
     # The admin draws the setting from the schema, with its three choices
     prop = WhatsAppChannelConfig.model_json_schema()["properties"]["whatsmeow_log_level"]
     assert prop["enum"] == ["", "INFO", "DEBUG"] and prop["default"] == ""
+
+
+def test_the_default_character_names_its_feature_and_keeps_its_place() -> None:
+    from hiro_channel_whatsapp.config import WhatsAppChannelConfig
+
+    # The admin's form leaves it out while the core's ledger hides characters; a value saved before stays valid
+    assert WhatsAppChannelConfig.model_json_schema()["properties"]["default_character_id"]["feature"] == "characters"
+    assert WhatsAppChannelConfig(default_character_id="hiro").default_character_id == "hiro"

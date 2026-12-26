@@ -12,6 +12,7 @@ packaged default avatar from the app — not a per-character file under the work
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -58,6 +59,15 @@ def _notify_character_changed(workspace_path: Path, character_id: str) -> None:
 # Packaged defaults live next to the internal package (see characters/hiro/).
 _HIROCLI_ROOT = Path(__file__).resolve().parent.parent
 _PACKAGED_HIRO_DIR = _HIROCLI_ROOT / "characters" / DEFAULT_CHARACTER_ID
+
+# The photos earlier versions shipped for Hiro (sha256): a workspace that still has one gets today's at start
+_EARLIER_HIRO_PHOTOS = frozenset(
+    {
+        "c6361c897abc92f856dfd7567950d872da529d103cbf9e6f57ece56c413d1e07",
+        "af286f5eaabe235733cf0aef11996125b1d4e94bebc1ec759fbd4f2ca6fc5bdb",
+        "6b7fa434f92a8b80aab02d9bf1a12e49ffcae424e4013a1c4f68b67e3d2bbcd0",
+    }
+)
 
 CHARACTER_JSON_NAME = "character.json"
 PROMPT_MD_NAME = "prompt.md"
@@ -297,6 +307,18 @@ def default_character_id(workspace_path: Path) -> str:
         if row and row[0]:
             return str(row[0])
     return DEFAULT_CHARACTER_ID
+
+
+def default_character_own_profiles(workspace_path: Path) -> dict[str, list[str]]:
+    """The AI and voice profiles Hiro holds itself, in order (``ai``, ``voice``): one of them answers or speaks before
+    the profile picked for its chat or its voice. Empty lists: the picks decide."""
+    character_id = default_character_id(workspace_path)
+    try:
+        ch = load_character_from_disk(workspace_path, character_id)
+    except (OSError, ValueError) as exc:
+        logger.warning("⚠️ Hiro's own profiles couldn't be read", character_id=character_id, error=str(exc))
+        return {"ai": [], "voice": []}
+    return {"ai": list(ch.ai_profiles), "voice": list(ch.voice_profiles)}
 
 
 def load_default_character_prompt(workspace_path: Path) -> str:
@@ -662,6 +684,24 @@ def public_character_profile(workspace_path: Path, character_id: str) -> dict[st
 def packaged_default_character_photo_path() -> Path:
     """Packaged ``hiro`` photo used when a character has no uploaded photo."""
     return _PACKAGED_HIRO_DIR / "photo.png"
+
+
+def renew_shipped_hiro_photo(workspace_path: Path) -> bool:
+    """Give Hiro the photo this version ships when the workspace still has one an earlier version shipped; True when it
+    did. A photo someone chose is never one of those, so it stays. Called once, at the core's start."""
+    stored = character_dir(workspace_path, DEFAULT_CHARACTER_ID) / "photo.png"
+    packaged = packaged_default_character_photo_path()
+    try:
+        if not stored.is_file() or not packaged.is_file():
+            return False
+        if hashlib.sha256(stored.read_bytes()).hexdigest() not in _EARLIER_HIRO_PHOTOS:
+            return False
+        replace_character_photo(workspace_path, DEFAULT_CHARACTER_ID, packaged)
+    except OSError as exc:
+        # The old photo still shows; the core starts all the same
+        logger.warning("⚠️ Hiro's photo couldn't be renewed", character_id=DEFAULT_CHARACTER_ID, error=str(exc))
+        return False
+    return True
 
 
 def resolve_character_photo_file_for_http(

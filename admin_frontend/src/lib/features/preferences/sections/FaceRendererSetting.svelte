@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * mockup (Hiro Row 1 - Body, phase 2): Settings → General → Hiro's face: what draws the face. WebGPU falls back to
+   * mockup (Hiro Row 1 - Body, phase 2): Settings → Hiro → Hiro's face: what draws the face. WebGPU falls back to
    * WebGL on a device without it. It applies at once and is kept in this browser; the real build keeps it in the
    * workspace's settings, saved with the page's Save.
    */

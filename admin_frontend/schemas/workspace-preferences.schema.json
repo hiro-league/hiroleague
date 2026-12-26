@@ -1298,7 +1298,7 @@
             }
           ],
           "default": null,
-          "description": "The AI profile Hiro chats with. A character's own AI profiles come first.",
+          "description": "The AI profile Hiro chats with.",
           "title": "Hiro's chat"
         },
         "background_profile": {
@@ -2278,7 +2278,7 @@
             }
           ],
           "default": null,
-          "description": "The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.",
+          "description": "The voice profile Hiro speaks its voice replies with. Empty = no voice replies.",
           "title": "Hiro's voice",
           "voice_profile_ref": true
         },

@@ -2,6 +2,7 @@
   import { onAddress } from '$lib/preferences/create-tab-preferences.svelte';
   import { onMount } from 'svelte';
   import { who } from '$kit/state/who.svelte';
+  import { isFeatureActive } from '$lib/shell/features';
   import { shownTabs } from '$lib/shell/page-tabs';
   import PageHeader from '$kit/ui/page-header.svelte';
   import PageTabs from '$kit/ui/page-tabs.svelte';
@@ -75,8 +76,8 @@
           options={(knows.people.data?.people ?? []).map((p) => ({ id: p.person_id, label: p.name }))}
           onchange={(v) => (knows.picked = v)}
         />
-        <!-- A person's memories are kept per character: a choice only when the house has more than one -->
-        {#if (knows.characters.data?.length ?? 0) > 1}
+        <!-- A person's memories are kept per character: a choice only when the house has more than one, and may -->
+        {#if isFeatureActive('characters') && (knows.characters.data?.length ?? 0) > 1}
           <OptionChips
             label="Character"
             value={knows.character}

@@ -51,7 +51,7 @@ class LLMPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Hiro's chat",
-        description="The AI profile Hiro chats with. A character's own AI profiles come first.",
+        description="The AI profile Hiro chats with.",
     )
     # The default profile, whole (``jobs.JOB_PRESETS`` "background"): no job borrows chat's profile, whose settings
     # are higher than most background jobs need.

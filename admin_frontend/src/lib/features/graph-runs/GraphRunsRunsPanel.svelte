@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChatChannelRow } from '$lib/api/chat-channels';
   import type { CharacterRow } from '$lib/api/characters';
+  import { isFeatureActive } from '$lib/shell/features';
   import type { GraphLedgerRow } from '$lib/api/graph-runs';
   import FilterBar from '$kit/ui/filter-bar.svelte';
   import SearchInput from '$kit/ui/search-input.svelte';
@@ -79,6 +80,7 @@
     { value: 'ingest', label: 'Graph ingest' }
   ];
 
+  const severalCharacters = isFeatureActive('characters');
   const characterOptions = $derived(
     charactersForFilterDropdown.map((c) => ({ value: c.id, label: c.name || c.id }))
   );
@@ -108,13 +110,15 @@
         class="min-w-[10rem]"
         options={runKindOptions}
       />
-      <FilterSelect
-        label="Character"
-        bind:value={filterCharacterId}
-        placeholder="All characters"
-        class="min-w-[10rem]"
-        options={characterOptions}
-      />
+      {#if severalCharacters}
+        <FilterSelect
+          label="Character"
+          bind:value={filterCharacterId}
+          placeholder="All characters"
+          class="min-w-[10rem]"
+          options={characterOptions}
+        />
+      {/if}
       <FilterSelect
         label="Channel"
         bind:value={filterChannelId}
@@ -147,7 +151,7 @@
     <thead>
       <tr>
         <th>Time</th>
-        <th>Character</th>
+        {#if severalCharacters}<th>Character</th>{/if}
         <th>Channel</th>
         <th>Kind</th>
         <th>Run</th>
@@ -173,7 +177,7 @@
             <span>{listTs.date}</span>
             <span>{listTs.time}</span>
           </td>
-          <AvatarNameCell photo={listCh.photo} name={listCh.name} />
+          {#if severalCharacters}<AvatarNameCell photo={listCh.photo} name={listCh.name} />{/if}
           <td class={graphRunsNameCellClass}>{listRowChannelName(row, channelById)}</td>
           <td class="font-mono" title={row.run_id}>{graphRunKindLabel(row.run_id)}</td>
           <td class="align-middle">

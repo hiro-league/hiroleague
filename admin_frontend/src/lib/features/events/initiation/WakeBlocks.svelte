@@ -12,6 +12,7 @@
   import { Button } from '$kit/components/ui/button/index.js';
   import { agoShort, dateTime } from '$kit/format/time';
   import DetailFieldGrid from '$lib/components/page/DetailFieldGrid.svelte';
+  import { isFeatureActive } from '$lib/shell/features';
   import { cn } from '$lib/utils';
   import OwnerNoteBox from './OwnerNoteBox.svelte';
   import { GROUP_BODY, GROUP_HEAD } from '../panel-class';
@@ -73,7 +74,7 @@
         { label: 'Person', value: w.person }
       ],
       [
-        { label: 'Character', value: w.character || 'Hiro' },
+        ...(isFeatureActive('characters') ? [{ label: 'Character', value: w.character || 'Hiro' }] : []),
         { label: 'Frequency', value: w.frequency }
       ]
     ]}
