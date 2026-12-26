@@ -2,6 +2,40 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.56 · build 58 - Sat, Dec 26, 2026, 5:12 AM
+
+### Core
+
+#### Added
+
+- Settings has a Hiro tab, where its photo, name, description, instructions, backstory, chat and voice profiles and face are edited together.
+- Transcription profiles in AI Models & Profiles hold the model that turns voice messages into text, the languages to expect and a daily limit. Pick one in Settings › General › Your voice transcription; the model, languages and limit you already use become the first profile.
+
+#### Changed
+
+- Settings has two new tabs, taken out of Agent. Features holds initiation, reminders and the limits on messages Hiro starts; Skills and tools holds what Hiro can use.
+- Reading skills and looking things up are built in to Hiro and can no longer be switched off.
+- Hiro has a new photo. A photo you picked yourself stays.
+
+#### Removed
+
+- The Characters page, and the places that ask which character to use, are hidden for now. Edit Hiro in Settings › Hiro.
+
+#### Fixed
+
+- Hiro no longer comes back to a reminder a day late when a message about it goes out while Hiro is planning its next look.
+- Opening a searchable list, or picking from it, no longer moves the page.
+
+### UI kit
+
+#### Changed
+
+- The memories table shows its Character filter and column only when the source's `characters` names more than one.
+
+#### Fixed
+
+- Opening `PickSelect`, or picking in it, no longer scrolls the page.
+
 ## Hiro League 0.3.55 · build 57 - Fri, Dec 25, 2026, 9:13 PM
 
 ### Core
