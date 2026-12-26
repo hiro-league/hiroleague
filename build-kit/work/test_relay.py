@@ -171,63 +171,79 @@ def test_the_usage_asks_collect_in_the_background_and_open_claude_on_the_analysi
 
 @pytest.fixture
 def record(tmp_path, monkeypatch):
-    """The helper's record and log in the test's folder; returns a writer of the record."""
+    """The helper's record, lock and log in the test's folder."""
     monkeypatch.setattr(relay, "PID", tmp_path / "relay.pid")
+    monkeypatch.setattr(relay, "LOCK", tmp_path / "relay.lock")
     monkeypatch.setattr(relay, "LOG", tmp_path / "relay.log")
-
-    def write(pid: int) -> float:
-        relay.PID.write_text(str(pid), encoding="utf-8")
-        return relay.PID.stat().st_mtime
-    return write
 
 
 def said() -> str:
     return relay.LOG.read_text(encoding="utf-8") if relay.LOG.exists() else ""
 
 
-def test_no_record_means_no_other_helper(record):
-    assert relay.other_helper() is None and said() == ""
+class Rounds(Exception):
+    """Ends the helper's endless rounds in a test."""
 
 
-def test_a_record_of_a_process_that_ended_is_said_and_passed(record, monkeypatch):
-    import deploy
-    record(4242)
-    monkeypatch.setattr(deploy, "alive", lambda pid: False)
-    assert relay.other_helper() is None
-    assert "process 4242) no longer runs" in said()
+def one_round(monkeypatch) -> None:
+    def ended(self) -> None:
+        raise Rounds
+    monkeypatch.setattr(relay.Helper, "once", ended)
 
 
-def test_a_number_another_program_took_after_a_reboot_isnt_a_helper(record, monkeypatch):
-    import deploy
-    written = record(4242)
-    monkeypatch.setattr(deploy, "alive", lambda pid: True)
-    monkeypatch.setattr(relay, "started_at", lambda pid: written + 60)  # started after the record: not the helper
-    assert relay.other_helper() is None
-    assert "started after the record" in said()
+@pytest.mark.parametrize("revive, line", [(False, "not started: another helper runs"), (True, "")])
+def test_a_helper_that_runs_keeps_a_second_from_starting(record, monkeypatch, revive, line):
+    one_round(monkeypatch)
+    with relay.ship.only_one(relay.LOCK) as mine:
+        assert mine and relay.serve(revive=revive) == 0
+    assert (line in said()) if line else said() == ""  # the scheduled task's start says nothing
+    assert not relay.PID.exists()
 
 
-def test_a_helper_that_runs_keeps_a_second_from_starting_and_says_so(record, monkeypatch):
-    import deploy
-    written = record(4242)
-    monkeypatch.setattr(deploy, "alive", lambda pid: True)
-    monkeypatch.setattr(relay, "started_at", lambda pid: written - 5)
-    assert relay.other_helper() == 4242
-    assert "not started: another helper runs (process 4242)" in said()
+def test_a_helper_that_ended_leaves_the_place_free_whatever_its_record_says(record, monkeypatch):
+    relay.PID.write_text(str(relay.os.getpid()), encoding="utf-8")  # a number that is alive, another program's
+    one_round(monkeypatch)
+    for _ in range(2):  # the lock is let go of each time
+        with pytest.raises(Rounds):
+            relay.serve(revive=True)
+    assert said().count("by the scheduled task") == 2
 
 
-@pytest.mark.skipif(relay.os.name != "nt", reason="GetProcessTimes is Windows'")
-def test_started_at_reads_this_process_start():
-    began = relay.started_at(relay.os.getpid())
-    assert began is not None and relay.time.time() - 86400 < began <= relay.time.time()
+def test_a_helper_starts_where_windows_wont_load_ctypes(record, monkeypatch):
+    monkeypatch.setitem(relay.sys.modules, "ctypes", None)  # importing it raises ImportError
+    one_round(monkeypatch)
+    with pytest.raises(Rounds):
+        relay.serve(revive=True)
+    assert "started (process" in said()
 
 
-def test_the_scheduled_tasks_start_says_nothing_when_a_helper_runs(record, monkeypatch):
-    import deploy
-    written = record(4242)
-    monkeypatch.setattr(deploy, "alive", lambda pid: True)
-    monkeypatch.setattr(relay, "started_at", lambda pid: written - 5)
-    assert relay.serve(revive=True) == 0
-    assert said() == ""
+def test_the_skills_go_when_one_changed_and_every_hour_and_wait_while_codehiro_is_away(record, tmp_path, monkeypatch):
+    found, sent, away, clock = [{"id": "a"}], [], [True], [10_000.0]
+
+    def send(skills, key) -> None:
+        if away[0]:
+            raise relay.urllib.error.URLError("no answer")
+        sent.append((list(skills), key))
+
+    (tmp_path / "work.key").write_text("k\n", encoding="utf-8")
+    monkeypatch.setattr(relay.ship, "KEY_FILE", tmp_path / "work.key")
+    monkeypatch.setattr(relay.skills, "read", lambda problem: list(found))
+    monkeypatch.setattr(relay.skills, "send", send)
+    monkeypatch.setattr(relay.time, "monotonic", lambda: clock[0])
+    helper = relay.Helper()
+    helper.look_skills()
+    helper.look_skills()
+    assert not sent and said().count("skills not sent") == 1  # said once, tried again
+    away[0] = False
+    helper.look_skills()
+    helper.look_skills()
+    assert sent == [([{"id": "a"}], "k")]
+    found.append({"id": "b"})
+    helper.look_skills()
+    assert len(sent) == 2 and "CodeHiro has the PC's 2 skills" in said()
+    clock[0] += relay.SKILLS_EVERY_S
+    helper.look_skills()
+    assert len(sent) == 3
 
 
 def test_an_error_nobody_expected_is_logged_once_with_its_traceback_and_the_helper_goes_on(record, monkeypatch):
@@ -243,6 +259,7 @@ def test_an_error_nobody_expected_is_logged_once_with_its_traceback_and_the_help
     monkeypatch.setattr(helper, "look_changes", lambda: None)
     monkeypatch.setattr(helper, "look_drift", lambda: None)
     monkeypatch.setattr(helper, "look_usage", lambda: None)
+    monkeypatch.setattr(helper, "look_skills", lambda: None)
     for _ in range(3):
         helper.once()  # never raises
     log = said()

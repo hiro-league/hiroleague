@@ -69,16 +69,16 @@ find it, in bold, by the name its menu gives it:
 ```markdown
 ### Added
 
-- **Work › Releases:** Every release of each piece, with its notes and the work it came from.
+- **Pipeline › Releases:** Every release of each piece, with its notes and the work it came from.
 
 ### Fixed
 
 - **Reviews:** A review's comments stay on their line after the file changes.
 ```
 
-For CodeHiro the places are its menu's: Dashboard, a project's reviews (**Reviews**), **Work › Plans**, **Work ›
-Tasks**, **Work › Deployments**, **Work › Releases** and Work's other tabs, **Workflow Docs**, **Settings › Review AI**
-and Settings' other tabs. A change felt everywhere names none (`- Pages load faster on a slow connection.`).
+For CodeHiro the places are its menu's: **Dashboard**, **Projects dashboard**, **Claude usage**, a project's reviews (**Reviews**),
+**Pipeline › Plans**, **Tasks**, **Deployments**, **Releases** and Pipeline's other rows, **AI governance › Skills** and its other
+pages, **Documents**, **Maintenance › Speed**, **Sweep**, **Settings › Review AI** and Settings' other tabs. A change felt everywhere names none (`- Pages load faster on a slow connection.`).
 
 The deploy adds the rest: the release's heading with its version, build and date, and an app's
 `Needs Hiro League 0.3.12 or newer.` line.

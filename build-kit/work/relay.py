@@ -23,9 +23,10 @@ card. Work › Hiro-Audit's Run audit and the Claude usage page's two buttons ar
 the first an interactive Claude session that audits what changed since the last run and records its report (audit.py);
 Michel answers it there. The usage is also collected once a day by itself (usage.due), and the analysis is a Claude
 session that reads the page's numbers and records what it writes (usage.py --show, --analysis). Only these pass, with an
-environment 0 to 9 and the server names hiro-work knows; anything else is refused and logged. One helper at a time
-(C:\hiro\run\relay.pid; a number another program took after a reboot doesn't count, other_helper). Its log is
-C:\hiro\logs\relay.log, which says why a helper didn't start, and why it stopped. Standard library only.
+environment 0 to 9 and the server names hiro-work knows; anything else is refused and logged. One helper at a time:
+it holds C:\hiro\run\relay.lock, a lock Windows lets go of when the process ends, however it ends (relay.pid beside it
+names the process, for --uninstall). Its log is C:\hiro\logs\relay.log, which says why a helper didn't start, and why it
+stopped. Standard library only.
 
 It runs with no console (pythonw), so nothing it doesn't log is ever seen: each part of a round runs guarded
 (Helper.part), and an error nobody expected is logged with its traceback, once until that part works again, while the
@@ -44,6 +45,9 @@ only (data.secret_states: Work › Data's Secrets).
 Every 10 minutes it looks at env0's data folders for what no copy list covers (data.survey): a "copy-lists" event,
 with each listed item's size, when that differs from the last one said and at least every hour, shown in Work › Sweep
 and Work › Data. The lists are read again each time, so a merge's new lists count at once.
+
+Every minute it looks at the skills made for Claude on the PC and hands CodeHiro all of them when one changed, and at
+least every hour (skills.py): the Skills page.
 
     pythonw relay.py              run (what the Startup shortcut starts)
     pythonw relay.py --revive     run unless a helper runs, saying nothing then (what the scheduled task starts)
@@ -75,18 +79,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hiro_work as hw  # noqa: E402
 import ship  # noqa: E402
+import skills  # noqa: E402
 import usage  # noqa: E402
 
 LAUNCHER = Path(r"C:\hiro\bin\hiro-work.cmd")
 AUDIT_DIR = hw.ROOT / "env0" / "hiro-docs"  # where the audit's Claude session starts (the audit doc lives there)
 LOG = hw.LOGS / "relay.log"
 PID = hw.RUN / "relay.pid"
+LOCK = hw.RUN / "relay.lock"
 URL = ship.URL.rsplit("/events", 1)[0] + "/asks/next"  # http://code.hiro.local/api/work/asks/next
 EVERY_S = 3
 CHANGES_EVERY_S = 60  # how often each environment's changed repos are looked at
 DRIFT_EVERY_S = 600  # how often env0's data folders are compared with the copy lists, and the daily usage looked at
 DRIFT = ("unlisted", "undecided")  # what of env0's survey is said as soon as it changes
 SIZES_EVERY_S = 3600  # how often env0's sizes are said when nothing else changed
+SKILLS_EVERY_S = 3600  # how often the skills are handed over when none changed
 REVIVE_EVERY_MIN = 10  # how often the scheduled task starts a helper that stopped
 NAME = "Hiro League work relay"
 SHORTCUT = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / (
@@ -286,53 +293,6 @@ def drift(said: dict | None, said_at: float) -> tuple[dict, float]:
     return now, said_at
 
 
-def started_at(pid: int) -> float | None:
-    """When a process started, in seconds since the epoch (Windows' GetProcessTimes); None when that can't be read."""
-    if os.name != "nt":
-        return None  # the relay runs on the PC; elsewhere only alive() is asked
-    import ctypes
-
-    k32 = ctypes.windll.kernel32
-    handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        return None
-    try:
-        created, ended, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
-        if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in (created, ended, kernel, user))):
-            return None
-        return (created.value - 116444736000000000) / 1e7  # a FILETIME: 100 ns steps since 1601
-    finally:
-        k32.CloseHandle(handle)
-
-
-def other_helper(quiet: bool = False) -> int | None:
-    """The process of another helper that runs now, else None. Each outcome but "no record" is said in the log.
-
-    The record (relay.pid) outlives a reboot, and Windows gives its number to another process soon after: a number
-    that is alive is the helper's only when that process started before the record was written, so a helper started
-    at logon never takes that stranger for a helper and stops. *quiet* (the scheduled task's start, every few minutes)
-    leaves out "another helper runs", its usual outcome."""
-    import deploy  # the lock's process check (alive), shared with the deploy
-
-    try:
-        text, written = PID.read_text(encoding="utf-8").strip(), PID.stat().st_mtime
-    except FileNotFoundError:
-        return None
-    if not text.isdigit() or int(text) == os.getpid():
-        return None
-    pid = int(text)
-    if not deploy.alive(pid):
-        log(f"the last helper (process {pid}) no longer runs")
-        return None
-    began = started_at(pid)
-    if began is not None and began > written + 1:  # a second's slack: the times come from two clocks' roundings
-        log(f"process {pid} of the last helper's record runs, but started after the record: another program's")
-        return None
-    if not quiet:
-        log(f"not started: another helper runs (process {pid})")
-    return pid
-
-
 class Helper:
     """The helper's rounds, and what it keeps between them: what it said last, when it last looked, which parts fail."""
 
@@ -341,6 +301,9 @@ class Helper:
         self.said: dict[int, dict] = {}
         self.said_drift: list[dict] | None = None
         self.looked = self.drifted = self.said_drift_at = 0.0
+        self.sent_skills: list[dict] | None = None  # the skills CodeHiro last took
+        self.sent_skills_at = 0.0
+        self.skills_problem = ""  # why they can't be read or sent now, said once
         self.failing: dict[str, str] = {}  # a part that fails now -> its error, said once until it works again
 
     def part(self, what: str, fn: Callable[[], None]) -> None:
@@ -362,6 +325,7 @@ class Helper:
         if time.monotonic() - self.looked >= CHANGES_EVERY_S:
             self.looked = time.monotonic()
             self.part("changed repos", self.look_changes)
+            self.part("the skills", self.look_skills)
         if time.monotonic() - self.drifted >= DRIFT_EVERY_S:
             self.drifted = time.monotonic()
             self.part("copy lists", self.look_drift)
@@ -380,6 +344,22 @@ class Helper:
         # A list hiro-work can't read (ListError is one), a database locked for a moment: said, tried later
         except (OSError, ValueError, sqlite3.Error) as exc:
             log(f"copy lists not compared: {exc}")
+
+    def look_skills(self) -> None:
+        problems: list[str] = []
+        found = skills.read(problem=problems.append)
+        if found != self.sent_skills or time.monotonic() - self.sent_skills_at >= SKILLS_EVERY_S:
+            try:
+                skills.send(found, ship.KEY_FILE.read_text(encoding="utf-8").strip())
+                if found != self.sent_skills:
+                    log(f"CodeHiro has the PC's {len(found)} skills")
+                self.sent_skills, self.sent_skills_at = found, time.monotonic()
+            except OSError as exc:  # CodeHiro away, or one too old to take them: tried again next minute
+                problems.append(f"skills not sent: {exc}")
+        now = "; ".join(problems)
+        if now and now != self.skills_problem:
+            log(now)
+        self.skills_problem = now
 
     def look_usage(self) -> None:
         if usage.due():
@@ -403,15 +383,20 @@ class Helper:
 
 
 def serve(revive: bool = False) -> int:
-    PID.parent.mkdir(parents=True, exist_ok=True)
-    if other_helper(quiet=revive) is not None:
-        return 0  # one helper at a time
-    PID.write_text(str(os.getpid()), encoding="utf-8")
-    log(f"started (process {os.getpid()}){' by the scheduled task' if revive else ''}, asking {URL}")
-    helper = Helper()
-    while True:
-        helper.once()
-        time.sleep(EVERY_S)
+    """The helper's rounds, unless another helper holds the lock. The lock is the sender's own kind (ship.only_one) and
+    not a look at the process relay.pid names: that needs ctypes, which Windows refused to load for what the scheduled
+    task starts after a sign-in session that crashed (Dec 25, 2026), so no helper could start again."""
+    with ship.only_one(LOCK) as mine:
+        if not mine:
+            if not revive:  # the scheduled task's start, every few minutes: its usual outcome, not said
+                log("not started: another helper runs")
+            return 0
+        PID.write_text(str(os.getpid()), encoding="utf-8")
+        log(f"started (process {os.getpid()}){' by the scheduled task' if revive else ''}, asking {URL}")
+        helper = Helper()
+        while True:
+            helper.once()
+            time.sleep(EVERY_S)
 
 
 def run_logged(revive: bool = False) -> int:
@@ -449,9 +434,10 @@ def install() -> None:
 def uninstall() -> None:
     SHORTCUT.unlink(missing_ok=True)
     subprocess.run(["schtasks", "/Delete", "/F", "/TN", NAME], capture_output=True, check=False)  # none there: nothing to remove
-    if PID.exists() and PID.read_text(encoding="utf-8").strip().isdigit():
-        subprocess.run(["taskkill", "/PID", PID.read_text(encoding="utf-8").strip(), "/F"], capture_output=True)
-        PID.unlink(missing_ok=True)
+    with ship.only_one(LOCK) as none_runs:  # with none, relay.pid's number may be another program's by now
+        if not none_runs and PID.exists() and PID.read_text(encoding="utf-8").strip().isdigit():
+            subprocess.run(["taskkill", "/PID", PID.read_text(encoding="utf-8").strip(), "/F"], capture_output=True)
+    PID.unlink(missing_ok=True)
     print(f"'{NAME}' removed and stopped.")
 
 
