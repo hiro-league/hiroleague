@@ -64,6 +64,7 @@ from .models_knowledge import (
 )
 from .models_decision import DecisionPreferences, DecisionProfile
 from .models_feelings import FeelingsPreferences
+from .models_listen import ListenPreferences, ListenProfile
 from .models_llm import LLMPreferences
 from .models_search import (
     LOCAL_EMBEDDER_PREFIX,
@@ -109,6 +110,9 @@ __all__ = [
     "DecisionProfile",
     "FeelingsPreferences",
     "SEARCH_PROFILE_ID",
+    # Transcription profiles
+    "ListenPreferences",
+    "ListenProfile",
     # LLM
     "LLMPreferences",
     # Media
@@ -182,10 +186,10 @@ __all__ = [
 class WorkspacePreferences(BaseModel):
     """Root preferences object persisted as preferences.json."""
 
-    # 8 = the default profile for background jobs; 7 = every profile has a daily limit; 6 = voices on Gemini; 5 =
+    # 9 = transcription profiles; 8 = the default profile for background jobs; 7 = every profile has a daily limit; 6 = voices on Gemini; 5 =
     # embedding and reranker profiles; 4 = AI profiles for Hiro's jobs. Older files are converted once on load
-    # (``convert_v4`` … ``convert_v8``, ``io.load_preferences``).
-    version: int = pref_field(read_only=True, default=8)
+    # (``convert_v4`` … ``convert_v9``, ``io.load_preferences``).
+    version: int = pref_field(read_only=True, default=9)
     llm: LLMPreferences = Field(default_factory=LLMPreferences)
     media: MediaPreferences = Field(default_factory=MediaPreferences)
     memory: MemoryPreferences = Field(default_factory=MemoryPreferences)
@@ -218,7 +222,7 @@ class WorkspacePreferences(BaseModel):
         default_factory=AiPreferences,
     )
     # Phase 7b: voice profiles, which profile each extension speech use speaks with (the Catalog's
-    # Profiles tab edits both), and the spoken-clip cache size (Preferences → General → Spoken clips).
+    # Profiles tab edits both), and the spoken-clip cache size (Preferences → General → Logs).
     voice: VoicePreferences = Field(default_factory=VoicePreferences)
     # Embedding and reranker profiles, and which profile each extension's searching use asks with (the
     # Catalog's Profiles tab edits them). Hiro's own four searching uses are fields in graph and knowledge.
@@ -227,6 +231,8 @@ class WorkspacePreferences(BaseModel):
     # Decision profiles (the Catalog's Profiles tab edits them), and how Hiro's feeling is picked (Hiro Row 1 - Body).
     decision: DecisionPreferences = Field(default_factory=DecisionPreferences)
     feelings: FeelingsPreferences = Field(default_factory=FeelingsPreferences)
+    # Transcription profiles (the Catalog's Profiles tab edits them); Hiro listens with ``llm.listen_profile``.
+    listen: ListenPreferences = Field(default_factory=ListenPreferences)
 
     @model_validator(mode="before")
     @classmethod
@@ -293,6 +299,9 @@ class WorkspacePreferences(BaseModel):
         for path, profile_id in iter_profile_refs(self, "decision_profile_ref"):
             if profile_id is not None and profile_id not in self.decision.profiles:
                 raise ValueError(f"{path} points at an unknown decision profile {profile_id!r}")
+        for path, profile_id in iter_profile_refs(self, "listen_profile_ref"):
+            if profile_id is not None and profile_id not in self.listen.profiles:
+                raise ValueError(f"{path} points at an unknown transcription profile {profile_id!r}")
         return self
 
     @model_validator(mode="after")

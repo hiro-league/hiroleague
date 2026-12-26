@@ -27,7 +27,7 @@
 
   // One Profiles tab; its sub-tabs (AI profiles, voice profiles, uses) are `?tab=` values of their own, so the top
   // strip marks Profiles for any of them.
-  const PROFILES_SUBS: readonly CatalogTabPreference[] = ['profiles', 'voices', 'embedders', 'rerankers', 'decisions', 'uses'];
+  const PROFILES_SUBS: readonly CatalogTabPreference[] = ['profiles', 'voices', 'transcription', 'embedders', 'rerankers', 'decisions', 'uses'];
   const inProfiles = $derived(PROFILES_SUBS.includes(ctrl.activeTab));
 
   // Permissions phase 2: Providers and Models need ai.providers (keys and costs), Profiles ai.profiles; a tab this

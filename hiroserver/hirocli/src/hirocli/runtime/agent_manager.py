@@ -286,7 +286,8 @@ def tools_offered(
     registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool, tools_off: Iterable[str] = ()
 ) -> list[str]:
     """The tools a turn offers the model, in the registry's order: Hiro's tools (with tools off for the turn, those available
-    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's is ignored),
+    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's, or is built in, is
+    ignored),
     kept to those its person may use."""
     if registry is None:
         return []
@@ -296,7 +297,7 @@ def tools_offered(
     return [
         t.name for t in registry.hiro_tools()
         # a tool of a feature the owner switches as a whole has no switch of its own: the feature's counts (may_use)
-        if (t.name not in off or _follows_a_feature(t, FEATURES))
+        if (t.name not in off or type(t).built_in or _follows_a_feature(t, FEATURES))
         and (tools_enabled or type(t).available_to_hiro == "always")
         and may_use(acting, t)
     ]
@@ -461,13 +462,18 @@ class AgentManager:
                 memory_retrieval_models=MemoryRetrievalModelCache(),
             )
             self._graph = ChatAgentGraph(services)
-            # Hot-reload STT when the workspace default changes. Nodes read ``self._stt`` per call,
+            # Hot-reload STT when Hiro listens with another transcription profile, or that one changes. Nodes read ``self._stt`` per call,
             # so swapping the attribute is enough (compiled graphs are for chat LLM only). Voice
             # replies (Phase 7b step 5) resolve their voice profile per turn: no reactor needed.
             self._ctx.preference_reactor.on_change(
-                "llm.default_stt",
+                "llm.listen_profile",
                 self._reload_stt_on_change,
                 key="agent.stt",
+            )
+            self._ctx.preference_reactor.on_change(
+                "listen.profiles",
+                self._reload_stt_on_change,
+                key="agent.listen-profiles",
             )
             self._ctx.preference_reactor.on_change(
                 "memory",
@@ -1783,20 +1789,20 @@ class AgentManager:
         workspace_path,
         changes: dict[str, tuple[Any, Any]],
     ) -> None:
-        """Rebuild ``STTService`` after ``llm.default_stt`` changes.
+        """Rebuild ``STTService`` after the transcription profile Hiro listens with changed.
 
-        Called by ``PreferenceReactor`` when an effective change to
-        ``llm.default_stt`` is observed for this workspace. Builds a fresh
-        ``STTService`` and swaps it onto both the manager and the live graph
-        so the next message uses the new model.
+        Called by ``PreferenceReactor`` for another pick (``llm.listen_profile``) or an edited profile
+        (``listen.profiles``). Builds a fresh ``STTService`` and swaps it onto both the manager and the live graph
+        so the next message uses the new model. A profile's languages and daily limit are read at each voice
+        message, so they alone rebuild nothing.
         """
-        old_value, new_value = changes.get("llm.default_stt", (None, None))
-        ok = await self._attach_new_stt_service(context="preferences.default_stt")
+        if all(path.startswith("listen.") and path.endswith((".languages", ".max_cost_day")) for path in changes):
+            return
+        ok = await self._attach_new_stt_service(context="preferences.listen_profile")
         if ok:
             log.info(
                 "✅ STT reloaded — preferences",
-                old=old_value,
-                new=new_value,
+                changed=sorted(changes),
                 available=self._stt.is_available() if self._stt is not None else False,
             )
 

@@ -11,18 +11,26 @@
   import Loading from '$kit/ui/loading.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import Section from '$kit/ui/section.svelte';
-  import MarkdownEditorPreview from '$lib/components/ui/markdown/MarkdownEditorPreview.svelte';
   import CharacterPhotoCropModal from '$lib/features/characters/modals/CharacterPhotoCropModal.svelte';
   import CharacterPhoto from '$lib/features/characters/sections/CharacterPhoto.svelte';
   import { PREFERENCES_SECTION_BODY_IDS as IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
   import { PREFERENCE_TAB_IDS, PREFERENCE_TAB_PANEL_IDS } from '$lib/features/preferences/shared/preferences-tabs';
   import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
+  import PrefFieldGrid from '$lib/features/preferences/widgets/PrefFieldGrid.svelte';
+  import PromptRow from '$lib/features/preferences/widgets/prompts/PromptRow.svelte';
   import PrefManifestCard from '$lib/features/preferences/widgets/manifest/PrefManifestCard.svelte';
-  import type { HiroEditor } from './hiro-editor.svelte';
+  import type { HiroEditor, HiroText } from './hiro-editor.svelte';
   import { HIRO_MANIFEST } from './hiro-manifest';
 
   let { hiro, ctrl }: { hiro: HiroEditor; ctrl: PreferencesController } = $props();
   const uid = $props.id();
+
+  const TEXTS: { field: HiroText; label: string }[] = [
+    { field: 'prompt', label: 'Instructions' },
+    { field: 'backstory', label: 'Backstory' },
+    // How Hiro starts a conversation by itself (Hiro Row 1 - Mind B): only the initiation turn is given it
+    { field: 'reaching_out', label: 'Reaching out' }
+  ];
 
   const now = $derived(hiro.now.data);
   const form = $derived(hiro.form.value);
@@ -77,21 +85,20 @@
   {/if}
   {@render settingsCard('hiroModels')}
   {#if now && form}
-    <Section title="Instructions" collapsible indentBody bodyId={IDS.hiroInstructions}>
-      <fieldset disabled={locked} class="min-w-0">
-        <MarkdownEditorPreview editorLabel="Text" previewLabel="Preview" ariaLabel="Instructions (markdown)" bind:value={form.prompt} />
-      </fieldset>
-    </Section>
-    <Section title="Backstory" collapsible indentBody bodyId={IDS.hiroBackstory}>
-      <fieldset disabled={locked} class="min-w-0">
-        <MarkdownEditorPreview editorLabel="Text" previewLabel="Preview" ariaLabel="Backstory (markdown)" bind:value={form.backstory} />
-      </fieldset>
-    </Section>
-    <!-- How Hiro starts a conversation by itself (Hiro Row 1 - Mind B): only the initiation turn is given it -->
-    <Section title="Reaching out" collapsible indentBody bodyId={IDS.hiroReachingOut}>
-      <fieldset disabled={locked} class="min-w-0">
-        <MarkdownEditorPreview editorLabel="Text" previewLabel="Preview" ariaLabel="Reaching out (markdown)" bind:value={form.reaching_out} />
-      </fieldset>
+    <Section title="Prompts" collapsible indentBody bodyId={IDS.hiroPrompts}>
+      <PrefFieldGrid>
+        {#each TEXTS as text (text.field)}
+          <PromptRow
+            label={text.label}
+            model={{ kind: 'single', initialValue: form[text.field], mayBeEmpty: true }}
+            ariaLabel="{text.label} (markdown)"
+            editorLabel="Text"
+            readOnly={!canEdit}
+            onSave={async (made) => made.kind === 'single' && hiro.saveText(text.field, made.value)}
+            pending={hiro.busy}
+          />
+        {/each}
+      </PrefFieldGrid>
     </Section>
   {/if}
   {@render settingsCard('face')}

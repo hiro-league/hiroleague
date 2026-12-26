@@ -24,8 +24,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 def test_the_choices(client: TestClient) -> None:
     choices = client.get("/api/preferences/voice-hints").json()
-    assert choices["names"] == ["Hiro"]
-    assert {"code": "ar-EG", "name": "Arabic (Egypt)"} in choices["languages"]
+    assert choices == {"names": ["Hiro"]}
+    assert {"code": "ar-EG", "name": "Arabic (Egypt)"} in client.get("/api/preferences/speech-languages").json()
 
 
 def test_what_is_sent_follows_the_draft_and_the_model(client: TestClient) -> None:

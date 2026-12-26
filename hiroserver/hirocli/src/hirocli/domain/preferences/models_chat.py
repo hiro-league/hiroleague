@@ -51,7 +51,7 @@ class ChatPreferences(BaseModel):
     # any turn (the chat page's per-message "disable tools" toggle can additionally opt out a single
     # turn). Gated at runtime in call_model. Default off — tools opt-in per workspace.
     tools_enabled: bool = Field(default=False, title="Enable agent tools in chat")
-    # The names of Hiro's tools the owner switched off in Settings (Agent → Tools): such a tool is in no turn, with
+    # The names of Hiro's tools the owner switched off in Settings (Skills and tools): such a tool is in no turn, with
     # tools on or off. Empty by default; a name that isn't one of Hiro's tools is ignored (tools_offered). Saved whole:
     # the list is the setting.
     tools_off: list[str] = pref_field(
@@ -60,7 +60,7 @@ class ChatPreferences(BaseModel):
         title="Tools turned off",
         description="Hiro's tools switched off: Hiro never uses them.",
     )
-    # The ids of the skills the owner switched off in Settings (Agent → Skills), for everyone: such a skill is out of
+    # The ids of the skills the owner switched off in Settings (Skills and tools), for everyone: such a skill is out of
     # Hiro's sight in every reply and wake until it is on again, and what Hiro knows for it is kept. Empty by default;
     # an id that is no skill is ignored (``services/skills/registry.for_hiro``). Saved whole, as the tools' list is.
     skills_off: list[str] = pref_field(

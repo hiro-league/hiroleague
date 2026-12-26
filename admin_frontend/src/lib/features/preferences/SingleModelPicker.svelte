@@ -18,7 +18,6 @@
 
   let {
     label,
-    path,
     hint,
     selectedId = null,
     catalogModels,
@@ -33,14 +32,10 @@
     onChange,
     toolbar,
     embedded = false,
-    labelled = false,
-    emptyFallbackId = null,
     emptyText = 'No workspace default set.',
     clearTitle = 'Clear default'
   }: {
     label: string;
-    /** Dotted preference path; shown as a hover tooltip on the label. */
-    path?: string;
     hint: string;
     selectedId?: string | null;
     catalogModels: CatalogModelRow[];
@@ -56,20 +51,8 @@
     onChange?: () => void;
     /** Optional row (e.g. catalog link + reload) shown under the section title. */
     toolbar?: Snippet;
-    /**
-     * When this picker is an OVERRIDE of a workspace default (e.g. the reranker overrides):
-     * the inherited default model id to show inside the empty box instead of
-     * "No workspace default set." `null` = no fallback (this picker IS the default).
-     */
-    emptyFallbackId?: string | null;
     /** When true, omit outer card chrome — host `<Section>` owns title/collapse. */
     embedded?: boolean;
-    /**
-     * When embedded, still render the `label`/`hint` as a Field-style header.
-     * Use when several embedded pickers share ONE host card (so the card title can't
-     * stand in for each picker's label) — e.g. the Graphiti model pickers.
-     */
-    labelled?: boolean;
     /** Text in the empty box (no model picked). Defaults to the Preferences wording. */
     emptyText?: string;
     /** Tooltip of the clear (trash) button. Defaults to the Preferences wording. */
@@ -223,21 +206,7 @@
     <div
       class="flex items-center justify-between gap-3 rounded-md border border-dashed border-input bg-background/40 p-3"
     >
-      {#if emptyFallbackId}
-        <!-- Override is empty → show the inherited default model in the box (not a generic
-             "no default" message), so the effective model is obvious without extra prose. -->
-        {@const fbRow = catalogModels.find((model) => model.id === emptyFallbackId)}
-        <span class="min-w-0 flex-1 grid gap-0.5">
-          <code class="break-all font-mono text-sm font-medium leading-snug text-muted-foreground">
-            {emptyFallbackId}
-          </code>
-          <span class="font-sans text-xs text-muted-foreground">
-            {fbRow ? `${fbRow.display_name} · ` : ''}inherited default (no override)
-          </span>
-        </span>
-      {:else}
-        <p class="text-sm text-muted-foreground">{emptyText}</p>
-      {/if}
+      <p class="text-sm text-muted-foreground">{emptyText}</p>
       <Button
         variant="outline"
         size="sm"
@@ -255,24 +224,12 @@
 {/snippet}
 
 {#if embedded}
-  <div class="grid gap-2">
-    {#if labelled && label?.trim()}
-      <h4
-        class="inline-flex items-center gap-1.5 font-sans text-base font-semibold leading-snug text-foreground"
-      >
-        <span class="pref-field-label" title={path}>{label}</span>
-        {#if hint?.trim()}
-          <HelpTip text={hint} label={label} />
-        {/if}
-      </h4>
-    {/if}
-    {@render selectedCard()}
-  </div>
+  {@render selectedCard()}
 {:else}
   <section class="grid gap-3 rounded-md border border-border/70 bg-background/45 p-4">
     <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
       <div class="grid min-w-0 gap-1">
-        <h4 class="font-sans text-base font-semibold text-foreground"><span class="pref-field-label" title={path}>{label}</span></h4>
+        <h4 class="font-sans text-base font-semibold text-foreground">{label}</h4>
         <p class="text-sm text-muted-foreground">{hint}</p>
       </div>
       {#if toolbar}

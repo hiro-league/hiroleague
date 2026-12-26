@@ -12,26 +12,6 @@ import {
 
 export const MODELS_MANIFEST: PrefTabManifest = {
   cards: [
-    // The features the owner switches on or off as a whole: off, a feature's pages hide, Hiro gets none of its tools
-    // and its background work stops (the ledger's owner_switch; reminders first)
-    {
-      kind: 'card',
-      id: 'features',
-      title: 'Features',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.features,
-      collapsible: true,
-      body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
-    },
-    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
-    {
-      kind: 'card',
-      id: 'https',
-      title: 'Https',
-      ownerOnly: true,
-      bodyId: 'preferences-section-https',
-      collapsible: true,
-      body: [{ kind: 'custom', component: 'https', paths: [] }]
-    },
     {
       kind: 'card',
       id: 'modelsDefault',
@@ -66,60 +46,29 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         }
       ]
     },
-    // Listening to voice messages: the model, its daily limit and what it is told to expect
+    // The voice messages people send Hiro, turned into text: the model, its daily limit and what it is told to expect
     {
       kind: 'card',
       id: 'voiceMessages',
-      title: 'Voice messages',
+      title: 'Your voice transcription',
+      description: 'Turns the voice messages you send Hiro into text. How Hiro speaks is on the Hiro tab.',
       bodyId: PREFERENCES_SECTION_BODY_IDS.modelsStt,
       collapsible: true,
       body: [
         {
           kind: 'grid',
-          fields: [
-            { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
-            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
-            { kind: 'number', path: 'llm.stt_max_cost_day' },
-          ]
+          fields: [{ kind: 'searchProfile', profileKind: 'listen', path: 'llm.listen_profile' }]
         },
         // What the voice message model is told to expect, and exactly what it gets
         {
           kind: 'custom',
           component: 'voiceHints',
           paths: [
-            'llm.voice_hints.languages',
             'llm.voice_hints.names_off',
             'llm.voice_hints.words',
             'llm.voice_hints.free_text'
           ]
         }
-      ]
-    },
-    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
-    // the logs folder may grow (the oldest days go first past it)
-    {
-      kind: 'card',
-      id: 'logs',
-      title: 'Logs',
-      bodyId: 'preferences-section-logs',
-      collapsible: true,
-      body: [
-        { kind: 'toggle', path: 'logs.keep_conversation_text' },
-        { kind: 'number', path: 'logs.folder_limit_mb' },
-        { kind: 'custom', component: 'langSmith', paths: [] } // saves at once by its own route
-      ]
-    },
-    // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.
-    {
-      kind: 'card',
-      id: 'spokenClips',
-      title: 'Spoken clips',
-      description: 'Clips the extensions had spoken (an alert, a Speak node), kept so the same words in the same voice are not paid for again.',
-      bodyId: 'preferences-section-spoken-clips',
-      collapsible: true,
-      body: [
-        { kind: 'number', path: 'voice.clip_cache_mb' },
-        { kind: 'custom', component: 'spokenClipsStats', paths: [] }
       ]
     },
     {
@@ -187,6 +136,45 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           ]
         }
       ]
+    },
+    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
+    // the logs folder may grow (the oldest days go first past it)
+    {
+      kind: 'card',
+      id: 'logs',
+      title: 'Logs',
+      bodyId: 'preferences-section-logs',
+      collapsible: true,
+      body: [
+        { kind: 'toggle', path: 'logs.keep_conversation_text' },
+        { kind: 'number', path: 'logs.folder_limit_mb' },
+        { kind: 'custom', component: 'langSmith', paths: [] }, // saves at once by its own route
+        // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved
+        {
+          kind: 'panel',
+          title: 'Spoken clips',
+          hint: 'Clips the extensions had spoken (an alert, a Speak node), kept so the same words in the same voice are not paid for again.',
+          fields: [
+            {
+              kind: 'grid',
+              fields: [
+                { kind: 'number', path: 'voice.clip_cache_mb' },
+                { kind: 'custom', component: 'spokenClipsStats', paths: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
+    {
+      kind: 'card',
+      id: 'https',
+      title: 'Https',
+      ownerOnly: true,
+      bodyId: 'preferences-section-https',
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'https', paths: [] }]
     }
   ]
 };

@@ -42,11 +42,11 @@ from ...domain.channel_config import load_channel_config
 from ...domain.config import load_config
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
-from ...domain.onboarding_defaults import recommended_job_models
+from ...domain.onboarding_defaults import pick_listen_model, recommended_job_models
 from ...domain.service_keys import KeyNotKept
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
-from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences
+from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_preferences, picked_listen_profile
 from ...domain.preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
 from ...domain.preferences.resolvers import resolve_graphiti_embedder_model
 from ...runtime.preferences_runtime import preferences_runtime_for
@@ -187,6 +187,7 @@ def _memory_options() -> list[SetupChoice]:
 def _read_ai(ctx: Context) -> SetupItem:
     prefs = load_preferences(ctx.path)
     chat = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
+    listen = picked_listen_profile(prefs)
     provider = chat.model.split(":", 1)[0] if chat is not None and ":" in chat.model else None
     # Done with a chat model alone: a missing memory model only leaves long-term memory off (a fix: the admin stayed
     # locked behind the welcome wizard while memory was on with no memory model)
@@ -199,7 +200,7 @@ def _read_ai(ctx: Context) -> SetupItem:
         SetupField(key=CHAT, label="Hiro chats with", kind=FIELD_AI, required=False, depends_on="provider",
                    options=_models("chat"), value=chat.model if chat is not None else None),
         SetupField(key=LISTEN, label="Hiro listens with", kind=FIELD_AI, required=False, depends_on="provider",
-                   options=_models("stt"), value=prefs.llm.default_stt,
+                   options=_models("stt"), value=listen.model if listen is not None else None,
                    hint="Optional. Hiro understands voice messages. Without it, you type to Hiro."),
     ]
     # Memory's model is picked once: another model can't read what memory already keeps, so once memory has one, this
@@ -284,8 +285,9 @@ def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
     _pick_chat(prefs, chat, job_models)
     said = [f"Hiro chats with {_model_name(chat)}"]
     if listen is not None:
-        prefs.llm.default_stt = listen or None
-    listen = prefs.llm.default_stt or ""
+        pick_listen_model(prefs, listen or None)
+    listens = picked_listen_profile(prefs)
+    listen = listens.model if listens is not None else ""
     if listen:
         said.append(f"listens with {_model_name(listen)}")
     # No memory model now leaves memory as it is: only long-term memory waits for one, as an optional item

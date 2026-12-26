@@ -73,12 +73,13 @@ export type ChatOverlayMode = 'full' | 'partial';
 // Merged the former 'active-providers' tab into 'providers' — one providers list shows both
 // catalog + configured state, so the separate active tab no longer exists.
 // Phase 7a mock-up: 'profiles' (AI profiles) and 'uses' (extension uses → profile).
-// 'profiles' | 'voices' | 'embedders' | 'rerankers' | 'decisions' | 'uses' are the sub-tabs of the Profiles tab.
+// 'profiles' | 'voices' | 'transcription' | 'embedders' | 'rerankers' | 'decisions' | 'uses' are the sub-tabs of the Profiles tab.
 export type CatalogTabPreference =
   | 'providers'
   | 'models'
   | 'profiles'
   | 'voices'
+  | 'transcription'
   | 'embedders'
   | 'rerankers'
   | 'decisions'
@@ -89,4 +90,4 @@ export type KnowledgeTabPreference = 'ingest' | 'browse' | 'ask';
 export type MemoriesTabPreference = 'memories' | 'graph' | 'about' | 'short-term' | 'skills';
 export type GraphPanelSidePreference = 'auto' | 'left' | 'right';
 export type LogsPrimaryTabPreference = 'logs' | 'stories' | 'runs' | 'usage';
-export type PreferencesTabPreference = 'models' | 'hiro' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
+export type PreferencesTabPreference = 'models' | 'hiro' | 'knowledge' | 'graph-engine' | 'agent' | 'skills-tools' | 'features';

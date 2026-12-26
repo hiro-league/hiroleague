@@ -69,15 +69,14 @@ def test_an_upgrade_sets_every_missing_limit_and_keeps_the_ones_set(tmp_path: Pa
 
     prefs = load_preferences(ws)
 
-    assert prefs.version == 8
+    assert prefs.version == 9
     assert prefs.ai.profiles["chat"].max_cost_day == 1.0
     assert prefs.ai.profiles["kept"].max_cost_day == 3.5
     assert prefs.ai.profiles["claude"].max_cost_day == 6.0  # $2.64 at the plan's price, twice, rounded up
     assert prefs.voice.profiles["hiro"].max_cost_day == 1.0
     assert prefs.image_profiles["image_playground"].max_cost_day == 1.0
-    assert prefs.llm.stt_max_cost_day == 1.0
     saved = json.loads(preferences_file(ws).read_text(encoding="utf-8"))
-    assert saved["version"] == 8 and saved["ai"]["profiles"]["claude"]["max_cost_day"] == 6.0
+    assert saved["version"] == 9 and saved["ai"]["profiles"]["claude"]["max_cost_day"] == 6.0
 
 
 def test_a_workspace_with_no_database_gets_the_default_and_the_input_is_not_changed(tmp_path: Path) -> None:

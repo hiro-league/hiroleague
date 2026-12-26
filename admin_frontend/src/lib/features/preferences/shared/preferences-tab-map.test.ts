@@ -32,6 +32,9 @@ describe('tabForPreferencePath (preferences tab map)', () => {
     expect(tabForPreferencePath('memory.retrieval.profile')).toBe('graph-engine');
     expect(tabForPreferencePath('memory.retrieval.prompts')).toBe('graph-engine');
     expect(tabForPreferencePath('chat.instructions')).toBe('agent');
+    expect(tabForPreferencePath('chat.tools_off')).toBe('skills-tools');
+    expect(tabForPreferencePath('reminders.agent_prompt')).toBe('features');
+    expect(tabForPreferencePath('limits.gap_hours')).toBe('features');
     expect(tabForPreferencePath('knowledge.retrieval.top_k')).toBe('knowledge');
     // `graph.backend` is a longer-prefix override that beats the broad `graph` rule.
     expect(tabForPreferencePath('graph.backend')).toBe('knowledge');

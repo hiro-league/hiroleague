@@ -7,21 +7,16 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints
 
 from .defaults import (
-    DAILY_LIMIT_DEFAULT,
     DEFAULT_IMAGE_PLAYGROUND_PROFILE_ID,
     pref_field,
 )
 
 
 class VoiceHintsPreferences(BaseModel):
-    """What Hiro tells the voice message model to expect (``services/stt/hints.py``). Read at each voice message, so a
-    save counts from the next one."""
+    """What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the
+    languages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from
+    the next one."""
 
-    # Codes of ``services/stt/languages.py``; one it doesn't list is ignored
-    languages: list[str] = pref_field(
-        write_whole=True, default_factory=list, max_length=20, title="Languages",
-        description="The languages spoken in voice messages.",
-    )
     # The names Hiro knows are sent unless they are here, so a new person's name is sent without a change
     names_off: list[str] = pref_field(
         write_whole=True, default_factory=list, title="Names Hiro knows",
@@ -67,14 +62,11 @@ class LLMPreferences(BaseModel):
         title="Reading pictures",
         description="The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.",
     )
-    default_stt: str | None = pref_field(
-        model_kind="stt", default=None, title="Default speech-to-text model"
-    )
-    # Ground B, phase 5: what listening to voice messages may spend a day; past it, voice messages aren't heard until
-    # midnight (the AI gate). Every profile's daily limit, for the one speech-to-text model.
-    stt_max_cost_day: float = pref_field(
-        default=DAILY_LIMIT_DEFAULT, gt=0, step=0.25, title="Speech to text: daily limit (USD)",
-        description="What listening to voice messages may spend a day; past it they aren't heard until midnight.",
+    listen_profile: str | None = pref_field(
+        listen_profile_ref=True,
+        default=None,
+        title="Transcription profile",
+        description="Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.",
     )
     voice_hints: VoiceHintsPreferences = Field(default_factory=VoiceHintsPreferences)
     # Warm-keepalive window (seconds) for outbound HTTPS connections to model providers (OpenAI +

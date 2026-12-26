@@ -27,9 +27,9 @@ HINTS = Hints(languages=(BY_CODE["ar-EG"], BY_CODE["en-US"], BY_CODE["en-GB"]), 
 def test_names_come_from_the_workspace_and_the_ones_taken_out_stay_out(tmp_path: Path) -> None:
     add_person(tmp_path, name="Sam Smith", role_ids=["adult"], calls_them="Sam")
     assert known_names(tmp_path) == ["Hiro", "Sam Smith", "Sam"]
-    prefs = VoiceHintsPreferences(languages=["en-US", "xx", "en-US"], names_off=["sam smith"],
-                                  words=["  Frigate ", "hiro", "", "two\nlines"], free_text=" x ")
-    hints = gather(prefs, known_names(tmp_path))
+    prefs = VoiceHintsPreferences(names_off=["sam smith"], words=["  Frigate ", "hiro", "", "two\nlines"],
+                                  free_text=" x ")
+    hints = gather(prefs, ["en-US", "xx", "en-US"], known_names(tmp_path))
     assert hints == Hints(languages=(BY_CODE["en-US"],), terms=("Hiro", "Sam", "Frigate", "two lines"), free_text="x")
 
 
@@ -39,6 +39,19 @@ def test_a_saved_hint_counts_from_the_next_voice_message(tmp_path: Path) -> None
     assert current(tmp_path).terms == ("Frigate",)
     service = create_stt_service(tmp_path)
     assert asyncio.run(service._current_hints()).terms == ("Frigate",)
+
+
+def test_the_languages_are_the_transcription_profiles_hiro_listens_with(tmp_path: Path) -> None:
+    prefs = preferences_runtime_for(tmp_path)
+    prefs.update_many({"listen.profiles": {
+        "home": {"label": "Home", "model": "google:gemini-transcribe-1", "languages": ["ar-EG"]},
+        "work": {"label": "Work", "model": "openai:gpt-transcribe", "languages": ["en-US"]}}})
+    assert current(tmp_path).languages == ()  # none is picked
+    prefs.update_many({"llm.listen_profile": "home"})
+    assert current(tmp_path).languages == (BY_CODE["ar-EG"],)
+    prefs.update_many({"listen.profiles.home": {"label": "Home", "model": "google:gemini-transcribe-1",
+                                                "languages": ["ar-EG", "en-GB"]}})
+    assert current(tmp_path).languages == (BY_CODE["ar-EG"], BY_CODE["en-GB"])
 
 
 def test_transcribe_1_takes_languages_and_a_vocabulary_and_says_free_text_stays() -> None:

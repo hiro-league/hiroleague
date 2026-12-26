@@ -8,10 +8,6 @@ import {
   type WorkspacePreferences
 } from '$lib/api/preferences';
 import { getPreferencesSchema } from '$lib/api/preferences-schema';
-import {
-  applyModelIdToDraft,
-  type PrefModelIdPath
-} from '$lib/features/preferences/shared/preferences-model-picker';
 import { createLocalModelDownloads } from '$lib/features/preferences/state/local-model-downloads.svelte';
 import { createModelCatalog } from '$lib/features/preferences/state/model-catalog.svelte';
 import {
@@ -96,11 +92,6 @@ export function createPreferencesController(notify: Notify, beside: EditsBeside)
   function setSectionError(sectionId: string, message: string | null) {
     if (sectionErrors[sectionId] === message) return;
     sectionErrors = { ...sectionErrors, [sectionId]: message };
-  }
-
-  function setModelId(path: PrefModelIdPath, id: string | null) {
-    if (!draft) return;
-    if (applyModelIdToDraft(draft, path, id)) markDirty();
   }
 
   // Persist one or more prompt paths to the backend IMMEDIATELY from a prompt-editor dialog,
@@ -275,7 +266,6 @@ export function createPreferencesController(notify: Notify, beside: EditsBeside)
     sectionDescription,
     markDirty,
     setSectionError,
-    setModelId,
     downloadReranker: downloads.downloadReranker,
     cancelReranker: downloads.cancelReranker,
     downloadEmbedder: downloads.downloadEmbedder,

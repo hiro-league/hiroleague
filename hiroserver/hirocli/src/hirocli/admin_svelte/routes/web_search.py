@@ -1,4 +1,4 @@
-"""The owner's own web search: its key (Settings → Agent → Tools), optional (Hiro Harness, "The web").
+"""The owner's own web search: its key (Settings → Skills and tools), optional (Hiro Harness, "The web").
 
 Without one, Hiro searches with the free services. The key is kept with the AI providers' (``CredentialStore``); an
 answer says whether there is one, never the key.

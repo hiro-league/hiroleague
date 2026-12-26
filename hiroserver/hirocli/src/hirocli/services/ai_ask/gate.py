@@ -137,7 +137,7 @@ def noting_calls() -> Iterator[list[NotedCall]]:
 @dataclass(frozen=True)
 class Payer:
     """What a model or client was built for: the use, and the profile whose limits hold and that it is filed under.
-    ``profile_kind`` is one of ``usage.PROFILE_KINDS`` (``listen``: speech to text's one limit, ``LISTEN_PAYER``)."""
+    ``profile_kind`` is one of ``usage.PROFILE_KINDS``."""
 
     use: str
     profile_kind: str = "ai"
@@ -154,6 +154,7 @@ def profile_payer(prefs: Any, profile_kind: str, profile_id: str | None, use: st
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
         "decision": prefs.decision.profiles,
+        "listen": prefs.listen.profiles,
         "image": prefs.image_profiles,
     }[profile_kind]
     profile = profiles.get(pid)
@@ -172,28 +173,19 @@ class GateLimitReached(RuntimeError):
 # ------------------------------------------------------------------------------------------------- limits
 
 
-@dataclass(frozen=True)
-class _ListenLimit:
-    """Speech to text's limit, read like a profile's (it has one model, ``llm.default_stt``, and no profile)."""
-
-    max_cost_day: float
-    label: str = "Speech to text"
-
-
 def _live_profile(workspace_path: Path, payer: Payer) -> tuple[Any, float]:
     """The payer's profile as the live preferences hold it now (a changed limit holds from the next call), and what
     a dollar at API prices costs on its plan (1.0 off a plan)."""
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     prefs = preferences_runtime_for(workspace_path).current
-    if payer.profile_kind == "listen":
-        return _ListenLimit(prefs.llm.stt_max_cost_day), 1.0
     profiles: dict[str, Any] = {
         "ai": prefs.ai.profiles,
         "voice": prefs.voice.profiles,
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
         "decision": prefs.decision.profiles,
+        "listen": prefs.listen.profiles,
         "image": prefs.image_profiles,
     }.get(payer.profile_kind, {})
     profile = profiles.get(payer.profile_id)

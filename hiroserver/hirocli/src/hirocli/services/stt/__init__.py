@@ -69,7 +69,9 @@ def create_stt_service(
     from hirocli.domain.preferences import load_preferences, resolve_stt_model
     from hirocli.domain.workspace import workspace_id_for_path
 
+    from ..ai_ask.gate import profile_payer
     from . import hints
+    from .service import USE
 
     prefs = prefs or load_preferences(workspace_path)
     wid = workspace_id_for_path(workspace_path)
@@ -104,4 +106,5 @@ def create_stt_service(
         workspace_path=workspace_path,
         catalog_providers=catalog_providers,
         hints=lambda: hints.current(workspace_path),
+        payer=profile_payer(prefs, "listen", prefs.llm.listen_profile, USE),
     )

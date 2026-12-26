@@ -7,7 +7,7 @@ Phase 7b step 5: the chat slot is Hiro's chat AI profile (``llm.chat_profile``: 
 profile with the chat preset tuning is made for the model), and with it the background jobs' profiles on the same
 model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``); a job for which a
 provider that is set up recommends a model of its own runs on that one (``recommended_job_models``). The speech-to-text
-slot is still the model field ``llm.default_stt``.
+slot is the transcription profile Hiro listens with (``llm.listen_profile``).
 
 A key never picks Hiro's voice (``voice.hiro_profile``): spoken replies wait until the person sets
 them up (Onboarding plan: an optional item). A speech model picked from a key made every voice
@@ -23,7 +23,8 @@ from pathlib import Path
 from .available_models import AvailableModelsService
 from .credential_store import CredentialStore
 from .model_catalog import ModelCatalog, get_model_catalog
-from .preferences import WorkspacePreferences
+from .preferences import ListenProfile, WorkspacePreferences, picked_listen_profile
+from .preferences.defaults import LISTEN_LABEL, LISTEN_PROFILE_ID
 from .preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
 
 # The kinds a key picks a model for. A provider's recommended speech model (tts) is left out: module notes.
@@ -104,7 +105,25 @@ def recommended_job_models(catalog: ModelCatalog, available: AvailableModelsServ
 def _slot_filled(prefs: WorkspacePreferences, kind: str) -> bool:
     if kind == "chat":
         return prefs.llm.chat_profile is not None
-    return prefs.llm.default_stt is not None
+    return prefs.llm.listen_profile is not None
+
+
+def pick_listen_model(prefs: WorkspacePreferences, model: str | None) -> None:
+    """Hiro listens with ``model``: the transcription profile it has moves to it (its languages and limit kept), or
+    one is made. None: it listens with nothing, and its profile stays for later."""
+    if model is None:
+        prefs.llm.listen_profile = None
+        return
+    profiles = prefs.listen.profiles
+    if (profile := picked_listen_profile(prefs)) is not None:
+        profile.model = model
+        return
+    # Listening back on with the model a profile already has: that one, with its languages
+    kept = next((pid for pid, p in profiles.items() if p.model == model), None)
+    if kept is None:
+        kept = unique_profile_id(profiles, LISTEN_PROFILE_ID)
+        profiles[kept] = ListenProfile(label=LISTEN_LABEL, model=model)
+    prefs.llm.listen_profile = kept
 
 
 def apply_suggested_defaults(
@@ -113,7 +132,7 @@ def apply_suggested_defaults(
     job_models: Mapping[str, str],
 ) -> list[DefaultSuggestion]:
     """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, those in
-    ``job_models`` on their own model; stt → ``llm.default_stt``)."""
+    ``job_models`` on their own model; stt → a transcription profile, ``pick_listen_model``)."""
     applied: list[DefaultSuggestion] = []
     for s in suggestions:
         if s.catalog_kind not in PICKED_KINDS or _slot_filled(prefs, s.catalog_kind):
@@ -124,7 +143,7 @@ def apply_suggested_defaults(
             prefs.llm.chat_profile = pid
             set_background_profiles(prefs, s.model_id, job_models=job_models)
         else:
-            prefs.llm.default_stt = s.model_id
+            pick_listen_model(prefs, s.model_id)
         applied.append(s)
     return applied
 

@@ -24,10 +24,6 @@
 import type { WorkspacePreferences } from '$lib/api/preferences';
 import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
 import type { PrefSelectOption } from '$lib/features/preferences/shared/preferences-field-options';
-import type {
-  PrefModelIdPath,
-  PrefModelKind
-} from '$lib/features/preferences/shared/preferences-model-picker';
 import type { PreferencePath } from '$lib/features/preferences/shared/preferences-schema';
 
 /** Static option map/list, or a function of the draft for computed / cross-field-disabled options. */
@@ -42,7 +38,8 @@ export type CustomFieldKey =
   | 'alwaysTools'
   | 'agentTools'
   | 'skillSwitches' // Hiro Harness - What Hiro has in mind: the skills' switches
-  | 'featureSwitches'
+  | 'initiationSwitch' // initiationSwitch / remindersSwitch: a whole feature's switch, at the top of its card
+  | 'remindersSwitch'
   // spokenClipsStats: Phase 7b clip cache; alwaysTools / agentTools: the tools' switches, by group
   | 'initiationSettings' // Hiro Row 1 - Mind B: the wake frequency
   | 'faceRenderer' // mockup (Hiro Row 1 - Body): what draws Hiro's face
@@ -54,7 +51,9 @@ export type CustomFieldKey =
 export type PrefFieldSpec =
   | { kind: 'number'; path: PreferencePath; disabledWhen?: (d: WorkspacePreferences) => boolean }
   | { kind: 'text'; path: PreferencePath; placeholder?: string; maxlength?: number; hint?: string }
-  | { kind: 'toggle'; path: PreferencePath; hint?: string }
+  /** `inverted`: the setting is kept as its opposite ("starts nothing"), and the box shows it the right way up; then
+   *  `label` and `hint` say it that way. */
+  | { kind: 'toggle'; path: PreferencePath; hint?: string; label?: string; inverted?: boolean }
   /** A time of the house's day ("HH:MM"); with `endPath`, a span from one time to the other in one box. */
   | { kind: 'time'; path: PreferencePath; endPath?: PreferencePath; label?: string }
   | {
@@ -71,12 +70,6 @@ export type PrefFieldSpec =
       /** Extra sentence appended to the field's schema description (a card-local UI pointer). */
       hintSuffix?: string;
     }
-  | {
-      kind: 'model';
-      path: PrefModelIdPath;
-      modelKind: PrefModelKind;
-      labelled?: boolean;
-    }
   /** Phase 7b step 5: one of Hiro's jobs → ONE AI profile (an `ai_profile_ref` field; replaced the
    *  model + tuning-profile pair). A select of `ai.profiles` (no plan-tool models), the picked profile
    *  in one line (or what the job falls back to), and a link to Catalog → Profiles. */
@@ -90,7 +83,7 @@ export type PrefFieldSpec =
   | {
       kind: 'searchProfile';
       path: PreferencePath;
-      profileKind: 'embedding' | 'rerank' | 'decision';
+      profileKind: 'embedding' | 'rerank' | 'decision' | 'listen';
       lockedPath?: PreferencePath;
     }
   /** Responsive field grid (the 2-col default; `cols: 3` for dense numeric rows). */
@@ -101,7 +94,8 @@ export type PrefFieldSpec =
   | { kind: 'panel'; title: string; hint?: string; fields: PrefFieldSpec[] }
   /** Fieldset that dims + disables its children when the predicate is true (optional banner above). */
   | { kind: 'gated'; disabledWhen: (d: WorkspacePreferences) => boolean; banner?: string; fields: PrefFieldSpec[] }
-  /** A single editable system prompt (markdown editor), with an optional heading + help icon. */
+  /** A single editable system prompt (its name and Edit prompt), with an optional heading + help icon. Always inside a
+   *  `grid`, so it takes one column (a test holds every tab to it). */
   | {
       kind: 'prompt';
       path: PreferencePath;
@@ -162,7 +156,6 @@ export function fieldSpecPaths(spec: PrefFieldSpec): string[] {
     case 'toggle':
     case 'textarea':
     case 'select':
-    case 'model':
     case 'aiProfile':
     case 'voiceProfile':
     case 'searchProfile':

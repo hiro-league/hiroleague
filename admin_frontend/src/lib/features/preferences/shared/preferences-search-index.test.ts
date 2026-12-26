@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_FIELD_SCHEMA } from '$lib/api/preferences-field-schema';
-import { PREFERENCE_FIELD_ORDER } from './preferences-tabs';
+import { PREFERENCE_FIELD_ORDER, PREFERENCE_TABS } from './preferences-tabs';
 import {
   buildPrefSearchIndex,
   countPrefMatchesByTab,
@@ -53,10 +53,9 @@ describe('preferences search index', () => {
 
   it('orders matches by tab, and counts per tab', () => {
     const index = buildPrefSearchIndex(PREFERENCES_FIELD_SCHEMA);
-    const matches = filterPrefSearch(index, 'model');
-    expect(matches.length).toBeGreaterThan(0);
-    // sorted by tab order: models(0) ≤ agent(1) ≤ graph-engine(2) ≤ knowledge(3)
-    const order = ['models', 'agent', 'graph-engine', 'knowledge'];
+    const matches = filterPrefSearch(index, 'profile');
+    expect(new Set(matches.map((m) => m.tabId)).size).toBeGreaterThan(1);
+    const order = PREFERENCE_TABS.map((tab) => tab.id);
     const idxs = matches.map((m) => order.indexOf(m.tabId));
     expect(idxs).toEqual([...idxs].sort((a, b) => a - b));
     const counts = countPrefMatchesByTab(matches);

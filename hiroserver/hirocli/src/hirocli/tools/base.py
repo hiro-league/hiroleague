@@ -63,9 +63,11 @@ class Tool(ABC):
       - available_to_hiro: whether the tool is one of Hiro's tools, those Hiro can use in a chat:
                       ``"never"`` (the default: it never reaches the model), ``"with_tools"`` (when tools are on
                       for the turn: ``chat.tools_enabled`` on and no per-message opt-out) or ``"always"`` (with
-                      tools on or off). The owner can still switch each of Hiro's tools off (``chat.tools_off``).
+                      tools on or off). The owner can still switch it off (``chat.tools_off``), unless it is built in.
                       The set is held by ``tools/tests/test_hiros_tools.py``'s locked map.
-      - shown_as, shown_help: one of Hiro's tools as the owner sees it in Settings (Agent → Tools): its name and
+      - built_in:     one of Hiro's tools that is part of how Hiro works (reading and leaving a skill, looking up what
+                      it knows): it has no switch, and its name in ``chat.tools_off`` counts for nothing.
+      - shown_as, shown_help: one of Hiro's tools as the owner sees it in Settings (Skills and tools): its name and
                       one short line, from the person's side ("App status", "Hiro reads the live status of ...").
       - in_instructions: one line for Hiro's instructions while the turn offers the tool: when to reach for it.
                       Only for a tool Hiro can forget to use when nothing in the person's words names it (the
@@ -98,6 +100,8 @@ class Tool(ABC):
     port_refused: frozenset[str] = frozenset()
     # Whether Hiro can use it in a chat: never (the default), when tools are on, or always
     available_to_hiro: AvailableToHiro = "never"
+    # Part of how Hiro works: the owner has no switch for it
+    built_in: bool = False
     # One of Hiro's tools as the owner sees it in Settings: its name and one short line
     shown_as: str = ""
     shown_help: str = ""

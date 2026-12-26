@@ -26,6 +26,9 @@ async function readHiro(): Promise<HiroNow> {
   return { character, aiProfiles: profileNames(ai, named(ai_rows)), voiceProfiles: profileNames(voice, named(voice_rows)) };
 }
 
+/** Hiro's own texts, each opened in the prompt editor. */
+export type HiroText = 'prompt' | 'backstory' | 'reaching_out';
+
 export class HiroEditor {
   /** Hiro as saved, read each time the tab opens. */
   readonly now: Resource<HiroNow | null>;
@@ -33,6 +36,7 @@ export class HiroEditor {
   readonly form = new Draft<CharacterForm | null>(null, { guard: false, save: (form) => this.#persist(form) });
   readonly photo: ReturnType<typeof createCharactersPhotoCrop>;
   readonly #upload = new Action();
+  readonly #text = new Action();
   readonly #notify: (kind: ToastKind, message: string) => void;
 
   /** `open`: whether the tab shows. */
@@ -56,9 +60,9 @@ export class HiroEditor {
     return this.form.dirty;
   }
 
-  /** A save or a photo on its way. */
+  /** A save, a text or a photo on its way. */
   get busy(): boolean {
-    return this.form.action.busy || this.#upload.busy;
+    return this.form.action.busy || this.#upload.busy || this.#text.busy;
   }
 
   /** The core keeps the old name when none is given, so an empty one isn't sent. */
@@ -80,6 +84,22 @@ export class HiroEditor {
     if (!this.form.value) return;
     this.form.value.ai_profiles = [];
     this.form.value.voice_profiles = [];
+  };
+
+  /** Save one of Hiro's texts at once, as every prompt in Settings is; the tab's other edits wait for its Save. */
+  saveText = async (field: HiroText, text: string): Promise<boolean> => {
+    const saved = this.now.data?.character;
+    if (!saved || !this.form.value) return false;
+    await this.#text.run(async () => {
+      const answer = await updateCharacter(saved.id, hiroSaveBody(saved, { ...formFromCharacter(saved), [field]: text }));
+      for (const warning of answer.warnings) this.#notify('warning', warning);
+      if (this.form.value) this.form.value[field] = text;
+      this.form.load(formFromCharacter(answer.character));
+      await this.now.reload();
+    });
+    if (this.#text.error) this.#notify('error', this.#text.error);
+    else this.#notify('success', 'Hiro saved.');
+    return !this.#text.error;
   };
 
   async #persist(form: CharacterForm | null): Promise<CharacterForm | null> {

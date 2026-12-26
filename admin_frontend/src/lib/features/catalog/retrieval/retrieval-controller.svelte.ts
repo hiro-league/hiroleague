@@ -1,6 +1,6 @@
 /**
- * Catalog → Profiles: embedding, reranker and decision profiles, and the uses that point at them (preferences
- * `embedding.*`, `rerank.*` and `decision.*`, Eval becomes its own app, step 2; decision models, Hiro Row 1 - Body).
+ * Catalog → Profiles: embedding, reranker, decision and transcription profiles, and the uses that point at them
+ * (preferences `embedding.*`, `rerank.*`, `decision.*` and `listen.*`).
  *
  * - Profiles are kept in preferences (`embedding.profiles`, `rerank.profiles`) and written through the preferences API,
  *   like voice profiles. A reranker profile also holds where a local model runs (`device`).
@@ -9,23 +9,32 @@
  *   uses are `embedding.uses` / `rerank.uses["<extension>:<use>"]`, declared by each extension (`/api/search/uses`).
  * - A decision profile is a decision model and its daily limit; Hiro's one decision use is picking its feeling
  *   (`feelings.profile`), and no extension declares one yet.
+ * - A transcription profile is a speech-to-text model, the languages it expects and its daily limit; Hiro listens to
+ *   voice messages with one (`llm.listen_profile`), and no extension transcribes yet.
  * - An embedder whose data is indexed is locked (`*.embedder_profile_locked`): its pick, and the model of the profile
  *   it picked, can't change (the server refuses it too). The model picker is the settings' own, over the catalog's
  *   embedding or rerank models and the local ones (with their downloads).
  */
 import { errorMessage } from '$kit/api/client';
 import { toast } from '$kit/ui/toast.svelte';
-import { getPreferences, patchPreferences, type WorkspacePreferences } from '$lib/api/preferences';
+import { getPreferences, getSpeechLanguages, patchPreferences, type SpeechLanguage, type WorkspacePreferences } from '$lib/api/preferences';
 import { listSearchUses, type SearchUseGroup } from '$lib/api/search';
 import { createLocalModelDownloads } from '$lib/features/preferences/state/local-model-downloads.svelte';
 import { createModelCatalog } from '$lib/features/preferences/state/model-catalog.svelte';
 import { voiceProfileId } from '$lib/features/catalog/voice/voice-controller.svelte';
 
-export type RetrievalKind = 'embedding' | 'reranker' | 'decision';
+export type RetrievalKind = 'embedding' | 'reranker' | 'decision' | 'listen';
 
 /** What a profile holds (the preferences shape). */
 // max_cost_day: USD a day; past it its calls are refused until midnight. Every profile has one (null while typed).
-export type RetrievalFields = { label: string; model: string; device?: string | null; max_cost_day?: number | null };
+// languages: a transcription profile's, as codes of `RetrievalController.languages`.
+export type RetrievalFields = {
+  label: string;
+  model: string;
+  device?: string | null;
+  languages?: string[];
+  max_cost_day?: number | null;
+};
 export type RetrievalProfile = RetrievalFields & { id: string; kind: RetrievalKind };
 
 export type RetrievalUse = {
@@ -47,12 +56,14 @@ export type RetrievalUse = {
 
 export type RetrievalModel = { id: string; name: string; provider: string; local: boolean; dims?: number };
 
-export const SECTION = { embedding: 'embedding', reranker: 'rerank', decision: 'decision' } as const;
+export const SECTION = { embedding: 'embedding', reranker: 'rerank', decision: 'decision', listen: 'listen' } as const;
 export const HIRO = 'Hiro';
 
 export class RetrievalController {
   prefs = $state<WorkspacePreferences | null>(null);
   groups = $state<SearchUseGroup[]>([]);
+  /** What a transcription profile's languages are picked from. */
+  languages = $state<SpeechLanguage[]>([]);
   loading = $state(false);
   error = $state<string | null>(null);
   /** The catalog's models and providers (the settings' own lists), for the model picker and the names. */
@@ -80,6 +91,12 @@ export class RetrievalController {
       this.error = null;
     }
     if (uses) this.groups = uses.extensions;
+    if (!this.languages.length) {
+      await getSpeechLanguages().then(
+        (all) => (this.languages = all),
+        (err) => (this.error = errorMessage(err))
+      );
+    }
     this.loading = false;
   };
 
@@ -90,7 +107,11 @@ export class RetrievalController {
       .sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  /** Hiro's four searches first, then each extension's declared uses. */
+  languageName(code: string): string {
+    return this.languages.find((l) => l.code === code)?.name ?? code;
+  }
+
+  /** Hiro's own first, then each extension's declared uses. */
   get uses(): RetrievalUse[] {
     const p = this.prefs;
     if (!p) return [];
@@ -149,6 +170,14 @@ export class RetrievalController {
           p.feelings.way === 'model'
             ? undefined
             : "Asked only when a decision model picks the feeling (Settings → Hiro → Hiro's face)."
+      },
+      {
+        key: 'hiro:listen',
+        source: HIRO,
+        kind: 'listen',
+        label: 'Voice messages',
+        path: 'llm.listen_profile',
+        profileId: p.llm.listen_profile ?? null
       }
     ];
     const extensions = this.groups.flatMap((g) => [
@@ -196,7 +225,9 @@ export class RetrievalController {
         ? this.catalog.embeddingOptions
         : kind === 'reranker'
           ? this.catalog.rerankPickerOptions
-          : this.catalog.decisionOptions;
+          : kind === 'listen'
+            ? this.catalog.sttOptions
+            : this.catalog.decisionOptions;
     const row = rows.find((m) => m.id === modelId);
     if (!row) return undefined;
     const provider = this.catalog.catalogAllProviders.find((x) => x.id === row.provider_id);
@@ -216,7 +247,9 @@ export class RetrievalController {
     const payload: RetrievalFields =
       kind === 'reranker'
         ? { label: fields.label, model: fields.model, device: fields.device || null, max_cost_day }
-        : { label: fields.label, model: fields.model, max_cost_day };
+        : kind === 'listen'
+          ? { label: fields.label, model: fields.model, languages: fields.languages ?? [], max_cost_day }
+          : { label: fields.label, model: fields.model, max_cost_day };
     await patchPreferences({ [`${SECTION[kind]}.profiles.${pid}`]: payload });
     await this.load();
     return pid;
@@ -233,9 +266,9 @@ export class RetrievalController {
     const hiro = Object.fromEntries(
       this.uses.filter((u) => u.path && u.kind === kind && u.profileId === id).map((u) => [u.path as string, null])
     );
-    // Decision profiles have no extensions' uses (only Hiro's feeling picker points at one)
+    // Decision and transcription profiles have no extensions' uses (only Hiro points at one)
     const extensions =
-      section === 'decision'
+      section === 'decision' || section === 'listen'
         ? {}
         : {
             [`${section}.uses`]: Object.fromEntries(

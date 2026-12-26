@@ -83,7 +83,7 @@ api_router.include_router(catalog_router)
 api_router.include_router(providers_router)
 api_router.include_router(preferences_router)
 api_router.include_router(langsmith_router)  # Settings → General → Logs: the AI traces' switch and key
-api_router.include_router(web_search_router)  # Settings → Agent → Tools: the web search's key
+api_router.include_router(web_search_router)  # Settings → Skills and tools: the web search's key
 # Feature-gated: when Image Lab is hidden in the feature ledger, its endpoints are
 # not mounted at all, so the feature is genuinely unusable (not just hidden in the UI).
 if feature_active("image_lab"):

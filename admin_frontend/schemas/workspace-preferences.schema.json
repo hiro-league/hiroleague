@@ -1329,7 +1329,7 @@
           "description": "The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.",
           "title": "Reading pictures"
         },
-        "default_stt": {
+        "listen_profile": {
           "anyOf": [
             {
               "type": "string"
@@ -1339,16 +1339,9 @@
             }
           ],
           "default": null,
-          "model_kind": "stt",
-          "title": "Default speech-to-text model"
-        },
-        "stt_max_cost_day": {
-          "default": 1.0,
-          "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight.",
-          "exclusiveMinimum": 0,
-          "step": 0.25,
-          "title": "Speech to text: daily limit (USD)",
-          "type": "number"
+          "description": "Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.",
+          "listen_profile_ref": true,
+          "title": "Transcription profile"
         },
         "voice_hints": {
           "$ref": "#/$defs/VoiceHintsPreferences"
@@ -1410,8 +1403,7 @@
         "chat_profile",
         "background_profile",
         "vision_profile",
-        "default_stt",
-        "stt_max_cost_day",
+        "listen_profile",
         "voice_hints",
         "http_keepalive_s",
         "request_timeout_s",
@@ -1489,6 +1481,64 @@
         "most_unanswered",
         "most_spent"
       ]
+    },
+    "ListenPreferences": {
+      "description": "``prefs.listen``: the transcription profiles.",
+      "properties": {
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ListenProfile"
+          },
+          "preferencesSaveSkip": true,
+          "title": "Profiles",
+          "type": "object"
+        }
+      },
+      "title": "ListenPreferences",
+      "type": "object",
+      "required": [
+        "profiles"
+      ]
+    },
+    "ListenProfile": {
+      "description": "One transcription profile (module notes).",
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 3,
+          "title": "Model",
+          "type": "string"
+        },
+        "languages": {
+          "description": "The languages spoken in voice messages.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Languages",
+          "type": "array"
+        },
+        "max_cost_day": {
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "model",
+        "languages",
+        "max_cost_day"
+      ],
+      "title": "ListenProfile",
+      "type": "object"
     },
     "LocalServerSettings": {
       "description": "How the core loads models on a local server (Part B, ported from HomeHiro's ModelSetup).",
@@ -2193,18 +2243,8 @@
       ]
     },
     "VoiceHintsPreferences": {
-      "description": "What Hiro tells the voice message model to expect (``services/stt/hints.py``). Read at each voice message, so a\nsave counts from the next one.",
+      "description": "What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the\nlanguages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from\nthe next one.",
       "properties": {
-        "languages": {
-          "description": "The languages spoken in voice messages.",
-          "items": {
-            "type": "string"
-          },
-          "maxItems": 20,
-          "title": "Languages",
-          "type": "array",
-          "writeWhole": true
-        },
         "names_off": {
           "description": "Hiro's name, the people's and the apps'. A name taken out is not sent.",
           "items": {
@@ -2236,7 +2276,6 @@
       "title": "VoiceHintsPreferences",
       "type": "object",
       "required": [
-        "languages",
         "names_off",
         "words",
         "free_text"
@@ -2354,7 +2393,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 8,
+      "default": 9,
       "readOnly": true,
       "title": "Version",
       "type": "integer"
@@ -2421,6 +2460,9 @@
     },
     "feelings": {
       "$ref": "#/$defs/FeelingsPreferences"
+    },
+    "listen": {
+      "$ref": "#/$defs/ListenPreferences"
     }
   },
   "title": "WorkspacePreferences",
@@ -2445,6 +2487,7 @@
     "embedding",
     "rerank",
     "decision",
-    "feelings"
+    "feelings",
+    "listen"
   ]
 }

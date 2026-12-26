@@ -653,7 +653,7 @@ async def _main(
     # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
     scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True,
                        describe=mind_events.reminder_job_details(workspace_path))
-    # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
+    # Reminders switched back on by the owner plan their wake-ups again (Settings → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
     scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
@@ -686,7 +686,7 @@ async def _main(
     ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
     # The owner switched a person on or off for Hiro's first messages, or the family list changed
     get_domain_event_bus().subscribe(DomainEventType.PEOPLE_CHANGED, initiation.people_changed)
-    # A skill the owner switches off (Settings → Agent) while Hiro uses it stops at once, one switched off while the core
+    # A skill the owner switches off (Settings → Skills and tools) while Hiro uses it stops at once, one switched off while the core
     # was down too
     from hirocli.services.skills import uses as skill_uses_now
 

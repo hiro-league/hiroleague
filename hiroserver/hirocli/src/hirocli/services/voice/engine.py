@@ -250,7 +250,7 @@ def _add_saved(folder: Path, cost: float) -> None:
 
 
 def cache_stats(workspace_path: Path) -> dict[str, object]:
-    """What the clip cache holds now and what it saved (for Preferences → General → Spoken clips)."""
+    """What the clip cache holds now and what it saved (for Preferences → General → Logs)."""
     folder = clips_dir(workspace_path)
     clips = list(folder.glob("*.ogg")) if folder.exists() else []
     stats = _read_stats(folder) if folder.exists() else {}

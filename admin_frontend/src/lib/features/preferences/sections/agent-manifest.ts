@@ -8,7 +8,6 @@
  * doesn't surface (see the manifest test's UNEXPOSED set).
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
-import { switchedOff, switchedOffBanner } from '$lib/features/preferences/shared/feature-gates';
 import type { WorkspacePreferences } from '$lib/api/preferences';
 import {
   manifestFieldPaths,
@@ -60,133 +59,27 @@ export const AGENT_MANIFEST: PrefTabManifest = {
         // How long a message Hiro sends keeps trying to reach WhatsApp or the app (Ground B, phase 10)
         {
           kind: 'grid',
-          fields: [{ kind: 'number', path: 'chat.trying_hours' }]
+          fields: [
+            { kind: 'number', path: 'chat.trying_hours' },
+            { kind: 'toggle', path: 'chat.cite_sources' }
+          ]
         },
-        // Toggles stacked in the left column so the prompts fill the right column.
         {
           kind: 'grid',
           fields: [
             {
-              kind: 'column',
-              fields: [
-                { kind: 'toggle', path: 'chat.cite_sources' },
-              ]
+              kind: 'prompt',
+              path: 'chat.instructions',
+              hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
+              ariaLabel: 'Chat answering instructions (markdown)',
+              editorLabel: 'Instructions markdown editor'
             },
-            {
-              kind: 'column',
-              fields: [
-                {
-                  kind: 'prompt',
-                  path: 'chat.instructions',
-                  hint: 'General answering guidance injected into the current user turn (ahead of the question), alongside any retrieved knowledge and memories. Authored in Markdown; sent to the model as text.',
-                  ariaLabel: 'Chat answering instructions (markdown)',
-                  editorLabel: 'Instructions markdown editor'
-                },
-                // Hiro's manners: one text, read by a reply and by a conversation Hiro starts
-                {
-                  kind: 'prompt',
-                  path: 'chat.manners',
-                  ariaLabel: 'Manners (markdown)',
-                  editorLabel: 'Manners markdown editor'
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    {
-      kind: 'card',
-      id: 'agentTools',
-      title: 'Tools',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.agentTools,
-      collapsible: true,
-      body: [
-        // Left: the main switch (dimmed while no tool needs it), then the tools it turns on. Right: the tools used
-        // with agent tools on or off (App status). Each tool's switch writes chat.tools_off.
-        {
-          kind: 'grid',
-          fields: [
-            { kind: 'custom', component: 'agentTools', paths: ['chat.tools_enabled'] },
-            { kind: 'custom', component: 'alwaysTools', paths: ['chat.tools_off'] }
-          ]
-        },
-        { kind: 'custom', component: 'webSearchKey', paths: [] }
-      ]
-    },
-    // Hiro's skills, beside the tools (What Hiro has in mind, phase 1): each one's switch, and its text to read
-    {
-      kind: 'card',
-      id: 'agentSkills',
-      title: 'Skills',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.agentSkills,
-      collapsible: true,
-      body: [{ kind: 'custom', component: 'skillSwitches', paths: ['chat.skills_off'] }]
-    },
-    // The reminder agent (Hiro Row 1 - Mind A): its AI profile and its prompt, beside Hiro's other jobs. The rest of
-    // the reminders' settings are the Reminders and limits tab's.
-    {
-      kind: 'card',
-      id: 'agentReminders',
-      title: 'Reminders',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.agentReminders,
-      collapsible: true,
-      body: [
-        // Dimmed while the owner has reminders switched off as a whole (General → Features)
-        {
-          kind: 'gated',
-          disabledWhen: switchedOff('reminders'),
-          banner: switchedOffBanner('reminders'),
-          fields: [
-            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'reminders.agent_profile' }] },
-            // The prompt in three parts: every call sends the shared one, then its own case's
+            // Hiro's manners: one text, read by a reply and by a conversation Hiro starts
             {
               kind: 'prompt',
-              path: 'reminders.agent_prompt',
-              hint: 'Sent with every call: who the reminder agent is and how it writes a reminder. Authored in Markdown.',
-              ariaLabel: 'Reminder agent shared prompt (markdown)',
-              editorLabel: 'Reminder agent shared prompt editor'
-            },
-            {
-              kind: 'prompt',
-              path: 'reminders.note_prompt',
-              hint: 'Added when Hiro sends a note: how the agent tells a new reminder from one the person already has. Authored in Markdown.',
-              ariaLabel: 'Reminder agent note prompt (markdown)',
-              editorLabel: 'Reminder agent note prompt editor'
-            },
-            {
-              kind: 'prompt',
-              path: 'reminders.look_prompt',
-              hint: 'Added at a next look: how the agent reads a person’s reminders again. Authored in Markdown.',
-              ariaLabel: 'Reminder agent next look prompt (markdown)',
-              editorLabel: 'Reminder agent next look prompt editor'
-            }
-          ]
-        }
-      ]
-    },
-    // The initiation turn (Hiro Row 1 - Mind B): its AI profile and its prompt, beside Hiro's other jobs. How often
-    // Hiro wakes is the Reminders and limits tab's.
-    {
-      kind: 'card',
-      id: 'agentInitiation',
-      title: 'Initiation',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.agentInitiation,
-      collapsible: true,
-      body: [
-        // Dimmed while the owner has initiation switched off as a whole (General → Features)
-        {
-          kind: 'gated',
-          disabledWhen: switchedOff('initiation'),
-          banner: switchedOffBanner('initiation'),
-          fields: [
-            { kind: 'grid', fields: [{ kind: 'aiProfile', path: 'initiation.profile' }] },
-            {
-              kind: 'prompt',
-              path: 'initiation.prompt',
-              hint: 'Sent when Hiro wakes for a person: how it decides whether to start a conversation, and what it writes. Authored in Markdown.',
-              ariaLabel: 'Initiation turn prompt (markdown)',
-              editorLabel: 'Initiation turn prompt editor'
+              path: 'chat.manners',
+              ariaLabel: 'Manners (markdown)',
+              editorLabel: 'Manners markdown editor'
             }
           ]
         }
@@ -232,22 +125,27 @@ export const AGENT_MANIFEST: PrefTabManifest = {
             gatedMemoryField({ kind: 'aiProfile', path: 'memory.person.profile' })
           ]
         },
-        gatedMemoryField({
-          kind: 'prompt',
-          path: 'memory.person.prompt',
-          hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
-          ariaLabel: 'Memory extraction prompt (markdown)',
-          editorLabel: 'Memory extraction prompt editor'
-        }),
-        // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
-        // window) — NOT the answer-time chat instructions, and applied to memory only.
-        gatedMemoryField({
-          kind: 'prompt',
-          path: 'memory.extraction.instructions',
-          hint: 'Guidance appended to the graph fact-extractor when ingesting chat memory (a two-speaker window of user + assistant turns). By default it tells the extractor to record facts about the user only, using the assistant’s turns as context. This shapes WHICH facts are stored — it is separate from the answer-time chat instructions, and applies to conversation memory only (not knowledge documents).',
-          ariaLabel: 'Memory extraction instructions',
-          editorLabel: 'Memory extraction instructions editor'
-        })
+        {
+          kind: 'grid',
+          fields: [
+            gatedMemoryField({
+              kind: 'prompt',
+              path: 'memory.person.prompt',
+              hint: 'Sent with every memory extraction: how it keeps what Hiro knows about a person and what is on their mind, from the new exchanges of a conversation. Authored in Markdown.',
+              ariaLabel: 'Memory extraction prompt (markdown)',
+              editorLabel: 'Memory extraction prompt editor'
+            }),
+            // Extraction-time guidance for chat memory (which facts enter the graph from a two-speaker
+            // window) — NOT the answer-time chat instructions, and applied to memory only.
+            gatedMemoryField({
+              kind: 'prompt',
+              path: 'memory.extraction.instructions',
+              hint: 'Guidance appended to the graph fact-extractor when ingesting chat memory (a two-speaker window of user + assistant turns). By default it tells the extractor to record facts about the user only, using the assistant’s turns as context. This shapes WHICH facts are stored — it is separate from the answer-time chat instructions, and applies to conversation memory only (not knowledge documents).',
+              ariaLabel: 'Memory extraction instructions',
+              editorLabel: 'Memory extraction instructions editor'
+            })
+          ]
+        }
       ]
     }
   ]

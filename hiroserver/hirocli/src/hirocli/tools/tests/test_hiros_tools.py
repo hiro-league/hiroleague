@@ -48,6 +48,8 @@ HIROS_TOOLS: dict[str, str] = {
     # the web (the harness plan): any question can need them, and the owner decides with agent tools
     **dict.fromkeys(["web_search", "web_open"], "with_tools"),
 }
+# The ones that are part of how Hiro works, with no switch
+_BUILT_IN = {"skill_read", "skill_leave", "look_up"}
 # The order a turn is offered them in: taking a skill up, leaving it and looking up first
 _FIRST = ["skill_read", "skill_leave", "look_up"]
 _IN_ORDER = [*_FIRST, *sorted(HIROS_TOOLS.keys() - {*_FIRST})]
@@ -86,7 +88,7 @@ def test_settings_reads_hiros_tools_for_their_switches() -> None:
     assert views["extension_state"] == {
         "name": "extension_state", "label": "App status",
         "help": "Hiro reads the live status of the connected apps, for example who is home.", "available": "always",
-        "on": True, "follows": "",
+        "on": True, "follows": "", "built_in": False,
     }
     assert {v.name: v.on for v in hiro_tool_views(["extension_state"])}["extension_state"] is False
 
@@ -119,6 +121,16 @@ def test_a_tool_the_owner_turned_off_is_in_no_turn(tmp_path: Path) -> None:
     for tools_enabled, all_of_them in ((True, _IN_ORDER), (False, _ALWAYS)):
         offered = tools_offered(registry, _owner(tmp_path), tools_enabled, ["extension_state", "web_search"])
         assert offered == [n for n in all_of_them if n not in ("extension_state", "web_search")]
+
+
+def test_the_built_in_tools_cant_be_turned_off(tmp_path: Path) -> None:
+    from hirocli.admin_svelte.routes.preferences import hiro_tool_views
+
+    registry = _registry()
+    assert {t.name for t in registry.hiro_tools() if type(t).built_in} == _BUILT_IN
+    # A name left in the settings from when it had a switch counts for nothing
+    assert _BUILT_IN <= set(tools_offered(registry, _owner(tmp_path), False, list(_BUILT_IN)))
+    assert all(v.on and v.built_in for v in hiro_tool_views(list(_BUILT_IN)) if v.name in _BUILT_IN)
 
 
 def test_a_name_in_tools_off_that_isnt_one_of_hiros_tools_is_ignored(tmp_path: Path) -> None:

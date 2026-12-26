@@ -11,6 +11,7 @@ from hirocli.domain.available_models import AvailableModelsService
 from hirocli.domain.credential_store import CredentialStore
 from hirocli.domain.model_catalog import ModelCatalog, clear_model_catalog_cache
 from hirocli.domain.onboarding_defaults import (
+    pick_listen_model,
     apply_suggested_defaults,
     compute_suggested_defaults,
     fill_onboarding_defaults,
@@ -268,3 +269,19 @@ def test_recalls_model_follows_the_keys_when_chat_moves_and_never_the_owners_own
     recall.model = "openai:gpt-6.1-sol"  # the owner's own pick stays
     set_background_profiles(prefs, gemini, chat_was=claude, job_models=with_google)
     assert _recall(prefs) == "openai:gpt-6.1-sol"
+
+
+def test_picking_what_hiro_listens_with_keeps_the_profiles_languages_and_limit() -> None:
+    prefs = WorkspacePreferences()
+    pick_listen_model(prefs, "google:gemini-transcribe-1")
+    assert prefs.llm.listen_profile == "listen"
+    profile = prefs.listen.profiles["listen"]
+    profile.languages, profile.max_cost_day = ["ar-EG"], 3.0
+    # Another model: the same profile moves to it
+    pick_listen_model(prefs, "openai:gpt-transcribe")
+    assert (profile.model, profile.languages, profile.max_cost_day) == ("openai:gpt-transcribe", ["ar-EG"], 3.0)
+    # Off, then on again with the same model: the profile comes back as it was
+    pick_listen_model(prefs, None)
+    assert prefs.llm.listen_profile is None
+    pick_listen_model(prefs, "openai:gpt-transcribe")
+    assert prefs.llm.listen_profile == "listen" and prefs.listen.profiles == {"listen": profile}

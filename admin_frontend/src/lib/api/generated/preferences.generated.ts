@@ -14,149 +14,10 @@ export type DefaultProfile = string | null;
  * The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.
  */
 export type ReadingPictures = string | null;
-export type DefaultSpeechToTextModel = string | null;
 /**
- * What listening to voice messages may spend a day; past it they aren't heard until midnight.
+ * Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.
  */
-export type SpeechToTextDailyLimitUSD = number;
-/**
- * The languages spoken in voice messages.
- *
- * @maxItems 20
- */
-export type Languages =
-  | []
-  | [string]
-  | [string, string]
-  | [string, string, string]
-  | [string, string, string, string]
-  | [string, string, string, string, string]
-  | [string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string, string, string, string, string]
-  | [string, string, string, string, string, string, string, string, string, string, string, string, string, string]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ]
-  | [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string
-    ];
+export type TranscriptionProfile = string | null;
 /**
  * Hiro's name, the people's and the apps'. A name taken out is not sent.
  */
@@ -671,6 +532,150 @@ export type ReplyAction = boolean;
  * A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.
  */
 export type WhatsAppFaceFromStrength = number;
+export type Name4 = string;
+export type Model6 = string;
+/**
+ * The languages spoken in voice messages.
+ *
+ * @maxItems 20
+ */
+export type Languages =
+  | []
+  | [string]
+  | [string, string]
+  | [string, string, string]
+  | [string, string, string, string]
+  | [string, string, string, string, string]
+  | [string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ];
+/**
+ * USD a day; its calls stop until midnight once it is spent
+ */
+export type DailyLimitUSD6 = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -696,6 +701,7 @@ export interface WorkspacePreferences {
   rerank: RerankPreferences;
   decision: DecisionPreferences;
   feelings: FeelingsPreferences;
+  listen: ListenPreferences;
 }
 /**
  * Which catalog models to use when the workspace has credentials for them, and the AI profiles
@@ -710,8 +716,7 @@ export interface LLMPreferences {
   chat_profile: HiroSChat;
   background_profile: DefaultProfile;
   vision_profile: ReadingPictures;
-  default_stt: DefaultSpeechToTextModel;
-  stt_max_cost_day: SpeechToTextDailyLimitUSD;
+  listen_profile: TranscriptionProfile;
   voice_hints: VoiceHintsPreferences;
   http_keepalive_s: ProviderConnectionKeepaliveSeconds;
   request_timeout_s: ProviderResponseTimeoutSeconds;
@@ -720,11 +725,11 @@ export interface LLMPreferences {
   default_image_profile: DefaultImageProfile;
 }
 /**
- * What Hiro tells the voice message model to expect (``services/stt/hints.py``). Read at each voice message, so a
- * save counts from the next one.
+ * What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the
+ * languages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from
+ * the next one.
  */
 export interface VoiceHintsPreferences {
-  languages: Languages;
   names_off: NamesHiroKnows;
   words: YourWords;
   free_text: FreeText;
@@ -1202,4 +1207,22 @@ export interface FeelingsPreferences {
   reply_feeling: ReplyFeeling;
   reply_action: ReplyAction;
   whatsapp_face_strength: WhatsAppFaceFromStrength;
+}
+/**
+ * ``prefs.listen``: the transcription profiles.
+ */
+export interface ListenPreferences {
+  profiles: Profiles5;
+}
+export interface Profiles5 {
+  [k: string]: ListenProfile;
+}
+/**
+ * One transcription profile (module notes).
+ */
+export interface ListenProfile {
+  label: Name4;
+  model: Model6;
+  languages: Languages;
+  max_cost_day: DailyLimitUSD6;
 }

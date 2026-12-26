@@ -105,7 +105,7 @@ def test_a_good_key_is_checked_then_saved_and_picks_chat_and_memory(ctx: Context
     assert CredentialStore(ctx.path, ctx.workspace_id).is_configured("openai")
     assert by_id(ctx)["ai"].done and by_id(ctx)["memory"].done
     names = [get_model_catalog().get_model(prefs.ai.profiles[prefs.llm.chat_profile].model).display_name,
-             get_model_catalog().get_model(prefs.llm.default_stt).display_name]
+             get_model_catalog().get_model(prefs.listen.profiles[prefs.llm.listen_profile].model).display_name]
     assert saved.said.startswith(f"Hiro chats with {names[0]}, listens with {names[1]} and remembers with ")
 
 

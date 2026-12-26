@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from ...domain.available_models import AvailableModelsService
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
-from ...domain.preferences import load_preferences
+from ...domain.preferences import load_preferences, picked_listen_profile
 from .core_items import MEMORY_LATER, Context, memory_locked, set_models
 from .providers import configured
 
@@ -49,8 +49,9 @@ def suggested(ctx: Context) -> Picks:
     kept = configured(ctx)
     prefs = load_preferences(ctx.path)
     chat = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
+    listen = picked_listen_profile(prefs)
     locked = memory_locked(ctx)
-    now = {"chat": chat.model if chat else None, "listen": prefs.llm.default_stt, "memory": locked}
+    now = {"chat": chat.model if chat else None, "listen": listen.model if listen else None, "memory": locked}
     picks = Picks(memory_locked=locked is not None)
     for job, kind, _level in JOBS:
         current = now[job]

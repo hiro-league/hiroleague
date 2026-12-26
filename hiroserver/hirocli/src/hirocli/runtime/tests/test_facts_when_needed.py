@@ -305,8 +305,8 @@ def test_a_long_skill_shows_what_was_last_spoken_of_and_a_look_up_reads_the_rest
     full = michel.turn(_look("Media: Films")).answers[0]
     assert full.startswith("Films:\n- Loves Arrival\n- Saw film 1\n") and full.count("\n- ") == 6
     assert michel.turn(_look("Media: Films", words="film 4")).answers == ["Films:\n- Saw film 4"]
-    # With the look up switched off, nothing points to it
-    _prefs(michel.house, tools_off=["look_up"])
+    # In a turn that isn't offered the look up, nothing points to it
+    monkeypatch.setattr(LookUpTool, "available_to_hiro", "never")
     off = michel.turn()
     assert "3 more under this heading aren't shown." in off.after and "look_up" not in off.before + off.after
 
@@ -369,8 +369,9 @@ def test_the_whole_stretch_of_a_skill_stays_shown_and_only_what_came_before_it_i
     assert "Film talk 1" in michel.turn(_look("This conversation")).answers[0]
 
 
-def test_without_the_look_up_nothing_is_said_of_the_messages_left_out(michel: Chat) -> None:
-    _prefs(michel.house, tools_off=["look_up"])
+def test_without_the_look_up_nothing_is_said_of_the_messages_left_out(
+        michel: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(LookUpTool, "available_to_hiro", "never")
     for _ in range(4):
         michel.turn()
     assert "This conversation began" not in michel.turn().before

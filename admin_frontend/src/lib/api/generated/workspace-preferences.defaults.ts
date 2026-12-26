@@ -3,15 +3,13 @@
 import type { WorkspacePreferences } from './preferences.generated';
 
 export const DEFAULT_WORKSPACE_PREFERENCES = {
-  "version": 8,
+  "version": 9,
   "llm": {
     "chat_profile": null,
     "background_profile": null,
     "vision_profile": null,
-    "default_stt": null,
-    "stt_max_cost_day": 1.0,
+    "listen_profile": null,
     "voice_hints": {
-      "languages": [],
       "names_off": [],
       "words": [],
       "free_text": ""
@@ -262,5 +260,8 @@ export const DEFAULT_WORKSPACE_PREFERENCES = {
     "reply_feeling": true,
     "reply_action": true,
     "whatsapp_face_strength": 0.7
+  },
+  "listen": {
+    "profiles": {}
   }
 } as WorkspacePreferences;

@@ -33,6 +33,7 @@ import {
   MessageCircleQuestionMark,
   MessageSquare,
   MessagesSquare,
+  Mic,
   Palette,
   Plug,
   Puzzle,
@@ -44,12 +45,14 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  ToggleRight,
   Split,
   User,
   UserRound,
   Users,
   Waypoints,
   Workflow,
+  Wrench,
   Zap
 } from '@lucide/svelte';
 import { can } from '$kit/state/pages';
@@ -83,6 +86,7 @@ const ICONS: Record<string, Component> = {
   list: List,
   message: MessageSquare,
   messages: MessagesSquare,
+  mic: Mic,
   page: FileText,
   palette: Palette,
   person: UserRound,
@@ -105,6 +109,8 @@ const ICONS: Record<string, Component> = {
   voice: AudioLines,
   waypoints: Waypoints,
   workflow: Workflow,
+  toggle: ToggleRight,
+  wrench: Wrench,
   zap: Zap
 };
 

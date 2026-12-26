@@ -35,9 +35,8 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
       chat_profile: null,
       background_profile: null,
       vision_profile: null,
-      stt_max_cost_day: 1,
-      default_stt: null,
-      voice_hints: { languages: [], names_off: [], words: [], free_text: '' },
+      listen_profile: null,
+      voice_hints: { names_off: [], words: [], free_text: '' },
       http_keepalive_s: 300,
       request_timeout_s: 180,
       max_retries: 2,
@@ -115,6 +114,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     decision: { profiles: {} },
+    listen: { profiles: {} },
     feelings: { way: 'mind', profile: null, time_limit_s: 3, min_probability: 0.1, min_probability_extras: 0.2, strip_every: 4, action_every: 6,
       react_feeling: true, react_action: true, reply_feeling: true, reply_action: true,
       whatsapp_face_strength: 0.7 }
@@ -136,12 +136,12 @@ describe('editsForSave', () => {
     expect(diffEdits(baseline, draft)).toEqual({ 'memory.user_name': 'Misho' });
   });
 
-  it('coerces cleared model ids to null', () => {
+  it('coerces a cleared pick to null', () => {
     const baseline = makePrefs();
-    baseline.llm.default_stt = 'openai:whisper-1';
+    baseline.llm.listen_profile = 'listen';
     const draft = cloneWorkspacePreferences(baseline);
-    draft.llm.default_stt = '';
-    expect(diffEdits(baseline, draft)).toEqual({ 'llm.default_stt': null });
+    draft.llm.listen_profile = '';
+    expect(diffEdits(baseline, draft)).toEqual({ 'llm.listen_profile': null });
   });
 
   // Phase 7b step 5: a job's AI-profile field is a plain nullable leaf — picking and clearing it
@@ -280,12 +280,12 @@ describe('editsForSave', () => {
     }
   });
 
-  it('coerces a removed nullable model key to null', () => {
+  it('coerces a removed nullable key to null', () => {
     const baseline = makePrefs();
-    baseline.llm.default_stt = 'openai:whisper-1';
+    baseline.llm.listen_profile = 'listen';
     const draft = cloneWorkspacePreferences(baseline);
-    delete (draft.llm as unknown as Record<string, unknown>).default_stt;
-    expect(diffEdits(baseline, draft)).toEqual({ 'llm.default_stt': null });
+    delete (draft.llm as unknown as Record<string, unknown>).listen_profile;
+    expect(diffEdits(baseline, draft)).toEqual({ 'llm.listen_profile': null });
     expect(isDirty(baseline, draft)).toBe(true);
   });
 

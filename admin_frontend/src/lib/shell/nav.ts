@@ -137,6 +137,7 @@ export const navItems: NavItem[] = [
         subs: [
           { id: 'profiles', label: 'AI profiles', icon: 'sparkles' },
           { id: 'voices', label: 'Voice profiles', icon: 'voice' },
+          { id: 'transcription', label: 'Transcription profiles', icon: 'mic' },
           { id: 'embedders', label: 'Embedding profiles', icon: 'layers' },
           { id: 'rerankers', label: 'Reranker profiles', icon: 'sort' },
           { id: 'decisions', label: 'Decision profiles', icon: 'split' },
@@ -155,12 +156,13 @@ export const navItems: NavItem[] = [
     // its character (photo, name and texts) and two settings (its chat and voice), and shows each person what is theirs
     tabs: [
       { id: 'models', label: 'General', icon: 'sliders', feature: 'settings' },
-      { id: 'hiro', label: 'Hiro', icon: 'user', feature: ['assistant.characters', 'settings'] },
       { id: 'agent', label: 'Agent', icon: 'bot', feature: 'settings' },
       { id: 'graph-engine', label: 'Memory', icon: 'brain', feature: 'settings' },
-      { id: 'knowledge', label: 'Knowledge', icon: 'database', feature: 'settings', ledger: 'knowledge' },
-      // Hiro Row 1 - Mind A: the permission gate's limits, where Hiro's messages go, the parts of the day
-      { id: 'reminders', label: 'Reminders and limits', icon: 'bell', feature: 'settings' }
+      { id: 'hiro', label: 'Hiro', icon: 'user', feature: ['assistant.characters', 'settings'] },
+      // What the owner switches on or off as a whole: initiation and reminders, and the limits on what they send
+      { id: 'features', label: 'Features', icon: 'toggle', feature: 'settings' },
+      { id: 'skills-tools', label: 'Skills and tools', icon: 'wrench', feature: 'settings' },
+      { id: 'knowledge', label: 'Knowledge', icon: 'database', feature: 'settings', ledger: 'knowledge' }
     ]
   },
   {

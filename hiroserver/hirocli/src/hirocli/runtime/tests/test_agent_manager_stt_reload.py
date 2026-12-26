@@ -1,4 +1,4 @@
-"""Tests for AgentManager hot-reloading STT when ``llm.default_stt`` changes."""
+"""Tests for AgentManager hot-reloading STT when the transcription profile Hiro listens with changes."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def _make_agent_manager(workspace_path: Path) -> AgentManager:
 
 
 @pytest.mark.asyncio
-async def test_default_stt_change_swaps_stt_on_manager_and_graph(
+async def test_another_listening_model_swaps_stt_on_manager_and_graph(
     tmp_path: Path,
 ) -> None:
     mgr = _make_agent_manager(tmp_path)
@@ -105,22 +105,31 @@ async def test_default_stt_change_swaps_stt_on_manager_and_graph(
 
     try:
         reactor.on_change(
-            "llm.default_stt",
+            "llm.listen_profile",
             mgr._reload_stt_on_change,
             key="agent.stt",
             debounce_ms=10,
         )
+        reactor.on_change("listen.profiles", mgr._reload_stt_on_change, key="agent.listen-profiles", debounce_ms=10)
 
         with patch(
             "hirocli.services.stt.create_stt_service",
             side_effect=fake_create_stt_service,
         ):
-            mgr._ctx.preferences.update(
-                "llm.default_stt", "openai:gpt-4o-mini-transcribe",
-            )
-            await _until(lambda: mgr._stt is new_stt)
+            profile = {"label": "Listen", "model": "openai:gpt-4o-transcribe"}
+            mgr._ctx.preferences.update_many({"listen.profiles.listen": profile, "llm.listen_profile": "listen"})
+            # A pick and its new profile are two settings: each rebuilds
+            await _until(lambda: len(rebuilds) == 2)
+            built = len(rebuilds)
+            # Read at each voice message: they rebuild nothing
+            profile |= {"languages": ["en-US"], "max_cost_day": 2.0}
+            mgr._ctx.preferences.update_many({"listen.profiles.listen": profile})
+            await asyncio.sleep(0.05)
+            assert len(rebuilds) == built
+            profile |= {"model": "openai:gpt-4o-mini-transcribe"}
+            mgr._ctx.preferences.update_many({"listen.profiles.listen": profile})
+            await _until(lambda: len(rebuilds) == built + 1)
 
-        assert rebuilds == [tmp_path]
         assert mgr._stt is new_stt
         assert mgr._graph.services.stt is new_stt
     finally:
@@ -430,11 +439,12 @@ async def test_unrelated_preference_change_does_not_reload_stt_or_memory(
 
     try:
         reactor.on_change(
-            "llm.default_stt",
+            "llm.listen_profile",
             mgr._reload_stt_on_change,
             key="agent.stt",
             debounce_ms=10,
         )
+        reactor.on_change("listen.profiles", mgr._reload_stt_on_change, key="agent.listen-profiles", debounce_ms=10)
         reactor.on_change(
             "memory",
             mgr._reload_memory_on_change,

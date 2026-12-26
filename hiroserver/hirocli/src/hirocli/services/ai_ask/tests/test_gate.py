@@ -259,7 +259,8 @@ def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(
     from hirocli.services.stt.service import STTService
 
     _live(monkeypatch, {})
-    stt = STTService([_gemini_stt()], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    stt = STTService([_gemini_stt()], workspace_path=tmp_path, catalog_providers={"gemini": "google"},
+                     payer=Payer("voice_notes", "listen", "listen", "Transcription"))
     with spending(person_id="cp-mom"):
         assert asyncio.run(stt.transcribe("aGVsbG8=", audio_seconds=2.0)).text == "hello"
     (row,) = _rows(tmp_path)
@@ -269,17 +270,19 @@ def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(
     assert (row["tokens_in"], row["tokens_out"], row["profile_id"]) == (50, 5, "listen")
 
 
-def test_a_voice_note_past_speech_to_texts_daily_limit_is_refused_before_the_provider(tmp_path: Path, monkeypatch) -> None:
-    from hirocli.services.stt.service import LISTEN_PAYER, STTService
+def test_a_voice_note_past_its_profiles_daily_limit_is_refused_before_the_provider(tmp_path: Path, monkeypatch) -> None:
+    from hirocli.services.stt.service import STTService
 
-    _live(monkeypatch, {"llm": {"stt_max_cost_day": 0.4}})
+    _live(monkeypatch, {"listen": {"profiles": {"listen": {
+        "label": "Voice notes", "model": "google:gemini-stt-test", "max_cost_day": 0.4}}}})
+    payer = Payer("voice_notes", "listen", "listen", "Voice notes")
     provider = _gemini_stt()
-    stt = STTService([provider], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    stt = STTService([provider], workspace_path=tmp_path, catalog_providers={"gemini": "google"}, payer=payer)
     for _ in range(2):  # $0.50 today, past its $0.40
-        gate.record(tmp_path, LISTEN_PAYER, kind="transcription", model_id="google:gemini-stt-test", cost=0.25)
+        gate.record(tmp_path, payer, kind="transcription", model_id="google:gemini-stt-test", cost=0.25)
     with pytest.raises(GateLimitReached) as raised:
         asyncio.run(stt.transcribe("aGVsbG8="))
-    assert raised.value.why == "Speech to text: its $0.4 for today is used (again after midnight)"
+    assert raised.value.why == "Voice notes: its $0.4 for today is used (again after midnight)"
     assert provider.calls == 0
 
 

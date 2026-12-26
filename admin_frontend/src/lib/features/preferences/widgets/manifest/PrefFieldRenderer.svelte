@@ -22,7 +22,6 @@
   import PrefTimeField from '$lib/features/preferences/widgets/PrefTimeField.svelte';
   import PrefTextareaField from '$lib/features/preferences/widgets/PrefTextareaField.svelte';
   import PrefSelectField from '$lib/features/preferences/widgets/PrefSelectField.svelte';
-  import PrefModelPicker from '$lib/features/preferences/widgets/PrefModelPicker.svelte';
   import PrefProfileField from '$lib/features/preferences/widgets/PrefProfileField.svelte';
   import PrefPanel from '$lib/features/preferences/widgets/PrefPanel.svelte';
   import PromptField from '$lib/features/preferences/widgets/prompts/PromptField.svelte';
@@ -30,7 +29,7 @@
   import HelpTip from '$kit/ui/help-tip.svelte';
   import PrefFieldRenderer from './PrefFieldRenderer.svelte';
   import SpokenClipsStats from '$lib/features/preferences/sections/SpokenClipsStats.svelte';
-  import FeatureSwitches from '$lib/features/preferences/sections/FeatureSwitches.svelte';
+  import FeatureSwitch from '$lib/features/preferences/sections/features/FeatureSwitch.svelte';
   import ToolSwitches from '$lib/features/preferences/sections/ToolSwitches.svelte';
   import SkillSwitches from '$lib/features/preferences/sections/SkillSwitches.svelte';
   import FaceRendererSetting from '$lib/features/preferences/sections/FaceRendererSetting.svelte';
@@ -43,11 +42,11 @@
   let { ctrl, spec }: { ctrl: PreferencesController; spec: PrefFieldSpec } = $props();
 
   // String key → bespoke field component. The typed record makes a missing/typo key a compile error.
-  // The tools' two groups take a prop, so they are drawn by name below rather than from this record.
-  type ToolGroupKey = 'alwaysTools' | 'agentTools';
-  const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, ToolGroupKey>, Component<{ ctrl: PreferencesController }>> = {
+  // The tools' two groups and the features' switches take a prop, so they are drawn by name below rather than from
+  // this record.
+  type DrawnByName = 'alwaysTools' | 'agentTools' | 'initiationSwitch' | 'remindersSwitch';
+  const CUSTOM_FIELDS: Record<Exclude<CustomFieldKey, DrawnByName>, Component<{ ctrl: PreferencesController }>> = {
     spokenClipsStats: SpokenClipsStats, // Phase 7b: what the spoken-clip cache holds and saved
-    featureSwitches: FeatureSwitches, // the owner's switches for whole features (features.off)
     initiationSettings: InitiationSettings, // Hiro Row 1 - Mind B: the wake frequency
     faceRenderer: FaceRendererSetting, // mockup (Hiro Row 1 - Body): what draws Hiro's face
     webSearchKey: WebSearchKey, // the owner's own web search: its key, optional
@@ -75,7 +74,7 @@
     hint={spec.hint}
   />
 {:else if spec.kind === 'toggle'}
-  <PrefToggleField {ctrl} path={spec.path} hint={spec.hint} />
+  <PrefToggleField {ctrl} path={spec.path} hint={spec.hint} label={spec.label} inverted={spec.inverted} />
 {:else if spec.kind === 'time'}
   <PrefTimeField {ctrl} path={spec.path} endPath={spec.endPath} label={spec.label} />
 {:else if spec.kind === 'textarea'}
@@ -96,14 +95,6 @@
           .filter(Boolean)
           .join(' ')
       : undefined}
-  />
-{:else if spec.kind === 'model'}
-  <PrefModelPicker
-    {ctrl}
-    kind={spec.modelKind}
-    path={spec.path}
-    embedded
-    labelled={spec.labelled ?? false}
   />
 {:else if spec.kind === 'searchProfile'}
   <PrefProfileField
@@ -188,6 +179,10 @@
     <ToolSwitches {ctrl} group="always" />
   {:else if spec.component === 'agentTools'}
     <ToolSwitches {ctrl} group="with_tools" />
+  {:else if spec.component === 'initiationSwitch'}
+    <FeatureSwitch {ctrl} feature="initiation" />
+  {:else if spec.component === 'remindersSwitch'}
+    <FeatureSwitch {ctrl} feature="reminders" />
   {:else}
     {@const CustomField = CUSTOM_FIELDS[spec.component]}
     <CustomField {ctrl} />

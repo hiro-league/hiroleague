@@ -1,7 +1,7 @@
 <script lang="ts">
   // The Memories page's "Skills" tab (Hiro Row 1 - Mind B): a sub tab per skill, with what is about the person picked:
   // its status and the questions it asked them. The skill itself (its switch, when it applies, its text) is in
-  // Settings → Agent → Skills. Read from the core; nothing is edited here.
+  // Settings → Skills and tools. Read from the core; nothing is edited here.
   //
   // Built from: the UI kit's ResourceView, Subtabs, Panel, SectionLabel and TableShell; shadcn-svelte's Table and
   // Badge; the admin's DetailFieldGrid.

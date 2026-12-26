@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import WorkspaceIdDep
@@ -88,7 +88,7 @@ async def get_preferences_schema() -> Any:
 
 
 class HiroToolView(BaseModel):
-    """One of Hiro's tools, for its switch in Settings (Agent → Tools) and the chat window's "Tools off" box."""
+    """One of Hiro's tools, for its switch in Settings (Skills and tools) and the chat window's "Tools off" box."""
 
     name: str
     label: str
@@ -97,8 +97,10 @@ class HiroToolView(BaseModel):
     available: str
     # Not switched off in the saved settings (chat.tools_off); for a tool that follows a feature, the feature is on
     on: bool
-    # The feature whose switch it follows (Settings → General → Features), "" when it has its own switch
+    # The feature whose switch it follows (Settings → Features), "" when it has its own switch
     follows: str = ""
+    # Part of how Hiro works: always on, with no switch
+    built_in: bool = False
 
 
 def _follows(tool: Any) -> str:
@@ -112,7 +114,8 @@ def _follows(tool: Any) -> str:
 
 def hiro_tool_views(tools_off: list[str], features_off: frozenset[str] = frozenset()) -> list[HiroToolView]:
     """Hiro's tools, in name order: the commands available to Hiro, each with whether the saved settings keep it on.
-    A tool of a feature the owner switches as a whole (reminders) has no switch of its own: it is on with the feature."""
+    A tool of a feature the owner switches as a whole (reminders) has no switch of its own: it is on with the feature.
+    A built-in one is always on."""
     from hirocli.tools import all_tools
 
     off = set(tools_off)
@@ -121,9 +124,11 @@ def hiro_tool_views(tools_off: list[str], features_off: frozenset[str] = frozens
         if type(t).available_to_hiro == "never":
             continue
         follows = _follows(t)
-        on = follows not in features_off if follows else t.name not in off
+        built_in = type(t).built_in
+        on = follows not in features_off if follows else built_in or t.name not in off
         views.append(HiroToolView(name=t.name, label=t.shown_as or t.name, help=t.shown_help,
-                                  available=type(t).available_to_hiro, on=on, follows=follows))
+                                  available=type(t).available_to_hiro, on=on, follows=follows,
+                                  built_in=built_in))
     return views
 
 
@@ -139,7 +144,7 @@ async def get_hiro_tools(request: Request, workspace_id: WorkspaceIdDep) -> Any:
 
 
 class HiroSkillView(BaseModel):
-    """One of Hiro's skills, for its switch in Settings (Agent → Skills), and to read it."""
+    """One of Hiro's skills, for its switch in Settings (Skills and tools), and to read it."""
 
     id: str
     name: str
@@ -170,16 +175,16 @@ class SpeechLanguage(BaseModel):
 
 
 class VoiceHintChoices(BaseModel):
-    """What the voice hints are picked from: every language, and the names Hiro knows (the ones taken out too)."""
+    """What the voice hints are picked from: the names Hiro knows (the ones taken out too)."""
 
-    languages: list[SpeechLanguage]
     names: list[str]
 
 
 class VoiceHintsDraft(VoiceHintsPreferences):
-    """The hints as the page holds them, saved or not, and the voice message model picked there."""
+    """The hints as the page holds them, saved or not, with the picked transcription profile's model and languages."""
 
     model: str | None = None
+    languages: list[str] = Field(default_factory=list, max_length=20)
 
 
 class SentField(BaseModel):
@@ -195,15 +200,22 @@ class VoiceHintsSent(BaseModel):
     not_sent: list[str]  # what this model can't take, in words
 
 
+@preferences_router.get("/preferences/speech-languages", response_model=list[SpeechLanguage])
+async def get_speech_languages() -> list[SpeechLanguage]:
+    """Every language a transcription profile can expect."""
+    from hirocli.services.stt.languages import LANGUAGES
+
+    return [SpeechLanguage(code=x.code, name=x.name) for x in LANGUAGES]
+
+
 @preferences_router.get("/preferences/voice-hints", response_model=VoiceHintChoices)
 async def get_voice_hint_choices(request: Request, workspace_id: WorkspaceIdDep) -> Any:
     from hirocli.services.stt.hints import known_names
-    from hirocli.services.stt.languages import LANGUAGES
 
     try:
         workspace_path = _preferences_runtime(request, workspace_id)._workspace_path
         names = await run_in_threadpool(known_names, workspace_path)
-        return VoiceHintChoices(languages=[SpeechLanguage(code=x.code, name=x.name) for x in LANGUAGES], names=names)
+        return VoiceHintChoices(names=names)
     except PreferencePathError as exc:
         return api_failure(str(exc))
 
@@ -223,7 +235,7 @@ async def voice_hints_sent(body: VoiceHintsDraft, request: Request, workspace_id
             return VoiceHintsSent(model="", fields=[], not_sent=[])
         names = await run_in_threadpool(known_names, workspace_path)
         provider, model = speaks
-        sent = provider.hint_fields(model, gather(body, names))
+        sent = provider.hint_fields(model, gather(body, body.languages, names))
         return VoiceHintsSent(model=spec.display_name, not_sent=list(sent.not_sent),
                               fields=[SentField(name=k, value=v) for k, v in sent.fields.items()])
     except PreferencePathError as exc:

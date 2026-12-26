@@ -44,7 +44,7 @@ describe('the menu and the page show the same tabs', () => {
     const character = me({ 'assistant.characters': 'see' });
     expect(icons(character, '/preferences')).toEqual(['hiro']);
     expect(ids(character, '/preferences')).toEqual(['hiro']);
-    expect(ids(me({ settings: 'see' }), '/preferences')).toEqual(['models', 'hiro', 'agent', 'graph-engine', 'reminders']);
+    expect(ids(me({ settings: 'see' }), '/preferences')).toEqual(['models', 'agent', 'graph-engine', 'hiro', 'features', 'skills-tools']);
     expect(row(me({ logs: 'see' }), '/preferences')).toBeUndefined();
   });
 
@@ -70,7 +70,7 @@ describe('the menu and the page show the same tabs', () => {
   it('leaves out the tabs of a feature this build does not have', () => {
     expect(ids(owner, '/server')).toEqual(['workspaces', 'extensions']);
     expect(tabIds('/server')).toEqual(['workspaces', 'extensions']);
-    expect(ids(owner, '/preferences')).toEqual(['models', 'hiro', 'agent', 'graph-engine', 'reminders']);
+    expect(ids(owner, '/preferences')).toEqual(['models', 'agent', 'graph-engine', 'hiro', 'features', 'skills-tools']);
     expect(row(owner, '/characters')).toBeUndefined();
   });
 });

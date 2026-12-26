@@ -1,9 +1,10 @@
 <script lang="ts">
   /**
-   * Settings → Agent → Tools: the switches of one group of Hiro's tools. `with_tools` draws the main switch
+   * Settings → Skills and tools: the switches of one group of Hiro's tools. `with_tools` draws the main switch
    * (`chat.tools_enabled`), dimmed with the reason while no tool needs it, then its tools, dimmed with the reason while
-   * it is off; `always` is the group used with agent tools on or off (App status). A switch writes `chat.tools_off` (the names switched off) in the page's draft, saved with
-   * the page's Save; a tool switched off is in no turn.
+   * it is off; `always` is the group used with agent tools on or off: the built-in ones, which can't be switched
+   * off, and App status. A switch writes `chat.tools_off` (the names switched off) in the page's draft, saved with the
+   * page's Save; a tool switched off is in no turn.
    */
   import type { PreferencesController } from '$lib/features/preferences/state/preferences-controller.svelte';
   import { usePrefField } from '$lib/features/preferences/shared/preferences-field.svelte';
@@ -17,7 +18,7 @@
 
   const list = new Resource(() => getHiroTools());
   const off = usePrefField<string[]>(() => ctrl, () => 'chat.tools_off');
-  // A tool of a feature the owner switches as a whole is on with the feature (General → Features), from the draft
+  // A tool of a feature the owner switches as a whole is on with the feature (Settings → Features), from the draft
   const featuresOff = usePrefField<string[]>(() => ctrl, () => 'features.off');
 
   const tools = $derived((list.data ?? []).filter((t) => t.available === group));
@@ -27,7 +28,7 @@
   const noTools = $derived(group === 'with_tools' && list.data !== null && !tools.length);
 
   const isOn = (tool: HiroTool) =>
-    tool.follows ? !(featuresOff.value ?? []).includes(tool.follows) : !(off.value ?? []).includes(tool.name);
+    tool.follows ? !(featuresOff.value ?? []).includes(tool.follows) : tool.built_in || !(off.value ?? []).includes(tool.name);
   const setOn = (name: string, on: boolean) => {
     const rest = (off.value ?? []).filter((n) => n !== name);
     off.value = on ? rest : [...rest, name];
@@ -47,12 +48,12 @@
         label={tool.label}
         anchor="chat.tools_off.{tool.name}"
         help={tool.help}
-        disabled={blocked || !!tool.follows}
+        disabled={blocked || tool.built_in || !!tool.follows}
         class={blocked ? 'opacity-60' : ''}
         bind:checked={() => isOn(tool), (v) => setOn(tool.name, v)}
       >
         {#snippet details()}
-          {#if tool.follows}On with {featureLabel(tool.follows)} in General → Features{:else if group === 'always'}Hiro
+          {#if tool.follows}On with {featureLabel(tool.follows)} in Features{:else if tool.built_in}Built in{:else if group === 'always'}Hiro
             uses it with agent tools on or off{:else if blocked}Turn on agent tools to use it{:else}On with agent
             tools{/if}
         {/snippet}

@@ -32,6 +32,7 @@ from .defaults import ThinkingLevel
 from .jobs import job_preset, job_profile_in_use, job_profile_ref
 from .models import WorkspacePreferences
 from .models_ai import AI_PLAN_PROVIDERS, AiProfile, ai_fallback_chain
+from .models_listen import ListenProfile
 
 if TYPE_CHECKING:
     from .models_search import RerankProfile
@@ -242,6 +243,11 @@ resolve_graphiti_extraction_model = _JobResolver("graph_extraction")
 resolve_graphiti_small_model = _JobResolver("graph_small")
 
 
+def picked_listen_profile(prefs: WorkspacePreferences) -> ListenProfile | None:
+    """The transcription profile Hiro listens with; None: voice messages aren't heard."""
+    return prefs.listen.profiles.get(prefs.llm.listen_profile or "")
+
+
 def resolve_stt_model(
     prefs: WorkspacePreferences,
     workspace_path: Path,
@@ -249,16 +255,15 @@ def resolve_stt_model(
     workspace_id: str | None = None,
     credential_store: CredentialStore | None = None,
 ) -> str | None:
-    """``llm.default_stt`` when it is a catalog speech-to-text model whose provider has credentials.
-
-    (Was ``resolve_llm(..., "stt")``; chat and TTS no longer resolve from ``llm.*`` model fields.)
-    """
+    """The model of the transcription profile Hiro listens with (``llm.listen_profile``), when it is a catalog
+    speech-to-text model whose provider has credentials."""
     from ..available_models import AvailableModelsService
     from ..model_catalog import get_model_catalog
 
-    model_id = (prefs.llm.default_stt or "").strip()
-    if not model_id:
+    profile = picked_listen_profile(prefs)
+    if profile is None:
         return None
+    model_id = profile.model
     cat = get_model_catalog()
     spec = cat.get_model(model_id)
     if spec is None or not spec.supports_kind("stt"):
@@ -510,6 +515,7 @@ __all__ = [
     "resolve_knowledge_rewrite_llm",
     "resolve_memory_retrieval_llm",
     "resolve_profile_model",
+    "picked_listen_profile",
     "resolve_stt_model",
     "resolved_from_profile",
     "unknown_character_profiles",

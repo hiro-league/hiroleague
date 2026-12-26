@@ -43,16 +43,13 @@ from pathlib import Path
 
 from hiro_commons.log import Logger
 
-from ...domain.preferences.defaults import LISTEN_PROFILE_ID
 from ..ai_ask.gate import Payer
 from .hints import Hints
 from .provider import ModelInfo, STTProvider, TranscriptionResult
 
 log = Logger.get("STT.SERVICE")
 
-# Speech to text has one model and no AI profile: its calls are filed, and limited, under its own daily limit
-# (``llm.stt_max_cost_day``), as the gate reads a profile's.
-LISTEN_PAYER = Payer("voice_notes", "listen", LISTEN_PROFILE_ID, "Speech to text")
+USE = "voice_notes"  # the use its calls are filed under, on the transcription profile Hiro listens with
 
 
 class STTService:
@@ -71,7 +68,10 @@ class STTService:
         workspace_path: Path | None = None,
         catalog_providers: dict[str, str] | None = None,
         hints: Callable[[], Hints] | None = None,
+        payer: Payer | None = None,
     ) -> None:
+        # The transcription profile that pays, whose daily limit holds (none: a test, filed under no profile)
+        self._payer = payer or Payer(USE, "listen")
         # The voice hints, read at each transcription (none: a test, nothing hinted)
         self._hints = hints
         # The AI gate counts each transcription in this workspace's AI usage (none: a test, nothing counted), under
@@ -184,11 +184,11 @@ class STTService:
         audio_bytes = _resolve_audio_bytes(source, allow_url=allow_url)
         log.debug("Audio bytes resolved", byte_count=len(audio_bytes))
         if self._workspace_path is not None:
-            # Speech to text's daily limit (llm.stt_max_cost_day) is checked before the provider: GateLimitReached.
+            # The transcription profile's daily limit is checked before the provider: GateLimitReached.
             # Off the loop: it reads AI usage.
             from ..ai_ask.gate import check
 
-            await asyncio.to_thread(check, self._workspace_path, LISTEN_PAYER, "api")
+            await asyncio.to_thread(check, self._workspace_path, self._payer, "api")
         hints = await self._current_hints()
         started = time.monotonic()
         try:
@@ -239,7 +239,7 @@ class STTService:
         *,
         failed: bool = False,
     ) -> None:
-        """One transcription through the AI gate: counted under speech to text's limit (``LISTEN_PAYER``)."""
+        """One transcription through the AI gate: counted under the transcription profile."""
         if self._workspace_path is None:
             return
         from ..ai_ask.gate import record
@@ -257,7 +257,7 @@ class STTService:
             )
             cost = estimate.estimated_total if estimate.pricing_available else None
         record(
-            self._workspace_path, LISTEN_PAYER, kind="transcription", model_id=catalog_id,
+            self._workspace_path, self._payer, kind="transcription", model_id=catalog_id,
             tokens_in=audio_tokens, tokens_out=output_tokens, ms=int((time.monotonic() - started) * 1000),
             cost=cost, result="failed" if failed else "ok",
         )

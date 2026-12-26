@@ -1,5 +1,5 @@
-"""Voice hints: what Hiro tells the voice message model to expect (``prefs.llm.voice_hints``): the languages, the names
-Hiro knows, the owner's own words, and free text.
+"""Voice hints: what Hiro tells the voice message model to expect: the languages of the transcription profile it
+listens with, and the names Hiro knows, the owner's own words and free text (``prefs.llm.voice_hints``).
 
 ``current`` gathers them at each transcription, so a new person's name or a saved change counts from the next voice
 message. Each provider turns them into its own request fields (``STTProvider.hint_fields``); the settings page shows
@@ -61,17 +61,21 @@ def known_names(workspace_path: Path) -> list[str]:
     ])
 
 
-def gather(prefs: "VoiceHintsPreferences", names: list[str]) -> Hints:
-    """The saved hints with the names Hiro knows, less the ones taken out. A language no longer listed is ignored."""
+def gather(prefs: "VoiceHintsPreferences", languages: Iterable[str], names: list[str]) -> Hints:
+    """The saved hints with the profile's ``languages`` and the names Hiro knows, less the ones taken out. A language
+    no longer listed is ignored."""
     off = {" ".join(n.split()).casefold() for n in prefs.names_off}
     return Hints(
-        languages=tuple(BY_CODE[code] for code in dict.fromkeys(prefs.languages) if code in BY_CODE),
+        languages=tuple(BY_CODE[code] for code in dict.fromkeys(languages) if code in BY_CODE),
         terms=tuple(_once_each([*(n for n in names if n.casefold() not in off), *prefs.words])),
         free_text=prefs.free_text.strip(),
     )
 
 
 def current(workspace_path: Path) -> Hints:
+    from hirocli.domain.preferences import picked_listen_profile
     from hirocli.runtime.preferences_runtime import preferences_runtime_for
 
-    return gather(preferences_runtime_for(workspace_path).current.llm.voice_hints, known_names(workspace_path))
+    prefs = preferences_runtime_for(workspace_path).current
+    profile = picked_listen_profile(prefs)
+    return gather(prefs.llm.voice_hints, profile.languages if profile is not None else (), known_names(workspace_path))

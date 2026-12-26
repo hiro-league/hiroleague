@@ -13,7 +13,7 @@ of an AI profile (``models_ai.py``).
   Speak node's own pick).
 - ``hiro_profile``: the voice Hiro's spoken replies use (Phase 7b step 5), after the character's own.
 - ``clip_cache_mb``: spoken clips are kept on disk (``<workspace>/data/voice-clips``) so the same
-  words in the same voice aren't paid for twice; Preferences → General → Spoken clips. 0 keeps none.
+  words in the same voice aren't paid for twice; Preferences → General → Logs. 0 keeps none.
 
 The speaking itself runs in ``services/voice``.
 """

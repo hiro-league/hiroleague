@@ -237,6 +237,16 @@ def _connect(workspace_path: Path) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
+@contextmanager
+def _writing(workspace_path: Path) -> Iterator[sqlite3.Connection]:
+    """A connection that holds the write from its first read. A fix: a look's plan read the reminders, a check-in's
+    sending was recorded and planned the look, and the first plan then wrote what it had read over it, so the look came
+    a day late. What reads and then writes on what it read uses this."""
+    with _connect(workspace_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        yield conn
+
+
 def _to_row(fields: ReminderFields) -> dict[str, Any]:
     row = fields.model_dump(include=set(_COLUMNS))
     row["early_alerts"] = json.dumps(fields.early_alerts)
@@ -336,7 +346,7 @@ def _plan_look_in(conn: sqlite3.Connection, user_id: int) -> None:
 
 def plan_look(workspace_path: Path, user_id: int) -> None:
     """Set (or remove) a person's next-look wake-up from their reminders as they are now."""
-    with _connect(workspace_path) as conn:
+    with _writing(workspace_path) as conn:
         _plan_look_in(conn, user_id)
         conn.commit()
     wake_ups.tell(workspace_path)
@@ -345,7 +355,7 @@ def plan_look(workspace_path: Path, user_id: int) -> None:
 def plan_all_looks(workspace_path: Path) -> int:
     """Every person's next-look wake-up set again from their reminders (the keeper's start: reminders kept before the
     scheduler existed, or a list that drifted). Answers how many people have one."""
-    with _connect(workspace_path) as conn:
+    with _writing(workspace_path) as conn:
         users = {int(r["user_id"]) for r in conn.execute("SELECT DISTINCT user_id FROM reminders").fetchall()}
         for row in conn.execute("SELECT purpose FROM wake_ups WHERE part = ?", (KEEPER,)).fetchall():
             user = user_of_look(row["purpose"])
@@ -736,7 +746,7 @@ def _unplan_sendings_in(conn: sqlite3.Connection, reminder_id: int) -> None:
 
 def plan_sendings(workspace_path: Path, reminder_id: int) -> None:
     """Set a reminder's sending wake-ups again from what it is now (after a sending is recorded)."""
-    with _connect(workspace_path) as conn:
+    with _writing(workspace_path) as conn:
         _plan_sendings_in(conn, workspace_path, reminder_id)
         conn.commit()
     wake_ups.tell(workspace_path)
@@ -744,7 +754,7 @@ def plan_sendings(workspace_path: Path, reminder_id: int) -> None:
 
 def plan_all_sendings(workspace_path: Path) -> int:
     """Every open reminder's sending wake-ups set again (the keeper's start). Answers how many reminders have one."""
-    with _connect(workspace_path) as conn:
+    with _writing(workspace_path) as conn:
         ids = {int(r["id"]) for r in conn.execute("SELECT id FROM reminders WHERE status = 'open'").fetchall()}
         for row in conn.execute("SELECT purpose FROM wake_ups WHERE part = ?", (KEEPER,)).fetchall():
             sending = sending_of(row["purpose"])
@@ -1132,7 +1142,7 @@ def apply_look(workspace_path: Path, seen: Reminder, outcome: LookOutcome, *, ne
     - ``over``: closed as done or dropped; recorded so.
     The person's next-look wake-up is set again in the same write."""
     now = utc_iso(utc_now())
-    with _connect(workspace_path) as conn:
+    with _writing(workspace_path) as conn:
         still = conn.execute("SELECT 1 FROM reminders WHERE id = ? AND updated_at = ? AND status = 'open'",
                              (seen.id, seen.updated_at)).fetchone()
         if still is None:

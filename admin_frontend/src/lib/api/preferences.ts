@@ -123,9 +123,11 @@ export type HiroTool = {
   help: string;
   /** `always`: used with agent tools on or off; `with_tools`: only while the main tools switch is on. */
   available: 'always' | 'with_tools';
+  /** Part of how Hiro works: always on, with no switch. */
+  built_in: boolean;
   /** Not switched off in the saved settings (`chat.tools_off`); for a tool that follows a feature, the feature is on. */
   on: boolean;
-  /** The feature whose switch it follows (Settings → General → Features); "" when it has its own switch. */
+  /** The feature whose switch it follows (Settings → Features); "" when it has its own switch. */
   follows: string;
 };
 
@@ -149,12 +151,18 @@ export async function getHiroSkills(): Promise<HiroSkill[]> {
 }
 
 /** What the voice hints are picked from (the backend's `VoiceHintChoices`): the names include the ones taken out. */
-export type VoiceHintChoices = { languages: { code: string; name: string }[]; names: string[] };
+export type VoiceHintChoices = { names: string[] };
 
 export const getVoiceHintChoices = (signal?: AbortSignal) =>
   apiRequest<VoiceHintChoices>('/preferences/voice-hints', { signal });
 
-/** The hints as the page holds them, saved or not, with the voice message model picked there. */
+/** Every language a transcription profile can expect (the backend's `SpeechLanguage`). */
+export type SpeechLanguage = { code: string; name: string };
+
+export const getSpeechLanguages = (signal?: AbortSignal) =>
+  apiRequest<SpeechLanguage[]>('/preferences/speech-languages', { signal });
+
+/** The hints as the page holds them, saved or not, with the picked transcription profile's model and languages. */
 export type VoiceHintsDraft = {
   model: string | null;
   languages: string[];
