@@ -245,3 +245,9 @@ def test_the_windows_machines_are_the_vms_on_simone_and_the_pcs_machines_are_out
     assert len({x.vm.domain for x in macs}) == len(macs) and len({x.core_name for x in macs}) == len(macs)
     assert all(x.host is m.SIMONE_HOST for x in m.pick(["all"]))  # the PC keeps its memory: no Sandbox, no WSL
     assert {"sandbox", "linux"} <= set(m.MACHINES)  # still there, picked only by name
+
+
+def test_a_throwaway_linux_machine_is_made_as_its_row_says() -> None:
+    script = (Path(m.__file__).parent / "simone-vm.sh").read_text(encoding="utf-8")
+    for machine in (x for x in m.MACHINES.values() if x.kind == "simone-vm"):
+        assert f"\nCPUS={machine.cores}\n" in script and f"\nMEMORY_MB={machine.memory_mb}\n" in script

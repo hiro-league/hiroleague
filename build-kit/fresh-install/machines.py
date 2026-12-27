@@ -160,6 +160,8 @@ class Machine:
     # The core's own name inside (``hiro service install --name``): its admin at <core_name>.local. One per machine, so
     # machines on one network (libvirt's on Simone) never announce the same name; never ``hiro``, Simone's own
     core_name: str
+    # The cores it has, for the Lab page; none for the PC's own, which have no number set (they share the PC's)
+    cores: int | None = None
     lab: bool = True  # in a run of ``all`` (the PC's Sandbox and WSL aren't: the lab's machines are on Simone)
     areas: tuple[str, ...] = ("install", "tests", "upgrade", "onboarding", "e2e")  # the test areas it can run
     vm: KeptVM | None = None  # a simone-windows or mac machine's VM
@@ -180,17 +182,17 @@ class Machine:
 
 MACHINES = {m.name: m for m in (
     Machine("windows-11", "Windows 11 Pro, the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
-            "simone-windows", "hirofresh-win11", vm=WIN11),
+            "simone-windows", "hirofresh-win11", cores=4, vm=WIN11),
     Machine("windows-10", "Windows 10 Pro, the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
-            "simone-windows", "hirofresh-win10", vm=WIN10),
+            "simone-windows", "hirofresh-win10", cores=4, vm=WIN10),
     Machine("ubuntu-24.04", "Ubuntu 24.04, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
-            "hirofresh-ubuntu2404"),
+            "hirofresh-ubuntu2404", cores=2),
     Machine("debian-13", "Debian 13, a throwaway machine on Simone", SIMONE_HOST, 4096, "simone-vm",
-            "hirofresh-debian13"),
+            "hirofresh-debian13", cores=2),
     Machine("mac", "macOS Sequoia (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144, "mac",
-            "hirofresh-mac15", vm=MAC15),
+            "hirofresh-mac15", cores=4, vm=MAC15),
     Machine("mac-26", "macOS Tahoe 26 (Intel), the test VM on Simone put back to its snapshot", SIMONE_HOST, 6144,
-            "mac", "hirofresh-mac26", vm=MAC26),
+            "mac", "hirofresh-mac26", cores=4, vm=MAC26),
     Machine("linux", "Ubuntu 24.04, a new WSL distro on the PC", PC, 4096, "wsl", "hirofresh-wsl", lab=False),
     Machine("sandbox", "Windows 11, a new Windows Sandbox on the PC", PC, 8192, "sandbox", "hirofresh-sandbox",
             lab=False),  # fresh.wsb's MemoryInMB

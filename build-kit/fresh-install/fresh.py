@@ -1306,7 +1306,8 @@ def main(argv: list[str]) -> int:
     ev.send(ev.RUN, "start", areas=list(areas), by="schedule" if args.schedule else "request",
             schedule=args.schedule or None, why=args.why or None, task=task_here(),
             machines=[{"machine": x.name, "system": x.system, "host": x.host.name, "kind": x.kind,
-                       "memory_mb": x.memory_mb, "areas": [a for a in areas if a in x.areas]} for x in picked])
+                       "memory_mb": x.memory_mb, "cores": x.cores,
+                       "areas": [a for a in areas if a in x.areas]} for x in picked])
     cache_before: float | None = None
     try:
         if cache:

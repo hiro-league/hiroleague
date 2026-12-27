@@ -8,8 +8,8 @@ end carries its last lines, secrets taken out.
 =================  =====================================================================================================
 ``lab-run``        start: ``areas``, ``by`` (``request`` or ``schedule``), ``schedule``, ``why`` (the reason given),
                    ``task`` (the task whose branch it tests; none on ``dev``), ``machines`` (each machine: ``machine``,
-                   ``system``, ``host``, ``kind``, ``memory_mb``). progress: ``prepared`` (``commit``, ``seconds``,
-                   ``words``). end: ``ok``, ``report`` (its file in the run's folder) or ``stopped`` (why
+                   ``system``, ``host``, ``kind``, ``memory_mb``, ``cores``). progress: ``prepared`` (``commit``,
+                   ``seconds``, ``words``). end: ``ok``, ``report`` (its file in the run's folder) or ``stopped`` (why
                    no machine started).
 ``lab-machine``    progress: ``machine``, ``state`` (``waiting`` with ``wait``, its turn or memory, and ``why``;
                    ``running`` with ``waited_s``), and the host's memory when read (``host_free_mb``,
