@@ -2,6 +2,58 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.60 · build 62 - Mon, Dec 28, 2026, 12:21 AM
+
+### Core
+
+#### Added
+
+- Reply to one message, or put an emoji on it, in Chats and on WhatsApp. Hiro can do the same with yours, and can answer with an emoji alone.
+- Hiro replies with text, voice, both, one of the two at random, or the same as the message it answers. Choose it for everyone in Settings › Hiro, and for one person on the People page or in Chats' options.
+- Voice profiles can use ElevenLabs, v4 Turbo and v4, with the voices of your own ElevenLabs account. Add your ElevenLabs key on the Providers page first.
+- Voice profiles can use VoxCPM2, free on a PC at home, with voices you add from a short clip. Run audio.cpp on that PC and give its address under Local on the Providers page first.
+- A voice profile can name another that speaks when it can't: its limit is reached, its letters have run out or its PC is off.
+- A voice profile's whole prompt can be edited, with places for the style, the feeling and the action.
+- Emojis in voice, in Settings › Hiro, says what Hiro's voice does with an emoji: nothing, one laugh, or whatever the voice makes of it.
+- The first setup asks which voice Hiro speaks with, when a provider you added has one.
+- Chats has an arrow that goes to the latest message.
+
+#### Changed
+
+- On WhatsApp, a reply in voice is a voice note alone, with any links sent as text beside it.
+- A long reply is spoken sooner, since its voice is made in several pieces at once.
+- When a reply has a feeling, the feeling takes the place of the voice profile's style. Keep in the prompt whatever should always be heard, such as an accent.
+
+#### Removed
+
+- The Get voice reply switch in Chats' options. Hiro replies with takes its place.
+- The notice in Chats that a message was sent.
+
+#### Fixed
+
+- Subtitles under Hiro's face follow the voice that is playing.
+- Hiro's voice no longer reads out links and formatting marks.
+
+### Device app
+
+#### Added
+
+- Reply to one message, or put an emoji on it, and see Hiro's own replies and emojis on yours. The phone needs a new build of the app for this.
+- A chat has a button that goes to the last message.
+
+#### Removed
+
+- The Voice replies switch in a chat's settings. How Hiro replies is chosen in the admin.
+
+### Channel SDK
+
+#### Added
+
+- `EVENT_TYPE_MESSAGE_EMOJI` tells the core that a person put an emoji on a message or took it off, and `EVENT_TYPE_MESSAGE_EMOJIS` carries the emojis a message has now.
+- `EVENT_CHANNEL_SENT_AS` gives the core the ids a channel gave a sent message, so a reply or an emoji finds it.
+- `METADATA_REPLY_TO` in a message's routing metadata names the earlier message it replies to.
+- `AUDIO_WORDS_BESIDE` in an audio item's metadata holds the words sent as text beside a voice note.
+
 ## Hiro League 0.3.59 · build 61 - Sun, Dec 27, 2026, 4:46 AM
 
 No user-facing changes.
