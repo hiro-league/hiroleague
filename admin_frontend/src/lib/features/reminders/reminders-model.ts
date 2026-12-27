@@ -1,7 +1,8 @@
 // A person's reminders as their page shows them: each one the reminder in words (which the reminder agent writes) and
 // its settings, in the groups the design gives them (shown here as the panel's tabs: Details, Schedule, Follow-up, History).
-// Here: how the list is grouped, how a setting reads, and how it is filtered and sorted. Pure: no Svelte.
+// Here: its shape, and how a setting reads. Pure: no Svelte.
 import { clock, day, dayOf, shortDate, weekday } from '$kit/format/time';
+import type { ReminderTimeState } from '$lib/api/reminders';
 
 export type Standing = 'open' | 'done' | 'dropped' | 'paused';
 export type DayPart = 'morning' | 'afternoon' | 'evening' | 'night';
@@ -21,7 +22,7 @@ export const DAY_PART_SHORT: Record<DayPart, string> = { morning: 'Morning', aft
 export const UNIT_LABEL: Record<Unit, string> = { hours: 'Hours', days: 'Days', weeks: 'Weeks', months: 'Months', years: 'Years' };
 const UNIT_ONE: Record<Unit, string> = { hours: 'hour', days: 'day', weeks: 'week', months: 'month', years: 'year' };
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 /** Which weekday of the month: 1 to 4, or -1 for the last. */
 export const NTH_LABEL: Record<number, string> = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' };
 
@@ -66,11 +67,21 @@ export interface RecordLine {
   text: string;
 }
 
+/** One time it came round, and what became of it. */
+export interface TimeMark {
+  at: number;
+  /** It has a day and no time of its own. */
+  allDay: boolean;
+  state: ReminderTimeState;
+}
+
 /** A day is YYYY-MM-DD and a time HH:MM; '' is not set. */
 export interface Reminder {
   id: string;
   // What
   title: string;
+  /** One emoji that shows what it is about; '' while none was chosen. */
+  emoji: string;
   /** The reminder in words, the full story as the reminder agent wrote it. */
   words: string;
   person: string;
@@ -92,6 +103,8 @@ export interface Reminder {
   standing: Standing;
   /** Its history. */
   record: RecordLine[];
+  /** Each time it came round and the one coming, the oldest first. */
+  times: TimeMark[];
   // Follow-up
   keptBy: 'you' | 'hiro';
   followsUp: boolean;
@@ -226,121 +239,5 @@ export function repeatText(r: Repeat, now: number): string {
   return s;
 }
 
-export type SectionKey = 'today' | 'upcoming' | 'nodate' | 'paused' | 'closed';
-
-export interface Section {
-  key: SectionKey;
-  title: string;
-  reminders: Reminder[];
-}
-
-const SECTION_TITLES: Record<SectionKey, string> = {
-  today: 'Today',
-  upcoming: 'Upcoming',
-  nodate: 'No date',
-  paused: 'Paused',
-  closed: 'Done and dropped'
-};
-
 const pad = (n: number) => String(n).padStart(2, '0');
 export const ymdOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-/** The day that places a reminder in the list: its date, else its deadline; '' when it has neither. */
-export const listDay = (r: Reminder) => r.date || r.deadline;
-
-/** When it closed: the last line of its history. */
-export const closedAt = (r: Reminder) => r.record[r.record.length - 1]?.at ?? 0;
-
-/**
- * The list, grouped the way Things groups it: what falls today (or is overdue), what is upcoming by its day, what no
- * date brings back (a person, a place or a subject does), what is paused, and what closed. Each group in order of its
- * day; a group with nothing in it is left out.
- */
-export function organise(reminders: Reminder[], now: number): Section[] {
-  const today = ymdOf(new Date(now));
-  const open = reminders.filter((r) => r.standing === 'open');
-  const byDay = (a: Reminder, b: Reminder) =>
-    listDay(a).localeCompare(listDay(b)) || (a.time || a.dayPart || '~').localeCompare(b.time || b.dayPart || '~');
-  const groups: Record<SectionKey, Reminder[]> = {
-    today: open.filter((r) => listDay(r) && listDay(r) <= today).sort(byDay),
-    upcoming: open.filter((r) => listDay(r) > today).sort(byDay),
-    nodate: open.filter((r) => !listDay(r)),
-    paused: reminders.filter((r) => r.standing === 'paused'),
-    closed: reminders.filter((r) => r.standing === 'done' || r.standing === 'dropped').sort((a, b) => closedAt(b) - closedAt(a))
-  };
-  return (Object.keys(SECTION_TITLES) as SectionKey[])
-    .map((key) => ({ key, title: SECTION_TITLES[key], reminders: groups[key] }))
-    .filter((s) => s.reminders.length > 0);
-}
-
-/**
- * What the line shows at its right, in the app's way: "Today", "Tomorrow", "Yesterday", then the date ("Tue, Dec 8"),
- * with the time when it has one; "Before tomorrow" for a deadline alone; the day it closed for a closed one.
- */
-export function lineDate(r: Reminder, section: SectionKey, now: number): string {
-  if (section === 'closed') return day(closedAt(r), now);
-  if (r.date) return whenText(r, now);
-  if (r.deadline) {
-    const d = dayWord(r.deadline, now);
-    return `Before ${['Today', 'Tomorrow', 'Yesterday'].includes(d) ? d.toLowerCase() : d}`;
-  }
-  return '';
-}
-
-/** The quick filters on time. Several picked show what any of them holds; none picked shows everything. */
-export type WhenFilter = 'today' | 'week' | 'month' | 'nodate';
-export const WHEN_FILTER_LABEL: Record<WhenFilter, string> = { today: 'Today', week: 'This week', month: 'This month', nodate: 'No date' };
-
-export interface Filters {
-  when: WhenFilter[];
-  importance: Weight[];
-  query: string;
-}
-
-export type SortBy = 'date' | 'importance';
-export const SORT_LABEL: Record<SortBy, string> = { date: 'By date', importance: 'By importance' };
-
-/** The last day of this week (Sunday, the week starting on Monday) and of this month. */
-function weekEnd(now: number): string {
-  const d = new Date(now);
-  d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
-  return ymdOf(d);
-}
-function monthEnd(now: number): string {
-  const d = new Date(now);
-  return ymdOf(new Date(d.getFullYear(), d.getMonth() + 1, 0));
-}
-
-/** Whether a reminder falls in a time filter. An overdue one counts in today, this week and this month. */
-export function inWhen(r: Reminder, when: WhenFilter, now: number): boolean {
-  const d = listDay(r);
-  if (when === 'nodate') return !d;
-  if (!d) return false;
-  const until = when === 'today' ? ymdOf(new Date(now)) : when === 'week' ? weekEnd(now) : monthEnd(now);
-  return d <= until;
-}
-
-/** The reminders the filters keep: any picked time filter, any picked importance, and the words in the title or prompt. */
-export function filterReminders(reminders: Reminder[], f: Filters, now: number): Reminder[] {
-  const q = f.query.trim().toLowerCase();
-  return reminders.filter(
-    (r) =>
-      (f.when.length === 0 || f.when.some((w) => inWhen(r, w, now))) &&
-      (f.importance.length === 0 || f.importance.includes(r.weight)) &&
-      (!q || r.title.toLowerCase().includes(q) || r.words.toLowerCase().includes(q))
-  );
-}
-
-const WEIGHT_ORDER: Record<Weight, number> = { strong: 0, medium: 1, weak: 2 };
-
-/** Each group of the list sorted by importance, the strongest first, keeping the date order among equals. */
-export function sortSections(sections: Section[], by: SortBy): Section[] {
-  if (by === 'date') return sections;
-  return sections.map((s) => ({
-    ...s,
-    reminders: s.reminders
-      .map((r, i) => ({ r, i }))
-      .sort((a, b) => WEIGHT_ORDER[a.r.weight] - WEIGHT_ORDER[b.r.weight] || a.i - b.i)
-      .map(({ r }) => r)
-  }));
-}

@@ -6,7 +6,6 @@
   import SortHead from '$kit/ui/sort-head.svelte';
   import TableShell from '$kit/ui/table-shell.svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
-  import CatalogTabActions from '$lib/features/catalog/browse/CatalogTabActions.svelte';
   import type { CatalogController } from '$lib/features/catalog/state/catalog-controller.svelte';
   import {
     allCatalogKinds,
@@ -37,13 +36,6 @@
 </script>
 
 <Panel title="Models" description={`${ctrl.filteredModels.length} shown${ctrl.catalogVersion ? ` / catalog version ${ctrl.catalogVersion}` : ''}`}>
-  {#snippet actions()}
-    <CatalogTabActions
-      catalogReloadBusy={ctrl.catalogReloadBusy}
-      refreshBusy={ctrl.modelsLoading}
-      onRefresh={() => ctrl.loadModels()}
-    />
-  {/snippet}
   <ResourceView
     resource={view}
     loadingLabel="Loading models…"
@@ -53,8 +45,6 @@
     quiet
   >
     {#snippet children()}
-      <!-- min-w is shared with ProvidersTab (keep in sync) so both tabs render at the same content
-           width and switching Models↔Providers doesn't jump. -->
       <TableShell stickyHead class={cn('md:min-w-[1540px] max-md:[&_table]:min-w-[1540px]', ctrl.modelsLoading && 'opacity-60 transition-opacity')}>
         <thead class={ADMIN_TABLE_HEAD}>
           <tr>

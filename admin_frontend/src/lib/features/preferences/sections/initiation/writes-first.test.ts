@@ -14,7 +14,8 @@ const person = (person_id: string, hiro_writes_first: boolean): Person => ({
   sign_in: null,
   has_sign_in: false,
   created_at: '',
-  updated_at: ''
+  updated_at: '',
+  photo: ''
 });
 
 describe('whom Hiro may write to first', () => {

@@ -8,6 +8,14 @@ import {
   recordingBlobToBase64,
   stopMediaRecorderAndDetach
 } from '$lib/features/chat-channels/shared/chat-channel-recording';
+import {
+  pauseClock,
+  recordedMs,
+  resumeClock,
+  startClock,
+  type RecordingClock
+} from '$lib/features/chat-channels/shared/recording-clock';
+import { createRecordingMeter, type RecordingMeter } from '$lib/features/chat-channels/shared/recording-meter';
 import { cantRecord, type CantRecord } from '$lib/features/https/https-address';
 import type { ChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
 import type { ChatChannelsUiPrefs } from '$lib/features/chat-channels/state/chat-channels-ui-prefs.svelte';
@@ -33,13 +41,19 @@ export function createChatComposer(opts: ChatComposerOptions) {
   const { getSelectedChannelId, engine, uiPrefs, effectiveRequestVoiceReply, notify } = opts;
 
   let draftMessage = $state('');
-  let recordingStartedAt = $state<number | null>(null);
+  let clock = $state<RecordingClock | null>(null);
   let composingBusy = $state(false);
   /** Why the microphone can't be used at this address, shown until the next try or message. */
   let micRefused = $state<CantRecord | null>(null);
 
   let mediaRecorderObj: MediaRecorder | null = null;
   let recordingChunks: Blob[] = [];
+  let meter: RecordingMeter | null = null;
+
+  function stopMeter() {
+    meter?.stop();
+    meter = null;
+  }
 
   async function submitDraftText() {
     const id = getSelectedChannelId() ? Number(getSelectedChannelId()) : NaN;
@@ -84,7 +98,7 @@ export function createChatComposer(opts: ChatComposerOptions) {
 
   async function beginRecording() {
     const channelId = getSelectedChannelId();
-    if (!channelId || recordingStartedAt !== null) return;
+    if (!channelId || clock !== null) return;
     micRefused = null;
     // A browser gives no page at plain http the microphone: the address is why, not the browser
     if (!window.isSecureContext) {
@@ -108,9 +122,10 @@ export function createChatComposer(opts: ChatComposerOptions) {
       };
       mr.start(250);
       mediaRecorderObj = mr;
-      recordingStartedAt = performance.now();
+      meter = createRecordingMeter(stream);
+      clock = startClock(performance.now());
     } catch (err) {
-      recordingStartedAt = null;
+      clock = null;
       mediaRecorderObj = null;
       notify('error', errorMessage(err));
     } finally {
@@ -119,22 +134,23 @@ export function createChatComposer(opts: ChatComposerOptions) {
   }
 
   async function finalizeRecording() {
-    if (!mediaRecorderObj || recordingStartedAt === null) return;
+    if (!mediaRecorderObj || clock === null) return;
     const mr = mediaRecorderObj;
-    const started = recordingStartedAt;
+    const duration_ms = Math.max(1, Math.round(recordedMs(clock, performance.now())));
     const id = Number(getSelectedChannelId());
-    const chunkSnapshot = recordingChunks.slice();
 
-    recordingStartedAt = null;
+    clock = null;
     mediaRecorderObj = null;
+    stopMeter();
 
     await stopMediaRecorderAndDetach(mr);
+    // Taken after the stop, which hands over the last piece: a copy taken before it loses the end of the words.
+    const chunkSnapshot = recordingChunks;
     recordingChunks = [];
 
     composingBusy = true;
     try {
       const { blob, effectiveMime } = buildRecordingBlobFromChunks(chunkSnapshot, mr.mimeType);
-      const duration_ms = Math.max(1, Math.round(performance.now() - started));
       const b64 = await recordingBlobToBase64(blob);
       const requestVoiceReply = effectiveRequestVoiceReply();
       const sent = await sendChatMessage(id, {
@@ -174,11 +190,24 @@ export function createChatComposer(opts: ChatComposerOptions) {
     }
   }
 
+  function pauseRecording() {
+    if (mediaRecorderObj?.state !== 'recording' || !clock) return;
+    mediaRecorderObj.pause();
+    clock = pauseClock(clock, performance.now());
+  }
+
+  function resumeRecording() {
+    if (mediaRecorderObj?.state !== 'paused' || !clock) return;
+    mediaRecorderObj.resume();
+    clock = resumeClock(clock, performance.now());
+  }
+
   async function discardRecording() {
-    if (!mediaRecorderObj || recordingStartedAt === null) return;
+    if (!mediaRecorderObj || clock === null) return;
     const mr = mediaRecorderObj;
-    recordingStartedAt = null;
+    clock = null;
     mediaRecorderObj = null;
+    stopMeter();
     recordingChunks = [];
     await stopMediaRecorderAndDetach(mr);
   }
@@ -190,8 +219,9 @@ export function createChatComposer(opts: ChatComposerOptions) {
    */
   async function disposeActiveRecording() {
     const mr = mediaRecorderObj;
-    recordingStartedAt = null;
+    clock = null;
     mediaRecorderObj = null;
+    stopMeter();
     recordingChunks = [];
     if (!mr) return;
     await stopMediaRecorderAndDetach(mr);
@@ -201,6 +231,12 @@ export function createChatComposer(opts: ChatComposerOptions) {
     submitDraftText,
     beginRecording,
     finalizeRecording,
+    pauseRecording,
+    resumeRecording,
+    /** How long it is so far, its pauses left out. */
+    recordedMs: () => (clock ? recordedMs(clock, performance.now()) : 0),
+    /** How loud the microphone is now, 0 to 1. */
+    recordingLevel: () => meter?.level() ?? 0,
     discardRecording,
     disposeActiveRecording,
 
@@ -214,7 +250,10 @@ export function createChatComposer(opts: ChatComposerOptions) {
       draftMessage = v;
     },
     get recordingStartedAt(): number | null {
-      return recordingStartedAt;
+      return clock?.startedAt ?? null;
+    },
+    get recordingPaused(): boolean {
+      return clock?.pausedAt != null;
     },
     get composingBusy(): boolean {
       return composingBusy;

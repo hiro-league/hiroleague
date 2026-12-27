@@ -4,12 +4,8 @@ import {
   spanText,
   blankRepeat,
   earlyText,
-  filterReminders,
-  sortSections,
-  lineDate,
   listText,
   nthDay,
-  organise,
   repeatText,
   whenText,
   type Reminder
@@ -22,6 +18,7 @@ function reminder(id: string, more: Partial<Reminder> = {}): Reminder {
   return {
     id,
     title: id,
+    emoji: '',
     words: `${id}, in words.`,
     person: '',
     place: '',
@@ -34,6 +31,7 @@ function reminder(id: string, more: Partial<Reminder> = {}): Reminder {
     weight: 'medium',
     standing: 'open',
     record: [],
+    times: [],
     keptBy: 'you',
     followsUp: true,
     nextLook: null,
@@ -43,40 +41,6 @@ function reminder(id: string, more: Partial<Reminder> = {}): Reminder {
     ...more
   };
 }
-
-describe('organise', () => {
-  it('groups by day the way Things does, and leaves out empty groups', () => {
-    const sections = organise(
-      [
-        reminder('later', { date: '2026-12-09' }),
-        reminder('overdue', { date: '2026-12-01' }),
-        reminder('tonight', { date: '2026-12-03', time: '18:30' }),
-        reminder('morning', { date: '2026-12-03', dayPart: 'morning' }),
-        reminder('soon', { deadline: '2026-12-05' }),
-        reminder('karim', { person: 'Karim' }),
-        reminder('done', { standing: 'done', record: [{ at: NOW - 1000, text: 'Closed.' }] })
-      ],
-      NOW
-    );
-    expect(sections.map((s) => s.key)).toEqual(['today', 'upcoming', 'nodate', 'closed']);
-    expect(sections[0].reminders.map((r) => r.id)).toEqual(['overdue', 'tonight', 'morning']);
-    expect(sections[1].reminders.map((r) => r.id)).toEqual(['soon', 'later']);
-    expect(sections[2].reminders.map((r) => r.id)).toEqual(['karim']);
-  });
-
-  it('keeps paused reminders apart, and the latest closed first', () => {
-    const sections = organise(
-      [
-        reminder('piano', { date: '2026-12-05', standing: 'paused' }),
-        reminder('old', { standing: 'dropped', record: [{ at: NOW - 9000, text: 'Dropped.' }] }),
-        reminder('new', { standing: 'done', record: [{ at: NOW - 10, text: 'Done.' }] })
-      ],
-      NOW
-    );
-    expect(sections.map((s) => s.key)).toEqual(['paused', 'closed']);
-    expect(sections[1].reminders.map((r) => r.id)).toEqual(['new', 'old']);
-  });
-});
 
 describe('how a setting reads', () => {
   it('says the day with its time or its part of the day', () => {
@@ -112,49 +76,6 @@ describe('how a setting reads', () => {
     expect(nthDay(1)).toBe('1st');
     expect(nthDay(12)).toBe('12th');
     expect(nthDay(23)).toBe('23rd');
-  });
-
-  it('shows at the line Today, Tomorrow, then the date, and "Before" for a deadline alone', () => {
-    expect(lineDate(reminder('a', { date: '2026-12-03', time: '18:30' }), 'today', NOW)).toBe('Today, 6:30 PM');
-    expect(lineDate(reminder('b', { date: '2026-12-04' }), 'upcoming', NOW)).toBe('Tomorrow');
-    expect(lineDate(reminder('c', { date: '2026-12-09' }), 'upcoming', NOW)).toBe('Wed, Dec 9');
-    expect(lineDate(reminder('d', { deadline: '2026-12-04' }), 'upcoming', NOW)).toBe('Before tomorrow');
-    expect(lineDate(reminder('e', { deadline: '2026-12-08' }), 'upcoming', NOW)).toBe('Before Tue, Dec 8');
-  });
-});
-
-describe('filters and sorting', () => {
-  // Thursday, Dec 3: this week ends on Sunday, Dec 6, and this month on Thursday, Dec 31.
-  const list = [
-    reminder('overdue', { date: '2026-12-01', weight: 'weak' }),
-    reminder('today', { date: '2026-12-03', weight: 'strong' }),
-    reminder('sunday', { deadline: '2026-12-06' }),
-    reminder('later', { date: '2026-12-20', words: 'Call the plumber.' }),
-    reminder('january', { date: '2027-01-04', weight: 'strong' }),
-    reminder('nodate', { person: 'Karim' })
-  ];
-  const ids = (when: Parameters<typeof filterReminders>[1]['when'], importance: Parameters<typeof filterReminders>[1]['importance'] = [], query = '') =>
-    filterReminders(list, { when, importance, query }, NOW).map((r) => r.id);
-
-  it('keeps everything with no filter picked', () => {
-    expect(ids([])).toHaveLength(list.length);
-  });
-
-  it('counts an overdue reminder in today, this week and this month', () => {
-    expect(ids(['today'])).toEqual(['overdue', 'today']);
-    expect(ids(['week'])).toEqual(['overdue', 'today', 'sunday']);
-    expect(ids(['month'])).toEqual(['overdue', 'today', 'sunday', 'later']);
-  });
-
-  it('shows what any picked filter holds, and what matches the importance and the words', () => {
-    expect(ids(['today', 'nodate'])).toEqual(['overdue', 'today', 'nodate']);
-    expect(ids([], ['strong'])).toEqual(['today', 'january']);
-    expect(ids([], [], 'plumber')).toEqual(['later']);
-  });
-
-  it('sorts each group by importance, keeping the date order among equals', () => {
-    const sorted = sortSections([{ key: 'upcoming', title: 'Upcoming', reminders: list.slice(0, 5) }], 'importance');
-    expect(sorted[0].reminders.map((r) => r.id)).toEqual(['today', 'january', 'sunday', 'later', 'overdue']);
   });
 });
 

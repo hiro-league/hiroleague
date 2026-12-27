@@ -28,18 +28,24 @@
   import CompareView from './view/CompareView.svelte';
   import AppFilter from './view/AppFilter.svelte';
   import { Resource } from '$kit/state/resource.svelte';
+  import { LIST_EVERY_MS } from '$lib/state/refresh';
   import { listDevices } from '$lib/api/devices';
   import { devicesOf } from '../devices/shared/device-people';
+  import { getChatEngine } from '../chat-channels/state/chat-engine-singleton.svelte';
+  import { PersonChats } from './state/person-chats.svelte';
   import SignInWaysView from './view/SignInWaysView.svelte';
   import { createHomeAssistantSignIn } from './state/home-assistant-sign-in.svelte';
 
   // Phase 9a: an app's Edit link opens People → Roles at one role (?tab=roles&role=kid).
   const asked = page.url.searchParams;
-  const ctrl = createPeopleController(toast.show);
+  // A new photo shows beside their messages too: the chat reads its list again
+  const ctrl = createPeopleController(toast.show, () => void getChatEngine().loadChannels());
   // A role added, renamed or removed changes the People tab's role names too.
   const roles = createRolesController(toast.show, () => ctrl.load(), asked.get('role'));
   // Permissions phase 3: each person's devices, beside their WhatsApp address
-  const devices = new Resource(listDevices);
+  const devices = new Resource(listDevices, { every: LIST_EVERY_MS });
+  // Each person's chat with Hiro: opened from their line, emptied from their box
+  const chats = new PersonChats(toast.show, () => void getChatEngine().refreshConversation());
 
   // The Sign-in tab (trust fixes): the core runs "Sign in with Home Assistant", an option the owner adds
   const ha = createHomeAssistantSignIn();
@@ -95,11 +101,23 @@
   {:else if tab === 'sign-in'}
     <SignInWaysView {ha} family={ctrl.people} />
   {:else}
-    <PeopleListCard {ctrl} devicesOf={(personId) => devicesOf(devices.data ?? [], personId)} />
+    <PeopleListCard {ctrl} devicesOf={(personId) => devicesOf(devices.data ?? [], personId)} chatOf={(person) => chats.of(person)[0]} />
   {/if}
 </section>
 
-<PersonDialog {ctrl} />
+<PersonDialog {ctrl} {chats} />
+<ConfirmDialog
+  open={chats.asked !== null}
+  onOpenChange={(next) => {
+    if (!next) chats.cancel();
+  }}
+  title="Remove all of {chats.asked?.name ?? ''}'s messages?"
+  message="Every message, picture and recording in their chat with Hiro is deleted. This can't be undone."
+  confirmLabel="Remove all messages"
+  pending={chats.busy}
+  disableCancelWhenPending
+  onConfirm={() => void chats.remove()}
+/>
 <NewRoleDialog ctrl={roles} />
 <ConfirmDialog
   open={roles.removeTarget !== null}

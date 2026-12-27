@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Optional
 
 import typer
@@ -134,6 +135,31 @@ def register(people_app: typer.Typer, console: Console) -> None:
             ),
         )
         console.print(f"[green]Saved[/green] [bold]{result.person['name']}[/bold].")
+
+    @people_app.command("photo")
+    def people_photo(
+        person: str = typer.Argument(..., help="The person: id, name or sign-in name."),
+        photo_file: Optional[Path] = typer.Argument(None, help="The picture (JPG, PNG, WebP).", exists=True, dir_okay=False),
+        remove: bool = typer.Option(False, "--remove", help="Take their photo away."),
+        workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
+    ) -> None:
+        """Give a person a photo, or take it away."""
+        import base64
+
+        from ..tools.people import PersonPhotoRemoveTool, PersonPhotoTool
+
+        if (photo_file is None) == (not remove):
+            console.print("[red]Name the picture's file, or --remove.[/red]")
+            raise typer.Exit(1)
+        log.info("hiro people photo", remove=remove)
+        if photo_file is None:
+            _run(console, lambda: run_tool(PersonPhotoRemoveTool(), person=person, workspace=workspace))
+            console.print("[green]Removed.[/green]")
+            return
+        # Read here, where the person named the file; the running core, the workspace's one writer, keeps it
+        image = base64.b64encode(photo_file.read_bytes()).decode("ascii")
+        result = _run(console, lambda: run_tool(PersonPhotoTool(), person=person, photo_base64=image, workspace=workspace))
+        console.print(f"[green]Saved[/green] [bold]{result.person['name']}[/bold]'s photo.")
 
     @people_app.command("remove")
     def people_remove(

@@ -31,6 +31,11 @@ export function createChatChannelsUiPrefs() {
     tier: 'local',
     codec: boolCodec(true, 'bool01')
   });
+  const showFeelingsState = createPersistentState({
+    key: PREF_KEYS.chatChannelsShowFeelings,
+    tier: 'local',
+    codec: boolCodec(true, 'bool01')
+  });
   const showAgentToolsState = createPersistentState({
     key: PREF_KEYS.chatChannelsShowAgentTools,
     tier: 'local',
@@ -65,6 +70,12 @@ export function createChatChannelsUiPrefs() {
     },
     set showAgentTokens(v: boolean) {
       showAgentTokensState.value = v;
+    },
+    get showFeelings() {
+      return showFeelingsState.value;
+    },
+    set showFeelings(v: boolean) {
+      showFeelingsState.value = v;
     },
     get showAgentTools() {
       return showAgentToolsState.value;

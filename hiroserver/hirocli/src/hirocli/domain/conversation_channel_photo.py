@@ -7,7 +7,7 @@ from pathlib import Path
 
 from hiro_commons.constants.storage import CHANNEL_PHOTOS_DIR
 from hiro_commons.sqlite import opened
-from PIL import Image
+from PIL import Image, ImageOps
 
 from hirocli.domain.character import packaged_default_character_photo_path
 from hirocli.domain.data_store import data_dir
@@ -30,9 +30,16 @@ def remove_channel_photo_dir(workspace_path: Path, channel_id: int) -> None:
 
 def resize_image_to_square_webp(src: Path, dest: Path, *, size: int = CHANNEL_THUMB_SIZE) -> None:
     """Read any Pillow-supported image, center-crop to square, resize, write ``.webp``."""
-    raw = Path(src).read_bytes()
+    square = square_webp(Path(src).read_bytes(), size=size)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(io.BytesIO(raw)) as im:
+    dest.write_bytes(square)
+
+
+def square_webp(raw: bytes, *, size: int = CHANNEL_THUMB_SIZE) -> bytes:
+    """Any Pillow-supported image, its middle cut square and resized, as WebP bytes."""
+    with Image.open(io.BytesIO(raw)) as opened_image:
+        # A phone keeps a photo as its sensor took it and only says how it was held: turned upright here
+        im = ImageOps.exif_transpose(opened_image)
         converted = im.convert("RGBA") if im.mode in ("RGBA", "P") else im.convert("RGB")
         w, h = converted.size
         side = min(w, h)
@@ -42,7 +49,9 @@ def resize_image_to_square_webp(src: Path, dest: Path, *, size: int = CHANNEL_TH
         out = cropped.resize((size, size), Image.Resampling.LANCZOS)
         rgb = Image.new("RGB", out.size, (255, 255, 255))
         rgb.paste(out, mask=out.split()[3] if out.mode == "RGBA" else None)
-        rgb.save(dest, format="WEBP", quality=88, method=6)
+        done = io.BytesIO()
+        rgb.save(done, format="WEBP", quality=88, method=6)
+        return done.getvalue()
 
 
 def read_channel_thumbnail_bytes(workspace_path: Path, channel_id: int) -> bytes | None:

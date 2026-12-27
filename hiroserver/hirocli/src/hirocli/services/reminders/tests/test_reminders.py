@@ -348,6 +348,19 @@ def test_the_page_lists_the_persons_own_reminders_with_their_history_and_not_hir
     assert listed[0]["id"] == kept.id and listed[0]["history"][0]["text"] == "Kept by Hiro, from your conversation"
 
 
+def test_the_page_can_ask_for_hiros_own_too_and_an_edit_leaves_it_hiros(ws: Path, the_owner_on_the_page: None) -> None:
+    from hirocli.tools.reminders import ReminderEditTool, ReminderListTool
+
+    user = get_default_user_id(ws)
+    store.add(ws, user, _fields(date=_future()), by_whom="hiro")
+    own = store.add(ws, user, _fields("How did the exam go", asked_by="hiro"), by_whom="hiro")
+    listed = {r["title"]: r for r in ReminderListTool().execute(with_hiros=True, workspace_path=ws).reminders}
+    assert {title: r["asked_by"] for title, r in listed.items()} == {"Dentist": "person", "How did the exam go": "hiro"}
+
+    saved = ReminderEditTool().execute(own.id, listed["How did the exam go"], "dropped", workspace_path=ws).reminder
+    assert saved is not None and (saved["asked_by"], saved["status"]) == ("hiro", "dropped")
+
+
 def test_a_setting_changed_on_the_page_marks_the_words_behind_and_new_words_clear_it(ws: Path, the_owner_on_the_page: None) -> None:
     from hirocli.tools.reminders import ReminderEditTool
 

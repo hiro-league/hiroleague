@@ -119,11 +119,14 @@ _QUIET_WORDS = "Kept quietly, as a note to yourself. ({line})"
 # What Hiro is never given of its own idea: its times, which nothing is sent at, its story, which says them too, and its
 # next look (told when it comes back to it, Hiro announced it to the person)
 _NEVER_USED = {"date", "time", "part_of_day", "early_alerts", "repeat", "prompt", "aspects", "next_look"}
+# What only the page shows
+_PAGE_ONLY = {"emoji"}
 
 
 def _given(r: Reminder) -> dict[str, Any]:
-    """A reminder as an answer hands it back: whole, but Hiro's own idea without :data:`_NEVER_USED`."""
-    return r.model_dump(exclude=_NEVER_USED if r.asked_by == "hiro" else None)
+    """A reminder as an answer hands it back: whole but :data:`_PAGE_ONLY`, and Hiro's own idea without
+    :data:`_NEVER_USED`."""
+    return r.model_dump(exclude=_PAGE_ONLY | (_NEVER_USED if r.asked_by == "hiro" else set()))
 
 
 def _met(answer: AgentAnswer, meanwhile: list[Reminder]) -> list[Reminder]:

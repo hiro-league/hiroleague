@@ -58,6 +58,31 @@ describe('createResource', () => {
     expect(resource.loading).toBe(false);
   });
 
+  it('silent refresh keeps the last problem until a load works', async () => {
+    const loader = vi.fn().mockRejectedValueOnce(new Error('down'));
+    const resource = createResource(loader, { initial: [] as string[] });
+    await resource.load();
+    let answer!: (value: string[]) => void;
+    loader.mockReturnValueOnce(new Promise<string[]>((resolve) => (answer = resolve)));
+    const pending = resource.load({ silent: true });
+    expect(resource.error).toBe('down');
+    answer(['back']);
+    await pending;
+    expect(resource.error).toBeNull();
+    expect(resource.data).toEqual(['back']);
+  });
+
+  it('drops an answer asked for before a change made here', async () => {
+    let answer!: (value: string[]) => void;
+    const loader = vi.fn().mockReturnValueOnce(new Promise<string[]>((resolve) => (answer = resolve)));
+    const resource = createResource(loader, { initial: [] as string[] });
+    const pending = resource.load({ silent: true });
+    resource.replace(['saved']);
+    answer(['before the save']);
+    await pending;
+    expect(resource.data).toEqual(['saved']);
+  });
+
   it('reset restores initial state', async () => {
     const resource = createResource(vi.fn().mockResolvedValue(['z']), { initial: [] as string[] });
     await resource.load();

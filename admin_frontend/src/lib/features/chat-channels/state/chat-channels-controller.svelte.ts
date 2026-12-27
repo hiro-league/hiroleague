@@ -1,17 +1,18 @@
 import { errorMessage } from '$kit/api/client';
 import {
-  clearChatMessages,
   deleteChatChannel,
   listChatChannels,
   type ChatChannelRow,
   type ChatHistoryMessage
 } from '$lib/api/chat-channels';
+import { personPhotoSrc } from '$lib/api/people';
 import { listCharacters, type CharacterRow } from '$lib/api/characters';
 import type { ChatChannelFormFields } from '$lib/features/chat-channels/shared/chat-channel-form';
-import { chatLabel } from '$lib/features/chat-channels/shared/chat-label';
-import { openingChat } from '$lib/features/chat-channels/shared/opening-chat';
+import { someoneElses, openingChat, ownChat } from '$lib/features/chat-channels/shared/opening-chat';
 import { createChatChannelsPreferences } from '$lib/preferences/chat-channels-preferences.svelte';
 import { Action } from '$kit/state/action.svelte';
+import { poll } from '$kit/state/poll.svelte';
+import { LIST_EVERY_MS } from '$lib/state/refresh';
 import { toast } from '$kit/ui/toast.svelte';
 import { createChatChannelsDialogs } from '$lib/features/chat-channels/state/chat-channels-dialogs.svelte';
 import { createChatChannelsUiPrefs } from '$lib/features/chat-channels/state/chat-channels-ui-prefs.svelte';
@@ -39,7 +40,7 @@ export function createChatChannelsPageController() {
     notify: toast.show,
     onSaved: () => refreshCurrent()
   });
-  /** Delete and clear-messages in progress (the form's save has its own; `busy` is either). */
+  /** Delete in progress (the form's save has its own; `busy` is either). */
   const work = new Action();
   const busy = $derived(work.busy || form.busy);
   /** Confirm/delete/discard overlay flags live here so destructive UX rules stay centralized. */
@@ -93,18 +94,6 @@ export function createChatChannelsPageController() {
     return row?.name ?? ch.character?.name ?? ch.character_id;
   });
 
-  const messagesHeaderDeviceId = $derived.by(() => {
-    const messages = engine.messages;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m?.sender_type === 'user') {
-        const id = (m.sender_id ?? '').trim();
-        if (id) return id;
-      }
-    }
-    return null as string | null;
-  });
-
   const messagesHeaderChannelHint = $derived.by(() => {
     const ch = selectedChannel;
     if (!ch) return '';
@@ -139,6 +128,8 @@ export function createChatChannelsPageController() {
     nav.followAddress();
     const fromUrl = nav.readChannelIdFromLocation();
     if (fromUrl && fromUrl !== selectedChannelId) selectedChannelId = fromUrl;
+    // The menu's Chats, pressed while someone else's chat is open: the person's own
+    else if (!fromUrl && someoneElses(selectedChannel, channels)) void openOwnChat();
   }
 
   function ensureSelectedChannel(): string | null {
@@ -163,12 +154,15 @@ export function createChatChannelsPageController() {
     }
   }
 
-  async function loadChannels() {
-    channelsLoading = true;
-    channelsError = null;
+  async function loadChannels({ silent = false } = {}) {
+    if (!silent) {
+      channelsLoading = true;
+      channelsError = null;
+    }
     try {
       const payload = await listChatChannels();
       channels = payload;
+      channelsError = null;
       if (selectedChannelId && !channels.some((channel) => String(channel.id) === selectedChannelId)) {
         selectedChannelId = null;
         engine.resetConversation();
@@ -190,6 +184,18 @@ export function createChatChannelsPageController() {
     await engine.loadConversation(Number(channelId));
     void charResolved.refresh();
   }
+
+  // No chat to show (the list couldn't be read, or the person hasn't written to Hiro yet): it is looked for until there
+  // is one, since nothing on the page asks for it. An open chat's messages are the engine's to read on.
+  poll(
+    async () => {
+      if (!started || channelsLoading) return;
+      await loadChannels({ silent: true });
+      if (ensureSelectedChannel()) await loadMessages();
+    },
+    LIST_EVERY_MS,
+    () => engine.onScreen && selectedChannelId === null
+  );
 
   async function refreshCurrent() {
     engine.resetPollErrors();
@@ -221,11 +227,6 @@ export function createChatChannelsPageController() {
     await loadMessages();
   }
 
-  async function handleChannelSelect() {
-    await syncUrl();
-    await loadMessages();
-  }
-
   function characterLabel(id: string) {
     const row = characters.find((c) => c.id === id);
     return row ? `${row.name} — ${row.id}` : id;
@@ -253,22 +254,18 @@ export function createChatChannelsPageController() {
     if (work.error) notify('error', work.error);
   }
 
-  function closeClearMessagesModal() {
-    dlg.closeClearMessagesModal();
+  /** Back from someone else's chat to the signed-in person's own; on the page, the address follows. */
+  async function openOwnChat() {
+    const own = ownChat(channels);
+    if (own) await openMessages(own);
   }
 
-  async function submitClearMessages() {
-    const id = selectedChannelId ? Number(selectedChannelId) : NaN;
-    if (!Number.isFinite(id)) return;
-
-    await work.run(async () => {
-      await clearChatMessages(id);
-      dlg.closeClearMessagesAfterSuccess();
-      notify('success', 'All messages were cleared.');
-      await loadChannels();
-      await loadMessages();
-    });
-    if (work.error) notify('error', work.error);
+  /** The page closes: someone else's chat stays open only there, never in the window that floats over every page. */
+  function leavePage() {
+    if (!someoneElses(selectedChannel, channels)) return;
+    selectedChannelId = null;
+    engine.resetConversation();
+    void ensureConversationLoaded();
   }
 
   /**
@@ -290,6 +287,9 @@ export function createChatChannelsPageController() {
     // Before the first await: the page follows the address right after it mounts, from the tab restored here
     initializeNavigation();
     await ensureStarted();
+    // A chat begun since the list was loaded (someone's first words to Hiro), opened from People: the list is loaded
+    // again, or the page would open the person's own chat instead
+    if (selectedChannelId && !channels.some((channel) => String(channel.id) === selectedChannelId)) await loadChannels();
     if (nav.activeTab === 'messages') {
       ensureSelectedChannel();
       await syncUrl();
@@ -314,7 +314,7 @@ export function createChatChannelsPageController() {
     await loadMessages();
   }
 
-  /** Overlay refresh button — reload channels + messages without touching the URL. */
+  /** The chats and the open one's messages again, without touching the URL (People emptied one). */
   async function refreshConversation() {
     engine.resetPollErrors();
     await loadChannels();
@@ -343,7 +343,8 @@ export function createChatChannelsPageController() {
     syncNavFromUrl,
 
     openMessages,
-    handleChannelSelect,
+    openOwnChat,
+    leavePage,
 
     characterLabel,
     openCreate: form.openCreate,
@@ -357,14 +358,15 @@ export function createChatChannelsPageController() {
 
     closeDelete,
 
-    openClearMessagesModal: dlg.openClearMessagesModal,
-    closeClearMessagesModal,
     submitDelete,
-    submitClearMessages,
 
     submitDraftText: composer.submitDraftText,
     beginRecording: composer.beginRecording,
     finalizeRecording: composer.finalizeRecording,
+    pauseRecording: composer.pauseRecording,
+    resumeRecording: composer.resumeRecording,
+    recordedMs: composer.recordedMs,
+    recordingLevel: composer.recordingLevel,
     discardRecording: composer.discardRecording,
     disposeActiveRecording: composer.disposeActiveRecording,
 
@@ -406,6 +408,12 @@ export function createChatChannelsPageController() {
     },
     set showAgentTokensUi(v: boolean) {
       uiPrefs.showAgentTokens = v;
+    },
+    get showFeelingsUi() {
+      return uiPrefs.showFeelings;
+    },
+    set showFeelingsUi(v: boolean) {
+      uiPrefs.showFeelings = v;
     },
     get showAgentToolsUi() {
       return uiPrefs.showAgentTools;
@@ -458,6 +466,7 @@ export function createChatChannelsPageController() {
     get agentVoiceGeneratingMessageId(): string | null {
       return engine.agentVoiceGeneratingMessageId;
     },
+    beingTranscribed: engine.beingTranscribed,
     get liveUpdatesPaused(): boolean {
       return engine.liveUpdatesPaused;
     },
@@ -475,22 +484,15 @@ export function createChatChannelsPageController() {
       dlg.deleteTarget = v;
     },
 
-    get clearMessagesConfirmOpen(): boolean {
-      return dlg.clearMessagesConfirmOpen;
-    },
-
-    /** ``Clear messages`` confirmation copy matches previous ``selectedChannel?.name`` fallback. */
-    get clearMessagesChannelDisplayName(): string {
-      const ch = selectedChannel;
-      return ch ? chatLabel(ch) : 'this chat';
-    },
-
     /** Why the microphone can't be used at this address (http); null: nothing to say. */
     get micRefused() {
       return composer.micRefused;
     },
     get recordingStartedAt(): number | null {
       return composer.recordingStartedAt;
+    },
+    get recordingPaused(): boolean {
+      return composer.recordingPaused;
     },
     get composingBusy(): boolean {
       return composer.composingBusy;
@@ -540,11 +542,16 @@ export function createChatChannelsPageController() {
     get messagesHeaderChannelName(): string | null {
       return messagesHeaderChannelName;
     },
-    get messagesHeaderCharacterName(): string | null {
-      return messagesHeaderCharacterName;
+    /** Whose chat it is, for the picture beside their messages; "" when they left the family list. */
+    get selectedPersonName(): string {
+      return selectedChannel?.person_name?.trim() ?? '';
     },
-    get messagesHeaderDeviceId(): string | null {
-      return messagesHeaderDeviceId;
+    get selectedPersonPhoto(): string | null {
+      return personPhotoSrc(selectedChannel?.person_id, selectedChannel?.person_photo);
+    },
+    /** Someone else's chat, opened from People: read here, not written in (a message is always its writer's own chat's). */
+    get someoneElses(): boolean {
+      return someoneElses(selectedChannel, channels);
     },
 
     get voiceReplyCheckboxDisabled(): boolean {

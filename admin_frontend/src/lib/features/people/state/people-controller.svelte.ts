@@ -1,8 +1,11 @@
 import {
   addPerson,
   listPeople,
+  personPhotoSrc,
   removePerson,
+  removePersonPhoto,
   removeSignIn,
+  setPersonPhoto,
   setSignIn,
   updatePerson,
   type Person,
@@ -11,6 +14,7 @@ import {
 } from '$lib/api/people';
 import { Action } from '$kit/state/action.svelte';
 import { Resource } from '$kit/state/resource.svelte';
+import { LIST_EVERY_MS } from '$lib/state/refresh';
 import type { Notify } from '$kit/ui/toast.svelte';
 import { inRoleOrder } from '../reach';
 
@@ -31,8 +35,8 @@ const EMPTY: PersonForm = { name: '', role_ids: ['adult'], calls_them: '', whats
  * admin sign-in, and removing them. The server refuses what would lock everyone out
  * (the only Owner, the only sign-in) and says why.
  */
-export function createPeopleController(notify: Notify) {
-  const list = new Resource(listPeople);
+export function createPeopleController(notify: Notify, onPhotoChange: () => void = () => {}) {
+  const list = new Resource(listPeople, { every: LIST_EVERY_MS });
   const people = $derived(list.data?.people ?? []);
   const roles = $derived(list.data?.roles ?? []);
   /** One action per kind of change; `busy` is any of them, so one button waits for all. */
@@ -47,6 +51,8 @@ export function createPeopleController(notify: Notify) {
   /** The add/edit dialog: null = closed; editing = null for a new person. */
   let form = $state<PersonForm | null>(null);
   let editing = $state<Person | null>(null);
+  /** The photo picked in the dialog (a data URL), kept on Save; '' = take theirs away; null = as it is. */
+  let newPhoto = $state<string | null>(null);
 
   /** The sign-in dialog. */
   let signInFor = $state<Person | null>(null);
@@ -81,6 +87,7 @@ export function createPeopleController(notify: Notify) {
   function openAdd() {
     editing = null;
     form = { ...EMPTY };
+    newPhoto = null;
     saveFormAction.clear();
   }
 
@@ -93,7 +100,15 @@ export function createPeopleController(notify: Notify) {
       whatsapp: shownNumber(person.whatsapp),
       whatsapp_reminders: person.whatsapp_reminders
     };
+    newPhoto = null;
     saveFormAction.clear();
+  }
+
+  function pickPhoto(files: File[]) {
+    const reader = new FileReader();
+    reader.onload = () => (newPhoto = String(reader.result));
+    reader.onerror = () => notify('error', "That file can't be read.");
+    reader.readAsDataURL(files[0]);
   }
 
   function closeForm() {
@@ -106,14 +121,16 @@ export function createPeopleController(notify: Notify) {
     if (!form) return;
     const fields = form;
     const person = editing;
+    const photo = newPhoto;
     await saveFormAction.run(async () => {
-      if (person) {
-        await updatePerson(person.person_id, fields);
-        notify('success', `Saved ${fields.name}.`);
-      } else {
-        await addPerson(fields);
-        notify('success', `Added ${fields.name}.`);
-      }
+      const saved = (person ? await updatePerson(person.person_id, fields) : await addPerson(fields)).person;
+      // They are in the list from here: if their photo is refused, Save tries again on them, and adds nobody twice
+      editing = saved;
+      if (!person) void list.reload();
+      if (photo) await setPersonPhoto(saved.person_id, photo);
+      else if (photo === '') await removePersonPhoto(saved.person_id);
+      if (photo !== null) onPhotoChange();
+      notify('success', `${person ? 'Saved' : 'Added'} ${fields.name}.`);
       form = null;
       editing = null;
       await list.reload();
@@ -198,6 +215,10 @@ export function createPeopleController(notify: Notify) {
     get editing() {
       return editing;
     },
+    /** Their photo as the dialog shows it: the one picked, else the one they have. */
+    get formPhoto(): string | null {
+      return newPhoto === null ? personPhotoSrc(editing?.person_id, editing?.photo) : newPhoto || null;
+    },
     get formError() {
       return saveFormAction.error || null;
     },
@@ -250,6 +271,10 @@ export function createPeopleController(notify: Notify) {
     openAdd,
     openEdit,
     closeForm,
+    pickPhoto,
+    dropPhoto: () => {
+      newPhoto = '';
+    },
     saveForm,
     openSignIn,
     closeSignIn,

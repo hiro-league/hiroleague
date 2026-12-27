@@ -284,14 +284,14 @@ async def ai_plans_update(body: PlanUpdateBody, workspace_id: WorkspaceIdDep) ->
 
 @ai_router.get("/ai/local-servers")
 async def ai_local_servers(workspace_id: WorkspaceIdDep) -> Any:
-    """Both local server kinds, checked now (up/down, models, loaded, settings)."""
+    """Both local server kinds (up/down, models, loaded, settings), as they answered in the last moments."""
     if not workspace_id:
         return api_failure("No workspace selected.")
     # Checked side by side: a server whose machine is off waits out the list timeout (5 s), and
     # one after the other the page waited for both.
     results = await asyncio.gather(
         *(
-            _run_tool(LocalServerCheckTool().execute, provider_id=pid, workspace=workspace_id)
+            _run_tool(LocalServerCheckTool().execute, provider_id=pid, fresh=False, workspace=workspace_id)
             for pid in DISCOVERABLE_LOCAL_PROVIDERS
         )
     )

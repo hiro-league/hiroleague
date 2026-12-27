@@ -12,7 +12,8 @@ from hiro_commons.log import Logger
 
 from ..domain.available_models import AvailableModelsService
 from ..domain.credential_store import CredentialStore
-from ..domain.model_catalog import MODEL_KINDS, ModelKind, get_model_catalog
+from ..domain.model_catalog import MODEL_KINDS, ModelKind, Provider, get_model_catalog
+from ..domain.service_keys import KeyNotKept
 from ..domain.workspace import resolve_workspace
 from .base import Tool, ToolParam
 from .rights import ToolRight
@@ -76,6 +77,38 @@ class ProviderAddApiKeyResult:
     provider_id: str
     workspace: str
     stored: bool
+    # What its provider said of the key when it was asked first (``key_check.KeyState``), and its words for the person
+    key: str = "unchecked"
+    words: str = ""
+
+
+@dataclass
+class ProviderCheckKeyResult:
+    provider_id: str
+    workspace: str
+    key: str  # ``key_check.KeyState``
+    words: str = ""
+
+
+@dataclass
+class EnvKeyFound:
+    """A provider not connected yet whose key this process's environment holds: the variable, never the key."""
+
+    provider_id: str
+    display_name: str
+    env: str
+
+
+@dataclass
+class ProviderEnvKeysResult:
+    workspace: str
+    found: list[EnvKeyFound]
+
+
+@dataclass
+class ProviderEnvKeysAddResult:
+    workspace: str
+    results: list[ProviderAddApiKeyResult]
 
 
 @dataclass
@@ -128,6 +161,31 @@ class AvailableModelsListResult:
     models: list[dict[str, Any]]
 
 
+def _cloud_provider(provider_id: str) -> Provider:
+    prov = get_model_catalog().get_provider(provider_id)
+    if prov is None:
+        raise ValueError(f"Unknown catalog provider_id: {provider_id}")
+    return prov
+
+
+def _keep_key(
+    store: CredentialStore, workspace: str, provider_id: str, api_key: str, account_id: str | None, *, check: bool
+) -> ProviderAddApiKeyResult:
+    """Keep a key in place of the provider's old one. With `check`, its provider is asked first, and the old key stays
+    unless the new one works or nobody could be asked about it here."""
+    from ..services.setup.key_check import KeyAnswer, ask_key
+
+    prov = _cloud_provider(provider_id)
+    account = (account_id or "").strip() or store.get_account_id(provider_id) or ""
+    if prov.requires_account_id and not account:
+        raise ValueError(f"{prov.display_name} needs its account ID beside the key.")
+    answer = ask_key(provider_id, prov.display_name, api_key, account) if check else KeyAnswer("unchecked")
+    stored = answer.state in ("works", "unchecked")
+    if stored:
+        store.set_api_key(provider_id, api_key, account_id=account_id, works=answer.state == "works")
+    return ProviderAddApiKeyResult(provider_id, workspace, stored, answer.state, answer.words)
+
+
 class ProviderAddApiKeyTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "provider_add_api_key"
@@ -144,6 +202,11 @@ class ProviderAddApiKeyTool(Tool):
             "whose REST URL embeds it",
             required=False,
         ),
+        "check": ToolParam(
+            bool,
+            "Ask the provider about the key first (free), and keep it only when it isn't refused",
+            required=False,
+        ),
         "workspace": ToolParam(str, "Workspace name or id", required=False),
     }
 
@@ -152,6 +215,7 @@ class ProviderAddApiKeyTool(Tool):
         provider_id: str,
         api_key: str,
         account_id: str | None = None,
+        check: bool = False,
         workspace: str | None = None,
     ) -> ProviderAddApiKeyResult:
         wid, path, ws_name = _resolve_ws(workspace)
@@ -159,9 +223,86 @@ class ProviderAddApiKeyTool(Tool):
         key = api_key.strip()
         if not pid or not key:
             raise ValueError("provider_id and api_key are required")
+        return _keep_key(CredentialStore(path, wid), ws_name, pid, key, account_id, check=check)
+
+
+class ProviderCheckKeyTool(Tool):
+    name = "provider_check_key"
+    description = (
+        "Ask a cloud provider whether the key saved for it still works (a free call), and keep its answer for the "
+        "Providers page."
+    )
+    params = {
+        "provider_id": ToolParam(str, "Catalog provider id, e.g. openai"),
+        "workspace": ToolParam(str, "Workspace name or id", required=False),
+    }
+
+    def execute(self, provider_id: str, workspace: str | None = None) -> ProviderCheckKeyResult:
+        from ..services.setup.key_check import ask_key
+
+        wid, path, ws_name = _resolve_ws(workspace)
+        pid = provider_id.strip()
+        prov = _cloud_provider(pid)
         store = CredentialStore(path, wid)
-        store.set_api_key(pid, key, account_id=account_id)
-        return ProviderAddApiKeyResult(provider_id=pid, workspace=ws_name, stored=True)
+        key = store.get_api_key(pid)
+        if not key:
+            raise ValueError(f"{prov.display_name} has no key saved here.")
+        answer = ask_key(pid, prov.display_name, key, store.get_account_id(pid) or "")
+        if answer.state in ("works", "refused"):
+            store.note_key_check(pid, key, works=answer.state == "works")
+        return ProviderCheckKeyResult(pid, ws_name, answer.state, answer.words)
+
+
+class ProviderEnvKeysTool(Tool):
+    surfaces = frozenset({"http"})  # the server's own environment: `hiro provider scan-env` reads its terminal's
+    name = "provider_env_keys"
+    description = (
+        "List the providers not connected yet whose API key the server's environment holds: the provider and the "
+        "variable's name, never the key."
+    )
+    params = {"workspace": ToolParam(str, "Workspace name or id", required=False)}
+
+    def execute(self, workspace: str | None = None) -> ProviderEnvKeysResult:
+        wid, path, ws_name = _resolve_ws(workspace)
+        found = [
+            EnvKeyFound(pid, _cloud_provider(pid).display_name, env)
+            for pid, env, _key, _account in CredentialStore(path, wid).detected_env_keys()
+        ]
+        return ProviderEnvKeysResult(ws_name, found)
+
+
+class ProviderEnvKeysAddTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "provider_env_keys_add"
+    description = (
+        "Connect the providers picked with the keys the server's environment holds. Each key is checked first; a "
+        "provider already connected keeps the key it has."
+    )
+    params = {
+        "provider_ids": ToolParam(list[str], "The providers to connect, from provider_env_keys"),
+        "check": ToolParam(bool, "Ask each provider about its key first (default)", required=False),
+        "workspace": ToolParam(str, "Workspace name or id", required=False),
+    }
+
+    def execute(
+        self, provider_ids: list[str], check: bool = True, workspace: str | None = None
+    ) -> ProviderEnvKeysAddResult:
+        wid, path, ws_name = _resolve_ws(workspace)
+        store = CredentialStore(path, wid)
+        held = {pid: (key, account) for pid, _env, key, account in store.detected_env_keys()}
+        results = []
+        for pid in provider_ids:
+            if pid not in held:
+                # Connected meanwhile, or gone from the environment: its own key is never replaced from here
+                results.append(ProviderAddApiKeyResult(pid, ws_name, False, "unchecked", "No new key was found for it."))
+                continue
+            key, account = held[pid]
+            try:
+                results.append(_keep_key(store, ws_name, pid, key, account, check=check))
+            except (ValueError, KeyNotKept) as exc:  # one that can't be kept doesn't stop the others; its words are for people
+                log.warning(f"⚠️ A key found in the environment wasn't kept — {pid}", error=str(exc))
+                results.append(ProviderAddApiKeyResult(pid, ws_name, False, "unchecked", str(exc)))
+        return ProviderEnvKeysAddResult(ws_name, results)
 
 
 class ProviderSetEndpointTool(Tool):

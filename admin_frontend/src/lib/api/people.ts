@@ -1,3 +1,4 @@
+import { base } from '$app/paths';
 import { apiRequest } from './client';
 
 /** A person in the family list (Phase 6). */
@@ -21,6 +22,8 @@ export type Person = {
   has_sign_in: boolean;
   created_at: string;
   updated_at: string;
+  /** Which photo they have; "" = none. Its address is `personPhotoSrc`. */
+  photo: string;
 };
 
 export type Role = {
@@ -59,6 +62,19 @@ export async function updatePerson(personId: string, fields: Partial<PersonField
 
 export async function removePerson(personId: string) {
   return apiRequest<{ removed: string }>(`/people/${encodeURIComponent(personId)}`, { method: 'DELETE' });
+}
+
+/** Where a person's photo is; null with none. A new photo has a new address, so the browser keeps each one. */
+export function personPhotoSrc(personId: string | undefined, photo: string | undefined): string | null {
+  return personId && photo ? `${base}/api/people/${encodeURIComponent(personId)}/photo?v=${encodeURIComponent(photo)}` : null;
+}
+
+export async function setPersonPhoto(personId: string, dataUrl: string) {
+  return apiRequest<{ person: Person }>(`/people/${encodeURIComponent(personId)}/photo`, { method: 'PUT', body: { data_url: dataUrl } });
+}
+
+export async function removePersonPhoto(personId: string) {
+  return apiRequest<{ person: Person }>(`/people/${encodeURIComponent(personId)}/photo`, { method: 'DELETE' });
 }
 
 /** `signOutOthers`: end their sessions in their other browsers and apps (the core's default when absent). */

@@ -22,6 +22,8 @@ export function createDevicesController(notify: Notify) {
   let revokeTarget = $state<DeviceRow | null>(null);
   let copied = $state(false);
   let copiedTimer = $state<number | null>(null);
+  /** Counts the reads: an answer asked for before the latest is dropped, or a device just removed would come back. */
+  let turn = 0;
 
   function clearCopyFeedback() {
     copied = false;
@@ -31,16 +33,22 @@ export function createDevicesController(notify: Notify) {
     }
   }
 
-  async function load() {
-    loading = true;
-    error = null;
+  /** `silent`: the page reading itself again, which keeps what it shows until the answer comes, and if it fails. */
+  async function load({ silent = false } = {}) {
+    const mine = ++turn;
+    if (!silent) {
+      loading = true;
+      error = null;
+    }
     try {
       const payload = await listDevices();
+      if (mine !== turn) return;
       rows = payload;
+      error = null;
     } catch (err) {
-      error = errorMessage(err);
+      if (mine === turn) error = errorMessage(err);
     } finally {
-      loading = false;
+      if (mine === turn) loading = false;
     }
   }
 

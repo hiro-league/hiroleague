@@ -15,7 +15,8 @@ const person = (person_id: string, role_ids: string[]): Person => ({
   sign_in: null,
   has_sign_in: false,
   created_at: '',
-  updated_at: ''
+  updated_at: '',
+  photo: ''
 });
 
 const device = (device_id: string, person_id: string): DeviceRow => ({

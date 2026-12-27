@@ -36,9 +36,12 @@ export function createDashboardController() {
   const showProviders = $derived(can(who.me, 'ai.providers'));
   const showServer = $derived(can(who.me, 'server'));
 
-  async function load() {
-    loading = true;
-    error = null;
+  /** `silent`: the page reading itself again, which keeps what it shows until the answer comes, and if it fails. */
+  async function load({ silent = false } = {}) {
+    if (!silent) {
+      loading = true;
+      error = null;
+    }
     try {
       const [workspacePayload, gatewayRows] = await Promise.all([
         showServer ? listWorkspaces() : Promise.resolve({ workspaces: [] as WorkspaceRow[] }),
@@ -47,10 +50,13 @@ export function createDashboardController() {
       if (showProviders) await activeProvidersStore.load({ silent: true });
       workspaces = workspacePayload.workspaces;
       gateways = gatewayRows;
+      error = null;
     } catch (err) {
       error = featureErrorFrom(err, 'Unable to load dashboard status.');
-      workspaces = [];
-      gateways = [];
+      if (!silent) {
+        workspaces = [];
+        gateways = [];
+      }
     } finally {
       loading = false;
     }

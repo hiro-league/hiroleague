@@ -99,7 +99,6 @@
         onOpenRunTab={(rid) => void runsCtrl.openRunTab(rid)}
         onCloseRunTab={runsCtrl.closeRunTab}
         onToggleRunDetailCards={runsCtrl.toggleRunDetailCards}
-        onRefresh={runsCtrl.refreshMain}
       />
 {/snippet}
 

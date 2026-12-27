@@ -13,6 +13,8 @@ does to it) stays in the words, so changing what the agent looks for changes its
   A repeating reminder's ``date`` (and ``time``) is its next time: once that time is behind it (sent, done, skipped),
   code moves it to the one after (:func:`next_time`), as reminder apps do.
 - Each change writes a record (``reminder_records``): what happened, who did it, and its moment for a sending.
+- What became of each time it came round (done, missed, or nobody said) is read from those records (:func:`times_of`)
+  and answered one time at a time (:func:`mark`).
 
 All functions are synchronous over short connections (the CLI, the admin's threads, a tool run off the loop).
 """
@@ -59,6 +61,11 @@ Closing = Literal["done", "dropped"]
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+# One emoji: a flag, a number in a box, or a pictograph with what may follow it (its colour form, a skin tone, a
+# region's letters), joined to others for a family or a job
+_PICTOGRAPH = ("[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u231a-\u23ff\u24c2\u25aa-\u27bf\u2934\u2935\u2b05-\u2b55\u3030\u303d\u3297\u3299"
+               "\U0001f004-\U0001f1ad\U0001f201-\U0001faff][\ufe0f\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]*")
+_EMOJI = re.compile(f"[\U0001f1e6-\U0001f1ff]{{2}}|[0-9#*]\ufe0f?\u20e3|{_PICTOGRAPH}(?:\u200d{_PICTOGRAPH})*")
 
 
 def _a_date(value: str) -> str:
@@ -140,6 +147,7 @@ class ReminderFields(BaseModel):
     and the page edits it."""
 
     title: str = Field(min_length=1, max_length=200, description="A short title")
+    emoji: str = Field(default="", description="One emoji that shows what it is about at a glance")
     prompt: str = Field(min_length=1, description="The reminder in words: the full story")
     about_person: str = Field(default="", description="The person it is about, as a name")
     place: str = Field(default="", description="A place, as a word")
@@ -170,6 +178,13 @@ class ReminderFields(BaseModel):
                 and rep.counted_from == "date":
             rep.month_day = int(self.date[8:10])
         return self
+
+    @field_validator("emoji")
+    @classmethod
+    def _one_emoji(cls, value: str) -> str:
+        # Decoration, so what is no emoji is left out rather than refusing the whole reminder
+        found = _EMOJI.search(value or "")
+        return found.group() if found else ""
 
     @field_validator("time")
     @classmethod
@@ -224,7 +239,7 @@ class ReminderError(Exception):
     """An expected refusal, in words for a person (a reminder that isn't theirs, one already closed)."""
 
 
-_COLUMNS = ("title", "prompt", "about_person", "place", "date", "time", "part_of_day", "deadline", "early_alerts",
+_COLUMNS = ("title", "emoji", "prompt", "about_person", "place", "date", "time", "part_of_day", "deadline", "early_alerts",
             "repeat", "importance", "asked_by", "follow_up", "next_look", "stays_worth", "aspects")
 
 
@@ -253,6 +268,15 @@ def _to_row(fields: ReminderFields) -> dict[str, Any]:
     row["repeat"] = fields.repeat.model_dump_json() if fields.repeat else ""
     row["aspects"] = fields.aspects.model_dump_json() if any(fields.aspects.model_dump().values()) else ""
     row["follow_up"] = 1 if fields.follow_up else 0
+    return row
+
+
+def _rewritten(fields: ReminderFields) -> dict[str, Any]:
+    """What the reminder agent's rewrite writes: its words are in line with its fields again. One it gave no emoji keeps
+    the emoji it had."""
+    row = {**_to_row(fields), "words_behind": 0}
+    if not fields.emoji:
+        del row["emoji"]
     return row
 
 
@@ -391,10 +415,15 @@ SETTLED = ("sent", "failed", "not_sent", "held")
 TRIED = "tried"
 # What ends a check-in: it was sent, or it never will be. One the gate holds isn't over: its review settles it
 _CHECK_IN_OVER = ("sent", "failed", "not_sent")
-# A repeating reminder's records: done for one of its times, moved to its next time, ended after its last
-DONE_ONCE = "done_once"
+# A repeating reminder's records: moved to its next time, ended after its last
 NEXT_TIME = "next_time"
 ENDED = "ended"
+# The answer to one of its times, at most one record for each (:func:`_answer_in`): done, missed, or the answer it had
+# taken back
+DONE_ONCE = "done_once"
+MISSED_ONCE = "missed_once"
+UNMARKED = "unmarked"
+ANSWERS = (DONE_ONCE, MISSED_ONCE, UNMARKED)
 # How long a moment stays worth sending when it couldn't go at its time (Hiro was off, or the gate held it).
 # A due reminder sent this long after its moment is not sent at all, unless the reminder says how long it stays worth
 # saying (``stays_worth``, the agent's reading of "what time does to it")
@@ -610,21 +639,23 @@ def _marks_in(conn: sqlite3.Connection, reminder_id: int) -> dict[str, set[str]]
 
 def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Reminder:
     """A repeating reminder moved to its next time once its current one is behind it, inside the caller's
-    transaction; the reminder as it is then. Behind it: done, skipped, or (counted from its date) settled or already
-    past when it got its time. With no time after it, a time that was settled or done ends it (closed as done)."""
+    transaction; the reminder as it is then. Behind it: done, missed, skipped, or (counted from its date) settled or
+    already past when it got its time. With no time after it, a time that was settled or answered ends it (closed as
+    done)."""
     rep = r.repeat
     main = its_time(r, parts) if rep is not None and r.status == "open" else None
     if rep is None or main is None:
         return r
     marks = _marks_in(conn, r.id).get(stamp(main), set())
     done = DONE_ONCE in marks
+    answered = done or MISSED_ONCE in marks
     settled = bool(marks & set(SETTLED))
     skipped = r.date in rep.skip
     since = parse_iso8601_utc(r.updated_at) - timedelta(minutes=1) if r.updated_at else None
     if rep.counted_from == "done":
-        behind = done or skipped  # sent but not done: it waits, and grows more pressing
+        behind = answered or skipped  # sent but not done: it waits, and grows more pressing
     else:
-        behind = done or skipped or settled or (since is not None and main < since)
+        behind = answered or skipped or settled or (since is not None and main < since)
     if not behind:
         return r
     done_at = None
@@ -642,7 +673,7 @@ def _roll_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str]) -> Re
         return r
     now = utc_iso(utc_now())
     if following is None:
-        if done or settled:
+        if answered or settled:
             conn.execute("UPDATE reminders SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?",
                          (now, now, r.id))
             _record(conn, r.id, ENDED, "keeper", moment=stamp(main))
@@ -674,8 +705,18 @@ def _done_once_in(conn: sqlite3.Connection, r: Reminder, parts: dict[str, str], 
         if before is not None and DONE_ONCE not in _marks_in(conn, r.id).get(stamp(before), set()) \
                 and not (now < main and _part_at(now, parts) == _part_at(main, parts)):
             target = before
-    at = target or now
-    _record(conn, r.id, DONE_ONCE, by_whom, day_words(at) if target else "", moment=stamp(at))
+    _answer_in(conn, r.id, DONE_ONCE, by_whom, target or now, named=target is not None)
+
+
+def _answer_in(conn: sqlite3.Connection, reminder_id: int, answer: str, by_whom: str, moment: datetime, *,
+               named: bool = True) -> None:
+    """Record the answer to one of a repeating reminder's times, in place of the one it had. ``named``: its record says
+    which time it was."""
+    at = stamp(moment)
+    marks = ", ".join("?" for _ in ANSWERS)
+    conn.execute(f"DELETE FROM reminder_records WHERE reminder_id = ? AND moment = ? AND what IN ({marks})",  # noqa: S608
+                 (reminder_id, at, *ANSWERS))
+    _record(conn, reminder_id, answer, by_whom, day_words(moment) if named else "", moment=at)
 
 
 def _part_at(moment: datetime, parts: dict[str, str]) -> tuple[str, str]:
@@ -913,8 +954,7 @@ def change(workspace_path: Path, reminder_id: int, fields: ReminderFields, *, by
            detail: str = "") -> Reminder:
     """Write a reminder's words and fields as ``fields`` holds them, with its record "changed". The words are the
     agent's, so they are in line with the fields again."""
-    row = _to_row(fields)
-    row["words_behind"] = 0
+    row = _rewritten(fields)
     sets = ", ".join(f"{name} = ?" for name in row)
     with _connect(workspace_path) as conn:
         done = conn.execute(
@@ -977,8 +1017,9 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
         raise ReminderError("That reminder doesn't exist any more.")
     was = ReminderFields.model_validate(before.model_dump(include=set(ReminderFields.model_fields)))
     words_new = fields.prompt != was.prompt
-    # The aspects are the agent's words, never a setting the page changes
-    unset = {"prompt", "next_look", "aspects"}
+    # The aspects are the agent's words, never a setting the page changes; an emoji is in no words, so a new one asks
+    # for no rewrite
+    unset = {"prompt", "next_look", "aspects", "emoji"}
     settings_new = fields.model_dump(exclude=unset) != was.model_dump(exclude=unset)
     row = _to_row(fields)
     row["words_behind"] = 0 if words_new else int(before.words_behind or settings_new)
@@ -1002,7 +1043,7 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
                      (*row.values(), now, reminder_id))
         if status != before.status:
             _record(conn, reminder_id, "reopened" if status == "open" else status, by_whom)
-        if words_new or settings_new:
+        if words_new or settings_new or fields.emoji != was.emoji:
             _record(conn, reminder_id, "changed", by_whom)
         if done_once:
             saved = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone())
@@ -1014,6 +1055,138 @@ def edit(workspace_path: Path, reminder_id: int, fields: ReminderFields, status:
     after = get(workspace_path, reminder_id)
     assert after is not None
     return after
+
+
+# -- each time it came round, and what became of it -------------------------------------------------------------------
+
+# ``unmarked``: its time passed and nobody said what became of it
+TimeState = Literal["done", "missed", "unmarked", "coming"]
+TimeAnswer = Literal["done", "missed", "unmarked"]
+_ANSWER_OF: dict[str, str] = {"done": DONE_ONCE, "missed": MISSED_ONCE, "unmarked": UNMARKED}
+_STATUS_OF: dict[str, Status] = {"done": "done", "missed": "dropped", "unmarked": "open"}
+
+
+class ReminderTime(BaseModel):
+    """One time a reminder came round, or comes round next: ``at`` (UTC, as :func:`stamp` writes it) names it."""
+
+    at: str
+    all_day: bool = Field(description="It has a day, and no time or part of the day")
+    state: TimeState
+
+
+def times_of(r: Reminder, history: Iterable[ReminderRecord], parts: dict[str, str], now: datetime) -> list[ReminderTime]:
+    """A reminder's times, the oldest first. Pure.
+
+    - One that happens once has its own: its date, its deadline when that is all it has, or when it was closed. Closed
+      is its answer.
+    - A repeating one has each time it moved on from or was answered, and the one coming while it is open. A date it
+      only passed over (skipped, or already gone when it was written) is no time of its own.
+    - A paused one has nothing coming."""
+    all_day = not r.time and not r.part_of_day
+    open_state: TimeState
+    if r.repeat is None:
+        if r.status == "paused":
+            return []
+        at = its_time(r, parts)
+        if at is None and r.deadline:
+            at, all_day = its_time(r.model_copy(update={"date": r.deadline, "time": "", "part_of_day": ""}), parts), True
+        if at is None:
+            at, all_day = _moment(r.closed_at), False
+        if at is None:
+            return []
+        open_state = "unmarked" if at <= now else "coming"
+        return [ReminderTime(at=stamp(at), all_day=all_day,
+                             state={"done": "done", "dropped": "missed"}.get(r.status, open_state))]  # type: ignore[arg-type]
+    seen: dict[str, set[str]] = {}
+    for record in history:
+        if record.moment:
+            seen.setdefault(stamp(parse_iso8601_utc(record.moment)), set()).add(record.what)
+    found = {at for at, what in seen.items()
+             if what & set(ANSWERS) or (what & {NEXT_TIME, ENDED} and what & set(SETTLED))}
+    main = its_time(r, parts) if r.status == "open" else None
+    if main is not None:
+        found.add(stamp(main))
+    times = []
+    for at in sorted(found):
+        what = seen.get(at, set())
+        open_state = "unmarked" if at <= stamp(now) else "coming"
+        times.append(ReminderTime(at=at, all_day=all_day, state="done" if DONE_ONCE in what else
+                                  "missed" if MISSED_ONCE in what else open_state))
+    return times
+
+
+def times(workspace_path: Path, r: Reminder, history: Iterable[ReminderRecord]) -> list[ReminderTime]:
+    """:func:`times_of` now, with the house's parts of the day."""
+    return times_of(r, history, _parts_of_day(workspace_path), utc_now())
+
+
+def mark(workspace_path: Path, reminder_id: int, moments: Iterable[datetime], answer: TimeAnswer, *,
+         by_whom: str) -> Reminder:
+    """Say what became of some of a reminder's times (:func:`times_of`): done, missed, or ``unmarked`` to take the
+    answer back. One that happens once is closed by it (done or cancelled) and opened again. For a repeating one each
+    time is answered on its own: its coming time answered moves it on, and taken back brings it back to that time. All
+    the times are marked, or none."""
+    wanted = sorted({stamp(m) for m in moments})
+    with _writing(workspace_path) as conn:
+        row = conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        if row is None:
+            raise ReminderError("That reminder doesn't exist any more.")
+        r = _from_row(row)
+        parts = _parts_of_day(workspace_path)
+        states = {t.at: t.state for t in times_of(r, _records_in(conn, reminder_id), parts, utc_now())}
+        if not wanted or any(at not in states for at in wanted):
+            raise ReminderError("That reminder has changed, so it no longer comes at that time.")
+        if r.repeat is None:
+            _close_as_in(conn, r, _STATUS_OF[answer], by_whom)
+        else:
+            for at in wanted:
+                if states[at] == answer or (answer == "unmarked" and states[at] == "coming"):
+                    continue  # it is so already
+                _answer_in(conn, reminder_id, _ANSWER_OF[answer], by_whom, parse_iso8601_utc(at))
+                if answer == "unmarked":
+                    _back_to_in(conn, reminder_id, at, parts)
+        _plan_look_in(conn, r.user_id)
+        _plan_sendings_in(conn, workspace_path, reminder_id)  # moves it on once its coming time is answered
+        conn.commit()
+    wake_ups.tell(workspace_path)
+    after = get(workspace_path, reminder_id)
+    assert after is not None
+    return after
+
+
+def _close_as_in(conn: sqlite3.Connection, r: Reminder, status: Status, by_whom: str) -> None:
+    """Give a reminder that happens once this status, recorded as what it is, inside the caller's transaction."""
+    if r.status == status:
+        return
+    now = utc_iso(utc_now())
+    closed_at = "" if status == "open" else r.closed_at or now
+    conn.execute("UPDATE reminders SET status = ?, closed_at = ?, updated_at = ? WHERE id = ?",
+                 (status, closed_at, now, r.id))
+    _record(conn, r.id, "reopened" if status == "open" else status, by_whom)
+
+
+def _back_to_in(conn: sqlite3.Connection, reminder_id: int, at: str, parts: dict[str, str]) -> None:
+    """Bring a repeating reminder back to the time at ``at``, whose answer was just taken back, when that answer is all
+    that moved it on (or ended it): the time is still ahead, or it counts from when it was done. Any other time is
+    behind it either way."""
+    r = _from_row(conn.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone())
+    step = conn.execute("SELECT id, what, moment FROM reminder_records WHERE reminder_id = ? AND what IN (?, ?) "
+                        "ORDER BY id DESC LIMIT 1", (reminder_id, NEXT_TIME, ENDED)).fetchone()
+    if r.repeat is None or step is None or stamp(parse_iso8601_utc(step["moment"])) != at:
+        return
+    if r.status != ("open" if step["what"] == NEXT_TIME else "done"):
+        return  # closed or paused since
+    if at <= stamp(utc_now()) and r.repeat.counted_from != "done":
+        return
+    local = parse_iso8601_utc(at).astimezone()
+    was = r.model_copy(update={"date": local.date().isoformat(),
+                               "time": local.strftime("%H:%M") if r.repeat.unit == "hour" else r.time})
+    main = its_time(was, parts)
+    if main is None or stamp(main) != at:
+        return  # its hour was changed since
+    conn.execute("UPDATE reminders SET date = ?, time = ?, status = 'open', closed_at = '', updated_at = ? WHERE id = ?",
+                 (was.date, was.time, utc_iso(utc_now()), reminder_id))
+    conn.execute("DELETE FROM reminder_records WHERE id = ?", (step["id"],))  # it hasn't moved on after all
 
 
 def _owner_in(conn: sqlite3.Connection, reminder_id: int) -> int:
@@ -1097,9 +1270,13 @@ def find(
 def records(workspace_path: Path, reminder_id: int) -> list[ReminderRecord]:
     """What happened to a reminder, the oldest first."""
     with _connect(workspace_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM reminder_records WHERE reminder_id = ? ORDER BY created_at, id", (reminder_id,)
-        ).fetchall()
+        return _records_in(conn, reminder_id)
+
+
+def _records_in(conn: sqlite3.Connection, reminder_id: int) -> list[ReminderRecord]:
+    rows = conn.execute(
+        "SELECT * FROM reminder_records WHERE reminder_id = ? ORDER BY created_at, id", (reminder_id,)
+    ).fetchall()
     return [ReminderRecord.model_validate(dict(r)) for r in rows]
 
 
@@ -1155,8 +1332,7 @@ def apply_look(workspace_path: Path, seen: Reminder, outcome: LookOutcome, *, ne
             _record(conn, seen.id, "check_in", "agent", check_in_note, moment=check_in_at)
         elif outcome == "changed":
             assert fields is not None
-            row = _to_row(fields)
-            row["words_behind"] = 0
+            row = _rewritten(fields)
             sets = ", ".join(f"{name} = ?" for name in row)
             conn.execute(f"UPDATE reminders SET {sets}, updated_at = ? WHERE id = ?",  # noqa: S608 (fixed names)
                          (*row.values(), now, seen.id))
@@ -1196,9 +1372,10 @@ def put_off_looks(workspace_path: Path, seen: Iterable[Reminder], until: datetim
 _DID = {"added": "Kept", "changed": "Changed", "done": "Marked done", "dropped": "Cancelled", "paused": "Paused",
         "reopened": "Opened again", "sent": "Brought up", "failed": "Not sent: the message failed", "held": "Held",
         "answered": "Answered", "check_in": "A check-in planned", "not_sent": "Not sent",
-        "tried": "Tried, the message failed", "done_once": "Done for this time", "next_time": "Moved to its next time",
+        "tried": "Tried, the message failed", "done_once": "Done for this time", "missed_once": "Missed this time",
+        "unmarked": "No longer marked", "next_time": "Moved to its next time",
         "ended": "Ended: its last time passed"}
-_WITH_WHY = ("held", "not_sent", "tried", "failed", "done_once", "next_time")
+_WITH_WHY = ("held", "not_sent", "tried", "failed", *ANSWERS, "next_time")
 _BY = {"hiro": "by Hiro, from your conversation", "page": "on this page", "owner": "by the owner",
        "agent": "by the reminder agent, looking again"}
 

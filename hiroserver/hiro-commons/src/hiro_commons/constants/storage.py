@@ -31,6 +31,8 @@ DATA_DB_FILENAME: str = "data.db"
 MEDIA_DIR: str = "media"
 # Conversation channel thumbnails (workspace `data/channel_photos/<id>/photo_512.webp`)
 CHANNEL_PHOTOS_DIR: str = "channel_photos"
+# Each person's photo (workspace `data/people_photos/<person_id>.webp`)
+PEOPLE_PHOTOS_DIR: str = "people_photos"
 
 # Character entities (workspace-relative `characters/<id>/`; see Hiro domain/character.py)
 CHARACTERS_DIR: str = "characters"

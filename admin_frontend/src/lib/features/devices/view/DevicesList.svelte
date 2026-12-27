@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Link2, Link2Off, RefreshCw } from '@lucide/svelte';
+  import { Link2, Link2Off } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import Panel from '$kit/ui/panel.svelte';
   import ResourceView from '$kit/ui/resource-view.svelte';
@@ -53,11 +53,6 @@
   </Panel>
 
   <Panel title="Approved devices" description={`${ctrl.rows.length} paired`} class="grid gap-4">
-    {#snippet actions()}
-      <Button variant="outline" disabled={ctrl.loading} onclick={() => void ctrl.load()}>
-        <RefreshCw size={15} /> Refresh
-      </Button>
-    {/snippet}
     <ResourceView
       resource={view}
       loadingLabel="Loading devices…"

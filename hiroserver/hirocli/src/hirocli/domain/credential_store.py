@@ -87,7 +87,10 @@ class ProviderMetadata(BaseModel):
     # Non-secret vendor account identifier (e.g. Cloudflare account id, part of the REST
     # URL). Secrets stay in the keyring; this is metadata only.
     account_id: str | None = None
+    # What its provider last said of the saved key: when it took it, or when it refused it (one or the other). A new
+    # key starts with neither, unless it was checked on its way in.
     verified_at: str | None = None
+    refused_at: str | None = None
     token_expires_at: str | None = None
     oauth_scopes: list[str] | None = None
 
@@ -152,12 +155,13 @@ class CredentialStore:
             logger.error(f"❌ Credentials index unreadable — {broken}")
             raise broken from exc
 
-    def _save_doc(self) -> None:
+    def _save_doc(self, *, keys_changed: bool = True) -> None:
         # Saved safely: a new file swapped in, the previous one kept (hiro_commons.files). No secret is in it.
         path = self.providers_file()
         files.write_text(path, self._doc.model_dump_json(indent=2))
         self._providers_mtime_ns = _providers_file_mtime_ns(path)
-        _publish_providers_changed(self._workspace_path, reason="credential_store_save")
+        if keys_changed:
+            _publish_providers_changed(self._workspace_path, reason="credential_store_save")
 
     def _ensure_doc_current(self) -> None:
         """Reload the credentials index when another process/store instance wrote it."""
@@ -254,7 +258,9 @@ class CredentialStore:
         api_key: str,
         *,
         account_id: str | None = None,
+        works: bool = False,
     ) -> None:
+        """Keep a provider's key, in place of the one it had. `works`: its provider has just taken it."""
         cat = get_model_catalog()
         prov = cat.get_provider(provider_id)
         if prov is None:
@@ -297,6 +303,7 @@ class CredentialStore:
                     created_at=now,
                     updated_at=now,
                     account_id=normalized_account,
+                    verified_at=now if works else None,
                 )
             )
         else:
@@ -306,7 +313,19 @@ class CredentialStore:
             # Re-adding a key without an account id keeps the stored one (no silent unset).
             if normalized_account is not None:
                 existing.account_id = normalized_account
+            existing.verified_at = now if works else None
+            existing.refused_at = None
         self._save_doc()
+
+    def note_key_check(self, provider_id: str, api_key: str, *, works: bool) -> None:
+        """What the provider said of its saved key. Nothing is kept when the key was replaced or removed meanwhile, and
+        nobody is told the providers changed: the key is the same."""
+        meta = self._meta_for(provider_id)
+        if meta is None or self.get_api_key(provider_id) != api_key:
+            return
+        now = _utc_now_iso()
+        meta.verified_at, meta.refused_at = (now, None) if works else (None, now)
+        self._save_doc(keys_changed=False)
 
     def set_local_endpoint(self, provider_id: str, base_url: str) -> None:
         cat = get_model_catalog()

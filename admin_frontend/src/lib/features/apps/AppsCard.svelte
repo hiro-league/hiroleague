@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { errorMessage } from '$kit/api/client';
   /**
    * The dashboard's Apps card (Phase 8): each extension's own site, as it declared it when it connected
    * (title, picture, address, the roles that see it): its picture over its name, with a dot for whether it is online. A
    * tile opens the site in a new tab; the card's one link goes to the Extensions tab, for those who may open it. Nothing
    * shows when no extension declares a site.
    */
-  import { onMount } from 'svelte';
   import { base } from '$app/paths';
   import AppPicture from '$kit/components/app-picture.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -15,31 +13,22 @@
   import Panel from '$kit/ui/panel.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import StatusDot from '$kit/ui/status-dot.svelte';
-  import { listApps, type AppTile } from '$kit/api/apps';
+  import { listApps } from '$kit/api/apps';
+  import { Resource } from '$kit/state/resource.svelte';
+  import { LIST_EVERY_MS } from '$lib/state/refresh';
 
-  let apps = $state<AppTile[]>([]);
-  let loaded = $state(false);
-  let error = $state<string | null>(null);
-
-  onMount(async () => {
-    try {
-      // The app switcher reads the same list: it starts with HiroLeague itself (`here`), not a tile here.
-      apps = (await listApps()).filter((a) => !a.here);
-    } catch (err) {
-      error = errorMessage(err);
-    } finally {
-      loaded = true;
-    }
-  });
+  const list = new Resource(listApps, { every: LIST_EVERY_MS });
+  // The app switcher reads the same list: it starts with HiroLeague itself (`here`), not a tile here.
+  const apps = $derived((list.data ?? []).filter((a) => !a.here));
 </script>
 
 {#snippet extensionsLink()}
   <Button variant="outline" size="sm" href={`${base}/server?tab=extensions`}>Extensions</Button>
 {/snippet}
 
-{#if error}
-  <Notice message={error} class="text-xs" />
-{:else if loaded && apps.length}
+{#if list.error && !list.data}
+  <Notice message={list.error} class="text-xs" />
+{:else if apps.length}
   <Panel title="Apps" actions={can(who.me, 'extensions') ? extensionsLink : undefined}>
     <div class="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1">
       {#each apps as app (app.extension)}

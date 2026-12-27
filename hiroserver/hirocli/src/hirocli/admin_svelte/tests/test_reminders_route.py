@@ -17,6 +17,6 @@ def test_the_answer_has_every_field_the_store_keeps_but_those_not_shown() -> Non
 def test_the_aspects_and_how_long_it_stays_worth_reach_the_page() -> None:
     reminder = Reminder(id=3, user_id=1, title="Pay rent", prompt="Pay the rent on the 1st.", stays_worth=1440,
                         aspects=Aspects(how_early="at its time on the 1st", asked="asked for it"))
-    out = RemindersOut.model_validate({"reminders": [{**reminder.model_dump(), "history": []}]}).reminders[0]
+    out = RemindersOut.model_validate({"reminders": [{**reminder.model_dump(), "history": [], "times": []}]}).reminders[0]
     assert out.stays_worth == 1440
     assert (out.aspects.how_early, out.aspects.asked, out.aspects.done) == ("at its time on the 1st", "asked for it", "")
