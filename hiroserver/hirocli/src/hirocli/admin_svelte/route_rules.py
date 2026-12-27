@@ -95,6 +95,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # The reminders page: the signed-in person's own reminders (Hiro Row 1 - Mind A)
     R("/api/reminders", "reminders", methods=GET),
     R("/api/reminders/{reminder_id}", "reminders"),
+    R("/api/reminders/{reminder_id}/times", "reminders"),
     # Memories: the graph's routes sit under /api/knowledge/graph, before the knowledge base's
     R("/api/knowledge/graph/export", "memories", action=SEE),
     R("/api/knowledge/graph/groups", "memories"),
@@ -121,6 +122,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # AI: providers and models (keys, costs) apart from the profiles (which model and voice does each job)
     R("/api/catalog/reload", "ai.providers"),
     R("/api/catalog", "ai.providers", "ai.profiles", "assistant.characters", "settings", methods=GET),
+    # Which keys the server's environment holds: only for who may add them
+    R("/api/providers/env-keys", "ai.providers", action="change"),
     R("/api/providers", "ai.providers", "ai.profiles", "settings", methods=GET),
     R("/api/providers", "ai.providers"),
     R("/api/ai/usage", "logs.usage"),
@@ -165,7 +168,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/jobs/run-again", "owner"),
     Rule("/api/jobs/clear", "owner"),
     R("/api/jobs", "logs.runs", methods=GET),
-    # People and roles are the owner's
+    # People and roles are the owner's; their photos show beside their messages too
+    R("/api/people/{person_id}/photo", "conversations", methods=GET),
     Rule("/api/people", "owner"),
     Rule("/api/roles", "owner"),
     # The ways into HiroLeague (People → Sign-in): the owner's

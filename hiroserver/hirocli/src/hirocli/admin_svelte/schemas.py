@@ -71,6 +71,13 @@ class ProviderAddApiKeyRequest(BaseModel):
     api_key: str
     # Non-secret vendor account id — required by providers with requires_account_id (cloudflare).
     account_id: str | None = None
+    # Ask the provider about the key first; False keeps it as it is (the person's choice when it can't be asked)
+    check: bool = True
+
+
+class ProviderEnvKeysRequest(BaseModel):
+    provider_ids: list[str]
+    check: bool = True
 
 
 class ProviderSetEndpointRequest(BaseModel):

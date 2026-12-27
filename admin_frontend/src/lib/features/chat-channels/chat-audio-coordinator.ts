@@ -1,9 +1,13 @@
 import { writable } from 'svelte/store';
 
 /** Global message-audio speed on the chat channels Messages tab. */
-export const CHAT_AUDIO_SPEEDS = [0.85, 1, 1.15, 1.5] as const;
+export const CHAT_AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
 export const chatAudioPlaybackRate = writable<number>(1);
+
+/** The one voice player that is open, wide with its slider, by its own id: a message can be on screen twice, on the
+ * page and in the floating window. */
+export const openVoicePlayer = writable<string | null>(null);
 
 let activeAudio: HTMLAudioElement | null = null;
 
@@ -36,6 +40,11 @@ export function releaseChatAudioPlayback(el: HTMLAudioElement) {
     chatAudioPlaying.set(false);
     chatAudioActive.set(null);
   }
+}
+
+/** Stops the clip playing, whichever it is. */
+export function pauseChatAudio() {
+  activeAudio?.pause();
 }
 
 export function cycleChatAudioSpeed() {

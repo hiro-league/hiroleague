@@ -189,3 +189,33 @@ describe('closePairing', () => {
     expect(window.clearTimeout).toHaveBeenCalled();
   });
 });
+
+describe('reading itself again', () => {
+  it('keeps the rows and says so when it fails, then recovers', async () => {
+    const { ctrl } = make();
+    vi.mocked(api.listDevices).mockResolvedValueOnce([deviceRow()] as never);
+    await ctrl.load();
+    vi.mocked(api.listDevices).mockRejectedValueOnce(new Error('down'));
+    const pending = ctrl.load({ silent: true });
+    expect(ctrl.loading).toBe(false);
+    await pending;
+    expect(ctrl.rows).toHaveLength(1);
+    expect(ctrl.error).toBe('down');
+    vi.mocked(api.listDevices).mockResolvedValueOnce([] as never);
+    await ctrl.load({ silent: true });
+    expect(ctrl.rows).toHaveLength(0);
+    expect(ctrl.error).toBeNull();
+  });
+
+  it('drops an answer older than the latest read', async () => {
+    const { ctrl } = make();
+    let old!: (rows: unknown) => void;
+    vi.mocked(api.listDevices).mockReturnValueOnce(new Promise((resolve) => (old = resolve)) as never);
+    const pending = ctrl.load({ silent: true });
+    vi.mocked(api.listDevices).mockResolvedValueOnce([] as never);
+    await ctrl.load();
+    old([deviceRow()]);
+    await pending;
+    expect(ctrl.rows).toHaveLength(0);
+  });
+});

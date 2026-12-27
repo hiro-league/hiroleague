@@ -28,7 +28,7 @@ from hirocli.domain.db import _give_devices_to_owner, db_path, ensure_db
 from hirocli.domain.memory import speaker_name
 from hirocli.domain.pairing import ApprovedDevice, upsert_approved_device
 from hirocli.domain.people import add_person
-from hirocli.domain.talkers import chat_user_names, talking_numbers
+from hirocli.domain.talkers import chat_user_people, talking_numbers
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime.chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, writer_of
 from hirocli.runtime.device_targeting import DeviceTargeting
@@ -160,14 +160,18 @@ def test_memory_names_each_person_and_the_owner_keeps_the_preference(family: Sim
 # -- who may write ---------------------------------------------------------------------------------------------------
 
 
+def _names(workspace_path: Path, user_ids: list[int]) -> dict[int, str]:
+    return {uid: p.name if p else "" for uid, p in chat_user_people(workspace_path, user_ids).items()}
+
+
 def test_each_chat_says_whose_it_is(family: SimpleNamespace) -> None:
     owner = get_default_user_id(family.path)
-    assert chat_user_names(family.path, [owner]) == {owner: "Misho"}  # the seeded user, before the owner talks
+    assert _names(family.path, [owner]) == {owner: "Misho"}  # the seeded user, before the owner talks
     chat_user_id(family.path, family.misho.person_id, owner=True)
     mona = chat_user_id(family.path, family.mona.person_id, owner=False)
-    assert chat_user_names(family.path, [owner, mona]) == {owner: "Misho", mona: "Mona"}
+    assert _names(family.path, [owner, mona]) == {owner: "Misho", mona: "Mona"}
     people.remove_person(family.path, family.mona.person_id)
-    assert chat_user_names(family.path, [mona]) == {mona: ""}
+    assert _names(family.path, [mona]) == {mona: ""}
 
 
 def test_the_chats_page_is_told_which_chats_are_the_signed_in_persons(
@@ -192,7 +196,7 @@ def test_the_chats_page_is_told_which_chats_are_the_signed_in_persons(
 
 def test_with_no_family_list_a_chat_is_nobodys_by_name(tmp_path: Path) -> None:
     owner = get_default_user_id(tmp_path)
-    assert chat_user_names(tmp_path, [owner]) == {owner: ""}
+    assert _names(tmp_path, [owner]) == {owner: ""}
 
 
 def test_a_second_person_talks_in_a_conversation_of_their_own(family: SimpleNamespace) -> None:

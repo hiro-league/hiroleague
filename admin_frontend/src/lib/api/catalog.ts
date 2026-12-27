@@ -82,7 +82,22 @@ export type ActiveProviderRow = {
   has_rerank: boolean;
   has_decision: boolean;
   has_image_gen: boolean;
+  /** What is known of its key: its provider took it lately, refused it, or it is only saved ('' = it has no key). */
+  key_status: 'works' | 'saved' | 'refused' | '';
+  /** When its provider last took the key or refused it. */
+  key_checked_at: string | null;
+  /** The last four characters of its key, to tell which one it is ('' = no key, or one too short to show any of). */
+  key_ending: string;
 };
+
+/** What a provider said of a key: `unclear` = it couldn't be asked, `unchecked` = nobody asked it. */
+export type KeyState = 'works' | 'refused' | 'unclear' | 'unchecked';
+
+/** What became of a key: kept or not, and what its provider said of it, in words. */
+export type KeyKept = { provider_id: string; stored: boolean; key: KeyState; words: string };
+
+/** A key the server's environment holds for a provider not connected yet: the variable's name, never the key. */
+export type EnvKeyRow = { provider_id: string; display_name: string; env: string };
 
 export type AddableProviderRow = {
   id: string;
@@ -187,14 +202,18 @@ export async function listAddableProviders(): Promise<AddableProviderRow[]> {
   return apiRequest<AddableProviderRow[]>('/providers/addable');
 }
 
-export async function addProviderApiKey(providerId: string, apiKey: string, accountId?: string) {
-  return apiRequest<null>('/providers', {
+/** Adds a provider's key, or replaces the one it has. Its provider is asked first: a key it refuses, or (with `check`)
+ * can't be asked about, isn't kept. */
+export async function addProviderApiKey(providerId: string, apiKey: string, accountId?: string, check = true) {
+  return apiRequest<KeyKept>('/providers', {
     method: 'POST',
     body: {
       provider_id: providerId,
       api_key: apiKey,
-      account_id: accountId?.trim() ? accountId.trim() : null
-    }
+      account_id: accountId?.trim() ? accountId.trim() : null,
+      check
+    },
+    timeoutMs: 40_000
   });
 }
 
@@ -243,8 +262,22 @@ export async function checkProviderEndpoint(
   });
 }
 
-export async function scanProviderEnvironment(): Promise<number> {
-  return apiRequest<number>('/providers/scan-env', { method: 'POST' });
+/** Ask a provider whether the key saved for it still works. */
+export async function checkProviderKey(providerId: string): Promise<Omit<KeyKept, 'stored'>> {
+  return apiRequest(`/providers/${encodeURIComponent(providerId)}/check-key`, { method: 'POST', timeoutMs: 40_000 });
+}
+
+export async function listEnvKeys(): Promise<EnvKeyRow[]> {
+  return apiRequest<EnvKeyRow[]>('/providers/env-keys');
+}
+
+/** Adds the picked providers' keys from the server's environment; answers what became of each. */
+export async function addEnvKeys(providerIds: string[], check = true): Promise<KeyKept[]> {
+  return apiRequest<KeyKept[]>('/providers/env-keys', {
+    method: 'POST',
+    body: { provider_ids: providerIds, check },
+    timeoutMs: 90_000
+  });
 }
 
 export async function removeProvider(providerId: string): Promise<boolean> {

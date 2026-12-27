@@ -156,6 +156,8 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   // ── local servers ─────────────────────────────────────────────────────
   let servers = $state<LocalServerStatus[]>([]);
   let serversLoading = $state(true);
+  /** Counts the reads and the checks: an answer asked for before the latest of them is dropped. */
+  let serversTurn = 0;
   let serversError = $state<string | null>(null);
   /** A local server being checked (keyed by provider id). */
   const checkAction = new KeyedAction();
@@ -280,8 +282,10 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   }
 
   async function loadServers() {
+    const mine = ++serversTurn;
     try {
       const payload = await listLocalServers();
+      if (mine !== serversTurn) return;
       servers = payload.servers;
       localModels = servers.flatMap((s) => s.models);
       serversError = null;
@@ -294,6 +298,15 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
 
   async function initialize() {
     await Promise.all([loadCatalog(), loadProfiles(), loadUses(), loadPlans(), loadServers()]);
+  }
+
+  /** The servers and the plan tools again, quietly; not while one is being checked, saved or signed in or out. */
+  async function refreshStatus() {
+    const planWorking = Object.values(planBusy).some(Boolean);
+    await Promise.all([
+      checkAction.anyBusy || serverSave.busy ? undefined : loadServers(),
+      planWorking ? undefined : loadPlans()
+    ]);
   }
 
   /** Stop the pollers (page unmount). A sign-in or update keeps going on the server. */
@@ -607,6 +620,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   }
 
   function replaceServer(next: LocalServerStatus) {
+    serversTurn += 1;
     servers = servers.some((s) => s.provider_id === next.provider_id)
       ? servers.map((s) => (s.provider_id === next.provider_id ? next : s))
       : [...servers, next];
@@ -930,6 +944,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     initialize,
     dispose,
     reload: () => Promise.all([loadProfiles(), loadUses()]),
+    refreshStatus,
     reloadProviders: () => Promise.all([loadPlans(true), loadServers()]),
     profileName,
     modelOf,

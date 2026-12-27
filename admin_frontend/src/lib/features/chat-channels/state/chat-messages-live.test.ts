@@ -6,6 +6,7 @@ import {
   answeredBy,
   answersOneOf,
   awaitingCardPks,
+  beingTranscribed,
   messageHasAudio,
   messageHasText,
   optimisticIsSuperseded,
@@ -172,5 +173,41 @@ describe('optimisticIsSuperseded', () => {
   it('is false for a positive-pk (already persisted) candidate', () => {
     const persisted = message({ id: 'echo', message_pk: 5 });
     expect(optimisticIsSuperseded([persisted], message({ id: 'echo', message_pk: 6 }))).toBe(false);
+  });
+});
+
+describe('beingTranscribed', () => {
+  const voice = (agent?: Record<string, unknown>, content: ChatHistoryMessage['content'] = [audioContent]) =>
+    message({ id: 'v', content, metadata: agent && { agent } });
+
+  it('is true from the send until its words come', () => {
+    expect(beingTranscribed(voice(), 'v')).toBe(true);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'received' }), 'v')).toBe(true);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'transcribed' }, [textContent, audioContent]), 'v')).toBe(false);
+  });
+
+  it('follows one that came by another channel, once the core works on it', () => {
+    expect(beingTranscribed(voice(), null)).toBe(false);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'received' }), null)).toBe(true);
+  });
+
+  it('stops when it could not be written down', () => {
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'error' }), 'v')).toBe(false);
+    expect(beingTranscribed(voice({ status: 'failed', current_step: null }), 'v')).toBe(false);
+  });
+
+  it('is never for a typed message, nor one of Hiro\'s', () => {
+    expect(beingTranscribed(message({ id: 'v' }), 'v')).toBe(false);
+    expect(beingTranscribed(message({ id: 'v', sender_type: 'agent', content: [audioContent] }), 'v')).toBe(false);
+  });
+});
+
+describe('agentVoiceGeneratingId when the voice never comes', () => {
+  it('stops once the turn is over', () => {
+    const reply = (status: string) =>
+      message({ id: 'r', sender_type: 'agent', content: [textContent], metadata: { in_reply_to: 'ask', agent: { status } } });
+    expect(agentVoiceGeneratingId([reply('processing')], new Set(['ask']))).toBe('r');
+    expect(agentVoiceGeneratingId([reply('completed')], new Set(['ask']))).toBe(null);
+    expect(agentVoiceGeneratingId([reply('failed')], new Set(['ask']))).toBe(null);
   });
 });

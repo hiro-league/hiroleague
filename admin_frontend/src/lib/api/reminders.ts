@@ -35,6 +35,8 @@ export type ReminderAspectsData = {
 /** A reminder's words and fields, as a save sends them. */
 export type ReminderFieldsData = {
   title: string;
+  /** One emoji that shows what it is about; '' while none was chosen. */
+  emoji: string;
   prompt: string;
   about_person: string;
   place: string;
@@ -58,6 +60,13 @@ export type ReminderFieldsData = {
   aspects: ReminderAspectsData;
 };
 
+/** What became of one time a reminder came round; `unmarked`: its time passed, and nobody said. */
+export type ReminderTimeState = 'done' | 'missed' | 'unmarked' | 'coming';
+export type ReminderAnswer = Exclude<ReminderTimeState, 'coming'>;
+
+/** One time a reminder came round, or comes round next. `at` is UTC ISO, and names it. */
+export type ReminderTimeData = { at: string; all_day: boolean; state: ReminderTimeState };
+
 export type ReminderData = ReminderFieldsData & {
   id: number;
   status: ReminderStatus;
@@ -68,6 +77,8 @@ export type ReminderData = ReminderFieldsData & {
   closed_at: string;
   /** What happened to it, the oldest first; `at` is UTC ISO. */
   history: { at: string; text: string }[];
+  /** Each time it came round and the one coming, the oldest first. */
+  times: ReminderTimeData[];
 };
 
 export type RemindersData = { reminders: ReminderData[] };
@@ -77,3 +88,8 @@ export const listReminders = (signal?: AbortSignal) => api<RemindersData>('remin
 /** Save the person's edit of one reminder; answers it as saved, its history included. */
 export const editReminder = (id: number, reminder: ReminderFieldsData, status: ReminderStatus) =>
   api<ReminderData>(`reminders/${id}`, { method: 'PUT', body: { reminder, status } });
+
+/** Say what became of some of one reminder's times (each as the list gives it), `unmarked` to take it back; answers it
+ * as saved. */
+export const markReminder = (id: number, times: string[], answer: ReminderAnswer) =>
+  api<ReminderData>(`reminders/${id}/times`, { method: 'POST', body: { times, answer } });

@@ -141,7 +141,7 @@ def _seed_roles(conn: sqlite3.Connection) -> None:
         raise
 
 
-def _changed(workspace_path: Path, what: str, **payload: Any) -> None:
+def people_changed(workspace_path: Path, what: str, **payload: Any) -> None:
     get_domain_event_bus().publish(
         DomainEvent(type=DomainEventType.PEOPLE_CHANGED, workspace_path=workspace_path, payload={"what": what, **payload})
     )
@@ -269,7 +269,7 @@ def add_role(workspace_path: Path, name: str) -> Role:
             (role.role_id, role.name, position),
         )
         conn.commit()
-    _changed(workspace_path, "role_added", role_id=role.role_id)
+    people_changed(workspace_path, "role_added", role_id=role.role_id)
     return role
 
 
@@ -288,7 +288,7 @@ def rename_role(workspace_path: Path, role_id: str, name: str) -> Role:
             raise PeopleError(f"There is already a role called {name}.")
         conn.execute("UPDATE roles SET name = ? WHERE role_id = ?", (name, role_id))
         conn.commit()
-    _changed(workspace_path, "role_renamed", role_id=role_id)
+    people_changed(workspace_path, "role_renamed", role_id=role_id)
     return role.model_copy(update={"name": name})
 
 
@@ -302,7 +302,7 @@ def set_role_admin(workspace_path: Path, role_id: str, admin: bool) -> Role:
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET admin = ? WHERE role_id = ?", (int(bool(admin)), role_id))
         conn.commit()
-    _changed(workspace_path, "role_admin", role_id=role_id)
+    people_changed(workspace_path, "role_admin", role_id=role_id)
     return role.model_copy(update={"admin": bool(admin)})
 
 
@@ -320,7 +320,7 @@ def set_role_says(workspace_path: Path, role_id: str, says: str) -> Role:
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET says = ? WHERE role_id = ?", (says, role_id))
         conn.commit()
-    _changed(workspace_path, "role_says", role_id=role_id)
+    people_changed(workspace_path, "role_says", role_id=role_id)
     return role.model_copy(update={"says": says})
 
 
@@ -335,7 +335,7 @@ def set_role_rights(workspace_path: Path, role_id: str, extension: str, keys: li
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET rights = ? WHERE role_id = ?", (json.dumps(rights), role_id))
         conn.commit()
-    _changed(workspace_path, "role_rights", role_id=role_id, extension=extension)
+    people_changed(workspace_path, "role_rights", role_id=role_id, extension=extension)
     return role.model_copy(update={"rights": rights})
 
 
@@ -353,7 +353,7 @@ def drop_source_rights(workspace_path: Path, extension: str) -> dict[str, list[s
             conn.execute("UPDATE roles SET rights = ? WHERE role_id = ?", (json.dumps(rights), role.role_id))
         conn.commit()
     if dropped:
-        _changed(workspace_path, "role_rights", extension=extension)
+        people_changed(workspace_path, "role_rights", extension=extension)
     return dropped
 
 
@@ -375,7 +375,7 @@ def remove_role(workspace_path: Path, role_id: str) -> None:
             raise PeopleError(f"{role.name} is still given to {', '.join(users)}; give them another role first.")
         conn.execute("DELETE FROM roles WHERE role_id = ?", (role_id,))
         conn.commit()
-    _changed(workspace_path, "role_removed", role_id=role_id)
+    people_changed(workspace_path, "role_removed", role_id=role_id)
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +468,7 @@ def add_person(
         )
         _set_roles(conn, person.person_id, held)
         conn.commit()
-    _changed(workspace_path, "person_added", person_id=person.person_id)
+    people_changed(workspace_path, "person_added", person_id=person.person_id)
     return person
 
 
@@ -518,7 +518,7 @@ def update_person(
         if wanted is not None:
             _set_roles(conn, person_id, held)
         conn.commit()
-    _changed(workspace_path, "person_updated", person_id=person_id)
+    people_changed(workspace_path, "person_updated", person_id=person_id)
     if wanted is None:
         return person.model_copy(update={**changes, "role_id": held[0], "role_ids": held})
     # Their roles changed: a switch the owner never chose follows them, so the person is read as kept
@@ -558,7 +558,10 @@ def remove_person(workspace_path: Path, person_id: str) -> Person:
         conn.execute("DELETE FROM people WHERE person_id = ?", (person_id,))
         conn.commit()
     told(workspace_path, ended, person_id=person_id, what="person_removed")
-    _changed(workspace_path, "person_removed", person_id=person_id)
+    from .people_photos import forget_photo
+
+    forget_photo(workspace_path, person)
+    people_changed(workspace_path, "person_removed", person_id=person_id)
     return person
 
 
@@ -600,7 +603,7 @@ def set_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password_
 
             end_in(conn, person_id=person_id, keep_session=keep_session)
         conn.commit()
-    _changed(workspace_path, "sign_in_set", person_id=person_id)
+    people_changed(workspace_path, "sign_in_set", person_id=person_id)
     return person.model_copy(update={"sign_in": sign_in})
 
 
@@ -622,7 +625,7 @@ def clear_sign_in(workspace_path: Path, person_id: str) -> Person:
 
         end_in(conn, person_id=person_id)
         conn.commit()
-    _changed(workspace_path, "sign_in_cleared", person_id=person_id)
+    people_changed(workspace_path, "sign_in_cleared", person_id=person_id)
     return person.model_copy(update={"sign_in": None})
 
 

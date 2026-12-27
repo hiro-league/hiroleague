@@ -32,7 +32,8 @@ from hirocli.domain.message_store import (
     _sync_history,
 )
 from hirocli.domain.people import list_people
-from hirocli.domain.talkers import chat_user_names, owner_person
+from hirocli.domain.people_photos import photo_version
+from hirocli.domain.talkers import chat_user_people, owner_person
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.domain.workspace_server_client import post_invoke_sync
 from hirocli.services.skills.marks import with_marks
@@ -177,13 +178,16 @@ class ChatChannelsService:
                 return Result.failure("Workspace path could not be resolved.")
             anchor = min_channel_id(wp)
             # Each person's own chat is named General: the list says whose each one is
-            names = chat_user_names(wp, (int(row["user_id"]) for row in out.channels))
+            whose = chat_user_people(wp, (int(row["user_id"]) for row in out.channels))
             owner = owner_person(list_people(wp))
             me = chat_user_of(wp, person_id, owner=owner is not None and owner.person_id == person_id)
             rows: list[dict[str, Any]] = []
             for row in list(out.channels):
                 d = dict(row)
-                d["person_name"] = names.get(int(d["user_id"]), "")
+                person = whose.get(int(d["user_id"]))
+                d["person_id"] = person.person_id if person else ""
+                d["person_name"] = person.name if person else ""
+                d["person_photo"] = photo_version(wp, person.person_id) if person else ""
                 d["mine"] = int(d["user_id"]) == me
                 cid = int(d["id"])
                 d["is_lowest_id_channel"] = anchor is not None and cid == anchor

@@ -3,7 +3,7 @@
   // day-to-day use: the reaction to the person's message and the reply's own feeling, each with its action. They are
   // the core's settings (`feelings.react_feeling`...), so they count everywhere, WhatsApp too; read when the menu
   // opens and saved at each click. They switch what the core picks, never what the face shows. Their one home is the
-  // composer's options, beside voice reply and knowledge (Michel, Dec 18, 2026).
+  // chat's options panel, beside voice reply and knowledge.
   // Built from: the kit's dropdown menu with checkbox items and shadcn's Button.
   import { ChevronDown, Smile } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -55,8 +55,8 @@
 <DropdownMenu.Root onOpenChange={load}>
   <DropdownMenu.Trigger>
     {#snippet child({ props })}
-      <Button {...props} variant="outline" size="sm" class="h-7 gap-1.5 text-xs text-muted-foreground">
-        <Smile size={14} /> Feelings and actions <ChevronDown size={14} />
+      <Button {...props} variant="outline" size="sm" class="w-full justify-start text-xs">
+        <Smile size={14} /> Feelings and actions <ChevronDown size={14} class="ml-auto" />
       </Button>
     {/snippet}
   </DropdownMenu.Trigger>

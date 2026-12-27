@@ -19,6 +19,7 @@ import {
   agentVoiceGeneratingId,
   answersOneOf,
   awaitingCardPks,
+  beingTranscribed,
   optimisticIsSuperseded,
   pollIntervalForStreak,
   tryingAgain,
@@ -179,12 +180,14 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     if (tailCursor === null) {
       updateTailCursor();
       if (tailCursor === null) {
-        if (!messages.some((message) => message.message_pk < 0)) return;
+        // No message to read on from: the chat is empty, or couldn't be read. It is read whole until there is one, or
+        // the first words from a phone (and the chat itself, once the server is back) would never show.
         pollTickInFlight = true;
         syncing = true;
         try {
           const payload = await listChatMessages(channelId);
           if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
+          messagesError = null;
           noteRead();
           applyIncoming(payload);
           caughtUp();
@@ -339,6 +342,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   }
 
   return {
+    /** The chat shows somewhere: its page or the floating window. */
+    get onScreen(): boolean {
+      return pageMessagesActive || overlayActive;
+    },
     startRuntime,
     dispose,
     setPageMessagesActive,
@@ -383,6 +390,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     },
     get agentVoiceGeneratingMessageId(): string | null {
       return agentVoiceGeneratingMessageId;
+    },
+    /** This voice message of a person's is being written down now. */
+    beingTranscribed(message: ChatHistoryMessage): boolean {
+      return beingTranscribed(message, awaitingReplyTo);
     },
     get liveUpdatesPaused(): boolean {
       return liveUpdatesPaused;

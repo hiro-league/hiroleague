@@ -23,6 +23,7 @@ function data(more: Partial<ReminderData> = {}): ReminderData {
   return {
     id: 12,
     title: 'Dentist',
+    emoji: '🦷',
     prompt: 'Dentist on Tuesday at 3 PM.',
     about_person: '',
     place: '',
@@ -44,6 +45,7 @@ function data(more: Partial<ReminderData> = {}): ReminderData {
     updated_at: '2026-12-05T10:00:00Z',
     closed_at: '',
     history: [{ at: '2026-12-05T10:00:00Z', text: 'Kept by Hiro, from your conversation' }],
+    times: [{ at: '2026-12-08T13:00:00Z', all_day: false, state: 'coming' }],
     ...more
   };
 }
@@ -54,6 +56,8 @@ describe('reminderOf', () => {
     expect(r).toMatchObject({ id: '12', words: 'Dentist on Tuesday at 3 PM.', early: ['1d', '1h'], weight: 'strong', keptBy: 'you' });
     expect(r.nextLook).toBe(Date.parse('2026-12-07T06:00:00Z'));
     expect(r.record).toEqual([{ at: Date.parse('2026-12-05T10:00:00Z'), text: 'Kept by Hiro, from your conversation' }]);
+    expect(r.emoji).toBe('🦷');
+    expect(r.times).toEqual([{ at: Date.parse('2026-12-08T13:00:00Z'), allDay: false, state: 'coming' }]);
     expect(reminderOf(data({ next_look: '' })).nextLook).toBeNull();
   });
 
@@ -74,6 +78,7 @@ describe('fieldsOf', () => {
     const before = data({ early_alerts: [90, 60], repeat: repeat({ unit: 'month', starts: '2026-12-01', skip: ['2026-12-25', '2027-01-25'] }) });
     const fields = fieldsOf({ ...reminderOf(before), title: 'Dentist, Dr. Lee' }, before);
     expect(fields.title).toBe('Dentist, Dr. Lee');
+    expect(fields.emoji).toBe('🦷');
     expect(fields.early_alerts).toEqual([90, 60]);
     expect(fields.repeat).toEqual(before.repeat);
     expect(fields.next_look).toBe('2026-12-07T06:00:00Z');

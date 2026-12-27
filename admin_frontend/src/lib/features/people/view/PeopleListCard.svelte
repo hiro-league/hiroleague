@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { KeyRound, MessageCircle, MonitorSmartphone, Pencil, Trash2, RefreshCw } from '@lucide/svelte';
+  import { resolve } from '$app/paths';
+  import { KeyRound, MessageCircle, MessagesSquare, MonitorSmartphone, Pencil, Trash2 } from '@lucide/svelte';
+  import type { ChatChannelRow } from '$lib/api/chat-channels';
   import type { DeviceRow } from '$lib/api/devices';
+  import { personPhotoSrc, type Person } from '$lib/api/people';
+  import Avatar from '$kit/ui/avatar.svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
   import ResourceView from '$kit/ui/resource-view.svelte';
@@ -10,9 +14,15 @@
   import { shownNumber, type PeopleController } from '../state/people-controller.svelte';
 
   // Permissions phase 3: a person's devices beside their WhatsApp address (`devicesOf`)
-  let { ctrl, devicesOf }: { ctrl: PeopleController; devicesOf: (personId: string) => DeviceRow[] } = $props();
+  interface Props {
+    ctrl: PeopleController;
+    devicesOf: (personId: string) => DeviceRow[];
+    /** Their chat with Hiro; none before they first write to Hiro. */
+    chatOf: (person: Person) => ChatChannelRow | undefined;
+  }
+  let { ctrl, devicesOf, chatOf }: Props = $props();
 
-  const GRID = '1.1fr 1fr 170px 1.4fr 150px 210px';
+  const GRID = '1.4fr 1fr 170px 1.4fr 150px 250px';
   // ResourceView's shape: nothing to show yet reads as loading / failed; rows already held stay up while it reloads.
   const view = $derived({
     data: ctrl.people.length || !(ctrl.loading || ctrl.error) ? ctrl.people : null,
@@ -23,11 +33,6 @@
 </script>
 
 <Panel title="Family" description={`${ctrl.people.length} ${ctrl.people.length === 1 ? 'person' : 'people'}`} class="grid gap-4">
-  {#snippet actions()}
-    <Button variant="outline" disabled={ctrl.loading} onclick={() => void ctrl.load()}>
-      <RefreshCw size={15} /> Refresh
-    </Button>
-  {/snippet}
   <ResourceView
     resource={view}
     loadingLabel="Loading the family list…"
@@ -49,8 +54,15 @@
         {#snippet body()}
           {#each ctrl.people as person (person.person_id)}
             {@const devices = devicesOf(person.person_id)}
-            <div class={TABLE_GRID_ROW} style:grid-template-columns={GRID}>
-              <span class="truncate font-sans text-sm font-semibold">{person.name}</span>
+            {@const chat = chatOf(person)}
+            <div class="{TABLE_GRID_ROW} items-center" style:grid-template-columns={GRID}>
+              <span class="flex min-w-0 items-center gap-2.5 font-sans text-sm font-semibold">
+                <!-- Made again for another photo: an avatar whose picture is taken away doesn't go back to its initials -->
+                {#key person.photo}
+                  <Avatar name={person.name} src={personPhotoSrc(person.person_id, person.photo)} class="size-9 text-xs" />
+                {/key}
+                <span class="truncate">{person.name}</span>
+              </span>
               <span class="truncate font-sans text-sm">{person.calls_them || person.name}</span>
               <span class="flex flex-wrap gap-1">
                 {#each ctrl.rolesOf(person) as roleId (roleId)}
@@ -77,6 +89,17 @@
                 {person.sign_in ?? 'no'}
               </span>
               <span class="flex justify-end gap-1.5">
+                {#if chat}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    href="{resolve('/chats')}?tab=messages&channel_id={chat.id}"
+                    title="Open {person.name}'s chat"
+                    aria-label="Open {person.name}'s chat"
+                  >
+                    <MessagesSquare size={13} />
+                  </Button>
+                {/if}
                 <Button size="sm" variant="outline" disabled={ctrl.busy} onclick={() => ctrl.openEdit(person)} title="Edit">
                   <Pencil size={13} />
                 </Button>

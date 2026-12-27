@@ -2,7 +2,7 @@
   import ResourceView from '$kit/ui/resource-view.svelte';
   import Panel from '$kit/ui/panel.svelte';
   import { onMount } from 'svelte';
-  import { BookOpen, RefreshCw } from '@lucide/svelte';
+  import { BookOpen } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { DEFAULT_ADMIN_CONFIG, docsUrl, getAdminConfig, type AdminConfig } from '$lib/api/config';
   import { liveStatus } from '$lib/live/status.svelte';
@@ -63,15 +63,6 @@
     >
       <BookOpen size={15} />
     </a>
-    <Button
-      class="size-9 px-0"
-      variant="outline"
-      onclick={() => workspace.load()}
-      aria-label="Refresh workspaces"
-      title="Refresh workspaces"
-    >
-      <RefreshCw size={15} />
-    </Button>
     <Button onclick={workspace.openCreate}>Create workspace</Button>
   {/snippet}
   <ResourceView

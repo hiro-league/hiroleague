@@ -1,11 +1,10 @@
 <script lang="ts">
   // What runs for as long as someone is signed in to the admin, whatever page shows, inside the shared shell
   // (@hiroleague/ui's app-shell, its `overlays`): the live status stream, the watch on the server being up, the
-  // chat engine, and what floats over every page (the chat, its toasts and its clear-messages dialog).
+  // chat engine, and what floats over every page (the chat and its toasts).
   // UI kit step 2b: this was the script and the tail of AdminShell.
   import { onMount, untrack } from 'svelte';
   import GlobalChatOverlay from '$lib/features/chat-channels/overlay/GlobalChatOverlay.svelte';
-  import ChatChannelClearMessagesModal from '$lib/features/chat-channels/modals/ChatChannelClearMessagesModal.svelte';
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import { liveStatus } from '$lib/live/status.svelte';
   import { createShellPreferences } from '$lib/preferences/shell-preferences.svelte';
@@ -52,8 +51,7 @@
   });
 </script>
 
-<!-- Global chat: floating overlay + the shared engine's clear-messages modal.
-     These live in the shell (not the /chats page) so they work over any page. -->
+<!-- The floating chat lives in the shell (not the /chats page) so it works over any page. -->
 <GlobalChatOverlay />
 
 {#if chatEngine.selectedCharacterId === 'hiro'}
@@ -61,11 +59,3 @@
        top bar. Only Hiro has a body so far. -->
   <HiroFace ctrl={chatEngine} photoSrc={chatEngine.messagesHeaderPhotoSrc} />
 {/if}
-
-<ChatChannelClearMessagesModal
-  open={chatEngine.clearMessagesConfirmOpen}
-  channelName={chatEngine.clearMessagesChannelDisplayName}
-  busy={chatEngine.busy}
-  onClose={() => chatEngine.closeClearMessagesModal()}
-  onConfirm={() => void chatEngine.submitClearMessages()}
-/>

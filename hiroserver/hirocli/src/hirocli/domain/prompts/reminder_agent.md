@@ -13,6 +13,7 @@ First judge five things only the words can tell. Each goes into the prompt, into
 
 The fields:
 - **title:** a few words a person would read in a list ("Dentist", "Pay the electricity bill").
+- **emoji:** one emoji that shows what it is about at a glance.
 - **prompt:** the reminder in plain sentences, the full story: what it is, every date, time, place and person in full, why it matters, and your five judgments.
 - **date:** its day, worked out from now ("tomorrow", "Tuesday", "the 25th"); empty when it has no day ("someday", "soon"). For one that repeats, its next time from now (the coming Sunday for "every Sunday"): code moves it on after each time.
 - **time:** only when a time was said. **part_of_day:** when a part of the day was said instead of a time.

@@ -1,5 +1,5 @@
-"""The reminders page's routes (Hiro Row 1 - Mind A, plain reminders): the signed-in person's own reminders, listed and
-edited. Each route calls its tool (``tools/reminders.py``), held to the person: a person reaches only their own
+"""The reminders page's routes (Hiro Row 1 - Mind A, plain reminders): the signed-in person's own reminders, listed,
+edited and marked done. Each route calls its tool (``tools/reminders.py``), held to the person: a person reaches only their own
 reminders, the owner too (their chat user's, as their conversations).
 """
 
@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.domain.workspace import resolve_workspace
-from hirocli.tools.reminders import ReminderEditTool, ReminderListTool
+from hirocli.tools.reminders import ReminderEditTool, ReminderListTool, ReminderMarkTool, ReminderNoteResult
 from hirocli.tools.rights import Acting
 
 reminders_router = APIRouter()
@@ -25,6 +25,12 @@ reminders_router = APIRouter()
 class ReminderHistoryOut(BaseModel):
     at: str
     text: str
+
+
+class ReminderTimeOut(BaseModel):
+    at: str
+    all_day: bool
+    state: str
 
 
 class ReminderRepeatOut(BaseModel):
@@ -50,10 +56,12 @@ class ReminderAspectsOut(BaseModel):
 
 
 class ReminderOut(BaseModel):
-    """One reminder as the page shows it: its words, fields, status and history (named as the frontend's type)."""
+    """One reminder as the page shows it: its words, fields, status, history and times (named as the frontend's
+    type)."""
 
     id: int
     title: str
+    emoji: str
     prompt: str
     about_person: str
     place: str
@@ -77,6 +85,7 @@ class ReminderOut(BaseModel):
     updated_at: str
     closed_at: str
     history: list[ReminderHistoryOut]
+    times: list[ReminderTimeOut]
 
 
 class RemindersOut(BaseModel):
@@ -88,6 +97,13 @@ class ReminderEditIn(BaseModel):
 
     reminder: dict[str, Any] = Field(description="Its words and fields, as the list gives them")
     status: str
+
+
+class ReminderMarkIn(BaseModel):
+    """What became of some of a reminder's times."""
+
+    times: list[str] = Field(description="The times, each as the list gives it")
+    answer: str = Field(description="done, missed, or unmarked to take it back")
 
 
 def _workspace(workspace_id: str | None) -> Path:
@@ -109,7 +125,8 @@ def _acting(request: Request, workspace_path: Path) -> Acting:
 
 def _list(workspace_id: str | None, request: Request) -> RemindersOut:
     path = _workspace(workspace_id)
-    result = ReminderListTool().execute(workspace_path=path, acting=_acting(request, path))
+    # Hiro's own ideas come too, each saying so (asked_by): the page shows them behind their own filter
+    result = ReminderListTool().execute(with_hiros=True, workspace_path=path, acting=_acting(request, path))
     return RemindersOut.model_validate(asdict(result))
 
 
@@ -117,6 +134,20 @@ def _edit(workspace_id: str | None, request: Request, reminder_id: int, body: Re
     path = _workspace(workspace_id)
     return ReminderEditTool().execute(reminder_id, body.reminder, body.status, workspace_path=path,
                                       acting=_acting(request, path))
+
+
+def _mark(workspace_id: str | None, request: Request, reminder_id: int, body: ReminderMarkIn) -> Any:
+    path = _workspace(workspace_id)
+    return ReminderMarkTool().execute(reminder_id, body.times, body.answer, workspace_path=path,
+                                      acting=_acting(request, path))
+
+
+def _saved(result: ReminderNoteResult) -> Any:
+    """The reminder as saved, or why it wasn't, in words."""
+    if result.outcome != "changed" or result.reminder is None:
+        return api_failure(result.message, 404 if "doesn't exist" in result.message or "no reminder" in result.message
+                           else 400)
+    return result.reminder
 
 
 @reminders_router.get("/reminders", response_model=RemindersOut)
@@ -129,8 +160,11 @@ async def list_reminders(workspace_id: WorkspaceIdDep, request: Request) -> Remi
 async def edit_reminder(reminder_id: int, body: ReminderEditIn, workspace_id: WorkspaceIdDep,
                         request: Request) -> Any:
     """Save the person's own edit of one of their reminders; 400 with words when it can't be saved."""
-    result = await run_in_threadpool(_edit, workspace_id, request, reminder_id, body)
-    if result.outcome != "changed" or result.reminder is None:
-        return api_failure(result.message, 404 if "doesn't exist" in result.message or "no reminder" in result.message
-                           else 400)
-    return result.reminder
+    return _saved(await run_in_threadpool(_edit, workspace_id, request, reminder_id, body))
+
+
+@reminders_router.post("/reminders/{reminder_id}/times", response_model=ReminderOut)
+async def mark_reminder(reminder_id: int, body: ReminderMarkIn, workspace_id: WorkspaceIdDep,
+                        request: Request) -> Any:
+    """Say what became of some of one reminder's times; answers it as saved, 400 with words when it can't be."""
+    return _saved(await run_in_threadpool(_mark, workspace_id, request, reminder_id, body))

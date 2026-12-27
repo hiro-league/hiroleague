@@ -193,7 +193,7 @@ path = "data"
 kind = "folder"
 live = "own"
 envs = "copy"
-why = "chats' media and channel photos"
+why = "chats' media, channel photos and each person's photo"
 
 [[item]]
 path = "knowledge"

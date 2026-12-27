@@ -13,30 +13,44 @@ export function createResource<T>(
   let loading = $state(opts.initialLoading ?? false);
   let error = $state<string | null>(null);
   let loaded = $state(false);
+  // Counts the loads and the changes made here: an answer asked for before the latest of them is dropped, so a timed
+  // reload can't put back the rows a save just changed.
+  let turn = 0;
 
   async function load(o?: { silent?: boolean }): Promise<T> {
-    if (!o?.silent) loading = true;
-    error = null;
+    const mine = ++turn;
+    if (!o?.silent) {
+      loading = true;
+      // A silent reload keeps the last problem on the page until it works, or it would blink at every try
+      error = null;
+    }
     let next = data;
     try {
       next = await loader();
+      if (mine !== turn) return data;
       data = next;
+      error = null;
     } catch (err) {
-      const message = formatLoadError(err, opts.errorPrefix);
-      error = message;
+      if (mine === turn) error = formatLoadError(err, opts.errorPrefix);
     } finally {
-      loading = false;
-      loaded = true;
+      if (mine === turn) {
+        loading = false;
+        loaded = true;
+      }
     }
     return next;
   }
 
   function replace(value: T) {
+    turn += 1;
+    loading = false;
     data = value;
     error = null;
   }
 
   function reset() {
+    turn += 1;
+    loading = false;
     data = opts.initial;
     error = null;
     loaded = false;

@@ -2,6 +2,31 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.58 · build 60 - Sun, Dec 27, 2026, 3:24 AM
+
+### Core
+
+#### Added
+
+- Reminders keeps an answer for each day of a reminder: mark it done or missed on the page, for today or a day that passed, and take it back.
+- Each reminder has an emoji that Hiro picks when he writes it, and you can change it in the reminder's Details. Reminders you already have show a bell until then.
+- Each person can have a photo, set on the People page and shown beside their messages in Chats. Nobody has one yet: add them there.
+- The Chats message box has an emoji picker.
+- A provider's key shows its last four characters and whether the provider accepts it, checked when you add it and whenever you ask.
+
+#### Changed
+
+- Reminders opens on the day, with a week of days to move between, what is coming up, what you never answered, your routines and what is done. Filter it by person, place, importance or Hiro's own reminders.
+- Chats gives the messages the whole page: Hiro's face and the chat's options are side panels, opened by their buttons.
+- Voice messages are recorded inside the message box, and every voice message plays at the one speed you choose.
+- Other people's chats are opened from the People page, and removing all of a person's messages is there too.
+- Providers has a tab each for Cloud, Plan and Local, in tables you can sort.
+- Lists and statuses across the admin update by themselves, so most Refresh buttons are gone.
+
+#### Fixed
+
+- Messages that mix Arabic and English read in the right direction, line by line.
+
 ## Hiro League 0.3.57 · build 59 - Sat, Dec 26, 2026, 4:55 PM
 
 No user-facing changes.

@@ -30,12 +30,7 @@ import {
   type HostingFilterId,
   type ModelKindFilterId
 } from '../shared/catalog-filter-ui';
-import {
-  MODEL_SORT_COLUMNS,
-  PROVIDER_SORT_COLUMNS,
-  sortModels,
-  sortProviders
-} from '../shared/catalog-sort';
+import { MODEL_SORT_COLUMNS, sortModels } from '../shared/catalog-sort';
 
 export type CatalogController = ReturnType<typeof createCatalogController>;
 
@@ -80,16 +75,11 @@ function catalogProviderModelStats(
 
 export function createCatalogController(notify: Notify) {
   const prefs = createCatalogPreferences();
-  const activeProvidersStore = createActiveProvidersStore(notify);
+  const activeProvidersStore = createActiveProvidersStore();
 
   const modelFilters = useTableFilters({
     keys: ['provider_id', 'model_class', 'model_kind', 'hosting', 'availability'] as const,
     urlSync: true
-  });
-
-  const providerSort = new SortState({
-    allowed: PROVIDER_SORT_COLUMNS,
-    initial: 'provider'
   });
 
   const modelSort = new SortState({
@@ -157,12 +147,8 @@ export function createCatalogController(notify: Notify) {
     const result = await catalogReload.run(async () => {
       const done = await reloadCatalogAndRefetch([]);
       providersResource.replace(done.providers);
-      const indexRows: CatalogModelRow[] = [];
-      for (const list of Object.values(done.modelsByKind)) {
-        if (list) indexRows.push(...list);
-      }
-      catalogModelDisplayNames = catalogModelDisplayNameMap(indexRows);
-      catalogModelStatsByProvider = catalogProviderModelStats(indexRows);
+      // The reload answers no models: the counts, kinds and names went empty until the page was opened again
+      await loadCatalogModelIndex();
       await activeProvidersStore.load({ silent: true });
       if (prefs.activeTab === 'models') {
         await modelsResource.load({ silent: true });
@@ -183,10 +169,10 @@ export function createCatalogController(notify: Notify) {
     }, {})
   );
 
-  // Merged tab row source: every catalog provider, plus any configured provider that isn't in the
+  // The Providers tabs' rows: every catalog provider, plus any configured provider that isn't in the
   // bundled catalog (built-in `local`, custom local endpoints) mapped into a minimal catalog row so
-  // it still appears and sorts. Catalog columns (credential env, recommended, updated) stay empty
-  // for those extras; their configured columns come from the active-providers join by provider_id.
+  // it still appears and sorts. Its catalog columns stay empty; the rest comes from the active-providers
+  // join by provider_id.
   const mergedProviders = $derived.by(() => {
     const catalog = providersResource.data;
     const known = new Set(catalog.map((p) => p.id));
@@ -202,18 +188,6 @@ export function createCatalogController(notify: Notify) {
     return [...catalog, ...extras];
   });
 
-  const providerCounts = $derived(
-    mergedProviders.reduce(
-      (acc, provider) => {
-        acc.total += 1;
-        if (provider.hosting === 'cloud') acc.cloud += 1;
-        if (provider.hosting === 'local') acc.local += 1;
-        return acc;
-      },
-      { total: 0, cloud: 0, local: 0 }
-    )
-  );
-
   const recommendedCatalogModelIds = $derived(
     new Set(
       providersResource.data.flatMap((p) =>
@@ -223,14 +197,6 @@ export function createCatalogController(notify: Notify) {
   );
 
   const configuredWorkspaceProviderIds = $derived(activeProvidersStore.configuredProviderIds);
-
-  const sortedProviders = $derived(
-    sortProviders(
-      mergedProviders,
-      providerSort.key ?? 'provider',
-      asSortDirection(providerSort.direction)
-    )
-  );
 
   const filteredModels = $derived(
     filterModelsByAvailability(
@@ -305,8 +271,7 @@ export function createCatalogController(notify: Notify) {
         catalogVersion = payload.catalog_version;
       }
     } catch {
-      catalogModelDisplayNames = {};
-      catalogModelStatsByProvider = {};
+      // The names and counts already read stay: this also runs by itself, every so often
     }
   }
 
@@ -329,9 +294,19 @@ export function createCatalogController(notify: Notify) {
     }
   }
 
-  async function refreshCatalogProviders() {
-    await Promise.all([providersResource.load(), loadCatalogModelIndex()]);
-    await activeProvidersStore.load({ silent: true });
+  /** After a failed first load: Try again. */
+  async function retryProviders() {
+    await Promise.all([providersResource.load(), loadCatalogModelIndex(), activeProvidersStore.load({ silent: true })]);
+  }
+
+  /** The catalog again, quietly: another tab may have reloaded it, or a local model come down. */
+  async function refreshCatalog() {
+    if (catalogReload.busy) return;
+    await Promise.all([
+      providersResource.load({ silent: true }),
+      loadCatalogModelIndex(),
+      prefs.activeTab === 'models' && !modelsResource.loading ? modelsResource.load({ silent: true }) : undefined
+    ]);
   }
 
   async function openModelsForProvider(providerId: string) {
@@ -405,8 +380,8 @@ export function createCatalogController(notify: Notify) {
     get providers() {
       return providersResource.data;
     },
-    get sortedProviders() {
-      return sortedProviders;
+    get allProviders() {
+      return mergedProviders;
     },
     get models() {
       return modelsResource.data;
@@ -438,9 +413,6 @@ export function createCatalogController(notify: Notify) {
     get providerLabels() {
       return providerLabels;
     },
-    get providerCounts() {
-      return providerCounts;
-    },
     get recommendedCatalogModelIds() {
       return recommendedCatalogModelIds;
     },
@@ -459,9 +431,6 @@ export function createCatalogController(notify: Notify) {
     get modelFilters() {
       return modelFilters;
     },
-    get providerSort() {
-      return providerSort;
-    },
     get modelSort() {
       return modelSort;
     },
@@ -473,7 +442,8 @@ export function createCatalogController(notify: Notify) {
     isAvailabilitySelected,
     switchTab,
     followAddress,
-    refreshCatalogProviders,
+    retryProviders,
+    refreshCatalog,
     openModelsForProvider,
     applyModelFilters,
     clearModelFilters,

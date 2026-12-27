@@ -6,6 +6,8 @@
   import { createDevicesController } from './state/devices-controller.svelte';
   import DevicesList from './view/DevicesList.svelte';
   import { DeviceOwners } from './state/device-owners.svelte';
+  import { poll } from '$kit/state/poll.svelte';
+  import { LIST_EVERY_MS } from '$lib/state/refresh';
 
   // The family's paired phones. The channels they chat through are on Server & Extensions.
   const ctrl = createDevicesController(toast.show);
@@ -15,6 +17,7 @@
   onMount(() => {
     void ctrl.load();
   });
+  poll(() => ctrl.load({ silent: true }), LIST_EVERY_MS);
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>

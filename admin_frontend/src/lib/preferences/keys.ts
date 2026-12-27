@@ -6,6 +6,8 @@ export const PREF_KEYS = {
   chatChannelsVoiceReply: 'hiro.admin.chatChannels.voiceReply',
   /** Show agent token/cost stats on Messages bubbles (default on). */
   chatChannelsShowAgentTelemetry: 'hiro.admin.chatChannels.showAgentTelemetry',
+  /** Show what Hiro felt and did on Messages bubbles (default on). */
+  chatChannelsShowFeelings: 'hiro.admin.chatChannels.showFeelings',
   /** Show agent tool stack on Messages bubbles (default on). */
   chatChannelsShowAgentTools: 'hiro.admin.chatChannels.showAgentTools',
   /** "Use knowledge" per-message toggle on Messages tab (default on). */
@@ -76,6 +78,8 @@ export type ChatOverlayMode = 'full' | 'partial';
 // 'profiles' | 'voices' | 'transcription' | 'embedders' | 'rerankers' | 'decisions' | 'uses' are the sub-tabs of the Profiles tab.
 export type CatalogTabPreference =
   | 'providers'
+  | 'providers-local'
+  | 'providers-plan'
   | 'models'
   | 'profiles'
   | 'voices'

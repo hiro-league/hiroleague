@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin.features.providers.service import ProvidersPageService
@@ -14,6 +15,7 @@ from hirocli.admin_svelte.result_payload import _api_data, _api_list
 from hirocli.admin_svelte.schemas import (
     ProviderAddApiKeyRequest,
     ProviderCheckRequest,
+    ProviderEnvKeysRequest,
     ProviderSetEndpointRequest,
 )
 from hirocli.domain.local_models import (
@@ -23,6 +25,27 @@ from hirocli.domain.local_models import (
 from hirocli.domain.workspace import resolve_workspace
 
 providers_router = APIRouter()
+
+
+class KeyKept(BaseModel):
+    """What became of a key: kept or not, and what its provider said (``key_check.KeyState``) with its words."""
+
+    provider_id: str
+    stored: bool
+    key: str
+    words: str
+
+
+class KeyChecked(BaseModel):
+    provider_id: str
+    key: str
+    words: str
+
+
+class EnvKey(BaseModel):
+    provider_id: str
+    display_name: str
+    env: str
 
 
 def _local_active_provider(workspace_id: str | None) -> dict[str, Any]:
@@ -44,6 +67,9 @@ def _local_active_provider(workspace_id: str | None) -> dict[str, Any]:
         "has_rerank": "rerank" in kinds,
         "has_decision": False,
         "has_image_gen": False,
+        "key_status": "",
+        "key_checked_at": None,
+        "key_ending": "",
     }
 
 
@@ -69,7 +95,7 @@ async def list_addable_providers(workspace_id: WorkspaceIdDep) -> Any:
     return _api_list(result)
 
 
-@providers_router.post("/providers")
+@providers_router.post("/providers", response_model=KeyKept)
 async def add_provider_api_key(
     body: ProviderAddApiKeyRequest,
     workspace_id: WorkspaceIdDep,
@@ -80,8 +106,14 @@ async def add_provider_api_key(
         body.provider_id,
         body.api_key,
         body.account_id,
+        check=body.check,
     )
     return _api_data(result)
+
+
+@providers_router.post("/providers/{provider_id}/check-key", response_model=KeyChecked)
+async def check_provider_key(provider_id: str, workspace_id: WorkspaceIdDep) -> Any:
+    return _api_data(await run_in_threadpool(ProvidersPageService().check_key, workspace_id, provider_id))
 
 
 @providers_router.post("/providers/local")
@@ -112,13 +144,17 @@ async def check_provider_endpoint(
     return _api_data(result)
 
 
-@providers_router.post("/providers/scan-env")
-async def scan_provider_environment(workspace_id: WorkspaceIdDep) -> Any:
+@providers_router.get("/providers/env-keys", response_model=list[EnvKey])
+async def list_env_keys(workspace_id: WorkspaceIdDep) -> Any:
+    return _api_list(await run_in_threadpool(ProvidersPageService().env_keys, workspace_id))
+
+
+@providers_router.post("/providers/env-keys", response_model=list[KeyKept])
+async def add_env_keys(body: ProviderEnvKeysRequest, workspace_id: WorkspaceIdDep) -> Any:
     result = await run_in_threadpool(
-        ProvidersPageService().scan_environment_for_keys,
-        workspace_id,
+        ProvidersPageService().add_env_keys, workspace_id, body.provider_ids, check=body.check
     )
-    return _api_data(result)
+    return _api_list(result)
 
 
 @providers_router.delete("/providers/{provider_id}")

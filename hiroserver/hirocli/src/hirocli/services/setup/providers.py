@@ -99,7 +99,7 @@ def _does_a_job(provider_id: str) -> bool:
     return any(catalog.list_models(provider_id=provider_id, model_kind=kind) for kind in WIZARD_KINDS)
 
 
-def _check(provider_id: str, key: str, base_url: str) -> str | None:
+def _check(provider_id: str, key: str, base_url: str, account_id: str = "") -> str | None:
     """None when the provider takes the key (or answers at the address); else what to do, in words."""
     prov = get_model_catalog().get_provider(provider_id)
     if prov is None:
@@ -114,7 +114,7 @@ def _check(provider_id: str, key: str, base_url: str) -> str | None:
         return None if probed.online else f"{prov.display_name} doesn't answer at {probed.base_url}. Start it, then try again."
     if not key:
         return f"Paste the {prov.display_name} API key."
-    return check_key(provider_id, prov.display_name, key)
+    return check_key(provider_id, prov.display_name, key, account_id)
 
 
 def save(ctx: Context, found: list[str], added: list[Added]) -> ProvidersSaved:
@@ -127,7 +127,7 @@ def save(ctx: Context, found: list[str], added: list[Added]) -> ProvidersSaved:
     for pid in order:
         if pid in by_id:
             a = by_id[pid]
-            fix = _check(pid, a.api_key.strip(), a.base_url.strip())
+            fix = _check(pid, a.api_key.strip(), a.base_url.strip(), a.account_id.strip())
         elif pid in held:
             fix = _check(pid, held[pid], "")
         else:

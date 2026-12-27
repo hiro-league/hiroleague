@@ -50,12 +50,14 @@ from ...domain.preferences import EmbeddingProfile, WorkspacePreferences, load_p
 from ...domain.preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
 from ...domain.preferences.resolvers import resolve_graphiti_embedder_model
 from ...runtime.preferences_runtime import preferences_runtime_for
-from .key_check import CHECKS, check_key
+from .key_check import check_key
 
 log = Logger.get("SETUP")
 
 CORE = None  # an item's link to the core's own admin (PageLink.app None)
 CHAT, LISTEN, MEMORY = "chat_model", "listen_model", "memory_model"  # the AI item's model fields
+# The providers whose key the AI item takes: each recommends a chat model in the catalog
+KEY_PROVIDERS = ("openai", "anthropic", "google", "deepseek")
 MEMORY_LATER = "later"  # the AI item's memory choice: no memory model for now, long-term memory left as an optional item
 WHATSAPP = "whatsapp"
 GROUP_YOU = "You"
@@ -135,10 +137,10 @@ def _name_memory(prefs: WorkspacePreferences, name: str) -> None:
 
 
 def _key_providers() -> list[SetupChoice]:
-    """The providers whose key the item takes: those with a check, as the catalog names them, in its order."""
+    """The providers whose key the item takes: ``KEY_PROVIDERS``, as the catalog names them, in its order."""
     catalog = get_model_catalog()
     out = []
-    for pid in CHECKS:
+    for pid in KEY_PROVIDERS:
         prov = catalog.get_provider(pid)
         if prov is not None and not prov.hidden:
             out.append(SetupChoice(value=pid, label=prov.display_name))
@@ -167,7 +169,7 @@ def _models(kind: str) -> list[SetupChoice]:
     them, and may pick another."""
     catalog = get_model_catalog()
     out: list[SetupChoice] = []
-    for pid in CHECKS:
+    for pid in KEY_PROVIDERS:
         best = catalog.suggested_defaults(pid).get(kind)
         specs = [m for m in catalog.list_models(provider_id=pid, model_kind=kind) if not m.deprecated_since]
         specs.sort(key=lambda m: m.id != best)  # stable: the recommended one first, the rest in the catalog's order
@@ -180,7 +182,7 @@ def _memory_options() -> list[SetupChoice]:
     models = _models("embedding")
     has_one = {o.when for o in models if o.recommended}
     later = [SetupChoice(value=MEMORY_LATER, label="Not now (long-term memory stays off)", when=pid,
-                         recommended=pid not in has_one) for pid in CHECKS]
+                         recommended=pid not in has_one) for pid in KEY_PROVIDERS]
     return models + later
 
 
@@ -194,7 +196,7 @@ def _read_ai(ctx: Context) -> SetupItem:
     done = _chat_picked(prefs)
     fields = [
         SetupField(key="provider", label="Provider", kind=FIELD_CHOICE, options=_key_providers(),
-                   value=provider if provider in CHECKS else None),
+                   value=provider if provider in KEY_PROVIDERS else None),
         SetupField(key="api_key", label="API key", kind=FIELD_SECRET,
                    placeholder="Paste the key from your provider's site"),
         SetupField(key=CHAT, label="Hiro chats with", kind=FIELD_AI, required=False, depends_on="provider",

@@ -4,6 +4,7 @@
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import ChatChannelsMessagesPanel from '$lib/features/chat-channels/messages/ChatChannelsMessagesPanel.svelte';
+  import ChatOptionsPanel from '$lib/features/chat-channels/messages/ChatOptionsPanel.svelte';
   import * as Tooltip from '$kit/components/ui/tooltip/index.js';
   import { cn } from '$lib/utils';
   import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
@@ -21,7 +22,7 @@
     wasOpen = isOpen;
   });
 
-  /** Settings gear reveals the panel's toolbar (channel switch, clear, speed, refresh). */
+  /** The Settings gear shows the chat's options over the conversation. */
   let settingsOpen = $state(false);
 
   /** Window-chrome positioning per mode (full ↔ partial). Non-modal at z-40: above the
@@ -41,7 +42,7 @@
 
 {#if chatOverlay.open}
   <!-- The window is drawn outside the shell's sidebar, which gives the pages their tooltip provider: the
-       composer options' tooltips (why voice is off, which tools stay on) need their own, or opening Settings fails. -->
+       options panel's tooltips (why voice is off, which tools stay on) need their own, or opening Settings fails. -->
   <Tooltip.Provider>
   <section
     class={cn(
@@ -128,16 +129,15 @@
       <FaceSpot kind="window" class={cn('w-full', chatOverlay.mode === 'full' ? 'h-60' : 'h-40')} />
     {/if}
 
-    <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ChatChannelsMessagesPanel
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <ChatChannelsMessagesPanel ctrl={engine} dense />
+      {#if settingsOpen && engine.selectedChannelId}
+        <ChatOptionsPanel
           ctrl={engine}
-          onChannelChange={() => void engine.reloadMessages()}
-          onRefresh={engine.refreshConversation}
-          showHeader={settingsOpen}
-          compactComposer={true}
-          dense={true}
+          class="absolute inset-y-0 right-0 z-20 w-72 max-w-full border-y-0 border-r-0"
         />
-      </div>
+      {/if}
+    </div>
   </section>
   </Tooltip.Provider>
 {/if}

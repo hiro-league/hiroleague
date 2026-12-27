@@ -75,16 +75,34 @@ export function voicesStillPending(
   return landed.length ? new Set([...pending].filter((id) => !landed.includes(id))) : pending;
 }
 
+/** The message's turn is over, as the core keeps it on the row: nothing more comes for it. */
+const turnOver = (message: ChatHistoryMessage) =>
+  ['completed', 'failed'].includes(message.metadata?.agent?.status ?? '');
+
 /**
  * Id of the reply whose voice is being made: the newest reply to a message still waiting for one that has text but no
- * audio yet (so the UI can show a "synthesizing voice" affordance on it). Null when nothing is pending/matches.
+ * audio yet (so the UI can show a "synthesizing voice" affordance on it). Null when nothing is pending/matches, or when
+ * the turn ended with no voice (it couldn't be made).
  */
 export function agentVoiceGeneratingId(
   messages: ChatHistoryMessage[],
   pending: ReadonlySet<string>
 ): string | null {
   const reply = messages.findLast((m) => answersOneOf(m, pending) && messageHasText(m) && !messageHasAudio(m));
-  return reply?.id ?? null;
+  return reply && !turnOver(reply) ? reply.id : null;
+}
+
+/**
+ * True while a person's voice message is being written down: it has no words yet and its turn is at its first step. The
+ * core says so on the row, whichever channel it came by; `awaiting` (the one this page just sent) covers the moment
+ * before it does.
+ */
+export function beingTranscribed(message: ChatHistoryMessage, awaiting: string | null): boolean {
+  if (message.sender_type !== 'user' || !messageHasAudio(message) || messageHasText(message)) return false;
+  if (turnOver(message)) return false;
+  const agent = message.metadata?.agent;
+  if ((agent?.current_step ?? 'received') !== 'received') return false;
+  return agent?.status === 'processing' || message.id === awaiting;
 }
 
 /**

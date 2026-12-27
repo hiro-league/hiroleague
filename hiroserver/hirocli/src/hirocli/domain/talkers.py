@@ -53,14 +53,14 @@ def chat_user_for(workspace_path: Path, person: Person | None, people: list[Pers
     return chat_user_id(workspace_path, person.person_id, owner=owner is not None and person.person_id == owner.person_id)
 
 
-def chat_user_names(workspace_path: Path, user_ids: Iterable[int]) -> dict[int, str]:
-    """Whose each chat user is, by name: the seeded one is the owner's before they talk (as in ``chat_user_for``).
-    "" for a person no longer in the family list, or with no list yet."""
+def chat_user_people(workspace_path: Path, user_ids: Iterable[int]) -> dict[int, Person | None]:
+    """Whose each chat user is: the seeded one is the owner's before they talk (as in ``chat_user_for``). None for a
+    person no longer in the family list, or with no list yet."""
     people = list_people(workspace_path)
-    names = {p.person_id: p.name for p in people}
+    known = {p.person_id: p for p in people}
     owner = owner_person(people)
     found = {uid: person_of_chat_user(workspace_path, uid) for uid in set(user_ids)}
-    return {uid: names.get(pid, "") if pid else (owner.name if owner else "") for uid, pid in found.items()}
+    return {uid: known.get(pid) if pid else owner for uid, pid in found.items()}
 
 
 def device_owner(workspace_path: Path, device_id: str) -> tuple[Person | None, int | None]:

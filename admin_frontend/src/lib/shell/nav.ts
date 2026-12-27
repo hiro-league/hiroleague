@@ -127,7 +127,17 @@ export const navItems: NavItem[] = [
     features: ['ai.providers', 'ai.profiles'],
     // Permissions phase 2: Providers and Models need ai.providers (keys and costs), Profiles ai.profiles
     tabs: [
-      { id: 'providers', label: 'Providers', icon: 'plug', feature: 'ai.providers' },
+      {
+        id: 'providers',
+        label: 'Providers',
+        icon: 'plug',
+        feature: 'ai.providers',
+        subs: [
+          { id: 'providers', label: 'Cloud', icon: 'cloud' },
+          { id: 'providers-plan', label: 'Plan', icon: 'person' },
+          { id: 'providers-local', label: 'Local', icon: 'server' }
+        ]
+      },
       { id: 'models', label: 'Models', icon: 'boxes', feature: 'ai.providers' },
       {
         id: 'profiles',

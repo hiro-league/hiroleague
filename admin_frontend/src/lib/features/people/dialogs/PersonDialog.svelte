@@ -1,12 +1,16 @@
 <script lang="ts">
   import { Button } from '$kit/components/ui/button/index.js';
   import * as Dialog from '$kit/components/ui/dialog/index.js';
+  import Avatar from '$kit/ui/avatar.svelte';
   import Field from '$kit/ui/field.svelte';
+  import FileButton from '$kit/ui/file-button.svelte';
   import { Input } from '$kit/components/ui/input/index.js';
   import CheckboxField from '$kit/ui/checkbox-field.svelte';
+  import { Trash2 } from '@lucide/svelte';
   import type { PeopleController } from '../state/people-controller.svelte';
+  import type { PersonChats } from '../state/person-chats.svelte';
 
-  let { ctrl }: { ctrl: PeopleController } = $props();
+  let { ctrl, chats }: { ctrl: PeopleController; chats: PersonChats } = $props();
   const uid = $props.id();
 
   function submit(event: SubmitEvent) {
@@ -27,6 +31,20 @@
     </Dialog.Header>
     {#if ctrl.form}
       <form id="person-form" class="grid gap-4" onsubmit={submit}>
+        <div class="flex items-center gap-4">
+          <!-- Made again for another photo: an avatar whose picture is taken away doesn't go back to its initials -->
+          {#key ctrl.formPhoto}
+            <Avatar name={ctrl.form.name || '?'} src={ctrl.formPhoto} class="size-20 text-2xl" />
+          {/key}
+          <span class="flex flex-wrap gap-2">
+            <FileButton accept="image/jpeg,image/png,image/webp" disabled={ctrl.busy} onfiles={ctrl.pickPhoto}>
+              {ctrl.formPhoto ? 'Change photo' : 'Add a photo'}
+            </FileButton>
+            {#if ctrl.formPhoto}
+              <Button variant="ghost" size="sm" disabled={ctrl.busy} onclick={ctrl.dropPhoto}>Remove photo</Button>
+            {/if}
+          </span>
+        </div>
         <Field label="Name" for="{uid}-name">
           <Input id="{uid}-name" bind:value={ctrl.form.name} required />
         </Field>
@@ -61,6 +79,13 @@
               if (ctrl.form) ctrl.form.whatsapp_reminders = !ctrl.form.whatsapp_reminders;
             }}
           />
+        {/if}
+        {#if ctrl.editing && chats.of(ctrl.editing).length > 0}
+          <Field label="Chat with Hiro">
+            <Button variant="destructive" class="w-fit!" disabled={ctrl.busy} onclick={() => (chats.asked = ctrl.editing)}>
+              <Trash2 size={14} /> Remove all messages
+            </Button>
+          </Field>
         {/if}
         {#if ctrl.formError}
           <p class="text-sm text-destructive" role="alert">{ctrl.formError}</p>

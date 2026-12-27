@@ -18,6 +18,9 @@
 // moves into it, plays its action, and fades slowly toward the calm rest. The reply's own feeling takes over when the
 // reply's words arrive, not its voice; a reply that carries none leaves the reaction fading.
 //
+// Any message of Hiro's can be shown again (face-replay.svelte.ts): the reaction to the message it answers first, then
+// the message as it was when it was new, from what the core kept on both.
+//
 // A reply whose feeling a model picks is sent before the pick, so it can land a moment after the words: the face stays
 // as it is until then, and the feeling, the strip's sign and the action join the words already being said.
 import { fromStore, get } from 'svelte/store';
@@ -33,6 +36,7 @@ import { getWordSounds } from '$lib/api/voice';
 import {
   chatAudioActive,
   chatAudioPlaybackRate,
+  pauseChatAudio,
   releaseChatAudioPlayback,
   takeoverChatAudioPlayback
 } from '$lib/features/chat-channels/chat-audio-coordinator';
@@ -52,6 +56,7 @@ import {
   type FaceAction,
   type StripSign
 } from './face-doing';
+import { faceReplay, reactionBefore } from './face-replay.svelte';
 import { justArrived, NOTHING_SEEN } from './just-arrived';
 import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
 import { retimed, spokenMs, subtitlesOf, type Subtitle } from './subtitles';
@@ -64,6 +69,10 @@ const HOLD_SECONDS = 8;
 const HOLD_PAST_SECONDS = 2;
 /** A reaction holds this long while Hiro thinks, then fades slowly toward the calm rest. */
 const REACTION_HOLD_SECONDS = 3;
+/** A message shown again starts a moment after the press, once the face has come out and has its size; the reaction shows
+ *  this long before the words, or as long as its action lasts. */
+const REPLAY_START_MS = 300;
+const REPLAY_REACTION_SECONDS = 2.5;
 /** The words' sounds come from the core; past this wait, the words are timed evenly instead. */
 const SOUNDS_WAIT_MS = 1_500;
 /** A voice being made that hasn't landed by then isn't coming: the words are said without it. */
@@ -148,6 +157,10 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   let quietReply: string | null = null;
   // The new reply whose feeling hasn't landed yet (it is picked after the words are sent).
   let awaited: string | null = null;
+  // A message shown again: the reaction before its words is up; and a voice's file is on its way.
+  let recalling = $state(false);
+  let voiceLoading = $state(false);
+  let replayTimer: ReturnType<typeof setTimeout> | undefined;
   // The message whose words are about to be said (their sounds are on the way), and when the ones being said end.
   let starting: string | null = null;
   let wordsEndAt = 0;
@@ -230,6 +243,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     const mine = ++saying;
     stop();
     reading = true;
+    voiceLoading = false;
     starting = message.id;
     const subs = subtitlesOf(historyMessageText(message), subtitleChars());
     const [sounds, voiceMs] = await Promise.all([soundsOf(subs), voice ? clipMs(voice) : Promise.resolve(null)]);
@@ -264,6 +278,9 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     if (before(message, () => void playVoiceOf(message))) return;
     const item = historyMessageFirstAudio(message);
     if (!item) return void sayMessage(message, null);
+    // Fix: a voice whose file came after something newer was said (or after a stop) played over it
+    const mine = ++saying;
+    voiceLoading = true;
     const optimistic = item.metadata?.optimistic_audio_url;
     let url: string;
     let owned = false;
@@ -275,8 +292,13 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
         owned = true;
       }
     } catch (e) {
+      if (mine !== saying) return;
       console.warn("Hiro's face: the reply's voice didn't load; its words are said without it", e);
       return void sayMessage(message, null);
+    }
+    if (mine !== saying) {
+      if (owned) URL.revokeObjectURL(url);
+      return;
     }
     const el = new Audio(url);
     el.playbackRate = get(chatAudioPlaybackRate);
@@ -287,6 +309,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
       if (owned) URL.revokeObjectURL(url);
     };
     el.play().catch((e: unknown) => {
+      if (mine !== saying) return; // stopped before it began
       console.warn("Hiro's face: the browser didn't let the voice play; its words are said without it", e);
       void sayMessage(message, null);
     });
@@ -297,15 +320,17 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     voiceComing = null;
   }
 
-  /** A new reply: played with its voice, waited for while its voice is made, or said at a speaking pace. */
-  function newReply(message: ChatHistoryMessage) {
+  /** A new reply: played with its voice, waited for while its voice is made, or said at a speaking pace. `again`: an
+   *  older one, shown again. */
+  function newReply(message: ChatHistoryMessage, again = false) {
+    if (!again) endReplay();
     stopWaitingForVoice();
     const h = actionOf(message.metadata, ACTIONS);
     pending = h ? { id: message.id, h } : null;
     // The reply's own feeling rises as its words arrive, even while its voice is still being made (phase 10)
     const felt = feelingIn(message.metadata, FEELINGS);
     if (felt) out.feeling(felt, HOLD_SECONDS);
-    awaited = expressionSettled(message.metadata) ? null : message.id;
+    awaited = again || expressionSettled(message.metadata) ? null : message.id;
     quietReply = reacting && !felt ? message.id : null;
     reacting = false;
     if (historyMessageFirstAudio(message)) return void playVoiceOf(message);
@@ -322,6 +347,63 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     }
     sayNew(message);
   }
+
+  function endReplay() {
+    clearTimeout(replayTimer);
+    recalling = false;
+    faceReplay.playing = null;
+  }
+
+  /** Stops whatever is being said or shown, and rests. */
+  function hush() {
+    endReplay();
+    stopWaitingForVoice();
+    clearTimeout(actionTimer);
+    pending = null;
+    afterWords = null;
+    voiceLoading = false;
+    saying++;
+    stop();
+    pauseChatAudio();
+  }
+
+  /** Shows a message of Hiro's again: the reaction to the one it answers, then the message as when it was new. */
+  function replay(id: string) {
+    const message = ctrl.messages.find((m) => m.id === id);
+    hush();
+    if (!message) return;
+    faceReplay.playing = id;
+    recalling = true;
+    replayTimer = setTimeout(() => {
+      const { feeling, action } = reactionBefore(message, ctrl.messages, FEELINGS, ACTIONS);
+      reacting = !!(feeling || action);
+      if (feeling) out.feeling(feeling, REACTION_HOLD_SECONDS);
+      const seconds = action ? out.act(action, false) : 0;
+      replayTimer = setTimeout(
+        () => {
+          newReply(latest(message), true);
+          recalling = false;
+        },
+        reacting ? Math.max(REPLAY_REACTION_SECONDS, seconds) * 1000 : 0
+      );
+    }, REPLAY_START_MS);
+  }
+
+  $effect(() => {
+    const { asked } = faceReplay;
+    if (!asked) return;
+    untrack(() => {
+      faceReplay.taken();
+      if (asked.id) return replay(asked.id);
+      hush();
+      out.feeling(feelingOf(undefined, FEELINGS), 0);
+    });
+  });
+
+  // Over once nothing of it is left: neither the reaction, nor the words, nor the voice
+  $effect(() => {
+    if (faceReplay.playing && !recalling && !reading && !voiceLoading && !hiroVoice && !voiceComing) endReplay();
+  });
 
   /** The new reply's feeling landed after its words: it joins them where they are now. */
   function feltLate(message: ChatHistoryMessage) {
@@ -375,6 +457,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
           pending = null;
         }
         if (otherChannel) {
+          endReplay();
           saying++;
           stop();
         }
@@ -417,6 +500,10 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   $effect(() => {
     const active = clip.current;
     if (!active?.messageId) return;
+    // Another clip played takes over from a message being shown again
+    untrack(() => {
+      if (recalling || faceReplay.playing !== active.messageId) endReplay();
+    });
     const message = untrack(() => ctrl.messages.find((m) => m.id === active.messageId));
     if (!message || message.sender_type === 'user') return;
     stopWaitingForVoice();
@@ -437,6 +524,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     clearTimeout(actionTimer);
     clearTimeout(readingTimer);
     clearTimeout(voiceTimer);
+    endReplay();
     clearWords();
   });
 
@@ -444,7 +532,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     faceDoing({
       drafting: ctrl.draftMessage.trim().length > 0,
       recording: ctrl.recordingStartedAt !== null,
-      agentTyping: ctrl.agentTyping || voiceComing !== null,
+      agentTyping: ctrl.agentTyping || voiceComing !== null || recalling,
       voicePlaying: hiroVoice,
       reading
     })

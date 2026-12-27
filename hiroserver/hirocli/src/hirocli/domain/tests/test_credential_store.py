@@ -182,3 +182,20 @@ def test_a_test_environment_with_real_ai_imports_them(tmp_path: Path, monkeypatc
     monkeypatch.setenv("PA_KEY", "from-env")
     store = CredentialStore(_env_workspace(tmp_path, "real"), "ws-env3", _test_secrets={})
     assert store.import_detected_env_keys() == 1
+
+
+def test_what_a_provider_said_of_a_key_goes_with_the_key(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from hirocli.domain.available_models import KEY_WORKS_FOR, key_status
+
+    store = CredentialStore(tmp_path, "ws-check", _test_secrets={})
+    store.set_api_key("openai", "k1", works=True)
+    [meta] = store.list_configured()
+    assert key_status(meta) == "works"
+    assert key_status(meta, datetime.now(UTC) + KEY_WORKS_FOR + timedelta(minutes=1)) == "saved"
+    store.set_api_key("openai", "k2")
+    store.note_key_check("openai", "k1", works=False)  # the answer about the key it had came late
+    assert key_status(store.list_configured()[0]) == "saved"
+    store.note_key_check("openai", "k2", works=False)
+    assert key_status(CredentialStore(tmp_path, "ws-check", _test_secrets={}).list_configured()[0]) == "refused"

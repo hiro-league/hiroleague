@@ -64,6 +64,7 @@ export function reminderOf(d: ReminderData): Reminder {
   return {
     id: String(d.id),
     title: d.title,
+    emoji: d.emoji,
     words: d.prompt,
     person: d.about_person,
     place: d.place,
@@ -76,6 +77,7 @@ export function reminderOf(d: ReminderData): Reminder {
     weight: d.importance,
     standing: d.status,
     record: d.history.map((h) => ({ at: Date.parse(h.at), text: h.text })),
+    times: d.times.map((t) => ({ at: Date.parse(t.at), allDay: t.all_day, state: t.state })),
     keptBy: d.asked_by === 'hiro' ? 'hiro' : 'you',
     followsUp: d.follow_up,
     nextLook: Number.isNaN(look) ? null : look,
@@ -99,6 +101,7 @@ export function fieldsOf(r: Reminder, before: ReminderData): ReminderFieldsData 
   const hidden = before.early_alerts.filter((m) => !EARLY_OF.has(m));
   return {
     title: r.title,
+    emoji: r.emoji,
     prompt: r.words,
     about_person: r.person,
     place: r.place,

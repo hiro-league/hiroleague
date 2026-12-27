@@ -1,5 +1,5 @@
 """The reminders tools (Hiro Row 1 - Mind A): Hiro's two, keep (add, change, done or cancel) and find, and the page's
-two, list and edit. The work is the reminder system's (``services/reminders``).
+three, list, edit and mark. The work is the reminder system's (``services/reminders``).
 
 Hiro always has its two (``available_to_hiro = "always"``). Each keeps to the person it acts for (``THEIRS``): Hiro's
 turn hands its person; the command line and the admin act for the owner. Add and change hand the reminder agent a
@@ -187,7 +187,8 @@ class ReminderFindTool(Tool):
 
 @dataclass
 class ReminderListResult:
-    """The person's reminders, each with its history in words (``history``: ``{at, text}``, the oldest first)."""
+    """The person's reminders, each with its history in words (``history``: ``{at, text}``) and each time it came round
+    with what became of it (``times``: ``{at, all_day, state}``), the oldest first."""
 
     reminders: list[dict[str, Any]] = field(default_factory=list)
 
@@ -195,28 +196,31 @@ class ReminderListResult:
 def _with_history(path: Path, reminder: Any) -> dict[str, Any]:
     from ..domain import reminders as store
 
+    records = store.records(path, reminder.id)
     return {**reminder.model_dump(),
-            "history": [{"at": r.created_at, "text": store.history_words(r)} for r in store.records(path, reminder.id)]}
+            "history": [{"at": r.created_at, "text": store.history_words(r)} for r in records],
+            "times": [t.model_dump() for t in store.times(path, reminder, records)]}
 
 
 class ReminderListTool(Tool):
-    """The reminders page's list: every reminder of the person, open and closed, with its history. Not one of Hiro's
-    tools (Hiro finds with ``reminder_find``)."""
+    """The reminders page's list: every reminder of the person, open and closed, with its history; Hiro's own ideas only
+    when asked for. Not one of Hiro's tools (Hiro finds with ``reminder_find``)."""
 
     name = "reminder_list"
     right = _SEE
-    description = "List the person's reminders, open and closed, each with its words, fields and history"
+    description = "List the person's reminders, open and closed, each with its words, fields, history and times"
     params = {
+        "with_hiros": ToolParam(bool, "Hiro's own ideas too, which the person never asked for", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
-    def execute(self, workspace: str | None = None, *, workspace_path: Path | None = None,
+    def execute(self, with_hiros: bool = False, workspace: str | None = None, *, workspace_path: Path | None = None,
                 acting: Acting | None = None) -> ReminderListResult:
         from ..domain import reminders as store
 
         path = _resolve(workspace, workspace_path)
         user_id, _person, _by = _who(acting, path)
-        mine = [r for r in store.of_user(path, user_id) if r.asked_by == "person"]  # Hiro's quiet ones aren't shown
+        mine = [r for r in store.of_user(path, user_id) if with_hiros or r.asked_by == "person"]
         return ReminderListResult(reminders=[_with_history(path, r) for r in mine])
 
 
@@ -254,6 +258,43 @@ class ReminderEditTool(Tool):
             first = exc.errors()[0]
             where = ".".join(str(p) for p in first.get("loc", ())) or "a field"
             return ReminderNoteResult("not_kept", f"Not saved: {where}: {first.get('msg', 'not valid')}.")
+        except ReminderError as exc:
+            return ReminderNoteResult("not_kept", str(exc))
+        return ReminderNoteResult("changed", f"Saved: {store.short_line(saved)}.", _with_history(path, saved))
+
+
+class ReminderMarkTool(Tool):
+    """The reminders page's ticks: what became of some of one reminder's times, with no AI."""
+
+    name = "reminder_mark"
+    right = _CHANGE
+    description = "Say what became of one or more of a reminder's times: done, missed, or unmarked to take it back"
+    params = {
+        "reminder_id": ToolParam(int, "The reminder's id"),
+        "times": ToolParam(list, "The times, each as reminder_list gives it (its at)"),
+        "answer": ToolParam(str, "done, missed or unmarked"),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, reminder_id: int, times: list[str], answer: str, workspace: str | None = None, *,
+                workspace_path: Path | None = None, acting: Acting | None = None) -> ReminderNoteResult:
+        from hiro_commons.timestamps import parse_iso8601_utc
+
+        from ..domain import reminders as store
+        from ..domain.reminders import ReminderError
+        from ..services.reminders.service import owned
+
+        path = _resolve(workspace, workspace_path)
+        user_id, _person, _by = _who(acting, path)
+        if answer not in ("done", "missed", "unmarked"):
+            return ReminderNoteResult("not_kept", f"The answer is done, missed or unmarked, not {answer!r}.")
+        try:
+            moments = [parse_iso8601_utc(t) for t in times]
+        except ValueError:
+            return ReminderNoteResult("not_kept", "Not saved: one of the times can't be read.")
+        try:
+            owned(path, user_id, int(reminder_id))
+            saved = store.mark(path, int(reminder_id), moments, answer, by_whom="page")  # type: ignore[arg-type]
         except ReminderError as exc:
             return ReminderNoteResult("not_kept", str(exc))
         return ReminderNoteResult("changed", f"Saved: {store.short_line(saved)}.", _with_history(path, saved))
